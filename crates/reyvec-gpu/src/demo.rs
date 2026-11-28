@@ -4038,6 +4038,11 @@ impl Demo {
         let level = scene == DemoScene::File && self.level_view;
         let scene = if level { DemoScene::Space } else { scene };
         self.prepare_particles(res, slot, time, scene, aspect);
+        // Загрузки прошлого кадра уже выполнены, а их временные буферы могут быть удалены
+        // или переписаны: без своей загрузки в этом кадре проход «загрузка фигур» пуст.
+        // Иначе кадр «3D» после кадра 2D повторял копирование из удалённого буфера
+        // (ERROR_DEVICE_LOST в редакторе при переходе между уровнем 3D и сценой 2D).
+        self.uploads = Uploads::default();
         let vector = match scene {
             DemoScene::Gpu | DemoScene::Space => {
                 self.vector_items = 0;
@@ -4630,6 +4635,12 @@ impl Demo {
             },
             space_camera,
         }
+    }
+
+    /// Есть ли в этом кадре копирования новых фигур (для тестов).
+    #[cfg(test)]
+    pub(crate) fn has_uploads(&self) -> bool {
+        !self.uploads.is_empty()
     }
 
     /// Добавляет в граф проходы кадра. Обычно «сцена» рисует всё во временную картинку (с
