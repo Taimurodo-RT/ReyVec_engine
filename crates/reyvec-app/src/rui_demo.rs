@@ -85,6 +85,8 @@ struct Page {
     checked: Instant,
     /// Последняя ошибка пересчёта по данным игры, уже показанная в логе.
     problem: Option<String>,
+    /// Когда экран рисовался в прошлый раз: от этого идёт время переходов (И.4б).
+    drawn: Option<Instant>,
 }
 
 impl Page {
@@ -98,6 +100,7 @@ impl Page {
             watched: Vec::new(),
             checked: Instant::now(),
             problem: None,
+            drawn: None,
         }
     }
 
@@ -209,7 +212,14 @@ impl Page {
     /// показывает плашкой, пока её не исправят.
     fn frame(&mut self, dir: &Path, viewport: [f32; 2], choice: &Choice) -> Draw<'_> {
         self.poll(dir, false, choice);
+        // Плавные переходы: время с прошлого кадра (не больше 0.1 с, если экран прятали).
+        let now = Instant::now();
+        let dt = self
+            .drawn
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
+        self.drawn = Some(now);
         if let Some(s) = self.screen.as_mut() {
+            s.advance(dt);
             s.draw(viewport);
             let now = s.problem().map(|e| format!("{}: {e}", self.file));
             if now != self.problem {
@@ -429,6 +439,10 @@ impl RuiDemo {
         if self.shown {
             // Файлы могли поменять, пока экран был спрятан.
             self.demo.poll(&self.dir, true, &self.choice);
+            // Меню открылось: окна въезжают заново (`.enter` в разметке).
+            if let Some(s) = self.demo.screen.as_mut() {
+                s.restart_enter();
+            }
         }
     }
 
