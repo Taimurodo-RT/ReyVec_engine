@@ -45,6 +45,7 @@ mod play;
 mod props;
 mod ragdoll;
 mod scripts;
+mod signals;
 mod spawn;
 
 use crate::{
@@ -61,6 +62,8 @@ pub use props::Props;
 use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
 use scripts::*;
+pub use signals::{Button, Door};
+use signals::{Logic, Sender, Timer, signals};
 use spawn::*;
 
 /// Мир сцены: сущности из файла и расписание систем.
@@ -96,6 +99,7 @@ impl SceneWorld {
         world.init_resource::<Combat>();
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
+        world.init_resource::<Logic>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));
         world.insert_resource(PhysicsRes {
@@ -175,6 +179,10 @@ impl SceneWorld {
             zone: None,
             props: Default::default(),
             tags: Vec::new(),
+            button: None,
+            door: None,
+            timer: None,
+            wires: Vec::new(),
         };
         spawner.node(&root, None, "сцена")?;
         let entities = spawner.entities;
@@ -187,6 +195,8 @@ impl SceneWorld {
                 return Err(SceneError::new(e.clone()));
             }
         }
+        // Провода (9.9) — когда все предметы уже есть.
+        signals::resolve(&mut world)?;
         let mut schedule = Schedule::default();
         world.init_resource::<SceneTime>();
         // Места считаются дважды: сначала для всего, что движется само (платформы едут
@@ -198,6 +208,7 @@ impl SceneWorld {
                 gather_solids,
                 play,
                 hazards,
+                signals,
                 physics_step,
                 run_scripts,
                 drive_story,
@@ -417,6 +428,45 @@ impl SceneWorld {
     pub fn props(&mut self, name: &str) -> Option<Props> {
         let e = self.find(name)?;
         self.world.get::<Props>(e).cloned()
+    }
+
+    /// Последние сигналы предметов (9.9): номер шага, имя предмета и сигнал, от старых
+    /// к новым (не больше 64).
+    pub fn recent_signals(&mut self) -> Vec<(u64, String, crate::Signal)> {
+        let list: Vec<_> = self
+            .world
+            .resource::<Logic>()
+            .recent
+            .iter()
+            .copied()
+            .collect();
+        list.into_iter()
+            .map(|(step, e, sig)| {
+                let name = self
+                    .world
+                    .get::<Name>(e)
+                    .map_or(String::new(), |n| n.as_str().to_owned());
+                (step, name, sig)
+            })
+            .collect()
+    }
+
+    /// Дверь `name` (9.9): насколько открыта (0…1) и открывается ли.
+    pub fn door(&mut self, name: &str) -> Option<Door> {
+        let e = self.find(name)?;
+        self.world.get::<Door>(e).copied()
+    }
+
+    /// Кнопка `name` (9.9).
+    pub fn button(&mut self, name: &str) -> Option<Button> {
+        let e = self.find(name)?;
+        self.world.get::<Button>(e).copied()
+    }
+
+    /// Спрятан ли предмет `name` (9.9).
+    pub fn is_hidden(&mut self, name: &str) -> Option<bool> {
+        let e = self.find(name)?;
+        Some(self.world.get::<Hidden>(e).is_some())
     }
 
     /// Имена предметов с меткой `tag` (9.8), по порядку в файле.

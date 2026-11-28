@@ -114,13 +114,16 @@ pub(super) fn collect(
         items.push(SceneItem::EndDynamic);
     }
 
+    // Спрятанный предмет (9.9) не светит и не рисует SDF-объекты.
     let mut lit: Vec<(u32, SceneLight)> = lights
         .iter()
+        .filter(|(_, g)| !g.hidden)
         .map(|(l, g)| (l.order, place_light(&l.light, g)))
         .collect();
     lit.sort_by_key(|(o, _)| *o);
     let mut sdf: Vec<(u32, SceneObject)> = objects
         .iter()
+        .filter(|(_, g)| !g.hidden)
         .map(|(o, g)| (o.order, place_object(&o.object, g)))
         .collect();
     sdf.sort_by_key(|(o, _)| *o);
