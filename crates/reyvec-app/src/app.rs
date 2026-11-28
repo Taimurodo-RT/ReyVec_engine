@@ -15,7 +15,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::controls::{Input, MouseKey, Route, Wheel, schemes};
+use crate::controls::{Input, MenuAction, MouseKey, Route, Wheel, schemes};
 use crate::panel::{Panel, PanelAction, PanelInfo};
 use reyvec_scene::game::Action;
 
@@ -777,6 +777,7 @@ impl App {
             story: renderer.scene_logic().and_then(|l| l.story()),
         };
         self.game_ui.file_hud = self.rui_demo.hud_ready();
+        self.game_ui.file_menu = self.rui_demo.pause_ready();
         let game_ui = &mut self.game_ui;
         let in_game = renderer.scene() == DemoScene::File;
         let ui = self.panel.as_mut().and_then(|panel| {
@@ -906,16 +907,23 @@ impl App {
                     self.audio.set_music(on);
                     tracing::info!("Музыка: {}", if on { "вкл" } else { "выкл" });
                 }
+                crate::rui_demo::Request::Pause(c) => self.game_ui.pause_command(c),
+                crate::rui_demo::Request::PauseScreen(n) => self.game_ui.set_menu_screen(n),
             }
         }
+        // Меню паузы из ui/pause.rui (И.4в) показывает то, что знает GameUi.
+        let pause = (in_game && self.game_ui.menu_open()).then(|| self.game_ui.pause_data());
         let stats = self.audio.stats();
         let sound = crate::rui_demo::SoundSettings {
             volume: stats.volume,
             music: stats.music,
         };
-        let rui = self
-            .rui_demo
-            .frame([ui_size[0] as f32, ui_size[1] as f32], hero, sound);
+        let rui = self.rui_demo.frame(
+            [ui_size[0] as f32, ui_size[1] as f32],
+            hero,
+            sound,
+            pause.as_ref(),
+        );
         if let Err(e) = renderer.set_game_ui(&rui) {
             tracing::warn!("интерфейс игры не загрузился на видеокарту: {e}");
         }
@@ -1175,9 +1183,15 @@ impl ApplicationHandler for App {
         if let (Some(panel), Some(window)) = (self.panel.as_mut(), &self.window) {
             panel_took = panel.on_window_event(window, &event);
         }
+        let in_game = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.scene() == DemoScene::File);
         // Экран интерфейса из ui/demo.rui (И.2б): пока он показан, его кнопки получают
-        // мышь, Tab, стрелки и Enter раньше игры и камеры.
+        // мышь, Tab, стрелки и Enter раньше игры и камеры. Меню паузы из ui/pause.rui
+        // (И.4в) получает мышь, пока не ждёт клавишу или кнопку для назначения.
         if !panel_took {
+            let pause = in_game && self.game_ui.menu_open() && !self.game_ui.capturing();
             let offset = self
                 .renderer
                 .as_ref()
@@ -1185,15 +1199,11 @@ impl ApplicationHandler for App {
                 .map_or([0.0, 0.0], |r| [r[0] as f32, r[1] as f32]);
             if self
                 .rui_demo
-                .on_event(&event, offset, self.modifiers.shift_key())
+                .on_event(&event, offset, self.modifiers.shift_key(), pause)
             {
                 return;
             }
         }
-        let in_game = self
-            .renderer
-            .as_ref()
-            .is_some_and(|r| r.scene() == DemoScene::File);
         // Управление (6.12): клавиши, кнопки мыши и колесо в сцене с героем идут через
         // схемы (консоль, меню, игра, песочница) — нажатие получает верхняя схема, у
         // которой оно что-то значит. Без игры всё достаётся песочнице, как раньше.
@@ -1244,7 +1254,12 @@ impl ApplicationHandler for App {
                 }
                 Route::Menu(key) => {
                     if down {
-                        self.game_ui.menu_key(key);
+                        // Меню из файла выбирает кнопки само; «назад» — у игры.
+                        if self.game_ui.file_menu && key != MenuAction::Back {
+                            self.rui_demo.pause_key(key);
+                        } else {
+                            self.game_ui.menu_key(key);
+                        }
                     }
                     return;
                 }
