@@ -272,6 +272,43 @@ impl Spawner<'_> {
         if let Some(h) = Hazard::of(n) {
             self.world.entity_mut(me).insert((h, Dynamic));
         }
+        if let Some(b) = n.button {
+            self.world.entity_mut(me).insert((
+                Button {
+                    half: [b.size.0 * 0.5, b.size.1 * 0.5],
+                    mode: b.mode,
+                    pressed: false,
+                    base: placement,
+                },
+                Dynamic,
+            ));
+        }
+        if let Some(d) = n.door {
+            let door = Door {
+                by: [d.by.0, d.by.1],
+                time: d.time,
+                open: if d.open { 1.0 } else { 0.0 },
+                want: d.open,
+                base: placement.at,
+            };
+            let mut e = self.world.entity_mut(me);
+            if let Some(mut p) = e.get_mut::<Placement>() {
+                p.at = door.place();
+            }
+            e.insert((door, Dynamic));
+        }
+        if let Some(t) = n.timer {
+            self.world.entity_mut(me).insert(Timer {
+                every: t.every,
+                left: t.every,
+            });
+        }
+        if !n.wires.is_empty() {
+            self.world.entity_mut(me).insert(Sender::of(n));
+        }
+        if n.props.get("hidden").and_then(crate::Prop::flag) == Some(true) {
+            self.world.entity_mut(me).insert((Hidden, Dynamic));
+        }
         if let Some(z) = &n.zone {
             let index = self.zones;
             self.zones += 1;

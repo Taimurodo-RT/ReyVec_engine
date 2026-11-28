@@ -34,6 +34,11 @@ pub(super) fn gather_solids(
     solids.1.clear();
     solids.2.clear();
     for (e, mut s, g) in &mut q {
+        if g.hidden {
+            // Спрятанное (9.9) не твёрдое; показали — снова с места, без рывка.
+            s.last = None;
+            continue;
+        }
         let c = g.affine.translation();
         let center = [c.x, c.y];
         // Поворот и растяжение места: первый столбец даёт поворот и растяжение по x,
@@ -137,8 +142,16 @@ pub(super) fn propagate_again(roots: Roots, nodes: Nodes, out: Query<&mut Global
 }
 
 pub(super) type Roots<'w, 's> = Query<'w, 's, Entity, (With<Placement>, Without<ChildOf>)>;
-pub(super) type Nodes<'w, 's> =
-    Query<'w, 's, (&'static Placement, Option<&'static Children>, Has<Dynamic>)>;
+pub(super) type Nodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Placement,
+        Option<&'static Children>,
+        Has<Dynamic>,
+        Has<Hidden>,
+    ),
+>;
 
 /// Итоговые места: от корней к листьям.
 pub(super) fn propagate(roots: Roots, nodes: Nodes, mut out: Query<&mut GlobalPlacement>) {
@@ -153,10 +166,10 @@ pub(super) fn visit(
     nodes: &Nodes,
     out: &mut Query<&mut GlobalPlacement>,
 ) {
-    let Ok((p, children, dynamic)) = nodes.get(e) else {
+    let Ok((p, children, dynamic, hidden)) = nodes.get(e) else {
         return;
     };
-    let g = parent.then(p, e, dynamic);
+    let g = parent.then(p, e, dynamic, hidden);
     if let Ok(mut slot) = out.get_mut(e) {
         *slot = g;
     }

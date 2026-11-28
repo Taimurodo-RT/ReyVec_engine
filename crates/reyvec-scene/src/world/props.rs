@@ -7,6 +7,8 @@
 //!   `N`, горящее — хотя бы на 1). Горящее ещё и мерцает.
 //! - `grab: false` — тело не берут руки (`BodyDesc::grab`, при сборке тела).
 //! - `glow: true` — SDF-объекты предмета светятся (при сборке объектов).
+//! - `hidden: true` — предмет с начала спрятан (метка [`Hidden`]): не виден, не твёрдый,
+//!   не ранит; показывает его провод `Show` (9.9).
 //!
 //! Скрипт предмета получает всё в `me.props` и `me.tags`.
 
@@ -71,14 +73,7 @@ impl Hazard {
         if damage == 0 {
             return None;
         }
-        let (center, half) = match (n.touch, shapes_box(&n.shapes)) {
-            (Some(t), _) => ([0.0, 0.0], [t.0 * 0.5, t.1 * 0.5]),
-            (None, Some(b)) => (
-                b.center(),
-                [(b.max[0] - b.min[0]) * 0.5, (b.max[1] - b.min[1]) * 0.5],
-            ),
-            (None, None) => ([0.0, 0.0], [0.05, 0.05]),
-        };
+        let (center, half) = touch_box(n);
         Some(Self {
             damage,
             burns,
@@ -89,9 +84,28 @@ impl Hazard {
 
     /// Прямоугольник касания в мире (поворот предмета не учитывается).
     pub(super) fn area(&self, g: &GlobalPlacement) -> Aabb {
-        let c = g.affine * reyvec_vector::Point::new(self.center[0], self.center[1]);
-        Aabb::around([c.x, c.y], [self.half[0] * g.scale, self.half[1] * g.scale])
+        area_in(g, self.center, self.half)
     }
+}
+
+/// Прямоугольник касания предмета в его координатах: середина и половины сторон —
+/// `touch`, иначе описанный прямоугольник фигур, без фигур — 0,1 × 0,1.
+pub(super) fn touch_box(n: &NodeDesc) -> ([f64; 2], [f64; 2]) {
+    match (n.touch, shapes_box(&n.shapes)) {
+        (Some(t), _) => ([0.0, 0.0], [t.0 * 0.5, t.1 * 0.5]),
+        (None, Some(b)) => (
+            b.center(),
+            [(b.max[0] - b.min[0]) * 0.5, (b.max[1] - b.min[1]) * 0.5],
+        ),
+        (None, None) => ([0.0, 0.0], [0.05, 0.05]),
+    }
+}
+
+/// Прямоугольник `center` ± `half` в координатах предмета — в мире (поворот не
+/// учитывается).
+pub(super) fn area_in(g: &GlobalPlacement, center: [f64; 2], half: [f64; 2]) -> Aabb {
+    let c = g.affine * reyvec_vector::Point::new(center[0], center[1]);
+    Aabb::around([c.x, c.y], [half[0] * g.scale, half[1] * g.scale])
 }
 
 /// Описанный прямоугольник фигур предмета в его координатах.
@@ -138,7 +152,7 @@ pub(super) fn hazards(
             let wave = (time.0 * BURN_RATE).sin() * 0.5 + 0.5;
             place.flash = BURN_FLICKER * wave as f32;
         }
-        if place.opacity <= 0.0 {
+        if place.opacity <= 0.0 || g.hidden {
             continue;
         }
         let area = h.area(g);

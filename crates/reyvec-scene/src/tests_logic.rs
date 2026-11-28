@@ -149,3 +149,251 @@ fn wrong_props_are_named_in_the_error() {
     assert!(e.contains("пустое имя"), "{e}");
     assert!(SceneFile::parse(&text("{\"свой\": \"что угодно\", \"число\": 3}")).is_ok());
 }
+
+// --- События и сигналы (9.9) ---
+
+/// Мир из текста сцены (пол от −2 до 2 и герой в −1,5 уже есть).
+fn scene(nodes: &str) -> Result<SceneWorld, String> {
+    let text = format!(
+        r##"(format: "reyvec-scene", version: 1, nodes: [
+            (name: "герой", at: (-1.5, -0.5), player: (size: (0.14, 0.28))),
+            (name: "пол", solids: [(at: (0.0, -0.88), size: (4.0, 0.2))]),
+            {nodes}
+        ])"##
+    );
+    let file = SceneFile::parse(&text).map_err(|e| e.to_string())?;
+    SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .map_err(|e| e.to_string())
+}
+
+fn fired(w: &mut SceneWorld) -> Vec<(String, Signal)> {
+    w.recent_signals()
+        .into_iter()
+        .map(|(_, n, s)| (n, s))
+        .collect()
+}
+
+#[test]
+fn plate_opens_the_door_and_closes_it_later() {
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    let shut = place(&mut w, "дверь").at;
+    assert_eq!(w.door("дверь").unwrap().open, 0.0);
+    stand(&mut w, 2.3, 1.0);
+    t = run(&mut w, t, 0.7);
+    assert!(w.button("плита").unwrap().pressed);
+    assert!(
+        place(&mut w, "плита").at[1] < -0.76,
+        "нажатая плита проседает"
+    );
+    let d = w.door("дверь").unwrap();
+    assert!(d.want && d.open == 1.0, "{d:?}");
+    let open = place(&mut w, "дверь").at;
+    assert!((open[1] - shut[1] - 0.62).abs() < 1e-9, "{open:?}");
+    // Сошёл: дверь ещё секунду открыта, потом закрывается.
+    stand(&mut w, -0.3, 1.0);
+    t = run(&mut w, t, 0.5);
+    assert!(!w.button("плита").unwrap().pressed);
+    assert!(w.door("дверь").unwrap().want, "закрылась раньше времени");
+    run(&mut w, t, 1.2);
+    let d = w.door("дверь").unwrap();
+    assert!(!d.want && d.open == 0.0, "{d:?}");
+    let names: Vec<_> = fired(&mut w)
+        .into_iter()
+        .filter(|(n, _)| n == "плита")
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("плита".to_string(), Signal::Pressed),
+            ("плита".to_string(), Signal::Released)
+        ]
+    );
+}
+
+#[test]
+fn closed_door_blocks_and_open_door_lets_through() {
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    // Идёт вправо от рычага: дверь не пускает.
+    stand(&mut w, 2.8, 1.0);
+    use reyvec_game::{Action, InputFrame};
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    t = run(&mut w, t, 1.0);
+    let x = w.player_body().unwrap().pos[0];
+    assert!(x < 2.94, "прошёл закрытую дверь: {x}");
+    // Дверь открыли — проходит.
+    w.set_input(InputFrame::new(&[], &[]));
+    let e = w.find("дверь").unwrap();
+    w.world_mut().get_mut::<Door>(e).unwrap().want = true;
+    t = run(&mut w, t, 0.7);
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    run(&mut w, t, 1.0);
+    let x = w.player_body().unwrap().pos[0];
+    assert!(x > 3.1, "не прошёл открытую дверь: {x}");
+}
+
+#[test]
+fn crate_on_the_plate_keeps_it_pressed() {
+    let mut w = scene(
+        r##"(name: "плита", at: (0.0, -0.76), button: (size: (0.24, 0.04)),
+            wires: [(on: Pressed, to: "дверь", do: Open), (on: Released, to: "дверь", do: Close)]),
+           (name: "ящик", at: (0.0, -0.3), body: (size: (0.12, 0.12))),
+           (name: "дверь", at: (1.0, -0.5), door: (by: (0.0, 0.5), time: 0.2),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.5), color: "#888888", solid: true)])"##,
+    )
+    .unwrap();
+    run(&mut w, 0.0, 1.5);
+    assert!(w.button("плита").unwrap().pressed, "ящик не давит плиту");
+    assert_eq!(w.door("дверь").unwrap().open, 1.0);
+}
+
+#[test]
+fn switch_toggles_the_lamp_on_each_strike() {
+    use reyvec_game::{Action, InputFrame};
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    assert_eq!(w.is_hidden("лампа"), Some(true));
+    let lights = w.snapshot().lights.len();
+    let strike = |w: &mut SceneWorld, t: f64| {
+        w.set_input(InputFrame::new(&[], &[Action::Attack]));
+        let t = run(w, t, 1.0 / 60.0);
+        w.set_input(InputFrame::new(&[], &[]));
+        run(w, t, 0.6)
+    };
+    stand(&mut w, 2.5, 1.0);
+    t = run(&mut w, t, 0.1);
+    t = strike(&mut w, t);
+    assert!(w.button("рычаг").unwrap().pressed);
+    assert!(place(&mut w, "рычаг").flip, "рычаг не перекинулся");
+    assert_eq!(w.is_hidden("лампа"), Some(false));
+    assert_eq!(w.snapshot().lights.len(), lights + 1, "лампа не светит");
+    strike(&mut w, t);
+    assert!(!w.button("рычаг").unwrap().pressed);
+    assert_eq!(w.is_hidden("лампа"), Some(true));
+    assert_eq!(w.snapshot().lights.len(), lights);
+}
+
+#[test]
+fn timer_moves_the_shelf_back_and_forth() {
+    let mut w = room();
+    let start = place(&mut w, "полка").at;
+    let mut t = run(&mut w, 0.0, 2.0 + 0.9);
+    let d = w.door("полка").unwrap();
+    assert!(d.want && d.open == 1.0, "{d:?}");
+    assert!((place(&mut w, "полка").at[0] - start[0] - 0.8).abs() < 1e-9);
+    t = run(&mut w, t, 2.0);
+    assert!(!w.door("полка").unwrap().want);
+    run(&mut w, t, 2.0);
+    assert!(w.door("полка").unwrap().want);
+    let ticks = fired(&mut w)
+        .into_iter()
+        .filter(|s| s.1 == Signal::Timer)
+        .count();
+    assert_eq!(ticks, 3);
+}
+
+#[test]
+fn touch_zone_and_broken_signals_show_and_hide() {
+    let mut w = scene(
+        r##"(name: "камень", at: (-1.0, -0.7), touch: (0.1, 0.1),
+            wires: [(on: Touched, tag: "знак", do: Show)]),
+           (name: "зона", at: (0.0, -0.6), zone: (size: (0.4, 0.6)),
+            wires: [(on: Entered, to: "флаг", do: Hide), (on: Left, to: "флаг", do: Show, after: 0.5)]),
+           (name: "манекен", at: (1.2, -0.62), dummy: (size: (0.16, 0.32), hp: 1),
+            wires: [(on: Broken, to: "приз", do: Show)]),
+           (name: "знак 1", tags: ["знак"], props: { "hidden": true }),
+           (name: "знак 2", tags: ["знак"], props: { "hidden": true }),
+           (name: "флаг", at: (0.0, 0.0), shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: "#ff0000", solid: true)]),
+           (name: "приз", props: { "hidden": true })"##,
+    )
+    .unwrap();
+    let mut t = run(&mut w, 0.0, 0.2);
+    let solids = w.snapshot().solids.len();
+    // Касание камня показывает оба знака.
+    stand(&mut w, -1.0, 1.0);
+    t = run(&mut w, t, 0.1);
+    assert_eq!(w.is_hidden("знак 1"), Some(false));
+    assert_eq!(w.is_hidden("знак 2"), Some(false));
+    // Вошёл в зону — флаг спрятан и не твёрдый; вышел — через полсекунды снова есть.
+    stand(&mut w, 0.0, 1.0);
+    t = run(&mut w, t, 0.1);
+    assert_eq!(w.is_hidden("флаг"), Some(true));
+    assert_eq!(
+        w.snapshot().solids.len(),
+        solids - 1,
+        "спрятанный флаг твёрдый"
+    );
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.3);
+    assert_eq!(w.is_hidden("флаг"), Some(true), "показан раньше времени");
+    t = run(&mut w, t, 0.4);
+    assert_eq!(w.is_hidden("флаг"), Some(false));
+    assert_eq!(w.snapshot().solids.len(), solids);
+    // Манекен разбит — приз показан.
+    use reyvec_game::{Action, InputFrame};
+    stand(&mut w, 1.0, 1.0);
+    t = run(&mut w, t, 0.1);
+    w.set_input(InputFrame::new(&[], &[Action::Attack]));
+    t = run(&mut w, t, 1.0 / 60.0);
+    w.set_input(InputFrame::new(&[], &[]));
+    run(&mut w, t, 0.5);
+    assert_eq!(w.is_hidden("приз"), Some(false));
+    let got: Vec<Signal> = fired(&mut w).into_iter().map(|s| s.1).collect();
+    assert_eq!(
+        got,
+        [
+            Signal::Touched,
+            Signal::Entered,
+            Signal::Left,
+            Signal::Broken
+        ]
+    );
+}
+
+#[test]
+fn wrong_wires_are_named_in_the_error() {
+    let e = scene(
+        r##"(name: "кнопка", button: (), wires: [(on: Pressed, to: "нет такой", do: Open)])"##,
+    )
+    .err()
+    .unwrap();
+    assert!(e.contains("кнопка") && e.contains("нет такой"), "{e}");
+    let e = scene(r##"(name: "кнопка", button: (), wires: [(on: Pressed, to: "пол", do: Open)])"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("только для двери") && e.contains("пол"), "{e}");
+    let e = scene(r##"(name: "камень", wires: [(on: Pressed, to: "пол", do: Hide)])"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("камень") && e.contains("button"), "{e}");
+    let e = scene(r##"(name: "камень", wires: [(on: Touched, do: Hide)])"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("to") && e.contains("tag"), "{e}");
+    let e = scene(r##"(name: "дверь", door: (), body: (size: (0.1, 0.1)))"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("неподвижного"), "{e}");
+    let e =
+        scene(r##"(name: "кнопка", button: (), wires: [(on: Pressed, tag: "никто", do: Hide)])"##)
+            .err()
+            .unwrap();
+    assert!(e.contains("никто"), "{e}");
+}
+
+#[test]
+fn crate_falls_when_its_shelf_is_hidden() {
+    let mut w = scene(
+        r##"(name: "часы", timer: (every: 1.0), wires: [(on: Timer, to: "полка", do: Hide)]),
+           (name: "полка", at: (0.5, -0.2), shapes: [Rect(at: (0.0, 0.0), size: (0.4, 0.05), color: "#888888", solid: true)]),
+           (name: "ящик", at: (0.5, -0.1), body: (size: (0.1, 0.1)))"##,
+    )
+    .unwrap();
+    let t = run(&mut w, 0.0, 0.9);
+    let on_shelf = place(&mut w, "ящик").at[1];
+    assert!(on_shelf > -0.2, "{on_shelf}");
+    run(&mut w, t, 1.0);
+    let fell = place(&mut w, "ящик").at[1];
+    assert!(fell < -0.6, "ящик висит над спрятанной полкой: {fell}");
+}

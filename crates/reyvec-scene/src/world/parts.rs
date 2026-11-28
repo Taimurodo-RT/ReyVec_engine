@@ -51,7 +51,14 @@ pub struct GlobalPlacement {
     pub flash: f32,
     /// Сущность или её предок двигается или меняется по ходу игры (метка [`Dynamic`]).
     pub dynamic: bool,
+    /// Сущность или её предок спрятан проводом или свойством `hidden` (9.9): не виден
+    /// и не твёрдый.
+    pub hidden: bool,
 }
+
+/// Метка: предмет спрятан (9.9) — вместе с детьми не виден, не твёрдый и не ранит.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Hidden;
 
 /// Метка: сущность (с детьми) двигается или меняется по ходу игры — герой, тела физики,
 /// скрипты, движения, мишени, обломки. В снимке её фигуры стоят между
@@ -69,9 +76,11 @@ impl GlobalPlacement {
         group: 0,
         flash: 0.0,
         dynamic: false,
+        hidden: false,
     };
 
-    pub(super) fn then(&self, p: &Placement, me: Entity, dynamic: bool) -> Self {
+    pub(super) fn then(&self, p: &Placement, me: Entity, dynamic: bool, hidden: bool) -> Self {
+        let hidden = self.hidden || hidden;
         let own = p.shadow.is_some() || p.opacity < 1.0;
         Self {
             affine: self.affine
@@ -81,10 +90,15 @@ impl GlobalPlacement {
             depth: self.depth + p.depth,
             scale: self.scale * p.scale,
             shadow: p.shadow.unwrap_or(self.shadow),
-            opacity: self.opacity * p.opacity,
+            opacity: if hidden {
+                0.0
+            } else {
+                self.opacity * p.opacity
+            },
             group: if own { me.to_bits() } else { self.group },
             flash: self.flash.max(p.flash),
             dynamic: self.dynamic || dynamic,
+            hidden,
         }
     }
 

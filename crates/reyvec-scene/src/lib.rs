@@ -317,6 +317,131 @@ pub struct NodeDesc {
     /// Метки (9.8): слова, по которым предмет узнают скрипты и сигналы (`me.tags`).
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Кнопка (9.9): плита, которая нажата, пока на ней герой или тело, или
+    /// переключатель, который щёлкает от удара.
+    #[serde(default)]
+    pub button: Option<ButtonDesc>,
+    /// Дверь (9.9): открытая сдвигается на `by` за `time` секунд, закрытая — обратно.
+    #[serde(default)]
+    pub door: Option<DoorDesc>,
+    /// Таймер (9.9): сигнал `Timer` каждые `every` секунд.
+    #[serde(default)]
+    pub timer: Option<TimerDesc>,
+    /// Провода (9.9): на какой сигнал этого предмета что сделать с другим предметом —
+    /// `(on: Pressed, to: "дверь", do: Open)`. Без скрипта.
+    #[serde(default)]
+    pub wires: Vec<WireDesc>,
+}
+
+/// Кнопка: `size` — ширина и высота (середина — место предмета), `mode` — плита или
+/// переключатель.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ButtonDesc {
+    pub size: P,
+    pub mode: ButtonMode,
+}
+
+impl Default for ButtonDesc {
+    fn default() -> Self {
+        Self {
+            size: (0.2, 0.05),
+            mode: ButtonMode::Plate,
+        }
+    }
+}
+
+/// Плита нажата, пока на ней стоит герой или лежит тело (`Pressed`, сошли — `Released`);
+/// переключатель от удара героя по очереди нажат и отпущен.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum ButtonMode {
+    #[default]
+    Plate,
+    Switch,
+}
+
+/// Дверь: насколько сдвигается открытая (`by`), за сколько секунд (`time`), открыта ли с
+/// начала (`open`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DoorDesc {
+    pub by: P,
+    pub time: f64,
+    pub open: bool,
+}
+
+impl Default for DoorDesc {
+    fn default() -> Self {
+        Self {
+            by: (0.0, 0.5),
+            time: 0.6,
+            open: false,
+        }
+    }
+}
+
+/// Таймер: каждые `every` секунд.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimerDesc {
+    pub every: f64,
+}
+
+/// Провод: сигнал `on` этого предмета делает `do` с предметом по имени `to` или со всеми
+/// с меткой `tag`, через `after` секунд.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireDesc {
+    pub on: Signal,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(rename = "do")]
+    pub action: WireAction,
+    #[serde(default)]
+    pub after: f64,
+}
+
+/// Сигнал предмета (9.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+pub enum Signal {
+    /// Кнопку нажали.
+    Pressed,
+    /// Кнопку отпустили.
+    Released,
+    /// Герой начал касаться предмета (прямоугольник `touch` или фигур).
+    Touched,
+    /// Герой вошёл в зону предмета.
+    Entered,
+    /// Герой вышел из зоны.
+    Left,
+    /// Враг разбит.
+    Broken,
+    /// Сработал таймер.
+    Timer,
+}
+
+/// Что провод делает с предметом (9.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum WireAction {
+    /// Открыть дверь.
+    Open,
+    /// Закрыть дверь.
+    Close,
+    /// Открыть закрытую, закрыть открытую.
+    Toggle,
+    /// Показать предмет (и его твёрдое).
+    Show,
+    /// Спрятать предмет: не виден и не твёрдый.
+    Hide,
+}
+
+impl WireAction {
+    /// Действие только для двери.
+    pub fn needs_door(self) -> bool {
+        matches!(self, Self::Open | Self::Close | Self::Toggle)
+    }
 }
 
 /// Значение свойства предмета (9.8).
@@ -359,6 +484,7 @@ const BUILTIN_PROPS: &[(&str, &str)] = &[
     ("burns", "да/нет (true или false)"),
     ("grab", "да/нет (true или false)"),
     ("glow", "да/нет (true или false)"),
+    ("hidden", "да/нет (true или false)"),
 ];
 
 /// Свойства и метки предмета без ошибок: встроенные — своего вида, имена не пустые.
@@ -1032,7 +1158,84 @@ impl NodeDesc {
             zone: None,
             props: BTreeMap::new(),
             tags: Vec::new(),
+            button: None,
+            door: None,
+            timer: None,
+            wires: Vec::new(),
         }
+    }
+
+    /// Кнопка, дверь, таймер и провода (9.9) без ошибок; сигнал провода есть у предмета.
+    fn check_logic(&self) -> Result<(), String> {
+        if let Some(b) = self.button {
+            check_size("button: size.0", b.size.0)?;
+            check_size("button: size.1", b.size.1)?;
+        }
+        let moves = self.body.is_some()
+            || self.spin != 0.0
+            || self.swing.is_some()
+            || self.bob.is_some()
+            || self.player.is_some()
+            || self.dummy.is_some();
+        if (self.button.is_some() || self.door.is_some()) && moves {
+            return Err(
+                "button и door — у неподвижного предмета (без body, spin, swing, bob, player, dummy)"
+                    .into(),
+            );
+        }
+        if self.button.is_some() && self.door.is_some() {
+            return Err("button и door — у разных предметов".into());
+        }
+        if let Some(d) = self.door {
+            check_point("door: by", d.by)?;
+            if !(d.time.is_finite() && (0.01..=60.0).contains(&d.time)) {
+                return Err(format!(
+                    "door: time {} — нужно от 0,01 до 60 секунд",
+                    d.time
+                ));
+            }
+        }
+        if let Some(t) = self.timer
+            && !(t.every.is_finite() && (0.05..=3600.0).contains(&t.every))
+        {
+            return Err(format!(
+                "timer: every {} — нужно от 0,05 до 3600 секунд",
+                t.every
+            ));
+        }
+        for (i, w) in self.wires.iter().enumerate() {
+            let here = format!("провод {}", i + 1);
+            match (&w.to, &w.tag) {
+                (Some(_), None) | (None, Some(_)) => {}
+                _ => return Err(format!("{here}: нужно одно из to (имя) или tag (метка)")),
+            }
+            if !(w.after.is_finite() && (0.0..=600.0).contains(&w.after)) {
+                return Err(format!(
+                    "{here}: after {} — нужно от 0 до 600 секунд",
+                    w.after
+                ));
+            }
+            let has = match w.on {
+                Signal::Pressed | Signal::Released => self.button.is_some(),
+                Signal::Entered | Signal::Left => self.zone.is_some(),
+                Signal::Broken => self.dummy.is_some(),
+                Signal::Timer => self.timer.is_some(),
+                Signal::Touched => true,
+            };
+            if !has {
+                let what = match w.on {
+                    Signal::Pressed | Signal::Released => "button",
+                    Signal::Entered | Signal::Left => "zone",
+                    Signal::Broken => "dummy",
+                    _ => "timer",
+                };
+                return Err(format!(
+                    "{here}: сигнал {:?} бывает только у предмета с {what}",
+                    w.on
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Все предметы файла: слои 5.1 (как предметы) и предметы 5.2.
@@ -1079,6 +1282,7 @@ impl NodeDesc {
         let fail = |m: String| SceneError::new(format!("{here}: {m}"));
         check_point("at", self.at).map_err(fail)?;
         check_props(&self.props, &self.tags).map_err(fail)?;
+        self.check_logic().map_err(fail)?;
         if !(self.depth.is_finite() && self.depth.abs() <= MAX_COORD) {
             return Err(fail(format!(
                 "depth {} — нужно от −{MAX_COORD} до {MAX_COORD}",
@@ -2671,8 +2875,8 @@ pub use reyvec_script::{Answer, Heard, Screen, SharedStory, StoryHost, lock_stor
 pub use reyvec_story as story;
 pub use tiles::TilesDesc;
 pub use world::{
-    DebugCommand, Dynamic, GlobalPlacement, LightSource, Motion, Placement, Pointer, Props,
-    SceneTime, SceneWorld, SdfShape, SvgPicture, VectorShape,
+    Button, DebugCommand, Door, Dynamic, GlobalPlacement, Hidden, LightSource, Motion, Placement,
+    Pointer, Props, SceneTime, SceneWorld, SdfShape, SvgPicture, VectorShape,
 };
 
 #[cfg(test)]

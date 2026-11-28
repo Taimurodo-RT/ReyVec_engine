@@ -1,0 +1,389 @@
+//! События и сигналы (9.9, решение 0025): кнопки, двери, таймеры и провода между
+//! предметами — без строчки кода.
+//!
+//! Каждый шаг система [`signals`] смотрит, что случилось с предметами: кнопку нажали или
+//! отпустили, героя коснулись, герой вошёл в зону или вышел, врага разбили, таймер
+//! сработал. Провода предмета (`wires` в файле сцены) превращают сигнал в действие с
+//! другим предметом: открыть, закрыть или переключить дверь, показать или спрятать
+//! предмет. С задержкой `after` действие ждёт в очереди.
+//!
+//! Имена и метки проводов находятся один раз, при сборке мира ([`resolve`]): ошибка в
+//! имени — ошибка файла сцены, а не тихо молчащий провод.
+
+use std::collections::{HashMap, VecDeque};
+
+use super::props::{area_in, touch_box};
+use super::*;
+use crate::{ButtonMode, Signal, WireAction, WireDesc};
+
+/// Кнопка: плита или переключатель (`button` в файле).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Button {
+    pub half: [f64; 2],
+    pub mode: ButtonMode,
+    pub pressed: bool,
+    /// Место из файла: нажатая плита проседает от него, переключатель отражается.
+    pub(super) base: Placement,
+}
+
+/// Насколько проседает нажатая плита (доля её высоты).
+const PLATE_SINK: f64 = 0.6;
+/// Плиту давят и чуть сверху: стоящий на твёрдой плите герой её касается.
+const PLATE_REACH: f64 = 0.01;
+
+impl Button {
+    /// Прямоугольник кнопки в мире — на месте из файла, без проседания.
+    fn area(&self, g: &GlobalPlacement, place: &Placement) -> Aabb {
+        let a = area_in(g, [0.0, 0.0], self.half);
+        let dy = (self.base.at[1] - place.at[1]) * g.scale;
+        Aabb {
+            min: [a.min[0], a.min[1] + dy],
+            max: [a.max[0], a.max[1] + dy + PLATE_REACH],
+        }
+    }
+}
+
+/// Дверь (`door` в файле): `open` — насколько открыта (0…1), `want` — открывается ли.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Door {
+    pub by: [f64; 2],
+    pub time: f64,
+    pub open: f64,
+    pub want: bool,
+    pub(super) base: [f64; 2],
+}
+
+impl Door {
+    pub(super) fn place(&self) -> [f64; 2] {
+        // Плавно трогается и плавно встаёт.
+        let k = self.open * self.open * (3.0 - 2.0 * self.open);
+        [self.base[0] + self.by[0] * k, self.base[1] + self.by[1] * k]
+    }
+}
+
+/// Таймер (`timer` в файле): сколько осталось до сигнала.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Timer {
+    pub(super) every: f64,
+    pub(super) left: f64,
+}
+
+/// Предмет с проводами: провода, их найденные цели и что было на прошлом шаге (сигналы —
+/// это перемены: «начал касаться», «вошёл», «разбит»).
+#[derive(Component, Clone, Debug)]
+pub(super) struct Sender {
+    pub(super) wires: Vec<WireDesc>,
+    pub(super) targets: Vec<Vec<Entity>>,
+    pub(super) touch: ([f64; 2], [f64; 2]),
+    pub(super) touching: bool,
+    pub(super) inside: bool,
+    pub(super) alive: bool,
+}
+
+impl Sender {
+    pub(super) fn of(n: &NodeDesc) -> Self {
+        Self {
+            wires: n.wires.clone(),
+            targets: Vec::new(),
+            touch: touch_box(n),
+            touching: false,
+            inside: false,
+            alive: true,
+        }
+    }
+}
+
+/// Сколько последних сигналов помнит мир (для проверок и скриптов 9.10).
+const RECENT: usize = 64;
+
+/// Логика сигналов: время прошлого шага, отложенные действия и последние сигналы.
+#[derive(Resource, Default)]
+pub(super) struct Logic {
+    time: Option<f64>,
+    delayed: Vec<(f64, Entity, WireAction)>,
+    pub(super) recent: VecDeque<(u64, Entity, Signal)>,
+}
+
+/// Находит цели проводов по именам и меткам. Ошибка — нет такого предмета или дверное
+/// действие ведёт не к двери.
+pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
+    let mut names: HashMap<String, Vec<Entity>> = HashMap::new();
+    let mut q = world.query::<(Entity, &Name)>();
+    for (e, n) in q.iter(world) {
+        names.entry(n.as_str().to_owned()).or_default().push(e);
+    }
+    let mut tags: HashMap<String, Vec<(u32, Entity)>> = HashMap::new();
+    let mut q = world.query::<(Entity, &Props)>();
+    for (e, p) in q.iter(world) {
+        for t in &p.tags {
+            tags.entry(t.clone()).or_default().push((p.order, e));
+        }
+    }
+    for list in tags.values_mut() {
+        list.sort_by_key(|(o, _)| *o);
+    }
+    let mut q = world.query::<(Entity, &Name, &Sender)>();
+    let senders: Vec<(Entity, String, Vec<WireDesc>)> = q
+        .iter(world)
+        .map(|(e, n, s)| (e, n.as_str().to_owned(), s.wires.clone()))
+        .collect();
+    for (e, name, wires) in senders {
+        let mut targets = Vec::with_capacity(wires.len());
+        for (i, w) in wires.iter().enumerate() {
+            let here =
+                |m: String| SceneError::new(format!("предмет «{name}», провод {}: {m}", i + 1));
+            let found: Vec<Entity> = match (&w.to, &w.tag) {
+                (Some(to), _) => names.get(to).cloned().unwrap_or_default(),
+                (None, Some(tag)) => tags
+                    .get(tag)
+                    .map(|l| l.iter().map(|(_, e)| *e).collect())
+                    .unwrap_or_default(),
+                (None, None) => Vec::new(),
+            };
+            if found.is_empty() {
+                return Err(here(match (&w.to, &w.tag) {
+                    (Some(to), _) => format!("нет предмета «{to}»"),
+                    (_, Some(tag)) => format!("нет предметов с меткой «{tag}»"),
+                    _ => "нет цели".into(),
+                }));
+            }
+            if w.action.needs_door()
+                && let Some(t) = found.iter().find(|t| world.get::<Door>(**t).is_none())
+            {
+                let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
+                return Err(here(format!(
+                    "{:?} — только для двери, а у «{t}» нет door",
+                    w.action
+                )));
+            }
+            if !w.action.needs_door() {
+                // Показ и прятанье меняют вид по ходу игры: объёмный вид не запекает
+                // такой предмет в поле уровня.
+                for &t in &found {
+                    world.entity_mut(t).insert(Dynamic);
+                }
+            }
+            targets.push(found);
+        }
+        if let Some(mut s) = world.get_mut::<Sender>(e) {
+            s.targets = targets;
+        }
+    }
+    Ok(())
+}
+
+/// Сигналы шага и их действия; двери едут.
+pub(super) fn signals(world: &mut World) {
+    let now = world.resource::<SceneTime>().0;
+    let step = world.resource::<Events>().step;
+    let dt = {
+        let mut logic = world.resource_mut::<Logic>();
+        let dt = logic.time.map_or(0.0, |t| (now - t).clamp(0.0, 0.25));
+        logic.time = Some(now);
+        dt
+    };
+    let mut fired: Vec<(Entity, Signal)> = Vec::new();
+
+    // Герои: прямоугольники и удары.
+    let mut q = world.query::<&Player>();
+    let heroes: Vec<Aabb> = q.iter(world).map(|p| p.body.bounds(&p.tuning)).collect();
+    let bodies: Vec<Aabb> = world
+        .resource::<PhysicsRes>()
+        .surfaces
+        .iter()
+        .map(|s| s.aabb)
+        .collect();
+
+    // Кнопки.
+    let mut q = world.query::<(Entity, &Button, &GlobalPlacement, &Placement)>();
+    let buttons: Vec<(Entity, ButtonMode, bool, Aabb, bool)> = q
+        .iter(world)
+        .map(|(e, b, g, p)| (e, b.mode, b.pressed, b.area(g, p), g.hidden))
+        .collect();
+    let mut q = world.query::<&mut Player>();
+    let mut struck: Vec<Entity> = Vec::new();
+    for mut p in q.iter_mut(world) {
+        let p = &mut *p;
+        let Some(hitbox) = p.fighter.hitbox(&p.attack, p.body.pos, p.tuning.half()) else {
+            continue;
+        };
+        for (e, mode, _, area, hidden) in &buttons {
+            if *mode == ButtonMode::Switch
+                && !hidden
+                && hitbox.overlaps(area)
+                && p.fighter.first_hit(e.to_bits())
+            {
+                struck.push(*e);
+            }
+        }
+    }
+    for (e, mode, was, area, hidden) in buttons {
+        let now_pressed = match mode {
+            ButtonMode::Plate => {
+                !hidden
+                    && (heroes.iter().any(|h| h.overlaps(&area))
+                        || bodies.iter().any(|b| b.overlaps(&area)))
+            }
+            ButtonMode::Switch => was ^ struck.contains(&e),
+        };
+        if now_pressed == was {
+            continue;
+        }
+        fired.push((
+            e,
+            if now_pressed {
+                Signal::Pressed
+            } else {
+                Signal::Released
+            },
+        ));
+        let mut entity = world.entity_mut(e);
+        let Some(mut b) = entity.get_mut::<Button>() else {
+            continue;
+        };
+        b.pressed = now_pressed;
+        let (base, half) = (b.base, b.half);
+        if let Some(mut place) = entity.get_mut::<Placement>() {
+            match mode {
+                ButtonMode::Plate => {
+                    let sink = if now_pressed {
+                        2.0 * half[1] * PLATE_SINK
+                    } else {
+                        0.0
+                    };
+                    place.at = [base.at[0], base.at[1] - sink];
+                }
+                ButtonMode::Switch => place.flip = base.flip ^ now_pressed,
+            }
+        }
+    }
+
+    // Касание, зона, «разбит».
+    let mut q = world.query::<(
+        Entity,
+        &mut Sender,
+        &GlobalPlacement,
+        Option<&Zone>,
+        Option<&Target>,
+    )>();
+    for (e, mut s, g, zone, target) in q.iter_mut(world) {
+        let wants = |sig: Signal| s.wires.iter().any(|w| w.on == sig);
+        if wants(Signal::Touched) {
+            let area = area_in(g, s.touch.0, s.touch.1);
+            let now = !g.hidden && heroes.iter().any(|h| h.overlaps(&area));
+            if now && !s.touching {
+                fired.push((e, Signal::Touched));
+            }
+            s.touching = now;
+        }
+        if let Some(z) = zone {
+            let now = !z.inside.is_empty();
+            if now != s.inside {
+                fired.push((e, if now { Signal::Entered } else { Signal::Left }));
+            }
+            s.inside = now;
+        }
+        if let Some(t) = target {
+            let now = t.dummy.alive();
+            if s.alive && !now {
+                fired.push((e, Signal::Broken));
+            }
+            s.alive = now;
+        }
+    }
+
+    // Таймеры.
+    let mut q = world.query::<(Entity, &mut Timer)>();
+    for (e, mut t) in q.iter_mut(world) {
+        t.left -= dt;
+        if t.left <= 0.0 {
+            fired.push((e, Signal::Timer));
+            t.left = (t.left + t.every).max(t.every * 0.5);
+        }
+    }
+
+    // Провода: сигнал → действие сейчас или в очередь.
+    let mut act: Vec<(Entity, WireAction)> = Vec::new();
+    let mut later: Vec<(f64, Entity, WireAction)> = Vec::new();
+    for &(e, sig) in &fired {
+        let Some(s) = world.get::<Sender>(e) else {
+            continue;
+        };
+        for (w, targets) in s.wires.iter().zip(&s.targets) {
+            if w.on != sig {
+                continue;
+            }
+            for &t in targets {
+                if w.after <= 0.0 {
+                    act.push((t, w.action));
+                } else {
+                    later.push((now + w.after, t, w.action));
+                }
+            }
+        }
+    }
+    {
+        let mut logic = world.resource_mut::<Logic>();
+        logic.delayed.extend(later);
+        let mut due = Vec::new();
+        logic.delayed.retain(|&(at, t, a)| {
+            if at <= now {
+                due.push((at, t, a));
+                false
+            } else {
+                true
+            }
+        });
+        due.sort_by(|a, b| a.0.total_cmp(&b.0));
+        act.extend(due.into_iter().map(|(_, t, a)| (t, a)));
+        for &(e, sig) in &fired {
+            logic.recent.push_back((step, e, sig));
+        }
+        while logic.recent.len() > RECENT {
+            logic.recent.pop_front();
+        }
+    }
+    for (t, a) in act {
+        apply(world, t, a);
+    }
+
+    // Двери едут.
+    let mut q = world.query::<(&mut Door, &mut Placement)>();
+    for (mut d, mut place) in q.iter_mut(world) {
+        let goal = if d.want { 1.0 } else { 0.0 };
+        if d.open == goal {
+            continue;
+        }
+        let k = dt / d.time;
+        d.open = if d.open < goal {
+            (d.open + k).min(goal)
+        } else {
+            (d.open - k).max(goal)
+        };
+        place.at = d.place();
+    }
+}
+
+/// Действие провода с предметом `t`.
+fn apply(world: &mut World, t: Entity, a: WireAction) {
+    let Ok(mut e) = world.get_entity_mut(t) else {
+        return;
+    };
+    match a {
+        WireAction::Open | WireAction::Close | WireAction::Toggle => {
+            if let Some(mut d) = e.get_mut::<Door>() {
+                d.want = match a {
+                    WireAction::Open => true,
+                    WireAction::Close => false,
+                    _ => !d.want,
+                };
+            }
+        }
+        WireAction::Show => {
+            e.remove::<Hidden>();
+        }
+        WireAction::Hide => {
+            e.insert(Hidden);
+        }
+    }
+}
