@@ -366,6 +366,10 @@ pub struct Dialog {
     #[serde(default)]
     pub lines: LineSettings,
     pub nodes: Vec<Node>,
+    /// Пометки автора из текстового вида (строки `//`): имя карточки → строки. Под
+    /// пустым именем — пометки над первой карточкой, про весь диалог.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<String, Vec<String>>,
 }
 
 impl Dialog {
