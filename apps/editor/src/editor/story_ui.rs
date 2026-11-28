@@ -21,7 +21,8 @@ use super::dialog_graph::{Around, DialogGraph, KINDS as NODE_KINDS, Speaker, cha
 use super::story_play::Player;
 use super::story_refs::{self, Rename, RenameAnswer, Script};
 use super::theme::*;
-use reyvec_story::life::{Chat, Routine};
+
+mod character;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
 use reyvec_story::writer::Suggest;
@@ -175,6 +176,7 @@ enum Glyph {
     Back,
     Forward,
     Close,
+    Pencil,
     Chevron(bool),
 }
 
@@ -954,7 +956,13 @@ impl StoryUi {
             }
         }
         let width = ui.available_width();
-        let pad = ((width - READABLE) / 2.0).max(GAP_XXL * 2.0);
+        // Лист персонажа шире обычной заметки: в нём две колонки карточек.
+        let readable = if matches!(item, Item::Character(_)) {
+            character::SHEET
+        } else {
+            READABLE
+        };
+        let pad = ((width - readable) / 2.0).max(GAP_XXL * 2.0);
         egui::ScrollArea::vertical()
             .id_salt(("story-note", format!("{item:?}")))
             .auto_shrink([false, false])
@@ -967,7 +975,7 @@ impl StoryUi {
                         bottom: 60,
                     })
                     .show(ui, |ui| {
-                        ui.set_max_width(READABLE.min(width - 2.0 * pad));
+                        ui.set_max_width(readable.min(width - 2.0 * pad));
                         ui.spacing_mut().item_spacing.y = GAP_L;
                         let changed = match &item {
                             Item::Vars => self.vars_view(ui),
@@ -1443,71 +1451,6 @@ impl StoryUi {
                     .color(BAD)
                     .size(FONT_SMALL),
             );
-        }
-        changed
-    }
-
-    fn character_view(&mut self, ui: &mut Ui, id: &str) -> bool {
-        let mut changed = false;
-        let mut rename = false;
-        let others: Vec<(String, String)> = self
-            .story
-            .characters
-            .values()
-            .filter(|o| o.id != id)
-            .map(|o| (o.id.clone(), o.name.clone()))
-            .collect();
-        let dialogs: Vec<String> = self.story.dialogs.keys().cloned().collect();
-        let Some(c) = self.story.characters.get_mut(id) else {
-            return false;
-        };
-        changed |= inline_title(ui, &mut c.name, "Имя персонажа");
-        properties(ui, |ui| {
-            prop(ui, "Имя в коде", |ui| {
-                ui.label(RichText::new(&c.id).monospace().color(TEXT_DIM));
-                rename |= rename_button(ui);
-            });
-            prop(ui, "Цвет имени", |ui| {
-                let mut rgb = parse_hex(&c.color).unwrap_or(TEXT_DIM);
-                if ui.color_edit_button_srgba(&mut rgb).changed() {
-                    c.color = format!("#{:02X}{:02X}{:02X}", rgb.r(), rgb.g(), rgb.b());
-                    changed = true;
-                }
-                ui.label(RichText::new(&c.color).monospace().color(MUTED));
-            });
-            changed |= line_settings(ui, &mut c.lines, "char");
-        });
-        ui.add_space(GAP_L);
-        h2(ui, "Характер");
-        changed |= ui
-            .add(
-                TextEdit::multiline(&mut c.about)
-                    .frame(Frame::NONE)
-                    .font(FontId::proportional(FONT_NOTE))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(6)
-                    .hint_text(
-                        "Кто он, как говорит, чего хочет, что знает. Это читает автор, а позже \
-                         и модель для живых реплик (Сю.10).",
-                    ),
-            )
-            .changed();
-        changed |= relations_edit(ui, &mut c.relations, &others);
-        changed |= day_edit(ui, &mut c.day);
-        changed |= chats_edit(ui, &mut c.chats, &others, &dialogs);
-        ui.add_space(GAP_L);
-        h2(ui, "Память");
-        muted(
-            ui,
-            &format!(
-                "В игре персонаж запоминает факты: событие «memory.add» в диалоге \
-                 (персонаж, имя факта, текст, важность 1–10) или npc.remember в скрипте. \
-                 Условия читают их так: memory.{id}.ruda_prinesena, relation.{id}.hero >= 2. \
-                 Неважное забывается: важность 1 — через 10 минут игры, 10 — никогда."
-            ),
-        );
-        if rename {
-            self.ask_rename(Kind::Character, id);
         }
         changed
     }
@@ -2811,220 +2754,6 @@ fn callout(ui: &mut Ui, text: &str) {
         });
 }
 
-/// Блок «Свойства», как у Obsidian: подпись слева, значение справа.
-/// «Отношения»: к кому и насколько (в начале игры). Сю.9.
-fn relations_edit(
-    ui: &mut Ui,
-    rel: &mut BTreeMap<String, i64>,
-    others: &[(String, String)],
-) -> bool {
-    let mut changed = false;
-    ui.add_space(GAP_L);
-    h2(ui, "Отношения");
-    muted(
-        ui,
-        "Как персонаж относится к другим в начале игры: 0 — никак, больше — лучше, \
-         меньше — хуже. Меняются в игре событием «relation.add».",
-    );
-    let mut remove = None;
-    for (whom, n) in rel.iter_mut() {
-        ui.horizontal(|ui| {
-            let name = others
-                .iter()
-                .find(|(id, _)| id == whom)
-                .map_or(whom.as_str(), |(_, n)| n.as_str());
-            ui.label(RichText::new(name).color(TEXT));
-            ui.label(RichText::new(whom.as_str()).monospace().color(MUTED));
-            changed |= ui.add(egui::DragValue::new(n).range(-100..=100)).changed();
-            if glyph_button(ui, Glyph::Close, "Убрать", false).clicked() {
-                remove = Some(whom.clone());
-            }
-        });
-    }
-    if let Some(w) = remove {
-        rel.remove(&w);
-        changed = true;
-    }
-    let free: Vec<&(String, String)> = others
-        .iter()
-        .filter(|(id, _)| !rel.contains_key(id))
-        .collect();
-    if !free.is_empty() {
-        let mut add = None;
-        egui::ComboBox::from_id_salt("story-relation-add")
-            .selected_text("+ отношение к…")
-            .show_ui(ui, |ui| {
-                for (id, name) in free {
-                    if ui.selectable_label(false, name.as_str()).clicked() {
-                        add = Some(id.clone());
-                    }
-                }
-            });
-        if let Some(id) = add {
-            rel.insert(id, 0);
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// Распорядок дня (Сю.12): с какого часа где и чем занят.
-fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>) -> bool {
-    let mut changed = false;
-    ui.add_space(GAP_L);
-    h2(ui, "Распорядок дня");
-    muted(
-        ui,
-        "С какого часа где персонаж и чем занят. День идёт по кругу: до первой строки \
-         действует последняя. Игра начинается в 8 утра, час игры — минута. Скрипты читают \
-         место так: npc.place(\"кто\").",
-    );
-    let mut remove = None;
-    for (i, r) in day.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("с").color(MUTED));
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut r.from)
-                        .range(0.0..=23.99)
-                        .speed(0.25)
-                        .custom_formatter(|h, _| {
-                            format!(
-                                "{:02}:{:02}",
-                                h.floor() as u32,
-                                ((h.fract() * 60.0).round() as u32).min(59)
-                            )
-                        }),
-                )
-                .changed();
-            for (text, hint, w) in [
-                (&mut r.place, "место: kuznya", 110.0),
-                (&mut r.doing, "занят: rabotaet", 110.0),
-            ] {
-                changed |= ui
-                    .add(
-                        TextEdit::singleline(text)
-                            .hint_text(hint)
-                            .font(FontId::monospace(FONT_MONO))
-                            .desired_width(w)
-                            .margin(PAD_FIELD),
-                    )
-                    .changed();
-            }
-            if glyph_button(ui, Glyph::Close, "Убрать", false).clicked() {
-                remove = Some(i);
-            }
-        });
-    }
-    if let Some(i) = remove {
-        day.remove(i);
-        changed = true;
-    }
-    if ui
-        .add(egui::Button::new(RichText::new("+ час распорядка").color(GOOD)).frame(false))
-        .clicked()
-    {
-        let from = day.iter().map(|r| r.from).fold(6.0f64, f64::max);
-        day.push(Routine {
-            from: if day.is_empty() {
-                7.0
-            } else {
-                (from + 2.0).min(23.0)
-            },
-            place: String::new(),
-            doing: String::new(),
-        });
-        changed = true;
-    }
-    if changed {
-        day.sort_by(|a, b| a.from.total_cmp(&b.from));
-    }
-    changed
-}
-
-/// Разговоры с другими персонажами (Сю.12).
-fn chats_edit(
-    ui: &mut Ui,
-    chats: &mut Vec<Chat>,
-    others: &[(String, String)],
-    dialogs: &[String],
-) -> bool {
-    let mut changed = false;
-    ui.add_space(GAP_L);
-    h2(ui, "Разговоры с другими");
-    muted(
-        ui,
-        "Когда оба в одном месте по распорядку, диалог идёт сам, без игрока. Его события \
-         меняют мир и память; если кто-то из двоих рядом с героем — реплики слышно.",
-    );
-    let mut remove = None;
-    for (i, ch) in chats.iter_mut().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("с").color(MUTED));
-            let name = others
-                .iter()
-                .find(|(id, _)| *id == ch.with)
-                .map_or_else(|| (ch.with.clone(), BAD), |(_, n)| (n.clone(), TEXT));
-            egui::ComboBox::from_id_salt(("chat-with", i))
-                .selected_text(RichText::new(name.0).color(name.1))
-                .show_ui(ui, |ui| {
-                    for (id, n) in others {
-                        if ui.selectable_label(ch.with == *id, n.as_str()).clicked() {
-                            ch.with = id.clone();
-                            changed = true;
-                        }
-                    }
-                });
-            ui.label(RichText::new("диалог").color(MUTED));
-            egui::ComboBox::from_id_salt(("chat-dialog", i))
-                .selected_text(if ch.dialog.is_empty() {
-                    "выберите"
-                } else {
-                    ch.dialog.as_str()
-                })
-                .show_ui(ui, |ui| {
-                    for d in dialogs {
-                        if ui.selectable_label(ch.dialog == *d, d.as_str()).clicked() {
-                            ch.dialog = d.clone();
-                            changed = true;
-                        }
-                    }
-                });
-            ui.label(RichText::new("раз в").color(MUTED));
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut ch.every)
-                        .range(0.1..=240.0)
-                        .speed(0.1)
-                        .suffix(" ч"),
-                )
-                .changed();
-            if glyph_button(ui, Glyph::Close, "Убрать", false).clicked() {
-                remove = Some(i);
-            }
-        });
-        changed |= cond_line(ui, &mut ch.when, i);
-    }
-    if let Some(i) = remove {
-        chats.remove(i);
-        changed = true;
-    }
-    if !others.is_empty()
-        && ui
-            .add(egui::Button::new(RichText::new("+ разговор").color(GOOD)).frame(false))
-            .clicked()
-    {
-        chats.push(Chat {
-            with: others[0].0.clone(),
-            dialog: String::new(),
-            when: String::new(),
-            every: 1.0,
-        });
-        changed = true;
-    }
-    changed
-}
-
 /// Условие разговора одной строкой.
 fn cond_line(ui: &mut Ui, when: &mut String, i: usize) -> bool {
     ui.push_id(("chat-when", i), |ui| {
@@ -3040,10 +2769,16 @@ fn cond_line(ui: &mut Ui, when: &mut String, i: usize) -> bool {
     .inner
 }
 
-/// Маленькая кнопка «переименовать» рядом с именем в коде.
+/// Маленькая кнопка «переименовать» рядом с именем в коде (карандаш рисуем сами: в шрифте
+/// интерфейса нет знака ✎).
 fn rename_button(ui: &mut Ui) -> bool {
-    ui.add(egui::Button::new(RichText::new("✎").color(MUTED)).frame(false))
-        .on_hover_text("Переименовать везде: в сюжете и в скриптах проекта")
+    let (rect, r) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    let color = if r.hovered() { TEXT } else { MUTED };
+    if r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS_S, HOVER);
+    }
+    paint_glyph(ui.painter(), rect.center(), Glyph::Pencil, color);
+    r.on_hover_text("Переименовать везде: в сюжете и в скриптах проекта")
         .clicked()
 }
 
@@ -3476,6 +3211,22 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
         Glyph::Close => {
             p.line_segment([v(-4.0, -4.0), v(4.0, 4.0)], s);
             p.line_segment([v(-4.0, 4.0), v(4.0, -4.0)], s);
+        }
+        Glyph::Pencil => {
+            // Карандаш наискосок: корпус, кончик и черта под ним.
+            p.line(
+                vec![
+                    v(-4.5, 2.5),
+                    v(2.5, -4.5),
+                    v(4.5, -2.5),
+                    v(-2.5, 4.5),
+                    v(-4.5, 2.5),
+                ],
+                s,
+            );
+            p.line_segment([v(-4.5, 2.5), v(-5.5, 5.5)], s);
+            p.line_segment([v(-5.5, 5.5), v(-2.5, 4.5)], s);
+            p.line_segment([v(1.0, -3.0), v(3.0, -1.0)], s);
         }
         Glyph::Chevron(open) => {
             if open {
