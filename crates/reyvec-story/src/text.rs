@@ -25,14 +25,19 @@
 //! `пауза 1.5` (без числа — до нажатия), `наугад -> a, b`, `процент 30 -> a | b`,
 //! `перейти kuznec.ruda` (или `kuznec.ruda#nachalo`), `конец`, живая реплика
 //! `живая kuznec (20 слов; может: relation.add): задача` со строкой `запасной: текст`.
-//! Перенос строки внутри реплики — `\n`. Строки `//` — пометки для себя, в диалог они не
-//! попадают.
+//! Перенос строки внутри реплики — `\n`. Строки `//` — пометки для себя: они хранятся в
+//! диалоге у своей карточки (`Dialog::notes`) и в тексте стоят сразу под её заголовком,
+//! пометки над первой карточкой — про весь диалог.
 //!
 //! Чего в тексте нет, берётся из старого диалога по имени карточки: место на схеме,
-//! настройки реплики (вид, настроение, голос), ключи перевода. Так схема и текст — два
+//! настройки реплики (вид, настроение, голос), ключи перевода. Карточку переименовали в
+//! тексте — новое имя, которого не было, получает всё это от исчезнувшей карточки того же
+//! вида (по порядку), и с ней же переезжает начало диалога. Так схема и текст — два
 //! способа править один файл.
 
 use crate::format::{Change, Choice, Dialog, LineSettings, Node, Value};
+use std::collections::BTreeMap;
+
 use crate::valid_id;
 
 /// Шаг по X для новой карточки, у которой нет места на схеме.
@@ -41,11 +46,22 @@ const NEW_STEP: f32 = 390.0;
 /// Диалог текстом.
 pub fn to_text(d: &Dialog) -> String {
     let mut out = String::new();
+    let notes = |out: &mut String, id: &str| {
+        for line in d.notes.get(id).into_iter().flatten() {
+            if line.is_empty() {
+                out.push_str("//\n");
+            } else {
+                out.push_str(&format!("// {line}\n"));
+            }
+        }
+    };
+    notes(&mut out, "");
     for n in &d.nodes {
         if !out.is_empty() {
             out.push('\n');
         }
         out.push_str(&format!("== {}\n", n.id()));
+        notes(&mut out, n.id());
         let next = |out: &mut String, next: &str| {
             if !next.is_empty() {
                 out.push_str(&format!("-> {next}\n"));
@@ -175,10 +191,20 @@ pub fn from_text(text: &str, old: &Dialog) -> Result<Dialog, Vec<TextError>> {
     let mut errors = Vec::new();
     // Блоки: (строка заголовка, имя, строки тела с номерами).
     let mut blocks: Vec<(usize, String, Vec<Row>)> = Vec::new();
+    let mut notes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (i, raw) in text.lines().enumerate() {
         let line = i + 1;
         let t = raw.trim();
-        if t.is_empty() || t.starts_with("//") {
+        if let Some(note) = t.strip_prefix("//") {
+            let card = blocks.last().map_or("", |b| b.1.as_str());
+            let note = note.strip_prefix(' ').unwrap_or(note).trim_end();
+            notes
+                .entry(card.to_string())
+                .or_default()
+                .push(note.to_string());
+            continue;
+        }
+        if t.is_empty() {
             continue;
         }
         if let Some(id) = t.strip_prefix("==") {
@@ -219,10 +245,15 @@ pub fn from_text(text: &str, old: &Dialog) -> Result<Dialog, Vec<TextError>> {
     if !errors.is_empty() {
         return Err(errors);
     }
+    // Переименованные карточки: новое имя, которого раньше не было, наследует исчезнувшую
+    // карточку того же вида — по порядку в тексте и в старом диалоге.
+    let renamed = pair_renamed(&nodes, old);
     // Что текст не хранит — из старого диалога.
     let mut last_at = (0.0, 0.0);
     for n in &mut nodes {
-        let before = old.node(n.id());
+        let before = old
+            .node(n.id())
+            .or_else(|| renamed.get(n.id()).and_then(|was| old.node(was)));
         let at = before.map_or((last_at.0 + NEW_STEP, last_at.1), node_at);
         set_at(n, at);
         last_at = at;
@@ -235,10 +266,33 @@ pub fn from_text(text: &str, old: &Dialog) -> Result<Dialog, Vec<TextError>> {
     }
     let mut d = old.clone();
     d.nodes = nodes;
+    if let Some((now, _)) = renamed.iter().find(|(_, was)| **was == d.start) {
+        d.start.clone_from(now);
+    }
     if !d.start.is_empty() && d.node(&d.start).is_none() {
         d.start.clear();
     }
+    notes.retain(|card, _| card.is_empty() || d.node(card).is_some());
+    d.notes = notes;
     Ok(d)
+}
+
+/// Новое имя карточки → прежнее: карточки текста, которых нет в старом диалоге, по порядку
+/// получают исчезнувшие карточки старого диалога того же вида.
+fn pair_renamed(nodes: &[Node], old: &Dialog) -> BTreeMap<String, String> {
+    let mut gone: Vec<&Node> = old
+        .nodes
+        .iter()
+        .filter(|o| !nodes.iter().any(|n| n.id() == o.id()))
+        .collect();
+    let mut out = BTreeMap::new();
+    for n in nodes.iter().filter(|n| old.node(n.id()).is_none()) {
+        let kind = std::mem::discriminant(n);
+        if let Some(i) = gone.iter().position(|o| std::mem::discriminant(*o) == kind) {
+            out.insert(n.id().to_string(), gone.remove(i).id().to_string());
+        }
+    }
+    out
 }
 
 /// Строка тела карточки: номер (с 1) и текст.
