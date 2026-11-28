@@ -1,0 +1,45 @@
+// Стили меню паузы (шаг И.4в). Кнопки и окно — как в примере ui/demo.rui, только
+// мельче: в «Управлении» много строк.
+
+style Column { .spacing(10) }
+
+style panel {
+    .padding(28)
+    .background(var(panel))
+    .radius(var(radius) * 2)
+    .border(var(line), 1)
+    .color(var(text))
+}
+
+style Button {
+    .padding(8, var(gap))
+    .background(var(button))
+    .radius(var(radius))
+    .font(20)
+    .transition(0.12)
+    .hover    { .background(var(button_hover)).color(var(accent)) }
+    .pressed  { .background(var(button_down)) }
+    .focus    { .border(var(accent), 2) }
+}
+
+style Button.danger {
+    .color(var(danger))
+    .border(var(danger), 2)
+    .focus { .border(var(danger), 3) }
+}
+
+style title { .font(40).color(var(accent)) }
+style section { .font(24).color(var(accent)) }
+style action { .font(20).width(130) }
+style keys { .font(20).color(var(muted)) }
+style choice { .width(240) }
+style note { .font(16).color(var(muted)) }
+style hint { .font(16).color(var(muted)) }
+
+// Пауза — узкое окно посередине, «Управление» — широкое. Пауза поднимается снизу, «Управление» въезжает справа.
+style Pause {
+    Column.menu { .width(380).enter(bottom, 0.25) }
+}
+style Controls {
+    Column.menu { .width(760).enter(right, 0.25) }
+}
