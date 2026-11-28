@@ -570,8 +570,15 @@ fn render(
                 1,
             )?;
             let mut screen = reyvec_ui::UiScreen::parse(src).expect("экран разбирается");
-            let (draw, atlas) = screen.draw_with_atlas([width as f32, height as f32]);
-            ui.set(ctx, gpu, Some((draw, atlas, 1)))?;
+            // Второй слой поверх (И.4а): зелёный блок в правом верхнем углу.
+            let mut top = reyvec_ui::UiScreen::parse(
+                "screen Top { Rect().size(160, 120).background(#00FF00).anchor(top_right, margin: 40) }",
+            )
+            .expect("второй слой разбирается");
+            let size = [width as f32, height as f32];
+            let (draw, atlas) = screen.draw_with_atlas(size);
+            let (top_draw, top_atlas) = top.draw_with_atlas(size);
+            ui.set(ctx, gpu, &[(draw, atlas, 1), (top_draw, top_atlas, 2)])?;
             r.game_ui = Some(ui);
         }
         // Проверка на чтение незаполненной памяти (8.0).
@@ -4644,6 +4651,12 @@ pub(crate) mod tests {
         }
         assert!(white > 300, "светлых точек буквы {white}");
         assert!(soft > 20, "точек на краю буквы {soft}");
+        // Второй слой — своей командой: блок 430..470 × 10..40.
+        let top = img.pixel(450, 25);
+        assert!(
+            top[1] > 250 && top[0] < 5 && top[2] < 5,
+            "блок второго слоя {top:?}"
+        );
     }
 
     #[test]

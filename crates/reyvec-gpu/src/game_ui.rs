@@ -2,8 +2,9 @@
 //!
 //! Процессор отдаёт готовый список прямоугольников и букв в пикселях окна
 //! ([`reyvec_ui::UiDraw`]). Здесь он ложится в буфер кадра (64 байта на прямоугольник,
-//! `Quad` в `game_ui.slang`) и рисуется одной командой: шесть вершин на прямоугольник.
-//! Атлас букв загружается, только когда поменялся файл экрана.
+//! `Quad` в `game_ui.slang`) и рисуется командой на слой: шесть вершин на прямоугольник.
+//! Слоёв несколько (И.4а: полоска здоровья под меню), у каждого свой атлас букв; атлас
+//! загружается, только когда поменялся файл экрана.
 
 use ash::vk;
 use reyvec_text::GlyphAtlas;
@@ -22,11 +23,25 @@ pub(crate) const QUAD_BYTES: usize = 64;
 
 /// Что проходу нужно в этом кадре. Готовится в [`GameUiRenderer::prepare`].
 pub(crate) struct GameUiData {
+    screen: [f32; 2],
+    /// Слои снизу вверх: где их прямоугольники в буфере кадра, сколько их и атлас.
+    layers: Vec<LayerData>,
+}
+
+#[derive(Clone, Copy)]
+struct LayerData {
     address: vk::DeviceAddress,
     count: u32,
-    screen: [f32; 2],
     atlas: u32,
     atlas_size: [f32; 2],
+}
+
+/// Слой этого кадра: с какого байта его прямоугольники и сколько их.
+struct Layer {
+    offset: usize,
+    count: u32,
+    /// Номер атласа в `atlases` (пустые слои пропускаются, номера не сдвигаются).
+    atlas: usize,
 }
 
 struct Atlas {
@@ -38,7 +53,9 @@ struct Atlas {
 pub(crate) struct GameUiRenderer {
     pipeline: vk::Pipeline,
     format: vk::Format,
-    atlas: Option<Atlas>,
+    /// Атлас букв каждого слоя (по номеру слоя снизу).
+    atlases: Vec<Option<Atlas>>,
+    layers: Vec<Layer>,
     /// Буфер прямоугольников каждого кадра в работе и его размер в байтах.
     frames: Vec<Option<(BufferId, usize)>>,
     /// Прямоугольники, которые рисовать (уже в байтах для видеокарты).
@@ -56,7 +73,8 @@ impl GameUiRenderer {
         Ok(Self {
             pipeline: build(ctx, res, shaders, format)?,
             format,
-            atlas: None,
+            atlases: Vec::new(),
+            layers: Vec::new(),
             frames: (0..frames_in_flight).map(|_| None).collect(),
             quads: Vec::new(),
         })
@@ -102,43 +120,55 @@ impl GameUiRenderer {
         }
     }
 
-    /// Запоминает, что рисовать. `key` меняется вместе с файлом экрана: тогда атлас букв
-    /// загружается заново (ждёт загрузку — это бывает только при правке файла).
-    /// `None` — интерфейса нет.
+    /// Запоминает, что рисовать: слои снизу вверх. `key` слоя меняется вместе с файлом
+    /// экрана: тогда атлас букв загружается заново (ждёт загрузку — это бывает только при
+    /// правке файла). Пусто — интерфейса нет.
     pub fn set(
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
-        ui: Option<(&UiDraw, &GlyphAtlas, u64)>,
+        layers: &[(&UiDraw, &GlyphAtlas, u64)],
     ) -> Result<(), GpuError> {
         self.quads.clear();
-        let Some((draw, atlas, key)) = ui else {
-            return Ok(());
-        };
-        let (aw, ah) = atlas.size();
-        if self.atlas.as_ref().is_none_or(|a| a.key != key) && aw > 0 && ah > 0 {
-            let id = res.create_texture_rgba8(
-                ctx,
-                aw,
-                ah,
-                atlas.pixels(),
-                false,
-                "атлас букв интерфейса",
-            )?;
-            // Старый атлас может читать кадр в работе: удаление отложенное.
-            if let Some(old) = self.atlas.replace(Atlas {
-                id,
-                size: [aw, ah],
-                key,
-            }) {
-                res.destroy_texture(old.id);
-            }
+        self.layers.clear();
+        if self.atlases.len() < layers.len() {
+            self.atlases.resize_with(layers.len(), || None);
         }
-        let size = self
-            .atlas
-            .as_ref()
-            .map_or([1.0, 1.0], |a| [a.size[0] as f32, a.size[1] as f32]);
-        self.quads = quad_bytes(draw, size);
+        for (i, (draw, atlas, key)) in layers.iter().enumerate() {
+            let (aw, ah) = atlas.size();
+            let slot = &mut self.atlases[i];
+            if slot.as_ref().is_none_or(|a| a.key != *key) && aw > 0 && ah > 0 {
+                let id = res.create_texture_rgba8(
+                    ctx,
+                    aw,
+                    ah,
+                    atlas.pixels(),
+                    false,
+                    "атлас букв интерфейса",
+                )?;
+                // Старый атлас может читать кадр в работе: удаление отложенное.
+                if let Some(old) = slot.replace(Atlas {
+                    id,
+                    size: [aw, ah],
+                    key: *key,
+                }) {
+                    res.destroy_texture(old.id);
+                }
+            }
+            let size = slot
+                .as_ref()
+                .map_or([1.0, 1.0], |a| [a.size[0] as f32, a.size[1] as f32]);
+            let bytes = quad_bytes(draw, size);
+            if bytes.is_empty() {
+                continue;
+            }
+            self.layers.push(Layer {
+                offset: self.quads.len(),
+                count: (bytes.len() / QUAD_BYTES) as u32,
+                atlas: i,
+            });
+            self.quads.extend_from_slice(&bytes);
+        }
         Ok(())
     }
 
@@ -173,15 +203,26 @@ impl GameUiRenderer {
             }
         };
         res.write_buffer(buffer, 0, &self.quads);
-        let (atlas, atlas_size) = self.atlas.as_ref().map_or((0, [1.0, 1.0]), |a| {
-            (a.id.0, [a.size[0] as f32, a.size[1] as f32])
-        });
+        let base = res.buffer_address(buffer);
+        let layers = self
+            .layers
+            .iter()
+            .map(|l| {
+                let (atlas, atlas_size) =
+                    self.atlases[l.atlas].as_ref().map_or((0, [1.0, 1.0]), |a| {
+                        (a.id.0, [a.size[0] as f32, a.size[1] as f32])
+                    });
+                LayerData {
+                    address: base + l.offset as vk::DeviceAddress,
+                    count: l.count,
+                    atlas,
+                    atlas_size,
+                }
+            })
+            .collect();
         Ok(Some(GameUiData {
-            address: res.buffer_address(buffer),
-            count: (bytes / QUAD_BYTES) as u32,
             screen: [extent.width as f32, extent.height as f32],
-            atlas,
-            atlas_size,
+            layers,
         }))
     }
 
@@ -201,7 +242,6 @@ impl GameUiRenderer {
             move |p| {
                 let (d, cmd) = (p.device, p.cmd);
                 let extent = p.extent(target);
-                let push = push_constants(&data);
                 // SAFETY: буфер кадра удаляется только после окончания кадра; граф перевёл
                 // цель в раскладку рисования; конвейер жив, пока кадр рисуется.
                 unsafe {
@@ -226,8 +266,12 @@ impl GameUiRenderer {
                     d.cmd_set_scissor(cmd, 0, &[vk::Rect2D::default().extent(extent)]);
                     bindless.bind(d, cmd);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
-                    d.cmd_draw(cmd, 6, data.count, 0, 0);
+                    // Слой — своя команда: свой кусок буфера и свой атлас букв.
+                    for l in &data.layers {
+                        let push = push_constants(l, data.screen);
+                        d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                        d.cmd_draw(cmd, 6, l.count, 0, 0);
+                    }
                     d.cmd_end_rendering(cmd);
                 }
             },
@@ -270,11 +314,11 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2]) -> Vec<u8> {
 }
 
 /// Push-константы, как `Push` в `game_ui.slang`.
-fn push_constants(data: &GameUiData) -> [u8; 32] {
+fn push_constants(data: &LayerData, screen: [f32; 2]) -> [u8; 32] {
     let mut out = [0u8; 32];
     out[0..8].copy_from_slice(&data.address.to_ne_bytes());
-    out[8..12].copy_from_slice(&data.screen[0].to_ne_bytes());
-    out[12..16].copy_from_slice(&data.screen[1].to_ne_bytes());
+    out[8..12].copy_from_slice(&screen[0].to_ne_bytes());
+    out[12..16].copy_from_slice(&screen[1].to_ne_bytes());
     out[16..20].copy_from_slice(&data.atlas.to_ne_bytes());
     out[20..24].copy_from_slice(&reyvec_text::RANGE.to_ne_bytes());
     out[24..28].copy_from_slice(&data.atlas_size[0].to_ne_bytes());

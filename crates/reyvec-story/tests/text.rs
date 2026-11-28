@@ -94,6 +94,7 @@ kuznec: Две строки:\nвторая.
         start: String::new(),
         lines: Default::default(),
         nodes: Vec::new(),
+        notes: Default::default(),
     };
     let d = from_text(text, &empty).unwrap();
     assert_eq!(d.nodes.len(), 12);
@@ -157,4 +158,72 @@ fn mistakes_are_shown_by_line() {
     assert_eq!(lines, [1, 3, 4, 6, 9], "{e:?}");
     assert!(e[1].text.contains("непонятная строка"), "{e:?}");
     assert!(e[2].text.contains("уже есть"), "{e:?}");
+}
+
+#[test]
+fn notes_stay_with_their_cards() {
+    let s = example();
+    let d = &s.dialogs["kuznec.privet"];
+    let text = to_text(d)
+        .replacen(
+            "== chuzhak\n",
+            "== chuzhak\n// грубит, пока не знакомы\n",
+            1,
+        )
+        .replacen("== nachalo\n", "// черновик: кузнец\n\n== nachalo\n", 1);
+    let back = from_text(&text, d).unwrap();
+    assert_eq!(back.notes["chuzhak"], vec!["грубит, пока не знакомы"]);
+    assert_eq!(back.notes[""], vec!["черновик: кузнец"]);
+    // В тексте пометка снова под своим заголовком, и туда-обратно ничего не меняется.
+    let again = to_text(&back);
+    assert!(
+        again.starts_with("// черновик: кузнец\n\n== nachalo\n"),
+        "{again}"
+    );
+    assert!(
+        again.contains("== chuzhak\n// грубит, пока не знакомы\nkuznec:"),
+        "{again}"
+    );
+    assert_eq!(ron(&from_text(&again, &back).unwrap()), ron(&back));
+    // Пометки пишутся в файл диалога и читаются обратно.
+    let file: Dialog = ron::from_str(&ron(&back)).unwrap();
+    assert_eq!(file.notes, back.notes);
+    // Карточку удалили — её пометки уходят вместе с ней.
+    let text = to_text(&back).replace("-> chuzhak", "-> vopros");
+    let start = text.find("== chuzhak").unwrap();
+    let end = start + text[start..].find("\n\n").unwrap() + 2;
+    let cut = format!("{}{}", &text[..start], &text[end..]);
+    let back = from_text(&cut, &back).unwrap();
+    assert!(!back.notes.contains_key("chuzhak"), "{:?}", back.notes);
+}
+
+#[test]
+fn renamed_card_keeps_its_place_settings_and_start() {
+    let s = example();
+    let mut d = s.dialogs["kuznec.privet"].clone();
+    let start = d.start_node().unwrap().to_string();
+    d.start.clone_from(&start);
+    let d = &d;
+    // Переименовали реплику «spasibo» и первую карточку вместе со всеми стрелками на них.
+    let text = to_text(d)
+        .replace("spasibo", "blagodarit")
+        .replace(&format!("== {start}\n"), "== vhod\n");
+    let back = from_text(&text, d).unwrap();
+    let old = d.node("spasibo").unwrap();
+    let new = back.node("blagodarit").unwrap();
+    assert_eq!(
+        ron_node(old).replace("spasibo", "blagodarit"),
+        ron_node(new),
+        "место и настроение — от прежней карточки"
+    );
+    let vhod = back.node("vhod").unwrap();
+    assert_eq!(
+        ron_node(d.node(&start).unwrap()).replace(&format!("\"{start}\""), "\"vhod\""),
+        ron_node(vhod)
+    );
+    assert_eq!(
+        back.start_node(),
+        Some("vhod"),
+        "начало переехало на новое имя"
+    );
 }
