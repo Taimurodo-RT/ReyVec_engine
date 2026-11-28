@@ -21,6 +21,7 @@ style Button {
     .background(var(button))
     .radius(var(radius))
     .font(26)
+    .transition(0.12)             // наведение и нажатие перетекают плавно (И.4б)
     .hover    { .background(var(button_hover)).color(var(accent)) }
     .pressed  { .background(var(button_down)) }
     .focus    { .border(var(accent), 2) }
@@ -45,6 +46,7 @@ style Toggle {
     .background(var(button))
     .fill(var(accent))
     .radius(14)
+    .transition(value, 0.15)      // кружок переключателя едет, а не прыгает
     .focus { .border(var(accent), 2) }
 }
 style Row { .font(26) }
@@ -53,9 +55,11 @@ style title { .font(56).color(var(accent)) }
 style hint { .font(20).color(var(muted)) }
 
 // Внутри экранов Demo и Settings столбцы шире и просторнее.
+// .enter — как окно появляется, когда экран открыли: меню поднимается снизу,
+// «Настройки» въезжают справа.
 style Demo {
-    Column.menu { .width(420) }
+    Column.menu { .width(420).enter(bottom, 0.3) }
 }
 style Settings {
-    Column.menu { .width(480) }   // строкам с ползунком нужно место
+    Column.menu { .width(480).enter(right, 0.3) }   // строкам с ползунком нужно место
 }
