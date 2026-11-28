@@ -4,6 +4,10 @@
 //! Esc открывает и закрывает меню; пока оно открыто, мир стоит на паузе. В меню
 //! «Управление» у каждого действия можно заменить клавишу или добавить ещё одну;
 //! настройки сразу сохраняются в файл ([`crate::controls`]).
+//!
+//! С И.4в меню рисует файл `ui/pause.rui` ([`crate::rui_demo`]): здесь остаётся его
+//! состояние ([`GameUi::pause_data`], [`GameUi::pause_command`]), а окно egui — запасное,
+//! пока в файле ошибка.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -82,6 +86,50 @@ impl MainRow {
     }
 }
 
+/// Кнопка меню паузы из файла `ui/pause.rui` (И.4в).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PauseCommand {
+    /// Вернуться в игру (`close()`).
+    Resume,
+    /// Ждать клавишу и заменить ею клавиши действия (`bind(jump)`).
+    Bind(Action),
+    /// Ждать клавишу и добавить её действию (`add_key(jump)`).
+    AddKey(Action),
+    /// Следующий вариант настройки поведения номер `i` (`next_option(aim)`).
+    NextOption(usize),
+    ResetControls,
+    SaveStory,
+    LoadStory,
+}
+
+/// Клавиши одного действия для меню из файла.
+pub(crate) struct ActionKeys {
+    pub action: Action,
+    /// Клавиши текстом, «нет клавиши» или «нажмите клавишу…».
+    pub keys: String,
+    pub count: usize,
+    /// Ждём клавишу для этого действия.
+    pub waiting: bool,
+}
+
+/// Что меню паузы из файла показывает в кадре.
+pub(crate) struct PauseData {
+    /// Какой экран файла виден: `Pause` или `Controls`.
+    pub screen: &'static str,
+    /// У сцены есть сюжет: видны «Сохранить» и «Загрузить сюжет».
+    pub story: bool,
+    pub story_note: Option<(String, bool)>,
+    pub actions: Vec<ActionKeys>,
+    /// Выбранный вариант каждой настройки поведения, по порядку [`OPTIONS`].
+    pub options: Vec<&'static str>,
+    /// Подсказка, пока ждём клавишу.
+    pub waiting: Option<String>,
+    /// Действия без клавиши через запятую (пусто — таких нет).
+    pub unbound: String,
+    /// Куда сохранены настройки или что не так; `true` — ошибка.
+    pub note: Option<(String, bool)>,
+}
+
 pub(crate) struct GameUi {
     controls: Controls,
     path: PathBuf,
@@ -94,6 +142,8 @@ pub(crate) struct GameUi {
     coins: u32,
     /// Полоска здоровья из файла `ui/hud.rui` (И.3а) готова: свою не рисовать.
     pub file_hud: bool,
+    /// Меню паузы из файла `ui/pause.rui` (И.4в) готово: окно egui не рисовать.
+    pub file_menu: bool,
     /// Строка под настройками: куда сохранено или что не так.
     note: Option<(String, bool)>,
     quit: bool,
@@ -120,6 +170,7 @@ impl GameUi {
             banner: 0.0,
             coins: 0,
             file_hud: false,
+            file_menu: false,
             note: None,
             quit: false,
             last: Instant::now(),
@@ -380,9 +431,125 @@ impl GameUi {
                 solids: &view.solids,
             },
         );
-        if self.menu_open() {
+        if self.menu_open() && !self.file_menu {
             painter.rect_filled(screen, 0.0, Color32::from_black_alpha(150));
             self.menu_window(ctx);
+        }
+    }
+
+    /// Экран файла `ui/pause.rui`, который сейчас должен быть виден (И.4в).
+    pub(crate) fn menu_screen(&self) -> Option<&'static str> {
+        match self.menu {
+            Menu::Closed => None,
+            Menu::Main => Some("Pause"),
+            Menu::Controls => Some("Controls"),
+        }
+    }
+
+    /// Экран меню сменили кнопкой (`open(Controls)`, `back()`).
+    pub(crate) fn set_menu_screen(&mut self, name: &str) {
+        let menu = match name {
+            "Pause" => Menu::Main,
+            "Controls" => Menu::Controls,
+            _ => return,
+        };
+        if menu != self.menu {
+            self.menu = menu;
+            self.selected = 0;
+            self.capture = None;
+            self.note = None;
+        }
+    }
+
+    /// Кнопка меню паузы из файла (И.4в).
+    pub(crate) fn pause_command(&mut self, cmd: PauseCommand) {
+        match cmd {
+            PauseCommand::Resume => {
+                self.menu = Menu::Closed;
+                self.capture = None;
+            }
+            PauseCommand::Bind(action) => {
+                self.capture = Some(Capture {
+                    action,
+                    replace: true,
+                });
+            }
+            PauseCommand::AddKey(action) => {
+                if self.controls.inputs(action).len() < MAX_KEYS {
+                    self.capture = Some(Capture {
+                        action,
+                        replace: false,
+                    });
+                }
+            }
+            PauseCommand::NextOption(i) => {
+                if let Some(o) = OPTIONS.get(i) {
+                    let next = (self.controls.option(i) + 1) % o.choices.len();
+                    self.controls.set_option(i, next);
+                    self.save();
+                }
+            }
+            PauseCommand::ResetControls => {
+                self.controls = Controls::default();
+                self.capture = None;
+                self.save();
+            }
+            PauseCommand::SaveStory => {
+                if let Some(h) = self.host.clone() {
+                    self.story.save(&h);
+                }
+            }
+            PauseCommand::LoadStory => {
+                if let Some(h) = self.host.clone() {
+                    self.story.load(&h);
+                }
+            }
+        }
+    }
+
+    /// Что показывает меню паузы из файла: клавиши, настройки, строки под ними.
+    pub(crate) fn pause_data(&self) -> PauseData {
+        let actions = Action::ALL
+            .into_iter()
+            .map(|a| {
+                let inputs = self.controls.inputs(a);
+                let waiting = self.capture.is_some_and(|c| c.action == a);
+                let keys = if waiting {
+                    "нажмите клавишу или кнопку мыши…".to_owned()
+                } else if inputs.is_empty() {
+                    "нет клавиши".to_owned()
+                } else {
+                    let names: Vec<&str> = inputs.iter().filter_map(|k| k.label()).collect();
+                    names.join("  /  ")
+                };
+                ActionKeys {
+                    action: a,
+                    keys,
+                    count: inputs.len(),
+                    waiting,
+                }
+            })
+            .collect();
+        let options = OPTIONS
+            .iter()
+            .enumerate()
+            .map(|(i, o)| o.choices[self.controls.option(i)].label)
+            .collect();
+        let unbound: Vec<&str> = self.controls.unbound().iter().map(|a| a.label()).collect();
+        PauseData {
+            screen: self.menu_screen().unwrap_or("Pause"),
+            story: self.host.is_some(),
+            story_note: self.story.note.clone(),
+            actions,
+            options,
+            waiting: self.capture.map(|c| {
+                format!(
+                    "Нажмите клавишу или кнопку мыши для «{}». Esc — отмена.",
+                    c.action.label()
+                )
+            }),
+            unbound: unbound.join(", "),
+            note: self.note.clone(),
         }
     }
 
@@ -631,6 +798,7 @@ mod tests {
             banner: 0.0,
             coins: 0,
             file_hud: false,
+            file_menu: false,
             note: None,
             quit: false,
             last: Instant::now(),
@@ -660,6 +828,35 @@ mod tests {
         g.escape();
         assert_eq!(g.menu, Menu::Main);
         g.escape();
+        assert!(!g.menu_open());
+    }
+
+    #[test]
+    fn pause_menu_from_file_drives_the_same_state() {
+        let mut g = ui();
+        g.escape();
+        assert_eq!(g.menu_screen(), Some("Pause"));
+        g.set_menu_screen("Controls");
+        assert_eq!(g.pause_data().screen, "Controls");
+        // «Заменить» у прыжка: меню ждёт клавишу, строка прыжка это показывает.
+        g.pause_command(PauseCommand::Bind(Action::Jump));
+        assert!(g.capturing());
+        let d = g.pause_data();
+        let jump = d.actions.iter().find(|a| a.action == Action::Jump).unwrap();
+        assert!(jump.waiting && jump.keys.starts_with("нажмите"));
+        assert!(d.waiting.is_some_and(|w| w.contains("Прыжок")));
+        g.capture_key(KeyCode::KeyK);
+        assert_eq!(g.controls().action(KeyCode::KeyK), Some(Action::Jump));
+        // Настройка поведения листается по кругу.
+        let before = g.pause_data().options[1];
+        g.pause_command(PauseCommand::NextOption(1));
+        assert_ne!(g.pause_data().options[1], before);
+        g.pause_command(PauseCommand::ResetControls);
+        assert_eq!(g.pause_data().options[1], before);
+        // «Назад» в файле ведёт на первый экран, «Продолжить» — в игру.
+        g.set_menu_screen("Pause");
+        assert_eq!(g.menu_screen(), Some("Pause"));
+        g.pause_command(PauseCommand::Resume);
         assert!(!g.menu_open());
     }
 

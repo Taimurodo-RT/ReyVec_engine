@@ -9,6 +9,11 @@
 //!   `game.hero.hp`, `game.hero.hp_max`, `game.hero.coins`, `game.hero.hurt`. Пока он
 //!   читается без ошибок, старые сердечки на egui не рисуются.
 //!
+//! - `ui/pause.rui` — меню паузы и «Управление» в сцене с героем (И.4в): Esc открывает,
+//!   мир стоит. Состояние меню (какой экран, ждём ли клавишу, сами клавиши) хранит
+//!   [`crate::game_ui::GameUi`], экран только показывает его и сообщает о нажатиях.
+//!   Пока файл читается без ошибок, меню на egui не рисуется.
+//!
 //! Экран читается вместе с темами и стилями из его `head` и с языками из `ui/lang`;
 //! любой из этих файлов перечитывается, когда меняется (проверка раз в четверть
 //! секунды), так что правка сразу видна в окне. Если в файле ошибка, вместо экрана видна
@@ -19,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use reyvec_scene::DebugCommand;
+use reyvec_scene::game::Action;
 use reyvec_script::{CommandSink, Scripts};
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
@@ -27,16 +33,21 @@ use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiScreen};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::controls::MenuAction;
+use crate::game_ui::{PauseCommand, PauseData};
+
 /// Экраны и подключённые файлы, если папки репозитория нет рядом (собранная программа
 /// на другом ПК).
 const BUILT_IN: &[(&str, &str)] = &[
     ("demo.rui", include_str!("../../../ui/demo.rui")),
     ("hud.rui", include_str!("../../../ui/hud.rui")),
+    ("pause.rui", include_str!("../../../ui/pause.rui")),
 ];
 const BUILT_IN_FILES: &[(&str, &str)] = &[
     ("themes/base", include_str!("../../../ui/themes/base.rui")),
     ("styles/demo", include_str!("../../../ui/styles/demo.rui")),
     ("styles/hud", include_str!("../../../ui/styles/hud.rui")),
+    ("styles/pause", include_str!("../../../ui/styles/pause.rui")),
 ];
 const BUILT_IN_SCRIPT: &str = include_str!("../../../ui/demo.luau");
 const BUILT_IN_LANGS: &[(&str, &str)] = &[
@@ -268,7 +279,36 @@ pub(crate) enum Request {
     /// Ползунок громкости и переключатель музыки в «Настройках» (И.3в).
     Volume(f32),
     Music(bool),
+    /// Кнопка меню паузы (И.4в).
+    Pause(PauseCommand),
+    /// Меню паузы перешло на этот экран (`open(Controls)`, `back()`).
+    PauseScreen(&'static str),
 }
+
+/// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
+const PAUSE_SCREENS: &[&str] = &["Pause", "Controls"];
+
+/// Действия героя в `ui/pause.rui`: `bind(jump)`, данные `settings.controls.jump`.
+fn action_id(a: Action) -> &'static str {
+    match a {
+        Action::Left => "left",
+        Action::Right => "right",
+        Action::Up => "up",
+        Action::Down => "down",
+        Action::Jump => "jump",
+        Action::Dash => "dash",
+        Action::Attack => "attack",
+        Action::Grab => "grab",
+    }
+}
+
+/// Настройки поведения в `ui/pause.rui` по порядку `controls::OPTIONS`:
+/// `next_option(aim)`, данные `settings.controls.aim`.
+const OPTION_IDS: &[&str] = &["aim", "camera"];
+
+/// Свои действия кнопок меню паузы и подсказка, как их писать.
+const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
+                             save_story(), load_story(), close(), quit()";
 
 /// Команды для функций `ui/demo.luau`: `ui.close()`, `game.respawn()`.
 const UI_COMMANDS: &[&str] = &[
@@ -287,6 +327,9 @@ pub(crate) struct RuiDemo {
     shown: bool,
     demo: Page,
     hud: Page,
+    /// Меню паузы (И.4в) и было ли оно видно в прошлом кадре.
+    pause: Page,
+    pause_open: bool,
     choice: Choice,
     /// Функции кнопок из `ui/demo.luau` (И.3б) и куда они складывают команды.
     scripts: Scripts,
@@ -303,6 +346,8 @@ impl RuiDemo {
             shown: false,
             demo: Page::new("demo.rui", 1),
             hud: Page::new("hud.rui", 2),
+            pause: Page::new("pause.rui", 3),
+            pause_open: false,
             choice: Choice {
                 theme: None,
                 lang: MAIN_LANG.to_owned(),
@@ -325,6 +370,7 @@ impl RuiDemo {
         }
         demo.demo.load(&demo.dir, &demo.choice);
         demo.hud.load(&demo.dir, &demo.choice);
+        demo.pause.load(&demo.dir, &demo.choice);
         demo
     }
 
@@ -451,6 +497,143 @@ impl RuiDemo {
         self.hud.ready()
     }
 
+    /// Меню паузы из `ui/pause.rui` прочитано без ошибок: окно egui не нужно.
+    pub(crate) fn pause_ready(&self) -> bool {
+        self.pause.ready()
+    }
+
+    /// Клавиша меню паузы (стрелки, W и S, Enter): выбор кнопки и нажатие. Esc сюда не
+    /// приходит: «назад» по меню делает игра сама.
+    pub(crate) fn pause_key(&mut self, key: MenuAction) {
+        if !self.pause_open || !self.pause.ready() {
+            return;
+        }
+        let Some(screen) = self.pause.screen.as_mut() else {
+            return;
+        };
+        let k = match key {
+            MenuAction::Up => UiKey::Prev,
+            MenuAction::Down => UiKey::Next,
+            MenuAction::Select => UiKey::Activate,
+            MenuAction::Back => return,
+        };
+        if let Some(UiEvent::Click { actions, .. }) = screen.key(k) {
+            self.run_pause(&actions);
+        }
+    }
+
+    /// Мышь для меню паузы. `true` — событие забрал интерфейс.
+    fn pause_event(&mut self, event: &WindowEvent, offset: [f32; 2]) -> bool {
+        let Some(screen) = self.pause.screen.as_mut() else {
+            return false;
+        };
+        let event = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                screen.pointer_move([position.x as f32 - offset[0], position.y as f32 - offset[1]]);
+                return false;
+            }
+            WindowEvent::CursorLeft { .. } => {
+                screen.pointer_leave();
+                return false;
+            }
+            WindowEvent::MouseWheel { .. } => return screen.pointer_over(),
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => return screen.pointer_down(),
+                ElementState::Released => match screen.pointer_up() {
+                    Some(e) => e,
+                    None => return false,
+                },
+            },
+            _ => return false,
+        };
+        let UiEvent::Click { name, actions } = event;
+        tracing::info!("интерфейс: меню паузы, нажата кнопка «{name}»");
+        self.run_pause(&actions);
+        true
+    }
+
+    /// Действия кнопки меню паузы: всё, что меняет игру, уходит ей просьбами.
+    fn run_pause(&mut self, actions: &[UiAction]) {
+        for a in actions {
+            let arg = match a.args.first() {
+                Some(Value::Name(n) | Value::Text(n)) => n.as_str(),
+                _ => "",
+            };
+            let cmd = match a.name.as_str() {
+                // Экран уже перешёл сам; куда — игра узнает ниже.
+                "open" | "back" => continue,
+                "close" => PauseCommand::Resume,
+                "quit" => {
+                    self.requests.push(Request::Quit);
+                    continue;
+                }
+                "log" => {
+                    let text: Vec<String> =
+                        a.args.iter().map(|v| script_text(&to_script(v))).collect();
+                    tracing::info!("интерфейс: {}", text.join(" "));
+                    continue;
+                }
+                "next_lang" => {
+                    self.next_lang();
+                    continue;
+                }
+                "next_theme" => {
+                    self.cycle_theme();
+                    continue;
+                }
+                "bind" | "add_key" => {
+                    let Some(action) = Action::ALL.into_iter().find(|x| action_id(*x) == arg)
+                    else {
+                        let known: Vec<&str> = Action::ALL.into_iter().map(action_id).collect();
+                        self.pause.show_text(&format!(
+                            "pause.rui, {}: {}(действие) — одно из: {}",
+                            a.pos,
+                            a.name,
+                            known.join(", ")
+                        ));
+                        return;
+                    };
+                    if a.name == "bind" {
+                        PauseCommand::Bind(action)
+                    } else {
+                        PauseCommand::AddKey(action)
+                    }
+                }
+                "next_option" => match OPTION_IDS.iter().position(|o| *o == arg) {
+                    Some(i) => PauseCommand::NextOption(i),
+                    None => {
+                        self.pause.show_text(&format!(
+                            "pause.rui, {}: next_option(настройка) — одна из: {}",
+                            a.pos,
+                            OPTION_IDS.join(", ")
+                        ));
+                        return;
+                    }
+                },
+                "reset_controls" => PauseCommand::ResetControls,
+                "save_story" => PauseCommand::SaveStory,
+                "load_story" => PauseCommand::LoadStory,
+                other => {
+                    self.pause.show_text(&format!(
+                        "pause.rui, {}: такого действия у меню паузы нет: {other}(). Есть: {PAUSE_ACTIONS}",
+                        a.pos
+                    ));
+                    return;
+                }
+            };
+            self.requests.push(Request::Pause(cmd));
+        }
+        if let Some(s) = self.pause.screen.as_ref()
+            && let Some(name) = PAUSE_SCREENS.iter().find(|n| **n == s.current())
+        {
+            self.requests.push(Request::PauseScreen(name));
+        }
+    }
+
     /// F4: следующая тема из подключённых. Ничего не делает, пока экран спрятан.
     pub(crate) fn next_theme(&mut self) {
         if self.shown {
@@ -473,10 +656,12 @@ impl RuiDemo {
         match screen.set_theme(&next) {
             Ok(_) => {
                 tracing::info!("интерфейс: тема {next}");
-                if let Some(hud) = self.hud.screen.as_mut()
-                    && let Err(e) = hud.set_theme(&next)
-                {
-                    self.hud.show_error(&e);
+                for page in [&mut self.hud, &mut self.pause] {
+                    if let Some(s) = page.screen.as_mut()
+                        && let Err(e) = s.set_theme(&next)
+                    {
+                        page.show_error(&e);
+                    }
                 }
                 self.choice.theme = Some(next);
             }
@@ -494,7 +679,7 @@ impl RuiDemo {
             return;
         };
         let next = langs[(now + 1) % langs.len()].clone();
-        for page in [&mut self.demo, &mut self.hud] {
+        for page in [&mut self.demo, &mut self.hud, &mut self.pause] {
             if let Some(s) = page.screen.as_mut()
                 && let Err(e) = s.set_lang(&next)
             {
@@ -508,7 +693,23 @@ impl RuiDemo {
     /// Мышь и клавиатура для экрана (И.2б). `offset` — где в окне левый верхний угол
     /// картинки, поверх которой нарисован интерфейс; `shift` — зажат ли Shift. `true` —
     /// событие забрал интерфейс (наведение мыши не забирает, оно нужно и камере).
-    pub(crate) fn on_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
+    ///
+    /// `pause` — меню паузы ждёт мышь (оно открыто и не ждёт клавишу для назначения):
+    /// что не забрало меню F3, достаётся ему.
+    pub(crate) fn on_event(
+        &mut self,
+        event: &WindowEvent,
+        offset: [f32; 2],
+        shift: bool,
+        pause: bool,
+    ) -> bool {
+        if self.demo_event(event, offset, shift) {
+            return true;
+        }
+        pause && self.pause_open && self.pause.ready() && self.pause_event(event, offset)
+    }
+
+    fn demo_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
         if !self.shown || self.demo.error.is_some() {
             return false;
         }
@@ -592,6 +793,7 @@ impl RuiDemo {
         viewport: [f32; 2],
         hero: Option<HeroData>,
         sound: SoundSettings,
+        pause: Option<&PauseData>,
     ) -> Vec<Layer<'_>> {
         if self.scripts_checked.elapsed() >= POLL {
             self.scripts_checked = Instant::now();
@@ -631,8 +833,56 @@ impl RuiDemo {
         if self.shown {
             layers.extend(self.demo.frame(&self.dir, viewport, &self.choice));
         }
+        // Меню паузы — выше всех: пока оно открыто, мир стоит.
+        match pause {
+            Some(p) => {
+                if let Some(s) = self.pause.screen.as_mut() {
+                    show_pause(s, p, !self.pause_open);
+                }
+                self.pause_open = true;
+                layers.extend(self.pause.frame(&self.dir, viewport, &self.choice));
+            }
+            None => self.pause_open = false,
+        }
         layers
     }
+}
+
+/// Меню паузы показывает то, что знает игра: экран, клавиши, настройки, строки
+/// под ними. `opened` — меню только что открыли: с первого экрана и с въездом.
+fn show_pause(s: &mut UiScreen, p: &PauseData, opened: bool) {
+    if opened {
+        while s.back() {}
+        s.show(PAUSE_SCREENS[0]);
+        s.restart_enter();
+    }
+    if s.current() != p.screen {
+        // Esc из «Управления» — назад; иначе открыть экран так, чтобы back() вернул.
+        if !(s.can_go_back() && s.back() && s.current() == p.screen) {
+            s.open(p.screen);
+        }
+    }
+    s.set_flag("game.story.on", p.story);
+    let (note, bad) = p.story_note.clone().unwrap_or_default();
+    s.set_text("game.story.note", &note);
+    s.set_flag("game.story.bad", bad);
+    for a in &p.actions {
+        let id = action_id(a.action);
+        s.set_text(&format!("settings.controls.{id}"), &a.keys);
+        s.set_number(&format!("settings.controls.{id}_count"), a.count as f64);
+        s.set_flag(&format!("settings.controls.{id}_wait"), a.waiting);
+    }
+    for (id, choice) in OPTION_IDS.iter().zip(&p.options) {
+        s.set_text(&format!("settings.controls.{id}"), choice);
+    }
+    s.set_text(
+        "settings.controls.waiting",
+        p.waiting.as_deref().unwrap_or(""),
+    );
+    s.set_text("settings.controls.unbound", &p.unbound);
+    let (note, bad) = p.note.clone().unwrap_or_default();
+    s.set_text("settings.controls.note", &note);
+    s.set_flag("settings.controls.bad", bad);
 }
 
 /// Значение из скобок кнопки для Luau: числа, строки, да/нет.
@@ -863,14 +1113,156 @@ mod tests {
             volume: 1.0,
             music: true,
         };
-        assert_eq!(demo.frame([1920.0, 1080.0], Some(hero), sound).len(), 1);
-        assert!(demo.frame([1920.0, 1080.0], None, sound).is_empty());
+        assert_eq!(
+            demo.frame([1920.0, 1080.0], Some(hero), sound, None).len(),
+            1
+        );
+        assert!(demo.frame([1920.0, 1080.0], None, sound, None).is_empty());
         demo.toggle();
         // Меню F3 рисуется над полоской здоровья, а не вместо неё.
-        let layers = demo.frame([1920.0, 1080.0], Some(hero), sound);
+        let layers = demo.frame([1920.0, 1080.0], Some(hero), sound, None);
         assert_eq!(layers.len(), 2);
         assert_eq!(layers[0].2 >> 60, 2, "снизу полоска здоровья");
         assert_eq!(layers[1].2 >> 60, 1, "сверху меню");
+        // Пауза — выше всех.
+        let layers = demo.frame([1920.0, 1080.0], Some(hero), sound, Some(&pause_data()));
+        assert_eq!(layers.len(), 3);
+        assert_eq!(layers[2].2 >> 60, 3, "сверху меню паузы");
+    }
+
+    fn pause_data() -> PauseData {
+        PauseData {
+            screen: "Pause",
+            story: false,
+            story_note: None,
+            actions: Action::ALL
+                .into_iter()
+                .map(|action| crate::game_ui::ActionKeys {
+                    action,
+                    keys: "A  /  ←".into(),
+                    count: if action == Action::Jump { 4 } else { 2 },
+                    waiting: false,
+                })
+                .collect(),
+            options: vec!["в сторону курсора", "средняя кнопка"],
+            waiting: None,
+            unbound: String::new(),
+            note: None,
+        }
+    }
+
+    fn sound() -> SoundSettings {
+        SoundSettings {
+            volume: 1.0,
+            music: false,
+        }
+    }
+
+    /// Имена кнопок меню паузы в кадре.
+    fn pause_buttons(demo: &mut RuiDemo) -> Vec<(String, [f32; 4])> {
+        let s = demo.pause.screen.as_mut().unwrap();
+        s.draw([1920.0, 1080.0])
+            .targets
+            .iter()
+            .map(|t| (t.name.clone(), t.rect))
+            .collect()
+    }
+
+    #[test]
+    fn pause_menu_from_file_asks_the_game() {
+        let mut demo = RuiDemo::new();
+        assert!(demo.pause_ready(), "ui/pause.rui читается");
+        let mut p = pause_data();
+        assert_eq!(
+            demo.frame([1920.0, 1080.0], None, sound(), Some(&p)).len(),
+            1
+        );
+        let names: Vec<String> = pause_buttons(&mut demo).into_iter().map(|b| b.0).collect();
+        assert_eq!(names, ["Продолжить", "Управление", "Выйти из программы"]);
+        // Сюжет есть — видны его кнопки.
+        p.story = true;
+        demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
+        assert_eq!(pause_buttons(&mut demo).len(), 5);
+        // Стрелка вниз выбирает первую кнопку, Enter нажимает: «Продолжить».
+        demo.pause_key(MenuAction::Down);
+        demo.pause_key(MenuAction::Select);
+        assert_eq!(
+            demo.take_requests(),
+            [
+                Request::Pause(PauseCommand::Resume),
+                Request::PauseScreen("Pause")
+            ]
+        );
+        // «Управление»: экран перешёл сам, игра узнаёт об этом.
+        demo.pause_key(MenuAction::Down);
+        demo.pause_key(MenuAction::Select);
+        assert_eq!(demo.take_requests(), [Request::PauseScreen("Controls")]);
+        p.screen = "Controls";
+        demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
+        let s = demo.pause.screen.as_ref().unwrap();
+        assert_eq!(s.current(), "Controls");
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        let buttons = pause_buttons(&mut demo);
+        // 8 «Заменить», 8 «Добавить», 2 настройки, 2 внизу.
+        assert_eq!(buttons.len(), 8 + 8 + 2 + 2, "{buttons:?}");
+        for (name, r) in &buttons {
+            assert!(
+                r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 1920.0 && r[3] <= 1080.0,
+                "«{name}» за краем окна: {r:?}"
+            );
+        }
+        // Первая кнопка — «Заменить» у «Влево».
+        demo.pause_key(MenuAction::Down);
+        demo.pause_key(MenuAction::Select);
+        assert_eq!(
+            demo.take_requests(),
+            [
+                Request::Pause(PauseCommand::Bind(Action::Left)),
+                Request::PauseScreen("Controls")
+            ]
+        );
+        // Esc в игре вернул меню на первый экран: экран файла идёт следом.
+        p.screen = "Pause";
+        demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
+        assert_eq!(demo.pause.screen.as_ref().unwrap().current(), "Pause");
+        // Меню закрыли и открыли из «Управления»: снова с первого экрана.
+        p.screen = "Controls";
+        demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        demo.pause.screen.as_mut().unwrap().open("Controls");
+        p.screen = "Pause";
+        demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
+        let s = demo.pause.screen.as_ref().unwrap();
+        assert_eq!(s.current(), "Pause");
+        assert!(!s.can_go_back());
+    }
+
+    #[test]
+    fn pause_menu_actions_need_known_names() {
+        let mut demo = RuiDemo::new();
+        let action = |name: &str, arg: &str| UiAction {
+            name: name.into(),
+            args: vec![Value::Name(arg.into())],
+            pos: Default::default(),
+        };
+        demo.run_pause(&[action("add_key", "grab"), action("next_option", "camera")]);
+        let got = demo.take_requests();
+        assert_eq!(got[0], Request::Pause(PauseCommand::AddKey(Action::Grab)));
+        assert_eq!(got[1], Request::Pause(PauseCommand::NextOption(1)));
+        demo.run_pause(&[action("bind", "fly")]);
+        assert!(
+            demo.pause.error.is_some(),
+            "неизвестное действие — плашка ошибки"
+        );
+    }
+
+    #[test]
+    fn built_in_pause_parses_in_both_languages() {
+        let mut s = built_in("pause.rui");
+        assert!(!s.draw([1920.0, 1080.0]).quads.is_empty());
+        s.set_lang("en").expect("английский");
+        assert!(s.open("Controls"));
+        assert!(!s.draw([1280.0, 720.0]).quads.is_empty());
     }
 
     #[test]
