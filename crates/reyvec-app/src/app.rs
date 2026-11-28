@@ -916,7 +916,7 @@ impl App {
         let rui = self
             .rui_demo
             .frame([ui_size[0] as f32, ui_size[1] as f32], hero, sound);
-        if let Err(e) = renderer.set_game_ui(rui) {
+        if let Err(e) = renderer.set_game_ui(&rui) {
             tracing::warn!("интерфейс игры не загрузился на видеокарту: {e}");
         }
         match renderer.render([size.width, size.height], time, ui) {

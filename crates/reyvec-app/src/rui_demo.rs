@@ -238,7 +238,9 @@ impl Page {
     }
 }
 
-type Draw<'a> = Option<(&'a UiDraw, &'a GlyphAtlas, u64)>;
+/// Слой для видеокарты: список рисования, атлас букв и ключ атласа.
+pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
+type Draw<'a> = Option<Layer<'a>>;
 
 /// Что игрок выбрал: сохраняется, когда файлы перечитываются.
 struct Choice {
@@ -521,6 +523,16 @@ impl RuiDemo {
                     None => return false,
                 },
             },
+            // Esc снимает верхний экран стопки: из «Настроек» — в меню, из меню — в игру.
+            WindowEvent::KeyboardInput { event: key, .. }
+                if key.state == ElementState::Pressed
+                    && key.logical_key == Key::Named(NamedKey::Escape) =>
+            {
+                if !screen.back() {
+                    self.shown = false;
+                }
+                return true;
+            }
             WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
                 let k = match &key.logical_key {
                     Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
@@ -559,14 +571,14 @@ impl RuiDemo {
 
     /// Что рисовать в этом кадре: список, атлас и ключ атласа. `None` — рисовать нечего.
     /// `viewport` — размер картинки, поверх которой рисуется интерфейс (пиксели);
-    /// `hero` — данные героя, если в сцене он есть. Меню F3 закрывает полоску здоровья:
-    /// стопка из нескольких экранов — шаг И.4.
+    /// `hero` — данные героя, если в сцене он есть. Слои снизу вверх: полоска здоровья,
+    /// над ней меню F3 (И.4а).
     pub(crate) fn frame(
         &mut self,
         viewport: [f32; 2],
         hero: Option<HeroData>,
         sound: SoundSettings,
-    ) -> Draw<'_> {
+    ) -> Vec<Layer<'_>> {
         if self.scripts_checked.elapsed() >= POLL {
             self.scripts_checked = Instant::now();
             if self.scripts.reload_changed() > 0 {
@@ -575,31 +587,37 @@ impl RuiDemo {
                 }
             }
         }
-        if self.shown {
-            if let Some(s) = self.demo.screen.as_mut() {
-                // Имена языка и темы для экрана «Настройки»: settings.lang, settings.theme.
-                let lang = s
-                    .languages()
-                    .find(|(c, _)| *c == self.choice.lang)
-                    .map_or_else(|| self.choice.lang.clone(), |(_, n)| n.to_owned());
-                let theme = s.theme().unwrap_or("—").to_owned();
-                s.set_text("settings.lang", &lang);
-                s.set_text("settings.theme", &theme);
-                // Связь в обе стороны: громкость и музыка — из игры, их же меняют ползунок
-                // и переключатель. Музыку, включённую клавишей O, экран видит сам.
-                s.set_number("settings.audio.volume", f64::from(sound.volume));
-                s.set_flag("settings.audio.music", sound.music);
+        if self.shown
+            && let Some(s) = self.demo.screen.as_mut()
+        {
+            // Имена языка и темы для экрана «Настройки»: settings.lang, settings.theme.
+            let lang = s
+                .languages()
+                .find(|(c, _)| *c == self.choice.lang)
+                .map_or_else(|| self.choice.lang.clone(), |(_, n)| n.to_owned());
+            let theme = s.theme().unwrap_or("—").to_owned();
+            s.set_text("settings.lang", &lang);
+            s.set_text("settings.theme", &theme);
+            // Связь в обе стороны: громкость и музыка — из игры, их же меняют ползунок
+            // и переключатель. Музыку, включённую клавишей O, экран видит сам.
+            s.set_number("settings.audio.volume", f64::from(sound.volume));
+            s.set_flag("settings.audio.music", sound.music);
+        }
+        // Стопка слоёв (И.4а): снизу полоска здоровья, над ней меню F3.
+        let mut layers = Vec::new();
+        if let Some(hero) = hero {
+            if let Some(s) = self.hud.screen.as_mut() {
+                s.set_number("game.hero.hp", f64::from(hero.hp));
+                s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
+                s.set_number("game.hero.coins", f64::from(hero.coins));
+                s.set_flag("game.hero.hurt", hero.hurt);
             }
-            return self.demo.frame(&self.dir, viewport, &self.choice);
+            layers.extend(self.hud.frame(&self.dir, viewport, &self.choice));
         }
-        let hero = hero?;
-        if let Some(s) = self.hud.screen.as_mut() {
-            s.set_number("game.hero.hp", f64::from(hero.hp));
-            s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
-            s.set_number("game.hero.coins", f64::from(hero.coins));
-            s.set_flag("game.hero.hurt", hero.hurt);
+        if self.shown {
+            layers.extend(self.demo.frame(&self.dir, viewport, &self.choice));
         }
-        self.hud.frame(&self.dir, viewport, &self.choice)
+        layers
     }
 }
 
@@ -816,6 +834,29 @@ mod tests {
         assert!(!demo.shown, "меню закрылось");
         demo.run(&[action("quit", Vec::new())]);
         assert_eq!(demo.take_requests(), vec![Request::Quit]);
+    }
+
+    #[test]
+    fn hud_stays_under_the_menu() {
+        let mut demo = RuiDemo::new();
+        let hero = HeroData {
+            hp: 3,
+            hp_max: 5,
+            coins: 1,
+            hurt: false,
+        };
+        let sound = SoundSettings {
+            volume: 1.0,
+            music: true,
+        };
+        assert_eq!(demo.frame([1920.0, 1080.0], Some(hero), sound).len(), 1);
+        assert!(demo.frame([1920.0, 1080.0], None, sound).is_empty());
+        demo.toggle();
+        // Меню F3 рисуется над полоской здоровья, а не вместо неё.
+        let layers = demo.frame([1920.0, 1080.0], Some(hero), sound);
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].2 >> 60, 2, "снизу полоска здоровья");
+        assert_eq!(layers[1].2 >> 60, 1, "сверху меню");
     }
 
     #[test]
