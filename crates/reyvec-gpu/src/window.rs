@@ -1178,12 +1178,13 @@ impl WindowRenderer {
         self.needs_recreate = true;
     }
 
-    /// Интерфейс игры для следующих кадров (решение 0022): список рисования экрана
+    /// Интерфейс игры для следующих кадров (решение 0022): списки рисования экранов
     /// `reyvec-ui`, атлас его букв и номер версии файла (`key`). Атлас загружается на
-    /// видеокарту, только когда `key` поменялся. `None` — интерфейса нет.
+    /// видеокарту, только когда `key` поменялся. Слоёв несколько, снизу вверх (полоска
+    /// здоровья под меню); пусто — интерфейса нет.
     pub fn set_game_ui(
         &mut self,
-        ui: Option<(&reyvec_ui::UiDraw, &reyvec_text::GlyphAtlas, u64)>,
+        ui: &[(&reyvec_ui::UiDraw, &reyvec_text::GlyphAtlas, u64)],
     ) -> Result<(), GpuError> {
         match (self.game_ui.as_mut(), self.resources.as_mut()) {
             (Some(r), Some(res)) => r.set(&self.ctx, res, ui),
