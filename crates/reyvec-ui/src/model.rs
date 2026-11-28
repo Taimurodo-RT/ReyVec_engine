@@ -97,6 +97,67 @@ pub struct Look {
     pub value: f32,
     /// У `Slider` и `Toggle`: цвет кружка, который тянут.
     pub knob: Option<Color>,
+    /// `.transition(…)` (И.4б): за сколько секунд вид плавно перетекает в новый и какие
+    /// свойства ([`ANIMATED`], биты по порядку); 0 — сразу.
+    pub transition: f32,
+    pub transition_mask: u8,
+    /// `.enter(right, 0.3)`: как блок появляется, когда его экран открыли.
+    pub enter: Option<(Enter, f32)>,
+}
+
+/// Свойства, которые умеют плавно меняться: номер в списке — бит в `transition_mask`.
+pub const ANIMATED: &[&str] = &[
+    "background",
+    "border",
+    "opacity",
+    "fill",
+    "value",
+    "knob",
+    "color",
+];
+
+/// Откуда блок въезжает, когда открылся экран; `Fade` — только проявляется.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enter {
+    Fade,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Что видно сейчас, пока вид плавно перетекает (И.4б): `look`/`color` у элемента —
+/// куда он идёт, здесь — откуда и где он сейчас.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anim {
+    pub ready: bool,
+    pub now: Look,
+    pub now_color: Color,
+    from: Look,
+    from_color: Color,
+    target: Look,
+    target_color: Color,
+    t: f32,
+    dur: f32,
+    /// Сколько секунд прошло с открытия экрана (для `.enter`).
+    pub entered: f32,
+}
+
+impl Default for Anim {
+    fn default() -> Self {
+        Self {
+            ready: false,
+            now: Look::default(),
+            now_color: Color::WHITE,
+            from: Look::default(),
+            from_color: Color::WHITE,
+            target: Look::default(),
+            target_color: Color::WHITE,
+            t: 0.0,
+            dur: 0.0,
+            entered: f32::INFINITY,
+        }
+    }
 }
 
 impl Default for Look {
@@ -109,6 +170,9 @@ impl Default for Look {
             fill: None,
             value: 0.0,
             knob: None,
+            transition: 0.0,
+            transition_mask: 0,
+            enter: None,
         }
     }
 }
@@ -175,6 +239,8 @@ pub struct Element {
     pub actions: Vec<Action>,
     /// У `Slider` и `Toggle`: куда в данных игры они смотрят и пишут (`$settings.…`).
     pub bind: Option<Bind>,
+    /// Плавные перемены вида и появление (И.4б).
+    pub anim: Anim,
 }
 
 /// Связь в обе стороны (И.3в): путь в данных и как его меняют.
@@ -260,6 +326,8 @@ const MODIFIERS: &[&str] = &[
     "value",
     "fill",
     "knob",
+    "transition",
+    "enter",
     "font",
     "color",
     "id",
@@ -531,6 +599,50 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         "opacity" => {
             count(1..=1)?;
             el.look.opacity = number(&m.args[0], &what)?.clamp(0.0, 1.0);
+        }
+        // `.transition(0.15)` — всё плавно; `.transition(background, color, 0.15)` — только
+        // названное.
+        "transition" => {
+            let help =
+                ".transition(0.15) или .transition(background, opacity, 0.15): секунды последними";
+            let Some((last, names)) = m.args.split_last() else {
+                return Err(meaning(m.pos, help));
+            };
+            el.look.transition = number(last, help)?.max(0.0);
+            el.look.transition_mask = if names.is_empty() { u8::MAX } else { 0 };
+            for a in names {
+                let bit = match &a.value {
+                    Value::Name(n) => ANIMATED.iter().position(|p| p == n),
+                    _ => None,
+                };
+                match bit {
+                    Some(b) => el.look.transition_mask |= 1 << b,
+                    None => {
+                        let name = match &a.value {
+                            Value::Name(n) => n.clone(),
+                            other => other.kind().to_owned(),
+                        };
+                        return Err(unknown(a.pos, "плавное свойство", &name, ANIMATED, ""));
+                    }
+                }
+            }
+        }
+        "enter" => {
+            count(1..=2)?;
+            let help = ".enter(fade | left | right | top | bottom, секунды): как блок появляется";
+            let kind = match &m.args[0].value {
+                Value::Name(n) => match n.as_str() {
+                    "fade" => Enter::Fade,
+                    "left" => Enter::Left,
+                    "right" => Enter::Right,
+                    "top" => Enter::Top,
+                    "bottom" => Enter::Bottom,
+                    _ => return Err(meaning(m.args[0].pos, help)),
+                },
+                _ => return Err(meaning(m.args[0].pos, help)),
+            };
+            let secs = m.args.get(1).map_or(Ok(0.25), |a| number(a, help))?;
+            el.look.enter = Some((kind, secs.max(0.01)));
         }
         "visible" => {
             count(1..=1)?;
@@ -1466,6 +1578,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         dynamic: 0,
         actions: Vec::new(),
         bind,
+        anim: Anim::default(),
     };
     let (from_styles, own) = styled(ctx, &me, &node.modifiers)?;
     let vars = own_vars(
@@ -1573,6 +1686,7 @@ pub fn screen(
         dynamic: 0,
         actions: Vec::new(),
         bind: None,
+        anim: Anim::default(),
     };
     let (from_styles, own) = styled(&root_ctx, &me, &decl.modifiers)?;
     let vars = own_vars(
@@ -1617,6 +1731,143 @@ pub fn screen(
         kind: decl.kind,
         root,
     })
+}
+
+/// Плавность: быстро в начале, мягко в конце.
+pub fn ease(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    1.0 - (1.0 - x).powi(3)
+}
+
+fn mix(a: f32, b: f32, k: f32) -> f32 {
+    a + (b - a) * k
+}
+
+fn mix_color(a: Color, b: Color, k: f32) -> Color {
+    Color::linear(
+        mix(a.r, b.r, k),
+        mix(a.g, b.g, k),
+        mix(a.b, b.b, k),
+        mix(a.a, b.a, k),
+    )
+}
+
+/// Цвет, которого нет, перетекает как тот же цвет, только прозрачный.
+fn mix_opt(a: Option<Color>, b: Option<Color>, k: f32) -> Option<Color> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(mix_color(a, b, k)),
+        (Some(a), None) => Some(mix_color(a, a.with_alpha(0.0), k)),
+        (None, Some(b)) => Some(mix_color(b.with_alpha(0.0), b, k)),
+        (None, None) => None,
+    }
+}
+
+impl Anim {
+    /// Вид на доле пути `k` от `from` к `target`: только свойства из `mask`, остальное —
+    /// сразу новое.
+    fn blend(&mut self, k: f32, mask: u8) {
+        let on = |bit: usize| mask & (1 << bit) != 0;
+        let (a, b) = (self.from, self.target);
+        let mut now = b;
+        if on(0) {
+            now.background = mix_opt(a.background, b.background, k);
+        }
+        if on(1) {
+            now.border = match (a.border, b.border) {
+                (Some((ca, wa)), Some((cb, wb))) => Some((mix_color(ca, cb, k), mix(wa, wb, k))),
+                (Some((c, w)), None) => Some((mix_color(c, c.with_alpha(0.0), k), w)),
+                (None, Some((c, w))) => Some((mix_color(c.with_alpha(0.0), c, k), w)),
+                (None, None) => None,
+            };
+        }
+        if on(2) {
+            now.opacity = mix(a.opacity, b.opacity, k);
+        }
+        if on(3) {
+            now.fill = mix_opt(a.fill, b.fill, k);
+        }
+        if on(4) {
+            now.value = mix(a.value, b.value, k);
+        }
+        if on(5) {
+            now.knob = mix_opt(a.knob, b.knob, k);
+        }
+        self.now = now;
+        self.now_color = if on(6) {
+            mix_color(self.from_color, self.target_color, k)
+        } else {
+            self.target_color
+        };
+    }
+}
+
+/// После пересчёта вида: где вид поменялся и у блока есть `.transition`, начинается
+/// плавный переход от того, что видно сейчас.
+pub fn begin_transitions(el: &mut Element) {
+    let (look, color) = (el.look, el.color);
+    let a = &mut el.anim;
+    if !a.ready {
+        a.ready = true;
+        (a.now, a.now_color, a.target, a.target_color) = (look, color, look, color);
+    } else if look != a.target || color != a.target_color {
+        if look.transition > 0.0 {
+            (a.from, a.from_color) = (a.now, a.now_color);
+            a.t = 0.0;
+            a.dur = look.transition;
+        } else {
+            (a.now, a.now_color, a.dur) = (look, color, 0.0);
+        }
+        (a.target, a.target_color) = (look, color);
+    }
+    for c in &mut el.children {
+        begin_transitions(c);
+    }
+}
+
+/// Перед пересчётом вида: блоки, у которых ещё нет «что видно сейчас», запоминают свой
+/// нынешний вид — тогда первое же наведение перетекает плавно.
+pub fn prime(el: &mut Element) {
+    if !el.anim.ready {
+        let (look, color) = (el.look, el.color);
+        let a = &mut el.anim;
+        a.ready = true;
+        (a.now, a.now_color, a.target, a.target_color) = (look, color, look, color);
+    }
+    for c in &mut el.children {
+        prime(c);
+    }
+}
+
+/// Время идёт на `dt` секунд. `true` — что-то ещё движется (кадр нужен снова).
+pub fn advance(el: &mut Element, dt: f32) -> bool {
+    let mut moving = false;
+    let a = &mut el.anim;
+    if a.dur > 0.0 && a.t < a.dur {
+        a.t = (a.t + dt).min(a.dur);
+        let k = ease(a.t / a.dur);
+        a.blend(k, el.look.transition_mask);
+        moving |= a.t < a.dur;
+    }
+    if let Some((_, secs)) = el.look.enter
+        && a.entered < secs
+    {
+        a.entered += dt;
+        moving = true;
+    }
+    for c in &mut el.children {
+        moving |= advance(c, dt);
+    }
+    moving
+}
+
+/// Экран открылся: блоки с `.enter` появляются заново.
+pub fn restart_enter(el: &mut Element) {
+    if el.look.enter.is_some() {
+        el.anim.entered = 0.0;
+    }
+    for c in &mut el.children {
+        restart_enter(c);
+    }
 }
 
 #[cfg(test)]

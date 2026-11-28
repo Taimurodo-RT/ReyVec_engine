@@ -1,0 +1,959 @@
+//! Лист персонажа в «Сюжете»: окно персонажа, как в играх.
+//!
+//! Наверху — плашка с портретом-медальоном в цвете персонажа, именем, первой фразой
+//! характера и короткими сведениями (где он в начале игры, с кем знаком, в скольких
+//! диалогах говорит). Ниже две колонки карточек: слева «Характер» и «Как говорит», справа
+//! «Отношения» шкалами, «Распорядок дня» полосой суток, «Разговоры» и «Память». Пояснения
+//! спрятаны в «?» у заголовка карточки, чтобы лист не был стеной текста.
+
+use std::collections::BTreeMap;
+
+use egui::epaint::{Mesh, Vertex, WHITE_UV};
+use egui::{
+    Align2, Color32, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, TextEdit,
+    Ui, vec2,
+};
+use reyvec_story::Node;
+use reyvec_story::life::{Chat, Routine, START_HOUR, routine_at};
+use reyvec_story::rename::Kind;
+
+use super::super::theme::*;
+use super::{
+    FONT_H2, FONT_NOTE, Glyph, StoryUi, glyph_button, inline_title, line_settings, parse_hex,
+    rename_button,
+};
+
+/// Ширина листа: шире обычной заметки, чтобы встали две колонки.
+pub(super) const SHEET: f32 = 1040.0;
+/// Уже этой ширины колонки встают одна под другой.
+const TWO_COLUMNS: f32 = 820.0;
+/// Поперечник портрета-медальона.
+const PORTRAIT: f32 = 96.0;
+/// Шкала отношений рисуется от −10 до 10 (число может быть и больше).
+const RELATION_SPAN: i64 = 10;
+/// Высота полосы суток.
+const DAY_STRIP: f32 = 28.0;
+/// Цвета мест на полосе суток: место всегда получает один и тот же цвет.
+const PLACE_COLORS: [Color32; 8] = [
+    Color32::from_rgb(245, 165, 74),
+    Color32::from_rgb(91, 140, 255),
+    Color32::from_rgb(79, 199, 168),
+    Color32::from_rgb(192, 132, 252),
+    Color32::from_rgb(244, 114, 182),
+    Color32::from_rgb(250, 204, 21),
+    Color32::from_rgb(110, 190, 240),
+    Color32::from_rgb(160, 200, 110),
+];
+
+/// Другой персонаж: имя в коде, имя, цвет.
+pub(super) struct Other {
+    pub id: String,
+    pub name: String,
+    pub color: Color32,
+}
+
+impl StoryUi {
+    /// Лист персонажа. `true` — что-то поменяли.
+    pub(super) fn character_view(&mut self, ui: &mut Ui, id: &str) -> bool {
+        let mut changed = false;
+        let mut rename = false;
+        let others: Vec<Other> = self
+            .story
+            .characters
+            .values()
+            .filter(|o| o.id != id)
+            .map(|o| Other {
+                id: o.id.clone(),
+                name: o.name.clone(),
+                color: parse_hex(&o.color).unwrap_or(TEXT_DIM),
+            })
+            .collect();
+        let dialogs: Vec<String> = self.story.dialogs.keys().cloned().collect();
+        // Кто сам заговаривает с этим персонажем (его разговоры с нами).
+        let incoming: Vec<(String, Color32, String)> = self
+            .story
+            .characters
+            .values()
+            .filter(|o| o.id != id)
+            .flat_map(|o| {
+                o.chats.iter().filter(|ch| ch.with == id).map(|ch| {
+                    (
+                        o.name.clone(),
+                        parse_hex(&o.color).unwrap_or(TEXT_DIM),
+                        ch.dialog.clone(),
+                    )
+                })
+            })
+            .collect();
+        let speaks_in = self
+            .story
+            .dialogs
+            .values()
+            .filter(|d| {
+                d.nodes.iter().any(|n| {
+                    matches!(n, Node::Line { who, .. } | Node::Generate { who, .. } if who == id)
+                })
+            })
+            .count();
+        let Some(c) = self.story.characters.get_mut(id) else {
+            return false;
+        };
+        let color = parse_hex(&c.color).unwrap_or(TEXT_DIM);
+
+        // Плашка: портрет, имя, первая фраза характера, сведения.
+        let bg = ui.painter().add(Shape::Noop);
+        let banner = Frame::NONE
+            .stroke(Stroke::new(LINE, mix(BORDER, color, 0.45)))
+            .corner_radius(RADIUS_L)
+            .inner_margin(Margin::same(18))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    portrait(ui, &c.name, color);
+                    ui.add_space(GAP_XXL + GAP_S);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = GAP_S;
+                        changed |= inline_title(ui, &mut c.name, "Имя персонажа");
+                        let tagline = first_sentence(&c.about);
+                        if !tagline.is_empty() {
+                            ui.label(
+                                RichText::new(tagline)
+                                    .italics()
+                                    .color(TEXT_DIM)
+                                    .size(FONT_NOTE),
+                            );
+                        }
+                        ui.add_space(GAP_XS);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&c.id).monospace().color(MUTED));
+                            rename |= rename_button(ui);
+                            ui.add_space(GAP_L);
+                            let mut rgb = color;
+                            if ui
+                                .color_edit_button_srgba(&mut rgb)
+                                .on_hover_text("Цвет имени в окне диалога и на листе")
+                                .changed()
+                            {
+                                c.color = format!("#{:02X}{:02X}{:02X}", rgb.r(), rgb.g(), rgb.b());
+                                changed = true;
+                            }
+                            ui.label(RichText::new(&c.color).monospace().color(MUTED));
+                        });
+                        ui.add_space(GAP_XS);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = GAP_M;
+                            match routine_at(&c.day, START_HOUR) {
+                                Some(r) => chip(
+                                    ui,
+                                    &format!("в 8:00 — {}", place_doing(r)),
+                                    place_color(&c.day, &r.place),
+                                ),
+                                None => chip(ui, "без распорядка", MUTED),
+                            }
+                            chip(
+                                ui,
+                                &format!("отношений: {}", c.relations.len()),
+                                if c.relations.values().sum::<i64>() >= 0 {
+                                    GOOD
+                                } else {
+                                    BAD
+                                },
+                            );
+                            chip(ui, &format!("разговоров: {}", c.chats.len()), SELECT);
+                            chip(ui, &format!("говорит в диалогах: {speaks_in}"), ACCENT);
+                        });
+                    });
+                });
+            });
+        ui.painter()
+            .set(bg, banner_background(banner.response.rect, color));
+        ui.add_space(GAP_XL);
+
+        // Две колонки карточек (узко — одна под другой).
+        let width = ui.available_width();
+        let reyvec_story::Character {
+            id: cid,
+            about,
+            lines,
+            relations,
+            day,
+            chats,
+            ..
+        } = c;
+        let mut left = |ui: &mut Ui| {
+            let mut changed = sheet_card(
+                ui,
+                color,
+                "Характер",
+                "Кто он, как говорит, чего хочет, что знает. Это читает автор, а позже и \
+                 модель для живых реплик (Сю.10). Первая фраза видна на плашке наверху.",
+                |ui| {
+                    ui.add(
+                        TextEdit::multiline(about)
+                            .frame(Frame::NONE)
+                            .font(FontId::proportional(FONT_NOTE))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(7)
+                            .hint_text("Ворчливый, но добрый кузнец деревни…"),
+                    )
+                    .changed()
+                },
+            );
+            ui.add_space(GAP_XL);
+            changed |= sheet_card(
+                ui,
+                KIND_SCRIPT,
+                "Как говорит",
+                "Настройки реплик этого персонажа по умолчанию: вид окна, настроение \
+                 портрета, голос, камера и пауза. Диалог и сама реплика могут их поменять.",
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = GAP_XS;
+                    line_settings(ui, lines, "char")
+                },
+            );
+            changed
+        };
+        let mut right = |ui: &mut Ui| {
+            let mut changed = sheet_card(
+                ui,
+                GOOD,
+                "Отношения",
+                "Как персонаж относится к другим в начале игры: 0 — никак, больше — лучше, \
+                 меньше — хуже. Щёлкни или тяни по шкале, точное число — справа. В игре \
+                 меняются событием «relation.add», условия читают relation.кто.к_кому.",
+                |ui| relations_edit(ui, relations, &others),
+            );
+            ui.add_space(GAP_XL);
+            changed |= sheet_card(
+                ui,
+                ACCENT,
+                "Распорядок дня",
+                "С какого часа где персонаж и чем занят. День идёт по кругу: до первой \
+                 строки действует последняя. Игра начинается в 8 утра, час игры — минута. \
+                 Скрипты читают место так: npc.place(\"кто\").",
+                |ui| day_edit(ui, day),
+            );
+            ui.add_space(GAP_XL);
+            changed |= sheet_card(
+                ui,
+                SELECT,
+                "Разговоры с другими",
+                "Когда оба в одном месте по распорядку, диалог идёт сам, без игрока. Его \
+                 события меняют мир и память; если кто-то из двоих рядом с героем — \
+                 реплики слышно.",
+                |ui| chats_edit(ui, chats, &others, &dialogs, &incoming),
+            );
+            ui.add_space(GAP_XL);
+            sheet_card(
+                ui,
+                KIND_PLAYER,
+                "Память",
+                "Неважное забывается: важность 1 — через 10 минут игры, 10 — никогда. \
+                 Не больше 64 фактов, вытесняется самый слабый.",
+                |ui| {
+                    ui.label(
+                        RichText::new(
+                            "В игре персонаж запоминает факты: событие «memory.add» в \
+                             диалоге (кто, имя факта, текст, важность 1–10) или \
+                             npc.remember в скрипте.",
+                        )
+                        .color(TEXT_DIM)
+                        .size(FONT_BODY),
+                    );
+                    ui.add_space(GAP_S);
+                    ui.label(RichText::new("Условия читают:").color(MUTED));
+                    code_chip(ui, &format!("memory.{cid}.ruda_prinesena"));
+                    code_chip(ui, &format!("relation.{cid}.hero >= 2"));
+                },
+            );
+            changed
+        };
+        if width >= TWO_COLUMNS {
+            let gap = GAP_XXL;
+            let left_w = ((width - gap) * 0.42).floor();
+            let right_w = width - gap - left_w;
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(left_w);
+                    changed |= left(ui);
+                });
+                ui.add_space(gap);
+                ui.vertical(|ui| {
+                    ui.set_width(right_w);
+                    changed |= right(ui);
+                });
+            });
+        } else {
+            changed |= left(ui);
+            ui.add_space(GAP_XL);
+            changed |= right(ui);
+        }
+        if rename {
+            self.ask_rename(Kind::Character, id);
+        }
+        changed
+    }
+}
+
+/// Портрет-медальон: круг в цвете персонажа с первыми буквами имени.
+fn portrait(ui: &mut Ui, name: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(PORTRAIT, PORTRAIT), Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    let r = PORTRAIT / 2.0;
+    p.circle_filled(c + vec2(0.0, 3.0), r, Color32::from_black_alpha(90));
+    p.circle_filled(c, r, mix(CARD, color, 0.28));
+    p.circle_filled(c, r * 0.82, mix(BG, color, 0.18));
+    p.circle_stroke(c, r - 1.5, Stroke::new(3.0, color));
+    p.circle_stroke(c, r * 0.82, Stroke::new(LINE, color.gamma_multiply(0.5)));
+    p.text(
+        c,
+        Align2::CENTER_CENTER,
+        initials(name),
+        FontId::proportional(PORTRAIT * 0.36),
+        Color32::WHITE,
+    );
+}
+
+/// Первые буквы имени (до двух слов): «Кузнец Борис» → «КБ».
+fn initials(name: &str) -> String {
+    let s: String = name
+        .split_whitespace()
+        .take(2)
+        .filter_map(|w| w.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect();
+    if s.is_empty() { "?".into() } else { s }
+}
+
+/// Первая фраза текста (до точки, «!» или «?»), не длиннее 120 знаков.
+fn first_sentence(text: &str) -> String {
+    let t = text.trim();
+    let end = t
+        .char_indices()
+        .find(|(_, ch)| matches!(ch, '.' | '!' | '?' | '\n'))
+        .map_or(t.len(), |(i, ch)| i + ch.len_utf8());
+    let s = t[..end].trim().trim_end_matches('\n');
+    if s.chars().count() > 120 {
+        let cut: String = s.chars().take(118).collect();
+        format!("{cut}…")
+    } else {
+        s.to_string()
+    }
+}
+
+/// Фон плашки: слева цвет персонажа, к правому краю он тает.
+fn banner_background(rect: Rect, color: Color32) -> Shape {
+    let r = rect.shrink(LINE);
+    let left = mix(CARD, color, 0.22);
+    let right = CARD;
+    let radius = f32::from(RADIUS_L) - LINE;
+    let color_at = |x: f32| {
+        mix(
+            left,
+            right,
+            ((x - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0),
+        )
+    };
+    let mut mesh = Mesh::default();
+    let mut quad = |q: Rect| {
+        let i = mesh.vertices.len() as u32;
+        for pos in [
+            q.left_top(),
+            q.right_top(),
+            q.right_bottom(),
+            q.left_bottom(),
+        ] {
+            mesh.vertices.push(Vertex {
+                pos,
+                uv: WHITE_UV,
+                color: color_at(pos.x),
+            });
+        }
+        mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+    };
+    // Середина во всю ширину и полосы сверху и снизу между скруглениями.
+    quad(Rect::from_min_max(
+        Pos2::new(r.left(), r.top() + radius),
+        Pos2::new(r.right(), r.bottom() - radius),
+    ));
+    quad(Rect::from_min_max(
+        Pos2::new(r.left() + radius, r.top()),
+        Pos2::new(r.right() - radius, r.top() + radius),
+    ));
+    quad(Rect::from_min_max(
+        Pos2::new(r.left() + radius, r.bottom() - radius),
+        Pos2::new(r.right() - radius, r.bottom()),
+    ));
+    // Скругления: слева в цвете персонажа, справа — в цвете карточки.
+    let corner = vec2(radius * 2.0, radius * 2.0);
+    let corners = [
+        (r.left_top(), left),
+        (Pos2::new(r.left(), r.bottom() - corner.y), left),
+        (Pos2::new(r.right() - corner.x, r.top()), right),
+        (r.right_bottom() - corner, right),
+    ];
+    let mut shapes: Vec<Shape> = corners
+        .into_iter()
+        .map(|(at, c)| Shape::circle_filled(at + corner / 2.0, radius, c))
+        .collect();
+    shapes.push(Shape::mesh(mesh));
+    Shape::Vec(shapes)
+}
+
+/// Карточка листа: цветная метка, заголовок, «?» с пояснением, содержимое.
+fn sheet_card<R>(
+    ui: &mut Ui,
+    accent: Color32,
+    title: &str,
+    help: &str,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    Frame::NONE
+        .fill(CARD)
+        .stroke(Stroke::new(LINE, BORDER))
+        .corner_radius(RADIUS_L)
+        .inner_margin(Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (bar, _) = ui.allocate_exact_size(vec2(4.0, 18.0), Sense::hover());
+                ui.painter().rect_filled(bar, 2.0, accent);
+                ui.add_space(GAP_S);
+                ui.label(
+                    RichText::new(title)
+                        .size(FONT_H2 - 2.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                if !help.is_empty() {
+                    help_dot(ui, help);
+                }
+            });
+            ui.add_space(GAP_M);
+            add(ui)
+        })
+        .inner
+}
+
+/// Кружок «?»: наведи — пояснение.
+fn help_dot(ui: &mut Ui, help: &str) {
+    let (rect, r) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+    let color = if r.hovered() { TEXT } else { MUTED };
+    ui.painter()
+        .circle_stroke(rect.center(), 7.5, Stroke::new(LINE, color));
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "?",
+        FontId::proportional(FONT_SMALL),
+        color,
+    );
+    r.on_hover_text(help);
+}
+
+/// Значок-сведение на плашке: цветная точка и текст.
+fn chip(ui: &mut Ui, text: &str, dot: Color32) {
+    Frame::NONE
+        .fill(Color32::from_black_alpha(70))
+        .stroke(Stroke::new(LINE, BORDER_STRONG))
+        .corner_radius(RADIUS_L)
+        .inner_margin(Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP_M;
+                let (r, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 3.5, dot);
+                ui.label(RichText::new(text).size(FONT_SMALL + 0.5).color(TEXT_DIM));
+            });
+        });
+}
+
+/// Кусочек кода, как в заметках.
+fn code_chip(ui: &mut Ui, text: &str) {
+    Frame::NONE
+        .fill(RAISED)
+        .corner_radius(RADIUS_S)
+        .inner_margin(Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .monospace()
+                        .size(FONT_SMALL + 0.5)
+                        .color(TEXT_DIM),
+                )
+                .extend(),
+            );
+        });
+}
+
+/// Отношения шкалами: −10 … 10, щелчок и перетаскивание по шкале.
+fn relations_edit(ui: &mut Ui, rel: &mut BTreeMap<String, i64>, others: &[Other]) -> bool {
+    let mut changed = false;
+    let mut remove = None;
+    if rel.is_empty() {
+        ui.label(RichText::new("Ни к кому особого отношения.").color(MUTED));
+    }
+    for (whom, n) in rel.iter_mut() {
+        let other = others.iter().find(|o| o.id == *whom);
+        let (name, color) = other.map_or((whom.as_str(), BAD), |o| (o.name.as_str(), o.color));
+        ui.horizontal(|ui| {
+            ui.set_min_height(ROW_HEIGHT);
+            let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 5.0, color);
+            let (label, _) = ui.allocate_exact_size(vec2(92.0, ROW_HEIGHT), Sense::hover());
+            ui.painter().text(
+                Pos2::new(label.left(), label.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                FontId::proportional(FONT_BODY),
+                TEXT,
+            );
+            changed |= relation_meter(ui, n);
+            changed |= ui
+                .add(egui::DragValue::new(n).range(-100..=100))
+                .on_hover_text("Точное число (может выходить за шкалу)")
+                .changed();
+            ui.label(
+                RichText::new(relation_word(*n))
+                    .size(FONT_SMALL + 0.5)
+                    .color(if *n < 0 {
+                        BAD
+                    } else if *n > 0 {
+                        GOOD
+                    } else {
+                        MUTED
+                    }),
+            );
+            if glyph_button(ui, Glyph::Close, "Убрать", false).clicked() {
+                remove = Some(whom.clone());
+            }
+        });
+    }
+    if let Some(w) = remove {
+        rel.remove(&w);
+        changed = true;
+    }
+    let free: Vec<&Other> = others.iter().filter(|o| !rel.contains_key(&o.id)).collect();
+    if !free.is_empty() {
+        let mut add = None;
+        egui::ComboBox::from_id_salt("story-relation-add")
+            .selected_text(RichText::new("+ отношение к…").color(GOOD))
+            .show_ui(ui, |ui| {
+                for o in free {
+                    if ui.selectable_label(false, o.name.as_str()).clicked() {
+                        add = Some(o.id.clone());
+                    }
+                }
+            });
+        if let Some(id) = add {
+            rel.insert(id, 0);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Шкала отношения: середина — 0, влево красная, вправо зелёная.
+fn relation_meter(ui: &mut Ui, n: &mut i64) -> bool {
+    let w = (ui.available_width() - 150.0).clamp(80.0, 200.0);
+    let (rect, r) = ui.allocate_exact_size(vec2(w, 12.0), Sense::click_and_drag());
+    let p = ui.painter();
+    p.rect_filled(rect, 6.0, RAISED);
+    let mid = rect.center().x;
+    let half = rect.width() / 2.0;
+    let v = (*n).clamp(-RELATION_SPAN, RELATION_SPAN) as f32 / RELATION_SPAN as f32;
+    if v != 0.0 {
+        let to = mid + v * half;
+        let bar = Rect::from_min_max(
+            Pos2::new(mid.min(to), rect.top()),
+            Pos2::new(mid.max(to), rect.bottom()),
+        );
+        let c = if v < 0.0 { BAD } else { GOOD };
+        p.rect_filled(bar, 6.0, c.gamma_multiply(0.85));
+    }
+    // Деления: каждые 5 и середина.
+    for k in [-1.0, -0.5, 0.5, 1.0] {
+        let x = mid + k * half;
+        p.vline(x, rect.y_range(), Stroke::new(LINE, BORDER_STRONG));
+    }
+    p.vline(mid, rect.expand(3.0).y_range(), Stroke::new(1.5, TEXT_DIM));
+    if r.hovered() {
+        p.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(LINE, BORDER_STRONG),
+            egui::StrokeKind::Outside,
+        );
+    }
+    if (r.clicked() || r.dragged())
+        && let Some(at) = r.interact_pointer_pos()
+    {
+        let k = ((at.x - mid) / half).clamp(-1.0, 1.0);
+        let new = (k * RELATION_SPAN as f32).round() as i64;
+        if new != *n {
+            *n = new;
+            return true;
+        }
+    }
+    false
+}
+
+/// Отношение словами.
+fn relation_word(n: i64) -> &'static str {
+    match n {
+        i64::MIN..=-6 => "враг",
+        -5..=-1 => "недолюбливает",
+        0 => "никак",
+        1..=5 => "симпатизирует",
+        _ => "близкий",
+    }
+}
+
+/// Цвет места на полосе суток: места персонажа по порядку первого появления получают
+/// разные цвета (девятое и дальше повторяют), неизвестное место — серое.
+fn place_color(day: &[Routine], place: &str) -> Color32 {
+    if place.is_empty() {
+        return KIND_PLAIN;
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for r in day {
+        if !r.place.is_empty() && !seen.contains(&r.place.as_str()) {
+            seen.push(&r.place);
+        }
+    }
+    seen.iter()
+        .position(|p| *p == place)
+        .map_or(KIND_PLAIN, |i| PLACE_COLORS[i % PLACE_COLORS.len()])
+}
+
+fn place_doing(r: &Routine) -> String {
+    match (r.place.is_empty(), r.doing.is_empty()) {
+        (true, _) => "где-то".into(),
+        (false, true) => r.place.clone(),
+        (false, false) => format!("{}, {}", r.place, r.doing),
+    }
+}
+
+fn clock(h: f64) -> String {
+    let h = h.rem_euclid(24.0);
+    format!(
+        "{:02}:{:02}",
+        h.floor() as u32,
+        ((h.fract() * 60.0).round() as u32).min(59)
+    )
+}
+
+/// Распорядок дня (Сю.12): полоса суток и строки «с какого часа где и чем занят».
+fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>) -> bool {
+    let mut changed = false;
+    day_strip(ui, day);
+    ui.add_space(GAP_L);
+    let mut remove = None;
+    let colors: Vec<Color32> = day.iter().map(|r| place_color(day, &r.place)).collect();
+    for (i, r) in day.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let (sw, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
+            ui.painter().rect_filled(sw, 3.0, colors[i]);
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut r.from)
+                        .range(0.0..=23.99)
+                        .speed(0.25)
+                        .custom_formatter(|h, _| clock(h)),
+                )
+                .on_hover_text("С какого часа (тяни мышью)")
+                .changed();
+            let w = ((ui.available_width() - 50.0) / 2.0).clamp(70.0, 160.0);
+            for (text, hint) in [
+                (&mut r.place, "место: kuznya"),
+                (&mut r.doing, "занят: rabotaet"),
+            ] {
+                changed |= ui
+                    .add(
+                        TextEdit::singleline(text)
+                            .hint_text(hint)
+                            .font(FontId::monospace(FONT_MONO))
+                            .desired_width(w)
+                            .margin(PAD_FIELD),
+                    )
+                    .changed();
+            }
+            if glyph_button(ui, Glyph::Close, "Убрать", false).clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        day.remove(i);
+        changed = true;
+    }
+    if ui
+        .add(egui::Button::new(RichText::new("+ час распорядка").color(GOOD)).frame(false))
+        .clicked()
+    {
+        let from = day.iter().map(|r| r.from).fold(6.0f64, f64::max);
+        day.push(Routine {
+            from: if day.is_empty() {
+                7.0
+            } else {
+                (from + 2.0).min(23.0)
+            },
+            place: String::new(),
+            doing: String::new(),
+        });
+        changed = true;
+    }
+    if changed {
+        day.sort_by(|a, b| a.from.total_cmp(&b.from));
+    }
+    changed
+}
+
+/// Полоса суток 0–24 ч: отрезки мест своими цветами, деления и метка начала игры.
+fn day_strip(ui: &mut Ui, day: &[Routine]) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, DAY_STRIP + 16.0), Sense::hover());
+    let strip = Rect::from_min_size(rect.min, vec2(width, DAY_STRIP));
+    let p = ui.painter().clone();
+    p.rect_filled(strip, RADIUS_S, RAISED);
+    let x_of = |h: f64| strip.left() + (h / 24.0) as f32 * strip.width();
+    let mut sorted: Vec<&Routine> = day.iter().collect();
+    sorted.sort_by(|a, b| a.from.total_cmp(&b.from));
+    // Отрезки: от строки до следующей; последняя — до полуночи и с полуночи до первой.
+    let mut spans: Vec<(f64, f64, &Routine)> = Vec::new();
+    for (i, r) in sorted.iter().enumerate() {
+        let to = sorted.get(i + 1).map_or(24.0, |n| n.from);
+        spans.push((r.from.clamp(0.0, 24.0), to.clamp(0.0, 24.0), r));
+    }
+    if let (Some(first), Some(last)) = (sorted.first(), sorted.last())
+        && first.from > 0.0
+    {
+        spans.push((0.0, first.from, last));
+    }
+    for (from, to, r) in &spans {
+        if to <= from {
+            continue;
+        }
+        let seg = Rect::from_min_max(
+            Pos2::new(x_of(*from), strip.top()),
+            Pos2::new(x_of(*to), strip.bottom()),
+        )
+        .shrink2(vec2(0.5, 0.0));
+        let c = place_color(day, &r.place);
+        p.rect_filled(seg, RADIUS_S, c.gamma_multiply(0.75));
+        let label = if r.place.is_empty() { "—" } else { &r.place };
+        let galley = p.layout_no_wrap(
+            label.to_string(),
+            FontId::proportional(FONT_SMALL),
+            ON_ACCENT,
+        );
+        if galley.size().x + 8.0 < seg.width() {
+            p.galley(seg.center() - galley.size() / 2.0, galley, ON_ACCENT);
+        }
+        let hover = ui.interact(
+            seg,
+            ui.scope_id().with(("day-seg", from.to_bits())),
+            Sense::hover(),
+        );
+        hover.on_hover_text(format!(
+            "{}–{}: {}",
+            clock(*from),
+            clock(*to),
+            place_doing(r)
+        ));
+    }
+    if spans.is_empty() {
+        p.text(
+            strip.center(),
+            Align2::CENTER_CENTER,
+            "распорядка нет — персонаж весь день на своём месте в сцене",
+            FontId::proportional(FONT_SMALL),
+            MUTED,
+        );
+    }
+    // Деления по 6 часов и подписи.
+    for h in [0.0, 6.0, 12.0, 18.0, 24.0] {
+        let x = x_of(h);
+        p.vline(
+            x,
+            (strip.bottom())..=(strip.bottom() + 4.0),
+            Stroke::new(LINE, MUTED),
+        );
+        let align = if h == 0.0 {
+            Align2::LEFT_TOP
+        } else if h == 24.0 {
+            Align2::RIGHT_TOP
+        } else {
+            Align2::CENTER_TOP
+        };
+        p.text(
+            Pos2::new(x, strip.bottom() + 4.0),
+            align,
+            format!("{h:.0}"),
+            FontId::proportional(FONT_SMALL - 1.0),
+            MUTED,
+        );
+    }
+    // Начало игры — 8 утра.
+    let x = x_of(START_HOUR);
+    p.vline(
+        x,
+        strip.expand(2.0).y_range(),
+        Stroke::new(2.0, Color32::WHITE),
+    );
+    let tip = ui.interact(
+        Rect::from_center_size(Pos2::new(x, strip.center().y), vec2(8.0, DAY_STRIP)),
+        ui.scope_id().with("day-start"),
+        Sense::hover(),
+    );
+    tip.on_hover_text("8:00 — начало игры");
+}
+
+/// Разговоры с другими персонажами (Сю.12).
+fn chats_edit(
+    ui: &mut Ui,
+    chats: &mut Vec<Chat>,
+    others: &[Other],
+    dialogs: &[String],
+    incoming: &[(String, Color32, String)],
+) -> bool {
+    let mut changed = false;
+    let mut remove = None;
+    if chats.is_empty() {
+        ui.label(RichText::new("Сам ни с кем не заговаривает.").color(MUTED));
+    }
+    // Чужие разговоры с ним правятся на листе того, кто заговаривает.
+    for (name, color, dialog) in incoming {
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 5.0, *color);
+            ui.label(RichText::new(name.as_str()).color(*color));
+            ui.label(RichText::new("заговаривает с ним:").color(MUTED));
+            ui.label(RichText::new(dialog.as_str()).monospace().color(TEXT_DIM));
+        })
+        .response
+        .on_hover_text("Этот разговор правится на листе того, кто заговаривает");
+    }
+    for (i, ch) in chats.iter_mut().enumerate() {
+        Frame::NONE
+            .fill(RAISED)
+            .corner_radius(RADIUS_M)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    let other = others.iter().find(|o| o.id == ch.with);
+                    let (name, color) =
+                        other.map_or((ch.with.clone(), BAD), |o| (o.name.clone(), o.color));
+                    let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 5.0, color);
+                    ui.label(RichText::new("с").color(MUTED));
+                    egui::ComboBox::from_id_salt(("chat-with", i))
+                        .selected_text(RichText::new(name).color(color))
+                        .show_ui(ui, |ui| {
+                            for o in others {
+                                if ui
+                                    .selectable_label(ch.with == o.id, o.name.as_str())
+                                    .clicked()
+                                {
+                                    ch.with = o.id.clone();
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.label(RichText::new("диалог").color(MUTED));
+                    egui::ComboBox::from_id_salt(("chat-dialog", i))
+                        .selected_text(if ch.dialog.is_empty() {
+                            "выберите"
+                        } else {
+                            ch.dialog.as_str()
+                        })
+                        .show_ui(ui, |ui| {
+                            for d in dialogs {
+                                if ui.selectable_label(ch.dialog == *d, d.as_str()).clicked() {
+                                    ch.dialog = d.clone();
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.label(RichText::new("не чаще раза в").color(MUTED));
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut ch.every)
+                                .range(0.1..=240.0)
+                                .speed(0.1)
+                                .suffix(" ч"),
+                        )
+                        .changed();
+                    if glyph_button(ui, Glyph::Close, "Убрать", false).clicked() {
+                        remove = Some(i);
+                    }
+                });
+                changed |= super::cond_line(ui, &mut ch.when, i);
+            });
+    }
+    if let Some(i) = remove {
+        chats.remove(i);
+        changed = true;
+    }
+    if !others.is_empty()
+        && ui
+            .add(egui::Button::new(RichText::new("+ разговор").color(GOOD)).frame(false))
+            .clicked()
+    {
+        chats.push(Chat {
+            with: others[0].id.clone(),
+            dialog: String::new(),
+            when: String::new(),
+            every: 1.0,
+        });
+        changed = true;
+    }
+    changed
+}
+
+/// Смесь цветов: `t` = 0 — `a`, 1 — `b`.
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_and_tagline() {
+        assert_eq!(initials("Кузнец Борис"), "КБ");
+        assert_eq!(initials("петька"), "П");
+        assert_eq!(initials("  "), "?");
+        assert_eq!(
+            first_sentence("Ворчливый, но добрый. Говорит коротко."),
+            "Ворчливый, но добрый."
+        );
+        assert_eq!(first_sentence(""), "");
+    }
+
+    #[test]
+    fn relation_words_and_place_colors() {
+        assert_eq!(relation_word(-7), "враг");
+        assert_eq!(relation_word(0), "никак");
+        assert_eq!(relation_word(3), "симпатизирует");
+        assert_eq!(relation_word(42), "близкий");
+        let day: Vec<Routine> = ["kuznya", "ploshad", "kuznya", "dom"]
+            .iter()
+            .map(|p| Routine {
+                from: 0.0,
+                place: (*p).into(),
+                doing: String::new(),
+            })
+            .collect();
+        assert_eq!(place_color(&day, "kuznya"), PLACE_COLORS[0]);
+        assert_eq!(place_color(&day, "ploshad"), PLACE_COLORS[1]);
+        assert_eq!(place_color(&day, "dom"), PLACE_COLORS[2]);
+        assert_eq!(place_color(&day, ""), KIND_PLAIN);
+        assert_eq!(place_color(&day, "les"), KIND_PLAIN);
+    }
+}

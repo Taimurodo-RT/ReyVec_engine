@@ -219,6 +219,8 @@ pub struct UiScreen {
     problem: Option<UiError>,
     /// Экраны, с которых ушли через `open(…)`: `back()` возвращает на последний.
     history: Vec<usize>,
+    /// В прошлый [`Self::advance`] что-то двигалось.
+    animating: bool,
     /// Где мышь (пиксели окна) и какой ползунок она тянет.
     pointer: [f32; 2],
     drag: Option<Vec<usize>>,
@@ -379,6 +381,7 @@ impl UiScreen {
             env: model::Env::default(),
             problem: None,
             history: Vec::new(),
+            animating: false,
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
@@ -658,6 +661,30 @@ impl UiScreen {
         self.covers(self.pointer)
     }
 
+    /// Время интерфейса идёт на `dt` секунд: плавные переходы (`.transition`) и
+    /// появление блоков (`.enter`). Звать каждый кадр перед [`Self::draw`]. `true` —
+    /// что-то ещё движется.
+    pub fn advance(&mut self, dt: f32) -> bool {
+        let Some(s) = self.screens.get_mut(self.current) else {
+            return false;
+        };
+        let moving = model::advance(&mut s.root, dt);
+        // И последний шаг движения нужно нарисовать.
+        if moving || self.animating {
+            self.fresh = false;
+        }
+        self.animating = moving;
+        moving
+    }
+
+    /// Экран снова показали (меню открыли F3): блоки с `.enter` появляются заново.
+    pub fn restart_enter(&mut self) {
+        if let Some(s) = self.screens.get_mut(self.current) {
+            model::restart_enter(&mut s.root);
+            self.fresh = false;
+        }
+    }
+
     /// Связь блока по пути в дереве (из последней раскладки).
     fn bind_at(&self, path: &[usize]) -> Option<&model::Bind> {
         self.draw
@@ -772,6 +799,7 @@ impl UiScreen {
         let Some(screen) = self.screens.get_mut(self.current) else {
             return;
         };
+        model::prime(&mut screen.root);
         clear_dynamic(&mut screen.root);
         for (path, bit) in [
             (&self.hover, model::HOVER),
@@ -804,6 +832,7 @@ impl UiScreen {
             &self.env,
         );
         self.problem = done.err();
+        model::begin_transitions(&mut self.screens[self.current].root);
         // Живые тексты: раскладываются заново только поменявшиеся.
         let first: usize = self.screens[..self.current]
             .iter()
@@ -925,6 +954,7 @@ impl UiScreen {
         }
         self.current = i;
         self.fresh = false;
+        model::restart_enter(&mut self.screens[i].root);
         // Пути наведения и фокуса вели в дерево прежнего экрана.
         self.hover = None;
         self.pressed = None;
@@ -1051,10 +1081,30 @@ impl UiScreen {
         let Ok(layout) = tree.layout(node) else {
             return;
         };
-        let x = origin[0] + layout.location.x;
-        let y = origin[1] + layout.location.y;
+        // Что видно сейчас: пока идёт `.transition`, вид где-то между старым и новым.
+        let (look, text_color) = if el.anim.ready {
+            (el.anim.now, el.anim.now_color)
+        } else {
+            (el.look, el.color)
+        };
+        // `.enter(…)`: блок въезжает и проявляется, когда открыли экран.
+        let (mut dx, mut dy, mut shown) = (0.0, 0.0, 1.0);
+        if let Some((from, secs)) = look.enter {
+            let k = model::ease(el.anim.entered / secs);
+            let away = (1.0 - k) * ENTER_DISTANCE;
+            match from {
+                model::Enter::Fade => {}
+                model::Enter::Left => dx = -away,
+                model::Enter::Right => dx = away,
+                model::Enter::Top => dy = -away,
+                model::Enter::Bottom => dy = away,
+            }
+            shown = k;
+        }
+        let x = origin[0] + layout.location.x + dx;
+        let y = origin[1] + layout.location.y + dy;
         let (w, h) = (layout.size.width, layout.size.height);
-        let opacity = opacity * el.look.opacity;
+        let opacity = opacity * look.opacity * shown;
         let rect = [x * scale, y * scale, (x + w) * scale, (y + h) * scale];
         if el.interactive {
             // Тонкий ползунок ловит мышь и чуть выше и ниже себя.
@@ -1080,12 +1130,11 @@ impl UiScreen {
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
         let bound = el.bind.as_ref().map(|b| b.control);
-        let background = el
-            .look
+        let background = look
             .background
             .or(bound.map(|_| Color::WHITE.with_alpha(0.2)));
-        let fill = el.look.fill.or(bound.map(|_| Color::WHITE.with_alpha(0.8)));
-        let border = el.look.border.map_or((0.0, [0.0; 4]), |(c, width)| {
+        let fill = look.fill.or(bound.map(|_| Color::WHITE.with_alpha(0.8)));
+        let border = look.border.map_or((0.0, [0.0; 4]), |(c, width)| {
             (width * scale, faded(c, opacity))
         });
         if (background.is_some() || border.0 > 0.0) && w > 0.0 && h > 0.0 {
@@ -1096,23 +1145,23 @@ impl UiScreen {
                 rect,
                 color: background.map_or([0.0; 4], |c| faded(c, opacity)),
                 kind: QuadKind::Block {
-                    radius: el.look.radius * scale,
+                    radius: look.radius * scale,
                     border: border.0,
                     border_color: border.1,
                 },
             });
         }
         if let (Kind::Bar, Some(fill)) = (&el.kind, fill)
-            && el.look.value > 0.0
+            && look.value > 0.0
             && w > 0.0
             && h > 0.0
         {
-            let r = [x, y, x + w * el.look.value, y + h];
+            let r = [x, y, x + w * look.value, y + h];
             out.quads.push(UiQuad {
                 rect: r.map(|v| v * scale),
                 color: faded(fill, opacity),
                 kind: QuadKind::Block {
-                    radius: el.look.radius.min(w * el.look.value * 0.5) * scale,
+                    radius: look.radius.min(w * look.value * 0.5) * scale,
                     border: 0.0,
                     border_color: [0.0; 4],
                 },
@@ -1122,7 +1171,7 @@ impl UiScreen {
             && w > 0.0
             && h > 0.0
         {
-            let v = el.look.value;
+            let v = look.value;
             // Кружок переключателя — внутри дорожки, ползунка — больше её, на конце
             // заполнения.
             let (d, cx) = match control {
@@ -1133,7 +1182,7 @@ impl UiScreen {
                 model::Control::Slider { .. } => ((h * 2.5).max(20.0), x + v * w),
             };
             let cy = y + h * 0.5;
-            let knob = el.look.knob.unwrap_or(Color::WHITE);
+            let knob = look.knob.unwrap_or(Color::WHITE);
             out.quads.push(UiQuad {
                 rect: [cx - d * 0.5, cy - d * 0.5, cx + d * 0.5, cy + d * 0.5].map(|v| v * scale),
                 color: faded(knob, opacity),
@@ -1144,11 +1193,11 @@ impl UiScreen {
                 },
             });
         }
-        if let Kind::Text(spec) = &el.kind {
+        if let Kind::Text(_) = &el.kind {
             let id = self.text_ids[*next_text];
             *next_text += 1;
             if let Some(laid) = self.text.get(id) {
-                let color = faded(spec.color, opacity);
+                let color = faded(text_color, opacity);
                 let left = x + layout.padding.left;
                 let top = y + layout.padding.top;
                 for g in &laid.glyphs {
@@ -1230,6 +1279,9 @@ fn explain(el: &Element, depth: usize, out: &mut String) {
         explain(c, depth + 1, out);
     }
 }
+
+/// На сколько пикселей экрана 1920×1080 блок с `.enter(right)` отъезжает в начале.
+const ENTER_DISTANCE: f32 = 80.0;
 
 /// Значение ползунка: в пределах и на шаге (`step` 0 — без шагов).
 fn snap(v: f32, from: f32, to: f32, step: f32) -> f32 {
@@ -2111,6 +2163,48 @@ mod tests {
         bad.draw([1920.0, 1080.0]);
         let e = bad.problem().unwrap().to_string();
         assert!(e.contains("Может, game.hero.hp?"), "{e}");
+    }
+
+    #[test]
+    fn transitions_and_enter_move_smoothly() {
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Button("Да").size(200, 100).background(#000000).transition(background, 0.2)
+                    .hover { .background(#FFFFFF) }
+                    .enter(right, 0.5)
+                    .align(top_left)
+            }"#,
+        )
+        .unwrap();
+        let block = |ui: &mut UiScreen| {
+            let q = ui.draw([1920.0, 1080.0]).quads[0];
+            (q.color[0], q.rect[0], q.color[3])
+        };
+        assert_eq!(block(&mut ui).0, 0.0);
+        ui.pointer_move([10.0, 10.0]);
+        // Наведение: цвет не прыгает, а перетекает за 0.2 с.
+        assert_eq!(block(&mut ui).0, 0.0);
+        assert!(ui.advance(0.1));
+        let mid = block(&mut ui).0;
+        assert!(mid > 0.05 && mid < 0.95, "{mid}");
+        assert!(!ui.advance(0.2));
+        assert_eq!(block(&mut ui).0, 1.0);
+        // Экран открыли заново: кнопка въезжает справа и проявляется.
+        ui.restart_enter();
+        let (_, x0, a0) = block(&mut ui);
+        assert!(x0 > 70.0 && a0 < 0.01, "{x0} {a0}");
+        ui.advance(0.25);
+        let (_, x1, a1) = block(&mut ui);
+        assert!(x1 < x0 && x1 > 0.0 && a1 > 0.3, "{x1} {a1}");
+        ui.advance(1.0);
+        ui.advance(0.0);
+        let (_, x2, a2) = block(&mut ui);
+        assert!(x2.abs() < 0.01 && a2 == 1.0, "{x2} {a2}");
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        let bad = e("screen M { Rect().transition(colour, 0.2) }");
+        assert!(bad.contains("Может, color?"), "{bad}");
+        let bad = e("screen M { Rect().enter(sideways) }");
+        assert!(bad.contains(".enter(fade"), "{bad}");
     }
 
     #[test]
