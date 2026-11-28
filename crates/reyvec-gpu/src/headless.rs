@@ -633,7 +633,7 @@ fn render(
         // Тени из прошлого кадра (опыт Р3): сначала кадр на 1/20 секунды раньше с той же
         // камерой, снимается второй. Эталон 3D: снимается последний из PATH_FRAMES кадров.
         #[cfg(test)]
-        let pre_frames = if tests::SHADOW_REUSE.get() {
+        let pre_frames = if tests::SHADOW_REUSE.get() || tests::WARM_SCENE.get().is_some() {
             1
         } else {
             tests::PATH_FRAMES
@@ -658,7 +658,7 @@ fn render(
                 extent,
                 scene.time - if tests::SHADOW_REUSE.get() { 0.05 } else { 0.0 },
                 scene.shader_error,
-                scene.scene,
+                tests::WARM_SCENE.get().unwrap_or(scene.scene),
             );
             let mut graph = RenderGraph::new();
             let target = graph.import(
@@ -701,6 +701,8 @@ fn render(
             scene.scene,
         );
         let demo = &*demo;
+        #[cfg(test)]
+        tests::UPLOADS.set(demo.has_uploads());
         let camera = demo.camera_view();
         let player = demo.file_player();
         // Сломанный или оборванный скрипт сцены меняет кадр (монетки замирают): тест
@@ -1020,9 +1022,46 @@ pub(crate) mod tests {
         /// Мусором залиты только картинки с этим именем (8.0).
         pub(super) static POISON_ONLY: std::cell::Cell<Option<&'static str>> =
             const { std::cell::Cell::new(None) };
+        /// Сцена кадра перед снимаемым (редактор переключил сцену между кадрами).
+        pub(super) static WARM_SCENE: std::cell::Cell<Option<DemoScene>> =
+            const { std::cell::Cell::new(None) };
+        /// Были ли в снимаемом кадре копирования новых фигур.
+        pub(super) static UPLOADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Временные картинки залиты мусором (8.0).
         pub(super) static POISON: std::cell::Cell<Option<crate::graph::Poison>> =
             const { std::cell::Cell::new(None) };
+    }
+
+    /// Кадр «3D» сразу после кадра 2D с новыми фигурами (редактор: уровень 3D после сцены
+    /// 2D и обратно) не повторяет загрузку фигур прошлого кадра: её временный буфер уже
+    /// может быть удалён, и на RTX 5080 это роняло видеокарту (ERROR_DEVICE_LOST). Кадр
+    /// 2D здесь — сцена «поток»: в ней новые фигуры появляются каждый кадр.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn space_frame_after_2d_frame_does_not_repeat_uploads() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let scene = HeadlessScene {
+            width: 160,
+            height: 90,
+            time: 1.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::Off,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles::default(),
+        };
+        let errors = validation_error_count();
+        WARM_SCENE.set(Some(DemoScene::Stream));
+        let img = render_headless(&options, &scene);
+        WARM_SCENE.set(None);
+        img.expect("кадр без окна");
+        assert!(!UPLOADS.get(), "кадр «3D» повторил загрузку фигур кадра 2D");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
     }
 
     /// Замер краёв по частям (8.1): каждый вариант рисуется без ошибок Vulkan и меняет
