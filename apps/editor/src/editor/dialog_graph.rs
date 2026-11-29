@@ -1096,18 +1096,23 @@ fn choice_fields(ui: &mut Ui, c: &mut Choice, i: usize) -> bool {
                     .margin(PAD_FIELD),
             )
             .changed();
+        // Условие — под текстом ответа, с того же отступа, что и буквы в поле.
         ui.horizontal(|ui| {
-            ui.label(RichText::new("если").color(MUTED).size(FONT_SMALL));
-            changed |= ui
-                .add(
-                    TextEdit::singleline(&mut c.when)
-                        .id_salt(("when", i))
-                        .hint_text("всегда")
-                        .font(FontId::monospace(FONT_SMALL))
-                        .desired_width(f32::INFINITY)
-                        .frame(Frame::NONE),
-                )
-                .changed();
+            ui.add_space(PAD_FIELD.left as f32);
+            let font = FontId::monospace(FONT_SMALL);
+            changed |= labeled_code(
+                ui,
+                "если",
+                FONT_SMALL,
+                TextEdit::singleline(&mut c.when)
+                    .id_salt(("when", i))
+                    .hint_text("всегда")
+                    .font(font.clone())
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::ZERO)
+                    .frame(Frame::NONE),
+                font,
+            );
         });
     });
     changed
@@ -1115,17 +1120,49 @@ fn choice_fields(ui: &mut Ui, c: &mut Choice, i: usize) -> bool {
 
 fn cond_field(ui: &mut Ui, when: &mut String, hint: &str) -> bool {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("если").color(MUTED));
-        ui.add(
+        let font = FontId::monospace(FONT_MONO);
+        labeled_code(
+            ui,
+            "если",
+            FONT_BODY,
             TextEdit::singleline(when)
                 .hint_text(hint)
-                .font(FontId::monospace(FONT_MONO))
+                .font(font.clone())
                 .desired_width(f32::INFINITY)
                 .margin(PAD_FIELD),
+            font,
         )
-        .changed()
     })
     .inner
+}
+
+/// Поле с кодом и подписью слева («если»). Подпись стоит на одной линии букв с текстом поля:
+/// у шрифта интерфейса и моноширинного разная высота, и выравнивание по центру сдвигало её
+/// вниз. Возвращает, поменялся ли текст.
+pub(crate) fn labeled_code(
+    ui: &mut Ui,
+    label: &str,
+    size: f32,
+    edit: TextEdit<'_>,
+    font: FontId,
+) -> bool {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), FontId::proportional(size), MUTED);
+    let (slot, _) = ui.allocate_exact_size(vec2(galley.size().x, 0.0), Sense::hover());
+    let out = edit.show(ui);
+    let probe = ui.painter().layout_no_wrap("x".to_string(), font, MUTED);
+    let y = out.galley_pos.y + baseline(&probe) - baseline(&galley);
+    ui.painter().galley(Pos2::new(slot.min.x, y), galley, MUTED);
+    out.response.response.changed()
+}
+
+/// Линия букв первой строки, от верха текста.
+fn baseline(g: &egui::Galley) -> f32 {
+    g.rows
+        .first()
+        .and_then(|r| r.row.glyphs.first().map(|gl| r.pos.y + gl.pos.y))
+        .unwrap_or(g.size().y * 0.8)
 }
 
 fn args_field(ui: &mut Ui, args: &mut Vec<Value>) -> bool {
@@ -1179,17 +1216,40 @@ pub(crate) fn change_row(
 ) -> (bool, bool) {
     let mut changed = false;
     let mut drop = false;
+    // В узкой карточке схемы имя переменной занимает всю строку, а знак и значение идут
+    // строкой ниже: в одну строку имя обрезалось, а галочка и крестик слипались.
+    let stacked = ui.available_width() < 320.0;
+    let var = |ui: &mut Ui, text: &mut String, width: f32| {
+        ui.add(
+            TextEdit::singleline(text)
+                .id_salt(("change-var", salt))
+                .hint_text("переменная")
+                .font(FontId::monospace(FONT_MONO))
+                .desired_width(width)
+                .margin(PAD_FIELD),
+        )
+        .changed()
+    };
+    let cross = |ui: &mut Ui, drop: &mut bool| {
+        if ui
+            .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
+            .on_hover_text("Убрать")
+            .clicked()
+        {
+            *drop = true;
+        }
+    };
+    if stacked {
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - 22.0;
+            changed |= var(ui, &mut c.var, w);
+            cross(ui, &mut drop);
+        });
+    }
     ui.horizontal(|ui| {
-        changed |= ui
-            .add(
-                TextEdit::singleline(&mut c.var)
-                    .id_salt(("change-var", salt))
-                    .hint_text("переменная")
-                    .font(FontId::monospace(FONT_MONO))
-                    .desired_width(width)
-                    .margin(PAD_FIELD),
-            )
-            .changed();
+        if !stacked {
+            changed |= var(ui, &mut c.var, width);
+        }
         let mut add = c.add.is_some();
         egui::ComboBox::from_id_salt(("change-op", salt))
             .width(40.0)
@@ -1215,12 +1275,8 @@ pub(crate) fn change_row(
                 changed |= value_field(ui, v, 0);
             });
         }
-        if ui
-            .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-            .on_hover_text("Убрать")
-            .clicked()
-        {
-            drop = true;
+        if !stacked {
+            cross(ui, &mut drop);
         }
     });
     (changed, drop)
