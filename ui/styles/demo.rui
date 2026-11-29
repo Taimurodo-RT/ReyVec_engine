@@ -7,7 +7,8 @@ style Column { .spacing(var(gap)) }
 // Окно: класс panel.
 style panel {
     .padding(36)
-    .background(var(panel))
+    .background(gradient(var(panel), var(panel_low)))   // сверху вниз темнее (И.6а)
+    .shadow(var(shadow), 48, y: 16)                     // мягкая тень под окном
     .radius(var(radius) * 2)
     .border(var(line), 1)
     .color(var(text))             // тексты внутри окна наследуют цвет
@@ -22,7 +23,7 @@ style Button {
     .radius(var(radius))
     .font(26)
     .transition(0.12)             // наведение и нажатие перетекают плавно (И.4б)
-    .hover    { .background(var(button_hover)).color(var(accent)) }
+    .hover    { .background(var(button_hover)).color(var(accent)).glow(var(glow), 14) }
     .pressed  { .background(var(button_down)) }
     .focus    { .border(var(accent), 2) }
     .disabled { .opacity(0.4) }
