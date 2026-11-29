@@ -321,6 +321,10 @@ pub(crate) struct Info<'a> {
     pub simulating: bool,
     /// Открыта модель во «Формах»: окно сцены показывает её, а не сцену.
     pub shape: Option<ShapeInfo<'a>>,
+    /// Модели сейчас на стороне «Ассетов»: `shape` — модель из проводника, а не уровень 3D
+    /// «Мира». Вкладку переключили, а модели ещё не поменялись местами — один кадр
+    /// `shape` от другой вкладки.
+    pub shape_in_assets: bool,
 }
 
 /// Состояние интерфейса между кадрами.
@@ -690,6 +694,19 @@ impl EditorUi {
             return;
         }
         self.story.save_dirty();
+        if info.play == PlayState::Edit && self.in_assets() != info.shape_in_assets {
+            // Вкладку только что переключили между «Ассетами» и остальными: модель «Ассетов»
+            // и уровень «Мира» поменяются местами к следующему кадру. Этот кадр пустой,
+            // иначе на миг мелькнёт чужое окно (уровень во «Ассетах» или модель в «Мире»).
+            self.files_shown = true;
+            self.viewport = None;
+            self.viewport_hovered = false;
+            egui::CentralPanel::default()
+                .frame(Frame::NONE.fill(BG))
+                .show(ui, |_| {});
+            ctx.request_repaint();
+            return;
+        }
         self.files_shown = self.files_mode(info);
         if self.files_shown {
             // Проводник на всё место между верхней и нижней полосами: сцены и панелей нет.
@@ -944,6 +961,11 @@ impl EditorUi {
         let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
         if save {
             self.actions.push(Action::Save);
+        }
+        // В «Сюжете» Ctrl+Z, Delete, копирование — про сюжет: сцену, которой не видно, они
+        // не трогают (раньше Ctrl+Z в диалоге молча отменял правку уровня).
+        if WORKSPACES[self.workspace].name == STORY_WORKSPACE {
+            return;
         }
         // Пока печатают в поле, буквы и Ctrl+Z принадлежат полю.
         if ctx.egui_wants_keyboard_input() {
@@ -6176,6 +6198,7 @@ mod tests {
             time_scale: 1.0,
             simulating: false,
             shape: None,
+            shape_in_assets: false,
         }
     }
 
@@ -6304,6 +6327,70 @@ mod tests {
         frame(&ctx, &mut ui, &shape_info, vec![f5]);
         assert_eq!(ui.take_actions(), vec![Action::Play]);
         assert!(!ui.in_assets());
+    }
+
+    /// Переход «Мир» → «Ассеты» с открытым уровнем 3D: в кадр переключения уровень ещё
+    /// не убран (модели меняются местами после кадра), и окно уровня мелькало.
+    #[test]
+    fn switch_to_assets_does_not_flash_level() {
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: "(format: \"reyvec-shape\", version: 1, shape: Sphere(radius: 0.3))",
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+        });
+        ui.open_workspace("Мир");
+        frame(&ctx, &mut ui, &level, Vec::new());
+        assert!(ui.viewport().is_some(), "в «Мире» уровень на месте");
+        ui.open_workspace(ASSETS_WORKSPACE);
+        frame(&ctx, &mut ui, &level, Vec::new());
+        assert!(
+            ui.viewport().is_none() && ui.scene_hidden(),
+            "уровень мелькнул"
+        );
+        // Следующий кадр: уровень отложен, во «Ассетах» проводник.
+        let mut files = info(None, PlayState::Edit);
+        files.shape_in_assets = true;
+        frame(&ctx, &mut ui, &files, Vec::new());
+        assert!(ui.viewport().is_none() && ui.scene_hidden());
+    }
+
+    /// Ctrl+Z и Delete в «Сюжете» не уходят в сцену, которой там не видно.
+    #[test]
+    fn story_keys_do_not_touch_scene() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        ui.open_workspace(STORY_WORKSPACE);
+        let z = key(egui::Key::Z, egui::Modifiers::COMMAND);
+        let del = key(egui::Key::Delete, egui::Modifiers::NONE);
+        frame(
+            &ctx,
+            &mut ui,
+            &info(Some(&file), PlayState::Edit),
+            vec![z, del],
+        );
+        assert!(ui.take_actions().is_empty());
+        ui.open_workspace("Мир");
+        let z = key(egui::Key::Z, egui::Modifiers::COMMAND);
+        frame(&ctx, &mut ui, &info(Some(&file), PlayState::Edit), vec![z]);
+        assert_eq!(ui.take_actions(), vec![Action::Undo]);
     }
 
     #[test]
