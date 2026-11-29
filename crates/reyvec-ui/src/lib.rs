@@ -232,6 +232,21 @@ pub struct UiDraw {
     pub effects: Vec<std::sync::Arc<image::UiEffect>>,
     /// Прокрутки, внешние раньше вложенных (И.8б).
     pub scrolls: Vec<UiScroll>,
+    /// Блоки над предметами мира (И.9), как они разложены: в [`UiScreen::draw`] они уже
+    /// стоят над своими точками.
+    pub follows: Vec<UiFollow>,
+}
+
+/// Блок над предметом мира (`.follow`, И.9): какие прямоугольники, кнопки, блоки и окна
+/// списка его, и где середина его нижнего края в раскладке (пиксели окна).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiFollow {
+    pub path: String,
+    pub quads: std::ops::Range<usize>,
+    pub targets: std::ops::Range<usize>,
+    pub blocks: std::ops::Range<usize>,
+    pub solid: std::ops::Range<usize>,
+    pub anchor: [f32; 2],
 }
 
 /// Видимый блок экрана: путь в дереве и где он, пиксели окна.
@@ -288,6 +303,15 @@ pub struct UiScreen {
     rehit: bool,
     /// Мышь за окном (или ещё не входила).
     pointer_out: bool,
+    /// Раскладка с блоками над предметами мира на своих местах в раскладке (И.9) — из
+    /// неё [`Self::draw`] каждый раз ставит их над точками; без таких блоков пуста.
+    laid: UiDraw,
+    /// Точки предметов мира на экране (пиксели окна) по путям `.follow`.
+    points: std::collections::HashMap<String, [f32; 2]>,
+    /// Точки поменялись после последней расстановки.
+    placed: bool,
+    /// Сколько `.follow` вокруг рисуемого блока: вложенный следует за внешним.
+    following: std::cell::Cell<u32>,
     /// Что тащат мышью (И.8в): путь блока с `.drag`, где нажали и где был блок (пиксели
     /// окна), и сдвинулась ли мышь настолько, что это уже перетаскивание, а не щелчок.
     carry: Option<Carry>,
@@ -575,6 +599,10 @@ impl UiScreen {
             reshape: false,
             rehit: false,
             pointer_out: true,
+            laid: UiDraw::default(),
+            points: std::collections::HashMap::new(),
+            placed: true,
+            following: std::cell::Cell::new(0),
             carry: None,
             ghost_at: std::cell::Cell::new(None),
             scroll: std::collections::HashMap::new(),
@@ -1388,6 +1416,20 @@ impl UiScreen {
         }
     }
 
+    /// Точка предмета мира на экране для блоков с `.follow(path)` (И.9): пиксели окна,
+    /// как у [`Self::draw`]; `None` — предмет не виден (за краем, за спиной камеры,
+    /// разбит), и его блоков нет. Раскладка от этого не пересчитывается: блоки только
+    /// переезжают, поэтому точки можно давать каждый кадр.
+    pub fn set_point(&mut self, path: &str, at: Option<[f32; 2]>) {
+        let changed = match at {
+            Some(p) => self.points.insert(path.to_owned(), p) != Some(p),
+            None => self.points.remove(path).is_some(),
+        };
+        if changed && !self.laid.follows.is_empty() {
+            self.placed = false;
+        }
+    }
+
     /// Число элементов списка для `for item in path` (И.8а): то же, что
     /// `set_number("path.count", n)`. Поля элементов — `path.0.name`, `path.1.name`…
     pub fn set_count(&mut self, path: &str, n: usize) {
@@ -1543,13 +1585,28 @@ impl UiScreen {
         {
             self.problem = Some(e);
         }
-        if !self.fresh || self.draw.viewport != viewport {
+        if !self.fresh || self.laid.viewport != viewport {
             // Картинки рисунков под старые размеры не копятся без конца.
             if self.rasters.borrow().len() > 64 {
                 self.rasters.borrow_mut().clear();
             }
-            self.draw = self.lay_out(viewport);
+            let laid = self.lay_out(viewport);
             self.fresh = true;
+            if laid.follows.is_empty() {
+                self.draw = laid;
+                self.laid = UiDraw {
+                    viewport,
+                    ..UiDraw::default()
+                };
+                self.placed = true;
+            } else {
+                self.laid = laid;
+                self.placed = false;
+            }
+        }
+        if !self.placed {
+            self.placed = true;
+            self.draw = place(&self.laid, &self.points);
         }
         if self.rehit {
             self.rehit = false;
@@ -1608,6 +1665,7 @@ impl UiScreen {
             images: Vec::new(),
             effects: Vec::new(),
             scrolls: Vec::new(),
+            follows: Vec::new(),
         };
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
@@ -1706,8 +1764,61 @@ impl UiScreen {
         out
     }
 
+    /// Рисует блок `el` и детей; блок с `.follow` (И.9) запоминает, что из списка его.
     #[allow(clippy::too_many_arguments)]
     fn paint(
+        &self,
+        tree: &TaffyTree<usize>,
+        node: NodeId,
+        el: &Element,
+        origin: [f32; 2],
+        opacity: f32,
+        scale: f32,
+        next_text: &mut usize,
+        path: &mut Vec<usize>,
+        ghost: bool,
+        out: &mut UiDraw,
+    ) {
+        let Some(follow) = el
+            .follow
+            .as_ref()
+            .filter(|_| !ghost && self.following.get() == 0)
+        else {
+            return self.paint_inner(
+                tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
+            );
+        };
+        let (q0, t0, b0, s0) = (
+            out.quads.len(),
+            out.targets.len(),
+            out.blocks.len(),
+            out.solid.len(),
+        );
+        self.following.set(1);
+        self.paint_inner(
+            tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
+        );
+        self.following.set(0);
+        let Some(own) = out.blocks.get(b0) else {
+            return;
+        };
+        let r = own.rect;
+        out.follows.push(UiFollow {
+            path: follow.clone(),
+            quads: q0..out.quads.len(),
+            targets: t0..out.targets.len(),
+            blocks: b0..out.blocks.len(),
+            solid: s0..out.solid.len(),
+            // `.offset` сдвигает плашку от точки: место в раскладке — без него.
+            anchor: [
+                (r[0] + r[2]) * 0.5 - el.look.offset[0] * scale,
+                r[3] - el.look.offset[1] * scale,
+            ],
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_inner(
         &self,
         tree: &TaffyTree<usize>,
         node: NodeId,
@@ -2042,6 +2153,58 @@ const EDGE_SPEED: f32 = 900.0;
 const CARRY_TRACE: f32 = 0.35;
 const CARRY_GHOST: f32 = 0.9;
 
+/// Список рисования `laid` с блоками над предметами мира (И.9), поставленными над их
+/// точками; блоки без точки убраны.
+fn place(laid: &UiDraw, points: &std::collections::HashMap<String, [f32; 2]>) -> UiDraw {
+    let mut out = laid.clone();
+    let mut gone = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for f in &laid.follows {
+        let Some(p) = points.get(&f.path) else {
+            gone.0.push(f.quads.clone());
+            gone.1.push(f.targets.clone());
+            gone.2.push(f.blocks.clone());
+            gone.3.push(f.solid.clone());
+            continue;
+        };
+        let [dx, dy] = [p[0] - f.anchor[0], p[1] - f.anchor[1]];
+        let shift = |r: &mut [f32; 4]| {
+            r[0] += dx;
+            r[1] += dy;
+            r[2] += dx;
+            r[3] += dy;
+        };
+        for q in &mut out.quads[f.quads.clone()] {
+            shift(&mut q.rect);
+            if q.clip != NO_CLIP {
+                shift(&mut q.clip);
+            }
+        }
+        out.targets[f.targets.clone()]
+            .iter_mut()
+            .for_each(|t| shift(&mut t.rect));
+        out.blocks[f.blocks.clone()]
+            .iter_mut()
+            .for_each(|b| shift(&mut b.rect));
+        out.solid[f.solid.clone()].iter_mut().for_each(shift);
+    }
+    fn keep<T>(v: &mut Vec<T>, gone: &[std::ops::Range<usize>]) {
+        if gone.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        v.retain(|_| {
+            let k = !gone.iter().any(|r| r.contains(&i));
+            i += 1;
+            k
+        });
+    }
+    keep(&mut out.quads, &gone.0);
+    keep(&mut out.targets, &gone.1);
+    keep(&mut out.blocks, &gone.2);
+    keep(&mut out.solid, &gone.3);
+    out
+}
+
 /// Блок по пути от корня.
 fn element_at<'a>(root: &'a Element, path: &[usize]) -> Option<&'a Element> {
     path.iter().try_fold(root, |el, &i| el.children.get(i))
@@ -2316,6 +2479,16 @@ fn build(
             };
         }
         None => {}
+    }
+    // Блок над предметом мира (И.9) не занимает места среди соседей: его ставит точка.
+    if el.follow.is_some() {
+        style.position = taffy::Position::Absolute;
+        style.inset = Rect {
+            left: LengthPercentageAuto::length(0.0),
+            top: LengthPercentageAuto::length(0.0),
+            right: LengthPercentageAuto::auto(),
+            bottom: LengthPercentageAuto::auto(),
+        };
     }
     let me = match &el.kind {
         Kind::Column | Kind::Row | Kind::Scroll => {
@@ -2737,6 +2910,53 @@ mod tests {
             panic!("номер");
         };
         assert!(to >= 8.0, "донесли до {to}");
+    }
+
+    #[test]
+    fn follow_blocks_hang_over_their_points_without_new_layout() {
+        let mut ui = UiScreen::parse(
+            r##"layer Hud {
+                Rect().size(300, 20).background(#000000).anchor(top_left)
+                for enemy in game.enemies {
+                    Bar(enemy.hp).size(80, 10).background(#330000).fill(#FF0000)
+                        .follow(enemy).offset(0, -8)
+                }
+            }"##,
+        )
+        .unwrap();
+        ui.set_count("game.enemies", 3);
+        for i in 0..3 {
+            ui.set_number(&format!("game.enemies.{i}.hp"), 0.5);
+        }
+        let view = [1920.0, 1080.0];
+        // Точек ещё нет — плашек нет, есть только полоса сверху.
+        assert_eq!(blocks(ui.draw(view)).len(), 1);
+        ui.set_point("game.enemies.0", Some([500.0, 400.0]));
+        ui.set_point("game.enemies.2", Some([900.0, 700.0]));
+        let draw = ui.draw(view).clone();
+        let b = blocks(&draw);
+        // Полоса, у каждой видимой плашки фон и заполнение; полоса на месте.
+        assert_eq!(b.len(), 1 + 2 * 2);
+        assert_eq!(b[0].rect, [0.0, 0.0, 300.0, 20.0]);
+        // Середина нижнего края плашки — в точке, и ещё на 8 выше (`.offset`).
+        assert_eq!(b[1].rect, [460.0, 382.0, 540.0, 392.0]);
+        assert_eq!(b[2].rect, [460.0, 382.0, 500.0, 392.0]);
+        assert_eq!(b[3].rect, [860.0, 682.0, 940.0, 692.0]);
+        // Точка поехала — плашка за ней, а раскладка та же.
+        let built = ui.generation();
+        ui.set_point("game.enemies.0", Some([510.0, 380.0]));
+        assert!(ui.fresh);
+        let draw = ui.draw(view).clone();
+        assert_eq!(blocks(&draw)[1].rect, [470.0, 362.0, 550.0, 372.0]);
+        assert_eq!(ui.generation(), built);
+        // Предмет пропал из виду — его плашки нет.
+        ui.set_point("game.enemies.2", None);
+        assert_eq!(blocks(ui.draw(view)).len(), 3);
+        let e = UiScreen::parse("screen A { Rect().follow(5) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains(".follow(enemy)"), "{e}");
     }
 
     #[test]

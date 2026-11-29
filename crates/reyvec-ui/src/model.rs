@@ -325,6 +325,10 @@ pub struct Element {
     /// `.drop(функция, значение)`: сюда можно бросить; брошенное зовёт
     /// `функция(что несли, значение)`.
     pub drop: Option<Action>,
+    /// `.follow(путь)` (И.9): блок висит над предметом мира — игра даёт точку на
+    /// экране по этому пути ([`crate::UiScreen::set_point`]), блок встаёт над ней серединой
+    /// нижнего края. Раскладывается один раз, а точка двигает его каждый кадр.
+    pub follow: Option<String>,
     /// Плавные перемены вида и появление (И.4б).
     pub anim: Anim,
     /// Анимации, которые упомянуты в модификаторах блока (И.6д).
@@ -431,6 +435,7 @@ const MODIFIERS: &[&str] = &[
     "id",
     "drag",
     "drop",
+    "follow",
     "hover",
     "pressed",
     "focus",
@@ -605,7 +610,8 @@ fn align_word(arg: &Arg) -> Result<(Option<Edge>, Option<Edge>), UiError> {
 
 fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     let name = m.name.as_str();
-    if STATES.contains(&name) || matches!(name, "class" | "var" | "id" | "drag" | "drop") {
+    if STATES.contains(&name) || matches!(name, "class" | "var" | "id" | "drag" | "drop" | "follow")
+    {
         // Состояния — в [`replay`]; классы, переменные и имя — до сопоставления стилей.
         return Ok(());
     }
@@ -1273,6 +1279,14 @@ fn run(
         }
         return Ok(());
     }
+    // Пути у `.follow`, `.drag` и `.drop` считаются не здесь: это имя точки и значения
+    // на момент броска, а не вид блока.
+    if matches!(m.name.as_str(), "follow" | "drag" | "drop") {
+        if origins {
+            record(&mut el.origins, &m.name, from);
+        }
+        return Ok(());
+    }
     if m.args.iter().any(|a| is_live(&a.value)) {
         let mut m = m.clone();
         for a in &mut m.args {
@@ -1428,7 +1442,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
                 ));
             }
-            "var" | "class" | "id" | "drag" | "drop" => {
+            "var" | "class" | "id" | "drag" | "drop" | "follow" => {
                 return Err(meaning(
                     i.pos,
                     format!(
@@ -1466,6 +1480,29 @@ fn id_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
         }
     }
     Ok(id)
+}
+
+/// `.follow(путь)` блока (И.9): путь к точке предмета мира в данных игры.
+fn follow_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "follow") {
+        match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Name(path),
+                    ..
+                },
+            ] if crate::data::is_path(path) && m.inner.is_none() => out = Some(path.clone()),
+            _ => {
+                return Err(meaning(
+                    m.pos,
+                    ".follow: путь к предмету мира в данных игры, .follow(enemy) внутри for enemy in game.enemies или .follow(game.boss)",
+                ));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `.drag(значение)` и `.drop(функция, значение)` блока (И.8в).
@@ -2065,6 +2102,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         bind,
         drag: None,
         drop: None,
+        follow: None,
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),
@@ -2106,6 +2144,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         .map(|c| action(c, &vars, ctx.screens))
         .collect::<Result<_, _>>()?;
     (el.drag, el.drop) = drag_drop(&node.modifiers, &vars)?;
+    el.follow = follow_of(&node.modifiers)?;
     if let Some(children) = &kids {
         if matches!(el.kind, Kind::Text(_) | Kind::Spacer) {
             return Err(meaning(
@@ -2186,6 +2225,7 @@ pub fn screen(
         bind: None,
         drag: None,
         drop: None,
+        follow: None,
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),

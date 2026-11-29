@@ -123,6 +123,15 @@ pub(crate) struct HeroData {
     pub hurt: bool,
 }
 
+/// Плашка над целью или врагом (И.9, `game.targets.*` в `ui/hud.rui`): где она на
+/// картинке сцены (пиксели; `None` — цель не видна) и здоровье.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Plate {
+    pub at: Option<[f32; 2]>,
+    pub hp: u32,
+    pub hp_max: u32,
+}
+
 /// Настройки звука для экрана «Настройки» (`settings.audio.*`, И.3в).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SoundSettings {
@@ -405,6 +414,8 @@ pub(crate) struct RuiDemo {
     /// Сумка экрана «Инвентарь» (И.8а): предметы и их число. Пример песочницы, в игре
     /// предметы даёт игра.
     bag: Vec<(&'static str, u32)>,
+    /// Плашки над целями сцены с героем (И.9) для этого кадра.
+    plates: Vec<Plate>,
 }
 
 /// Что кладёт в сумку кнопка «Взять» (по кругу).
@@ -445,6 +456,7 @@ impl RuiDemo {
             world_pressed: None,
             world_focus: None,
             bag: vec![("Меч", 1), ("Зелье", 3), ("Руда", 12)],
+            plates: Vec::new(),
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -959,6 +971,11 @@ impl RuiDemo {
         }
     }
 
+    /// Цели и враги сцены для плашек над ними (И.9): звать перед [`Self::frame`].
+    pub(crate) fn set_plates(&mut self, plates: &[Plate]) {
+        plates.clone_into(&mut self.plates);
+    }
+
     /// Что рисовать в этом кадре: список, атлас и ключ атласа. `None` — рисовать нечего.
     /// `viewport` — размер картинки, поверх которой рисуется интерфейс (пиксели);
     /// `hero` — данные героя, если в сцене он есть. Слои снизу вверх: полоска здоровья,
@@ -1003,6 +1020,7 @@ impl RuiDemo {
                 s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
                 s.set_number("game.hero.coins", f64::from(hero.coins));
                 s.set_flag("game.hero.hurt", hero.hurt);
+                show_plates(s, &self.plates);
             }
             layers.extend(self.hud.frame(&self.dir, viewport, &self.choice));
         }
@@ -1261,6 +1279,19 @@ fn wheel_lines(delta: winit::event::MouseScrollDelta) -> f32 {
     }
 }
 
+/// Плашки целей в данные экрана: число, здоровье каждой и её точка для `.follow`.
+fn show_plates(s: &mut UiScreen, plates: &[Plate]) {
+    s.set_count("game.targets", plates.len());
+    for (i, p) in plates.iter().enumerate() {
+        s.set_number(&format!("game.targets.{i}.hp"), f64::from(p.hp));
+        s.set_number(
+            &format!("game.targets.{i}.hp_max"),
+            f64::from(p.hp_max.max(1)),
+        );
+        s.set_point(&format!("game.targets.{i}"), p.at);
+    }
+}
+
 /// Сумка в данные экрана: число предметов и имя с числом каждого.
 fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
     s.set_count("game.inventory.items", bag.len());
@@ -1360,6 +1391,53 @@ mod tests {
         assert!(s.themes().len() >= 2);
         s.set_lang("en").expect("английский");
         assert!(!s.draw([1920.0, 1080.0]).quads.is_empty());
+    }
+
+    /// Плашки над целями (И.9): над каждой видимой — своя, у разбитой нет.
+    #[test]
+    fn built_in_hud_hangs_plates_over_targets() {
+        let mut s = built_in("hud.rui");
+        s.set_number("game.hero.hp", 3.0);
+        s.set_number("game.hero.hp_max", 5.0);
+        s.set_number("game.hero.coins", 0.0);
+        s.set_flag("game.hero.hurt", false);
+        let count = |s: &mut UiScreen| {
+            s.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
+                .count()
+        };
+        let alone = count(&mut s);
+        let plates = [
+            Plate {
+                at: Some([500.0, 600.0]),
+                hp: 2,
+                hp_max: 3,
+            },
+            Plate {
+                at: None,
+                hp: 0,
+                hp_max: 3,
+            },
+        ];
+        show_plates(&mut s, &plates);
+        // Одна видимая плашка: пустая полоска и заполненная.
+        assert_eq!(count(&mut s), alone + 2);
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        let bar = *s
+            .draw([1920.0, 1080.0])
+            .quads
+            .iter()
+            .rfind(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
+            .unwrap();
+        // Над точкой, посередине.
+        assert!(bar.rect[3] < 600.0 && bar.rect[3] > 560.0, "{:?}", bar.rect);
+        assert!(
+            ((bar.rect[0] + bar.rect[2]) / 2.0 - 500.0).abs() < 30.0,
+            "{:?}",
+            bar.rect
+        );
     }
 
     #[test]

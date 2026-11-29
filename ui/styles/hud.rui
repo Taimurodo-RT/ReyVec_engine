@@ -17,3 +17,17 @@ style Bar.health {
     .background(#00000080)
     .fill(var(health))
 }
+
+// Плашки над целями (И.9).
+style Bar.plate {
+    .size(90, 8)
+    .radius(4)
+    .background(#00000090)
+    .fill(var(health))
+    .border(#00000060, 1)
+}
+
+style plate_text {
+    .font(14)
+    .color(var(text))
+}

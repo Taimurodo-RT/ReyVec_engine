@@ -3435,6 +3435,31 @@ impl Demo {
         &self.file_scene.solids
     }
 
+    /// Точка уровня `at` (единицы сцены) на экране (И.9): x, y от -1 до 1, y вверх, при
+    /// соотношении сторон `aspect` — в плоском виде через камеру, в 2.5D-виде (7.9) через
+    /// его камеру на передней плоскости твёрдого. `None` — позади камеры.
+    pub fn level_point(&self, at: [f32; 2], aspect: f32) -> Option<[f32; 2]> {
+        let center = [self.camera.center.x, self.camera.center.y];
+        if self.level_view {
+            let s = crate::level3d::LEVEL_SCALE;
+            let cam = crate::level3d::camera(center, self.camera.zoom, self.level_orbit);
+            let p = cam.project(
+                glam::Vec3::new(at[0] * s, at[1] * s, crate::level3d::SOLID_FRONT),
+                aspect,
+            )?;
+            return Some([p.x, p.y]);
+        }
+        let zoom = self.camera.zoom;
+        let sx = ((f64::from(at[0]) - center[0]) * zoom) as f32;
+        let sy = ((f64::from(at[1]) - center[1]) * zoom) as f32;
+        Some([sx / aspect.max(1e-6), sy])
+    }
+
+    /// Цели и враги сцены из файла в рисуемом кадре (И.9): плашки над ними.
+    pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
+        &self.file_scene.targets
+    }
+
     /// Снимок сцены из файла, который рисуется сейчас.
     pub fn file_player(&self) -> Option<reyvec_scene::PlayerView> {
         self.file_scene.player

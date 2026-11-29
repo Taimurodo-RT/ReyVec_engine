@@ -1978,6 +1978,9 @@ pub struct Scene {
     pub entities: usize,
     /// Персонаж игрока, если он есть в сцене (6.1): за ним идёт камера.
     pub player: Option<PlayerView>,
+    /// Цели и враги сцены (И.9): где они и сколько у них здоровья — для плашек над
+    /// ними в интерфейсе игры.
+    pub targets: Vec<TargetView>,
     /// Свои действия игры из файла сцены (9.13в): окно назначает им клавиши.
     pub actions: Arc<Vec<GameActionDesc>>,
     /// Последнее нажатие, которое логика уже взяла в шаг (отметка времени ввода, 0 —
@@ -2001,6 +2004,18 @@ pub struct Scene {
     pub scripts: ScriptInfo,
     /// Физика для панели (6.13), если в сцене есть тела.
     pub physics: Option<reyvec_game::physics::PhysicsStats>,
+}
+
+/// Цель или враг в снимке сцены (И.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TargetView {
+    /// Середина прямоугольника столкновений и его размер, единицы сцены.
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+    pub hp: u32,
+    pub max_hp: u32,
+    /// Цел (разбитый не виден и ждёт появления снова).
+    pub alive: bool,
 }
 
 /// Скрипты сцены для панели (6.9).

@@ -656,6 +656,17 @@ impl WindowRenderer {
         self.demo.as_ref().map_or(&[], Demo::file_solids)
     }
 
+    /// Точка уровня на экране, x, y от -1 до 1 (y вверх): как её показывает нынешний
+    /// вид, плоский или 2.5D (И.9).
+    pub fn level_point(&self, at: [f32; 2], aspect: f32) -> Option<[f32; 2]> {
+        self.demo.as_ref()?.level_point(at, aspect)
+    }
+
+    /// Цели и враги сцены из файла в рисуемом кадре (И.9).
+    pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
+        self.demo.as_ref().map_or(&[], Demo::file_targets)
+    }
+
     /// Скрипты сцены из файла (6.9).
     pub fn script_info(&self) -> Option<reyvec_scene::ScriptInfo> {
         self.demo.as_ref().and_then(Demo::script_info)

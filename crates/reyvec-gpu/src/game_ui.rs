@@ -1096,6 +1096,7 @@ mod tests {
             images: Vec::new(),
             effects: Vec::new(),
             scrolls: Vec::new(),
+            follows: Vec::new(),
         };
         let bytes = quad_bytes(&draw, [256.0, 128.0], &[]);
         assert_eq!(bytes.len(), 3 * QUAD_BYTES);
