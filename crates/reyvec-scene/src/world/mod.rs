@@ -29,8 +29,8 @@ use reyvec_vector::{Affine, BlendMode, Color, Instance, SceneItem, ShapeId, Shap
 use reyvec_game::anim::AnimInput;
 use reyvec_game::physics::{BodyId, Physics};
 use reyvec_game::{
-    Aabb, Action, Animator, AttackTuning, Body, Bone, Collider, Dummy, Fighter, Health, Hurt,
-    InputFrame, Intent, Space, Surface, Tuning,
+    Aabb, Action, Animator, AttackTuning, Body, Collider, Dummy, Fighter, Health, Hurt, InputFrame,
+    Intent, Space, Surface, Tuning,
 };
 
 use crate::assets::{self, MorphTrack};
@@ -144,6 +144,7 @@ impl SceneWorld {
             order: 0,
             entities: 0,
             in_player: false,
+            rig: None,
             layers: crate::Layers::of(&file.collision).map_err(SceneError::new)?,
             layer: None,
             zones: 0,

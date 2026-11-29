@@ -1084,7 +1084,7 @@ pub struct SolidDesc {
 /// Настройки персонажа игрока. Всё можно не писать: тогда берётся как в
 /// [`reyvec_game::Tuning::default`]. Расстояния в единицах сцены (высота кадра — 2),
 /// время в секундах.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct PlayerDesc {
     /// Ширина и высота прямоугольника столкновений.
@@ -1117,6 +1117,9 @@ pub struct PlayerDesc {
     pub attack: AttackDesc,
     /// Здоровье героя (6.10б).
     pub hp: u32,
+    /// Файл поз (9.13а) рядом со сценой: `"anims/hero.anim.ron"`. Без него — встроенные
+    /// позы героя ([`reyvec_game::anim::HERO_ANIM`]).
+    pub anim: Option<String>,
 }
 
 impl Default for PlayerDesc {
@@ -1141,6 +1144,7 @@ impl Default for PlayerDesc {
             ledge: t.ledge,
             attack: AttackDesc::default(),
             hp: 5,
+            anim: None,
         }
     }
 }
@@ -1583,14 +1587,6 @@ impl NodeDesc {
             check_size("ширина touch", t.0)
                 .and_then(|()| check_size("высота touch", t.1))
                 .map_err(|m| SceneError::new(format!("{here}: {m}")))?;
-        }
-        if let Some(b) = &self.bone
-            && reyvec_game::Bone::parse(b).is_none()
-        {
-            return Err(SceneError::new(format!(
-                "{here}: кости «{b}» нет; бывают: {}",
-                reyvec_game::Bone::names()
-            )));
         }
         for (j, child) in self.children.iter().enumerate() {
             for (what, set) in [
@@ -3076,11 +3072,15 @@ impl SceneWatcher {
                             .and_then(Path::file_name)
                             .is_some_and(|d| d == "parts")
                 };
-                if event
-                    .paths
-                    .iter()
-                    .any(|p| p.file_name().map(ToOwned::to_owned) == name || model(p) || part(p))
-                {
+                // Файлы поз (9.13а) где угодно рядом со сценой.
+                let anim = |p: &Path| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.to_lowercase().ends_with(".anim.ron"))
+                };
+                if event.paths.iter().any(|p| {
+                    p.file_name().map(ToOwned::to_owned) == name || model(p) || part(p) || anim(p)
+                }) {
                     let _ = tx.send(());
                 }
             })?;
