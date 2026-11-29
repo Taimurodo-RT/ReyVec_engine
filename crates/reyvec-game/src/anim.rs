@@ -135,6 +135,8 @@ struct Track {
     /// Длина круга (клип повторяется); 0 — ключи по времени, последний держится.
     length: f64,
     keys: Vec<(f64, Pose)>,
+    /// Вращение костей за круг (градусы, колёса): копится, а не возвращается назад.
+    spin: Vec<(usize, f64)>,
 }
 
 impl Track {
@@ -157,6 +159,15 @@ impl Track {
         };
         let (a, from) = &keys[i];
         from.lerp(to, smooth((t - a) / (b - a)))
+    }
+
+    /// Добавляет вращение `spin` к позе в момент `t` (поворот копится от начала клипа).
+    fn spun(&self, t: f64, p: &mut Pose) {
+        // Поворот в пределах ±180°: переход в другой клип возвращает колесо не больше
+        // чем на полоборота.
+        for &(i, deg) in &self.spin {
+            p.0[i].angle += (deg * t / self.length + 180.0).rem_euclid(360.0) - 180.0;
+        }
     }
 
     /// По кругу: кривая Катмулла — Рома через ключи, без остановок в них.
@@ -269,6 +280,8 @@ struct ClipFile {
     steps: Vec<f64>,
     #[serde(default)]
     speed: bool,
+    #[serde(default)]
+    spin: BTreeMap<String, f64>,
     keys: Vec<KeyFile>,
 }
 
@@ -428,7 +441,22 @@ impl RigFile {
                     "{here}: at последней позы меньше length (круг замыкается на первую)"
                 ));
             }
-            clips.push(Track { length, keys });
+            let mut spin = Vec::new();
+            for (b, deg) in &f.spin {
+                if length <= 0.0 {
+                    return Err(format!(
+                        "{here}: spin — только у клипа по кругу (length или бег)"
+                    ));
+                }
+                let Some(i) = self.bones.iter().position(|x| x == b) else {
+                    return Err(format!("{here}, spin: кости «{b}» нет в bones"));
+                };
+                spin.push((
+                    i,
+                    finite(&format!("{here}, spin «{b}»"), *deg, -36000.0..=36000.0)?,
+                ));
+            }
+            clips.push(Track { length, keys, spin });
         }
         let attack = match &self.attack {
             Some(a) => {
@@ -443,7 +471,12 @@ impl RigFile {
                         }
                     }
                 }
-                Some((Track { length: 0.0, keys }, fade_in, fade_out, used))
+                let track = Track {
+                    length: 0.0,
+                    keys,
+                    spin: Vec::new(),
+                };
+                Some((track, fade_in, fade_out, used))
             }
             None => None,
         };
@@ -620,9 +653,13 @@ impl Animator {
                 .iter()
                 .any(|s| (after - s).floor() > (before - s).floor());
             let p = track.at(self.phase, n);
-            if rig.speed { p.scaled(k) } else { p }
+            let mut p = if rig.speed { p.scaled(k) } else { p };
+            track.spun(self.phase, &mut p);
+            p
         } else {
-            track.at(self.time, n)
+            let mut p = track.at(self.time, n);
+            track.spun(self.time, &mut p);
+            p
         };
         if self.land_left > 0.0 && rig.landing.0 > 0.0 {
             let s = self.land_left / rig.landing.0;

@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// «Сменить героя» (9.13б): управление переходит к следующему по порядку в файле
+/// (после последнего — к первому). Один герой — ничего не меняется.
+pub(super) fn switch_hero(players: &mut Query<(Entity, &mut Player, &mut Placement)>) {
+    let mut all: Vec<(Entity, bool)> = players.iter().map(|(e, p, _)| (e, p.controlled)).collect();
+    if all.len() < 2 {
+        return;
+    }
+    all.sort_by_key(|(e, _)| e.index());
+    let now = all.iter().position(|(_, c)| *c).unwrap_or(all.len() - 1);
+    let next = all[(now + 1) % all.len()].0;
+    for (e, mut p, _) in players.iter_mut() {
+        p.controlled = e == next;
+    }
+}
+
 /// Персонаж игрока и манекены: шаги контроллера за время с прошлого шага логики, удар
 /// и попадания (6.5). Во время стоп-кадра тела стоят, а свечение и тряска идут.
 #[allow(clippy::too_many_arguments)]
@@ -43,6 +58,7 @@ pub(super) fn play(
     pending.jump |= input.pressed(Action::Jump);
     pending.dash |= input.pressed(Action::Dash);
     pending.attack |= input.pressed(Action::Attack);
+    pending.switch |= input.pressed(Action::Switch);
     if input.pressed(Action::Grab) {
         pending.grab = true;
         pending.grab_down = input.held(Action::Down);
@@ -73,6 +89,9 @@ pub(super) fn play(
         return;
     }
     let presses = std::mem::take(&mut *pending);
+    if presses.switch {
+        switch_hero(&mut players);
+    }
     phys.dt = dt;
     phys.grab = presses.grab.then_some(presses.grab_down);
 
@@ -121,16 +140,22 @@ pub(super) fn play(
         p.body.vel[1] += field.wind[1] * WIND_PUSH * dt;
         // С какой скоростью приземлился за этот шаг логики (удар по опоре, 9.4).
         let mut landing = 0.0f64;
+        // Ввод — только управляемому (9.13б); остальные стоят.
+        let mine = p.controlled;
         for i in 0..steps {
             // Нажатие — только на первом из нескольких шагов.
-            let first = i == 0;
-            let intent = Intent {
-                x: input.x(),
-                jump_pressed: first && presses.jump,
-                jump_held: input.held(Action::Jump),
-                down: input.held(Action::Down),
-                dash_pressed: first && presses.dash,
-                up: input.held(Action::Up),
+            let first = i == 0 && mine;
+            let intent = if mine {
+                Intent {
+                    x: input.x(),
+                    jump_pressed: first && presses.jump,
+                    jump_held: input.held(Action::Jump),
+                    down: input.held(Action::Down),
+                    dash_pressed: first && presses.dash,
+                    up: input.held(Action::Up),
+                }
+            } else {
+                Intent::default()
             };
             let here = if first { &space } else { &space_still };
             let fall = -p.body.vel[1];

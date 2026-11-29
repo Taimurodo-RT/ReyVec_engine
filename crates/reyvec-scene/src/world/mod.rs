@@ -145,6 +145,8 @@ impl SceneWorld {
             entities: 0,
             in_player: false,
             rig: None,
+            hero: None,
+            heroes: 0,
             layers: crate::Layers::of(&file.collision).map_err(SceneError::new)?,
             layer: None,
             zones: 0,
@@ -207,10 +209,11 @@ impl SceneWorld {
         }
         // Провода (9.9) — когда все предметы уже есть.
         signals::resolve(&mut world)?;
-        // Точка появления (9.11): герой стоит ногами на её месте.
+        // Точка появления (9.11): управляемый герой стоит ногами на её месте (остальные —
+        // там, где они в файле).
         if let Some(n) = file.nodes.iter().find(|n| n.start) {
             let mut q = world.query::<&mut Player>();
-            for mut p in q.iter_mut(&mut world) {
+            for mut p in q.iter_mut(&mut world).filter(|p| p.controlled) {
                 let at = [n.at.0, n.at.1 + p.tuning.half()[1]];
                 p.spawn = at;
                 p.body = Body::new(at);
@@ -346,15 +349,50 @@ impl SceneWorld {
     /// Состояние персонажа игрока, если он есть.
     pub fn player_body(&mut self) -> Option<Body> {
         let mut q = self.world.query::<&Player>();
-        q.iter(&self.world).next().map(|p| p.body)
+        q.iter(&self.world)
+            .max_by_key(|p| p.controlled)
+            .map(|p| p.body)
     }
 
     /// Ставит персонажа в состояние `body` (после сохранения файла сцены персонаж
     /// остаётся там, где был, и с той же скоростью).
     pub fn set_player_body(&mut self, body: Body) {
         let mut q = self.world.query::<(&mut Player, &mut Placement)>();
-        if let Some((mut p, mut place)) = q.iter_mut(&mut self.world).next() {
+        if let Some((mut p, mut place)) = q.iter_mut(&mut self.world).find(|(p, _)| p.controlled) {
             p.body = body;
+            place.at = body.pos;
+            place.flip = body.facing < 0.0;
+        }
+    }
+
+    /// Все герои по порядку в файле (9.13б): тело и управляемый ли.
+    pub fn heroes(&mut self) -> Vec<(Body, bool)> {
+        let mut q = self.world.query::<(Entity, &Player)>();
+        let mut all: Vec<_> = q
+            .iter(&self.world)
+            .map(|(e, p)| (e.index(), (p.body, p.controlled)))
+            .collect();
+        all.sort_by_key(|(i, _)| *i);
+        all.into_iter().map(|(_, h)| h).collect()
+    }
+
+    /// Ставит героев в состояния `heroes` (после правки файла сцены все остаются там,
+    /// где были, управляемый — тот же). Другое число героев — только управляемому
+    /// его прежнее тело.
+    pub fn set_heroes(&mut self, heroes: &[(Body, bool)]) {
+        let mut q = self.world.query::<(Entity, &mut Player, &mut Placement)>();
+        let mut all: Vec<_> = q.iter_mut(&mut self.world).collect();
+        if all.len() != heroes.len() {
+            drop(all);
+            if let Some((body, _)) = heroes.iter().find(|(_, c)| *c) {
+                self.set_player_body(*body);
+            }
+            return;
+        }
+        all.sort_by_key(|(e, _, _)| e.index());
+        for ((_, p, place), (body, controlled)) in all.iter_mut().zip(heroes) {
+            p.body = *body;
+            p.controlled = *controlled;
             place.at = body.pos;
             place.flip = body.facing < 0.0;
         }
@@ -363,7 +401,8 @@ impl SceneWorld {
     /// Команда консоли разработчика (6.11): что сделано или почему нельзя.
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
         let mut q = self.world.query::<(&mut Player, &mut Placement)>();
-        let Some((mut p, mut place)) = q.iter_mut(&mut self.world).next() else {
+        let Some((mut p, mut place)) = q.iter_mut(&mut self.world).find(|(p, _)| p.controlled)
+        else {
             return Err("в сцене нет героя".into());
         };
         let text = match *command {
@@ -406,7 +445,10 @@ impl SceneWorld {
         let s = self.world.resource::<Solids>();
         let solids = s.0.iter().copied().zip(s.2.iter().cloned()).collect();
         let mut q = self.world.query::<&Player>();
-        let tuning = q.iter(&self.world).next().map(|p| p.tuning);
+        let tuning = q
+            .iter(&self.world)
+            .max_by_key(|p| p.controlled)
+            .map(|p| p.tuning);
         (solids, tuning)
     }
 
@@ -516,7 +558,9 @@ impl SceneWorld {
     /// Где герой появится после гибели (9.11).
     pub fn player_spawn(&mut self) -> Option<[f64; 2]> {
         let mut q = self.world.query::<&Player>();
-        q.iter(&self.world).next().map(|p| p.spawn)
+        q.iter(&self.world)
+            .max_by_key(|p| p.controlled)
+            .map(|p| p.spawn)
     }
 
     /// Спрятан ли предмет `name` (9.9).

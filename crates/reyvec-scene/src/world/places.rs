@@ -9,16 +9,16 @@ pub(super) fn animate(time: Res<SceneTime>, mut moving: Query<(&Motion, &mut Pla
     }
 }
 
-/// Кости героя в позе анимации: к месту и повороту из файла добавляется поза.
+/// Кости героев в позе анимации: к месту и повороту из файла добавляется поза.
 pub(super) fn pose_bones(
     players: Query<&Player>,
     mut bones: Query<(&BoneOf, &mut Placement), Without<Player>>,
 ) {
-    let Some(p) = players.iter().next() else {
-        return;
-    };
-    let pose = p.anim.pose();
     for (b, mut place) in &mut bones {
+        let Ok(p) = players.get(b.owner) else {
+            continue;
+        };
+        let pose = p.anim.pose();
         let bp = pose.bone(b.bone);
         place.at = [b.base.at[0] + bp.offset[0], b.base.at[1] + bp.offset[1]];
         place.angle = b.base.angle + bp.angle;

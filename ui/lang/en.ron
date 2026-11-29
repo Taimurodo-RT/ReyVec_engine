@@ -34,6 +34,7 @@
         "controls.dash": "Dash",
         "controls.attack": "Attack",
         "controls.grab": "Grab",
+        "controls.switch": "Switch hero",
         "controls.replace": "Replace",
         "controls.add": "Add",
         "controls.behaviour": "Behaviour",

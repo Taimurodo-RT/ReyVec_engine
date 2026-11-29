@@ -12,6 +12,9 @@ pub(super) struct Spawner<'a> {
     /// Строится содержимое героя: внутри него бывают кости его поз.
     pub(super) in_player: bool,
     pub(super) rig: Option<Arc<reyvec_game::Rig>>,
+    /// Строящийся герой (хозяин костей) и сколько героев уже есть.
+    pub(super) hero: Option<Entity>,
+    pub(super) heroes: usize,
     /// Слои столкновений сцены (9.6а) и слой строящегося предмета (вложенные
     /// наследуют слой родителя).
     pub(super) layers: crate::Layers,
@@ -365,6 +368,10 @@ impl Spawner<'_> {
                 .rig(p)
                 .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
             self.rig = Some(rig.clone());
+            self.hero = Some(me);
+            // Управляется первый герой файла.
+            let controlled = self.heroes == 0;
+            self.heroes += 1;
             self.world.entity_mut(me).insert((
                 Player {
                     tuning: p.tuning(),
@@ -377,6 +384,7 @@ impl Spawner<'_> {
                     health: Health::new(p.hp),
                     god: false,
                     layer,
+                    controlled,
                 },
                 Dynamic,
             ));
@@ -443,6 +451,7 @@ impl Spawner<'_> {
         if let Some(bone) = n.bone.as_deref()
             && self.in_player
             && let Some(rig) = &self.rig
+            && let Some(owner) = self.hero
         {
             let Some(bone) = rig.bone(bone) else {
                 return Err(SceneError::new(format!(
@@ -451,6 +460,7 @@ impl Spawner<'_> {
                 )));
             };
             self.world.entity_mut(me).insert(BoneOf {
+                owner,
                 bone,
                 base: placement,
             });
