@@ -442,6 +442,8 @@ pub(crate) struct RuiDemo {
     machines: Option<Vec<Machine>>,
     /// От этого идут часы станков примера.
     started: Instant,
+    /// Размер интерфейса из «Настроек» (И.10а): 1 — как задумано.
+    ui_scale: f32,
 }
 
 /// Что кладёт в сумку кнопка «Взять» (по кругу).
@@ -486,6 +488,7 @@ impl RuiDemo {
             space: Page::new("space.rui", 4),
             machines: None,
             started: Instant::now(),
+            ui_scale: 1.0,
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -517,6 +520,8 @@ impl RuiDemo {
                     ("settings.audio.music", Value::Name(on)) => {
                         self.requests.push(Request::Music(on == "true"));
                     }
+                    // Размер интерфейса (И.10а): у всех экранов со следующего кадра.
+                    ("settings.ui.scale", Value::Number(v)) => self.ui_scale = *v,
                     (path, v) => {
                         tracing::info!("интерфейс: {path} = {}", reyvec_ui::data::show(v));
                     }
@@ -1050,7 +1055,18 @@ impl RuiDemo {
             // и переключатель. Музыку, включённую клавишей O, экран видит сам.
             s.set_number("settings.audio.volume", f64::from(sound.volume));
             s.set_flag("settings.audio.music", sound.music);
+            s.set_number("settings.ui.scale", f64::from(self.ui_scale));
             show_bag(s, &self.bag);
+        }
+        for page in [
+            &mut self.demo,
+            &mut self.hud,
+            &mut self.pause,
+            &mut self.space,
+        ] {
+            if let Some(s) = page.screen.as_mut() {
+                s.set_ui_scale(self.ui_scale);
+            }
         }
         // Стопка слоёв (И.4а): снизу значки над станками и полоска здоровья, над ними
         // меню F3.
@@ -1725,6 +1741,7 @@ mod tests {
         s.set_text("settings.theme", "Forge");
         s.set_number("settings.audio.volume", 0.4);
         s.set_flag("settings.audio.music", true);
+        s.set_number("settings.ui.scale", 1.0);
         // Меню уходит вниз, «Настройки» въезжают справа (И.6д).
         assert!(s.draw([1920.0, 1080.0]).targets.is_empty());
         for _ in 0..3 {
@@ -1737,7 +1754,14 @@ mod tests {
             .iter()
             .filter_map(|t| t.bind.as_ref().map(|b| b.path.as_str()))
             .collect();
-        assert_eq!(bound, ["settings.audio.volume", "settings.audio.music"]);
+        assert_eq!(
+            bound,
+            [
+                "settings.audio.volume",
+                "settings.ui.scale",
+                "settings.audio.music"
+            ]
+        );
         // Строки с ползунком и переключателем не вылезают за окно: кнопки во всю ширину.
         let right = |name: &str| {
             draw.targets

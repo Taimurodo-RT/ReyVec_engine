@@ -332,6 +332,8 @@ pub struct UiScreen {
     /// Ошибка последней сборки по данным игры (`for` по не тому пути, неизвестный блок
     /// внутри `for`): держится до следующей удачной сборки, пересчёт её не стирает.
     built_problem: Option<UiError>,
+    /// Масштаб интерфейса из настроек игры (И.10а): 1 — как задумано для 1920×1080.
+    ui_scale: f32,
     /// Экраны, с которых ушли через `open(…)`: `back()` возвращает на последний.
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
@@ -615,6 +617,7 @@ impl UiScreen {
             env: model::Env::default(),
             problem: None,
             built_problem: None,
+            ui_scale: 1.0,
             history: Vec::new(),
             animating: false,
             leaving: None,
@@ -1046,7 +1049,7 @@ impl UiScreen {
             return;
         };
         let mut rect = block.rect;
-        let scale = self.draw.viewport[1] / DESIGN_HEIGHT;
+        let scale = self.scale_for(self.draw.viewport);
         if scale <= 0.0 {
             return;
         }
@@ -1146,7 +1149,7 @@ impl UiScreen {
         if !self.carrying() {
             return false;
         }
-        let scale = self.draw.viewport[1] / DESIGN_HEIGHT;
+        let scale = self.scale_for(self.draw.viewport);
         let p = self.pointer;
         let band = EDGE_BAND * scale;
         for s in self.draw.scrolls.iter().rev() {
@@ -1424,6 +1427,32 @@ impl UiScreen {
         }
     }
 
+    /// Масштаб интерфейса (И.10а, ползунок в настройках игры): 1 — как задумано, 1.25 —
+    /// всё на четверть крупнее, 0.75 — мельче. От 0.5 до 2. Блоки раскладываются заново:
+    /// крупнее — значит меньше места, длинная строка переносится.
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        if scale != self.ui_scale {
+            self.ui_scale = scale;
+            self.fresh = false;
+            self.rehit = true;
+        }
+    }
+
+    /// Масштаб интерфейса из [`Self::set_ui_scale`].
+    pub fn ui_scale(&self) -> f32 {
+        self.ui_scale
+    }
+
+    /// Во сколько раз пиксели экрана 1920×1080 больше пикселей окна `viewport`.
+    fn scale_for(&self, viewport: [f32; 2]) -> f32 {
+        viewport[1] / DESIGN_HEIGHT * self.ui_scale
+    }
+
     /// Точка предмета мира на экране для блоков с `.follow(path)` (И.9): пиксели окна,
     /// как у [`Self::draw`]; `None` — предмет не виден (за краем, за спиной камеры,
     /// разбит), и его блоков нет. Раскладка от этого не пересчитывается: блоки только
@@ -1683,7 +1712,7 @@ impl UiScreen {
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
         }
-        let scale = viewport[1] / DESIGN_HEIGHT;
+        let scale = self.scale_for(viewport);
         // Пока прежний экран уходит, виден он.
         let shown = self.leaving.unwrap_or(self.current);
         // Тексты экранов до показанного: номера их блоков идут раньше.
@@ -1704,7 +1733,7 @@ impl UiScreen {
             .collect();
         let available = Size {
             width: AvailableSpace::Definite(viewport[0] / scale),
-            height: AvailableSpace::Definite(DESIGN_HEIGHT),
+            height: AvailableSpace::Definite(viewport[1] / scale),
         };
         let measured =
             tree.compute_layout_with_measure(node, available, |inputs, _, context, style| {
@@ -3628,6 +3657,69 @@ mod tests {
             ui.languages().collect::<Vec<_>>(),
             [("ru", "Русский"), ("en", "English")]
         );
+    }
+
+    #[test]
+    fn number_forms_pick_the_word_for_the_count() {
+        let mut t = Texts::default();
+        t.add(
+            "ru",
+            r#"(name: "Русский", texts: { "c": "{n} {n|монета|монеты|монет}", "q": "{n|раз|раза|раз}" })"#,
+            "lang/ru.ron",
+        )
+        .unwrap();
+        t.add(
+            "en",
+            r#"(name: "English", texts: { "c": "{n} {n|coin|coins}" })"#,
+            "lang/en.ron",
+        )
+        .unwrap();
+        let mut ui = UiScreen::parse(
+            r#"screen S { Column { Text(tr("c", n: game.coins)) Text(tr("q", n: 3)) } }"#,
+        )
+        .unwrap();
+        ui.set_texts(t).unwrap();
+        for (n, word) in [
+            (1.0, "1 монета"),
+            (3.0, "3 монеты"),
+            (11.0, "11 монет"),
+            (21.0, "21 монета"),
+        ] {
+            ui.set_number("game.coins", n);
+            ui.draw([1920.0, 1080.0]);
+            assert!(ui.problem().is_none(), "{:?}", ui.problem());
+            assert_eq!(label(&ui, &[0, 0]), word);
+        }
+        assert_eq!(label(&ui, &[0, 1]), "раза");
+        ui.set_lang("en").unwrap();
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(label(&ui, &[0, 0]), "21 coins");
+        // В английском нет «q»: текст и правила — русские.
+        assert_eq!(label(&ui, &[0, 1]), "раза");
+        let mut bad = Texts::default();
+        bad.add(
+            "en",
+            r#"(name: "English", texts: { "c": "{n|coin}" })"#,
+            "lang/en.ron",
+        )
+        .unwrap();
+        let mut ui = UiScreen::parse(r#"screen S { Text(tr("c", n: 2)) }"#).unwrap();
+        let e = ui.set_texts(bad).unwrap_err().to_string();
+        assert!(e.contains("2 формы") && e.contains("{n|coin|coins}"), "{e}");
+    }
+
+    #[test]
+    fn ui_scale_makes_blocks_bigger_and_layout_narrower() {
+        let mut ui = UiScreen::parse(
+            "screen S { Rect().size(200, 100).background(#FFFFFF).anchor(top_left) }",
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        assert_eq!(blocks(ui.draw(view))[0].rect, [0.0, 0.0, 200.0, 100.0]);
+        ui.set_ui_scale(1.5);
+        assert_eq!(blocks(ui.draw(view))[0].rect, [0.0, 0.0, 300.0, 150.0]);
+        ui.set_ui_scale(9.0);
+        assert_eq!(ui.ui_scale(), 2.0);
     }
 
     #[test]
