@@ -765,6 +765,8 @@ pub(crate) struct Demo {
     /// Момент, в котором сцена «3D» нарисована в последний раз (для мыши по экранам в
     /// мире, И.7б). `None` — последний кадр был не сценой из файла «3D».
     space_time: Option<f32>,
+    /// Насколько достано то, что в руке, и поднесено к лицу (И.7г), от 0 до 1.
+    space_hand: [f32; 2],
     /// Кирпичи поля моделей сцены «3D» (8.15): кирпич сцены и его картинка (None — не
     /// загрузилась, модель без тени).
     space_bricks: Vec<(reyvec_sdf::brick3d::BrickRef, Option<TextureId>)>,
@@ -1236,6 +1238,7 @@ impl Demo {
             space_textures: Vec::new(),
             world_screens: Vec::new(),
             space_time: None,
+            space_hand: [0.0; 2],
             space_bricks: Vec::new(),
             space_plane_shadows: false,
             mesh_counts,
@@ -2051,6 +2054,17 @@ impl Demo {
         let (origin, dir) = self.space_camera.ray(screen, aspect);
         let hit = self.space.screen_at(time, origin, dir)?;
         self.space.screen_face(hit.screen, time)
+    }
+
+    /// То, что в руке, в сцене «3D» (И.7г): `lift` — насколько достано (0 — убрано),
+    /// `face` — насколько поднесено к лицу; оба от 0 до 1, со следующего кадра.
+    pub fn set_space_hand(&mut self, lift: f32, face: f32) {
+        self.space_hand = [lift, face];
+    }
+
+    /// Есть ли в сцене «3D» экран в руке (И.7г).
+    pub fn space_has_held_screen(&self) -> bool {
+        self.space.has_held_screen()
     }
 
     /// Сколько предметов в сцене «3D».
@@ -4253,6 +4267,14 @@ impl Demo {
                 // Пока копит эталон 3D, сцена стоит: иначе сумма сбрасывалась бы каждый кадр.
                 let time = self.path_ref.time(time);
                 self.space_time = Some(time);
+                let c = &self.space_camera;
+                self.space.set_hand(reyvec_sdf::Hand {
+                    eye: c.eye,
+                    turn: glam::Mat3::from_cols(c.right(), c.up(), -c.forward()),
+                    lift: self.space_hand[0],
+                    face: self.space_hand[1],
+                    aspect: extent.width as f32 / extent.height.max(1) as f32,
+                });
                 (self.space.frame(time), None)
             };
             if level {

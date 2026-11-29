@@ -191,6 +191,11 @@ pub struct MeshEntry {
     pub spin: [f32; 3],
     #[serde(default = "yes")]
     pub shadow: bool,
+    /// В руке (И.7г): `at` и `turn` — от камеры (x вправо, y вверх, −z — куда она
+    /// смотрит), модель ездит вместе с ней и показывается, когда её достали
+    /// ([`SpaceScene::set_hand`]). Тени у неё нет.
+    #[serde(default)]
+    pub held: bool,
 }
 
 /// Модель в один момент: треугольники в мире и номер материала.
@@ -302,7 +307,39 @@ pub struct SpaceScene {
     /// Имена материалов файла по номерам, вместе с материалами моделей форм
     /// («модель/материал»); без материалов glTF и лампочек.
     pub material_names: Vec<String>,
+    /// Где камера и насколько достано то, что в руке (И.7г).
+    hand: Hand,
 }
+
+/// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hand {
+    /// Где глаз.
+    pub eye: Vec3,
+    /// Поворот камеры: столбцы — вправо, вверх, назад (от того, куда она смотрит).
+    pub turn: glam::Mat3,
+    /// 0 — убрано вниз, за кадр; 1 — в руке.
+    pub lift: f32,
+    /// 0 — в руке; 1 — экран в руке поднесён к лицу и занимает почти весь кадр.
+    pub face: f32,
+    /// Ширина кадра, делённая на высоту: от неё — как близко подносить к лицу.
+    pub aspect: f32,
+}
+
+impl Default for Hand {
+    fn default() -> Self {
+        Self {
+            eye: Vec3::ZERO,
+            turn: glam::Mat3::IDENTITY,
+            lift: 0.0,
+            face: 0.0,
+            aspect: 16.0 / 9.0,
+        }
+    }
+}
+
+/// Насколько ниже места в руке уезжает убранное, м: за нижний край кадра.
+const HAND_DROP: f32 = 0.9;
 
 /// Что сцена «3D» рисует в один момент.
 #[derive(Clone, Debug, PartialEq)]
@@ -588,7 +625,7 @@ impl SpaceScene {
                 ));
             }
             // Экран плоский: тени у него нет (у плоского нет «внутри»).
-            let brick = if m.shadow && !matches!(m.mesh, Mesh3::Screen { .. }) {
+            let brick = if m.shadow && !m.held && !matches!(m.mesh, Mesh3::Screen { .. }) {
                 let made = match brick_keys.iter().position(|k| *k == brick_key) {
                     Some(at) => Some(bricks[clay_bricks + at].clone()),
                     None => {
@@ -672,6 +709,7 @@ impl SpaceScene {
             },
             model_files,
             material_names,
+            hand: Hand::default(),
         })
     }
 
@@ -698,7 +736,7 @@ impl SpaceScene {
             + self
                 .meshes
                 .iter()
-                .filter(|m| moves(&m.entry.bob, &m.entry.circle, &m.entry.spin))
+                .filter(|m| m.entry.held || moves(&m.entry.bob, &m.entry.circle, &m.entry.spin))
                 .count()
     }
 
@@ -760,10 +798,9 @@ impl SpaceScene {
         let shapes_count = still.len();
         for mesh in &self.meshes {
             let m = &mesh.entry;
-            let mesh_still = !moves(&m.bob, &m.circle, &m.spin);
-            let at = Vec3::from(m.at) + motion_offset(&m.bob, &m.circle, time);
+            let mesh_still = !moves(&m.bob, &m.circle, &m.spin) && !m.held;
             let turn = [0, 1, 2].map(|i| m.turn[i] + m.spin[i] * time);
-            let r = rotation(turn);
+            let (at, r) = self.mesh_place(m, time);
             for part in &mesh.parts {
                 meshes.push(MeshFrame {
                     triangles: part
@@ -777,6 +814,8 @@ impl SpaceScene {
                 });
             }
             match &mesh.brick {
+                // В руке — без тени: поворот там не углами, а камерой.
+                _ if m.held => {}
                 Some(brick) if !self.plane_shadows => {
                     proxies.push(brick.clone().placed(at.to_array(), turn));
                 }
@@ -842,9 +881,63 @@ impl SpaceScene {
     /// Середина экрана `screen` и его поворот в момент `time`.
     fn screen_place(&self, screen: usize, time: f32) -> Option<(Vec3, glam::Mat3)> {
         let e = &self.meshes.get(self.screens.get(screen)?.mesh)?.entry;
+        // Убранное в карман мышь не находит.
+        if e.held && self.hand.lift <= 0.0 {
+            return None;
+        }
+        Some(self.mesh_place(e, time))
+    }
+
+    /// Где модель в момент `time` и как повёрнута (в мире).
+    fn mesh_place(&self, e: &MeshEntry, time: f32) -> (Vec3, glam::Mat3) {
         let at = Vec3::from(e.at) + motion_offset(&e.bob, &e.circle, time);
         let r = rotation([0, 1, 2].map(|k| e.turn[k] + e.spin[k] * time));
-        Some((at, r))
+        if !e.held {
+            return (at, r);
+        }
+        let h = &self.hand;
+        // Поднести к лицу: всё, что в руке, поворачивается и едет вместе так, чтобы
+        // первый экран в руке встал прямо перед глазом.
+        let (mut at, mut r) = (at, r);
+        if h.face > 0.0
+            && let Some((c, rs, size)) = self.held_screen(time)
+        {
+            let tall = size[1].max(size[0] / h.aspect.max(1e-3)) / 0.88;
+            let near = Vec3::new(
+                0.0,
+                0.0,
+                -tall * 0.5 / (crate::camera3d::DEFAULT_FOV_Y * 0.5).tan(),
+            );
+            let k = h.face.min(1.0);
+            let q = glam::Quat::IDENTITY.slerp(glam::Quat::from_mat3(&rs.transpose()), k);
+            at = q * (at - c) + c.lerp(near, k);
+            r = glam::Mat3::from_quat(q) * r;
+        }
+        at.y -= (1.0 - h.lift.clamp(0.0, 1.0)) * HAND_DROP;
+        (h.eye + h.turn * at, h.turn * r)
+    }
+
+    /// Первый экран в руке: середина и поворот от камеры, размер.
+    fn held_screen(&self, time: f32) -> Option<(Vec3, glam::Mat3, [f32; 2])> {
+        self.screens.iter().find_map(|s| {
+            let e = &self.meshes[s.mesh].entry;
+            e.held.then(|| {
+                let at = Vec3::from(e.at) + motion_offset(&e.bob, &e.circle, time);
+                let r = rotation([0, 1, 2].map(|k| e.turn[k] + e.spin[k] * time));
+                (at, r, s.size)
+            })
+        })
+    }
+
+    /// Где камера и насколько достано то, что в руке (И.7г): со следующего
+    /// [`Self::frame`] модели «в руке» стоят от неё.
+    pub fn set_hand(&mut self, hand: Hand) {
+        self.hand = hand;
+    }
+
+    /// Есть ли в сцене экран «в руке» (И.7г).
+    pub fn has_held_screen(&self) -> bool {
+        self.held_screen(0.0).is_some()
     }
 
     /// Где экран `screen` в момент `time` (И.7в, «поднести к лицу»).
@@ -1108,14 +1201,96 @@ mod tests {
         }
     }
 
+    /// Телефон в руке (И.7г): едет с камерой, убирается за кадр, подносится к лицу.
+    #[test]
+    fn held_phone_follows_the_camera() {
+        let text = r#"(
+            format: "reyvec-space",
+            version: 1,
+            materials: [(name: "корпус", color: (0.1, 0.1, 0.1))],
+            lamps: [],
+            objects: [],
+            meshes: [
+                (name: "телефон", material: "корпус", held: true, at: (0.3, -0.2, -0.607),
+                    turn: (0.0, -15.0, 0.0), mesh: Block(size: (0.08, 0.16, 0.01))),
+                (name: "экран", held: true, at: (0.3, -0.2, -0.6), turn: (0.0, -15.0, 0.0),
+                    mesh: Screen(ui: "phone", size: (0.07, 0.15))),
+            ],
+        )"#;
+        let mut scene = SpaceScene::parse(text).unwrap();
+        assert!(scene.has_held_screen());
+        assert!(scene.bricks.is_empty(), "в руке — без тени");
+        let camera =
+            crate::Camera3D::looking_at(Vec3::new(2.0, 1.6, 3.0), Vec3::new(0.0, 1.6, 0.0));
+        let hand = |lift, face| Hand {
+            eye: camera.eye,
+            turn: glam::Mat3::from_cols(camera.right(), camera.up(), -camera.forward()),
+            lift,
+            face,
+            aspect: 16.0 / 9.0,
+        };
+        let middle = |scene: &SpaceScene| {
+            let (o, d) = camera.ray([0.0, 0.0], 16.0 / 9.0);
+            scene.screen_at(0.0, o, d)
+        };
+        // Убран: мышь его не находит.
+        scene.set_hand(hand(0.0, 0.0));
+        assert!(scene.screen_face(0, 0.0).is_none());
+        // В руке: справа внизу от середины кадра.
+        scene.set_hand(hand(1.0, 0.0));
+        let face = scene.screen_face(0, 0.0).unwrap();
+        let p = camera.project(face.center, 16.0 / 9.0).unwrap();
+        assert!(p.x > 0.2 && p.y < -0.2, "{p}");
+        assert!(middle(&scene).is_none());
+        assert!(
+            !scene.frame(0.0).still.iter().any(|&s| s),
+            "в руке не стоит на месте"
+        );
+        // У лица: экран посередине и смотрит в глаз.
+        scene.set_hand(hand(1.0, 1.0));
+        let face = scene.screen_face(0, 0.0).unwrap();
+        let p = camera.project(face.center, 16.0 / 9.0).unwrap();
+        assert!(p.x.abs() < 1e-3 && p.y.abs() < 1e-3, "{p}");
+        assert!(face.normal.dot(-camera.forward()) > 0.999);
+        let hit = middle(&scene).unwrap();
+        assert!((hit.uv[0] - 0.5).abs() < 1e-3 && (hit.uv[1] - 0.5).abs() < 1e-3);
+        // Корпус едет вместе с экраном и остаётся за ним: экран не заслонён.
+        let frame = scene.frame(0.0);
+        let body = frame.meshes[0]
+            .triangles
+            .iter()
+            .flatten()
+            .fold(Vec3::ZERO, |a, v| a + *v)
+            / 36.0;
+        assert!((body - face.center).dot(face.normal) < 0.0);
+    }
+
     /// Пример экранов в мире (И.7а, `scenes/3d/screens.ron`): телефон и табло.
     #[test]
     fn screens_example_reads() {
         let text = include_str!("../../../scenes/3d/screens.ron");
-        let scene = SpaceScene::parse(text).unwrap();
+        let mut scene = SpaceScene::parse(text).unwrap();
         let names: Vec<&str> = scene.screens.iter().map(|s| s.ui.as_str()).collect();
-        assert_eq!(names, ["phone", "demo"]);
+        assert_eq!(names, ["phone", "demo", "phone"]);
         assert_eq!(scene.screens[0].pixels, [540, 1170]);
+        // Телефон в руке (И.7г) от камеры сцены: виден и не заслонён своим корпусом.
+        assert!(scene.has_held_screen());
+        let camera = scene.home_camera();
+        for face in [0.0, 1.0] {
+            scene.set_hand(Hand {
+                eye: camera.eye,
+                turn: glam::Mat3::from_cols(camera.right(), camera.up(), -camera.forward()),
+                lift: 1.0,
+                face,
+                aspect: 16.0 / 9.0,
+            });
+            let held = scene.screen_face(2, 0.0).unwrap();
+            let p = camera.project(held.center, 16.0 / 9.0).unwrap();
+            assert!(p.x.abs() < 1.0 && p.y.abs() < 1.0, "в кадре: {p}");
+            let dir = (held.center - camera.eye).normalize();
+            let hit = scene.screen_at(0.0, camera.eye, dir).unwrap();
+            assert_eq!(hit.screen, 2);
+        }
     }
 
     /// Опечатка в имени настройки — ошибка с её именем, а не тихий пропуск (так

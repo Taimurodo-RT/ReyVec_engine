@@ -6,6 +6,9 @@
 use reyvec_sdf::Camera3D;
 use std::f32::consts::{PI, TAU};
 
+/// Клавиша «достать телефон» и убрать (И.7г): модели `held: true` сцены «3D».
+pub(crate) const HAND_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::KeyL;
+
 /// Клавиша «поднести к лицу» и обратно.
 pub(crate) const CLOSE_UP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::KeyC;
 
@@ -80,6 +83,52 @@ fn blend(a: &Camera3D, b: &Camera3D, k: f32) -> Camera3D {
     }
 }
 
+/// Телефон в руке (И.7г): достан ли и поднесён ли к лицу, и где он сейчас на пути.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Hand {
+    out: bool,
+    face: bool,
+    /// Сколько пройдено к «достан» и к «у лица», от 0 до 1 (без сглаживания).
+    lift: f32,
+    near: f32,
+}
+
+impl Hand {
+    /// L: достать или убрать. Убирается и от лица — сразу в карман.
+    pub(crate) fn toggle(&mut self) {
+        self.out = !self.out;
+        if !self.out {
+            self.face = false;
+        }
+    }
+
+    /// Достан ли телефон (или достаётся).
+    pub(crate) fn out(&self) -> bool {
+        self.out
+    }
+
+    /// C с достанным телефоном: поднести к лицу или опустить в руку.
+    pub(crate) fn toggle_face(&mut self) {
+        self.face = self.out && !self.face;
+    }
+
+    /// Шаг на `dt` секунд: насколько достано и насколько у лица (плавно, от 0 до 1).
+    pub(crate) fn step(&mut self, dt: f32) -> (f32, f32) {
+        let by = dt / FLIGHT;
+        let toward = |at: f32, on: bool| {
+            if on {
+                (at + by).min(1.0)
+            } else {
+                (at - by).max(0.0)
+            }
+        };
+        self.lift = toward(self.lift, self.out);
+        self.near = toward(self.near, self.face);
+        let smooth = |k: f32| k * k * (3.0 - 2.0 * k);
+        (smooth(self.lift), smooth(self.near))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +167,22 @@ mod tests {
         };
         let mid = blend(&a, &b, 0.5);
         assert!(mid.yaw < 1e-4 || mid.yaw > TAU - 1e-4, "{}", mid.yaw);
+    }
+
+    #[test]
+    fn phone_comes_out_goes_to_the_face_and_back() {
+        let mut h = Hand::default();
+        assert_eq!(h.step(1.0), (0.0, 0.0));
+        h.toggle_face();
+        assert_eq!(h.step(1.0), (0.0, 0.0), "из кармана к лицу не поднести");
+        h.toggle();
+        let (lift, _) = h.step(FLIGHT * 0.5);
+        assert!((lift - 0.5).abs() < 1e-5);
+        h.toggle_face();
+        assert_eq!(h.step(1.0), (1.0, 1.0));
+        // Убрать — и от лица тоже.
+        h.toggle();
+        assert_eq!(h.step(1.0), (0.0, 0.0));
+        assert!(!h.out());
     }
 }

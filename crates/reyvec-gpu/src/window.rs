@@ -715,6 +715,20 @@ impl WindowRenderer {
         Some(([x * 2.0 - 1.0, 1.0 - y * 2.0], w / h))
     }
 
+    /// То, что в руке, в сцене «3D» (И.7г): насколько достано и поднесено к лицу, от 0
+    /// до 1.
+    pub fn set_space_hand(&mut self, lift: f32, face: f32) {
+        if let Some(d) = self.demo.as_mut() {
+            d.set_space_hand(lift, face);
+        }
+    }
+
+    /// Есть ли в сцене «3D» экран в руке (`held: true`, И.7г).
+    pub fn space_has_held_screen(&self) -> bool {
+        self.scene == DemoScene::Space
+            && self.demo.as_ref().is_some_and(Demo::space_has_held_screen)
+    }
+
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
         self.demo.as_ref().map_or(0, Demo::space_objects)
