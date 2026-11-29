@@ -31,10 +31,21 @@ screen Demo {
         // Разделитель с завитками — векторный рисунок SVG (И.6в): чёткий в любом окне.
         Rect().height(28).background(shape("images/divider.svg"))
         Text(tr("demo.hint")).class(hint)
-        // Подсказка видна, только когда игрок на клавиатуре.
-        Text(tr("demo.keys")).class(hint)
+        // Подсказки клавиш (видна, только когда игрок на клавиатуре) и кнопок геймпада
+        // (И.12: видна, когда играют геймпадом). Обе в одном месте, друг на друге.
+        Stack {
+            Text(tr("demo.keys")).class(hint)
+                .opacity(0)
+                .when(input: keyboard) { .opacity(1) }
+            Row(spacing: 8, align: center) {
+                Text("A").class(pad, pad_a)
+                Text(tr("pad.select")).class(hint)
+                Text("B").class(pad, pad_b)
+                Text(tr("pad.back")).class(hint)
+            }
             .opacity(0)
-            .when(input: keyboard) { .opacity(1) }
+            .when(input: gamepad) { .opacity(1) }
+        }
 
         Rect().height(8)
 

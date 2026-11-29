@@ -4,9 +4,32 @@
 //! для спрыгивания с платформы), нижняя кнопка (A у Xbox, крест у PlayStation) —
 //! прыжок, левая (X, квадрат) или правый курок — рывок. События геймпада читаются в
 //! начале каждого кадра окна.
+//!
+//! Меню (И.12): стик и крестовина выбирают кнопку (зажатые — повторяют, как клавиша),
+//! A нажимает, B — назад, Start открывает и закрывает меню.
+
+use std::time::{Duration, Instant};
 
 use gilrs::{Axis, Button, EventType, Gilrs};
 use reyvec_scene::game::Action;
+
+/// Кнопка геймпада для меню (И.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PadMenu {
+    Left,
+    Right,
+    Up,
+    Down,
+    Confirm,
+    Back,
+    Start,
+}
+
+/// Стрелки меню по порядку стика: влево, вправо, вверх, вниз.
+const DIRS: [PadMenu; 4] = [PadMenu::Left, PadMenu::Right, PadMenu::Up, PadMenu::Down];
+/// Зажатый стик выбирает следующую кнопку через столько, дальше — чаще.
+const REPEAT_FIRST: Duration = Duration::from_millis(400);
+const REPEAT_NEXT: Duration = Duration::from_millis(120);
 
 /// Насколько наклонить стик, чтобы считалось нажатием.
 const STICK: f32 = 0.5;
@@ -17,6 +40,10 @@ pub(crate) struct Gamepads {
     name: Option<String>,
     /// Стик сейчас наклонён: влево, вправо, вверх, вниз.
     stick: [bool; 4],
+    /// То же у крестовины.
+    dpad: [bool; 4],
+    /// Зажатая стрелка меню и когда повторить её.
+    repeat: Option<(usize, Instant)>,
 }
 
 impl Gamepads {
@@ -40,6 +67,8 @@ impl Gamepads {
             gilrs,
             name,
             stick: [false; 4],
+            dpad: [false; 4],
+            repeat: None,
         }
     }
 
@@ -47,21 +76,43 @@ impl Gamepads {
         self.name.as_deref()
     }
 
-    /// Забирает события геймпадов и отдаёт действия в `act` (нажато или отпущено).
-    pub(crate) fn poll(&mut self, mut act: impl FnMut(Action, bool)) {
+    /// Забирает события геймпадов и отдаёт действия в `act` (нажато или отпущено), а
+    /// кнопки меню — в `menu` (с повтором зажатой стрелки к мигу `now`).
+    pub(crate) fn poll(
+        &mut self,
+        mut act: impl FnMut(Action, bool),
+        menu: &mut Vec<PadMenu>,
+        now: Instant,
+    ) {
         let Some(gilrs) = self.gilrs.as_mut() else {
             return;
         };
+        let held = |stick: &[bool; 4], dpad: &[bool; 4]| -> [bool; 4] {
+            std::array::from_fn(|i| stick[i] || dpad[i])
+        };
+        let before = held(&self.stick, &self.dpad);
         while let Some(ev) = gilrs.next_event() {
             match ev.event {
                 EventType::ButtonPressed(b, _) => {
                     if let Some(a) = button_action(b) {
                         act(a, true);
                     }
+                    if let Some(i) = dpad_index(b) {
+                        self.dpad[i] = true;
+                    }
+                    match b {
+                        Button::South => menu.push(PadMenu::Confirm),
+                        Button::East => menu.push(PadMenu::Back),
+                        Button::Start => menu.push(PadMenu::Start),
+                        _ => {}
+                    }
                 }
                 EventType::ButtonReleased(b, _) => {
                     if let Some(a) = button_action(b) {
                         act(a, false);
+                    }
+                    if let Some(i) = dpad_index(b) {
+                        self.dpad[i] = false;
                     }
                 }
                 EventType::AxisChanged(axis, v, _) => {
@@ -93,10 +144,49 @@ impl Gamepads {
                         act(a, false);
                     }
                     self.stick = [false; 4];
+                    self.dpad = [false; 4];
                 }
                 _ => {}
             }
         }
+        let after = held(&self.stick, &self.dpad);
+        self.repeat = repeat(before, after, self.repeat, now, menu);
+    }
+}
+
+/// Стрелки меню: только что наклонённая — сразу, зажатая — повтором.
+fn repeat(
+    before: [bool; 4],
+    after: [bool; 4],
+    was: Option<(usize, Instant)>,
+    now: Instant,
+    menu: &mut Vec<PadMenu>,
+) -> Option<(usize, Instant)> {
+    if let Some(i) = (0..4).find(|&i| after[i] && !before[i]) {
+        menu.push(DIRS[i]);
+        return Some((i, now + REPEAT_FIRST));
+    }
+    match was {
+        Some((i, at)) if after[i] => {
+            if now >= at {
+                menu.push(DIRS[i]);
+                Some((i, now + REPEAT_NEXT))
+            } else {
+                Some((i, at))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Номер стрелки крестовины в порядке [`DIRS`].
+fn dpad_index(b: Button) -> Option<usize> {
+    match b {
+        Button::DPadLeft => Some(0),
+        Button::DPadRight => Some(1),
+        Button::DPadUp => Some(2),
+        Button::DPadDown => Some(3),
+        _ => None,
     }
 }
 
@@ -127,5 +217,23 @@ mod tests {
         assert_eq!(button_action(Button::North), Some(Action::Attack));
         assert_eq!(button_action(Button::DPadDown), Some(Action::Down));
         assert_eq!(button_action(Button::Start), None);
+    }
+
+    #[test]
+    fn held_stick_repeats_menu_steps() {
+        let t = Instant::now();
+        let mut menu = Vec::new();
+        let down = [false, false, false, true];
+        // Наклонили — шаг сразу; держат — следующий через 0.4 с, дальше каждые 0.12 с.
+        let r = repeat([false; 4], down, None, t, &mut menu);
+        assert_eq!(menu, [PadMenu::Down]);
+        let r = repeat(down, down, r, t + Duration::from_millis(300), &mut menu);
+        assert_eq!(menu.len(), 1);
+        let r = repeat(down, down, r, t + Duration::from_millis(400), &mut menu);
+        let r = repeat(down, down, r, t + Duration::from_millis(450), &mut menu);
+        let r = repeat(down, down, r, t + Duration::from_millis(520), &mut menu);
+        assert_eq!(menu, [PadMenu::Down; 3]);
+        // Отпустили — повтора нет.
+        assert_eq!(repeat(down, [false; 4], r, t, &mut menu), None);
     }
 }

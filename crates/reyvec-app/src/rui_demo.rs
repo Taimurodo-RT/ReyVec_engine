@@ -31,11 +31,23 @@ use reyvec_script::{CommandSink, Scripts};
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::syntax::Value;
-use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiScreen};
+use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::controls::MenuAction;
+use crate::gamepad::PadMenu;
+
+/// Стрелка или A геймпада — для экрана интерфейса.
+fn ui_pad(key: PadMenu) -> UiPad {
+    match key {
+        PadMenu::Left => UiPad::Left,
+        PadMenu::Right => UiPad::Right,
+        PadMenu::Up => UiPad::Up,
+        PadMenu::Down => UiPad::Down,
+        PadMenu::Confirm | PadMenu::Back | PadMenu::Start => UiPad::Confirm,
+    }
+}
 use crate::game_ui::{PauseCommand, PauseData};
 
 /// Экраны и подключённые файлы, если папки репозитория нет рядом (собранная программа
@@ -776,6 +788,53 @@ impl RuiDemo {
             MenuAction::Back => return,
         };
         if let Some(UiEvent::Click { actions, .. }) = screen.key(k) {
+            self.run_pause(&actions);
+        }
+    }
+
+    /// Меню F3 показано (тогда геймпад — его, а не героя).
+    pub(crate) fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Кнопка геймпада для меню F3 (И.12): стик выбирает, A нажимает, B — назад (из
+    /// главного экрана — спрятать меню).
+    pub(crate) fn pad(&mut self, key: PadMenu) {
+        if !self.shown || self.demo.error.is_some() {
+            return;
+        }
+        let Some(screen) = self.demo.screen.as_mut() else {
+            return;
+        };
+        let event = match key {
+            PadMenu::Back => {
+                screen.set_input("gamepad");
+                if !screen.stop_typing() && !screen.back() {
+                    self.shown = false;
+                }
+                return;
+            }
+            PadMenu::Start => return,
+            k => screen.pad(ui_pad(k)),
+        };
+        if let Some(UiEvent::Click { name, actions }) = event {
+            tracing::info!("интерфейс: нажата кнопка «{name}» (геймпад)");
+            self.run(&actions, None);
+        }
+    }
+
+    /// То же для меню паузы из `ui/pause.rui`; «назад» по нему делает игра сама.
+    pub(crate) fn pause_pad(&mut self, key: PadMenu) {
+        if !self.pause_open || !self.pause.ready() {
+            return;
+        }
+        let Some(screen) = self.pause.screen.as_mut() else {
+            return;
+        };
+        if matches!(key, PadMenu::Back | PadMenu::Start) {
+            return;
+        }
+        if let Some(UiEvent::Click { actions, .. }) = screen.pad(ui_pad(key)) {
             self.run_pause(&actions);
         }
     }
