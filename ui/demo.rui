@@ -44,6 +44,7 @@ screen Demo {
         Button(tr("menu.new_game")) { new_game() }     // функция из ui/demo.luau
         Button(tr("menu.save")).disabled()
         Button(tr("menu.settings")) { open(Settings) }
+        Button(tr("menu.inventory")) { open(Inventory) }
         // В песочнице «Выйти» только прячет меню; в игре здесь будет quit().
         Button(tr("menu.quit")) { close() }.class(danger)
     }
@@ -88,6 +89,39 @@ screen Settings {
             Toggle($settings.audio.music)
         }
         Button(tr("settings.back")) { back() }
+    }
+    .class(menu, panel)
+}
+
+// Сумка (И.8а): ячейки сеткой по 6 в ряд, по одной на каждый предмет. Предметы даёт
+// песочница: game.inventory.items.count — сколько их, game.inventory.items.0.name,
+// game.inventory.items.0.count — имя и число первого, дальше .1, .2… Кнопки «Взять»
+// и «Выбросить» (take_item(), drop_item()) — пример песочницы, в игре это делает игра.
+screen Inventory {
+    Column(align: stretch) {
+        Text(tr("inventory.title")).class(title)
+        Grid(columns: 6, spacing: 10) {
+            for item in game.inventory.items {
+                Column(spacing: 4, align: center) {
+                    Text("\(item.name)").font(18)
+                    Text("×\(item.count)").font(22).color(var(accent))
+                }
+                .size(120, 96)
+                .background(#00000060)
+                .radius(var(radius))
+                .border(var(line), 1)
+            }
+        }
+        // Пока сумка пуста — подсказка вместо ячеек.
+        if game.inventory.items.count == 0 {
+            Text(tr("inventory.empty")).class(hint)
+        }
+        Row(spacing: 12, align: center) {
+            Button(tr("inventory.take")) { take_item() }
+            Button(tr("inventory.drop")) { drop_item() }
+            Spacer()
+            Button(tr("settings.back")) { back() }
+        }
     }
     .class(menu, panel)
 }

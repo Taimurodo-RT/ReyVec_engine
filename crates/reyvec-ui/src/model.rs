@@ -272,6 +272,11 @@ pub enum Kind {
     Spacer,
     /// Полоска: фон — пустая часть, `.fill` — заполненная слева на `look.value`.
     Bar,
+    /// Сетка (И.8а): дети слева направо по `columns` в строке, дальше — следующая
+    /// строка. Ширина столбца — по самому широкому блоку в нём.
+    Grid {
+        columns: u16,
+    },
 }
 
 /// Элемент экрана.
@@ -377,10 +382,13 @@ pub struct Screen {
     pub name: String,
     pub kind: ScreenKind,
     pub root: Element,
+    /// Пути данных, при перемене которых экран собирается заново: числа элементов
+    /// списков у `for` и значения в условиях `if` (И.8а).
+    pub deps: Vec<String>,
 }
 
 const KINDS: &[&str] = &[
-    "Column", "Row", "Stack", "Rect", "Text", "Spacer", "Button", "Bar", "Slider", "Toggle",
+    "Column", "Row", "Grid", "Stack", "Rect", "Text", "Spacer", "Button", "Bar", "Slider", "Toggle",
 ];
 const MODIFIERS: &[&str] = &[
     "class",
@@ -614,10 +622,10 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     let p = &mut el.placement;
     match name {
         "spacing" => {
-            if !matches!(el.kind, Kind::Column | Kind::Row) {
+            if !matches!(el.kind, Kind::Column | Kind::Row | Kind::Grid { .. }) {
                 return Err(meaning(
                     m.pos,
-                    format!("{what} бывает только у Column и Row"),
+                    format!("{what} бывает только у Column, Row и Grid"),
                 ));
             }
             count(1..=1)?;
@@ -973,12 +981,19 @@ fn container_args(node: &Node, p: &mut Placement) -> Result<(), UiError> {
                     }
                 };
             }
+            // Число столбцов сетки берёт сам блок (`Kind::Grid`).
+            Some("columns") if node.kind == "Grid" => {}
             Some(other) => {
+                let known: &[&str] = if node.kind == "Grid" {
+                    &["columns", "spacing", "align", "justify"]
+                } else {
+                    &["spacing", "align", "justify"]
+                };
                 return Err(unknown(
                     a.pos,
                     &format!("параметр {}", node.kind),
                     other,
-                    &["spacing", "align", "justify"],
+                    known,
                     "",
                 ));
             }
@@ -1789,6 +1804,28 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 Kind::Row
             }
         }
+        "Grid" => {
+            let columns = node
+                .args
+                .iter()
+                .find(|a| a.name.as_deref() == Some("columns"));
+            let n = match columns.map(|a| (a, number(a, "columns"))) {
+                Some((_, Ok(n))) if (1.0..=1000.0).contains(&n) && n.fract() == 0.0 => n as u16,
+                Some((a, _)) => {
+                    return Err(meaning(
+                        a.pos,
+                        "columns: целое число столбцов от 1, Grid(columns: 6)",
+                    ));
+                }
+                None => {
+                    return Err(meaning(
+                        node.pos,
+                        "у сетки пишется число столбцов: Grid(columns: 6, spacing: 8) { … }",
+                    ));
+                }
+            };
+            Kind::Grid { columns: n }
+        }
         "Button" => {
             match &node.args[..] {
                 [] => {}
@@ -1969,7 +2006,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         el.script
             .push(Step::Mod(vars.resolve_modifier(m)?, from.clone()));
     }
-    if matches!(el.kind, Kind::Column | Kind::Row) && !node.args.is_empty() {
+    if matches!(el.kind, Kind::Column | Kind::Row | Kind::Grid { .. }) && !node.args.is_empty() {
         el.script.push(Step::Args(
             vars.resolve_args(&node.args)?,
             format!("у блока (строка {})", node.pos.line),
@@ -2023,7 +2060,10 @@ pub fn screen(
     texts: &Texts,
     lang: &str,
     screens: &[String],
+    data: &UiData,
 ) -> Result<Screen, UiError> {
+    // Повторы и условия (И.8а) раскрываются по данным игры до сборки.
+    let expanded = crate::repeat::expand(&decl.children, data)?;
     let root_ctx = Ctx {
         styles,
         screens,
@@ -2102,9 +2142,9 @@ pub fn screen(
         ancestors: vec![me],
         ..root_ctx
     };
-    let n = decl.children.len();
-    root.children = decl
-        .children
+    let n = expanded.nodes.len();
+    root.children = expanded
+        .nodes
         .iter()
         .enumerate()
         .map(|(i, c)| element(c, &inner, i, n))
@@ -2113,6 +2153,7 @@ pub fn screen(
         name: decl.name.clone(),
         kind: decl.kind,
         root,
+        deps: expanded.deps,
     })
 }
 
@@ -2397,6 +2438,7 @@ mod tests {
             &Texts::default(),
             "ru",
             &names,
+            &UiData::default(),
         )
     }
 
@@ -2452,7 +2494,7 @@ mod tests {
         let e = first("screen A { Rect().spacing(20) }")
             .unwrap_err()
             .to_string();
-        assert!(e.contains("только у Column и Row"), "{e}");
+        assert!(e.contains("только у Column, Row и Grid"), "{e}");
         let e = first("screen A { Rect().background(theme.panel) }")
             .unwrap_err()
             .to_string();
