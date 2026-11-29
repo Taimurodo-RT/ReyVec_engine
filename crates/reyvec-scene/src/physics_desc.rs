@@ -458,10 +458,12 @@ impl RepeatDesc {
 
 /// Выброс тел (6.13): предмет с `body` — образец; раз в `every` секунд такое тело
 /// вылетает из места предмета со скоростью `speed` (± `spread` вбок) и живёт `life`
-/// секунд. Одновременно — не больше `max`.
+/// секунд. Одновременно — не больше `max`. `every: 0` (или без `every`) — сам не
+/// выбрасывает: тело создаёт скрипт, `scene.spawn("имя", x, y, vx, vy)` (9.10).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnDesc {
+    #[serde(default)]
     pub every: f64,
     #[serde(default)]
     pub speed: P,
@@ -485,9 +487,9 @@ fn default_max() -> usize {
 
 impl SpawnDesc {
     pub(crate) fn check(&self) -> Result<(), String> {
-        if !(self.every.is_finite() && (0.02..=3600.0).contains(&self.every)) {
+        if !(self.every == 0.0 || self.every.is_finite() && (0.02..=3600.0).contains(&self.every)) {
             return Err(format!(
-                "every {} — нужно от 0,02 до 3600 секунд",
+                "every {} — нужно 0 (только по скрипту) или от 0,02 до 3600 секунд",
                 self.every
             ));
         }

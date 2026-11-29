@@ -18,6 +18,9 @@ pub(crate) fn sound_for(event: &GameEvent) -> Option<(Sound, f32, [f32; 2])> {
         GameEvent::Hurt { at, .. } => (Sound::Hurt, -4.0, at),
         GameEvent::Died { at } => (Sound::Land, 0.0, at),
         GameEvent::Damage { .. } | GameEvent::Zone { .. } => return None,
+        // Отклик скрипта (9.10): звук того же события игры, если он его просит.
+        GameEvent::Cue { sound: false, .. } => return None,
+        GameEvent::Cue { .. } => return sound_for(&event.plain()),
         // Удар тел (9.6): чем сильнее, тем громче (с 4 единиц в секунду — в полную силу).
         GameEvent::Impact {
             at,

@@ -52,6 +52,8 @@ struct Slot {
 }
 
 struct Emitter {
+    /// Имя предмета-образца (для `scene.spawn`).
+    name: String,
     spawn: SpawnDesc,
     body: reyvec_game::physics::BodyDesc,
     at: [f64; 2],
@@ -70,6 +72,8 @@ pub(super) struct Extra {
     styles: Vec<SoftStyle>,
     lines: Vec<(JointId, LineDesc)>,
     emitters: Vec<Emitter>,
+    /// Просьбы скриптов (9.10): какой образец, где и с какой скоростью.
+    requests: Vec<(String, [f64; 2], [f64; 2])>,
     pointer: Pointer,
     prev_held: bool,
     pub(super) unit_rect: Option<ShapeId>,
@@ -127,6 +131,7 @@ impl Extra {
             return;
         };
         self.emitters.push(Emitter {
+            name: n.name.clone(),
             spawn,
             body: reyvec_game::physics::BodyDesc {
                 bullet: true,
@@ -147,6 +152,16 @@ impl Extra {
             // Первое тело — через `every` секунд, когда всё в сцене уже на местах.
             timer: spawn.every,
         });
+    }
+
+    /// Скрипт просит тело образца `name` в `at` со скоростью `vel` (9.10).
+    pub(super) fn request(&mut self, name: &str, at: [f64; 2], vel: [f64; 2]) {
+        self.requests.push((name.to_owned(), at, vel));
+    }
+
+    /// Имена образцов выброса.
+    pub(super) fn spawners(&self) -> Vec<String> {
+        self.emitters.iter().map(|e| e.name.clone()).collect()
     }
 
     pub(super) fn has_work(&self) -> bool {
@@ -242,35 +257,53 @@ impl Extra {
             self.pointer.blast = false;
             physics.blast(p.at, BLAST_RADIUS, BLAST_SPEED);
         }
+        let requests = std::mem::take(&mut self.requests);
         for e in &mut self.emitters {
-            e.timer -= dt;
-            if e.timer > 0.0 {
-                continue;
+            let mut launches: Vec<([f64; 2], [f64; 2], bool)> = requests
+                .iter()
+                .filter(|(n, _, _)| *n == e.name)
+                .map(|&(_, at, vel)| (at, vel, true))
+                .collect();
+            if e.spawn.every > 0.0 {
+                e.timer -= dt;
+                if e.timer <= 0.0 {
+                    e.timer += e.spawn.every;
+                    launches.push((e.at, [e.spawn.speed.0, e.spawn.speed.1], false));
+                }
             }
-            e.timer += e.spawn.every;
-            // Свободное место или то тело, которому меньше всех осталось жить.
-            let Some(slot) = e.slots.iter_mut().min_by(|a, b| a.left.total_cmp(&b.left)) else {
-                continue;
-            };
-            if let Some(old) = slot.body.take() {
-                physics.remove(old);
-            }
-            self.seed = self
-                .seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            let r = |k: u32| ((self.seed >> (16 + 12 * k)) & 0xfff) as f64 / 4095.0 - 0.5;
-            let at = [e.at[0] + r(0) * e.spawn.width, e.at[1]];
-            let vel = [
-                e.spawn.speed.0 + r(1) * e.spawn.spread * 2.0,
-                e.spawn.speed.1 + r(2) * e.spawn.spread * 2.0,
-            ];
-            let id = physics.add(at, e.angle + r(3) * 40.0, vel, &e.body);
-            slot.body = Some(id);
-            slot.left = e.spawn.life;
-            if let Ok(mut place) = shapes.get_mut(slot.entity) {
-                place.at = at;
-                place.opacity = 1.0;
+            for (at0, vel0, exact) in launches {
+                // Свободное место или то тело, которому меньше всех осталось жить.
+                let Some(slot) = e.slots.iter_mut().min_by(|a, b| a.left.total_cmp(&b.left)) else {
+                    continue;
+                };
+                if let Some(old) = slot.body.take() {
+                    physics.remove(old);
+                }
+                self.seed = self
+                    .seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let r = |k: u32| ((self.seed >> (16 + 12 * k)) & 0xfff) as f64 / 4095.0 - 0.5;
+                // Скрипт просит точное место и скорость; сам выброс — с разбросом.
+                let (at, vel, angle) = if exact {
+                    (at0, vel0, e.angle)
+                } else {
+                    (
+                        [at0[0] + r(0) * e.spawn.width, at0[1]],
+                        [
+                            vel0[0] + r(1) * e.spawn.spread * 2.0,
+                            vel0[1] + r(2) * e.spawn.spread * 2.0,
+                        ],
+                        e.angle + r(3) * 40.0,
+                    )
+                };
+                let id = physics.add(at, angle, vel, &e.body);
+                slot.body = Some(id);
+                slot.left = e.spawn.life;
+                if let Ok(mut place) = shapes.get_mut(slot.entity) {
+                    place.at = at;
+                    place.opacity = 1.0;
+                }
             }
         }
     }
