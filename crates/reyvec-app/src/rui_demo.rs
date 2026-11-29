@@ -402,7 +402,24 @@ pub(crate) struct RuiDemo {
     world_hover: Option<String>,
     world_pressed: Option<String>,
     world_focus: Option<String>,
+    /// Сумка экрана «Инвентарь» (И.8а): предметы и их число. Пример песочницы, в игре
+    /// предметы даёт игра.
+    bag: Vec<(&'static str, u32)>,
 }
+
+/// Что кладёт в сумку кнопка «Взять» (по кругу).
+const LOOT: &[&str] = &[
+    "Меч",
+    "Щит",
+    "Зелье",
+    "Кирка",
+    "Факел",
+    "Ключ",
+    "Хлеб",
+    "Руда",
+    "Свиток",
+    "Лук",
+];
 
 impl RuiDemo {
     pub(crate) fn new() -> Self {
@@ -427,6 +444,7 @@ impl RuiDemo {
             world_hover: None,
             world_pressed: None,
             world_focus: None,
+            bag: vec![("Меч", 1), ("Зелье", 3), ("Руда", 12)],
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -477,6 +495,9 @@ impl RuiDemo {
                 }
                 continue;
             }
+            if self.bag_action(&a.name) {
+                continue;
+            }
             let args: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
             if let Err(e) = self.scripts.call(&a.name, &args) {
                 let known = self.scripts.functions();
@@ -491,6 +512,26 @@ impl RuiDemo {
             }
             self.drain(world);
         }
+    }
+
+    /// Кнопки сумки (И.8а): `take_item()` кладёт следующий предмет (такой уже есть —
+    /// одним больше), `drop_item()` выбрасывает последний. `false` — не они.
+    fn bag_action(&mut self, name: &str) -> bool {
+        match name {
+            "take_item" => {
+                let taken: u32 = self.bag.iter().map(|(_, n)| n).sum();
+                let what = LOOT[taken as usize % LOOT.len()];
+                match self.bag.iter_mut().find(|(n, _)| *n == what) {
+                    Some((_, n)) => *n += 1,
+                    None => self.bag.push((what, 1)),
+                }
+            }
+            "drop_item" => {
+                self.bag.pop();
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Экран, чья кнопка нажата: в мире с номером `world` или меню F3.
@@ -911,6 +952,7 @@ impl RuiDemo {
             // и переключатель. Музыку, включённую клавишей O, экран видит сам.
             s.set_number("settings.audio.volume", f64::from(sound.volume));
             s.set_flag("settings.audio.music", sound.music);
+            show_bag(s, &self.bag);
         }
         // Стопка слоёв (И.4а): снизу полоска здоровья, над ней меню F3.
         let mut layers = Vec::new();
@@ -1169,6 +1211,15 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
     built_in_texts()
 }
 
+/// Сумка в данные экрана: число предметов и имя с числом каждого.
+fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
+    s.set_count("game.inventory.items", bag.len());
+    for (i, (name, n)) in bag.iter().enumerate() {
+        s.set_text(&format!("game.inventory.items.{i}.name"), name);
+        s.set_number(&format!("game.inventory.items.{i}.count"), f64::from(*n));
+    }
+}
+
 fn built_in_texts() -> Result<Texts, UiError> {
     let mut texts = Texts::default();
     for (code, src) in BUILT_IN_LANGS {
@@ -1377,6 +1428,38 @@ mod tests {
         // Щелчок мимо отпускает фокус.
         assert!(!demo.world_button(true));
         assert!(!demo.world_key(UiKey::Next));
+    }
+
+    /// Сумка (И.8а): ячейка на каждый предмет, «Взять» и «Выбросить» меняют их число.
+    #[test]
+    fn built_in_inventory_has_a_cell_per_item() {
+        let mut s = built_in("demo.rui");
+        assert!(s.open("Inventory"));
+        let mut demo = RuiDemo::new();
+        let cells = |s: &mut UiScreen, bag: &[(&str, u32)]| {
+            show_bag(s, bag);
+            for _ in 0..3 {
+                s.advance(1.0);
+            }
+            let n = s
+                .draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
+                .count();
+            assert_eq!(s.problem(), None);
+            n
+        };
+        let three = cells(&mut s, &demo.bag);
+        assert!(demo.bag_action("take_item"));
+        assert_eq!(demo.bag.len(), 4);
+        assert_eq!(cells(&mut s, &demo.bag), three + 1);
+        for _ in 0..4 {
+            demo.bag_action("drop_item");
+        }
+        // Пустая сумка: ячеек нет, есть подсказка.
+        assert!(cells(&mut s, &demo.bag) < three);
+        assert!(!demo.bag_action("new_game"));
     }
 
     #[test]

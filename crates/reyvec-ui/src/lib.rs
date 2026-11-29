@@ -33,6 +33,7 @@ pub mod edit;
 pub mod image;
 pub mod lang;
 pub mod model;
+pub mod repeat;
 pub mod style;
 pub mod syntax;
 
@@ -245,6 +246,9 @@ pub struct UiScreen {
     focus: Option<Vec<usize>>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
+    /// Поменялось число элементов списка у `for` или значение в условии `if` (И.8а):
+    /// экраны собираются заново перед следующим рисованием.
+    reshape: bool,
     /// Окно, язык, способ ввода и данные игры для `.when(…)` и живых значений.
     env: model::Env,
     /// Ошибка последнего пересчёта по данным игры (нет такого пути, формула не
@@ -520,6 +524,7 @@ impl UiScreen {
             pressed: None,
             focus: None,
             restyle: false,
+            reshape: false,
             env: model::Env::default(),
             problem: None,
             history: Vec::new(),
@@ -547,7 +552,17 @@ impl UiScreen {
         let screens = self
             .decls
             .iter()
-            .map(|d| model::screen(d, &self.styles, &vars, &self.texts, &self.env.lang, &names))
+            .map(|d| {
+                model::screen(
+                    d,
+                    &self.styles,
+                    &vars,
+                    &self.texts,
+                    &self.env.lang,
+                    &names,
+                    &self.env.data,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut text = TextLibrary::new();
         let mut text_ids = Vec::new();
@@ -632,8 +647,21 @@ impl UiScreen {
             self.slide_to(&path, p[0]);
             return true;
         }
-        let hit = self
-            .draw
+        let hit = self.hit(p);
+        if hit != self.hover {
+            // Как в меню игр: наведённая мышью кнопка становится и выбранной.
+            if hit.is_some() {
+                self.focus.clone_from(&hit);
+            }
+            self.hover = hit;
+            self.restyle = true;
+        }
+        self.hover.is_some()
+    }
+
+    /// Кнопка под точкой `p` по последней раскладке.
+    fn hit(&self, p: [f32; 2]) -> Option<Vec<usize>> {
+        self.draw
             .targets
             .iter()
             .rev()
@@ -644,16 +672,7 @@ impl UiScreen {
                     && p[1] >= t.rect[1]
                     && p[1] < t.rect[3]
             })
-            .map(|t| t.path.clone());
-        if hit != self.hover {
-            // Как в меню игр: наведённая мышью кнопка становится и выбранной.
-            if hit.is_some() {
-                self.focus.clone_from(&hit);
-            }
-            self.hover = hit;
-            self.restyle = true;
-        }
-        self.hover.is_some()
+            .map(|t| t.path.clone())
     }
 
     /// Мышь ушла из окна.
@@ -898,7 +917,7 @@ impl UiScreen {
             _ => false,
         };
         if changed {
-            self.restyle = true;
+            self.changed(path);
             self.changes.push(UiChange {
                 path: path.to_owned(),
                 value,
@@ -1061,22 +1080,41 @@ impl UiScreen {
     /// Число из игры по пути `game.…`: `Bar(game.hero.hp / game.hero.hp_max)`.
     pub fn set_number(&mut self, path: &str, v: f64) {
         if self.env.data.set_number(path, v) {
-            self.restyle = true;
+            self.changed(path);
         }
     }
 
     /// Строка из игры по пути.
     pub fn set_text(&mut self, path: &str, v: &str) {
         if self.env.data.set_text(path, v) {
-            self.restyle = true;
+            self.changed(path);
         }
     }
 
     /// Да или нет из игры по пути: `.when(game.hero.hurt) { … }`.
     pub fn set_flag(&mut self, path: &str, v: bool) {
         if self.env.data.set_flag(path, v) {
-            self.restyle = true;
+            self.changed(path);
         }
+    }
+
+    /// Данные по пути `path` поменялись: пересчитать вид, а если от пути зависит набор
+    /// блоков (`for`, `if`), — собрать экраны заново.
+    fn changed(&mut self, path: &str) {
+        self.restyle = true;
+        if self
+            .screens
+            .iter()
+            .any(|s| s.deps.iter().any(|d| d == path))
+        {
+            self.reshape = true;
+        }
+    }
+
+    /// Число элементов списка для `for item in path` (И.8а): то же, что
+    /// `set_number("path.count", n)`. Поля элементов — `path.0.name`, `path.1.name`…
+    pub fn set_count(&mut self, path: &str, n: usize) {
+        self.set_number(&format!("{path}.count"), n as f64);
     }
 
     /// Данные игры, которые видит экран.
@@ -1206,6 +1244,15 @@ impl UiScreen {
             self.env.height = viewport[1];
             self.restyle = true;
         }
+        let reshaped = self.reshape;
+        if self.reshape {
+            self.reshape = false;
+            // Ошибка сборки (например, `for` по не тому пути) — плашкой, как ошибка
+            // пересчёта; экраны остаются прежними.
+            if let Err(e) = self.rebuild_keep_theme() {
+                self.problem = Some(e);
+            }
+        }
         if self.restyle {
             self.restyle = false;
             self.apply_states();
@@ -1224,7 +1271,35 @@ impl UiScreen {
             self.draw = self.lay_out(viewport);
             self.fresh = true;
         }
+        if reshaped {
+            self.recheck_pointer();
+        }
         &self.draw
+    }
+
+    /// Набор блоков поменялся (`for`, `if`): номера блоков сдвинулись. Наведение — заново
+    /// по мыши, нажатие сбрасывается, выбор остаётся, только если там всё ещё кнопка.
+    fn recheck_pointer(&mut self) {
+        let hover = self
+            .hover
+            .is_some()
+            .then(|| self.hit(self.pointer))
+            .flatten();
+        let focus_ok = self
+            .focus
+            .as_ref()
+            .is_some_and(|f| self.draw.targets.iter().any(|t| &t.path == f));
+        if hover != self.hover || self.pressed.is_some() || !focus_ok {
+            if hover.is_some() {
+                self.focus.clone_from(&hover);
+            } else if !focus_ok {
+                self.focus = None;
+            }
+            self.hover = hover;
+            self.pressed = None;
+            self.drag = None;
+            self.restyle = true;
+        }
     }
 
     /// То же, что [`Self::draw`], вместе с атласом букв: для того, кто отдаёт оба
@@ -1752,6 +1827,7 @@ enum Parent {
     Column,
     Row,
     Stack,
+    Grid,
 }
 
 fn build(
@@ -1787,6 +1863,11 @@ fn build(
     match parent {
         Some(Parent::Column) => style.align_self = h.map(self_align),
         Some(Parent::Row) => style.align_self = v.map(self_align),
+        // В клетке сетки: `.align` ставит блок внутри клетки.
+        Some(Parent::Grid) => {
+            style.justify_self = h.map(self_align);
+            style.align_self = v.map(self_align);
+        }
         Some(Parent::Stack) => {
             // Как ZStack у SwiftUI: без `.align` — в середину.
             style.justify_self = Some(self_align(h.unwrap_or(Edge::Center)));
@@ -1832,6 +1913,29 @@ fn build(
             } else {
                 Parent::Row
             })
+        }
+        Kind::Grid { columns } => {
+            style.display = Display::Grid;
+            // Столбцы по самому широкому блоку, строки — сколько понадобится.
+            style.grid_template_columns = vec![auto(); usize::from(*columns)];
+            style.gap = Size {
+                width: LengthPercentage::length(p.spacing),
+                height: LengthPercentage::length(p.spacing),
+            };
+            style.justify_content = match p.justify {
+                Justify::Start => JustifyContent::START,
+                Justify::Center => JustifyContent::CENTER,
+                Justify::End => JustifyContent::END,
+                Justify::Between => JustifyContent::SPACE_BETWEEN,
+                Justify::Around => JustifyContent::SPACE_AROUND,
+            };
+            style.align_items = match p.cross {
+                Edge::Start => AlignItems::START,
+                Edge::Center => AlignItems::CENTER,
+                Edge::End => AlignItems::END,
+                Edge::Stretch => AlignItems::STRETCH,
+            };
+            Some(Parent::Grid)
         }
         Kind::Stack => {
             style.display = Display::Grid;
@@ -1927,6 +2031,75 @@ mod tests {
         let b = blocks(&draw);
         assert_eq!(b[0].rect[0], 0.0);
         assert_eq!(b[1].rect[2], 1920.0);
+    }
+
+    #[test]
+    fn grid_puts_cells_into_rows() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Grid(columns: 3, spacing: 4) {
+                    Rect().size(10, 10).background(#FF0000)
+                    Rect().size(10, 10).background(#FF0000)
+                    Rect().size(10, 10).background(#FF0000)
+                    Rect().size(10, 10).background(#FF0000)
+                }
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let draw = ui.draw([1920.0, 1080.0]).clone();
+        let b = blocks(&draw);
+        assert_eq!(b.len(), 4);
+        assert_eq!(b[0].rect, [0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(b[2].rect, [28.0, 0.0, 38.0, 10.0]);
+        // Четвёртая — во второй строке, под первой.
+        assert_eq!(b[3].rect, [0.0, 14.0, 10.0, 24.0]);
+    }
+
+    #[test]
+    fn for_follows_the_list_count_and_item_fields_live() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Grid(columns: 2) {
+                    for item in game.bag.items {
+                        Rect().size(item.size, 10).background(#FFFFFF)
+                    }
+                }
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        assert!(blocks(ui.draw([1920.0, 1080.0])).is_empty());
+        ui.set_count("game.bag.items", 3);
+        for i in 0..3 {
+            ui.set_number(&format!("game.bag.items.{i}.size"), 20.0);
+        }
+        let draw = ui.draw([1920.0, 1080.0]).clone();
+        assert_eq!(blocks(&draw).len(), 3);
+        assert_eq!(ui.problem(), None);
+        // Поле элемента — живое: экран не собирается заново.
+        let built = ui.generation();
+        ui.set_number("game.bag.items.1.size", 30.0);
+        let draw = ui.draw([1920.0, 1080.0]).clone();
+        assert_eq!(ui.generation(), built);
+        assert_eq!(blocks(&draw)[1].rect[2] - blocks(&draw)[1].rect[0], 30.0);
+        // Меньше элементов — меньше ячеек.
+        ui.set_count("game.bag.items", 1);
+        assert_eq!(blocks(ui.draw([1920.0, 1080.0])).len(), 1);
+    }
+
+    #[test]
+    fn if_shows_blocks_only_while_true() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                if game.hero.hp < 20 { Rect().size(10, 10).background(#FF0000) }
+            }"##,
+        )
+        .unwrap();
+        ui.set_number("game.hero.hp", 50.0);
+        assert!(blocks(ui.draw([1920.0, 1080.0])).is_empty());
+        ui.set_number("game.hero.hp", 10.0);
+        assert_eq!(blocks(ui.draw([1920.0, 1080.0])).len(), 1);
     }
 
     #[test]

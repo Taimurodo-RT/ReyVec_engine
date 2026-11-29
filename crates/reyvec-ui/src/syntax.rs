@@ -966,6 +966,9 @@ impl Parser {
 
     fn node(&mut self) -> Result<Node, UiError> {
         let (kind, pos) = self.ident("имя блока, например Column, Row, Text")?;
+        if kind == "for" || kind == "if" {
+            return self.repeat(kind, pos);
+        }
         let args = if *self.peek() == Tok::LParen {
             self.args()?
         } else {
@@ -982,6 +985,72 @@ impl Parser {
             args,
             children,
             modifiers,
+            pos,
+        })
+    }
+
+    /// Повтор и условие (И.8а): `for item in game.inventory.items { … }` и
+    /// `if game.hero.hp < 20 { … }`. Получается блок с именем `for` (значения — имя и
+    /// путь) или `if` (значение — условие); его раскрывает [`crate::repeat`].
+    fn repeat(&mut self, kind: String, pos: Pos) -> Result<Node, UiError> {
+        let args = if kind == "for" {
+            let (name, at) =
+                self.ident("имя для каждого элемента: for item in game.inventory.items")?;
+            if name.contains('.') {
+                return Err(UiError::Syntax {
+                    pos: at,
+                    message: format!(
+                        "for: имя элемента без точек, for item in …, а здесь «{name}»"
+                    ),
+                });
+            }
+            match self.ident("слово in: for item in game.inventory.items")? {
+                (w, _) if w == "in" => {}
+                (w, at) => {
+                    return Err(UiError::Syntax {
+                        pos: at,
+                        message: format!("for {name} in путь: ждал in, а здесь «{w}»"),
+                    });
+                }
+            }
+            let list_at = self.pos();
+            let list = self.sum()?;
+            vec![
+                Arg {
+                    name: None,
+                    value: Value::Name(name),
+                    pos: at,
+                },
+                Arg {
+                    name: None,
+                    value: list,
+                    pos: list_at,
+                },
+            ]
+        } else {
+            let at = self.pos();
+            vec![Arg {
+                name: None,
+                value: self.value()?,
+                pos: at,
+            }]
+        };
+        if *self.peek() != Tok::LBrace {
+            return Err(self.error(format!(
+                "после {kind} — блоки в {{ }}: {kind} … {{ Text(\"…\") }}"
+            )));
+        }
+        let children = Some(self.children()?);
+        if *self.peek() == Tok::Dot {
+            return Err(self.error(format!(
+                "у {kind} нет модификаторов: они пишутся у блоков внутри"
+            )));
+        }
+        Ok(Node {
+            kind,
+            args,
+            children,
+            modifiers: Vec::new(),
             pos,
         })
     }
