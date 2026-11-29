@@ -99,6 +99,23 @@ pub struct SpaceStats {
     pub shadow_tiles: Option<(u32, u32)>,
 }
 
+/// Значок над моделью сцены «3D» (И.9б): имя модели из файла, где на экране точка над
+/// её верхом (x, y от -1 до 1, y вверх; `None` — позади камеры) и не загорожена ли
+/// точка от камеры стеной или другим предметом.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceMark {
+    pub name: String,
+    pub at: Option<[f32; 2]>,
+    pub seen: bool,
+}
+
+/// На сколько метров над верхом модели висит точка значка: выше того, что лежит на
+/// модели сверху (лопасти вентилятора на станке завода).
+const MARK_LIFT: f32 = 0.45;
+
+/// За сколько кадров проверяются стены у всех значков.
+const MARK_TURNS: usize = 4;
+
 /// Из чего состоит кадр сцены «3D» до отсева по взгляду (8.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameCounts {
@@ -767,6 +784,11 @@ pub(crate) struct Demo {
     space_time: Option<f32>,
     /// Насколько достано то, что в руке, и поднесено к лицу (И.7г), от 0 до 1.
     space_hand: [f32; 2],
+    /// Считать ли значки над моделями сцены «3D» (И.9б) и они сами в последнем кадре.
+    space_marks_on: bool,
+    space_marks: Vec<SpaceMark>,
+    /// Номер кадра для значков: стены проверяются у четверти значков за кадр.
+    space_mark_turn: usize,
     /// Кирпичи поля моделей сцены «3D» (8.15): кирпич сцены и его картинка (None — не
     /// загрузилась, модель без тени).
     space_bricks: Vec<(reyvec_sdf::brick3d::BrickRef, Option<TextureId>)>,
@@ -1243,6 +1265,9 @@ impl Demo {
             world_screens: Vec::new(),
             space_time: None,
             space_hand: [0.0; 2],
+            space_marks_on: false,
+            space_marks: Vec::new(),
+            space_mark_turn: 0,
             space_bricks: Vec::new(),
             space_plane_shadows: false,
             mesh_counts,
@@ -2139,6 +2164,24 @@ impl Demo {
         let (origin, dir) = self.space_camera.ray(screen, aspect);
         let hit = self.space.screen_at(time, origin, dir)?;
         self.space.screen_face(hit.screen, time)
+    }
+
+    /// Считать ли значки над моделями сцены «3D» (И.9б) со следующего кадра.
+    pub fn set_space_marks(&mut self, on: bool) {
+        self.space_marks_on = on;
+        if !on {
+            self.space_marks.clear();
+        }
+    }
+
+    /// Значки над моделями сцены «3D» в последнем кадре (И.9б), по одному на модель в
+    /// порядке файла. Пусто — не просили или кадр был не сценой «3D».
+    pub fn space_marks(&self) -> &[SpaceMark] {
+        if self.space_time.is_some() {
+            &self.space_marks
+        } else {
+            &[]
+        }
     }
 
     /// То, что в руке, в сцене «3D» (И.7г): `lift` — насколько достано (0 — убрано),
@@ -4406,6 +4449,21 @@ impl Demo {
                         self.space.frame_with(time, &physics.places())
                     }
                     None => self.space.frame(time),
+                };
+                self.space_marks = if self.space_marks_on {
+                    let _zone = crate::cpu_zone!("значки над моделями");
+                    let aspect = extent.width as f32 / extent.height.max(1) as f32;
+                    self.space_mark_turn = self.space_mark_turn.wrapping_add(1);
+                    space_marks(
+                        &self.space,
+                        &frame,
+                        &self.space_camera,
+                        time,
+                        aspect,
+                        (&self.space_marks, self.space_mark_turn),
+                    )
+                } else {
+                    Vec::new()
                 };
                 (frame, None)
             };
@@ -7818,6 +7876,53 @@ struct PlayState {
     time: f64,
     held: Vec<reyvec_scene::game::Action>,
     started: bool,
+}
+
+/// Значки над моделями (И.9б): точка над верхом каждой на экране и видна ли она из
+/// камеры. Луч идёт от ближней плоскости камеры через эту точку экрана — так и для
+/// плоской камеры. Стены проверяются у каждого [`MARK_TURNS`]-го значка за кадр (у
+/// своей четверти в кадре `turn`), остальные берут ответ прошлых кадров `before`: на
+/// заводе 96 значков стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок
+/// прячется за стеной с опозданием до трёх кадров.
+fn space_marks(
+    space: &reyvec_sdf::SpaceScene,
+    frame: &reyvec_sdf::SpaceFrame,
+    camera: &reyvec_sdf::Camera3D,
+    time: f32,
+    aspect: f32,
+    (before, turn): (&[SpaceMark], usize),
+) -> Vec<SpaceMark> {
+    let sight = frame.sight();
+    let on_screen = |p: [f32; 2]| p[0].abs() <= 1.2 && p[1].abs() <= 1.2;
+    space
+        .model_tops(time)
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let point = m.top + glam::Vec3::Y * MARK_LIFT;
+            let at = camera.project(point, aspect).map(|p| [p.x, p.y]);
+            let old = before
+                .get(i)
+                .filter(|b| b.name == m.name && (i + turn) % MARK_TURNS != 0);
+            // За краем экрана лучи не нужны: значка там всё равно нет.
+            let seen = at.is_some_and(|p| {
+                on_screen(p)
+                    && match old {
+                        // Прошлый ответ годится, только если тогда стены проверяли.
+                        Some(b) if b.at.is_some_and(on_screen) => b.seen,
+                        _ => {
+                            let (origin, _) = camera.ray(p, aspect);
+                            sight.mark_seen(point, origin)
+                        }
+                    }
+            });
+            SpaceMark {
+                name: m.name,
+                at,
+                seen,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

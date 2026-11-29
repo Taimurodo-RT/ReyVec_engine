@@ -256,6 +256,8 @@ struct SceneMesh {
     proxies: Vec<Shape3>,
     /// «Кирпич поля» модели (8.15): один заменитель на всю модель.
     brick: Option<Shape3>,
+    /// Середина верха модели в её координатах (И.9б: значок над станком).
+    top: Vec3,
 }
 
 /// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
@@ -395,6 +397,109 @@ pub struct SpaceFrame {
 
 /// Свечение шарика лампы: ярче 1, чтобы вокруг был ореол.
 const BULB_GLOW: f32 = 4.0;
+
+/// Середина верха модели: по рамке всех её треугольников. Пустая модель — начало
+/// координат.
+fn model_top(parts: &[MeshFrame]) -> Vec3 {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for v in parts.iter().flat_map(|p| &p.triangles).flatten() {
+        lo = lo.min(*v);
+        hi = hi.max(*v);
+    }
+    if lo.x > hi.x {
+        return Vec3::ZERO;
+    }
+    Vec3::new((lo.x + hi.x) * 0.5, hi.y, (lo.z + hi.z) * 0.5)
+}
+
+/// Модель сцены для интерфейса над ней (И.9б): имя из файла и середина её верха в мире.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelTop {
+    pub name: String,
+    pub top: Vec3,
+}
+
+/// Отрезок луча ближе этого к концу не проверяется: точка значка может касаться самой
+/// модели.
+const CLEAR_END: f32 = 0.05;
+
+/// Насколько выше точки значка второй луч [`Sight::mark_seen`].
+const MARK_SPAN: f32 = 0.35;
+
+/// Что загораживает значки кадра (И.9б): формы кадра и заменители моделей для теней с
+/// шарами, в которых они целиком. Шары считаются один раз на кадр, а не на луч.
+/// Треугольники моделей не проверяются: значку точности заменителя хватает, а так
+/// быстрее. Светящееся без теней ([`SpaceFrame::glows`]) не загораживает.
+pub struct Sight<'a> {
+    shapes: Vec<(&'a Shape3, Option<(Vec3, f32)>)>,
+}
+
+impl SpaceFrame {
+    /// Что загораживает значки этого кадра (И.9б).
+    pub fn sight(&self) -> Sight<'_> {
+        Sight {
+            shapes: self
+                .shapes
+                .iter()
+                .chain(&self.proxies)
+                .map(|s| (s, s.bounds()))
+                .collect(),
+        }
+    }
+}
+
+impl Sight<'_> {
+    /// Виден ли значок в точке `point` из точки камеры `eye`: виден, если до камеры
+    /// доходит луч из самой точки или из точки чуть выше. Так тонкая труба, прошедшая
+    /// ровно перед точкой, значок не прячет, а стена и колонна — прячут.
+    pub fn mark_seen(&self, point: Vec3, eye: Vec3) -> bool {
+        self.clear_between(point, eye) || self.clear_between(point + Vec3::Y * MARK_SPAN, eye)
+    }
+
+    /// Ничто не встаёт между точками `from` и `to`.
+    pub fn clear_between(&self, from: Vec3, to: Vec3) -> bool {
+        let span = to - from;
+        let reach = span.length() - CLEAR_END;
+        if reach <= 0.0 {
+            return true;
+        }
+        let dir = span / span.length();
+        // Сначала шары, в которых формы целиком: до отрезка дотягиваются немногие.
+        let near: Vec<&Shape3> = self
+            .shapes
+            .iter()
+            .filter(|(_, b)| match b {
+                Some((c, r)) => {
+                    let t = (*c - from).dot(dir).clamp(0.0, reach);
+                    (from + dir * t).distance_squared(*c) <= r * r
+                }
+                None => true,
+            })
+            .map(|(s, _)| *s)
+            .collect();
+        if near.is_empty() {
+            return true;
+        }
+        let mut t = 0.0;
+        for _ in 0..128 {
+            if t >= reach {
+                return true;
+            }
+            let p = from + dir * t;
+            let d = near
+                .iter()
+                .map(|s| s.distance(p))
+                .fold(f32::INFINITY, f32::min);
+            if d < 0.002 {
+                return false;
+            }
+            t += d;
+        }
+        // Шагов не хватило (луч скользит вдоль стены) — считаем видимым.
+        true
+    }
+}
 
 /// Двигается ли предмет с такими покачиванием, кругом и вращением.
 fn moves(bob: &Bob, circle: &Circle, spin: &[f32; 3]) -> bool {
@@ -713,11 +818,13 @@ impl SpaceScene {
             } else {
                 None
             };
+            let top = model_top(&parts);
             meshes.push(SceneMesh {
                 entry: m.clone(),
                 parts,
                 proxies,
                 brick,
+                top,
             });
         }
         let mut lamp_colors = Vec::new();
@@ -971,6 +1078,22 @@ impl SpaceScene {
         let hit = best?;
         let own = self.screens[hit.screen].mesh;
         (!self.blocked(time, origin, dir, hit.distance, own)).then_some(hit)
+    }
+
+    /// Модели сцены и середины их верха в момент `time` (И.9б): над ними игра вешает
+    /// значки. Модели «в руке» не в счёт.
+    pub fn model_tops(&self, time: f32) -> Vec<ModelTop> {
+        self.meshes
+            .iter()
+            .filter(|m| !m.entry.held)
+            .map(|m| {
+                let (at, r) = self.mesh_place(&m.entry, time);
+                ModelTop {
+                    name: m.entry.name.clone(),
+                    top: at + r * m.top,
+                }
+            })
+            .collect()
     }
 
     /// Середина экрана `screen` и его поворот в момент `time`.
@@ -1593,6 +1716,63 @@ mod tests {
             total > 1000 && total <= crate::shape3d::MAX_OBJECTS,
             "{total}"
         );
+    }
+
+    #[test]
+    fn factory_machines_have_tops_and_walls_hide_them() {
+        // И.9б: над каждым станком — точка его верха; из камеры сцены сверху видно почти
+        // все, а из-за стены цеха — ни одного.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/factory.ron");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let tops = scene.model_tops(1.0);
+        assert_eq!(tops.len(), 96);
+        assert!(tops.iter().all(|m| m.name.starts_with("станок")));
+        let first = &tops[0];
+        assert_eq!(first.name, "станок 1-1");
+        assert!(
+            first.top.y > 0.5 && first.top.y < 3.0,
+            "верх станка {:?}",
+            first.top
+        );
+        assert!((first.top.x - -22.9).abs() < 1.0, "{:?}", first.top);
+        let frame = scene.frame(1.0);
+        let sight = frame.sight();
+        let lift = Vec3::Y * 0.45;
+        let started = std::time::Instant::now();
+        let eye = Vec3::new(0.0, 22.0, 30.0);
+        let seen = tops
+            .iter()
+            .filter(|m| sight.mark_seen(m.top + lift, eye))
+            .count();
+        let took = started.elapsed();
+        assert!(seen > 80, "сверху видно {seen} из 96");
+        // Глаз у пола далеко за стеной цеха: стена загораживает всё.
+        let behind = Vec3::new(0.0, 0.5, 40.0);
+        let through = tops
+            .iter()
+            .filter(|m| sight.mark_seen(m.top + lift, behind))
+            .count();
+        eprintln!("значки: видно {seen}, из-за стены {through}, 96 лучей за {took:?}");
+        assert!(through < 10, "из-за стены видно {through}");
+    }
+
+    #[test]
+    fn clear_between_sees_around_and_not_through_a_wall() {
+        let scene = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+                materials: [(name: "камень", color: (0.5, 0.5, 0.5))], objects: [
+                (name: "стена", material: "камень", at: (0.0, 1.0, 0.0), shape: Box(size: (4.0, 2.0, 0.2))),
+            ])"#,
+        )
+        .unwrap();
+        let frame = scene.frame(0.0);
+        let frame = frame.sight();
+        let a = Vec3::new(0.0, 1.0, -3.0);
+        assert!(!frame.clear_between(a, Vec3::new(0.0, 1.0, 3.0)));
+        assert!(frame.clear_between(a, Vec3::new(0.0, 5.0, -1.0)));
+        // Над стеной луч проходит.
+        assert!(frame.clear_between(Vec3::new(0.0, 2.5, -3.0), Vec3::new(0.0, 2.5, 3.0)));
     }
 
     #[test]

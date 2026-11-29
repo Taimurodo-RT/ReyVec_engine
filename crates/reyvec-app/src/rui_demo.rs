@@ -9,6 +9,8 @@
 //!   `game.hero.hp`, `game.hero.hp_max`, `game.hero.coins`, `game.hero.hurt`. Пока он
 //!   читается без ошибок, старые сердечки на egui не рисуются.
 //!
+//! - `ui/space.rui` — значки над станками в сценах «3D» (И.9б): `game.machines.*`.
+//!
 //! - `ui/pause.rui` — меню паузы и «Управление» в сцене с героем (И.4в): Esc открывает,
 //!   мир стоит. Состояние меню (какой экран, ждём ли клавишу, сами клавиши) хранит
 //!   [`crate::game_ui::GameUi`], экран только показывает его и сообщает о нажатиях.
@@ -43,6 +45,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("hud.rui", include_str!("../../../ui/hud.rui")),
     ("pause.rui", include_str!("../../../ui/pause.rui")),
     ("phone.rui", include_str!("../../../ui/phone.rui")),
+    ("space.rui", include_str!("../../../ui/space.rui")),
 ];
 const BUILT_IN_FILES: &[(&str, &str)] = &[
     ("themes/base", include_str!("../../../ui/themes/base.rui")),
@@ -131,6 +134,24 @@ pub(crate) struct Plate {
     pub hp: u32,
     pub hp_max: u32,
 }
+
+/// Станок сцены «3D» (И.9б, `game.machines.*` в `ui/space.rui`): имя модели, где точка
+/// над ним на картинке (пиксели; `None` — не виден) и не загорожен ли он стеной.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Machine {
+    pub name: String,
+    pub at: Option<[f32; 2]>,
+    pub seen: bool,
+}
+
+/// Модели сцены «3D», над которыми висят значки `ui/space.rui`: имя начинается с этого
+/// слова.
+pub(crate) const MACHINE_WORD: &str = "станок";
+
+/// Пример песочницы (И.9б): за сколько секунд станок делает заказ и какую долю этого
+/// времени стоит без угля.
+const MACHINE_CYCLE: f32 = 12.0;
+const MACHINE_NO_COAL: f32 = 0.25;
 
 /// Настройки звука для экрана «Настройки» (`settings.audio.*`, И.3в).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -416,6 +437,11 @@ pub(crate) struct RuiDemo {
     bag: Vec<(&'static str, u32)>,
     /// Плашки над целями сцены с героем (И.9) для этого кадра.
     plates: Vec<Plate>,
+    /// Значки над станками в сцене «3D» (И.9б): `None` — сцена не «3D», экрана нет.
+    space: Page,
+    machines: Option<Vec<Machine>>,
+    /// От этого идут часы станков примера.
+    started: Instant,
 }
 
 /// Что кладёт в сумку кнопка «Взять» (по кругу).
@@ -457,6 +483,9 @@ impl RuiDemo {
             world_focus: None,
             bag: vec![("Меч", 1), ("Зелье", 3), ("Руда", 12)],
             plates: Vec::new(),
+            space: Page::new("space.rui", 4),
+            machines: None,
+            started: Instant::now(),
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -472,6 +501,7 @@ impl RuiDemo {
         demo.demo.load(&demo.dir, &demo.choice);
         demo.hud.load(&demo.dir, &demo.choice);
         demo.pause.load(&demo.dir, &demo.choice);
+        demo.space.load(&demo.dir, &demo.choice);
         demo
     }
 
@@ -830,7 +860,7 @@ impl RuiDemo {
         match screen.set_theme(&next) {
             Ok(_) => {
                 tracing::info!("интерфейс: тема {next}");
-                for page in [&mut self.hud, &mut self.pause] {
+                for page in [&mut self.hud, &mut self.pause, &mut self.space] {
                     if let Some(s) = page.screen.as_mut()
                         && let Err(e) = s.set_theme(&next)
                     {
@@ -853,7 +883,12 @@ impl RuiDemo {
             return;
         };
         let next = langs[(now + 1) % langs.len()].clone();
-        for page in [&mut self.demo, &mut self.hud, &mut self.pause] {
+        for page in [
+            &mut self.demo,
+            &mut self.hud,
+            &mut self.pause,
+            &mut self.space,
+        ] {
             if let Some(s) = page.screen.as_mut()
                 && let Err(e) = s.set_lang(&next)
             {
@@ -976,6 +1011,11 @@ impl RuiDemo {
         plates.clone_into(&mut self.plates);
     }
 
+    /// Станки сцены «3D» для этого кадра (И.9б); `None` — сцена не «3D».
+    pub(crate) fn set_machines(&mut self, machines: Option<Vec<Machine>>) {
+        self.machines = machines;
+    }
+
     /// Что рисовать в этом кадре: список, атлас и ключ атласа. `None` — рисовать нечего.
     /// `viewport` — размер картинки, поверх которой рисуется интерфейс (пиксели);
     /// `hero` — данные героя, если в сцене он есть. Слои снизу вверх: полоска здоровья,
@@ -1012,8 +1052,16 @@ impl RuiDemo {
             s.set_flag("settings.audio.music", sound.music);
             show_bag(s, &self.bag);
         }
-        // Стопка слоёв (И.4а): снизу полоска здоровья, над ней меню F3.
+        // Стопка слоёв (И.4а): снизу значки над станками и полоска здоровья, над ними
+        // меню F3.
         let mut layers = Vec::new();
+        if let Some(machines) = &self.machines {
+            if let Some(s) = self.space.screen.as_mut() {
+                let time = self.started.elapsed().as_secs_f32();
+                show_machines(s, machines, time);
+            }
+            layers.extend(self.space.frame(&self.dir, viewport, &self.choice));
+        }
         if let Some(hero) = hero {
             if let Some(s) = self.hud.screen.as_mut() {
                 s.set_number("game.hero.hp", f64::from(hero.hp));
@@ -1052,7 +1100,7 @@ impl RuiDemo {
         for (name, pixels) in wanted {
             if !self.world.iter().any(|(n, _, _)| n == name) {
                 // Свой номер атласа у каждого экрана: после меню, полоски и паузы.
-                let slot = 4 + self.world.len() as u64;
+                let slot = 5 + self.world.len() as u64;
                 let mut page = Page::new(&format!("{name}.rui"), slot);
                 page.load(&self.dir, &self.choice);
                 self.world.push((name.clone(), *pixels, page));
@@ -1292,6 +1340,24 @@ fn show_plates(s: &mut UiScreen, plates: &[Plate]) {
     }
 }
 
+/// Станки в данные экрана (И.9б): число, имя, уголь и заказ каждого и его точка для
+/// `.follow`. Уголь и заказ — пример песочницы: идут по часам `time`, у каждого станка
+/// со своим сдвигом.
+fn show_machines(s: &mut UiScreen, machines: &[Machine], time: f32) {
+    s.set_count("game.machines", machines.len());
+    for (i, m) in machines.iter().enumerate() {
+        let phase = (time / MACHINE_CYCLE + i as f32 * 0.37).fract();
+        let coal = phase < MACHINE_NO_COAL;
+        // Заказ шагами по 5 %: экран перерисовывается, только когда полоска меняется.
+        let work = ((phase - MACHINE_NO_COAL) / (1.0 - MACHINE_NO_COAL)).clamp(0.0, 1.0);
+        let work = (work * 20.0).floor() / 20.0;
+        s.set_text(&format!("game.machines.{i}.name"), &m.name);
+        s.set_flag(&format!("game.machines.{i}.coal"), coal);
+        s.set_number(&format!("game.machines.{i}.work"), f64::from(work));
+        s.set_point_seen(&format!("game.machines.{i}"), m.at, m.seen);
+    }
+}
+
 /// Сумка в данные экрана: число предметов и имя с числом каждого.
 fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
     s.set_count("game.inventory.items", bag.len());
@@ -1438,6 +1504,47 @@ mod tests {
             "{:?}",
             bar.rect
         );
+    }
+
+    #[test]
+    fn built_in_space_hangs_icons_over_machines_and_hides_walled() {
+        let mut s = built_in("space.rui");
+        let blocks = |s: &mut UiScreen| -> Vec<[f32; 4]> {
+            s.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
+                .map(|q| q.rect)
+                .collect()
+        };
+        let machine = |at, seen| Machine {
+            name: "станок".into(),
+            at,
+            seen,
+        };
+        // В момент 0 у первого станка нет угля, у второго идёт заказ.
+        let mut machines = vec![
+            machine(Some([400.0, 300.0]), true),
+            machine(Some([900.0, 500.0]), true),
+            machine(None, true),
+        ];
+        show_machines(&mut s, &machines, 0.0);
+        let b = blocks(&mut s);
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        // Красная плашка «нет угля» у первого, полоска заказа (фон и заполнение) у второго.
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert!(
+            b[0][3] <= 300.0 && b[0][0] < 400.0 && b[0][2] > 400.0,
+            "{b:?}"
+        );
+        assert!(
+            b[1][3] <= 500.0 && b[1][0] < 900.0 && b[1][2] > 900.0,
+            "{b:?}"
+        );
+        // Второй станок за стеной — его значка нет.
+        machines[1].seen = false;
+        show_machines(&mut s, &machines, 0.0);
+        assert_eq!(blocks(&mut s).len(), 1);
     }
 
     #[test]

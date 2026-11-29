@@ -969,6 +969,9 @@ impl Parser {
         if kind == "for" || kind == "if" {
             return self.repeat(kind, pos);
         }
+        if kind == "else" {
+            return self.otherwise(pos);
+        }
         let args = if *self.peek() == Tok::LParen {
             self.args()?
         } else {
@@ -1049,6 +1052,28 @@ impl Parser {
         Ok(Node {
             kind,
             args,
+            children,
+            modifiers: Vec::new(),
+            pos,
+        })
+    }
+
+    /// `else { … }` сразу после `if … { … }` (И.9б): блоки, которые есть, пока условие
+    /// не выполнено. Получается блок с именем `else`; что перед ним `if`, проверяет
+    /// [`crate::repeat`].
+    fn otherwise(&mut self, pos: Pos) -> Result<Node, UiError> {
+        if *self.peek() != Tok::LBrace {
+            return Err(self.error(
+                "после else — блоки в { }: if … { Text(\"да\") } else { Text(\"нет\") }".into(),
+            ));
+        }
+        let children = Some(self.children()?);
+        if *self.peek() == Tok::Dot {
+            return Err(self.error("у else нет модификаторов: они пишутся у блоков внутри".into()));
+        }
+        Ok(Node {
+            kind: "else".into(),
+            args: Vec::new(),
             children,
             modifiers: Vec::new(),
             pos,

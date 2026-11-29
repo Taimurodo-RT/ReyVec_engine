@@ -328,13 +328,32 @@ pub struct Element {
     /// `.follow(путь)` (И.9): блок висит над предметом мира — игра даёт точку на
     /// экране по этому пути ([`crate::UiScreen::set_point`]), блок встаёт над ней серединой
     /// нижнего края. Раскладывается один раз, а точка двигает его каждый кадр.
-    pub follow: Option<String>,
+    pub follow: Option<Follow>,
     /// Плавные перемены вида и появление (И.4б).
     pub anim: Anim,
     /// Анимации, которые упомянуты в модификаторах блока (И.6д).
     pub motions: Vec<Motion>,
     /// Кадры играющей анимации, посчитанные от нынешнего вида: доля, вид, цвет текста.
     pub frames: Vec<(f32, Look, Color)>,
+}
+
+/// Куда смотрит `.follow` (И.9) и что делать блоку, когда предмет за стеной.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Follow {
+    pub path: String,
+    pub behind: Behind,
+}
+
+/// Блок над предметом, загороженным от камеры (`.follow(путь, behind: …)`, И.9б).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Behind {
+    /// Пропадает (так по умолчанию).
+    #[default]
+    Hide,
+    /// Остаётся бледным.
+    Dim,
+    /// Виден как обычно.
+    Show,
 }
 
 /// Связь в обе стороны (И.3в): путь в данных и как его меняют.
@@ -1482,25 +1501,41 @@ fn id_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
     Ok(id)
 }
 
-/// `.follow(путь)` блока (И.9): путь к точке предмета мира в данных игры.
-fn follow_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+/// `.follow(путь)` блока (И.9): путь к точке предмета мира в данных игры и
+/// `behind: hide | dim | show` — что делать, когда предмет за стеной (И.9б).
+fn follow_of(modifiers: &[Modifier]) -> Result<Option<Follow>, UiError> {
+    const HELP: &str = ".follow: путь к предмету мира в данных игры, .follow(enemy) внутри for enemy in game.enemies или .follow(game.boss); за стеной: .follow(enemy, behind: dim) — hide (пропадает), dim (бледный) или show (виден)";
     let mut out = None;
     for m in modifiers.iter().filter(|m| m.name == "follow") {
-        match &m.args[..] {
+        let (first, rest) = match m.args.split_first() {
+            Some(a) if m.inner.is_none() => a,
+            _ => return Err(meaning(m.pos, HELP)),
+        };
+        let path = match first {
+            Arg {
+                name: None,
+                value: Value::Name(path),
+                ..
+            } if crate::data::is_path(path) => path.clone(),
+            _ => return Err(meaning(first.pos, HELP)),
+        };
+        let behind = match rest {
+            [] => Behind::Hide,
             [
                 Arg {
-                    name: None,
-                    value: Value::Name(path),
+                    name: Some(n),
+                    value: Value::Name(w),
                     ..
                 },
-            ] if crate::data::is_path(path) && m.inner.is_none() => out = Some(path.clone()),
-            _ => {
-                return Err(meaning(
-                    m.pos,
-                    ".follow: путь к предмету мира в данных игры, .follow(enemy) внутри for enemy in game.enemies или .follow(game.boss)",
-                ));
-            }
-        }
+            ] if n == "behind" => match w.as_str() {
+                "hide" => Behind::Hide,
+                "dim" => Behind::Dim,
+                "show" => Behind::Show,
+                _ => return Err(meaning(rest[0].pos, HELP)),
+            },
+            [a, ..] => return Err(meaning(a.pos, HELP)),
+        };
+        out = Some(Follow { path, behind });
     }
     Ok(out)
 }
