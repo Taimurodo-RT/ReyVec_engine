@@ -26,6 +26,8 @@ use std::time::{Instant, SystemTime};
 use mlua::{Function, Lua, RegistryKey, Table, VmState};
 use reyvec_story::Value;
 
+mod scene;
+pub use scene::{SCENE_FUNCS, SceneCommand, SceneView, SharedView, ViewItem};
 mod story;
 pub use story::{
     Answer, Func, Heard, KEEP, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory, StoryHost,
@@ -89,6 +91,14 @@ pub const ME_FIELDS: &[Field] = &[
     given("alive", "цел (не разбит)"),
     given("touching", "касается героя"),
     given("time", "время сцены, секунды"),
+    given(
+        "name",
+        "имя предмета из файла сцены (9.10); есть, когда скрипт стоит у предмета сцены",
+    ),
+    given(
+        "id",
+        "номер предмета (9.10): me можно передать в scene.*, например scene.signal(me, …)",
+    ),
     given(
         "props",
         "свойства предмета из файла сцены (9.8): me.props.damage, русское имя — me.props[\"цвет\"]",
@@ -170,7 +180,75 @@ pub struct ActorOut {
 pub struct Actor {
     script: ScriptId,
     me: RegistryKey,
+    /// Номер предмета у скриптов (для уснувших в `wait` и имени в сигналах).
+    key: u64,
 }
+
+/// Что случилось с предметом (9.10): скрипт узнаёт об этом в своей функции, если она
+/// есть — `on_touch(me, hero)`, `on_enter(me, hero)`, `on_leave(me, hero)`,
+/// `on_signal(me, имя, от кого)`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScriptEvent {
+    /// Герой начал касаться предмета.
+    Touch,
+    /// Герой вошёл в зону предмета.
+    Enter,
+    /// Герой вышел из зоны.
+    Leave,
+    /// Сигнал: провод с `do: Signal` (имя — сигнал провода, `Pressed`…) или
+    /// `scene.signal` другого скрипта.
+    Signal { name: String, from: String },
+}
+
+impl ScriptEvent {
+    /// Имя функции-обработчика.
+    pub fn handler(&self) -> &'static str {
+        match self {
+            Self::Touch => "on_touch",
+            Self::Enter => "on_enter",
+            Self::Leave => "on_leave",
+            Self::Signal { .. } => "on_signal",
+        }
+    }
+}
+
+/// Обработчики событий (подсказки редактора).
+pub const HANDLERS: &[(&str, &str)] = &[
+    (
+        "on_touch",
+        "function on_touch(me, hero) — герой коснулся предмета",
+    ),
+    (
+        "on_enter",
+        "function on_enter(me, hero) — герой вошёл в зону предмета",
+    ),
+    (
+        "on_leave",
+        "function on_leave(me, hero) — герой вышел из зоны",
+    ),
+    (
+        "on_signal",
+        "function on_signal(me, name, from) — сигнал провода (do: Signal) или scene.signal",
+    ),
+    (
+        "wait",
+        "wait(секунды) — подождать внутри update или обработчика, потом продолжить",
+    ),
+];
+
+/// Скрипт, уснувший в `wait()`: чей, когда проснуться, его поток Luau и от `update` ли
+/// он (пока спит `update`, новый не начинается).
+struct Sleeper {
+    actor: u64,
+    wake: f64,
+    thread: RegistryKey,
+    update: bool,
+    file: usize,
+}
+
+/// Сколько уснувших скриптов может ждать сразу (защита от обработчика, который
+/// засыпает на каждом шаге и копится).
+pub const MAX_SLEEPERS: usize = 4096;
 
 impl Actor {
     pub fn script(&self) -> ScriptId {
@@ -207,6 +285,11 @@ pub struct Scripts {
     pub reloads: u32,
     /// Сюжет игры для `story.*` и `quest.*` (Сю.5).
     story: Option<SharedStory>,
+    /// Сцена для `scene.*` (9.10).
+    view: SharedView,
+    sleepers: Vec<Sleeper>,
+    next_actor: u64,
+    names: std::collections::HashMap<u64, String>,
 }
 
 impl Default for Scripts {
@@ -239,6 +322,23 @@ impl Scripts {
             r.store(left - 1, Ordering::Relaxed);
             Ok(VmState::Continue)
         });
+        let view = SharedView::default();
+        if let Err(e) = scene::install(&lua, &view) {
+            tracing::warn!("scene для скриптов: {e}");
+        }
+        // wait(секунды): поток скрипта засыпает, движок будит его по времени сцены.
+        let wait = lua
+            .load(
+                "return function(s) \
+                 if type(s) ~= 'number' or s ~= s then error('wait: нужно число секунд', 2) end \
+                 return coroutine.yield(s) end",
+            )
+            .set_name("=wait")
+            .eval::<Function>()
+            .and_then(|f| lua.globals().raw_set("wait", f));
+        if let Err(e) = wait {
+            tracing::warn!("wait для скриптов: {e}");
+        }
         Self {
             lua,
             files: Vec::new(),
@@ -247,7 +347,35 @@ impl Scripts {
             epoch,
             reloads: 0,
             story: None,
+            view,
+            sleepers: Vec::new(),
+            next_actor: 1,
+            names: std::collections::HashMap::new(),
         }
+    }
+
+    /// Вид сцены для `scene.*` (9.10): движок кладёт в него предметы и забирает команды.
+    pub fn view(&self) -> &SharedView {
+        &self.view
+    }
+
+    /// Имя и номер предмета скрипта (`me.name`, `me.id`): от кого сигналы
+    /// `scene.signal`, и `me` можно передать в функции `scene`.
+    pub fn set_actor_name(&mut self, actor: &Actor, name: &str, id: u64) {
+        self.names.insert(actor.key, name.to_owned());
+        let set = || -> mlua::Result<()> {
+            let me: Table = self.lua.registry_value(&actor.me)?;
+            me.raw_set("name", name)?;
+            me.raw_set("id", id as f64)
+        };
+        if let Err(e) = set() {
+            tracing::warn!("скрипт: имя предмета не положено: {e}");
+        }
+    }
+
+    /// Сколько скриптов спит в `wait()`.
+    pub fn sleeping(&self) -> usize {
+        self.sleepers.len()
     }
 
     /// Даёт скриптам сюжет: таблицы `story` и `quest`. Возвращает общую копию — её ведёт
@@ -546,12 +674,14 @@ impl Scripts {
 
     /// Новый предмет со скриптом `script`. Свойства и метки пустые, их кладёт
     /// [`Self::set_props`].
-    pub fn actor(&self, script: ScriptId) -> Option<Actor> {
+    pub fn actor(&mut self, script: ScriptId) -> Option<Actor> {
         let me = self.lua.create_table().ok()?;
         me.raw_set("props", self.lua.create_table().ok()?).ok()?;
         me.raw_set("tags", self.lua.create_table().ok()?).ok()?;
         let me = self.lua.create_registry_value(me).ok()?;
-        Some(Actor { script, me })
+        let key = self.next_actor;
+        self.next_actor += 1;
+        Some(Actor { script, me, key })
     }
 
     /// Свойства и метки предмета из файла сцены (9.8): `me.props.имя` — значение,
@@ -579,13 +709,11 @@ impl Scripts {
         }
     }
 
-    /// Шаг скрипта для предмета.
+    /// Шаг скрипта для предмета: проснувшиеся после `wait()` продолжают, потом
+    /// `update` (если он сам не спит).
     pub fn run(&mut self, actor: &Actor, input: &ActorIn, hero: &HeroIn, dt: f64) -> ActorOut {
         let i = actor.script.0;
-        let Some(update) = self.files[i].update.clone() else {
-            return ActorOut::default();
-        };
-        let result = (|| -> mlua::Result<ActorOut> {
+        let result = (|| -> mlua::Result<Option<ActorOut>> {
             let me: Table = self.lua.registry_value(&actor.me)?;
             me.raw_set("x", input.x)?;
             me.raw_set("y", input.y)?;
@@ -598,41 +726,151 @@ impl Scripts {
             me.raw_set("touching", input.touching)?;
             me.raw_set("time", input.time)?;
             me.raw_set("jump", false)?;
-            let h = self.lua.create_table()?;
-            h.raw_set("x", hero.x)?;
-            h.raw_set("y", hero.y)?;
-            h.raw_set("vx", hero.vx)?;
-            h.raw_set("vy", hero.vy)?;
-            h.raw_set("striking", hero.striking)?;
-            self.arm();
-            let called = update.call::<()>((me.clone(), h, dt));
-            self.disarm();
-            called?;
+            self.wake(actor, input.time);
+            let asleep = self
+                .sleepers
+                .iter()
+                .any(|s| s.actor == actor.key && s.update);
+            let update = self.files[i].update.clone();
+            if !asleep && let Some(update) = update {
+                let h = self.hero_table(hero)?;
+                let thread = self.lua.create_thread(update)?;
+                self.resume(actor, i, thread, (me.clone(), h, dt), input.time, true)?;
+            } else if update.is_none() && !asleep {
+                return Ok(None);
+            }
             // Что здесь читается из `me`, описано в ME_FIELDS (подсказки редактора).
             let num = |k: &str| me.raw_get::<Option<f64>>(k).map(|v| v.unwrap_or(0.0));
             let flag = |k: &str| me.raw_get::<Option<bool>>(k).map(|v| v.unwrap_or(false));
-            Ok(ActorOut {
+            Ok(Some(ActorOut {
                 move_x: num("move")?.clamp(-1.0, 1.0),
                 jump: flag("jump")?,
                 hidden: flag("hidden")?,
                 collected: flag("collected")?,
                 x: me.raw_get("x")?,
                 y: me.raw_get("y")?,
-            })
+            }))
         })();
         match result {
-            Ok(out) => out,
+            Ok(out) => out.unwrap_or_default(),
             Err(e) => {
-                let f = &mut self.files[i];
-                let text = named(&f.name, &e);
-                tracing::warn!("скрипт: {text}");
-                // Сломанный скрипт выключается до правки файла: иначе ошибка 60 раз в
-                // секунду.
-                f.update = None;
-                f.error = Some(text);
+                self.fail(i, &e, true);
                 ActorOut::default()
             }
         }
+    }
+
+    /// Событие с предметом (9.10): его обработчик (`on_touch`…), если он есть в скрипте.
+    /// Обработчик может уснуть в `wait()` и продолжится потом, в [`Self::run`].
+    pub fn event(&mut self, actor: &Actor, event: &ScriptEvent, hero: &HeroIn, time: f64) {
+        let i = actor.script.0;
+        let Some(fun) = self.files[i].env.as_ref().and_then(|env| {
+            env.raw_get::<Option<Function>>(event.handler())
+                .ok()
+                .flatten()
+        }) else {
+            return;
+        };
+        let result = (|| -> mlua::Result<()> {
+            let me: Table = self.lua.registry_value(&actor.me)?;
+            let thread = self.lua.create_thread(fun)?;
+            match event {
+                ScriptEvent::Signal { name, from } => self.resume(
+                    actor,
+                    i,
+                    thread,
+                    (me, name.as_str(), from.as_str()),
+                    time,
+                    false,
+                ),
+                _ => {
+                    let h = self.hero_table(hero)?;
+                    self.resume(actor, i, thread, (me, h), time, false)
+                }
+            }
+        })();
+        if let Err(e) = result {
+            // Обработчик зовётся редко: скрипт остаётся включённым.
+            self.fail(i, &e, false);
+        }
+    }
+
+    fn hero_table(&self, hero: &HeroIn) -> mlua::Result<Table> {
+        let h = self.lua.create_table()?;
+        h.raw_set("x", hero.x)?;
+        h.raw_set("y", hero.y)?;
+        h.raw_set("vx", hero.vx)?;
+        h.raw_set("vy", hero.vy)?;
+        h.raw_set("striking", hero.striking)?;
+        Ok(h)
+    }
+
+    /// Ведёт поток скрипта до конца или до `wait()`; уснувший запоминается.
+    fn resume(
+        &mut self,
+        actor: &Actor,
+        file: usize,
+        thread: mlua::Thread,
+        args: impl mlua::IntoLuaMulti,
+        now: f64,
+        update: bool,
+    ) -> mlua::Result<()> {
+        if let Some(name) = self.names.get(&actor.key) {
+            scene::lock(&self.view).current = name.clone();
+        }
+        self.arm();
+        let got = thread.resume::<Option<f64>>(args);
+        self.disarm();
+        let secs = got?;
+        if thread.status() == mlua::thread::ThreadStatus::Resumable {
+            if self.sleepers.len() >= MAX_SLEEPERS {
+                return Err(mlua::Error::runtime(format!(
+                    "wait: уснувших скриптов больше {MAX_SLEEPERS}"
+                )));
+            }
+            let thread = self.lua.create_registry_value(thread)?;
+            self.sleepers.push(Sleeper {
+                actor: actor.key,
+                wake: now + secs.unwrap_or(0.0).max(0.0),
+                thread,
+                update,
+                file,
+            });
+        }
+        Ok(())
+    }
+
+    /// Будит уснувшие потоки предмета, чьё время пришло (по порядку засыпания). Уснувший
+    /// снова ждёт хотя бы до следующего шага.
+    fn wake(&mut self, actor: &Actor, now: f64) {
+        let mut due = Vec::new();
+        let mut k = 0;
+        while k < self.sleepers.len() {
+            if self.sleepers[k].actor == actor.key && self.sleepers[k].wake <= now {
+                due.push(self.sleepers.remove(k));
+            } else {
+                k += 1;
+            }
+        }
+        for s in due {
+            let thread = self.lua.registry_value::<mlua::Thread>(&s.thread);
+            let _ = self.lua.remove_registry_value(s.thread);
+            let result = thread.and_then(|t| self.resume(actor, s.file, t, (), now, s.update));
+            if let Err(e) = result {
+                self.fail(s.file, &e, s.update);
+            }
+        }
+    }
+
+    fn fail(&mut self, i: usize, e: &mlua::Error, disable: bool) {
+        let f = &mut self.files[i];
+        let text = named(&f.name, e);
+        tracing::warn!("скрипт: {text}");
+        // Сломанный update выключается до правки файла: иначе ошибка 60 раз в секунду.
+        if disable {
+            f.update = None;
+        }
+        f.error = Some(text);
     }
 
     /// Ошибки скриптов (по одной на файл).
@@ -721,6 +959,7 @@ mod tests {
             "#,
         );
         let actor = s.actor(id).unwrap();
+        s.set_actor_name(&actor, "предмет", 1);
         s.run(&actor, &input(), &HeroIn::default(), 0.016);
         let err = s.errors().join("");
         let list = |key: &str| -> Vec<String> {
@@ -971,5 +1210,128 @@ mod tests {
         s.load_module_text("bad.luau", "function f() ui.nope() end");
         let e = s.call("f", &[]).unwrap_err();
         assert!(e.contains("bad.luau"), "{e}");
+    }
+
+    #[test]
+    fn wait_pauses_update_and_handlers() {
+        let mut s = Scripts::new();
+        let id = s.load_text(
+            "wait.luau",
+            r#"
+            function update(me, hero, dt)
+                me.calls = (me.calls or 0) + 1
+                wait(1.0)
+                me.after = me.time
+            end
+            function on_touch(me, hero)
+                me.touched = me.time
+                wait(0.5)
+                me.later = me.time
+            end
+            "#,
+        );
+        let a = s.actor(id).unwrap();
+        let at = |t: f64| ActorIn { time: t, ..input() };
+        let get = |s: &Scripts, k: &str| -> Option<f64> {
+            s.lua
+                .registry_value::<Table>(&a.me)
+                .unwrap()
+                .raw_get(k)
+                .unwrap()
+        };
+        let hero = HeroIn::default();
+        s.run(&a, &at(0.0), &hero, 0.1);
+        s.event(&a, &ScriptEvent::Touch, &hero, 0.0);
+        assert_eq!(s.sleeping(), 2);
+        for k in 1..=10 {
+            s.run(&a, &at(k as f64 * 0.1), &hero, 0.1);
+        }
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        // update спал секунду: позвали дважды (в 0 и после пробуждения в 1.0).
+        assert_eq!(get(&s, "calls"), Some(2.0));
+        assert!((get(&s, "after").unwrap() - 1.0).abs() < 1e-9);
+        assert_eq!(get(&s, "touched"), Some(0.0));
+        assert!((get(&s, "later").unwrap() - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn scene_reads_view_and_queues_commands() {
+        let mut s = Scripts::new();
+        scene::lock(s.view()).set_items(vec![
+            ViewItem {
+                id: 7,
+                name: "дверь".into(),
+                tags: vec!["выход".into()],
+                props: [("damage".to_string(), PropValue::Number(2.0))].into(),
+                at: [1.0, 2.0],
+                door: true,
+                ..ViewItem::default()
+            },
+            ViewItem {
+                id: 9,
+                name: "ящик".into(),
+                body: true,
+                ..ViewItem::default()
+            },
+        ]);
+        let id = s.load_text(
+            "scene.luau",
+            r#"
+            function update(me, hero, dt)
+                local d = scene.find("дверь")
+                me.x_of = d.x
+                me.n = #scene.tagged("выход")
+                me.dmg = scene.get(d, "damage")
+                me.none = scene.find("нет") == nil
+                scene.set("дверь", "damage", 0)
+                me.dmg2 = scene.get(d, "damage")
+                scene.open(d)
+                scene.hide("ящик")
+                scene.push("ящик", 1, 2)
+                scene.signal(d, "привет")
+                local ok, e = pcall(scene.open, "ящик")
+                me.err = tostring(e)
+            end
+            "#,
+        );
+        let a = s.actor(id).unwrap();
+        s.set_actor_name(&a, "рычаг", 3);
+        s.run(&a, &input(), &HeroIn::default(), 0.1);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        let me: Table = s.lua.registry_value(&a.me).unwrap();
+        assert_eq!(me.raw_get::<f64>("x_of").unwrap(), 1.0);
+        assert_eq!(me.raw_get::<f64>("n").unwrap(), 1.0);
+        assert_eq!(me.raw_get::<f64>("dmg").unwrap(), 2.0);
+        assert_eq!(me.raw_get::<f64>("dmg2").unwrap(), 0.0);
+        assert!(me.raw_get::<bool>("none").unwrap());
+        assert!(me.raw_get::<String>("err").unwrap().contains("не дверь"));
+        let cmds = scene::lock(s.view()).take_commands();
+        assert_eq!(
+            cmds,
+            [
+                SceneCommand::Set {
+                    id: 7,
+                    key: "damage".into(),
+                    value: Some(PropValue::Number(0.0))
+                },
+                SceneCommand::Door {
+                    id: 7,
+                    open: Some(true)
+                },
+                SceneCommand::Show {
+                    id: 9,
+                    shown: false
+                },
+                SceneCommand::Push {
+                    id: 9,
+                    vel: [1.0, 2.0]
+                },
+                SceneCommand::Signal {
+                    id: 7,
+                    name: "привет".into(),
+                    from: "рычаг".into()
+                },
+            ]
+        );
     }
 }

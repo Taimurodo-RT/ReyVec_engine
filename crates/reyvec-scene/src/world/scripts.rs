@@ -13,6 +13,20 @@ pub(super) fn drive_story(
     res.scripts.story_step(dt);
 }
 
+/// Предметы со скриптами для шага: сущность, скрипт, место, мишень (враг) и зона.
+type Actors<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Scripted,
+        &'static mut Placement,
+        Option<&'static mut Target>,
+        Option<&'static Zone>,
+    ),
+    Without<Player>,
+>;
+
 /// Скрипты (6.9): на каждом шаге логики каждый предмет со скриптом решает, что делать.
 /// Раз в [`SCRIPT_CHECK_STEPS`] шагов изменённые файлы перечитываются.
 pub(super) fn run_scripts(
@@ -20,8 +34,9 @@ pub(super) fn run_scripts(
     combat: Res<Combat>,
     mut res: ResMut<ScriptRes>,
     mut events: ResMut<Events>,
+    mut logic: ResMut<Logic>,
     players: Query<&Player>,
-    mut actors: Query<(&mut Scripted, &mut Placement, Option<&mut Target>), Without<Player>>,
+    mut actors: Actors,
 ) {
     if actors.is_empty() {
         return;
@@ -50,7 +65,13 @@ pub(super) fn run_scripts(
         None => (reyvec_script::HeroIn::default(), None),
     };
     let step = events.step;
-    for (mut s, mut place, target) in &mut actors {
+    // Сигналы скриптам (провода `do: Signal` и `scene.signal`), по получателю.
+    let mut signals: std::collections::HashMap<Entity, Vec<(String, String)>> =
+        std::collections::HashMap::new();
+    for (e, name, from) in std::mem::take(&mut logic.to_scripts) {
+        signals.entry(e).or_default().push((name, from));
+    }
+    for (entity, mut s, mut place, target, zone) in &mut actors {
         let s = &mut *s;
         let (pos, vel, on_ground, wall, hp, alive) = match &target {
             Some(t) => {
@@ -67,6 +88,30 @@ pub(super) fn run_scripts(
             None => (place.at, [0.0, 0.0], false, 0.0, 0, true),
         };
         let bounds = Aabb::around(pos, [s.touch[0] * 0.5, s.touch[1] * 0.5]);
+        let touching = alive && hero_box.is_some_and(|h| h.overlaps(&bounds));
+        // События (9.10): обработчики скрипта до его update.
+        let mut happened = Vec::new();
+        if touching && !s.touching {
+            happened.push(reyvec_script::ScriptEvent::Touch);
+        }
+        s.touching = touching;
+        if let Some(z) = zone {
+            let inside = !z.inside.is_empty();
+            if inside != s.inside {
+                happened.push(if inside {
+                    reyvec_script::ScriptEvent::Enter
+                } else {
+                    reyvec_script::ScriptEvent::Leave
+                });
+            }
+            s.inside = inside;
+        }
+        for (name, from) in signals.remove(&entity).unwrap_or_default() {
+            happened.push(reyvec_script::ScriptEvent::Signal { name, from });
+        }
+        for ev in &happened {
+            res.scripts.event(&s.actor, ev, &hero, time.0);
+        }
         let input = reyvec_script::ActorIn {
             x: pos[0],
             y: pos[1],
@@ -76,7 +121,7 @@ pub(super) fn run_scripts(
             wall,
             hp,
             alive,
-            touching: alive && hero_box.is_some_and(|h| h.overlaps(&bounds)),
+            touching,
             time: time.0,
         };
         let out = res

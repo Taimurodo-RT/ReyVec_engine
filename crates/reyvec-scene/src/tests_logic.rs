@@ -397,3 +397,105 @@ fn crate_falls_when_its_shelf_is_hidden() {
     let fell = place(&mut w, "ящик").at[1];
     assert!(fell < -0.6, "ящик висит над спрятанной полкой: {fell}");
 }
+
+// --- Скрипты шире (9.10) ---
+
+#[test]
+fn trap_springs_after_a_delay_and_hides_again() {
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(true));
+    let full = hp(&mut w);
+    stand(&mut w, 0.4, 1.0);
+    t = run(&mut w, t, 0.3);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(true), "выскочили сразу");
+    assert_eq!(hp(&mut w), full, "спрятанные шипы ранят");
+    t = run(&mut w, t, 0.5);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(false), "не выскочили");
+    assert_eq!(hp(&mut w), full - 1, "выскочившие шипы не ранят");
+    run(&mut w, t, 1.3);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(true), "не спрятались");
+}
+
+fn scene_in(dir: &std::path::Path, nodes: &str, scripts: &[(&str, &str)]) -> SceneWorld {
+    std::fs::create_dir_all(dir).unwrap();
+    for (name, text) in scripts {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let text = format!(
+        r##"(format: "reyvec-scene", version: 1, nodes: [
+            (name: "герой", at: (-1.5, -0.5), player: (size: (0.14, 0.28))),
+            (name: "пол", solids: [(at: (0.0, -0.88), size: (4.0, 0.2))]),
+            {nodes}
+        ])"##
+    );
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
+}
+
+#[test]
+fn script_drives_the_scene_through_scene_table() {
+    let dir = std::env::temp_dir().join(format!("reyvec-9-10-{}", std::process::id()));
+    let mut w = scene_in(
+        &dir,
+        r##"(name: "мозг", at: (0.0, -0.6), script: "brain.luau", zone: (size: (0.4, 0.6))),
+           (name: "кнопка", at: (-1.0, -0.76), button: (size: (0.2, 0.04)),
+            wires: [(on: Pressed, to: "мозг", do: Signal)]),
+           (name: "дверь", at: (1.0, -0.5), door: (by: (0.0, 0.5), time: 0.1),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.5), color: "#888888", solid: true)]),
+           (name: "ящик", at: (1.5, -0.7), body: (size: (0.1, 0.1))),
+           (name: "камень", at: (-0.5, -0.75), tags: ["груз"], touch: (0.1, 0.1))"##,
+        &[(
+            "brain.luau",
+            r#"
+            function update(me, hero, dt) end
+            function on_signal(me, name, from)
+                if name == "Pressed" and from == "кнопка" then
+                    scene.open("дверь")
+                end
+            end
+            function on_enter(me, hero)
+                scene.push("ящик", 3, 2)
+                scene.set(scene.tagged("груз")[1], "damage", 2)
+                scene.signal(me, "сам себе")
+            end
+            function on_leave(me, hero)
+                scene.close("дверь")
+            end
+            "#,
+        )],
+    );
+    let mut t = run(&mut w, 0.0, 0.2);
+    // Кнопка → сигнал скрипту → дверь открыта.
+    stand(&mut w, -1.0, 1.0);
+    t = run(&mut w, t, 0.3);
+    assert!(w.door("дверь").unwrap().want, "сигнал не дошёл до скрипта");
+    // Вошёл в зону мозга — ящик толкнут, камень ранит.
+    let crate_x = place(&mut w, "ящик").at[0];
+    stand(&mut w, 0.0, 1.0);
+    t = run(&mut w, t, 0.3);
+    assert!(
+        place(&mut w, "ящик").at[0] > crate_x + 0.1,
+        "ящик не толкнут"
+    );
+    assert!(w.props("камень").unwrap().get("damage") == Some(&Prop::Number(2.0)));
+    let full = hp(&mut w);
+    stand(&mut w, -0.5, 1.0);
+    t = run(&mut w, t, 0.1);
+    assert!(hp(&mut w) < full, "камень с damage на ходу не ранит");
+    // Вышел из зоны — дверь закрывается.
+    run(&mut w, t, 0.3);
+    assert!(!w.door("дверь").unwrap().want);
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn signal_wire_needs_a_script() {
+    let e =
+        scene(r##"(name: "кнопка", button: (), wires: [(on: Pressed, to: "пол", do: Signal)])"##)
+            .err()
+            .unwrap();
+    assert!(e.contains("script") && e.contains("пол"), "{e}");
+}

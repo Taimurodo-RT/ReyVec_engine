@@ -100,8 +100,19 @@ const RECENT: usize = 64;
 #[derive(Resource, Default)]
 pub(super) struct Logic {
     time: Option<f64>,
-    delayed: Vec<(f64, Entity, WireAction)>,
+    delayed: Vec<(f64, Act)>,
     pub(super) recent: VecDeque<(u64, Entity, Signal)>,
+    /// Сигналы скриптам (9.10): кому, имя, от кого. Забирает шаг скриптов.
+    pub(super) to_scripts: Vec<(Entity, String, String)>,
+}
+
+/// Действие провода: с кем, что, от какого сигнала и чьего.
+#[derive(Clone, Copy, Debug)]
+struct Act {
+    target: Entity,
+    action: WireAction,
+    signal: Signal,
+    from: Entity,
 }
 
 /// Находит цели проводов по именам и меткам. Ошибка — нет такого предмета или дверное
@@ -156,7 +167,15 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                     w.action
                 )));
             }
-            if !w.action.needs_door() {
+            if w.action == WireAction::Signal
+                && let Some(t) = found.iter().find(|t| world.get::<Scripted>(**t).is_none())
+            {
+                let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
+                return Err(here(format!(
+                    "Signal — сигнал скрипту, а у «{t}» нет script"
+                )));
+            }
+            if matches!(w.action, WireAction::Show | WireAction::Hide) {
                 // Показ и прятанье меняют вид по ходу игры: объёмный вид не запекает
                 // такой предмет в поле уровня.
                 for &t in &found {
@@ -303,8 +322,8 @@ pub(super) fn signals(world: &mut World) {
     }
 
     // Провода: сигнал → действие сейчас или в очередь.
-    let mut act: Vec<(Entity, WireAction)> = Vec::new();
-    let mut later: Vec<(f64, Entity, WireAction)> = Vec::new();
+    let mut act: Vec<Act> = Vec::new();
+    let mut later: Vec<(f64, Act)> = Vec::new();
     for &(e, sig) in &fired {
         let Some(s) = world.get::<Sender>(e) else {
             continue;
@@ -313,11 +332,17 @@ pub(super) fn signals(world: &mut World) {
             if w.on != sig {
                 continue;
             }
-            for &t in targets {
+            for &target in targets {
+                let a = Act {
+                    target,
+                    action: w.action,
+                    signal: sig,
+                    from: e,
+                };
                 if w.after <= 0.0 {
-                    act.push((t, w.action));
+                    act.push(a);
                 } else {
-                    later.push((now + w.after, t, w.action));
+                    later.push((now + w.after, a));
                 }
             }
         }
@@ -326,16 +351,16 @@ pub(super) fn signals(world: &mut World) {
         let mut logic = world.resource_mut::<Logic>();
         logic.delayed.extend(later);
         let mut due = Vec::new();
-        logic.delayed.retain(|&(at, t, a)| {
+        logic.delayed.retain(|&(at, a)| {
             if at <= now {
-                due.push((at, t, a));
+                due.push((at, a));
                 false
             } else {
                 true
             }
         });
         due.sort_by(|a, b| a.0.total_cmp(&b.0));
-        act.extend(due.into_iter().map(|(_, t, a)| (t, a)));
+        act.extend(due.into_iter().map(|(_, a)| a));
         for &(e, sig) in &fired {
             logic.recent.push_back((step, e, sig));
         }
@@ -343,8 +368,19 @@ pub(super) fn signals(world: &mut World) {
             logic.recent.pop_front();
         }
     }
-    for (t, a) in act {
-        apply(world, t, a);
+    for a in act {
+        if a.action == WireAction::Signal {
+            let from = world
+                .get::<Name>(a.from)
+                .map_or(String::new(), |n| n.as_str().to_owned());
+            let name = format!("{:?}", a.signal);
+            world
+                .resource_mut::<Logic>()
+                .to_scripts
+                .push((a.target, name, from));
+        } else {
+            apply(world, a.target, a.action);
+        }
     }
 
     // Двери едут.
@@ -364,8 +400,8 @@ pub(super) fn signals(world: &mut World) {
     }
 }
 
-/// Действие провода с предметом `t`.
-fn apply(world: &mut World, t: Entity, a: WireAction) {
+/// Действие провода (или скрипта, 9.10) с предметом `t`.
+pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
     let Ok(mut e) = world.get_entity_mut(t) else {
         return;
     };
@@ -383,7 +419,9 @@ fn apply(world: &mut World, t: Entity, a: WireAction) {
             e.remove::<Hidden>();
         }
         WireAction::Hide => {
-            e.insert(Hidden);
+            e.insert((Hidden, Dynamic));
         }
+        // Сигнал скрипту ставит в очередь сам шаг сигналов.
+        WireAction::Signal => {}
     }
 }

@@ -1,0 +1,209 @@
+//! Скрипты и мир сцены (9.10): вид сцены для `scene.*` перед шагом скриптов и их
+//! команды после него.
+//!
+//! Предметы попадают в вид один раз, при первом шаге (имя, метки, свойства, есть ли
+//! дверь, тело, скрипт); на каждом шаге обновляются только места и «спрятан ли». Сцена
+//! без скриптов ничего не платит: вид не строится.
+
+use super::*;
+use reyvec_script::{SceneCommand, ViewItem};
+
+use super::signals::apply;
+use crate::{Prop, WireAction};
+
+/// Вид построен (предметы положены).
+#[derive(Resource, Default)]
+pub(super) struct ViewBuilt(bool);
+
+type ViewQuery<'a> = (
+    Entity,
+    &'a Name,
+    &'a GlobalPlacement,
+    Option<&'a Props>,
+    Has<Door>,
+    Has<PhysBody>,
+    Has<Scripted>,
+);
+
+/// Перед шагом скриптов: предметы и их места в вид `scene`.
+pub(super) fn script_view(world: &mut World) {
+    let mut scripted = world.query::<&Scripted>();
+    if scripted.iter(world).next().is_none() {
+        return;
+    }
+    let built = world.get_resource::<ViewBuilt>().is_some_and(|b| b.0);
+    let mut q = world.query::<ViewQuery>();
+    let view = world.resource::<ScriptRes>().scripts.view().clone();
+    let mut view = view.lock().unwrap_or_else(|e| e.into_inner());
+    let at = |g: &GlobalPlacement| {
+        let c = g.affine.translation();
+        [c.x, c.y]
+    };
+    if built {
+        for (e, _, g, _, _, _, _) in q.iter(world) {
+            if let Some(it) = view.item_mut(e.to_bits()) {
+                it.at = at(g);
+                it.hidden = g.hidden;
+            }
+        }
+        return;
+    }
+    let mut items: Vec<(u32, ViewItem)> = q
+        .iter(world)
+        .map(|(e, name, g, props, door, body, scripted)| {
+            let order = props.map_or(u32::MAX, |p| p.order);
+            (
+                order,
+                ViewItem {
+                    id: e.to_bits(),
+                    name: name.as_str().to_owned(),
+                    tags: props.map(|p| p.tags.clone()).unwrap_or_default(),
+                    props: props
+                        .map(|p| {
+                            p.values
+                                .iter()
+                                .map(|(k, v)| (k.clone(), v.script()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    at: at(g),
+                    door,
+                    body,
+                    scripted,
+                    hidden: g.hidden,
+                },
+            )
+        })
+        .collect();
+    // По порядку в файле (метки — как у сигналов), без свойств — в конце.
+    items.sort_by_key(|(o, it)| (*o, it.id));
+    view.set_items(items.into_iter().map(|(_, it)| it).collect());
+    drop(view);
+    world.insert_resource(ViewBuilt(true));
+}
+
+/// После шага скриптов: их команды `scene.*`.
+pub(super) fn script_commands(world: &mut World) {
+    let commands = {
+        let res = world.resource::<ScriptRes>();
+        let mut view = res.scripts.view().lock().unwrap_or_else(|e| e.into_inner());
+        view.take_commands()
+    };
+    for c in commands {
+        command(world, c);
+    }
+}
+
+fn entity(world: &World, id: u64) -> Option<Entity> {
+    let e = Entity::try_from_bits(id)?;
+    world.get_entity(e).ok().map(|_| e)
+}
+
+fn command(world: &mut World, c: SceneCommand) {
+    match c {
+        SceneCommand::Set { id, key, value } => {
+            let Some(e) = entity(world, id) else { return };
+            set_prop(world, e, &key, value.as_ref().map(Prop::from_script));
+        }
+        SceneCommand::Door { id, open } => {
+            if let Some(e) = entity(world, id) {
+                let a = match open {
+                    Some(true) => WireAction::Open,
+                    Some(false) => WireAction::Close,
+                    None => WireAction::Toggle,
+                };
+                apply(world, e, a);
+            }
+        }
+        SceneCommand::Show { id, shown } => {
+            if let Some(e) = entity(world, id) {
+                let a = if shown {
+                    WireAction::Show
+                } else {
+                    WireAction::Hide
+                };
+                apply(world, e, a);
+            }
+        }
+        SceneCommand::Push { id, vel } => {
+            let Some(b) = entity(world, id).and_then(|e| world.get::<PhysBody>(e).copied()) else {
+                return;
+            };
+            world
+                .resource_mut::<PhysicsRes>()
+                .physics
+                .kick(b.id, vel, 0.0);
+        }
+        SceneCommand::Signal { id, name, from } => {
+            if let Some(e) = entity(world, id)
+                && world.get::<Scripted>(e).is_some()
+            {
+                world
+                    .resource_mut::<Logic>()
+                    .to_scripts
+                    .push((e, name, from));
+            }
+        }
+    }
+}
+
+/// Свойство на ходу: в `Props`, а встроенные — туда, где они действуют.
+fn set_prop(world: &mut World, e: Entity, key: &str, value: Option<Prop>) {
+    {
+        let mut ent = world.entity_mut(e);
+        if ent.get::<Props>().is_none() {
+            ent.insert(Props::default());
+        }
+        let Some(mut p) = ent.get_mut::<Props>() else {
+            return;
+        };
+        match value.clone() {
+            Some(v) => {
+                p.values.insert(key.to_owned(), v);
+            }
+            None => {
+                p.values.remove(key);
+            }
+        }
+    }
+    match key {
+        "damage" | "burns" => {
+            let props = world
+                .get::<Props>(e)
+                .map(|p| p.values.clone())
+                .unwrap_or_default();
+            let area = world.get::<TouchArea>(e).copied();
+            let mut ent = world.entity_mut(e);
+            match area.and_then(|a| Hazard::from_props(&props, a.0, a.1)) {
+                Some(h) => {
+                    ent.insert((h, Dynamic));
+                }
+                None => {
+                    ent.remove::<Hazard>();
+                    if let Some(mut place) = ent.get_mut::<Placement>() {
+                        place.flash = 0.0;
+                    }
+                }
+            }
+        }
+        "hidden" => {
+            let hide = value.as_ref().and_then(Prop::flag) == Some(true);
+            let a = if hide {
+                WireAction::Hide
+            } else {
+                WireAction::Show
+            };
+            apply(world, e, a);
+        }
+        "grab" => {
+            if let Some(b) = world.get::<PhysBody>(e).copied() {
+                let can = value.as_ref().and_then(Prop::flag) != Some(false);
+                world
+                    .resource_mut::<PhysicsRes>()
+                    .physics
+                    .set_grab(b.id, can);
+            }
+        }
+        _ => {}
+    }
+}

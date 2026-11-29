@@ -807,6 +807,15 @@ impl Physics {
 
     /// Толчок: мгновенно добавить скорость `dv` (не зависит от массы — лёгкое и тяжёлое
     /// отлетают одинаково быстро; для удара так понятнее).
+    /// Можно ли брать тело руками (свойство `grab`, скрипт меняет его на ходу, 9.10).
+    pub fn set_grab(&mut self, id: BodyId, can: bool) {
+        if can {
+            self.no_grab.remove(&id.0);
+        } else if self.bodies.contains(id.0) {
+            self.no_grab.insert(id.0);
+        }
+    }
+
     pub fn kick(&mut self, id: BodyId, dv: [f64; 2], spin: f64) {
         if let Some(b) = self.bodies.get_mut(id.0) {
             let vel = b.linvel() + v(dv);
