@@ -319,6 +319,12 @@ pub struct Element {
     pub actions: Vec<Action>,
     /// У `Slider` и `Toggle`: куда в данных игры они смотрят и пишут (`$settings.…`).
     pub bind: Option<Bind>,
+    /// `.drag(значение)` (И.8в): блок можно тащить мышью; значение — что несут
+    /// (номер предмета). Посчитается, когда блок отпустят.
+    pub drag: Option<Arg>,
+    /// `.drop(функция, значение)`: сюда можно бросить; брошенное зовёт
+    /// `функция(что несли, значение)`.
+    pub drop: Option<Action>,
     /// Плавные перемены вида и появление (И.4б).
     pub anim: Anim,
     /// Анимации, которые упомянуты в модификаторах блока (И.6д).
@@ -423,6 +429,8 @@ const MODIFIERS: &[&str] = &[
     "font",
     "color",
     "id",
+    "drag",
+    "drop",
     "hover",
     "pressed",
     "focus",
@@ -597,7 +605,7 @@ fn align_word(arg: &Arg) -> Result<(Option<Edge>, Option<Edge>), UiError> {
 
 fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     let name = m.name.as_str();
-    if STATES.contains(&name) || matches!(name, "class" | "var" | "id") {
+    if STATES.contains(&name) || matches!(name, "class" | "var" | "id" | "drag" | "drop") {
         // Состояния — в [`replay`]; классы, переменные и имя — до сопоставления стилей.
         return Ok(());
     }
@@ -1420,7 +1428,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
                 ));
             }
-            "var" | "class" | "id" => {
+            "var" | "class" | "id" | "drag" | "drop" => {
                 return Err(meaning(
                     i.pos,
                     format!(
@@ -1458,6 +1466,56 @@ fn id_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
         }
     }
     Ok(id)
+}
+
+/// `.drag(значение)` и `.drop(функция, значение)` блока (И.8в).
+fn drag_drop(
+    modifiers: &[Modifier],
+    vars: &Vars,
+) -> Result<(Option<Arg>, Option<Action>), UiError> {
+    let (mut drag, mut drop) = (None, None);
+    for m in modifiers {
+        match m.name.as_str() {
+            "drag" => {
+                let args = vars.resolve_args(&m.args)?;
+                let [a] = &args[..] else {
+                    return Err(meaning(
+                        m.pos,
+                        ".drag: одно значение — что несут, .drag(item.index)",
+                    ));
+                };
+                drag = Some(a.clone());
+            }
+            "drop" => {
+                let args = vars.resolve_args(&m.args)?;
+                let bad = || {
+                    meaning(
+                        m.pos,
+                        ".drop: функция и значение — .drop(move_item, item.index); брошенное зовёт move_item(что несли, значение)",
+                    )
+                };
+                let [f, v] = &args[..] else {
+                    return Err(bad());
+                };
+                let Value::Name(name) = &f.value else {
+                    return Err(bad());
+                };
+                if crate::data::is_path(name) || COMMANDS.iter().any(|(c, ..)| c == name) {
+                    return Err(bad());
+                }
+                drop = Some(Action {
+                    name: name.clone(),
+                    args: vec![v.clone()],
+                    pos: m.pos,
+                });
+            }
+            _ => {}
+        }
+        if m.inner.is_some() && matches!(m.name.as_str(), "drag" | "drop") {
+            return Err(meaning(m.pos, format!(".{}: без фигурных скобок", m.name)));
+        }
+    }
+    Ok((drag, drop))
 }
 
 /// `.disabled()` или `.checked()` без фигурных скобок — флаг блока.
@@ -1993,13 +2051,20 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         script: Vec::new(),
         index,
         siblings,
-        interactive: kind_name == "Button" || bind.is_some(),
+        interactive: kind_name == "Button"
+            || bind.is_some()
+            || node
+                .modifiers
+                .iter()
+                .any(|m| matches!(m.name.as_str(), "drag" | "drop")),
         disabled: flag(&node.modifiers, "disabled")?,
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
         dynamic: 0,
         actions: Vec::new(),
         bind,
+        drag: None,
+        drop: None,
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),
@@ -2040,6 +2105,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         .iter()
         .map(|c| action(c, &vars, ctx.screens))
         .collect::<Result<_, _>>()?;
+    (el.drag, el.drop) = drag_drop(&node.modifiers, &vars)?;
     if let Some(children) = &kids {
         if matches!(el.kind, Kind::Text(_) | Kind::Spacer) {
             return Err(meaning(
@@ -2118,6 +2184,8 @@ pub fn screen(
         dynamic: 0,
         actions: Vec::new(),
         bind: None,
+        drag: None,
+        drop: None,
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),

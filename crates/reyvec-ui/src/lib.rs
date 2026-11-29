@@ -156,6 +156,9 @@ pub struct UiTarget {
     pub actions: Vec<model::Action>,
     /// У ползунка и переключателя: связь с данными.
     pub bind: Option<model::Bind>,
+    /// `.drag(…)` и `.drop(…)` блока (И.8в): что он несёт и что зовёт брошенное на него.
+    pub drag: Option<syntax::Arg>,
+    pub drop: Option<model::Action>,
 }
 
 /// Ползунок или переключатель поменял значение по связи (`$settings.audio.volume`):
@@ -238,6 +241,18 @@ pub struct UiBlock {
     pub rect: [f32; 4],
 }
 
+/// Блок, который тащат мышью (И.8в).
+#[derive(Clone, Debug, PartialEq)]
+struct Carry {
+    path: Vec<usize>,
+    start: [f32; 2],
+    moving: bool,
+}
+
+/// На сколько пикселей окна мышь должна уйти с зажатой кнопкой, чтобы щелчок стал
+/// перетаскиванием.
+const CARRY_START: f32 = 6.0;
+
 /// Экран из файла `.rui`, готовый к рисованию.
 pub struct UiScreen {
     decls: Vec<syntax::ScreenDecl>,
@@ -273,6 +288,12 @@ pub struct UiScreen {
     rehit: bool,
     /// Мышь за окном (или ещё не входила).
     pointer_out: bool,
+    /// Что тащат мышью (И.8в): путь блока с `.drag`, где нажали и где был блок (пиксели
+    /// окна), и сдвинулась ли мышь настолько, что это уже перетаскивание, а не щелчок.
+    carry: Option<Carry>,
+    /// Где в последней раскладке нашёлся тащимый блок: его узел, начало родителя и номер
+    /// первого текста — чтобы нарисовать его ещё раз под мышью.
+    ghost_at: std::cell::Cell<Option<(NodeId, [f32; 2], usize)>>,
     /// На сколько прокручена каждая прокрутка (И.8б): номер экрана и путь блока →
     /// пиксели экрана 1920×1080 от верха.
     scroll: std::collections::HashMap<(usize, Vec<usize>), f32>,
@@ -554,6 +575,8 @@ impl UiScreen {
             reshape: false,
             rehit: false,
             pointer_out: true,
+            carry: None,
+            ghost_at: std::cell::Cell::new(None),
             scroll: std::collections::HashMap::new(),
             env: model::Env::default(),
             problem: None,
@@ -678,6 +701,21 @@ impl UiScreen {
             self.slide_to(&path, p[0]);
             return true;
         }
+        if let Some(c) = &mut self.carry {
+            let far = (p[0] - c.start[0]).hypot(p[1] - c.start[1]) >= CARRY_START;
+            if c.moving || far {
+                c.moving = true;
+                // Блок едет за мышью: рисунок новый каждый раз.
+                self.fresh = false;
+                // Подсвечено то, куда бросят: блок с `.drop` под мышью.
+                let to = self.drop_at(p).map(|i| self.draw.targets[i].path.clone());
+                if to != self.hover {
+                    self.hover = to;
+                    self.restyle = true;
+                }
+                return true;
+            }
+        }
         let hit = self.hit(p);
         if hit != self.hover {
             // Как в меню игр: наведённая мышью кнопка становится и выбранной.
@@ -706,9 +744,29 @@ impl UiScreen {
             .map(|t| t.path.clone())
     }
 
+    /// Блок с `.drop` под точкой `p` (номер в целях последней раскладки).
+    fn drop_at(&self, p: [f32; 2]) -> Option<usize> {
+        self.draw.targets.iter().rposition(|t| {
+            t.drop.is_some()
+                && !t.disabled
+                && p[0] >= t.rect[0]
+                && p[0] < t.rect[2]
+                && p[1] >= t.rect[1]
+                && p[1] < t.rect[3]
+        })
+    }
+
+    /// Тащат ли сейчас что-то мышью (И.8в): тогда колесо и щелчки — интерфейса.
+    pub fn carrying(&self) -> bool {
+        self.carry.as_ref().is_some_and(|c| c.moving)
+    }
+
     /// Мышь ушла из окна.
     pub fn pointer_leave(&mut self) {
         self.pointer_out = true;
+        if self.carry.take().is_some_and(|c| c.moving) {
+            self.fresh = false;
+        }
         self.drag = None;
         if self.hover.take().is_some() || self.pressed.take().is_some() {
             self.restyle = true;
@@ -730,11 +788,34 @@ impl UiScreen {
             self.slide_to(&path, self.pointer[0]);
             self.drag = Some(path);
         }
+        // Блок с `.drag`: пока мышь не ушла, это щелчок; ушла — перетаскивание.
+        if let Some(path) = self.hover.clone()
+            && self
+                .draw
+                .targets
+                .iter()
+                .any(|t| t.path == path && t.drag.is_some() && !t.disabled)
+        {
+            self.carry = Some(Carry {
+                path,
+                start: self.pointer,
+                moving: false,
+            });
+        }
         true
     }
 
     /// Кнопка мыши отпущена: если над той же кнопкой, что была нажата, — это нажатие.
     pub fn pointer_up(&mut self) -> Option<UiEvent> {
+        if let Some(c) = self.carry.take()
+            && c.moving
+        {
+            self.pressed = None;
+            self.restyle = true;
+            self.fresh = false;
+            self.rehit = true;
+            return self.dropped(&c.path);
+        }
         let pressed = self.pressed.take()?;
         self.restyle = true;
         if self.drag.take().is_some() {
@@ -749,6 +830,39 @@ impl UiScreen {
 
     /// Нажатие кнопки `i` из `draw.targets`: значения действий считаются по данным
     /// игры, `open` и `back` выполняются здесь же.
+    /// Тащимый блок `from` отпустили: если под мышью блок с `.drop`, его функция со
+    /// значениями «что несли» и «куда бросили». Мимо — ничего: блок на месте.
+    fn dropped(&mut self, from: &[usize]) -> Option<UiEvent> {
+        let carry = self
+            .draw
+            .targets
+            .iter()
+            .find(|t| t.path == from)?
+            .drag
+            .clone()?;
+        let t = &self.draw.targets[self.drop_at(self.pointer)?];
+        let drop = t.drop.clone()?;
+        let name = t.name.clone();
+        let mut args = Vec::new();
+        for a in std::iter::once(&carry).chain(&drop.args) {
+            match data::compute(&a.value, a.pos, &self.env.data) {
+                Ok(v) => args.push(v),
+                Err(e) => {
+                    self.problem = Some(e);
+                    return None;
+                }
+            }
+        }
+        Some(UiEvent::Click {
+            name,
+            actions: vec![UiAction {
+                name: drop.name,
+                args,
+                pos: drop.pos,
+            }],
+        })
+    }
+
     fn click(&mut self, i: usize) -> Option<UiEvent> {
         let t = self.draw.targets.get(i)?;
         if let Some(b) = &t.bind {
@@ -797,7 +911,19 @@ impl UiScreen {
     /// Клавиша. `None` — ничего не нажато (фокус мог сдвинуться).
     pub fn key(&mut self, key: UiKey) -> Option<UiEvent> {
         self.set_input("keyboard");
-        let order: Vec<&UiTarget> = self.draw.targets.iter().filter(|t| !t.disabled).collect();
+        // Блоки, которые только тащат и на которые только бросают (ячейки сумки), Tab
+        // пропускает: клавишами их не перетащить.
+        let order: Vec<&UiTarget> = self
+            .draw
+            .targets
+            .iter()
+            .filter(|t| {
+                !t.disabled
+                    && (!t.actions.is_empty()
+                        || t.bind.is_some()
+                        || t.drag.is_none() && t.drop.is_none())
+            })
+            .collect();
         if order.is_empty() {
             return None;
         }
@@ -965,6 +1091,7 @@ impl UiScreen {
             }
             return true;
         }
+        let edge = self.edge_scroll(dt);
         let Some(s) = self.screens.get_mut(self.current) else {
             return false;
         };
@@ -974,7 +1101,44 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving
+        moving || edge
+    }
+
+    /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
+    /// ячеек за краем. `true` — поехала.
+    fn edge_scroll(&mut self, dt: f32) -> bool {
+        if !self.carrying() {
+            return false;
+        }
+        let scale = self.draw.viewport[1] / DESIGN_HEIGHT;
+        let p = self.pointer;
+        let band = EDGE_BAND * scale;
+        for s in self.draw.scrolls.iter().rev() {
+            let r = s.rect;
+            if p[0] < r[0] || p[0] >= r[2] || p[1] < r[1] - band || p[1] >= r[3] + band {
+                continue;
+            }
+            // Ближе к краю — быстрее; за краем — во всю скорость.
+            let toward = if p[1] < r[1] + band {
+                -((r[1] + band - p[1]) / band).min(1.0)
+            } else if p[1] > r[3] - band {
+                ((p[1] - (r[3] - band)) / band).min(1.0)
+            } else {
+                return false;
+            };
+            let key = (self.current, s.path.clone());
+            let at = self.scroll.get(&key).copied().unwrap_or(0.0).min(s.max);
+            let to = (at + toward * EDGE_SPEED * dt).clamp(0.0, s.max);
+            if to == at {
+                continue;
+            }
+            self.scroll.insert(key, to);
+            self.fresh = false;
+            // Под мышью приехала другая ячейка: подсветить её (после раскладки).
+            self.rehit = true;
+            return true;
+        }
+        false
     }
 
     /// Экран снова показали (меню открыли F3): блоки с `.enter` появляются заново.
@@ -1340,6 +1504,7 @@ impl UiScreen {
         self.pressed = None;
         self.focus = None;
         self.drag = None;
+        self.carry = None;
         self.restyle = true;
         // Новый экран: кнопки найдутся после раскладки.
         self.draw.targets.clear();
@@ -1396,6 +1561,16 @@ impl UiScreen {
     /// Блоки сдвинулись (набор поменялся у `for` и `if`, прокрутили): наведение — заново
     /// по мыши, нажатие сбрасывается, выбор остаётся, только если там всё ещё кнопка.
     fn recheck_pointer(&mut self) {
+        if self.carrying() {
+            let to = self
+                .drop_at(self.pointer)
+                .map(|i| self.draw.targets[i].path.clone());
+            if to != self.hover {
+                self.hover = to;
+                self.restyle = true;
+            }
+            return;
+        }
         let hover = (self.env.input == "mouse" && !self.pointer_out)
             .then(|| self.hit(self.pointer))
             .flatten();
@@ -1488,8 +1663,42 @@ impl UiScreen {
             scale,
             &mut next_text,
             &mut Vec::new(),
+            false,
             &mut out,
         );
+        // Тащимый блок — поверх всего, там, куда увела его мышь, и ничем не обрезан.
+        if let (Some(c), Some((at, parent, text))) = (&self.carry, self.ghost_at.take())
+            && let Some(el) = element_at(root, &c.path)
+        {
+            let parent = [
+                parent[0] + (self.pointer[0] - c.start[0]) / scale,
+                parent[1] + (self.pointer[1] - c.start[1]) / scale,
+            ];
+            let (t0, b0, s0, sc0) = (
+                out.targets.len(),
+                out.blocks.len(),
+                out.solid.len(),
+                out.scrolls.len(),
+            );
+            let mut next = text;
+            self.paint(
+                &tree,
+                at,
+                el,
+                parent,
+                CARRY_GHOST,
+                scale,
+                &mut next,
+                &mut c.path.clone(),
+                true,
+                &mut out,
+            );
+            // Это рисунок, а не блоки: кнопок и окон у него нет.
+            out.targets.truncate(t0);
+            out.blocks.truncate(b0);
+            out.solid.truncate(s0);
+            out.scrolls.truncate(sc0);
+        }
         if self.leaving.is_some() {
             // Кнопки уходящего экрана уже не нажимаются, а нового ещё не видно.
             out.targets.clear();
@@ -1508,6 +1717,7 @@ impl UiScreen {
         scale: f32,
         next_text: &mut usize,
         path: &mut Vec<usize>,
+        ghost: bool,
         out: &mut UiDraw,
     ) {
         if !el.placement.visible {
@@ -1542,7 +1752,16 @@ impl UiScreen {
         let x = origin[0] + layout.location.x + dx + look.offset[0];
         let y = origin[1] + layout.location.y + dy + look.offset[1];
         let (w, h) = (layout.size.width, layout.size.height);
-        let opacity = opacity * look.opacity * shown;
+        let mut opacity = opacity * look.opacity * shown;
+        // Тащимый блок (И.8в): на месте — бледный след, сам он рисуется под мышью.
+        if !ghost
+            && let Some(c) = &self.carry
+            && c.moving
+            && c.path == *path
+        {
+            self.ghost_at.set(Some((node, origin, *next_text)));
+            opacity *= CARRY_TRACE;
+        }
         let rect = [x * scale, y * scale, (x + w) * scale, (y + h) * scale];
         out.blocks.push(UiBlock {
             path: path.clone(),
@@ -1568,6 +1787,8 @@ impl UiScreen {
                 name: el.id.clone().or_else(|| first_text(el)).unwrap_or_default(),
                 actions: el.actions.clone(),
                 bind: el.bind.clone(),
+                drag: el.drag.clone(),
+                drop: el.drop.clone(),
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
@@ -1801,13 +2022,29 @@ impl UiScreen {
         let inner = [x, y - scrolled.map_or(0.0, |s| s.0)];
         for (i, (child, el)) in children.into_iter().zip(&el.children).enumerate() {
             path.push(i);
-            self.paint(tree, child, el, inner, opacity, scale, next_text, path, out);
+            self.paint(
+                tree, child, el, inner, opacity, scale, next_text, path, ghost, out,
+            );
             path.pop();
         }
         if let Some((_, q0, t0, s0)) = scrolled {
             clip_since(out, q0, t0, s0, rect);
         }
     }
+}
+
+/// Полоса у края прокрутки, где тащимый блок её крутит, и наибольшая скорость
+/// (пиксели экрана 1920×1080 и в секунду).
+const EDGE_BAND: f32 = 60.0;
+const EDGE_SPEED: f32 = 900.0;
+
+/// Прозрачность следа тащимого блока на его месте и самого блока под мышью (И.8в).
+const CARRY_TRACE: f32 = 0.35;
+const CARRY_GHOST: f32 = 0.9;
+
+/// Блок по пути от корня.
+fn element_at<'a>(root: &'a Element, path: &[usize]) -> Option<&'a Element> {
+    path.iter().try_fold(root, |el, &i| el.children.get(i))
 }
 
 /// Сколько пикселей экрана 1920×1080 прокручивает один щелчок колеса.
@@ -2389,6 +2626,131 @@ mod tests {
         ui.key(UiKey::Prev);
         let draw = ui.draw(view).clone();
         assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
+    }
+
+    #[test]
+    fn drag_and_drop_calls_the_function_with_both_values() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Row(spacing: 10) {
+                    for item in game.bag {
+                        Rect().size(100, 100).background(#FFFFFF)
+                            .drag(item.index).drop(move_item, item.index)
+                    }
+                    Rect().size(100, 100).background(#FF0000).drop(trash, "bin")
+                }
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        ui.set_count("game.bag", 3);
+        let view = [1920.0, 1080.0];
+        let before = ui.draw(view).quads.len();
+        // Щелчок без движения — не перетаскивание.
+        ui.pointer_move([50.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([52.0, 51.0]);
+        assert!(!ui.carrying());
+        assert!(
+            matches!(ui.pointer_up(), Some(UiEvent::Click { actions, .. }) if actions.is_empty())
+        );
+        // Первый предмет — на третий.
+        ui.pointer_move([50.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([150.0, 60.0]);
+        ui.pointer_move([270.0, 60.0]);
+        assert!(ui.carrying());
+        let draw = ui.draw(view).clone();
+        // Под мышью — ещё один рисунок блока (поверх всего), на месте — бледный след.
+        assert_eq!(draw.quads.len(), before + 1);
+        let ghost = draw.quads.last().unwrap();
+        assert_eq!(ghost.rect, [220.0, 10.0, 320.0, 110.0]);
+        assert!(
+            draw.quads[0].color[3] < 0.5,
+            "след {:?}",
+            draw.quads[0].color
+        );
+        assert_eq!(draw.targets.len(), 4);
+        let Some(UiEvent::Click { actions, .. }) = ui.pointer_up() else {
+            panic!("брошено на ячейку");
+        };
+        assert_eq!(actions[0].name, "move_item");
+        assert_eq!(
+            actions[0].args,
+            [syntax::Value::Number(0.0), syntax::Value::Number(2.0)]
+        );
+        assert!(!ui.carrying());
+        assert_eq!(ui.draw(view).quads.len(), before);
+        // В корзину.
+        ui.pointer_move([150.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([350.0, 50.0]);
+        let Some(UiEvent::Click { actions, .. }) = ui.pointer_up() else {
+            panic!("брошено в корзину");
+        };
+        assert_eq!(actions[0].name, "trash");
+        assert_eq!(
+            actions[0].args,
+            [
+                syntax::Value::Number(1.0),
+                syntax::Value::Text("bin".into())
+            ]
+        );
+        // Мимо — ничего.
+        ui.pointer_move([150.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([900.0, 900.0]);
+        assert_eq!(ui.pointer_up(), None);
+    }
+
+    #[test]
+    fn carried_block_scrolls_the_list_at_its_edge() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Scroll {
+                    for item in game.bag {
+                        Rect().size(200, 100).background(#FFFFFF)
+                            .drag(item.index).drop(move_item, item.index)
+                    }
+                }
+                .size(200, 300)
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        ui.set_count("game.bag", 20);
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        ui.pointer_move([100.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([100.0, 295.0]);
+        assert!(ui.carrying());
+        // Секунда у нижнего края: прокрутка уехала вниз, под мышью — дальняя ячейка.
+        for _ in 0..10 {
+            ui.advance(0.1);
+            ui.draw(view);
+        }
+        let Some(UiEvent::Click { actions, .. }) = ui.pointer_up() else {
+            panic!("брошено");
+        };
+        let syntax::Value::Number(to) = actions[0].args[1] else {
+            panic!("номер");
+        };
+        assert!(to >= 8.0, "донесли до {to}");
+    }
+
+    #[test]
+    fn drop_needs_a_function_and_a_value() {
+        let e = UiScreen::parse("screen A { Rect().drop(5) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains(".drop(move_item, item.index)"), "{e}");
+        let e = UiScreen::parse("screen A { Rect().drop(close, 1) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("функция и значение"), "{e}");
     }
 
     #[test]
