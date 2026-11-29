@@ -237,6 +237,9 @@ fn label(w: &WireDesc) -> String {
     s
 }
 
+/// Стрелка «откуда → куда»: подписи её проводов и есть ли среди них плохой.
+type Pair = (Vec<usize>, Vec<usize>, Vec<String>, bool);
+
 /// Стрелки проводов поверх сцены. `only` — только провода этого предмета (к нему и от
 /// него), `None` — все.
 pub(crate) fn draw(
@@ -256,7 +259,7 @@ pub(crate) fn draw(
         }
         Some(view.to_ui(p.own.center()))
     };
-    let mut pairs: Vec<(Vec<usize>, Vec<usize>, Vec<String>, bool)> = Vec::new();
+    let mut pairs: Vec<Pair> = Vec::new();
     for (from, n) in all_nodes(file) {
         if n.wires.is_empty() {
             continue;
