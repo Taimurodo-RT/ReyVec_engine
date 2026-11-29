@@ -495,7 +495,7 @@ impl RuiDemo {
                 }
                 continue;
             }
-            if self.bag_action(&a.name) {
+            if self.bag_action(&a.name, &a.args) {
                 continue;
             }
             let args: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
@@ -515,10 +515,37 @@ impl RuiDemo {
     }
 
     /// Кнопки сумки (И.8а): `take_item()` кладёт следующий предмет (такой уже есть —
-    /// одним больше), `drop_item()` выбрасывает последний, `fill_bag()` кладёт сто.
+    /// одним больше), `drop_item()` выбрасывает последний, `fill_bag()` кладёт сто;
+    /// перетаскивание (И.8в) зовёт `move_item(откуда, куда)` и `throw_item(номер, 0)`.
     /// `false` — не они.
-    fn bag_action(&mut self, name: &str) -> bool {
+    fn bag_action(&mut self, name: &str, args: &[Value]) -> bool {
+        let index = |i: usize| match args.get(i) {
+            Some(Value::Number(n)) if *n >= 0.0 => Some(*n as usize),
+            _ => None,
+        };
         match name {
+            // Перетащили ячейку `from` на ячейку `to` (И.8в): такие же предметы
+            // складываются в одну, разные меняются местами.
+            "move_item" => {
+                if let (Some(from), Some(to)) = (index(0), index(1))
+                    && from != to
+                    && from < self.bag.len()
+                    && to < self.bag.len()
+                {
+                    if self.bag[from].0 == self.bag[to].0 {
+                        self.bag[to].1 += self.bag[from].1;
+                        self.bag.remove(from);
+                    } else {
+                        self.bag.swap(from, to);
+                    }
+                }
+            }
+            // Ячейку бросили на «Выбросить».
+            "throw_item" => {
+                if let Some(i) = index(0).filter(|i| *i < self.bag.len()) {
+                    self.bag.remove(i);
+                }
+            }
             "take_item" => {
                 let taken: u32 = self.bag.iter().map(|(_, n)| n).sum();
                 let what = LOOT[taken as usize % LOOT.len()];
@@ -1474,21 +1501,34 @@ mod tests {
             n
         };
         let three = cells(&mut s, &demo.bag);
-        assert!(demo.bag_action("take_item"));
+        assert!(demo.bag_action("take_item", &[]));
         assert_eq!(demo.bag.len(), 4);
         assert_eq!(cells(&mut s, &demo.bag), three + 1);
         for _ in 0..4 {
-            demo.bag_action("drop_item");
+            demo.bag_action("drop_item", &[]);
         }
         // Пустая сумка: ячеек нет, есть подсказка.
         assert!(cells(&mut s, &demo.bag) < three);
-        assert!(!demo.bag_action("new_game"));
+        assert!(!demo.bag_action("new_game", &[]));
         // Сто предметов: прокрутка, рисуются не все ячейки.
-        demo.bag_action("fill_bag");
+        demo.bag_action("fill_bag", &[]);
         assert_eq!(demo.bag.len(), 100);
         let many = cells(&mut s, &demo.bag);
         assert!(many > 6 && many < 60, "ячеек нарисовано {many}");
         assert_eq!(s.draw([1920.0, 1080.0]).scrolls.len(), 1);
+        // Перетаскивание (И.8в): разные — местами, одинаковые — в одну ячейку, на
+        // «Выбросить» — прочь.
+        let n = |i: usize| Value::Number(i as f32);
+        let (a, b) = (demo.bag[0], demo.bag[1]);
+        demo.bag_action("move_item", &[n(0), n(1)]);
+        assert_eq!((demo.bag[0], demo.bag[1]), (b, a));
+        let same = demo.bag.iter().skip(1).position(|x| x.0 == b.0).unwrap() + 1;
+        let total = b.1 + demo.bag[same].1;
+        demo.bag_action("move_item", &[n(0), n(same)]);
+        assert_eq!(demo.bag.len(), 99);
+        assert_eq!(demo.bag[same - 1].1, total);
+        demo.bag_action("throw_item", &[n(0), n(0)]);
+        assert_eq!(demo.bag.len(), 98);
     }
 
     #[test]

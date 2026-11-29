@@ -97,7 +97,8 @@ screen Settings {
 // песочница: game.inventory.items.count — сколько их, game.inventory.items.0.name,
 // game.inventory.items.0.count — имя и число первого, дальше .1, .2… Кнопки «Взять»
 // и «Выбросить» (take_item(), drop_item()) — пример песочницы, в игре это делает игра;
-// «+100» (fill_bag()) кладёт сто предметов, чтобы было что прокручивать.
+// «+100» (fill_bag()) кладёт сто предметов, чтобы было что прокручивать. Ячейки
+// перетаскиваются мышью (И.8в); у края окна сетка сама едет за предметом.
 // Сетка — в прокрутке (И.8б): что не влезло в 420 пикселей, крутится колесом мыши, а
 // кнопка, выбранная Tab, сама въезжает в окно. Рисуются только видимые ячейки.
 screen Inventory {
@@ -114,6 +115,12 @@ screen Inventory {
                     .background(#00000060)
                     .radius(var(radius))
                     .border(var(line), 1)
+                    // Ячейку можно тащить мышью (И.8в). Брошенная на другую ячейку зовёт
+                    // move_item(откуда, куда): такие же предметы складываются, разные
+                    // меняются местами. Ячейка, над которой держат предмет, подсвечена.
+                    .drag(item.index)
+                    .drop(move_item, item.index)
+                    .hover { .border(var(accent), 2) }
                 }
             }
             // Пока сумка пуста — подсказка вместо ячеек.
@@ -124,7 +131,8 @@ screen Inventory {
         .height(420)
         Row(spacing: 12, align: center) {
             Button(tr("inventory.take")) { take_item() }
-            Button(tr("inventory.drop")) { drop_item() }
+            // Сюда можно бросить ячейку: throw_item(номер, 0) выбрасывает её.
+            Button(tr("inventory.drop")) { drop_item() }.drop(throw_item, 0)
             Button("+100") { fill_bag() }
             Spacer()
             Button(tr("settings.back")) { back() }
