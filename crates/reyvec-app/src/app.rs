@@ -730,14 +730,47 @@ impl App {
         } else {
             self.close_up = None;
         }
-        // Геймпад: в игру, только пока открыта сцена с героем.
-        let playing = renderer.scene() == DemoScene::File && !self.game_ui.menu_open();
-        renderer.set_game_paused(renderer.scene() == DemoScene::File && self.game_ui.menu_open());
-        self.gamepads.poll(|action, down| {
-            if playing {
-                renderer.game_action(action, down);
+        // Геймпад: в игру, только пока открыта сцена с героем и не открыто меню.
+        let in_file = renderer.scene() == DemoScene::File;
+        let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
+        renderer.set_game_paused(in_file && self.game_ui.menu_open());
+        let mut pad_menu = Vec::new();
+        self.gamepads.poll(
+            |action, down| {
+                if playing {
+                    renderer.game_action(action, down);
+                }
+            },
+            &mut pad_menu,
+            Instant::now(),
+        );
+        // Меню с геймпада (И.12): Start открывает и закрывает, стик выбирает, A — нажать,
+        // B — назад. Меню F3 — раньше паузы: оно поверх.
+        for key in pad_menu {
+            use crate::gamepad::PadMenu;
+            if self.game_ui.capturing() {
+                continue;
             }
-        });
+            if key == PadMenu::Start {
+                if in_file && !self.rui_demo.shown() {
+                    self.game_ui.escape();
+                } else {
+                    self.rui_demo.toggle();
+                }
+                renderer.release_game_input();
+            } else if self.rui_demo.shown() {
+                self.rui_demo.pad(key);
+            } else if in_file && self.game_ui.menu_open() {
+                match key {
+                    PadMenu::Back => self.game_ui.escape(),
+                    _ if self.game_ui.file_menu => self.rui_demo.pause_pad(key),
+                    PadMenu::Up => self.game_ui.menu_key(MenuAction::Up),
+                    PadMenu::Down => self.game_ui.menu_key(MenuAction::Down),
+                    PadMenu::Confirm => self.game_ui.menu_key(MenuAction::Select),
+                    _ => {}
+                }
+            }
+        }
         // Мышь для физики: каждый кадр, потому что камера может ехать за героем.
         if renderer.scene() == DemoScene::File {
             // Меню или консоль забирают клавиши: отпускание Q до нас не дойдёт.

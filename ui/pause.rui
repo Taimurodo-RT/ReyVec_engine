@@ -44,7 +44,19 @@ screen Pause {
         Text("\(game.story.note)").class(note)
             .visible(game.story.note != "")
             .when(game.story.bad) { .color(var(danger)) }
-        Text(tr("pause.keys")).class(hint)
+        // На клавиатуре — клавиши, с геймпадом — его кнопки (И.12).
+        Stack {
+            Text(tr("pause.keys")).class(hint)
+                .when(input: gamepad) { .opacity(0) }
+            Row(spacing: 8, align: center) {
+                Text("A").class(pad, pad_a)
+                Text(tr("pad.select")).class(hint)
+                Text("B").class(pad, pad_b)
+                Text(tr("pad.resume")).class(hint)
+            }
+            .opacity(0)
+            .when(input: gamepad) { .opacity(1) }
+        }
     }
     .class(menu, panel)
 }

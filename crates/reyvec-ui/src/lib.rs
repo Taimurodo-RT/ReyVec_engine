@@ -223,6 +223,39 @@ pub enum UiKey {
     End,
 }
 
+/// Кнопки геймпада, которые понимает меню (И.12): стик или крестовина и A.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiPad {
+    Up,
+    Down,
+    Left,
+    Right,
+    Confirm,
+}
+
+/// Ближняя кнопка от прямоугольника `from` в сторону `dir` (пиксели окна): чем дальше
+/// вбок от направления, тем «дальше» она считается; дальше 45° вбок — не в ту сторону. Пустые (за краем прокрутки) — мимо.
+fn nearest(order: &[&UiTarget], from: [f32; 4], dir: [f32; 2]) -> Option<Vec<usize>> {
+    let mid = |r: [f32; 4]| [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    let a = mid(from);
+    order
+        .iter()
+        .filter(|t| t.rect[2] > t.rect[0] && t.rect[3] > t.rect[1] && t.rect != from)
+        .filter_map(|t| {
+            let b = mid(t.rect);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let along = d[0] * dir[0] + d[1] * dir[1];
+            let aside = (d[0] * dir[1] - d[1] * dir[0]).abs();
+            // Только в конусе 45° вокруг направления: вправо — не то, что ниже.
+            (along > 1.0 && along >= aside).then(|| (along + aside * NAV_ASIDE, t.path.clone()))
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, p)| p)
+}
+
+/// Насколько уход вбок хуже шага вперёд при выборе кнопки стиком.
+const NAV_ASIDE: f32 = 2.5;
+
 /// Поле ввода, в которое сейчас пишут (И.10в).
 #[derive(Clone, Debug, PartialEq)]
 struct Typing {
@@ -1039,6 +1072,75 @@ impl UiScreen {
     /// Клавиша. `None` — ничего не нажато (фокус мог сдвинуться).
     pub fn key(&mut self, key: UiKey) -> Option<UiEvent> {
         self.set_input("keyboard");
+        self.press(key)
+    }
+
+    /// Кнопка геймпада в меню (И.12): стик и крестовина выбирают ближнюю кнопку в ту
+    /// сторону (по сетке сумки — и вбок, и вверх), у ползунка влево и вправо меняют
+    /// значение; A нажимает. `.when(input: gamepad)` после этого верно.
+    pub fn pad(&mut self, pad: UiPad) -> Option<UiEvent> {
+        self.set_input("gamepad");
+        let dir = match pad {
+            UiPad::Confirm => return self.press(UiKey::Activate),
+            UiPad::Left => [-1.0, 0.0],
+            UiPad::Right => [1.0, 0.0],
+            UiPad::Up => [0.0, -1.0],
+            UiPad::Down => [0.0, 1.0],
+        };
+        // Пишут в поле — геймпадом не написать: ввод закончен, выбор дальше.
+        self.stop_typing();
+        let now = self.focus.clone();
+        if let Some(path) = &now
+            && matches!(pad, UiPad::Left | UiPad::Right)
+            && self.slider(path).is_some()
+        {
+            return self.press(if pad == UiPad::Left {
+                UiKey::Left
+            } else {
+                UiKey::Right
+            });
+        }
+        let order = self.focusable();
+        let from = now
+            .as_ref()
+            .and_then(|f| order.iter().find(|t| t.path == *f))
+            .map(|t| t.rect);
+        let to = match from {
+            None => order.first().map(|t| t.path.clone()),
+            Some(r) => nearest(&order, r, dir),
+        };
+        let Some(to) = to else {
+            // В эту сторону кнопок не видно (они за краем прокрутки): по порядку файла.
+            return match pad {
+                UiPad::Down => self.press(UiKey::Next),
+                UiPad::Up => self.press(UiKey::Prev),
+                _ => None,
+            };
+        };
+        self.focus = Some(to.clone());
+        self.reveal(&to);
+        self.hover = None;
+        self.restyle = true;
+        None
+    }
+
+    /// Кнопки, которые выбирают клавиатурой и геймпадом, в порядке файла. Блоки, которые
+    /// только тащат и на которые только бросают (ячейки сумки), пропускаются: клавишами
+    /// их не перетащить.
+    fn focusable(&self) -> Vec<&UiTarget> {
+        self.draw
+            .targets
+            .iter()
+            .filter(|t| {
+                !t.disabled
+                    && (!t.actions.is_empty()
+                        || t.bind.is_some()
+                        || t.drag.is_none() && t.drop.is_none())
+            })
+            .collect()
+    }
+
+    fn press(&mut self, key: UiKey) -> Option<UiEvent> {
         if self.typing_field().is_some() {
             match key {
                 UiKey::Left | UiKey::Right | UiKey::Home | UiKey::End => {
@@ -1071,19 +1173,7 @@ impl UiScreen {
         ) {
             return None;
         }
-        // Блоки, которые только тащат и на которые только бросают (ячейки сумки), Tab
-        // пропускает: клавишами их не перетащить.
-        let order: Vec<&UiTarget> = self
-            .draw
-            .targets
-            .iter()
-            .filter(|t| {
-                !t.disabled
-                    && (!t.actions.is_empty()
-                        || t.bind.is_some()
-                        || t.drag.is_none() && t.drop.is_none())
-            })
-            .collect();
+        let order = self.focusable();
         if order.is_empty() {
             return None;
         }
@@ -4691,6 +4781,60 @@ mod tests {
         assert!(ui.typing());
         assert!(ui.stop_typing());
         assert!(!ui.typing());
+    }
+
+    #[test]
+    fn gamepad_moves_focus_by_direction_on_a_grid() {
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Column(spacing: 20) {
+                    Grid(columns: 3, spacing: 10) {
+                        Button("1") { log("1") }
+                        Button("2") { log("2") }
+                        Button("3") { log("3") }
+                        Button("4") { log("4") }
+                        Button("5") { log("5") }
+                        Button("6") { log("6") }
+                    }
+                    Slider($settings.v, from: 0, to: 1, step: 0.1).width(120)
+                    Text("геймпад").opacity(0).when(input: gamepad) { .opacity(1) }
+                }.align(top_left).padding(0)
+            }"#,
+        )
+        .unwrap();
+        ui.set_number("settings.v", 0.5);
+        ui.draw([1920.0, 1080.0]);
+        let at = |ui: &UiScreen| ui.focused().unwrap_or_default();
+        // Первое нажатие — первая кнопка, дальше по сетке в стороны.
+        ui.pad(UiPad::Right);
+        assert_eq!(at(&ui), "1");
+        ui.pad(UiPad::Right);
+        assert_eq!(at(&ui), "2");
+        ui.pad(UiPad::Down);
+        assert_eq!(at(&ui), "5", "вниз — под кнопкой, а не следующая по файлу");
+        ui.pad(UiPad::Right);
+        ui.pad(UiPad::Right);
+        assert_eq!(at(&ui), "6", "за краем сетки кнопок нет — выбор на месте");
+        ui.pad(UiPad::Up);
+        assert_eq!(at(&ui), "3");
+        // Вниз до ползунка: влево и вправо меняют значение, а не выбор.
+        ui.pad(UiPad::Down);
+        ui.pad(UiPad::Down);
+        assert!(
+            ui.focused().is_some_and(|f| f.is_empty()),
+            "ползунок без надписи"
+        );
+        ui.pad(UiPad::Left);
+        assert_eq!(ui.take_changes()[0].value, syntax::Value::Number(0.4));
+        // A нажимает выбранную кнопку; подсказка для геймпада видна.
+        ui.pad(UiPad::Up);
+        match ui.pad(UiPad::Confirm) {
+            Some(UiEvent::Click { name, .. }) => assert!(["4", "5", "6"].contains(&name.as_str())),
+            e => panic!("{e:?}"),
+        }
+        ui.draw([1920.0, 1080.0]);
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert_eq!(ui.env.input, "gamepad");
     }
 
     #[test]
