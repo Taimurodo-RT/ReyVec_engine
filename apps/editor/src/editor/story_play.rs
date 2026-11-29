@@ -168,9 +168,10 @@ impl Player {
             .push(Entry::Error("события идут по кругу без реплик".into()));
     }
 
-    /// Панель проигрывателя. `dialog` — открытый сейчас диалог.
-    pub(crate) fn show(&mut self, ui: &mut Ui, story: &mut Story, dialog: Option<&str>) {
-        ui.horizontal(|ui| {
+    /// Кнопки над разговором: «Начать» / «Сначала» и язык. `dialog` — открытый сейчас
+    /// диалог. Ставятся в строку заголовка нижней панели.
+    pub(crate) fn controls(&mut self, ui: &mut Ui, story: &mut Story, dialog: Option<&str>) {
+        {
             let target = dialog.unwrap_or(self.dialog.as_str()).to_string();
             let label = if self.talk.is_some() {
                 "↻ Сначала"
@@ -205,12 +206,15 @@ impl Player {
                 s.lang = lang.clone();
                 self.state.lang = lang;
             }
-        });
-        ui.add_space(GAP_M);
+        }
+    }
+
+    /// Лента разговора и варианты ответа.
+    pub(crate) fn talk(&mut self, ui: &mut Ui, story: &mut Story, dialog: Option<&str>) {
         if self.talk.is_none() && self.log.is_empty() {
             muted(
                 ui,
-                "Нажмите «Начать»: диалог пойдёт как в игре. Ниже можно задать, каким мир \
+                "Нажмите «Начать»: диалог пойдёт как в игре. Справа можно задать, каким мир \
                  будет в начале.",
             );
         }
@@ -266,13 +270,10 @@ impl Player {
                 self.go_on(story);
             }
         }
-        ui.add_space(GAP_L);
-        ui.separator();
-        self.world(ui, story);
     }
 
     /// Мир: значения в начале (правятся) и сейчас (что поменялось — цветом), задания.
-    fn world(&mut self, ui: &mut Ui, story: &Story) {
+    pub(crate) fn world(&mut self, ui: &mut Ui, story: &Story) {
         let running = self.talk.is_some();
         caption(ui, "Мир в начале прогона");
         let start = self.start_state(story);

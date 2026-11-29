@@ -3,7 +3,8 @@
 //!
 //! Вид и раскладка — как у Obsidian (пожелание Романа): узкая полоса значков слева, дерево
 //! заметок с поиском, вкладки открытых заметок посередине, крупный заголовок прямо в тексте,
-//! блок «Свойства» и текст под ним, справа — «Ссылки сюда», «Структура» и «Проблемы».
+//! блок «Свойства» и текст под ним, справа — «Ссылки сюда» и «Структура», внизу — панель
+//! «Тест / Проверка», как терминал в редакторе кода.
 //! Правки сохраняются сами через секунду после последней, как в Obsidian (Ctrl+S — сразу).
 //! Схема карточек диалога — шаг Сю.3; пока диалог виден как сценарий.
 
@@ -22,7 +23,9 @@ use super::story_play::Player;
 use super::story_refs::{self, Rename, RenameAnswer, Script};
 use super::theme::*;
 
+mod bottom;
 mod character;
+use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
 use reyvec_story::writer::Suggest;
@@ -108,8 +111,6 @@ const RIBBON: f32 = 44.0;
 const SIDEBAR: f32 = 260.0;
 /// Правая панель.
 const RIGHTBAR: f32 = 290.0;
-/// Правая панель с проигрывателем шире: в ней лента разговора.
-const PLAYBAR: f32 = 380.0;
 /// Ширина текста посередине (как «читаемая длина строки» Obsidian).
 const READABLE: f32 = 720.0;
 /// Заголовок заметки.
@@ -157,9 +158,6 @@ const FOLDERS: [(Folder, &str); 4] = [
 enum Side {
     Links,
     Outline,
-    Problems,
-    Play,
-    Search,
 }
 
 /// Значки, нарисованные линиями.
@@ -196,6 +194,8 @@ pub(crate) struct StoryUi {
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
+    /// Выбранное в окне перехода откроется в новой вкладке (окно открыто кнопкой «+»).
+    switch_new_tab: bool,
     back: Vec<Item>,
     forward: Vec<Item>,
     /// Прокрутить к карточке диалога или стадии задания.
@@ -214,8 +214,12 @@ pub(crate) struct StoryUi {
     scripts_at: f64,
     /// Открытое окно переименования.
     renaming: Option<Rename>,
-    /// Строка поиска по тексту (вкладка «Поиск»).
-    search: String,
+    /// Вкладка нижней панели «Тест / Проверка».
+    bottom: Bottom,
+    /// Нижняя панель развёрнута (по умолчанию — свёрнута в строку вкладок).
+    bottom_open: bool,
+    /// Высота развёрнутой нижней панели.
+    bottom_h: f32,
     /// Диалог открыт текстом, как пьеса (Сю.13).
     text_view: bool,
     /// Набранный текст диалога и его ошибки.
@@ -239,6 +243,7 @@ impl Default for StoryUi {
             closed: BTreeSet::new(),
             side: Side::Links,
             switcher: None,
+            switch_new_tab: false,
             back: Vec::new(),
             forward: Vec::new(),
             scroll_to: None,
@@ -250,7 +255,9 @@ impl Default for StoryUi {
             scripts: Vec::new(),
             scripts_at: f64::NEG_INFINITY,
             renaming: None,
-            search: String::new(),
+            bottom: Bottom::Test,
+            bottom_open: false,
+            bottom_h: bottom::OPEN_H,
             text_view: false,
             typed: None,
             suggested: None,
@@ -520,11 +527,7 @@ impl StoryUi {
             Pos2::new(ribbon.max.x, full.min.y),
             vec2(SIDEBAR, full.height()),
         );
-        let rw = if self.side == Side::Play {
-            PLAYBAR
-        } else {
-            RIGHTBAR
-        };
+        let rw = RIGHTBAR;
         let right = Rect::from_min_max(Pos2::new(full.max.x - rw, full.min.y), full.max);
         let center = Rect::from_min_max(
             Pos2::new(left.max.x, full.min.y),
@@ -574,6 +577,9 @@ impl StoryUi {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.switcher = Some(String::new());
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::J)) {
+            self.bottom_open = !self.bottom_open;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) && !self.tabs.is_empty() {
             self.close_tab(self.active);
@@ -730,7 +736,7 @@ impl StoryUi {
         ui.add(
             TextEdit::singleline(&mut self.filter)
                 .id(Id::unique("story-filter"))
-                .hint_text("Поиск: имя или слова из реплик")
+                .hint_text("Поиск по сюжету")
                 .desired_width(f32::INFINITY)
                 .margin(PAD_FIELD),
         );
@@ -750,6 +756,14 @@ impl StoryUi {
             return;
         }
         let cur = self.current();
+        // Где именно нашлось: строки под заметкой, щелчок ведёт к карточке (как поиск Obsidian).
+        let hits = story_refs::search(&self.story, &self.filter);
+        let query = self.filter.trim().to_lowercase();
+        if !hits.is_empty() {
+            muted(ui, &format!("Совпадений: {}", hits.len()));
+            ui.add_space(GAP_S);
+        }
+        let mut jump = None;
         egui::ScrollArea::vertical()
             .id_salt("story-tree")
             .auto_shrink([false, false])
@@ -773,7 +787,7 @@ impl StoryUi {
                     let items: Vec<_> = self
                         .items(*f)
                         .into_iter()
-                        .filter(|(it, t)| self.matches(it, t))
+                        .filter(|(it, t)| self.matches(it, t) || hits.iter().any(|h| h.item == *it))
                         .collect();
                     if items.is_empty() && !self.filter.trim().is_empty() {
                         continue;
@@ -795,14 +809,36 @@ impl StoryUi {
                                 cur.as_ref() == Some(&item),
                                 self.dirty.contains(&item),
                             );
+                            let r =
+                                r.on_hover_text("Ctrl+щелчок или средняя кнопка — в новой вкладке");
                             if r.clicked() {
                                 let ctrl = ui.input(|i| i.modifiers.command);
-                                self.open(item, ctrl);
+                                self.open(item.clone(), ctrl);
+                            } else if r.middle_clicked() {
+                                self.open(item.clone(), true);
+                            }
+                            let mine: Vec<_> = hits.iter().filter(|h| h.item == item).collect();
+                            for h in mine.iter().take(SNIPPETS) {
+                                if snippet_row(ui, &h.text, &query).clicked() {
+                                    jump = Some((*h).clone());
+                                }
+                            }
+                            if mine.len() > SNIPPETS {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(INDENT * 2.0 + 8.0);
+                                    muted(ui, &format!("и ещё {}", mine.len() - SNIPPETS));
+                                });
                             }
                         }
                     }
                 }
             });
+        if let Some(h) = jump {
+            self.open(h.item, false);
+            if !h.place.is_empty() {
+                self.scroll_to = Some(h.place);
+            }
+        }
         // Внизу — имя проекта, как имя хранилища в Obsidian.
         let name = self
             .loaded_for
@@ -930,6 +966,24 @@ impl StoryUi {
 
     fn center(&mut self, ui: &mut Ui, now: f64) {
         self.tab_bar(ui);
+        // Ниже вкладок — заметка, под ней — панель «Тест / Проверка».
+        let rest = ui.available_rect_before_wrap();
+        let h = self.bottom_height(rest.height());
+        let note = Rect::from_min_max(rest.min, Pos2::new(rest.max.x, rest.max.y - h));
+        let panel = Rect::from_min_max(note.left_bottom(), rest.max);
+        let mut n = ui.new_child(
+            UiBuilder::new()
+                .max_rect(note)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        n.set_clip_rect(note);
+        self.note(&mut n, now);
+        self.bottom_panel(ui, panel);
+        ui.advance_cursor_after_rect(rest);
+    }
+
+    /// Открытая заметка под вкладками.
+    fn note(&mut self, ui: &mut Ui, now: f64) {
         let Some(item) = self.current() else {
             ui.add_space(80.0);
             ui.vertical_centered(|ui| {
@@ -1020,14 +1074,6 @@ impl StoryUi {
                     self.text_view = text;
                     self.typed = None;
                 }
-            }
-            if ui
-                .button("▶ Проиграть")
-                .on_hover_text("Пройти диалог как в игре, справа")
-                .clicked()
-            {
-                self.side = Side::Play;
-                self.player.start(&mut self.story, id);
             }
             if ui
                 .button(RichText::new(format!("✎ {id}")).monospace())
@@ -1242,8 +1288,7 @@ impl StoryUi {
     /// Для снимка вида: проигрыватель справа, разговор дошёл до вариантов.
     #[cfg(test)]
     pub(crate) fn preview_play(&mut self, dialog: &str) {
-        self.side = Side::Play;
-        self.player.start(&mut self.story, dialog);
+        self.test_dialog(dialog);
         self.player.go_on(&mut self.story);
     }
 
@@ -1309,6 +1354,54 @@ impl StoryUi {
                 close = Some(i);
             }
             x += w + 2.0;
+        }
+        // «+» — открыть ещё одну заметку рядом, в новой вкладке.
+        let plus = Rect::from_center_size(
+            Pos2::new(x + 16.0, bar.min.y + 6.0 + TAB_HEIGHT / 2.0),
+            vec2(24.0, 24.0),
+        );
+        let pr = ui
+            .interact(plus, Id::unique("story-tab-plus"), Sense::click())
+            .on_hover_text("Открыть ещё заметку в новой вкладке (Ctrl+щелчок в дереве — тоже)");
+        if pr.hovered() {
+            ui.painter().rect_filled(plus, RADIUS_S, HOVER);
+        }
+        paint_glyph(ui.painter(), plus.center(), Glyph::Plus, MUTED);
+        if pr.clicked() {
+            self.switcher = Some(String::new());
+            self.switch_new_tab = true;
+        }
+        // «▶ Тест» справа: проиграть открытый диалог в нижней панели.
+        let dialog = match self.current() {
+            Some(Item::Dialog(id)) => Some(id),
+            _ => None,
+        };
+        let mut right = ui.new_child(
+            UiBuilder::new()
+                .max_rect(Rect::from_min_max(
+                    Pos2::new(bar.max.x - 120.0, bar.min.y + 4.0),
+                    Pos2::new(bar.max.x - GAP_L, bar.max.y - 4.0),
+                ))
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        let test = right
+            .add_enabled(
+                dialog.is_some(),
+                egui::Button::new(RichText::new("▶  Тест").color(if dialog.is_some() {
+                    GOOD
+                } else {
+                    MUTED
+                }))
+                .corner_radius(RADIUS_S),
+            )
+            .on_hover_text(
+                "Проиграть открытый диалог внизу, как в игре (Ctrl+J — показать или скрыть панель)",
+            )
+            .on_disabled_hover_text("Откройте вкладку диалога");
+        if test.clicked()
+            && let Some(id) = dialog
+        {
+            self.test_dialog(&id);
         }
         if let Some(i) = close {
             self.close_tab(i);
@@ -1992,31 +2085,18 @@ impl StoryUi {
     // ---- Правая панель.
 
     fn rightbar(&mut self, ui: &mut Ui) {
-        let mine = self.current().map(|i| file_of(&self.story, &i));
-        let errors = self.problems.iter().filter(|p| !p.warning).count();
+        // На схеме диалога «Структура» не нужна: карточки видны сами, есть мини-карта.
+        let schema = matches!(self.current(), Some(Item::Dialog(_))) && !self.script;
+        if schema && self.side == Side::Outline {
+            self.side = Side::Links;
+        }
         ui.horizontal(|ui| {
-            for (s, t) in [
-                (Side::Links, "Ссылки".to_string()),
-                (Side::Outline, "Структура".to_string()),
-                (Side::Play, "Проиграть".to_string()),
-                (Side::Search, "Поиск".to_string()),
-                (
-                    Side::Problems,
-                    if self.problems.is_empty() {
-                        "Проблемы".to_string()
-                    } else {
-                        format!("Проблемы {}", self.problems.len())
-                    },
-                ),
-            ] {
+            for (s, t) in [(Side::Links, "Ссылки"), (Side::Outline, "Структура")] {
+                if s == Side::Outline && schema {
+                    continue;
+                }
                 let on = self.side == s;
-                let color = if on {
-                    TEXT
-                } else if s == Side::Problems && errors > 0 {
-                    BAD
-                } else {
-                    MUTED
-                };
+                let color = if on { TEXT } else { MUTED };
                 if ui
                     .add(egui::Button::new(RichText::new(t).color(color).size(FONT_CHIP)).frame(on))
                     .clicked()
@@ -2071,7 +2151,6 @@ impl StoryUi {
                         }
                     }
                 }
-                Side::Search => self.search_view(ui),
                 Side::Outline => {
                     caption(ui, "Структура");
                     let marks: Vec<(String, String)> = match &item {
@@ -2102,51 +2181,6 @@ impl StoryUi {
                             }
                             ui.label(RichText::new(kind).color(MUTED).size(FONT_SMALL));
                         });
-                    }
-                }
-                Side::Play => {
-                    let dialog = match &item {
-                        Item::Dialog(id) => Some(id.as_str()),
-                        _ => None,
-                    };
-                    self.player.show(ui, &mut self.story, dialog);
-                }
-                Side::Problems => {
-                    if self.problems.is_empty() {
-                        ui.label(RichText::new("✓ Сюжет без ошибок").color(GOOD));
-                    }
-                    let mut sorted: Vec<&Problem> = self.problems.iter().collect();
-                    sorted.sort_by_key(|p| (Some(&p.file) != mine.as_ref(), p.warning));
-                    let mut open = None;
-                    for p in sorted {
-                        let color = if p.warning { ACCENT } else { BAD };
-                        let r = ui.add(
-                            egui::Label::new(
-                                RichText::new(format!(
-                                    "{}{}",
-                                    p.file,
-                                    if p.place.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(" #{}", p.place)
-                                    }
-                                ))
-                                .color(TEXT_DIM)
-                                .size(FONT_SMALL),
-                            )
-                            .sense(Sense::click()),
-                        );
-                        ui.label(RichText::new(&p.text).color(color));
-                        ui.add_space(GAP_S);
-                        if r.clicked() {
-                            open = item_of_file(&self.story, &p.file).map(|i| (i, p.place.clone()));
-                        }
-                    }
-                    if let Some((it, place)) = open {
-                        self.open(it, false);
-                        if !place.is_empty() {
-                            self.scroll_to = Some(place);
-                        }
                     }
                 }
             });
@@ -2196,49 +2230,6 @@ impl StoryUi {
             );
             if r.clicked() {
                 self.out.push(StoryOut::OpenScript(u.path.clone(), u.line));
-            }
-        }
-    }
-
-    /// Поиск по всем текстам сюжета (Сю.8).
-    fn search_view(&mut self, ui: &mut Ui) {
-        caption(ui, "Поиск по тексту");
-        ui.add(
-            TextEdit::singleline(&mut self.search)
-                .id(Id::unique("story-search"))
-                .hint_text("слова из реплик, журнала, условий…")
-                .desired_width(f32::INFINITY)
-                .margin(PAD_FIELD),
-        );
-        let hits = story_refs::search(&self.story, &self.search);
-        if self.search.trim().chars().count() >= 2 {
-            muted(ui, &format!("Найдено: {}", hits.len()));
-        }
-        let mut open = None;
-        for h in hits.iter().take(200) {
-            let place = if h.place.is_empty() {
-                String::new()
-            } else {
-                format!(" #{}", h.place)
-            };
-            let r = ui.add(
-                egui::Button::new(
-                    RichText::new(format!("{}{place}", item_title(&self.story, &h.item)))
-                        .color(TEXT_DIM)
-                        .size(FONT_SMALL),
-                )
-                .frame(false),
-            );
-            ui.label(RichText::new(&h.text).color(TEXT));
-            ui.add_space(GAP_S);
-            if r.clicked() {
-                open = Some(h.clone());
-            }
-        }
-        if let Some(h) = open {
-            self.open(h.item, false);
-            if !h.place.is_empty() {
-                self.scroll_to = Some(h.place);
             }
         }
     }
@@ -2310,11 +2301,14 @@ impl StoryUi {
             keep = false;
         }
         if let Some(item) = pick {
-            self.open(item, false);
+            let new_tab = std::mem::take(&mut self.switch_new_tab);
+            self.open(item, new_tab);
             keep = false;
         }
         if keep {
             self.switcher = Some(q);
+        } else {
+            self.switch_new_tab = false;
         }
     }
 }
@@ -3066,6 +3060,62 @@ fn folder_row(ui: &mut Ui, name: &str, count: usize, open: bool) -> egui::Respon
     r
 }
 
+/// Сколько найденных строк показывать под заметкой в дереве.
+const SNIPPETS: usize = 3;
+
+/// Найденная строка под заметкой в дереве: кусок текста вокруг совпадения, совпадение
+/// подсвечено.
+fn snippet_row(ui: &mut Ui, text: &str, query: &str) -> egui::Response {
+    use egui::text::{LayoutJob, TextFormat};
+    let lower = text.to_lowercase();
+    // Позиции в символах: у кириллицы нижний регистр той же длины, что и исходный.
+    let chars: Vec<char> = text.chars().collect();
+    let at = lower
+        .find(query)
+        .map_or(0, |b| lower[..b].chars().count())
+        .min(chars.len());
+    let len = query.chars().count().min(chars.len() - at);
+    let from = at.saturating_sub(18);
+    let to = (at + len + 40).min(chars.len());
+    let piece = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
+    let font = FontId::proportional(FONT_SMALL);
+    let plain = TextFormat::simple(font.clone(), TEXT_DIM);
+    let mut job = LayoutJob::default();
+    let head = if from > 0 { "…" } else { "" };
+    job.append(&format!("{head}{}", piece(from, at)), 0.0, plain.clone());
+    job.append(
+        &piece(at, at + len),
+        0.0,
+        TextFormat {
+            color: Color32::WHITE,
+            background: SELECT_BG,
+            ..TextFormat::simple(font, TEXT)
+        },
+    );
+    let tail = if to < chars.len() { "…" } else { "" };
+    job.append(&format!("{}{tail}", piece(at + len, to)), 0.0, plain);
+    job.wrap.max_width = ui.available_width() - INDENT * 2.0 - 12.0;
+    job.wrap.max_rows = 2;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let size = vec2(ui.available_width(), galley.size().y + 6.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    if r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS_S, HOVER);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui.painter().vline(
+        rect.min.x + 10.0,
+        rect.y_range(),
+        Stroke::new(LINE, BORDER_STRONG),
+    );
+    ui.painter().galley(
+        Pos2::new(rect.min.x + INDENT * 2.0 + 4.0, rect.min.y + 3.0),
+        galley,
+        TEXT_DIM,
+    );
+    r
+}
+
 fn tree_row(ui: &mut Ui, title: &str, indent: f32, on: bool, dirty: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     if on {
@@ -3342,6 +3392,37 @@ mod tests {
 
     /// Сю.8: переименовали диалог — поправились переход в другом диалоге, перевод, файл и
     /// скрипт кузнеца; перечитанный сюжет без ошибок.
+    #[test]
+    fn search_snippets_and_bottom_panel_are_drawn() {
+        let mut ui = StoryUi::default();
+        ui.story = Story::from_texts(reyvec_story::EXAMPLE).0;
+        ui.dir = Some(example_dir().join("story"));
+        ui.open(Item::Dialog("kuznec.privet".into()), false);
+        let ctx = egui::Context::default();
+        let frame = |ui: &mut StoryUi| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |u| {
+                ui.draw(u);
+            });
+            out.textures_delta.clear();
+        };
+        // Буквы, у которых нижний регистр другой длины, не ломают кусок вокруг совпадения.
+        for q in ["руд", "İ", "i̇", "ore", "я"] {
+            ui.filter = q.into();
+            frame(&mut ui);
+        }
+        assert!(!ui.bottom_open, "панель по умолчанию свёрнута");
+        ui.test_dialog("kuznec.privet");
+        frame(&mut ui);
+        assert!(ui.bottom_open && ui.bottom == Bottom::Test);
+        assert!(ui.player.active(), "диалог идёт в «Тесте»");
+        ui.bottom = Bottom::Problems;
+        frame(&mut ui);
+        // На схеме диалога вкладки «Структура» нет.
+        ui.side = Side::Outline;
+        frame(&mut ui);
+        assert_eq!(ui.side, Side::Links);
+    }
+
     #[test]
     fn dialog_as_text_is_drawn_and_kept_in_step() {
         let mut ui = StoryUi::default();
