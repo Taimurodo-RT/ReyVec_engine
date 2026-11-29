@@ -308,6 +308,20 @@ impl Physics {
         }
     }
 
+    /// Перенести тело в точку `at` с поворотом `angle` (градусы) и остановить: для
+    /// проверок и загрузки сохранения (9.12).
+    pub fn set_place(&mut self, id: BodyId, at: [f64; 2], angle: f64) {
+        if let Some(b) = self.bodies.get_mut(id.0) {
+            b.set_translation(v(at), true);
+            b.set_rotation(
+                rapier2d::math::Rotation::new(angle.to_radians() as f32),
+                true,
+            );
+            b.set_linvel(v([0.0, 0.0]), true);
+            b.set_angvel(0.0, true);
+        }
+    }
+
     /// Задать скорость и вращение тела (градусы не нужны: радианы в секунду).
     pub fn set_velocity(&mut self, id: BodyId, vel: [f64; 2], spin: f64) {
         if let Some(b) = self.bodies.get_mut(id.0) {
