@@ -29,6 +29,7 @@
 //! поэтому экран выглядит одинаково на любом размере.
 
 pub mod data;
+pub mod edit;
 pub mod lang;
 pub mod model;
 pub mod style;

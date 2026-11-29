@@ -2200,6 +2200,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         };
+        let flags = crate::space::shape_flags_lock();
         SPACE_COUNTERS.set(true);
         let split = render_headless(&options, &scene);
         SPHERES_ONLY.set(true);
@@ -2211,6 +2212,7 @@ pub(crate) mod tests {
         let whole = render_headless(&options, &scene);
         PART_BOUNDS.store(true, Ordering::Relaxed);
         SPLIT_PARTS.store(true, Ordering::Relaxed);
+        drop(flags);
         SPACE_COUNTERS.set(false);
         let split = split.expect("кадр с деталями-предметами");
         let spheres = spheres.expect("кадр с деталями только по шарам");

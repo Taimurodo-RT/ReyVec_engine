@@ -1132,6 +1132,15 @@ pub(crate) fn set_full_normal(words: &mut [u32]) {
     words[11] |= SCENE_FULL_NORMAL;
 }
 
+/// Тесты, которые меняют общие переключатели форм ([`reyvec_sdf::shape3d::SPLIT_PARTS`],
+/// [`reyvec_sdf::shape3d::PART_BOUNDS`]), и тесты, которые сравнивают две упаковки,
+/// держат этот замок: иначе переключатель меняется между упаковками, и слова расходятся.
+#[cfg(test)]
+pub(crate) fn shape_flags_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn write_matrix(words: &mut [u32], at: usize, m: glam::Mat4) {
     if let Some(slot) = words.get_mut(at..at + 16) {
         for (w, v) in slot.iter_mut().zip(m.to_cols_array()) {
@@ -1380,6 +1389,7 @@ mod tests {
     /// только формы движущихся предметов.
     #[test]
     fn cached_pack_matches_fresh_pack() {
+        let _flags = shape_flags_lock();
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         for (name, text) in [
             ("world", include_str!("../../../scenes/3d/world.ron")),
