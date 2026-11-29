@@ -1,0 +1,442 @@
+//! Точечная правка файла `.rui` (шаг И.5б): редактор меняет одно свойство блока, а
+//! остальной текст — комментарии, отступы, порядок — остаётся, как его написал человек.
+//!
+//! Блок находится по месту его имени в файле ([`crate::Pos`] элемента: строка и столбец).
+//! От него разбирается только сам блок: `Имя(…) { … }` и цепочка модификаторов после
+//! него, `.padding(12)` или `.hover { … }`, на той же строке или на следующих.
+//!
+//! - [`set_modifier`] меняет значения своего модификатора блока или дописывает новый —
+//!   перед модификаторами со скобками `{ }` (состояния, `.when`), чтобы они по-прежнему
+//!   перебивали его;
+//! - [`remove_modifier`] убирает свой модификатор: снова видно значение из стиля;
+//! - [`set_text`] меняет строку в кавычках у `Text("…")` и `Button("…")`.
+
+use std::ops::Range;
+
+/// Модификатор блока в тексте.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModSource {
+    pub name: String,
+    /// Весь модификатор: от точки до конца скобок.
+    pub span: Range<usize>,
+    /// Что внутри круглых скобок; `None` — скобок нет (`.hover { … }`).
+    pub args: Option<Range<usize>>,
+    /// Есть фигурные скобки: состояние или `.when`.
+    pub inner: bool,
+    /// Номер строки начала (с нуля).
+    pub line: usize,
+}
+
+/// Блок в тексте файла.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockSource {
+    /// Имя блока: `Text`, `Button`.
+    pub kind: String,
+    /// Что внутри круглых скобок после имени; `None` — скобок нет.
+    pub args: Option<Range<usize>>,
+    /// Конец имени, скобок и фигурных скобок блока (без модификаторов).
+    pub head_end: usize,
+    pub head_line: usize,
+    pub mods: Vec<ModSource>,
+    /// Отступ строки, на которой начинается блок.
+    pub indent: String,
+}
+
+/// Блок, имя которого стоит на строке `line` и в столбце `column` (с единицы, в буквах,
+/// как в [`crate::Pos`]).
+pub fn block_at(src: &str, line: u32, column: u32) -> Option<BlockSource> {
+    let start = offset(src, line, column)?;
+    let s = Scan { src };
+    let name_end = s.ident(start)?;
+    let kind = src[start..name_end].to_owned();
+    let mut at = name_end;
+    let mut args = None;
+    let p = s.skip_space(at);
+    if s.at(p) == Some('(') {
+        let close = s.matching(p, '(', ')')?;
+        args = Some(p + 1..close);
+        at = close + 1;
+    }
+    let p = s.skip_space(at);
+    if s.at(p) == Some('{') {
+        at = s.matching(p, '{', '}')? + 1;
+    }
+    let head_end = at;
+    let mut mods = Vec::new();
+    loop {
+        let p = s.skip_space(at);
+        if s.at(p) != Some('.') {
+            break;
+        }
+        let Some(name_end) = s.ident(p + 1) else {
+            break;
+        };
+        let name = src[p + 1..name_end].to_owned();
+        let mut end = name_end;
+        let mut margs = None;
+        let q = s.skip_space(end);
+        if s.at(q) == Some('(') {
+            let close = s.matching(q, '(', ')')?;
+            margs = Some(q + 1..close);
+            end = close + 1;
+        }
+        let q = s.skip_space(end);
+        let mut inner = false;
+        if s.at(q) == Some('{') {
+            end = s.matching(q, '{', '}')? + 1;
+            inner = true;
+        }
+        mods.push(ModSource {
+            name,
+            span: p..end,
+            args: margs,
+            inner,
+            line: line_of(src, p),
+        });
+        at = end;
+    }
+    let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = src[line_start..start]
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+    Some(BlockSource {
+        kind,
+        args,
+        head_end,
+        head_line: line_of(src, start),
+        mods,
+        indent,
+    })
+}
+
+/// Ставит блоку свой модификатор `.name(args)`: меняет значения последнего такого (без
+/// фигурных скобок) или дописывает новый. Возвращает новый текст файла.
+pub fn set_modifier(
+    src: &str,
+    line: u32,
+    column: u32,
+    name: &str,
+    args: &str,
+) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    if let Some(m) = b.mods.iter().rev().find(|m| m.name == name && !m.inner) {
+        let mut out = src.to_owned();
+        match &m.args {
+            Some(r) => out.replace_range(r.clone(), args),
+            None => out.insert_str(m.span.end, &format!("({args})")),
+        }
+        return Ok(out);
+    }
+    let text = format!(".{name}({args})");
+    let multiline = b.mods.iter().any(|m| m.line != b.head_line);
+    let mut out = src.to_owned();
+    match b.mods.iter().find(|m| m.inner) {
+        // Перед первым `.hover { … }` или `.when(…) { … }`: они перебивают своё значение.
+        Some(first) if multiline && first.line != b.head_line => {
+            let line_start = src[..first.span.start].rfind('\n').map_or(0, |i| i + 1);
+            let pad: String = src[line_start..first.span.start]
+                .chars()
+                .take_while(|c| c.is_whitespace())
+                .collect();
+            out.insert_str(line_start, &format!("{pad}{text}\n"));
+        }
+        Some(first) => out.insert_str(first.span.start, &text),
+        None => {
+            let end = b.mods.last().map_or(b.head_end, |m| m.span.end);
+            if multiline {
+                let last = b.mods.last().map_or(b.head_end, |m| m.span.start);
+                let line_start = src[..last].rfind('\n').map_or(0, |i| i + 1);
+                let pad: String = src[line_start..last]
+                    .chars()
+                    .take_while(|c| c.is_whitespace())
+                    .collect();
+                out.insert_str(end, &format!("\n{pad}{text}"));
+            } else {
+                out.insert_str(end, &text);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Убирает свои модификаторы `.name(…)` блока (без фигурных скобок). Если модификатор
+/// стоял на своей строке, строка уходит целиком.
+pub fn remove_modifier(src: &str, line: u32, column: u32, name: &str) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let mut out = src.to_owned();
+    for m in b.mods.iter().rev().filter(|m| m.name == name && !m.inner) {
+        let line_start = src[..m.span.start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = src[m.span.end..]
+            .find('\n')
+            .map_or(src.len(), |i| m.span.end + i);
+        let alone = src[line_start..m.span.start].trim().is_empty()
+            && src[m.span.end..line_end].trim().is_empty();
+        if alone && line_start > 0 {
+            out.replace_range(line_start - 1..line_end, "");
+        } else {
+            out.replace_range(m.span.clone(), "");
+        }
+    }
+    Ok(out)
+}
+
+/// Меняет первую строку в кавычках в скобках блока: `Text("Привет")`. Ключ языка
+/// (`tr("menu.play")`) и вставки данных так не меняются — их правят в файле.
+pub fn set_text(src: &str, line: u32, column: u32, text: &str) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let args = b
+        .args
+        .ok_or_else(|| format!("у {} нет текста в скобках", b.kind))?;
+    let inner = src[args.clone()].trim_start();
+    let start = args.start + (src[args.clone()].len() - inner.len());
+    if !inner.starts_with('"') {
+        return Err("текст задан не строкой в кавычках (ключ языка или данные игры): его правят в файле".into());
+    }
+    let s = Scan { src };
+    let end = s.string_end(start).ok_or("строка не закрыта")?;
+    if src[start..end].contains("\\(") {
+        return Err("в строке есть вставки данных \\( ): её правят в файле".into());
+    }
+    let mut out = src.to_owned();
+    out.replace_range(start..end, &quote(text));
+    Ok(out)
+}
+
+/// Строка в кавычках для файла.
+pub fn quote(text: &str) -> String {
+    let body = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    format!("\"{body}\"")
+}
+
+/// Цвет для файла: `#RRGGBB` или `#RRGGBBAA`.
+pub fn hex(rgba: [u8; 4]) -> String {
+    let [r, g, b, a] = rgba;
+    if a == 255 {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
+/// Число для файла: без лишних нулей.
+pub fn number(v: f32) -> String {
+    let r = (v * 100.0).round() / 100.0;
+    if r.fract() == 0.0 {
+        format!("{}", r as i64)
+    } else {
+        format!("{r}")
+    }
+}
+
+fn not_found() -> String {
+    "блок не нашёлся в файле: файл поменяли? Он перечитается сам".into()
+}
+
+/// Байт строки `line` и столбца `column` (с единицы; столбец — в буквах).
+fn offset(src: &str, line: u32, column: u32) -> Option<usize> {
+    let mut at = 0;
+    for _ in 1..line {
+        at += src[at..].find('\n')? + 1;
+    }
+    let rest = &src[at..];
+    let col = column.checked_sub(1)? as usize;
+    let skip = rest.char_indices().nth(col).map(|(i, _)| i)?;
+    Some(at + skip)
+}
+
+fn line_of(src: &str, at: usize) -> usize {
+    src[..at].matches('\n').count()
+}
+
+struct Scan<'a> {
+    src: &'a str,
+}
+
+impl Scan<'_> {
+    fn at(&self, i: usize) -> Option<char> {
+        self.src[i..].chars().next()
+    }
+
+    /// Конец имени, если с `i` начинается имя.
+    fn ident(&self, i: usize) -> Option<usize> {
+        let mut it = self.src[i..].char_indices();
+        let (_, c) = it.next()?;
+        if !(c.is_alphabetic() || c == '_') {
+            return None;
+        }
+        for (k, c) in it {
+            if !(c.is_alphanumeric() || c == '_') {
+                return Some(i + k);
+            }
+        }
+        Some(self.src.len())
+    }
+
+    /// Пропускает пробелы, переводы строк и комментарии `//`.
+    fn skip_space(&self, mut i: usize) -> usize {
+        loop {
+            let rest = &self.src[i..];
+            let trimmed = rest.trim_start();
+            i += rest.len() - trimmed.len();
+            if trimmed.starts_with("//") {
+                i += trimmed.find('\n').unwrap_or(trimmed.len());
+            } else {
+                return i;
+            }
+        }
+    }
+
+    /// Закрывающая скобка к открывающей на `i`: строки и комментарии внутри пропускаются.
+    fn matching(&self, i: usize, open: char, close: char) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut k = i;
+        while k < self.src.len() {
+            let c = self.at(k)?;
+            if c == '"' {
+                k = self.string_end(k)?;
+                continue;
+            }
+            if self.src[k..].starts_with("//") {
+                k += self.src[k..].find('\n').unwrap_or(self.src.len() - k);
+                continue;
+            }
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            k += c.len_utf8();
+        }
+        None
+    }
+
+    /// Конец строки в кавычках, начатой на `i` (после закрывающей кавычки). Вставки
+    /// `\( … )` могут сами содержать строки.
+    fn string_end(&self, i: usize) -> Option<usize> {
+        let mut k = i + 1;
+        while k < self.src.len() {
+            let c = self.at(k)?;
+            match c {
+                '"' => return Some(k + 1),
+                '\\' if self.src[k + 1..].starts_with('(') => {
+                    k = self.matching(k + 1, '(', ')')? + 1;
+                }
+                '\\' => {
+                    k += 1;
+                    k += self.at(k)?.len_utf8();
+                }
+                _ => k += c.len_utf8(),
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = "screen Main {
+    // меню
+    Column(align: stretch) {
+        Text(\"Привет\").font(20)   // заголовок
+        Button(\"Играть\") { play() }
+            .padding(12)
+            .hover { .background(#FF0000) }
+        Rect().size(10)
+    }
+    .class(menu)
+}
+";
+
+    #[test]
+    fn finds_the_block_and_its_modifiers() {
+        let b = block_at(SRC, 5, 9).unwrap();
+        assert_eq!(b.kind, "Button");
+        assert_eq!(&SRC[b.args.clone().unwrap()], "\"Играть\"");
+        let names: Vec<&str> = b.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["padding", "hover"]);
+        assert!(b.mods[1].inner);
+        let col = block_at(SRC, 3, 5).unwrap();
+        assert_eq!(col.mods.len(), 1, "модификатор после фигурных скобок столбца");
+        assert!(block_at(SRC, 2, 5).is_none(), "комментарий — не блок");
+    }
+
+    #[test]
+    fn changes_own_value_and_keeps_the_rest() {
+        let out = set_modifier(SRC, 4, 9, "font", "26").unwrap();
+        assert!(out.contains("Text(\"Привет\").font(26)   // заголовок"));
+        let out = set_modifier(SRC, 5, 9, "padding", "8, 16").unwrap();
+        assert!(out.contains("            .padding(8, 16)\n"));
+        assert_eq!(out.lines().count(), SRC.lines().count());
+    }
+
+    #[test]
+    fn new_modifier_goes_before_states() {
+        let out = set_modifier(SRC, 5, 9, "radius", "6").unwrap();
+        assert!(
+            out.contains("            .padding(12)\n            .radius(6)\n            .hover {"),
+            "{out}"
+        );
+        // Блок без модификаторов: дописывается на ту же строку.
+        let out = set_modifier(SRC, 8, 9, "background", "#202020").unwrap();
+        assert!(out.contains("Rect().size(10).background(#202020)\n"), "{out}");
+        let out = set_modifier(SRC, 4, 9, "color", "#FFFFFF").unwrap();
+        assert!(out.contains("Text(\"Привет\").font(20).color(#FFFFFF)   // заголовок"));
+    }
+
+    #[test]
+    fn removes_own_modifier_with_its_line() {
+        let out = remove_modifier(SRC, 5, 9, "padding").unwrap();
+        assert!(out.contains("{ play() }\n            .hover {"), "{out}");
+        let out = remove_modifier(SRC, 4, 9, "font").unwrap();
+        assert!(out.contains("Text(\"Привет\")   // заголовок"));
+    }
+
+    #[test]
+    fn text_in_quotes_changes_only_there() {
+        let out = set_text(SRC, 4, 9, "Здравствуй, \"друг\"").unwrap();
+        assert!(out.contains("Text(\"Здравствуй, \\\"друг\\\"\").font(20)"));
+        let tr = "screen A {\n    Text(tr(\"menu.play\"))\n}\n";
+        assert!(set_text(tr, 2, 5, "x").is_err());
+        let data = "screen A {\n    Text(\"\\(game.hero.hp) / 5\")\n}\n";
+        assert!(set_text(data, 2, 5, "x").is_err());
+    }
+
+    #[test]
+    fn edited_files_still_parse() {
+        for out in [
+            set_modifier(SRC, 5, 9, "radius", "6").unwrap(),
+            remove_modifier(SRC, 5, 9, "padding").unwrap(),
+            set_text(SRC, 4, 9, "Ой").unwrap(),
+            set_modifier(SRC, 3, 5, "padding", "4").unwrap(),
+        ] {
+            crate::syntax::parse(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+        }
+    }
+
+    #[test]
+    fn element_places_point_at_their_blocks() {
+        let screen = crate::UiScreen::parse(SRC).unwrap();
+        for path in [vec![0], vec![0, 0], vec![0, 1], vec![0, 2]] {
+            let el = screen.element(&path).unwrap();
+            let b = block_at(SRC, el.pos.line, el.pos.column).unwrap();
+            assert_eq!(b.kind, el.type_name, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn numbers_and_colours_for_the_file() {
+        assert_eq!(number(12.0), "12");
+        assert_eq!(number(0.333), "0.33");
+        assert_eq!(hex([255, 165, 74, 255]), "#FFA54A");
+        assert_eq!(hex([0, 0, 0, 128]), "#00000080");
+    }
+}

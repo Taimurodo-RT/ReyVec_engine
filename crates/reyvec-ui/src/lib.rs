@@ -30,6 +30,7 @@
 
 pub mod data;
 pub mod lang;
+pub mod edit;
 pub mod model;
 pub mod style;
 pub mod syntax;
