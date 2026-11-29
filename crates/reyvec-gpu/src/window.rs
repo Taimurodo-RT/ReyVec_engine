@@ -544,6 +544,25 @@ impl WindowRenderer {
         self.demo.as_mut().and_then(|d| d.space_blast())
     }
 
+    /// Человечек в сцене «3D» (9.17): встать или уйти в полёт. `Ok(true)` — ходим.
+    pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
+        self.demo
+            .as_mut()
+            .map_or(Ok(false), |d| d.space_walk_toggle())
+    }
+
+    /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
+    pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
+        if let Some(d) = self.demo.as_mut() {
+            d.space_walk(wish, jump);
+        }
+    }
+
+    /// Где глаза человечка (9.17); `None` — не ходим.
+    pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
+        self.demo.as_ref().and_then(|d| d.space_walker_eye())
+    }
+
     /// Числа физики сцены «3D» (9.15), если в ней есть тела.
     pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
         self.demo.as_ref().and_then(|d| d.space_physics_stats())

@@ -15,13 +15,16 @@
 //! модели (glTF) телам пока не мешают — они для физики пустое место.
 
 use glam::{EulerRot, Mat3, Quat, Vec3};
-use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D};
+use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::shape_mesh::{MeshSettings, mesh_program};
 use reyvec_sdf::space_file::ObjectEntry;
 use reyvec_sdf::{ObjectPlace, Shape3, SpaceScene};
 
 /// Тяжесть, м/с².
 pub const GRAVITY: f32 = 9.81;
+
+/// Глаза человечка над ступнями, м (рост 1,75).
+pub const EYE_HEIGHT: f32 = 1.62;
 
 /// Насколько мелко строить сетку столкновений: крупнее, чем для рисования.
 const COLLISION_MESH: MeshSettings = MeshSettings {
@@ -49,6 +52,8 @@ pub struct SpacePhysics {
     settled: Vec<bool>,
     /// Сколько раз набор улёгшихся менялся (столько пересборок готового у рисования).
     changes: u64,
+    /// Человечек, если ходим (9.17).
+    walker: Option<WalkerId>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
     fixed: usize,
     meshes: usize,
@@ -181,11 +186,17 @@ impl SpacePhysics {
         if !scene.has_bodies() {
             return Ok(None);
         }
+        Self::build(scene).map(Some)
+    }
+
+    /// Физика сцены всегда, даже без тел: чтобы ходить по ней человечком (9.17).
+    pub fn build(scene: &SpaceScene) -> Result<Self, String> {
         let mut out = Self {
             world: Physics3D::new(GRAVITY),
             bodies: Vec::new(),
             settled: Vec::new(),
             changes: 0,
+            walker: None,
             fixed: 0,
             meshes: 0,
         };
@@ -271,7 +282,40 @@ impl SpacePhysics {
             out.fixed += 1;
             out.meshes += 1;
         }
-        Ok(Some(out))
+        Ok(out)
+    }
+
+    /// Встать человечком (9.17) так, чтобы глаза были в `eye`; дальше он падает на то,
+    /// что под ним. Уже стоит — переставить.
+    pub fn start_walk(&mut self, eye: [f32; 3]) {
+        self.stop_walk();
+        let feet = [eye[0], eye[1] - EYE_HEIGHT, eye[2]];
+        self.walker = Some(self.world.add_walker(feet, WalkerSize::default()));
+    }
+
+    /// Убрать человечка.
+    pub fn stop_walk(&mut self) {
+        if let Some(id) = self.walker.take() {
+            self.world.remove_walker(id);
+        }
+    }
+
+    /// Ходит ли человечек.
+    pub fn walking(&self) -> bool {
+        self.walker.is_some()
+    }
+
+    /// Куда идти (м/с вдоль земли) и прыгнуть ли.
+    pub fn walk(&mut self, wish: [f32; 3], jump: bool) {
+        if let Some(id) = self.walker {
+            self.world.walk(id, wish, jump);
+        }
+    }
+
+    /// Где глаза человечка и стоит ли он на земле.
+    pub fn walker_eye(&self) -> Option<([f32; 3], bool)> {
+        let (feet, grounded) = self.world.walker_feet(self.walker?)?;
+        Some(([feet[0], feet[1] + EYE_HEIGHT, feet[2]], grounded))
     }
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
@@ -516,7 +560,7 @@ mod tests {
         let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
         let mut p = SpacePhysics::new(&s).unwrap().unwrap();
         let st = p.stats();
-        assert_eq!(st.bodies, 33);
+        assert_eq!(st.bodies, 36);
         assert_eq!(st.meshes, 0);
         eprintln!("неподвижных частей: {}", st.fixed);
         let start = p.places();
@@ -558,12 +602,12 @@ mod tests {
         };
         assert_eq!(still_bodies(&p, 0.0), 0, "в начале все движутся");
         run(&mut p, 3.0);
-        assert_eq!(p.stats().settled, 33);
-        assert_eq!(still_bodies(&p, 3.0), 33, "улеглись — в неподвижном");
+        assert_eq!(p.stats().settled, 36);
+        assert_eq!(still_bodies(&p, 3.0), 36, "улеглись — в неподвижном");
         let before = p.stats().changes;
         assert!(before <= 6, "в начале легли за {before} пересборок");
         let hit = p.blast([-1.1, 1.3, -0.4], 2.0, 8.0);
-        assert_eq!(still_bodies(&p, 3.0), 33 - hit, "задетые — сразу движутся");
+        assert_eq!(still_bodies(&p, 3.0), 36 - hit, "задетые — сразу движутся");
         // Каждый кадр, пока всё летит и укладывается, считаем смены набора неподвижных.
         let mut frames = 0;
         let mut last = Vec::new();
@@ -599,6 +643,69 @@ mod tests {
         assert_eq!(a.still, b.still);
         let same = (0..a.shapes.len()).all(|i| !a.still[i] || a.shapes[i] == b.shapes[i]);
         assert!(same, "неподвижное сдвинулось");
+    }
+
+    /// 9.17: человечек ходит по складу, толкает мяч и упирается в стеллаж.
+    #[test]
+    fn walker_walks_the_warehouse_pushes_a_ball_and_stops_at_the_rack() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        // Глаза на 2,5 м над полом: человечек падает и встаёт.
+        p.start_walk([0.0, 2.5, 2.5]);
+        assert!(p.walking());
+        run(&mut p, 1.0);
+        let (eye, grounded) = p.walker_eye().unwrap();
+        assert!(
+            grounded && (eye[1] - EYE_HEIGHT).abs() < 0.03,
+            "стоит на полу: {eye:?}"
+        );
+        // Мяч 2 стоит на пути (0; 0,8).
+        let ball = p
+            .bodies
+            .iter()
+            .position(|&(o, _)| s.objects()[o].name == "мяч 2")
+            .unwrap();
+        let ball_at = |p: &SpacePhysics| p.places()[ball].at;
+        let before = ball_at(&p);
+        for _ in 0..(4 * 60) {
+            p.walk([0.0, 0.0, -1.5], false);
+            p.advance(1.0 / 60.0);
+        }
+        let (eye, _) = p.walker_eye().unwrap();
+        let after = ball_at(&p);
+        assert!(
+            Vec3::from(after).distance(Vec3::from(before)) > 0.3,
+            "мяч толкнули: {before:?} → {after:?}"
+        );
+        // Полки стеллажа — от z = −1,3 до −0,7: дальше −0,4 человечек не проходит.
+        assert!(eye[2] > -0.45 && eye[2] < 0.0, "упёрся в стеллаж: {eye:?}");
+        assert!(
+            (eye[1] - EYE_HEIGHT).abs() < 0.05,
+            "не залез на полку: {eye:?}"
+        );
+        p.stop_walk();
+        assert!(p.walker_eye().is_none());
+    }
+
+    #[test]
+    fn scene_without_bodies_can_still_be_walked() {
+        let s = scene(
+            r#"(name: "ступень", material: "м", at: (1.5, 0.1, 0.0), shape: Box(size: (1.0, 0.2, 2.0)))"#,
+        );
+        assert!(SpacePhysics::new(&s).unwrap().is_none());
+        let mut p = SpacePhysics::build(&s).unwrap();
+        p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+        for _ in 0..90 {
+            p.walk([1.5, 0.0, 0.0], false);
+            p.advance(1.0 / 60.0);
+        }
+        let (eye, _) = p.walker_eye().unwrap();
+        assert!(
+            (eye[1] - EYE_HEIGHT - 0.2).abs() < 0.05,
+            "поднялся на ступень: {eye:?}"
+        );
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //! - Колесо — скорость полёта. Tab — перспектива или плоская камера. R — камера в начало.
 //! - C — поднести к лицу экран в мире и обратно, L — достать телефон в руке и убрать
 //!   (`crate::close_up`).
+//! - U — встать человечком и ходить (9.17, [`walk_wish`]): W A S D, Shift — бегом,
+//!   пробел или E — прыжок; U ещё раз — снова полёт.
 
 use reyvec_sdf::FlyInput;
 use winit::keyboard::KeyCode;
@@ -32,6 +34,37 @@ pub(crate) const FLY_KEYS: &[(FlyMove, &[KeyCode])] = &[
     (FlyMove::Down, &[KeyCode::KeyQ, KeyCode::ControlLeft]),
     (FlyMove::Fast, &[KeyCode::ShiftLeft, KeyCode::ShiftRight]),
 ];
+
+/// Подсказка, когда человечек встал (9.17).
+pub(crate) const WALK_HINT: &str =
+    "Ходьба: W A S D, Shift — бегом, пробел — прыжок, мышь с кнопкой — смотреть; U — снова полёт";
+
+/// Шаг и бег человечка, м/с (9.17).
+pub(crate) const WALK_SPEED: f32 = 1.6;
+pub(crate) const RUN_SPEED: f32 = 4.5;
+
+/// Ходьба (9.17): мышь поворачивает `camera` (без сдвига), клавиши дают скорость вдоль
+/// земли по взгляду (м/с; вверх-вниз взгляда не важен) и прыжок (пробел или E).
+pub(crate) fn walk_wish(
+    camera: &mut reyvec_sdf::Camera3D,
+    input: &FlyInput,
+    dt: f32,
+) -> ([f32; 3], bool) {
+    camera.fly(
+        &FlyInput {
+            forward: 0.0,
+            right: 0.0,
+            up: 0.0,
+            ..*input
+        },
+        dt,
+    );
+    let flat = |v: glam::Vec3| glam::Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+    let dir = flat(camera.forward()) * input.forward + flat(camera.right()) * input.right;
+    let speed = if input.fast { RUN_SPEED } else { WALK_SPEED };
+    let wish = dir.normalize_or_zero() * speed;
+    (wish.to_array(), input.up > 0.0)
+}
 
 /// Перспектива ↔ плоская камера.
 pub(crate) const TOGGLE_PROJECTION: KeyCode = KeyCode::Tab;
@@ -146,6 +179,28 @@ mod tests {
         assert_eq!(f.take().forward, 0.0);
         f.release();
         assert!(!f.take().fast);
+    }
+
+    #[test]
+    fn walking_moves_along_the_ground_whatever_the_pitch() {
+        let mut camera = reyvec_sdf::Camera3D {
+            pitch: -1.0,
+            ..Default::default()
+        };
+        let eye = camera.eye;
+        let mut f = Fly::default();
+        f.key(KeyCode::KeyW, true);
+        let (wish, jump) = walk_wish(&mut camera, &f.take(), 0.1);
+        assert_eq!(camera.eye, eye, "камера сама не сдвинулась");
+        assert_eq!(wish[1], 0.0);
+        let along = glam::Vec3::from(wish).length();
+        assert!((along - WALK_SPEED).abs() < 1e-4, "{wish:?}");
+        assert!(!jump);
+        f.key(KeyCode::ShiftLeft, true);
+        f.key(KeyCode::Space, true);
+        let (wish, jump) = walk_wish(&mut camera, &f.take(), 0.1);
+        assert!((glam::Vec3::from(wish).length() - RUN_SPEED).abs() < 1e-4);
+        assert!(jump);
     }
 
     #[test]

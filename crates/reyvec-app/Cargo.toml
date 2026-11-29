@@ -22,6 +22,7 @@ reyvec-sdf.workspace = true
 reyvec-text.workspace = true
 reyvec-ui.workspace = true
 reyvec-vector.workspace = true
+glam.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -32,7 +33,6 @@ tracing-subscriber.workspace = true
 winit.workspace = true
 
 [dev-dependencies]
-glam.workspace = true
 resvg.workspace = true
 
 [lints]

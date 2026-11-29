@@ -12,6 +12,8 @@
 
 use std::time::Instant;
 
+use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::*;
 
 /// Ровный шаг физики, секунды.
@@ -135,6 +137,60 @@ impl Body3D {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BodyId3(RigidBodyHandle);
 
+/// Человечек (9.17): размеры и сила ходьбы.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WalkerSize {
+    /// Рост, м (капсула от ступней до макушки).
+    pub height: f32,
+    /// Радиус капсулы, м.
+    pub radius: f32,
+    /// Масса, кг: насколько сильно он толкает тела.
+    pub mass: f32,
+    /// Скорость прыжка вверх, м/с (1 м/с ≈ 5 см прыжка, 4,4 м/с ≈ 1 м).
+    pub jump: f32,
+    /// Через ступеньку какой высоты перешагивает, м.
+    pub step: f32,
+}
+
+impl Default for WalkerSize {
+    fn default() -> Self {
+        Self {
+            height: 1.75,
+            radius: 0.3,
+            mass: 80.0,
+            jump: 4.2,
+            step: 0.25,
+        }
+    }
+}
+
+/// Номер человечка в мире физики.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WalkerId(usize);
+
+/// Человечек: кинематическое тело-капсула, которое двигает контроллер ходьбы Rapier
+/// (`KinematicCharacterController`): скользит вдоль стен, перешагивает ступеньки,
+/// держится земли на спуске. Подвижные тела, в которые он упирается, получают толчок
+/// по его массе; падающий ящик ложится ему на голову, как на любое неподвижное.
+struct Walker {
+    body: RigidBodyHandle,
+    size: WalkerSize,
+    /// Скорость вдоль земли, которую просит игрок, м/с.
+    wish: Vector,
+    /// Скорость по вертикали (прыжок и падение), м/с.
+    fall: f32,
+    /// Прыгнуть в ближайший шаг, если стоит на земле.
+    jump: bool,
+    grounded: bool,
+}
+
+impl Walker {
+    fn shape(size: &WalkerSize) -> Capsule {
+        let half = (size.height * 0.5 - size.radius).max(0.0);
+        Capsule::new_y(half, size.radius)
+    }
+}
+
 /// Мир физики 3D.
 pub struct Physics3D {
     bodies: RigidBodySet,
@@ -151,6 +207,7 @@ pub struct Physics3D {
     gravity: Vector,
     /// Подвижные тела по порядку добавления.
     moving: Vec<RigidBodyHandle>,
+    walkers: Vec<Option<Walker>>,
     /// Время, ещё не отшагнутое (меньше шага).
     left: f32,
     steps: u64,
@@ -178,6 +235,7 @@ impl Physics3D {
             params,
             gravity: Vector::new(0.0, -gravity, 0.0),
             moving: Vec::new(),
+            walkers: Vec::new(),
             left: 0.0,
             steps: 0,
             step_ms: 0.0,
@@ -239,7 +297,7 @@ impl Physics3D {
 
     /// Прибавляет время кадра `dt` и делает набежавшие шаги. Возвращает, сколько.
     pub fn advance(&mut self, dt: f32) -> u32 {
-        if self.moving.is_empty() {
+        if self.moving.is_empty() && self.walkers.iter().all(Option::is_none) {
             return 0;
         }
         self.left = (self.left + dt.max(0.0)).min(STEP * MAX_STEPS as f32);
@@ -258,6 +316,9 @@ impl Physics3D {
 
     /// Один шаг [`STEP`].
     pub fn step(&mut self) {
+        for k in 0..self.walkers.len() {
+            self.walk_step(k);
+        }
         self.pipeline.step(
             self.gravity,
             &self.params,
@@ -328,6 +389,124 @@ impl Physics3D {
             hit += 1;
         }
         hit
+    }
+
+    /// Человечек ступнями в `feet`.
+    pub fn add_walker(&mut self, feet: [f32; 3], size: WalkerSize) -> WalkerId {
+        let center = Vector::new(feet[0], feet[1] + size.height * 0.5, feet[2]);
+        let body = self.bodies.insert(
+            RigidBodyBuilder::kinematic_position_based()
+                .translation(center)
+                .build(),
+        );
+        let c = ColliderBuilder::new(SharedShape::new(Walker::shape(&size)))
+            .friction(0.0)
+            .build();
+        self.colliders.insert_with_parent(c, body, &mut self.bodies);
+        self.walkers.push(Some(Walker {
+            body,
+            size,
+            wish: Vector::ZERO,
+            fall: 0.0,
+            jump: false,
+            grounded: false,
+        }));
+        WalkerId(self.walkers.len() - 1)
+    }
+
+    /// Убрать человечка из мира.
+    pub fn remove_walker(&mut self, id: WalkerId) {
+        if let Some(w) = self.walkers.get_mut(id.0).and_then(Option::take) {
+            self.bodies.remove(
+                w.body,
+                &mut self.islands,
+                &mut self.colliders,
+                &mut self.impulse_joints,
+                &mut self.multibody_joints,
+                &mut self.soft_bodies,
+                true,
+            );
+        }
+    }
+
+    /// Куда человечек хочет идти: скорость вдоль земли `wish` (м/с, Y не важен) и
+    /// прыжок. Держится, пока не скажут другое; прыжок — один раз, когда стоит.
+    pub fn walk(&mut self, id: WalkerId, wish: [f32; 3], jump: bool) {
+        if let Some(Some(w)) = self.walkers.get_mut(id.0) {
+            w.wish = Vector::new(wish[0], 0.0, wish[2]);
+            w.jump |= jump;
+        }
+    }
+
+    /// Где ступни человечка и стоит ли он на земле.
+    pub fn walker_feet(&self, id: WalkerId) -> Option<([f32; 3], bool)> {
+        let w = self.walkers.get(id.0)?.as_ref()?;
+        let t = self.bodies.get(w.body)?.translation();
+        Some(([t.x, t.y - w.size.height * 0.5, t.z], w.grounded))
+    }
+
+    /// Шаг человечка `k` до шага мира: контроллер ходьбы двигает капсулу по миру и
+    /// толкает подвижные тела, в которые она упёрлась.
+    fn walk_step(&mut self, k: usize) {
+        let Some(w) = self.walkers[k].as_mut() else {
+            return;
+        };
+        let Some(body) = self.bodies.get(w.body) else {
+            return;
+        };
+        let pos = *body.position();
+        let shape = Walker::shape(&w.size);
+        if w.jump && w.grounded {
+            w.fall = w.size.jump;
+            w.grounded = false;
+        }
+        w.jump = false;
+        w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
+        let desired = w.wish * STEP + Vector::Y * (w.fall * STEP);
+        let controller = KinematicCharacterController {
+            offset: CharacterLength::Absolute(0.01),
+            autostep: Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(w.size.step),
+                min_width: CharacterLength::Absolute(w.size.radius * 0.5),
+                include_dynamic_bodies: false,
+            }),
+            max_slope_climb_angle: 45f32.to_radians(),
+            min_slope_slide_angle: 50f32.to_radians(),
+            snap_to_ground: Some(CharacterLength::Absolute(0.1)),
+            ..KinematicCharacterController::default()
+        };
+        let filter = QueryFilter::default()
+            .exclude_rigid_body(w.body)
+            .exclude_sensors();
+        let mut hits = Vec::new();
+        let moved = {
+            let queries = self.broad.as_query_pipeline(
+                self.narrow.query_dispatcher(),
+                &self.bodies,
+                &self.colliders,
+                filter,
+            );
+            controller.move_shape(STEP, &queries, &shape, &pos, desired, |c| hits.push(c))
+        };
+        w.grounded = moved.grounded;
+        // Стоит — падение кончилось; упёрся головой — прыжок тоже.
+        if (moved.grounded && w.fall < 0.0)
+            || (w.fall > 0.0 && moved.translation.y < desired.y * 0.5)
+        {
+            w.fall = 0.0;
+        }
+        let body = w.body;
+        let mass = w.size.mass;
+        if let Some(b) = self.bodies.get_mut(body) {
+            b.set_next_kinematic_translation(pos.translation + moved.translation);
+        }
+        let mut queries = self.broad.as_query_pipeline_mut(
+            self.narrow.query_dispatcher(),
+            &mut self.bodies,
+            &mut self.colliders,
+            filter,
+        );
+        controller.solve_character_collision_impulses(STEP, &mut queries, &shape, mass, &hits);
     }
 
     /// Сколько шагов сделано с начала.
@@ -426,5 +605,90 @@ mod tests {
             .unwrap();
         // Кадр в секунду — не больше MAX_STEPS шагов.
         assert_eq!(w.advance(1.0), MAX_STEPS);
+    }
+
+    fn boxed(w: &mut Physics3D, at: [f32; 3], half: [f32; 3]) {
+        w.add_fixed(&Shape3D::Cuboid { half }, at, NO_TURN).unwrap();
+    }
+
+    fn walk_for(w: &mut Physics3D, id: WalkerId, wish: [f32; 3], seconds: f32) {
+        for _ in 0..(seconds * 60.0) as usize {
+            w.walk(id, wish, false);
+            w.step();
+        }
+    }
+
+    #[test]
+    fn walker_stands_walks_and_stops_at_a_wall() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        // Стена поперёк пути на x = 3.
+        boxed(&mut w, [3.2, 1.0, 0.0], [0.2, 1.0, 2.0]);
+        let id = w.add_walker([0.0, 0.5, 0.0], WalkerSize::default());
+        walk_for(&mut w, id, [0.0; 3], 1.0);
+        let (feet, grounded) = w.walker_feet(id).unwrap();
+        assert!(grounded, "стоит");
+        assert!(feet[1].abs() < 0.03, "упал на пол: {feet:?}");
+        walk_for(&mut w, id, [1.5, 0.0, 0.0], 1.0);
+        let (feet, _) = w.walker_feet(id).unwrap();
+        assert!((feet[0] - 1.5).abs() < 0.1, "прошёл 1,5 м: {feet:?}");
+        walk_for(&mut w, id, [1.5, 0.0, 0.0], 3.0);
+        let (feet, _) = w.walker_feet(id).unwrap();
+        // Стена с x = 3, радиус 0,3: дальше 2,7 не пройти.
+        assert!(feet[0] < 2.72 && feet[0] > 2.6, "упёрся в стену: {feet:?}");
+    }
+
+    #[test]
+    fn walker_climbs_a_step_but_not_a_crate_and_jumps() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        // Ступенька 20 см и дальше — ящик в 60 см.
+        boxed(&mut w, [2.5, 0.1, 0.0], [1.0, 0.1, 2.0]);
+        boxed(&mut w, [4.0, 0.3, 0.0], [0.5, 0.3, 2.0]);
+        let id = w.add_walker([0.0, 0.0, 0.0], WalkerSize::default());
+        walk_for(&mut w, id, [1.5, 0.0, 0.0], 2.5);
+        let (feet, _) = w.walker_feet(id).unwrap();
+        assert!((feet[1] - 0.2).abs() < 0.05, "на ступеньке: {feet:?}");
+        assert!(feet[0] > 2.6 && feet[0] < 3.25, "у ящика: {feet:?}");
+        // Прыжок: вверх почти на метр и обратно на ступеньку.
+        let mut top = feet[1];
+        w.walk(id, [0.0; 3], true);
+        for _ in 0..90 {
+            w.step();
+            top = top.max(w.walker_feet(id).unwrap().0[1]);
+        }
+        assert!(top > 0.95 && top < 1.3, "прыгнул до {top}");
+        let (feet, grounded) = w.walker_feet(id).unwrap();
+        assert!(
+            grounded && (feet[1] - 0.2).abs() < 0.05,
+            "приземлился: {feet:?}"
+        );
+    }
+
+    #[test]
+    fn walker_pushes_a_barrel() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let barrel = w
+            .add_body(
+                &Body3D {
+                    density: 100.0,
+                    ..Body3D::new(Shape3D::Cylinder {
+                        half_height: 0.4,
+                        r: 0.3,
+                    })
+                },
+                [1.5, 0.4, 0.0],
+                NO_TURN,
+            )
+            .unwrap();
+        let id = w.add_walker([0.0, 0.0, 0.0], WalkerSize::default());
+        walk_for(&mut w, id, [1.5, 0.0, 0.0], 3.0);
+        let (at, _) = w.place(barrel).unwrap();
+        let (feet, _) = w.walker_feet(id).unwrap();
+        assert!(at[0] > 3.0, "бочка уехала: {at:?}");
+        assert!(feet[0] > 2.0 && feet[0] < at[0], "идёт за ней: {feet:?}");
+        w.remove_walker(id);
+        assert!(w.walker_feet(id).is_none());
     }
 }
