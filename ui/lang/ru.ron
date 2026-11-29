@@ -25,6 +25,7 @@
         "hud.stamina": "Выносливость",
         "hud.coins": "Монеты: {n}",
         "hud.health": "Здоровье",
+        "machine.no_coal": "нет угля",
         "pause.title": "Пауза",
         "pause.resume": "Продолжить",
         "pause.controls": "Управление",

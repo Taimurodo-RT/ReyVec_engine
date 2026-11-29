@@ -247,6 +247,8 @@ pub struct UiFollow {
     pub blocks: std::ops::Range<usize>,
     pub solid: std::ops::Range<usize>,
     pub anchor: [f32; 2],
+    /// Что делать, когда предмет за стеной (И.9б).
+    pub behind: model::Behind,
 }
 
 /// Видимый блок экрана: путь в дереве и где он, пиксели окна.
@@ -307,7 +309,8 @@ pub struct UiScreen {
     /// неё [`Self::draw`] каждый раз ставит их над точками; без таких блоков пуста.
     laid: UiDraw,
     /// Точки предметов мира на экране (пиксели окна) по путям `.follow`.
-    points: std::collections::HashMap<String, [f32; 2]>,
+    /// Второе — видна ли точка из камеры (не за стеной, И.9б).
+    points: std::collections::HashMap<String, ([f32; 2], bool)>,
     /// Точки поменялись после последней расстановки.
     placed: bool,
     /// Сколько `.follow` вокруг рисуемого блока: вложенный следует за внешним.
@@ -326,6 +329,9 @@ pub struct UiScreen {
     /// Ошибка последнего пересчёта по данным игры (нет такого пути, формула не
     /// считается). Экран при этом показывает прежний вид.
     problem: Option<UiError>,
+    /// Ошибка последней сборки по данным игры (`for` по не тому пути, неизвестный блок
+    /// внутри `for`): держится до следующей удачной сборки, пересчёт её не стирает.
+    built_problem: Option<UiError>,
     /// Экраны, с которых ушли через `open(…)`: `back()` возвращает на последний.
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
@@ -608,6 +614,7 @@ impl UiScreen {
             scroll: std::collections::HashMap::new(),
             env: model::Env::default(),
             problem: None,
+            built_problem: None,
             history: Vec::new(),
             animating: false,
             leaving: None,
@@ -655,6 +662,7 @@ impl UiScreen {
         self.text_ids = text_ids;
         self.theme = theme;
         self.fresh = false;
+        self.built_problem = None;
         // Деревья новые: уходящий экран просто исчезает.
         self.leaving = None;
         self.generation += 1;
@@ -1421,8 +1429,15 @@ impl UiScreen {
     /// разбит), и его блоков нет. Раскладка от этого не пересчитывается: блоки только
     /// переезжают, поэтому точки можно давать каждый кадр.
     pub fn set_point(&mut self, path: &str, at: Option<[f32; 2]>) {
+        self.set_point_seen(path, at, true);
+    }
+
+    /// То же, что [`Self::set_point`], и видна ли точка из камеры (И.9б): `seen: false`
+    /// — предмет за стеной, блок с `.follow(path, behind: …)` пропадает, бледнеет или
+    /// остаётся, как сказано в разметке (по умолчанию пропадает).
+    pub fn set_point_seen(&mut self, path: &str, at: Option<[f32; 2]>, seen: bool) {
         let changed = match at {
-            Some(p) => self.points.insert(path.to_owned(), p) != Some(p),
+            Some(p) => self.points.insert(path.to_owned(), (p, seen)) != Some((p, seen)),
             None => self.points.remove(path).is_some(),
         };
         if changed && !self.laid.follows.is_empty() {
@@ -1444,7 +1459,7 @@ impl UiScreen {
     /// Ошибка последнего пересчёта по данным игры: путь, которого игра не даёт, или
     /// формула, которая не считается. `None` — всё хорошо.
     pub fn problem(&self) -> Option<&UiError> {
-        self.problem.as_ref()
+        self.built_problem.as_ref().or(self.problem.as_ref())
     }
 
     /// «Откуда взялось»: дерево текущего экрана, у каждого блока — его свойства и
@@ -1571,9 +1586,7 @@ impl UiScreen {
             self.rehit = true;
             // Ошибка сборки (например, `for` по не тому пути) — плашкой, как ошибка
             // пересчёта; экраны остаются прежними.
-            if let Err(e) = self.rebuild_keep_theme() {
-                self.problem = Some(e);
-            }
+            self.built_problem = self.rebuild_keep_theme().err();
         }
         if self.restyle {
             self.restyle = false;
@@ -1804,7 +1817,8 @@ impl UiScreen {
         };
         let r = own.rect;
         out.follows.push(UiFollow {
-            path: follow.clone(),
+            path: follow.path.clone(),
+            behind: follow.behind,
             quads: q0..out.quads.len(),
             targets: t0..out.targets.len(),
             blocks: b0..out.blocks.len(),
@@ -2153,13 +2167,19 @@ const EDGE_SPEED: f32 = 900.0;
 const CARRY_TRACE: f32 = 0.35;
 const CARRY_GHOST: f32 = 0.9;
 
+/// Насколько прозрачен блок `.follow(…, behind: dim)` над предметом за стеной (И.9б).
+const FOLLOW_DIM: f32 = 0.35;
+
 /// Список рисования `laid` с блоками над предметами мира (И.9), поставленными над их
 /// точками; блоки без точки убраны.
-fn place(laid: &UiDraw, points: &std::collections::HashMap<String, [f32; 2]>) -> UiDraw {
+fn place(laid: &UiDraw, points: &std::collections::HashMap<String, ([f32; 2], bool)>) -> UiDraw {
     let mut out = laid.clone();
     let mut gone = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for f in &laid.follows {
-        let Some(p) = points.get(&f.path) else {
+        let point = points
+            .get(&f.path)
+            .filter(|(_, seen)| *seen || f.behind != model::Behind::Hide);
+        let Some(&(p, seen)) = point else {
             gone.0.push(f.quads.clone());
             gone.1.push(f.targets.clone());
             gone.2.push(f.blocks.clone());
@@ -2173,8 +2193,12 @@ fn place(laid: &UiDraw, points: &std::collections::HashMap<String, [f32; 2]>) ->
             r[2] += dx;
             r[3] += dy;
         };
+        let dim = !seen && f.behind == model::Behind::Dim;
         for q in &mut out.quads[f.quads.clone()] {
             shift(&mut q.rect);
+            if dim {
+                q.color[3] *= FOLLOW_DIM;
+            }
             if q.clip != NO_CLIP {
                 shift(&mut q.clip);
             }
@@ -2957,6 +2981,50 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains(".follow(enemy)"), "{e}");
+    }
+
+    #[test]
+    fn mistake_inside_for_stays_visible_after_restyle() {
+        // Ошибка в блоках повтора видна, пока её не исправят: пересчёт её не стирает.
+        let mut ui = UiScreen::parse("layer M { for m in game.ms { Foo() } }").unwrap();
+        ui.set_count("game.ms", 1);
+        ui.draw([1920.0, 1080.0]);
+        let e = ui.problem().map(ToString::to_string).unwrap_or_default();
+        assert!(e.contains("Foo"), "{e}");
+        ui.set_count("game.ms", 0);
+        ui.draw([1920.0, 1080.0]);
+        assert!(ui.problem().is_none());
+    }
+
+    #[test]
+    fn follow_blocks_behind_a_wall_hide_dim_or_stay() {
+        let mut ui = UiScreen::parse(
+            r##"layer Hud {
+                Rect().size(10, 10).background(#FF0000).follow(game.a)
+                Rect().size(10, 10).background(#00FF00).follow(game.b, behind: dim)
+                Rect().size(10, 10).background(#0000FF).follow(game.c, behind: show)
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        for (i, p) in ["game.a", "game.b", "game.c"].iter().enumerate() {
+            ui.set_point_seen(p, Some([100.0 * (i + 1) as f32, 100.0]), true);
+        }
+        let alphas = |ui: &mut UiScreen| -> Vec<f32> {
+            ui.draw(view).quads.iter().map(|q| q.color[3]).collect()
+        };
+        assert_eq!(alphas(&mut ui), vec![1.0, 1.0, 1.0]);
+        // Все трое за стеной: первый пропал, второй бледный, третий как был.
+        for p in ["game.a", "game.b", "game.c"] {
+            let at = ui.points[p].0;
+            ui.set_point_seen(p, Some(at), false);
+        }
+        assert_eq!(alphas(&mut ui), vec![FOLLOW_DIM, 1.0]);
+        let e = UiScreen::parse("screen A { Rect().follow(game.a, behind: half) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("behind: dim"), "{e}");
     }
 
     #[test]

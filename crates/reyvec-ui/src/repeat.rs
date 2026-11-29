@@ -7,7 +7,8 @@
 //! `item.name` значит поле этого элемента, `item.index` — его номер (с нуля).
 //!
 //! `if game.hero.hp < 20 { Text("Мало здоровья") }` — блоки внутри есть, только пока
-//! условие верно. Пока данных по условию нет, блоков тоже нет.
+//! условие верно. Пока данных по условию нет, блоков тоже нет. `else { … }` сразу после
+//! него — блоки на случай, когда условие не верно (И.9б).
 //!
 //! Раскрываются они до сборки экрана, по данным игры. Когда меняется число элементов
 //! или значение в условии, экран собирается заново ([`Expanded::deps`]); поля элементов
@@ -44,8 +45,26 @@ fn expand_into(
     deps: &mut Vec<String>,
 ) -> Result<Vec<Node>, UiError> {
     let mut out = Vec::with_capacity(nodes.len());
+    // Выполнено ли условие `if` прямо перед этим блоком: для `else`.
+    let mut last_if: Option<bool> = None;
     for n in nodes {
+        let after_if = last_if.take();
         match n.kind.as_str() {
+            "else" => {
+                let Some(on) = after_if else {
+                    return Err(UiError::Meaning {
+                        pos: n.pos,
+                        message: "else пишется сразу после if: if … { … } else { … }".into(),
+                    });
+                };
+                if !on {
+                    out.extend(expand_into(
+                        n.children.as_deref().unwrap_or_default(),
+                        data,
+                        deps,
+                    )?);
+                }
+            }
             "for" => {
                 let (name, list) = for_parts(n)?;
                 let count_path = format!("{list}.count");
@@ -72,6 +91,7 @@ fn expand_into(
                     .map(|v| truth(&v, cond.pos))
                     .transpose()?
                     .unwrap_or(false);
+                last_if = Some(on);
                 if on {
                     out.extend(expand_into(
                         n.children.as_deref().unwrap_or_default(),
@@ -254,6 +274,34 @@ mod tests {
         data.set_number("game.hero.hp", 10.0);
         let out = expand(&nodes(src), &data).unwrap();
         assert_eq!(out.nodes[0].kind, "Text");
+    }
+
+    #[test]
+    fn else_shows_its_blocks_while_the_if_is_false() {
+        let src = r#"screen S {
+            if game.coal { Text("уголь") } else { Rect() Rect() }
+        }"#;
+        let mut data = UiData::default();
+        data.set_flag("game.coal", true);
+        let out = expand(&nodes(src), &data).unwrap();
+        assert_eq!(out.nodes.len(), 1);
+        assert_eq!(out.nodes[0].kind, "Text");
+        data.set_flag("game.coal", false);
+        let out = expand(&nodes(src), &data).unwrap();
+        assert_eq!(out.nodes.len(), 2);
+        assert_eq!(out.nodes[0].kind, "Rect");
+        // Без данных условие не выполнено: видно else.
+        assert_eq!(
+            expand(&nodes(src), &UiData::default()).unwrap().nodes.len(),
+            2
+        );
+        let bad = nodes("screen S { Rect() else { Rect() } }");
+        let e = expand(&bad, &UiData::default()).unwrap_err().to_string();
+        assert!(e.contains("сразу после if"), "{e}");
+        let e = parse("screen S { if game.a { } else Rect() }")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("после else"), "{e}");
     }
 
     #[test]

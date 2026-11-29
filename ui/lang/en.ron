@@ -23,6 +23,7 @@
         "hud.stamina": "Stamina",
         "hud.coins": "Coins: {n}",
         "hud.health": "Health",
+        "machine.no_coal": "no coal",
         "pause.title": "Paused",
         "pause.resume": "Resume",
         "pause.controls": "Controls",
