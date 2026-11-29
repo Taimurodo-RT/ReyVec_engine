@@ -6,7 +6,7 @@
 //! Правки сохраняются сами через секунду. Ctrl+Z / Ctrl+Y вне поля — шаг назад и вперёд
 //! (буквы одного поля подряд — один шаг).
 
-mod cells;
+pub(super) mod cells;
 mod columns;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,6 +86,11 @@ impl StoryNames {
             return Self::default();
         };
         let (story, _) = reyvec_story::Story::load_dir(&dir);
+        Self::of(&story)
+    }
+
+    /// Имена из уже прочитанного сюжета.
+    pub(super) fn of(story: &reyvec_story::Story) -> Self {
         Self {
             characters: story.characters.keys().cloned().collect(),
             dialogs: story.dialogs.keys().cloned().collect(),
@@ -639,7 +644,13 @@ impl DataUi {
                     let indent = if folder.is_empty() {
                         0.0
                     } else {
-                        ui.label(RichText::new(&folder).color(TEXT_DIM).size(FONT_BODY));
+                        let label = if folder == "bloki" {
+                            "Виды блоков персонажа".to_string()
+                        } else {
+                            folder.clone()
+                        };
+                        ui.label(RichText::new(label).color(TEXT_DIM).size(FONT_BODY))
+                            .on_hover_text(format!("data/{folder}"));
                         INDENT
                     };
                     for (id, title, rows) in tables {
@@ -788,6 +799,16 @@ impl DataUi {
                     .desired_width(f32::INFINITY),
             )
             .changed();
+        if file.starts_with("bloki/") {
+            ui.label(
+                RichText::new(
+                    "Это вид блока персонажа (Бл.1): столбцы справа — поля блока, строки не нужны. \
+                     Блок добавляют персонажу в «Сюжете» кнопкой «+ блок».",
+                )
+                .color(KIND_SCRIPT)
+                .size(FONT_SMALL),
+            );
+        }
         ui.add_space(GAP_S);
         ui.horizontal(|ui| {
             for (v, name, hint) in [
