@@ -9,8 +9,9 @@ pub(super) struct Spawner<'a> {
     pub(super) dir: Option<&'a std::path::Path>,
     pub(super) order: u32,
     pub(super) entities: usize,
-    /// Строится содержимое героя: внутри него бывают кости.
+    /// Строится содержимое героя: внутри него бывают кости его поз.
     pub(super) in_player: bool,
+    pub(super) rig: Option<Arc<reyvec_game::Rig>>,
     /// Слои столкновений сцены (9.6а) и слой строящегося предмета (вложенные
     /// наследуют слой родителя).
     pub(super) layers: crate::Layers,
@@ -44,6 +45,22 @@ impl Spawner<'_> {
         let f = Arc::new(assets::load_motif(&file, self.library)?);
         self.cache.motifs.insert(file.key, f.clone());
         Ok(f)
+    }
+
+    /// Позы героя (9.13а): свой файл рядом со сценой или встроенные.
+    fn rig(&self, p: &crate::PlayerDesc) -> Result<Arc<reyvec_game::Rig>, String> {
+        let Some(file) = &p.anim else {
+            return Ok(reyvec_game::Rig::hero());
+        };
+        let path = match self.dir {
+            Some(dir) => dir.join(file),
+            None => std::path::PathBuf::from(file),
+        };
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("позы «{file}»: не прочитать ({e})"))?;
+        reyvec_game::Rig::parse(&text)
+            .map(Arc::new)
+            .map_err(|m| format!("позы «{file}», {m}"))
     }
 
     /// Слой и маска строящегося предмета; без своего слоя — `default`.
@@ -344,6 +361,10 @@ impl Spawner<'_> {
         }
         if let Some(p) = &n.player {
             let layer = self.layer_of(reyvec_game::layer::HERO);
+            let rig = self
+                .rig(p)
+                .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
+            self.rig = Some(rig.clone());
             self.world.entity_mut(me).insert((
                 Player {
                     tuning: p.tuning(),
@@ -352,7 +373,7 @@ impl Spawner<'_> {
                     attack: p.attack.tuning(),
                     fighter: Fighter::default(),
                     hits: 0,
-                    anim: Animator::default(),
+                    anim: Animator::new(rig),
                     health: Health::new(p.hp),
                     god: false,
                     layer,
@@ -419,9 +440,16 @@ impl Spawner<'_> {
                 ));
             }
         }
-        if let Some(bone) = n.bone.as_deref().and_then(Bone::parse)
+        if let Some(bone) = n.bone.as_deref()
             && self.in_player
+            && let Some(rig) = &self.rig
         {
+            let Some(bone) = rig.bone(bone) else {
+                return Err(SceneError::new(format!(
+                    "{name}: кости «{bone}» нет в позах героя; есть: {}",
+                    rig.names()
+                )));
+            };
             self.world.entity_mut(me).insert(BoneOf {
                 bone,
                 base: placement,

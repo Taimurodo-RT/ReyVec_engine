@@ -274,7 +274,8 @@ pub(super) const SCRIPT_CHECK_STEPS: u32 = 15;
 /// Кость героя (6.8): какая и её место из файла (поза добавляется к нему).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct BoneOf {
-    pub bone: Bone,
+    /// Номер кости в позах героя ([`reyvec_game::Rig::bones`]).
+    pub bone: usize,
     pub base: Placement,
 }
 

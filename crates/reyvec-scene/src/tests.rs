@@ -1785,7 +1785,7 @@ fn hero_bones_move_in_poses_and_feet_make_steps() {
             .iter(w.world_mut())
             .map(|(b, p)| (b.bone, p.angle - b.base.angle))
             .collect();
-        all.sort_by_key(|(b, _)| *b as usize);
+        all.sort_by_key(|(b, _)| *b);
         all
     };
     let idle = bones(&mut w);
@@ -1795,13 +1795,13 @@ fn hero_bones_move_in_poses_and_feet_make_steps() {
     w.set_input(InputFrame::new(&[Right], &[Right]));
     t = steps(&mut w, t, 40);
     let run = bones(&mut w);
-    let angle = |all: &[(reyvec_game::Bone, f64)], b| {
+    let angle = |all: &[(usize, f64)], b: &str| {
+        let b = reyvec_game::Rig::hero().bone(b).unwrap();
         all.iter().find(|(x, _)| *x == b).map(|(_, a)| *a).unwrap()
     };
-    use reyvec_game::Bone as B;
     assert_eq!(w.snapshot().player.unwrap().anim, "бежит");
-    assert!(angle(&run, B::Body) < -5.0, "{run:?}");
-    let legs = (angle(&run, B::LegFront), angle(&run, B::LegBack));
+    assert!(angle(&run, "тело") < -5.0, "{run:?}");
+    let legs = (angle(&run, "нога"), angle(&run, "нога_сзади"));
     assert!(
         legs.0 * legs.1 <= 0.0 && (legs.0 - legs.1).abs() > 5.0,
         "{legs:?}"
@@ -1813,7 +1813,7 @@ fn hero_bones_move_in_poses_and_feet_make_steps() {
     t = steps(&mut w, t, 12);
     let jump = bones(&mut w);
     assert_eq!(w.snapshot().player.unwrap().anim, "прыгает");
-    assert!(angle(&jump, B::ArmFront) > 90.0, "{jump:?}");
+    assert!(angle(&jump, "рука") > 90.0, "{jump:?}");
     // Удар: рука за голову, потом вперёд.
     w.set_input(InputFrame::new(&[], &[]));
     t = steps(&mut w, t, 90);
@@ -1824,7 +1824,7 @@ fn hero_bones_move_in_poses_and_feet_make_steps() {
     let mut least: f64 = 360.0;
     for _ in 0..12 {
         t = steps(&mut w, t, 1);
-        let a = angle(&bones(&mut w), B::ArmFront);
+        let a = angle(&bones(&mut w), "рука");
         most = most.max(a);
         least = least.min(a);
     }
@@ -1833,10 +1833,19 @@ fn hero_bones_move_in_poses_and_feet_make_steps() {
 
 #[test]
 fn bones_errors_are_in_russian() {
-    let e = error(&minimal(
+    // Кости берутся из файла поз героя, поэтому чужая кость — ошибка при сборке мира.
+    let file = SceneFile::parse(&minimal(
         r#"nodes: [(name: "г", player: (), children: [(bone: "хвост")])]"#,
-    ));
-    assert!(e.to_string().contains("кости «хвост» нет"), "{e}");
+    ))
+    .unwrap();
+    let e = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new())
+        .err()
+        .expect("ждали ошибку");
+    assert!(
+        e.to_string().contains("кости «хвост» нет в позах героя")
+            && e.to_string().contains("рука_сзади"),
+        "{e}"
+    );
     let e = error(&minimal(
         r#"nodes: [(name: "стол", children: [(bone: "рука")])]"#,
     ));
@@ -1844,6 +1853,80 @@ fn bones_errors_are_in_russian() {
         e.to_string().contains("только внутри предмета с player"),
         "{e}"
     );
+}
+
+#[test]
+fn hero_takes_own_poses_from_file() {
+    let dir = std::env::temp_dir().join(format!("reyvec-9-13a-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("anims")).unwrap();
+    std::fs::write(
+        dir.join("anims/robot.anim.ron"),
+        r#"(
+            bones: ["корпус", "колесо"],
+            blend: 0,
+            clips: {
+                "стоит": (keys: [(at: 0, pose: {"корпус": 10})]),
+                "бежит": (stride: 0.4, keys: [
+                    (at: 0, pose: {"колесо": 0}),
+                    (at: 0.5, pose: {"колесо": -180}),
+                ]),
+            },
+        )"#,
+    )
+    .unwrap();
+    let scene = |anim: &str, bone: &str| {
+        minimal(&format!(
+            r##"nodes: [(name: "пол", solids: [(at: (0.0, -0.5), size: (8.0, 0.2))]),
+                (name: "робот", at: (0.0, -0.2), player: (anim: "{anim}"), children: [
+                (bone: "{bone}", shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: "#ffffff")]),
+            ])]"##
+        ))
+    };
+    let file = SceneFile::parse_in(&scene("anims/robot.anim.ron", "корпус"), Some(&dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    steps(&mut w, 0, 5);
+    let angle = |w: &mut SceneWorld| {
+        let mut q = w
+            .world_mut()
+            .query::<(&crate::world::BoneOf, &crate::world::Placement)>();
+        q.iter(w.world_mut())
+            .map(|(b, p)| (b.bone, p.angle - b.base.angle))
+            .next()
+            .unwrap()
+    };
+    let (bone, a) = angle(&mut w);
+    assert_eq!(bone, 0);
+    assert!((a - 10.0).abs() < 1e-6, "поза «стоит» из файла: {a}");
+
+    for (anim, bone, want) in [
+        (
+            "anims/robot.anim.ron",
+            "рука",
+            "кости «рука» нет в позах героя; есть: корпус, колесо",
+        ),
+        (
+            "anims/нет.anim.ron",
+            "корпус",
+            "позы «anims/нет.anim.ron»: не прочитать",
+        ),
+    ] {
+        let file = SceneFile::parse_in(&scene(anim, bone), Some(&dir)).unwrap();
+        let e = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new())
+            .err()
+            .expect("ждали ошибку");
+        assert!(e.to_string().contains(want), "{e}");
+    }
+    std::fs::write(
+        dir.join("anims/bad.anim.ron"),
+        "(bones: [\"а\"], clips: {})",
+    )
+    .unwrap();
+    let file = SceneFile::parse_in(&scene("anims/bad.anim.ron", "а"), Some(&dir)).unwrap();
+    let e = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new())
+        .err()
+        .expect("ждали ошибку");
+    assert!(e.to_string().contains("нужен клип «стоит»"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Сцена со скриптами во временной папке: жук-враг и монета.

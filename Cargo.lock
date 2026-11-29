@@ -3455,6 +3455,8 @@ name = "reyvec-game"
 version = "0.1.0"
 dependencies = [
  "rapier2d",
+ "ron",
+ "serde",
 ]
 
 [[package]]

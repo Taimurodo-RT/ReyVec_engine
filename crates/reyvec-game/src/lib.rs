@@ -28,7 +28,7 @@ pub mod obstacle;
 pub mod physics;
 pub mod space;
 
-pub use anim::{Animator, Bone, BonePose, Clip, Pose};
+pub use anim::{Animator, BonePose, Clip, Pose, Rig};
 pub use combat::{AttackTuning, Dummy, Fighter, Health, Hurt};
 pub use controller::{Body, Collider, Intent, StepEvents, Tuning};
 pub use form::Form;
