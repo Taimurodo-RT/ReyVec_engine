@@ -119,6 +119,95 @@ pub fn placeholders(text: &str) -> BTreeSet<String> {
     out
 }
 
+/// Текст для машинного перевода в виде HTML: подстановки `{…}` обёрнуты в
+/// `<span translate="no">`, чтобы служба их не переводила и не ломала.
+pub fn protect(text: &str) -> String {
+    let esc = |t: &str| {
+        t.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('\n', "<br>")
+    };
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(a) = rest.find('{') {
+        let Some(b) = rest[a..].find('}') else {
+            break;
+        };
+        out.push_str(&esc(&rest[..a]));
+        out.push_str(&format!(
+            "<span translate=\"no\">{}</span>",
+            esc(&rest[a..a + b + 1])
+        ));
+        rest = &rest[a + b + 1..];
+    }
+    out.push_str(&esc(rest));
+    out
+}
+
+/// Обратно из HTML службы перевода в обычный текст: убрать `<span …>`, `<br>` — в перевод
+/// строки, разобрать `&amp;`, `&#39;` и подобные.
+pub fn unprotect(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(a) = rest.find('<') {
+        out.push_str(&rest[..a]);
+        let Some(b) = rest[a..].find('>') else {
+            out.push_str(&rest[a..]);
+            rest = "";
+            break;
+        };
+        let tag = rest[a + 1..a + b].trim().to_lowercase();
+        if tag.starts_with("br") {
+            out.push('\n');
+        }
+        rest = &rest[a + b + 1..];
+    }
+    out.push_str(rest);
+    unescape(&out)
+}
+
+fn unescape(t: &str) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(a) = rest.find('&') {
+        out.push_str(&rest[..a]);
+        let tail = &rest[a..];
+        let end = tail.find(';').filter(|e| *e <= 10);
+        let Some(e) = end else {
+            out.push('&');
+            rest = &tail[1..];
+            continue;
+        };
+        let name = &tail[1..e];
+        let ch = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
+            n if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match ch {
+            Some(c) => {
+                out.push(c);
+                rest = &tail[e + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Заголовок таблицы. Первые четыре столбца читаются по месту, подписи — для человека.
 fn header(src: &str, dst: &str) -> [String; 4] {
     let src = if src.is_empty() {
@@ -373,6 +462,23 @@ mod tests {
         assert!(!s.lang["de"].contains_key("kuznec.privet.spasibo"));
         // Тот же файл ещё раз — ничего не меняется.
         assert_eq!(apply(&mut s, &rows, "", "de").updated, 0);
+    }
+
+    #[test]
+    fn placeholders_survive_machine_translation_wrapping() {
+        let t = "A, {hero.name}! <Заходи> & садись.\nДа.";
+        let html = protect(t);
+        assert!(html.contains("<span translate=\"no\">{hero.name}</span>"));
+        assert!(html.contains("&lt;Заходи&gt; &amp;"));
+        assert_eq!(unprotect(&html), t);
+        // Так отвечает служба: свои кавычки и пробелы вокруг тегов.
+        assert_eq!(
+            unprotect(
+                "Ah, <span translate=\"no\">{hero.name}</span>! Don&#39;t &quot;go&quot;<br>Yes."
+            ),
+            "Ah, {hero.name}! Don't \"go\"\nYes."
+        );
+        assert_eq!(unprotect("a & b &unknown; c"), "a & b &unknown; c");
     }
 
     #[test]

@@ -38,6 +38,8 @@ reyvec-ui.workspace = true
 png.workspace = true
 ron.workspace = true
 serde.workspace = true
+# Машинный перевод сюжета: запрос и ответ службы Google в JSON.
+serde_json.workspace = true
 reyvec-vector.workspace = true
 tracing.workspace = true
 winit.workspace = true
