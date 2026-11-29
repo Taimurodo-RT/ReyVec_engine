@@ -1,0 +1,22 @@
+// Пустой стеллаж склада (9.15): стойки и полки стеллаж.shape.ron, без ящиков и бочек
+// (их ставит сцена отдельными предметами с телом физики) и без раскосов и бортиков:
+// сквозной, от взрыва ящики слетают с полок и вперёд, и назад. Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "сталь", color: "#3d6fa8"),
+        (name: "полка", color: "#c98a2e"),
+    ],
+    shape: Union(shapes: [
+        // Стойки и пятки: одна и три её зеркала.
+        Paint(material: 0, shape: Mirror(axis: X, shape: Mirror(axis: Z, shape: Union(shapes: [
+            Move(at: (0.95, 1.1, 0.27), shape: Box(size: (0.06, 2.2, 0.06), round: 0.005)),
+            Move(at: (0.95, 0.01, 0.27), shape: Box(size: (0.14, 0.02, 0.14), round: 0.004)),
+        ])))),
+        // Полки.
+        Repeat(count: 4, step: (0.0, 0.55, 0.0),
+            shape: Paint(material: 1, shape: Move(at: (0.0, 0.45, 0.0),
+                shape: Box(size: (1.92, 0.04, 0.6), round: 0.004)))),
+    ]),
+)

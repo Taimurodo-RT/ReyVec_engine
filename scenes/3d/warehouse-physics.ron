@@ -1,0 +1,68 @@
+// Склад с физикой (9.15): ящики, бочки и мячи — предметы с телом физики (body: ()).
+// В песочнице: клавиша I (сцена «3D»), на панели выбрать файл warehouse-physics.ron.
+//
+// Y — взрыв там, куда смотрит камера (в двух метрах перед ней): ящики и бочки
+// разлетаются и падают со стеллажей. R — камера на место; файл заново (правка или
+// выбор на панели) — всё снова на полках.
+//
+// Тело: body: (density: кг/м³, friction: 0…2, bounce: 0…1), всё необязательно
+// (по умолчанию дерево: 300, 0.6, 0.1). Форма столкновения берётся из формы предмета:
+// коробки, шары, цилиндры, капсулы и их объединения — точно, остальное — сеткой.
+// Стеллажи (models/склад/стеллаж-пустой.shape.ron) — неподвижные, из 12 коробок каждый (4 стойки, 4 пятки, 4 полки).
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 1.7, 3.2), look_at: (0.0, 1.1, -1.0))),
+
+    materials: [
+        (name: "пол", color: (0.30, 0.30, 0.31), grid: true),
+        (name: "ящик", color: "#a8794a"),
+        (name: "обруч", color: "#6f7378"),
+        (name: "бочка", color: "#8a2f2a"),
+        (name: "мяч", color: "#3fa36a"),
+    ],
+
+    lamps: [
+        (at: (-1.6, 3.2, 1.0), color: (1.0, 0.95, 0.88), power: 7.0, range: 8.0),
+        (at: (1.6, 3.2, 1.0), color: (1.0, 0.95, 0.88), power: 7.0, range: 8.0),
+    ],
+
+    objects: [
+        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        (name: "стеллаж 1", material: "пол", at: (-1.1, 0.0, -1.0), shape: Use(model: "склад/стеллаж-пустой")),
+        (name: "стеллаж 2", material: "пол", at: (1.1, 0.0, -1.0), shape: Use(model: "склад/стеллаж-пустой")),
+        (name: "ящик 1", material: "ящик", at: (-1.78, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 2", material: "ящик", at: (-1.33, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 3", material: "ящик", at: (-0.88, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 4", material: "ящик", at: (-0.43, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 5", material: "ящик", at: (-1.78, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 6", material: "ящик", at: (-1.33, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 7", material: "ящик", at: (-0.88, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 8", material: "ящик", at: (-0.43, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 9", material: "ящик", at: (-1.78, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 10", material: "ящик", at: (-1.33, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 11", material: "ящик", at: (-0.88, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 12", material: "ящик", at: (-0.43, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "бочка 13", material: "бочка", at: (-1.72, 0.695, -1.00), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 2, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 600.0)),
+        (name: "бочка 14", material: "бочка", at: (-1.10, 0.695, -1.00), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 2, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 600.0)),
+        (name: "бочка 15", material: "бочка", at: (-0.48, 0.695, -1.00), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 2, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 600.0)),
+        (name: "ящик 16", material: "ящик", at: (0.42, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 17", material: "ящик", at: (0.87, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 18", material: "ящик", at: (1.32, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 19", material: "ящик", at: (1.77, 1.195, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 20", material: "ящик", at: (0.42, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 21", material: "ящик", at: (0.87, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 22", material: "ящик", at: (1.32, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 23", material: "ящик", at: (1.77, 1.745, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 24", material: "ящик", at: (0.42, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 25", material: "ящик", at: (0.87, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 26", material: "ящик", at: (1.32, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "ящик 27", material: "ящик", at: (1.77, 2.295, -1.00), shape: Box(size: (0.36, 0.34, 0.42), round: 0.01), body: ()),
+        (name: "бочка 28", material: "бочка", at: (0.48, 0.695, -1.00), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 2, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 600.0)),
+        (name: "бочка 29", material: "бочка", at: (1.10, 0.695, -1.00), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 2, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 600.0)),
+        (name: "бочка 30", material: "бочка", at: (1.72, 0.695, -1.00), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 2, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 600.0)),
+        (name: "мяч 1", material: "мяч", at: (-0.60, 0.15, 0.30), shape: Sphere(radius: 0.15), body: (density: 80.0, friction: 0.8, bounce: 0.6)),
+        (name: "мяч 2", material: "мяч", at: (0.00, 0.15, 0.80), shape: Sphere(radius: 0.15), body: (density: 80.0, friction: 0.8, bounce: 0.6)),
+        (name: "мяч 3", material: "мяч", at: (0.70, 0.15, 0.40), shape: Sphere(radius: 0.15), body: (density: 80.0, friction: 0.8, bounce: 0.6)),
+    ],
+)

@@ -3292,6 +3292,7 @@ pub use physics_desc::{
 };
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
+pub mod space_physics;
 mod tiles;
 mod world;
 pub use loader::{LoadJob, LoadResult, Loaded, Loader};

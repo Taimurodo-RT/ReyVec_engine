@@ -539,6 +539,16 @@ impl WindowRenderer {
         }
     }
 
+    /// Взрыв в сцене «3D» перед камерой (9.15). `None` — в сцене нет тел физики.
+    pub fn space_blast(&mut self) -> Option<usize> {
+        self.demo.as_mut().and_then(|d| d.space_blast())
+    }
+
+    /// Числа физики сцены «3D» (9.15), если в ней есть тела.
+    pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
+        self.demo.as_ref().and_then(|d| d.space_physics_stats())
+    }
+
     /// Физика сцены из файла для панели (6.13).
     pub fn physics_stats(&self) -> Option<reyvec_scene::game::physics::PhysicsStats> {
         self.demo.as_ref().and_then(Demo::physics_stats)

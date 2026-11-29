@@ -863,6 +863,7 @@ impl App {
                 player: renderer.player_stats(),
                 scripts: renderer.script_info(),
                 physics: renderer.physics_stats(),
+                space_physics: renderer.space_physics_stats(),
                 space: (renderer.scene() == DemoScene::Space)
                     .then(|| space_text(&renderer.space_camera(), self.fly.speed)),
                 space_file: self.space_file_label.as_deref(),
@@ -1547,6 +1548,28 @@ impl ApplicationHandler for App {
                     },
                 ..
             } if in_game => self.blast_at_cursor(),
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::KeyY),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } if self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.scene() == DemoScene::Space) =>
+            {
+                // Взрыв в сцене «3D» (9.15): перед камерой.
+                if let Some(r) = self.renderer.as_mut()
+                    && r.space_blast().is_none()
+                {
+                    self.game_ui
+                        .toast("В этой сцене 3D нет тел физики (body)", true);
+                }
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
