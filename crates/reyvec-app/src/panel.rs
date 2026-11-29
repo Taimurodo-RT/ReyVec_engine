@@ -163,6 +163,8 @@ pub(crate) struct PanelInfo<'a> {
     pub scripts: Option<reyvec_scene::ScriptInfo>,
     /// Физика сцены (6.13): тела, сочленения, мягкие тела, время шага.
     pub physics: Option<reyvec_scene::game::physics::PhysicsStats>,
+    /// Физика сцены «3D» (9.15): тела, сколько не спит, неподвижные части, шаг.
+    pub space_physics: Option<reyvec_scene::space_physics::SpacePhysicsStats>,
     /// Камера сцены «3D» (7.1), строкой.
     pub space: Option<String>,
     /// Файл сцены «3D» (7.5, если за ним следим), ошибка последнего сохранения и сколько
@@ -622,6 +624,12 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             }
             if let Some(p) = &info.physics {
                 ui.label(mono(physics_text(p)));
+            }
+            if let Some(p) = &info.space_physics {
+                ui.label(mono(format!(
+                    "Физика 3D: тел {} (не спят {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв",
+                    p.bodies, p.awake, p.fixed, p.meshes, p.step_ms
+                )));
             }
             if let Some(s) = &info.scripts {
                 ui.label(mono(scripts_text(s)));
@@ -2305,6 +2313,13 @@ mod tests {
                 soft: 6,
                 particles: 180,
                 step_ms: 1.2,
+            }),
+            space_physics: Some(reyvec_scene::space_physics::SpacePhysicsStats {
+                bodies: 33,
+                awake: 12,
+                fixed: 25,
+                meshes: 0,
+                step_ms: 0.4,
             }),
             space: Some("Камера 3D: перспектива".into()),
             gamepad: Some("Xbox Controller"),

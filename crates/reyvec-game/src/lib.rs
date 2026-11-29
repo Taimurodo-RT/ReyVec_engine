@@ -26,6 +26,7 @@ pub mod form;
 pub mod input;
 pub mod obstacle;
 pub mod physics;
+pub mod physics3d;
 pub mod space;
 
 pub use anim::{Animator, BonePose, Clip, Pose, Rig};

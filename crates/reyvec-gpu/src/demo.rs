@@ -1061,6 +1061,10 @@ pub(crate) struct Demo {
     /// последнего сохранения файла (если была).
     space: reyvec_sdf::SpaceScene,
     space_error: Option<String>,
+    /// Физика сцены «3D» (9.15), если в ней есть предметы с телом, и время сцены, до
+    /// которого она дошагала.
+    space_physics: Option<reyvec_scene::space_physics::SpacePhysics>,
+    space_physics_time: Option<f32>,
     /// Мир сцены из файла (5.3): в окне он шагает в своём потоке логики, без окна
     /// (снимки, тесты) — прямо в кадре в заданный момент, чтобы кадр был повторяемым.
     file_world: Option<reyvec_scene::SceneWorld>,
@@ -1348,6 +1352,8 @@ impl Demo {
             scene_error: None,
             space: reyvec_sdf::SpaceScene::default(),
             space_error: None,
+            space_physics: None,
+            space_physics_time: None,
             file_world: None,
             file_logic: None,
             fresh_scene: false,
@@ -1741,6 +1747,26 @@ impl Demo {
                 if space.camera != self.space.camera {
                     self.space_camera = space.home_camera();
                 }
+                // Физика (9.15) — заново: предметы с телом снова на местах из файла.
+                let physics = match reyvec_scene::space_physics::SpacePhysics::new(&space) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::warn!("Файл сцены 3D не принят: {e}");
+                        self.space_error = Some(e);
+                        return;
+                    }
+                };
+                if let Some(p) = &physics {
+                    let st = p.stats();
+                    tracing::info!(
+                        "Физика 3D: тел {}, неподвижных частей {} (сеток {})",
+                        st.bodies,
+                        st.fixed,
+                        st.meshes
+                    );
+                }
+                self.space_physics = physics;
+                self.space_physics_time = None;
                 self.space = space;
                 // Сетки форм — заново, когда понадобятся (режим «треугольники»).
                 self.space_meshes = None;
@@ -2017,6 +2043,20 @@ impl Demo {
     /// Ошибка в последнем сохранении файла сцены «3D» (рисуется прошлая сцена).
     pub fn space_error(&self) -> Option<&str> {
         self.space_error.as_deref()
+    }
+
+    /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Возвращает,
+    /// сколько тел задело (`None` — в сцене нет физики).
+    pub fn space_blast(&mut self) -> Option<usize> {
+        let physics = self.space_physics.as_mut()?;
+        let c = &self.space_camera;
+        let at = c.eye + c.forward() * 2.0;
+        Some(physics.blast(at.to_array(), 2.0, 8.0))
+    }
+
+    /// Числа физики сцены «3D» (9.15), если в ней есть тела.
+    pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
+        self.space_physics.as_ref().map(|p| p.stats())
     }
 
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
@@ -4287,7 +4327,17 @@ impl Demo {
                     face: self.space_hand[1],
                     aspect: extent.width as f32 / extent.height.max(1) as f32,
                 });
-                (self.space.frame(time), None)
+                let frame = match &mut self.space_physics {
+                    Some(physics) => {
+                        // Физика шагает по времени сцены: стоп-кадр и замедление — тоже.
+                        let dt = self.space_physics_time.map_or(0.0, |t| time - t);
+                        self.space_physics_time = Some(time);
+                        physics.advance(dt.clamp(0.0, 0.1));
+                        self.space.frame_with(time, &physics.places())
+                    }
+                    None => self.space.frame(time),
+                };
+                (frame, None)
             };
             if level {
                 self.field_shapes = (0, 0);

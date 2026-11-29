@@ -111,6 +111,39 @@ pub struct ObjectEntry {
     pub circle: Circle,
     #[serde(default)]
     pub spin: [f32; 3],
+    /// Тело физики (9.15): предмет падает, катится и отлетает от взрыва. Форма
+    /// столкновения берётся из формы предмета.
+    #[serde(default)]
+    pub body: Option<BodyEntry>,
+}
+
+/// Тело физики предмета (9.15): плотность, кг/м³ (вода — 1000, дерево — 300…700),
+/// трение (0 — лёд, 1 — резина) и упругость (0 — не отскакивает, 1 — мяч).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BodyEntry {
+    pub density: f32,
+    pub friction: f32,
+    pub bounce: f32,
+}
+
+impl Default for BodyEntry {
+    fn default() -> Self {
+        Self {
+            density: 300.0,
+            friction: 0.6,
+            bounce: 0.1,
+        }
+    }
+}
+
+/// Где предмет с телом сейчас (9.15): номер предмета в файле, место и поворот
+/// (градусы вокруг X, Y, Z, как `turn`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectPlace {
+    pub object: usize,
+    pub at: [f32; 3],
+    pub turn: [f32; 3],
 }
 
 /// Файл объёмной сцены как он записан.
@@ -377,7 +410,11 @@ impl SpaceScene {
 
     /// Читает текст файла; пути к моделям glTF — от папки `dir` (папки файла сцены).
     pub fn parse_in(text: &str, dir: Option<&Path>) -> Result<Self, String> {
-        let mut file: SpaceFile = ron::from_str(text).map_err(|e| e.to_string())?;
+        // `body: ()` без `Some(…)` (9.15); `Some(…)`, как у камеры, тоже читается.
+        let mut file: SpaceFile = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(text)
+            .map_err(|e| e.to_string())?;
         if file.format != "reyvec-space" {
             return Err(format!(
                 "format: \"{}\", а нужен \"reyvec-space\"",
@@ -436,6 +473,29 @@ impl SpaceScene {
             };
             object_materials.push(index as u32);
             compile(&o.shape).map_err(|e| format!("{label}: {e}"))?;
+            if let Some(b) = o.body {
+                if !(b.density.is_finite() && (1.0..=50_000.0).contains(&b.density)) {
+                    return Err(format!(
+                        "{label}: body: density {} — нужно от 1 до 50000 кг/м³",
+                        b.density
+                    ));
+                }
+                if !(b.friction.is_finite() && (0.0..=2.0).contains(&b.friction))
+                    || !(b.bounce.is_finite() && (0.0..=1.0).contains(&b.bounce))
+                {
+                    return Err(format!(
+                        "{label}: body: friction от 0 до 2, bounce от 0 до 1"
+                    ));
+                }
+                if matches!(o.shape, Shape3::Plane { .. }) {
+                    return Err(format!("{label}: у плоскости не бывает тела"));
+                }
+                if moves(&o.bob, &o.circle, &o.spin) {
+                    return Err(format!(
+                        "{label}: у предмета с телом движение задаёт физика, а не bob, circle, spin"
+                    ));
+                }
+            }
         }
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
@@ -730,7 +790,9 @@ impl SpaceScene {
         self.objects
             .iter()
             .filter(|o| {
-                moves(&o.bob, &o.circle, &o.spin) || matches!(o.shape, Shape3::Animate { .. })
+                moves(&o.bob, &o.circle, &o.spin)
+                    || matches!(o.shape, Shape3::Animate { .. })
+                    || o.body.is_some()
             })
             .count()
             + self
@@ -754,8 +816,24 @@ impl SpaceScene {
         out
     }
 
+    /// Предметы сцены, как в файле (формы моделей раскрыты).
+    pub fn objects(&self) -> &[ObjectEntry] {
+        &self.objects
+    }
+
+    /// Есть ли в сцене предметы с телом физики (9.15).
+    pub fn has_bodies(&self) -> bool {
+        self.objects.iter().any(|o| o.body.is_some())
+    }
+
     /// Предметы и лампы в момент `time` (секунды).
     pub fn frame(&self, time: f32) -> SpaceFrame {
+        self.frame_with(time, &[])
+    }
+
+    /// Кадр, в котором предметы с телом стоят там, где их держит физика (`places`, 9.15).
+    /// Предмет с телом всегда считается движущимся.
+    pub fn frame_with(&self, time: f32, places: &[ObjectPlace]) -> SpaceFrame {
         let mut still: Vec<bool> = self
             .objects
             .iter()
@@ -764,13 +842,18 @@ impl SpaceScene {
                 !moves(&o.bob, &o.circle, &o.spin)
                     && !matches!(o.shape, Shape3::Animate { .. })
                     && !o.shape.morphs()
+                    && o.body.is_none()
             })
             .collect();
         let mut shapes: Vec<Shape3> = self
             .objects
             .iter()
             .zip(&self.object_materials)
-            .map(|(o, &material)| {
+            .enumerate()
+            .map(|(i, (o, &material))| {
+                if let Some(p) = places.iter().find(|p| p.object == i) {
+                    return o.shape.at_time(time).placed(p.at, p.turn).paint(material);
+                }
                 let at = Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time);
                 let turn = [0, 1, 2].map(|i| o.turn[i] + o.spin[i] * time);
                 o.shape

@@ -30,7 +30,9 @@ pub mod space_file;
 pub mod view3d;
 pub use camera3d::{Camera3D, FlyInput, Projection};
 pub use shape3d::{Lamp3, Material3, Program, Shape3};
-pub use space_file::{Hand, ScreenFace, ScreenHit, SpaceFrame, SpaceScene};
+pub use space_file::{
+    BodyEntry, Hand, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, SpaceFrame, SpaceScene,
+};
 
 /// Точка или вектор на плоскости. Y смотрит вверх (соглашение движка).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

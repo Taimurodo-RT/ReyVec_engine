@@ -21,12 +21,12 @@ reyvec-story.workspace = true
 # Таблицы данных игры (Д.3) для `data.*` в скриптах.
 reyvec-data.workspace = true
 reyvec-sdf.workspace = true
+glam.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-glam.workspace = true
 
 [lints]
 workspace = true
