@@ -15,7 +15,7 @@ use reyvec_scene::game::debug_view::DebugKind;
 use reyvec_scene::space_physics::SpaceDebug;
 
 /// Что показать в этом кадре.
-pub(crate) enum DebugFrame {
+pub enum DebugFrame {
     /// Сцена из файла (2D): показ из потока логики и камера.
     Flat {
         view: SceneDebug,
@@ -32,7 +32,7 @@ pub(crate) enum DebugFrame {
 }
 
 /// Цвет вида отрезка.
-pub(crate) fn color(kind: DebugKind) -> Color32 {
+pub fn color(kind: DebugKind) -> Color32 {
     match kind {
         DebugKind::Moving => Color32::from_rgb(255, 120, 60),
         DebugKind::Asleep => Color32::from_rgb(120, 110, 200),
@@ -57,7 +57,7 @@ fn width(kind: DebugKind) -> f32 {
 
 /// Рисует показ поверх кадра. `rect` — где картинка сцены, в пикселях окна
 /// (`None` — всё окно).
-pub(crate) fn draw(ctx: &egui::Context, frame: &DebugFrame, rect: Option<[u32; 4]>) {
+pub fn draw(ctx: &egui::Context, frame: &DebugFrame, rect: Option<[u32; 4]>) {
     let ppp = ctx.pixels_per_point();
     let screen = match rect {
         Some([x, y, w, h]) => Rect::from_min_size(
