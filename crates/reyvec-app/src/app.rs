@@ -100,6 +100,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         window: None,
         renderer: None,
         panel: None,
+        ime: (false, None),
         last_snapshot: None,
         saving: Vec::new(),
         error: None,
@@ -163,6 +164,8 @@ struct App {
     renderer: Option<WindowRenderer>,
     panel: Option<Panel>,
     window: Option<Arc<Window>>,
+    /// IME окна включён для поля ввода интерфейса (И.10в) и где его курсор.
+    ime: (bool, Option<[f32; 4]>),
     /// Имя файла последнего снимка кадра (для панели).
     last_snapshot: Option<String>,
     /// Потоки, которые пишут снимки: перед выходом ждём их, иначе файл оборвётся.
@@ -1046,6 +1049,33 @@ impl App {
         if let Err(e) = renderer.set_game_ui(&rui) {
             tracing::warn!("интерфейс игры не загрузился на видеокарту: {e}");
         }
+        // Поле ввода (И.10в): IME включён, только пока в него пишут (иначе клавиши игры
+        // ушли бы в набор), и его окно подсказок — у курсора поля.
+        let (typing, caret) = self.rui_demo.ime();
+        let offset = renderer
+            .view_rect()
+            .map_or([0.0, 0.0], |r| [r[0] as f32, r[1] as f32]);
+        let caret = caret.map(|c| {
+            [
+                c[0] + offset[0],
+                c[1] + offset[1],
+                c[2] + offset[0],
+                c[3] + offset[1],
+            ]
+        });
+        if typing != self.ime.0 {
+            window.set_ime_allowed(typing);
+        }
+        if typing
+            && caret != self.ime.1
+            && let Some(c) = caret
+        {
+            window.set_ime_cursor_area(
+                PhysicalPosition::new(f64::from(c[0]), f64::from(c[1])),
+                PhysicalSize::new(f64::from((c[2] - c[0]).max(1.0)), f64::from(c[3] - c[1])),
+            );
+        }
+        self.ime = (typing, caret);
         // Экраны интерфейса в мире (И.7): их просит сцена «3D» (`Screen` в файле сцены).
         let wanted = renderer.space_screens();
         // Мышь по экранам в мире (И.7б): луч из-под мыши каждый кадр — экран мог

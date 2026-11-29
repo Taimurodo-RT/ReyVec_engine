@@ -55,6 +55,16 @@ style Toggle {
     .transition(value, 0.15)      // кружок переключателя едет, а не прыгает
     .focus { .border(var(accent), 2) }
 }
+// Поле ввода (И.10в): рамка, подсказка в пустом поле бледнее текста сама.
+style TextField {
+    .padding(8, 12)
+    .background(#00000050)
+    .radius(var(radius))
+    .border(var(line), 1)
+    .font(24)
+    .hover { .border(var(accent), 1) }
+    .focus { .border(var(accent), 2) }
+}
 style Row { .font(26) }
 
 style title { .font(56).color(var(accent)) }

@@ -21,6 +21,8 @@
         "settings.theme": "テーマ: {name}",
         "settings.volume": "音量: {n}%",
         "settings.music": "音楽",
+        "settings.name": "名前",
+        "settings.name_hint": "お名前は？",
         "settings.ui_scale": "画面の大きさ: {n}%",
         "settings.back": "戻る",
         "menu.quit": "終了",
