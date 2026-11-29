@@ -189,6 +189,7 @@ impl SceneWorld {
             checkpoint: None,
             start: false,
             counter: None,
+            part: None,
         };
         spawner.node(&root, None, "сцена")?;
         let entities = spawner.entities;
