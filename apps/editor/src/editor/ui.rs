@@ -3518,7 +3518,7 @@ impl EditorUi {
                 path,
                 node,
                 editing,
-                WORKSPACES[self.workspace].name == LOGIC_WORKSPACE,
+                (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
                 &mut self.name_edit,
                 &mut self.actions,
             ),
@@ -3684,6 +3684,16 @@ impl EditorUi {
                 placed: &all,
                 hidden: info.hidden,
             });
+            // Провода (Л.3): в «Логике» все, в остальных — только выбранного предмета.
+            let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE;
+            if logic || self.selected.is_some() {
+                let only = if logic {
+                    None
+                } else {
+                    self.selected.as_deref()
+                };
+                super::logic_ui::wires::draw(&painter, view, rect, file, &all, info.hidden, only);
+            }
             if self.ov.show.stats {
                 let on_screen = all
                     .iter()
@@ -4108,7 +4118,8 @@ fn node_inspector(
     path: &[usize],
     node: &NodeDesc,
     editing: bool,
-    logic: bool,
+    // Вкладка «Логика»: вся сцена нужна проводам (Л.3).
+    logic: Option<&SceneFile>,
     name_edit: &mut Option<(Vec<usize>, String)>,
     actions: &mut Vec<Action>,
 ) {
@@ -4177,9 +4188,9 @@ fn node_inspector(
             }
         });
     });
-    if logic {
-        // «Логика» (Л.1): поведение предмета выше его вида.
-        super::logic_ui::logic_cards(ui, path, node, editing, actions);
+    if let Some(file) = logic {
+        // «Логика» (Л.1–Л.3): поведение предмета выше его вида.
+        super::logic_ui::logic_cards(ui, path, node, file, editing, actions);
     }
     card(ui, "Положение", |ui| {
         egui::Grid::new("node-place")
