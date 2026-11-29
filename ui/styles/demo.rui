@@ -19,12 +19,14 @@ style panel {
 // нажатая (pressed), выбранная клавиатурой (focus), выключенная (disabled).
 style Button {
     .padding(12, var(gap_big))
-    .background(var(button))
+    // Кнопка — железная пластина: рамка из 9 частей (И.6б). Углы с заклёпками не
+    // растягиваются, края — только вдоль, середина — во все стороны.
+    .background(frame("images/plate.png", slice: 16))
     .radius(var(radius))
     .font(26)
     .transition(0.12)             // наведение и нажатие перетекают плавно (И.4б)
-    .hover    { .background(var(button_hover)).color(var(accent)).glow(var(glow), 14) }
-    .pressed  { .background(var(button_down)) }
+    .hover    { .background(frame("images/plate_hover.png", slice: 16)).color(var(accent)).glow(var(glow), 14) }
+    .pressed  { .background(frame("images/plate_down.png", slice: 16)) }
     .focus    { .border(var(accent), 2) }
     .disabled { .opacity(0.4) }
 }

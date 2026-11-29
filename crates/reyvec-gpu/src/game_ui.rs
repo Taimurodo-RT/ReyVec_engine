@@ -60,6 +60,8 @@ pub(crate) struct GameUiRenderer {
     frames: Vec<Option<(BufferId, usize)>>,
     /// Прямоугольники, которые рисовать (уже в байтах для видеокарты).
     quads: Vec<u8>,
+    /// Картинки интерфейса (И.6б) по [`reyvec_ui::image::UiImage::key`].
+    images: std::collections::HashMap<u64, TextureId>,
 }
 
 impl GameUiRenderer {
@@ -77,6 +79,7 @@ impl GameUiRenderer {
             layers: Vec::new(),
             frames: (0..frames_in_flight).map(|_| None).collect(),
             quads: Vec::new(),
+            images: std::collections::HashMap::new(),
         })
     }
 
@@ -134,7 +137,30 @@ impl GameUiRenderer {
         if self.atlases.len() < layers.len() {
             self.atlases.resize_with(layers.len(), || None);
         }
+        let mut used = std::collections::HashSet::new();
         for (i, (draw, atlas, key)) in layers.iter().enumerate() {
+            // Картинки слоя: новые загружаются, прежние берутся готовыми.
+            let mut textures = Vec::with_capacity(draw.images.len());
+            for img in &draw.images {
+                used.insert(img.key);
+                let id = match self.images.get(&img.key) {
+                    Some(id) => *id,
+                    None => {
+                        let [w, h] = img.size;
+                        let id = res.create_texture_rgba8(
+                            ctx,
+                            w,
+                            h,
+                            &img.pixels,
+                            true,
+                            "картинка интерфейса",
+                        )?;
+                        self.images.insert(img.key, id);
+                        id
+                    }
+                };
+                textures.push(id.0);
+            }
             let (aw, ah) = atlas.size();
             let slot = &mut self.atlases[i];
             if slot.as_ref().is_none_or(|a| a.key != *key) && aw > 0 && ah > 0 {
@@ -158,7 +184,7 @@ impl GameUiRenderer {
             let size = slot
                 .as_ref()
                 .map_or([1.0, 1.0], |a| [a.size[0] as f32, a.size[1] as f32]);
-            let bytes = quad_bytes(draw, size);
+            let bytes = quad_bytes(draw, size, &textures);
             if bytes.is_empty() {
                 continue;
             }
@@ -169,6 +195,15 @@ impl GameUiRenderer {
             });
             self.quads.extend_from_slice(&bytes);
         }
+        // Картинки, которых больше нет ни в одном слое: удаление отложенное, кадр в работе
+        // ещё может их читать.
+        self.images.retain(|key, id| {
+            let keep = used.contains(key);
+            if !keep {
+                res.destroy_texture(*id);
+            }
+            keep
+        });
         Ok(())
     }
 
@@ -286,8 +321,9 @@ impl GameUiRenderer {
 }
 
 /// Прямоугольники в байтах `Quad` из `game_ui.slang`. `atlas`: размер атласа в пикселях
-/// (места букв переводятся в доли атласа).
-pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2]) -> Vec<u8> {
+/// (места букв переводятся в доли атласа); `textures`: номера текстур картинок
+/// [`UiDraw::images`] в общем списке.
+pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(draw.quads.len() * QUAD_BYTES);
     for q in &draw.quads {
         let (extra, params, end) = match q.kind {
@@ -302,6 +338,13 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2]) -> Vec<u8> {
                 (border_color, [radius, border, 0.0, angle], end)
             }
             QuadKind::Shadow { radius, blur } => ([0.0; 4], [radius, blur, 2.0, 0.0], [0.0; 4]),
+            QuadKind::Image { image, uv, radius } => {
+                // Номер текстуры — целым числом в битах `w` (шейдер читает `asuint`).
+                let Some(&tex) = textures.get(image as usize) else {
+                    continue;
+                };
+                (uv, [radius, 0.0, 3.0, f32::from_bits(tex)], [0.0; 4])
+            }
             QuadKind::Glyph { uv } => (
                 [
                     uv[0] / atlas[0],
@@ -397,8 +440,9 @@ mod tests {
             solid: Vec::new(),
             viewport: [10.0, 10.0],
             blocks: Vec::new(),
+            images: Vec::new(),
         };
-        let bytes = quad_bytes(&draw, [256.0, 128.0]);
+        let bytes = quad_bytes(&draw, [256.0, 128.0], &[]);
         assert_eq!(bytes.len(), 3 * QUAD_BYTES);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(
@@ -422,5 +466,29 @@ mod tests {
             (f(g + 8), f(g + 9), f(g + 10), f(g + 11), f(g + 14)),
             (0.25, 0.25, 0.5, 0.5, 1.0)
         );
+        // Картинка: номер текстуры — битами в `w`; картинка без текстуры пропускается.
+        let mut draw = draw;
+        draw.quads = vec![
+            UiQuad {
+                rect: [0.0; 4],
+                color: [1.0; 4],
+                kind: QuadKind::Image {
+                    image: 0,
+                    uv: [0.0, 0.25, 0.5, 1.0],
+                    radius: 2.0,
+                },
+            };
+            2
+        ];
+        draw.quads[1].kind = QuadKind::Image {
+            image: 1,
+            uv: [0.0; 4],
+            radius: 0.0,
+        };
+        let bytes = quad_bytes(&draw, [1.0, 1.0], &[7]);
+        assert_eq!(bytes.len(), QUAD_BYTES);
+        let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!((f(9), f(11), f(12), f(14)), (0.25, 1.0, 2.0, 3.0));
+        assert_eq!(f(15).to_bits(), 7);
     }
 }

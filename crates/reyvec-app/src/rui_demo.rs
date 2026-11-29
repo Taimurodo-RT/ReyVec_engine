@@ -49,6 +49,36 @@ const BUILT_IN_FILES: &[(&str, &str)] = &[
     ("styles/hud", include_str!("../../../ui/styles/hud.rui")),
     ("styles/pause", include_str!("../../../ui/styles/pause.rui")),
 ];
+/// Картинки примера (И.6б), пути — как в файлах экранов.
+const BUILT_IN_IMAGES: &[(&str, &[u8])] = &[
+    (
+        "images/anvil.png",
+        include_bytes!("../../../ui/images/anvil.png"),
+    ),
+    (
+        "images/plate.png",
+        include_bytes!("../../../ui/images/plate.png"),
+    ),
+    (
+        "images/plate_hover.png",
+        include_bytes!("../../../ui/images/plate_hover.png"),
+    ),
+    (
+        "images/plate_down.png",
+        include_bytes!("../../../ui/images/plate_down.png"),
+    ),
+];
+
+/// Даёт экрану, разобранному из вшитого текста, вшитые картинки.
+fn add_built_in_images(screen: &mut UiScreen) {
+    for (path, bytes) in BUILT_IN_IMAGES {
+        match reyvec_ui::image::UiImage::decode_png(bytes) {
+            Ok(img) => screen.set_image(path, img),
+            Err(e) => tracing::warn!("интерфейс: вшитая картинка {path}: {e}"),
+        }
+    }
+}
+
 const BUILT_IN_SCRIPT: &str = include_str!("../../../ui/demo.luau");
 const BUILT_IN_LANGS: &[(&str, &str)] = &[
     ("ru", include_str!("../../../ui/lang/ru.ron")),
@@ -146,6 +176,10 @@ impl Page {
                     .find(|(p, _)| *p == path)
                     .map(|(_, t)| (*t).to_owned())
                     .ok_or_else(|| "во встроенном примере такого файла нет".to_owned())
+            })
+            .map(|mut s| {
+                add_built_in_images(&mut s);
+                s
             })
         };
         match loaded {
@@ -972,6 +1006,7 @@ mod tests {
                 .ok_or_else(|| path.to_owned())
         })
         .expect("пример разбирается");
+        add_built_in_images(&mut s);
         let texts = built_in_texts().expect("языки читаются");
         assert!(texts.gaps().is_empty(), "{:?}", texts.gaps());
         s.set_texts(texts).expect("все ключи на месте");
@@ -981,7 +1016,16 @@ mod tests {
     #[test]
     fn built_in_demo_parses() {
         let mut s = built_in("demo.rui");
-        assert!(!s.draw([1920.0, 1080.0]).quads.is_empty());
+        let draw = s.draw([1920.0, 1080.0]);
+        assert!(!draw.quads.is_empty());
+        // Значок и кнопки-пластины (И.6б): все вшитые картинки на месте.
+        assert!(draw.images.len() >= 2, "картинок {}", draw.images.len());
+        let parts = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+            .count();
+        assert!(parts > 9 * 5, "частей картинок {parts}"); // значок и пять пластин
         assert!(s.themes().len() >= 2);
         s.set_lang("en").expect("английский");
         assert!(!s.draw([1920.0, 1080.0]).quads.is_empty());

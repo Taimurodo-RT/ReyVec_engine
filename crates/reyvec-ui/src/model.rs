@@ -110,6 +110,9 @@ pub struct Look {
     pub shadow: Option<Shadow>,
     /// `.glow(#F5A54A, 12)`: свечение вокруг блока — тень без сдвига, цветная.
     pub glow: Option<(Color, f32)>,
+    /// `.background(image("images/icon.png"))` или рамка `frame(…, slice: 12)` (И.6б):
+    /// картинка вместо цвета фона.
+    pub image: Option<crate::image::ImageUse>,
 }
 
 /// Тень блока: цвет, размытие в пикселях экрана 1920×1080 и сдвиг.
@@ -192,6 +195,7 @@ impl Default for Look {
             gradient: None,
             shadow: None,
             glow: None,
+            image: None,
         }
     }
 }
@@ -606,7 +610,46 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         "background" => {
             count(1..=1)?;
             let a = &m.args[0];
+            el.look.image = None;
             if let Value::Call(f, args) = &a.value
+                && (f == "image" || f == "frame")
+            {
+                let help = if f == "image" {
+                    "image(\"images/icon.png\"): путь к картинке PNG от папки ui/"
+                } else {
+                    "frame(\"images/plate.png\", slice: 12): картинка и ширина края в её пикселях"
+                };
+                let (path, rest) = match &args[..] {
+                    [
+                        Arg {
+                            value: Value::Text(p),
+                            name: None,
+                            ..
+                        },
+                        rest @ ..,
+                    ] => (p, rest),
+                    _ => return Err(meaning(a.pos, help)),
+                };
+                let slice = match (f.as_str(), rest) {
+                    ("image", []) => 0.0,
+                    ("frame", [n]) if matches!(n.name.as_deref(), None | Some("slice")) => {
+                        number(n, help)?.max(0.0)
+                    }
+                    _ => return Err(meaning(a.pos, help)),
+                };
+                if !path.to_ascii_lowercase().ends_with(".png") {
+                    return Err(meaning(
+                        a.pos,
+                        format!("{help}; пока читаются только файлы .png"),
+                    ));
+                }
+                el.look.image = Some(crate::image::ImageUse {
+                    id: crate::image::intern(path),
+                    slice,
+                });
+                el.look.background = None;
+                el.look.gradient = None;
+            } else if let Value::Call(f, args) = &a.value
                 && f == "gradient"
             {
                 let help = "gradient(#верх, #низ) или gradient(#верх, #низ, 90): угол в градусах";

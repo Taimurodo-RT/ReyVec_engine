@@ -570,6 +570,21 @@ fn render(
                 1,
             )?;
             let mut screen = reyvec_ui::UiScreen::parse(src).expect("экран разбирается");
+            // Картинка для проверок (И.6б): слева красная, справа синяя.
+            screen.set_image(
+                "test.png",
+                reyvec_ui::image::UiImage::new(
+                    4,
+                    1,
+                    [
+                        [255, 0, 0, 255],
+                        [255, 0, 0, 255],
+                        [0, 0, 255, 255],
+                        [0, 0, 255, 255],
+                    ]
+                    .concat(),
+                ),
+            );
             // Второй слой поверх (И.4а): зелёный блок в правом верхнем углу.
             let mut top = reyvec_ui::UiScreen::parse(
                 "screen Top { Rect().size(160, 120).background(#00FF00).anchor(top_right, margin: 40) }",
@@ -4661,7 +4676,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Оформление интерфейса (И.6а): градиент слева направо и цветная тень под блоком.
+    /// Оформление интерфейса (И.6а): градиент слева направо и цветная тень под блоком;
+    /// картинка (И.6б).
     /// Окно 480×270 — четверть экрана 1920×1080.
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
@@ -4670,6 +4686,8 @@ pub(crate) mod tests {
             screen Test {
                 Rect().size(400, 120).background(gradient(#FF0000, #0000FF, 90))
                     .shadow(#00FF00, 16, y: 40).anchor(top_left, margin: 40)
+                Rect().size(200, 120).background(image("test.png"))
+                    .anchor(bottom_left, margin: 40)
             }
         "#;
         let options = GpuOptions {
@@ -4706,6 +4724,15 @@ pub(crate) mod tests {
             "мягкий край тени {soft:?}, было {ps:?}"
         );
         assert_eq!(img.pixel(60, 58), plain.pixel(60, 58), "за тенью");
+        // Картинка (И.6б): окно 10..60 × 230..260, слева красная, справа синяя.
+        let (l, r) = (img.pixel(14, 245), img.pixel(56, 245));
+        assert!(l[0] > 230 && l[2] < 90, "левая половина картинки {l:?}");
+        assert!(r[2] > 230 && r[0] < 90, "правая половина картинки {r:?}");
+        assert_eq!(
+            img.pixel(70, 245),
+            plain.pixel(70, 245),
+            "справа от картинки"
+        );
     }
 
     #[test]

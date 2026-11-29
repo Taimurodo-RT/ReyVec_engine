@@ -17,7 +17,11 @@ head {
 screen Demo {
     // Меню в середине экрана.
     Column(align: stretch) {
-        Text("ReyVec").class(title)
+        // Значок — картинка из ui/images (И.6б).
+        Row(spacing: 16, align: center) {
+            Rect().size(64, 64).background(image("images/anvil.png"))
+            Text("ReyVec").class(title)
+        }
         Text(tr("demo.hint")).class(hint)
         // Подсказка видна, только когда игрок на клавиатуре.
         Text(tr("demo.keys")).class(hint)
