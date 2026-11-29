@@ -2054,6 +2054,51 @@ impl Demo {
         Some(physics.blast(at.to_array(), 2.0, 8.0))
     }
 
+    /// Человечек в сцене «3D» (9.17, клавиша U): встать там, где камера, или уйти в
+    /// полёт. Сцене без тел физика строится тут же (неподвижный мир из форм). Возвращает,
+    /// ходим ли теперь; ошибка — мир столкновений не построился.
+    pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
+        if let Some(p) = self.space_physics.as_mut()
+            && p.walking()
+        {
+            p.stop_walk();
+            return Ok(false);
+        }
+        if self.space_physics.is_none() {
+            let started = std::time::Instant::now();
+            let p = reyvec_scene::space_physics::SpacePhysics::build(&self.space)?;
+            let st = p.stats();
+            tracing::info!(
+                "Физика 3D для ходьбы: неподвижных частей {} (сеток {}), {:.0} мс",
+                st.fixed,
+                st.meshes,
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            self.space_physics = Some(p);
+            self.space_physics_time = None;
+        }
+        let eye = self.space_camera.eye.to_array();
+        if let Some(p) = self.space_physics.as_mut() {
+            p.start_walk(eye);
+        }
+        Ok(true)
+    }
+
+    /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
+    pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
+        if let Some(p) = self.space_physics.as_mut() {
+            p.walk(wish, jump);
+        }
+    }
+
+    /// Где глаза человечка (9.17); `None` — не ходим.
+    pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
+        self.space_physics
+            .as_ref()?
+            .walker_eye()
+            .map(|(eye, _)| eye)
+    }
+
     /// Числа физики сцены «3D» (9.15), если в ней есть тела.
     pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
         self.space_physics.as_ref().map(|p| p.stats())

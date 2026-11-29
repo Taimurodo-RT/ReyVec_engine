@@ -577,7 +577,8 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
                 "Полёт: W A S D, E и Q — вверх и вниз, Shift — быстрее; кнопка мыши — \
                  смотреть вокруг, колесо — скорость, Tab — перспектива или плоская, R — в \
                  начало, C — поднести к лицу экран в мире и обратно, L — достать телефон \
-                 в руке и убрать",
+                 в руке и убрать, U — ходить человечком (пробел — прыжок) и обратно в \
+                 полёт, Y — взрыв",
             );
             let culling = grid_text(info);
             let rays = match info.space_compute {
@@ -627,7 +628,7 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             }
             if let Some(p) = &info.space_physics {
                 ui.label(mono(format!(
-                    "Физика 3D: тел {} (не спят {}, улеглись в неподвижное {}, смен {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв",
+                    "Физика 3D: тел {} (не спят {}, улеглись в неподвижное {}, смен {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв, U — ходить",
                     p.bodies, p.awake, p.settled, p.changes, p.fixed, p.meshes, p.step_ms
                 )));
             }

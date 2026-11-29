@@ -703,7 +703,18 @@ impl App {
                 }
                 _ => {
                     let mut camera = renderer.space_camera();
-                    camera.fly(&self.fly.take(), dt);
+                    let input = self.fly.take();
+                    if renderer.space_walker_eye().is_some() {
+                        // Ходим (9.17): мышь крутит голову, клавиши ведут человечка, глаза
+                        // камеры — его глаза (место с последнего шага физики).
+                        let (wish, jump) = crate::fly::walk_wish(&mut camera, &input, dt);
+                        renderer.space_walk(wish, jump);
+                        if let Some(eye) = renderer.space_walker_eye() {
+                            camera.eye = glam::Vec3::from(eye);
+                        }
+                    } else {
+                        camera.fly(&input, dt);
+                    }
                     renderer.set_space_camera(camera);
                 }
             }
@@ -1807,6 +1818,31 @@ impl ApplicationHandler for App {
                 .is_some_and(|r| r.scene() == DemoScene::File) =>
             {
                 self.apply(PanelAction::LoadPicture(!self.modifiers.shift_key()));
+            }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::KeyU),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } if self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.scene() == DemoScene::Space) =>
+            {
+                // Человечек в сцене «3D» (9.17): ходить или летать.
+                if let Some(r) = self.renderer.as_mut() {
+                    match r.space_walk_toggle() {
+                        Ok(true) => self.game_ui.toast(crate::fly::WALK_HINT, false),
+                        Ok(false) => self.game_ui.toast("Полёт камерой", false),
+                        Err(e) => self
+                            .game_ui
+                            .toast(&format!("Ходить здесь нельзя: {e}"), true),
+                    }
+                }
             }
             WindowEvent::KeyboardInput {
                 event:
