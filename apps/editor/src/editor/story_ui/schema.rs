@@ -168,7 +168,10 @@ pub(super) fn edges(
     for (path, text) in scripts {
         let me = SNode::Script(path.clone());
         let used = |kind: Kind, id: &str| {
-            text.contains(id) && !reyvec_story::rename::luau_lines(text, kind, id).is_empty()
+            text.contains(id)
+                && reyvec_story::rename::luau_lines(text, kind, id)
+                    .iter()
+                    .any(|(_, line)| !line.starts_with("--"))
         };
         let mut any = false;
         for id in s.dialogs.keys() {

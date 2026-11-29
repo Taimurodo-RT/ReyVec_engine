@@ -25,6 +25,7 @@ use super::theme::*;
 
 mod bottom;
 mod character;
+mod lanes;
 mod lang;
 mod machine;
 mod schema;
@@ -248,6 +249,8 @@ pub(crate) struct StoryUi {
     schema_focus: Option<schema::SNode>,
     schema_hops: i32,
     schema_big: bool,
+    /// Задание открыто дорожками (Сх.2), а не описанием.
+    quest_lanes: bool,
     /// Какие сцены подключают скрипты проекта (уровни на схеме).
     levels: BTreeMap<PathBuf, Vec<PathBuf>>,
     /// «Избранное» развёрнуто.
@@ -296,6 +299,7 @@ impl Default for StoryUi {
             schema_focus: None,
             schema_hops: 1,
             schema_big: false,
+            quest_lanes: false,
             levels: BTreeMap::new(),
             tree_todo: Vec::new(),
             fav_open: false,
@@ -613,7 +617,8 @@ impl StoryUi {
         // Скрипты могли поменяться в редакторе кода: перечитываются раз в пару секунд,
         // пока видны ссылки или открыто переименование.
         let schema = self.side == Side::Schema || self.schema_big;
-        if (self.side == Side::Links || schema || self.renaming.is_some())
+        let lanes = self.quest_lanes && matches!(self.current(), Some(Item::Quest(_)));
+        if (self.side == Side::Links || schema || lanes || self.renaming.is_some())
             && now - self.scripts_at > 2.0
         {
             self.reload_scripts(now);
@@ -1078,6 +1083,21 @@ impl StoryUi {
             self.schema_view(&mut s, true);
             return;
         }
+        if let Item::Quest(id) = &item {
+            self.quest_bar(ui);
+            if self.quest_lanes {
+                let mut l = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(
+                            ui.available_rect_before_wrap()
+                                .shrink2(vec2(GAP_XXL, GAP_L)),
+                        )
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                self.lanes_view(&mut l, id);
+                return;
+            }
+        }
         if let Item::Dialog(id) = &item {
             self.dialog_bar(ui, id, now);
             if !self.script {
@@ -1142,6 +1162,31 @@ impl StoryUi {
         if let Some(d) = self.story.dialogs.get(id) {
             self.graph.track(d, focus, changed);
         }
+    }
+
+    /// Полоса над заданием: «Описание / Дорожки» (Сх.2).
+    fn quest_bar(&mut self, ui: &mut Ui) {
+        ui.add_space(GAP_S);
+        ui.horizontal(|ui| {
+            ui.add_space(GAP_L);
+            for (lanes, name, hint) in [
+                (false, "Описание", "Стадии, цели и награда"),
+                (
+                    true,
+                    "Дорожки",
+                    "Стадии слева направо: кто даёт задание, кто переводит на стадию и что проверяет",
+                ),
+            ] {
+                if ui
+                    .selectable_label(self.quest_lanes == lanes, name)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.quest_lanes = lanes;
+                }
+            }
+        });
+        ui.add_space(GAP_S);
     }
 
     /// Полоса над диалогом: «Схема / Сценарий» и, на схеме, кнопки новых карточек.
