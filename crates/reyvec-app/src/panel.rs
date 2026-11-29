@@ -574,7 +574,8 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             ui.label(mono(text.clone())).on_hover_text(
                 "Полёт: W A S D, E и Q — вверх и вниз, Shift — быстрее; кнопка мыши — \
                  смотреть вокруг, колесо — скорость, Tab — перспектива или плоская, R — в \
-                 начало, C — поднести к лицу экран в мире и обратно",
+                 начало, C — поднести к лицу экран в мире и обратно, L — достать телефон \
+                 в руке и убрать",
             );
             let culling = grid_text(info);
             let rays = match info.space_compute {

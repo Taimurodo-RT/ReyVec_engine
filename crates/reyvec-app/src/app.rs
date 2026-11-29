@@ -128,6 +128,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         audio: reyvec_audio::Audio::new(true),
         fly: crate::fly::Fly::default(),
         close_up: None,
+        hand: crate::close_up::Hand::default(),
         last_frame: Instant::now(),
         field_bench: None,
         field_bench_report: None,
@@ -209,6 +210,8 @@ struct App {
     fly: crate::fly::Fly,
     /// «Поднести к лицу» (И.7в): камера сцены «3D» у экрана в мире или в пути.
     close_up: Option<crate::close_up::CloseUp>,
+    /// Телефон в руке (И.7г).
+    hand: crate::close_up::Hand,
     last_frame: Instant,
     /// Идущее сравнение поля расстояний (7.10) и отчёт последнего.
     field_bench: Option<crate::field_bench::FieldBench>,
@@ -701,6 +704,8 @@ impl App {
                     renderer.set_space_camera(camera);
                 }
             }
+            let (lift, face) = self.hand.step(dt);
+            renderer.set_space_hand(lift, face);
         } else {
             self.close_up = None;
         }
@@ -1123,6 +1128,11 @@ impl App {
         let Some(r) = self.renderer.as_ref() else {
             return;
         };
+        // Телефон в руке достан: C подносит к лицу его, камера стоит.
+        if self.hand.out() {
+            self.hand.toggle_face();
+            return;
+        }
         let now = r.space_camera();
         match self.close_up.as_mut() {
             Some(c) if !c.leaving() => c.leave(now),
@@ -1146,6 +1156,18 @@ impl App {
                 ..
             } => {
                 let down = *state == ElementState::Pressed;
+                if *code == crate::close_up::HAND_KEY {
+                    if down
+                        && !*repeat
+                        && self
+                            .renderer
+                            .as_ref()
+                            .is_some_and(|r| r.space_has_held_screen())
+                    {
+                        self.hand.toggle();
+                    }
+                    return true;
+                }
                 if *code == crate::close_up::CLOSE_UP_KEY {
                     if down && !*repeat {
                         self.toggle_close_up();
