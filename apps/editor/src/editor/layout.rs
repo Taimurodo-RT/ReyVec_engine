@@ -105,6 +105,15 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
         right: &[],
         bottom: &[Tab::Console],
     },
+    // «Данные» (Д.1, docs/game-data.md) тоже рисуют себя сами на всё место: таблицы
+    // предметов, еды, врагов — как CastleDB.
+    Workspace {
+        name: DATA_WORKSPACE,
+        hint: "Данные игры: таблицы предметов, еды, врагов (папка data)",
+        left: &[],
+        right: &[],
+        bottom: &[Tab::Console],
+    },
     // Без открытого ассета «Ассеты» — проводник на всё окно (Э.1); панели ниже видны,
     // когда двойным щелчком открыт редактор ассета (модель формы, сцена 3D).
     Workspace {
@@ -176,13 +185,16 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
 /// Имя пространства «Сюжет».
 pub(crate) const STORY_WORKSPACE: &str = "Сюжет";
 
+/// Имя пространства «Данные».
+pub(crate) const DATA_WORKSPACE: &str = "Данные";
+
 pub(crate) const ASSETS_WORKSPACE: &str = "Ассеты";
 
 /// Пространство с экранами интерфейса игры (И.5а).
 pub(crate) const UI_WORKSPACE: &str = "Интерфейс";
 
 /// С какого пространства редактор открывается: «Мир».
-pub(crate) const START_WORKSPACE: usize = 2;
+pub(crate) const START_WORKSPACE: usize = 3;
 
 #[cfg(test)]
 mod tests {
@@ -192,7 +204,10 @@ mod tests {
     fn every_workspace_has_tabs_everywhere() {
         assert!(!WORKSPACES.is_empty());
         // «Сюжет» рисует себя сам, без общих панелей (Сю.2).
-        for w in WORKSPACES.iter().filter(|w| w.name != STORY_WORKSPACE) {
+        for w in WORKSPACES
+            .iter()
+            .filter(|w| w.name != STORY_WORKSPACE && w.name != DATA_WORKSPACE)
+        {
             for side in Side::ALL {
                 assert!(!w.tabs(side).is_empty(), "{}: пустая область", w.name);
             }

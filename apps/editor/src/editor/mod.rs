@@ -22,6 +22,7 @@ mod code;
 mod contour;
 mod convert;
 mod cost;
+mod data_ui;
 mod dialog_graph;
 mod doc;
 mod endless;

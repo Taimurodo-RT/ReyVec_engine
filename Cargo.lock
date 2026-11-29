@@ -3421,6 +3421,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-data"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "reyvec-editor"
 version = "0.1.0"
 dependencies = [
@@ -3435,6 +3443,7 @@ dependencies = [
  "nanomp3",
  "png",
  "reyvec-app",
+ "reyvec-data",
  "reyvec-gpu",
  "reyvec-scene",
  "reyvec-script",

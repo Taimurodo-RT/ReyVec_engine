@@ -48,6 +48,8 @@ pub(crate) enum Out {
     OpenScene(PathBuf),
     /// Скрипт Luau — в редактор кода (С.1).
     OpenScript(PathBuf),
+    /// Таблицу данных (`data/*.ron`) — во вкладку «Данные» (Д.1).
+    OpenTable(PathBuf),
     /// Открыть программой Windows (блокнот, просмотр картинок…).
     OpenFile(PathBuf),
     /// Показать в проводнике Windows.
@@ -116,9 +118,16 @@ impl Item {
         let meta = std::fs::metadata(&path).ok()?;
         let folder = meta.is_dir();
         let prefab = path.parent().is_some_and(|p| pf::file_name(p) == PREFABS);
-        let (mut kind, color) = kind_of(&name, folder, prefab && !folder);
-        if kind == "сцена" && is_space_scene(&path) {
-            kind = "сцена 3D";
+        let (mut kind, mut color) = kind_of(&name, folder, prefab && !folder);
+        if kind == "сцена" {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.contains("\"reyvec-space\"") {
+                kind = "сцена 3D";
+            } else if text.contains(&format!("\"{}\"", reyvec_data::FORMAT)) {
+                // Таблица данных (Д.1): двойной щелчок открывает «Данные».
+                kind = "таблица";
+                color = GOOD;
+            }
         }
         Some(Item {
             size: if folder { 0 } else { meta.len() },
@@ -303,7 +312,7 @@ impl Explorer {
         self.project.as_deref() == Some(p)
     }
 
-    /// Папки `scenes` и `assets` и сам проект: их не переименовывают и не удаляют.
+    /// Папки `scenes`, `assets`, `data` и сам проект: их не переименовывают и не удаляют.
     fn is_fixed(&self, p: &Path) -> bool {
         self.project
             .as_ref()
@@ -888,7 +897,14 @@ impl Explorer {
         }
         let name = pf::file_name(path).to_lowercase();
         let prefab = path.parent().is_some_and(|p| pf::file_name(p) == PREFABS);
-        let out = if name.ends_with(".luau") {
+        let table = name.ends_with(".ron")
+            && self
+                .project
+                .as_ref()
+                .is_some_and(|p| path.starts_with(p.join(ROOTS[2])));
+        let out = if table {
+            Out::OpenTable(path.to_path_buf())
+        } else if name.ends_with(".luau") {
             Out::OpenScript(path.to_path_buf())
         } else if is_shape(&name) {
             Out::OpenShape(path.to_path_buf())
@@ -3255,6 +3271,22 @@ mod tests {
     }
 
     /// Рамка мышью с пустого места выбирает плитки, которых коснулась.
+    /// Таблица данных из папки `data` подписана «таблица» и открывается во «Данных» (Д.1).
+    #[test]
+    fn data_table_opens_in_data_tab() {
+        let eda = reyvec_data::EXAMPLE
+            .iter()
+            .find(|(f, _)| *f == "eda.ron")
+            .unwrap()
+            .1;
+        let t = project(&[("data/eda.ron", eda)]);
+        let mut ex = Explorer::new(Some(&t.0));
+        let item = Item::read(t.0.join("data/eda.ron")).unwrap();
+        assert_eq!(item.kind, "таблица");
+        ex.open_item(&t.0.join("data/eda.ron"));
+        assert_eq!(ex.out, vec![Out::OpenTable(t.0.join("data/eda.ron"))]);
+    }
+
     #[test]
     fn band_selects_tiles() {
         let t = project(&[

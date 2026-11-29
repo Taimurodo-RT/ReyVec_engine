@@ -1,0 +1,626 @@
+//! Таблицы данных игры: всё, что много и однотипно и не меняется во время игры —
+//! предметы, враги, еда, умения. Как CastleDB у Dead Cells (docs/game-data.md): у каждой
+//! таблицы столбцы со строгими видами (число, текст, выбор из списка, ссылка на строку
+//! другой таблицы…), и проверка ловит то, что в таблицу вписали не так.
+//!
+//! Таблица — файл `data/<имя>.ron` проекта (можно в подпапках, имя таблицы — имя файла).
+//! Строка — запись с постоянным именем: `data.eda.yabloko.lechit` в скриптах.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// Версия формата файлов таблиц.
+pub const VERSION: u32 = 1;
+
+/// Таблица: `data/<имя>.ron`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub format: String,
+    #[serde(default = "version")]
+    pub version: u32,
+    /// Название для людей: «Еда».
+    #[serde(default)]
+    pub title: String,
+    /// Зачем таблица (видно над листом).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    pub columns: Vec<Column>,
+    #[serde(default)]
+    pub rows: Vec<Row>,
+}
+
+/// Столбец таблицы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Column {
+    /// Имя в коде: `lechit`.
+    pub id: String,
+    /// Название для людей: «Лечит».
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub kind: Kind,
+    /// Пустым быть нельзя.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub required: bool,
+    /// Подсказка к столбцу.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// Вид столбца: что в нём может стоять.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Kind {
+    /// Строка текста.
+    Text,
+    /// Целое число, можно с пределами.
+    Int {
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
+    },
+    /// Дробное число, можно с пределами.
+    Float {
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
+    },
+    /// Да или нет.
+    Bool,
+    /// Одно из списка.
+    Choice(Vec<String>),
+    /// Имя строки другой таблицы.
+    Ref(String),
+    /// Путь к файлу проекта (картинка, модель, звук).
+    Asset,
+    /// Цвет `#RRGGBB`.
+    Color,
+    /// Условие или формула Luau.
+    Code,
+    /// Имя из сюжета: персонаж, диалог, задание или переменная.
+    Story(StoryKind),
+    /// Вложенный список строк со своими столбцами (состав рецепта).
+    List(Vec<Column>),
+}
+
+/// Что именно из сюжета.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StoryKind {
+    Character,
+    Dialog,
+    Quest,
+    Var,
+}
+
+impl Kind {
+    /// Название вида для людей.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Text => "текст",
+            Kind::Int { .. } => "целое число",
+            Kind::Float { .. } => "дробное число",
+            Kind::Bool => "да / нет",
+            Kind::Choice(_) => "выбор из списка",
+            Kind::Ref(_) => "ссылка на таблицу",
+            Kind::Asset => "файл проекта",
+            Kind::Color => "цвет",
+            Kind::Code => "условие Luau",
+            Kind::Story(_) => "имя из сюжета",
+            Kind::List(_) => "вложенный список",
+        }
+    }
+
+    /// Пустое значение этого вида.
+    pub fn empty(&self) -> Value {
+        match self {
+            Kind::Int { .. } | Kind::Float { .. } => Value::Number(0.0),
+            Kind::Bool => Value::Bool(false),
+            Kind::List(_) => Value::List(Vec::new()),
+            _ => Value::Text(String::new()),
+        }
+    }
+}
+
+/// Значение в ячейке.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Value {
+    Bool(bool),
+    Number(f64),
+    Text(String),
+    List(Vec<BTreeMap<String, Value>>),
+}
+
+impl Value {
+    /// Пусто: пустой текст или пустой список.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Value::Text(t) => t.trim().is_empty(),
+            Value::List(l) => l.is_empty(),
+            _ => false,
+        }
+    }
+
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Value::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn as_number(&self) -> Option<f64> {
+        match self {
+            Value::Number(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+/// Строка таблицы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    /// Имя в коде: `yabloko`.
+    pub id: String,
+    #[serde(default)]
+    pub values: BTreeMap<String, Value>,
+}
+
+impl Table {
+    /// Новая таблица с одним столбцом «Название».
+    pub fn new(title: &str) -> Self {
+        Self {
+            format: FORMAT.into(),
+            version: VERSION,
+            title: title.into(),
+            note: String::new(),
+            columns: vec![Column {
+                id: "name".into(),
+                title: "Название".into(),
+                kind: Kind::Text,
+                required: false,
+                note: String::new(),
+            }],
+            rows: Vec::new(),
+        }
+    }
+
+    pub fn column(&self, id: &str) -> Option<&Column> {
+        self.columns.iter().find(|c| c.id == id)
+    }
+
+    pub fn row(&self, id: &str) -> Option<&Row> {
+        self.rows.iter().find(|r| r.id == id)
+    }
+
+    /// Значение ячейки или пустое значение вида столбца.
+    pub fn value(&self, row: &Row, col: &Column) -> Value {
+        row.values
+            .get(&col.id)
+            .cloned()
+            .unwrap_or_else(|| col.kind.empty())
+    }
+}
+
+/// `format` файла таблицы.
+pub const FORMAT: &str = "reyvec-table";
+
+fn version() -> u32 {
+    VERSION
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Ошибка или предупреждение в таблицах.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// Файл таблицы относительно `data/`.
+    pub file: String,
+    /// Строка (и столбец через `.`), пусто — вся таблица.
+    pub place: String,
+    pub text: String,
+    pub warning: bool,
+}
+
+impl Problem {
+    pub fn error(file: &str, place: &str, text: impl Into<String>) -> Self {
+        Self {
+            file: file.into(),
+            place: place.into(),
+            text: text.into(),
+            warning: false,
+        }
+    }
+
+    pub fn warning(file: &str, place: &str, text: impl Into<String>) -> Self {
+        Self {
+            warning: true,
+            ..Self::error(file, place, text)
+        }
+    }
+}
+
+/// Все таблицы проекта.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Data {
+    /// Имя таблицы → таблица.
+    pub tables: BTreeMap<String, Table>,
+    /// Имя таблицы → файл относительно `data/` (`predmety/eda.ron`).
+    pub files: BTreeMap<String, String>,
+}
+
+/// Имя в коде: латиница, цифры и `_`, не с цифры.
+pub fn valid_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Читает RON с расширением «Some можно не писать».
+pub fn parse_table(text: &str) -> Result<Table, String> {
+    let t: Table = ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(text)
+        .map_err(|e| e.to_string())?;
+    if t.format != FORMAT {
+        return Err(format!("это не таблица: format «{}»", t.format));
+    }
+    Ok(t)
+}
+
+/// Текст файла таблицы.
+pub fn write_table(t: &Table) -> String {
+    let cfg = ron::ser::PrettyConfig::new()
+        .struct_names(false)
+        .indentor("    ".to_string());
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .to_string_pretty(t, cfg)
+        .unwrap_or_default()
+}
+
+/// Имя таблицы по файлу: `predmety/eda.ron` → `eda`.
+pub fn table_id(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    name.strip_suffix(".ron").unwrap_or(name).to_string()
+}
+
+impl Data {
+    /// Читает таблицы из текстов «путь в `data/` → содержимое» и проверяет их.
+    pub fn from_texts(files: &[(&str, &str)]) -> (Data, Vec<Problem>) {
+        let mut data = Data::default();
+        let mut problems = Vec::new();
+        for (path, text) in files {
+            let rel = path.replace('\\', "/");
+            let id = table_id(&rel);
+            match parse_table(text) {
+                Ok(t) => {
+                    if let Some(other) = data.files.get(&id) {
+                        problems.push(Problem::error(
+                            &rel,
+                            "",
+                            format!("таблица «{id}» уже есть: {other}"),
+                        ));
+                        continue;
+                    }
+                    data.files.insert(id.clone(), rel);
+                    data.tables.insert(id, t);
+                }
+                Err(e) => problems.push(Problem::error(&rel, "", e)),
+            }
+        }
+        problems.extend(data.check());
+        (data, problems)
+    }
+
+    /// Читает папку `data/` (и подпапки). Нет папки — пусто, без ошибок.
+    pub fn load_dir(dir: &Path) -> (Data, Vec<Problem>) {
+        fn walk(dir: &Path, base: &Path, depth: usize, out: &mut Vec<(String, String)>) {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
+            let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            paths.sort();
+            for p in paths {
+                if p.is_dir() {
+                    if depth < 6 {
+                        walk(&p, base, depth + 1, out);
+                    }
+                } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron"))
+                    && let Ok(text) = std::fs::read_to_string(&p)
+                {
+                    let rel = p
+                        .strip_prefix(base)
+                        .unwrap_or(&p)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    out.push((rel, text));
+                }
+            }
+        }
+        let mut texts = Vec::new();
+        walk(dir, dir, 0, &mut texts);
+        let refs: Vec<(&str, &str)> = texts
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        Data::from_texts(&refs)
+    }
+
+    /// Файл таблицы относительно `data/`.
+    pub fn file(&self, table: &str) -> String {
+        self.files
+            .get(table)
+            .cloned()
+            .unwrap_or_else(|| format!("{table}.ron"))
+    }
+
+    /// Проверка: имена, виды значений, пределы, обязательные поля, ссылки.
+    pub fn check(&self) -> Vec<Problem> {
+        let mut out = Vec::new();
+        for (id, t) in &self.tables {
+            let file = self.file(id);
+            if !valid_id(id) {
+                out.push(Problem::error(
+                    &file,
+                    "",
+                    format!("имя таблицы «{id}»: только латиница, цифры и _"),
+                ));
+            }
+            self.check_columns(&file, "", &t.columns, &mut out);
+            let mut seen = BTreeSet::new();
+            for r in &t.rows {
+                if !valid_id(&r.id) {
+                    out.push(Problem::error(
+                        &file,
+                        &r.id,
+                        format!("имя строки «{}»: только латиница, цифры и _", r.id),
+                    ));
+                }
+                if !seen.insert(r.id.as_str()) {
+                    out.push(Problem::error(&file, &r.id, "две строки с одним именем"));
+                }
+                self.check_values(&file, &r.id, &t.columns, &r.values, &mut out);
+            }
+        }
+        out
+    }
+
+    fn check_columns(&self, file: &str, place: &str, cols: &[Column], out: &mut Vec<Problem>) {
+        let mut seen = BTreeSet::new();
+        for c in cols {
+            let at = join(place, &c.id);
+            if !valid_id(&c.id) {
+                out.push(Problem::error(
+                    file,
+                    &at,
+                    format!("имя столбца «{}»: только латиница, цифры и _", c.id),
+                ));
+            }
+            if !seen.insert(c.id.as_str()) {
+                out.push(Problem::error(file, &at, "два столбца с одним именем"));
+            }
+            match &c.kind {
+                Kind::Ref(t) if !self.tables.contains_key(t) => {
+                    out.push(Problem::error(file, &at, format!("нет таблицы «{t}»")));
+                }
+                Kind::Choice(list) if list.is_empty() => {
+                    out.push(Problem::warning(file, &at, "в списке выбора пусто"));
+                }
+                Kind::List(inner) => self.check_columns(file, &at, inner, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn check_values(
+        &self,
+        file: &str,
+        row: &str,
+        cols: &[Column],
+        values: &BTreeMap<String, Value>,
+        out: &mut Vec<Problem>,
+    ) {
+        for key in values.keys() {
+            if !cols.iter().any(|c| c.id == *key) {
+                out.push(Problem::warning(
+                    file,
+                    &join(row, key),
+                    format!("нет столбца «{key}»: значение лишнее"),
+                ));
+            }
+        }
+        for c in cols {
+            let at = join(row, &c.id);
+            let Some(v) = values.get(&c.id) else {
+                if c.required {
+                    out.push(Problem::error(file, &at, "пусто, а столбец обязательный"));
+                }
+                continue;
+            };
+            if c.required && v.is_empty() {
+                out.push(Problem::error(file, &at, "пусто, а столбец обязательный"));
+            }
+            if let Some(e) = self.value_problem(&c.kind, v) {
+                out.push(Problem::error(file, &at, e));
+            }
+            if let (Kind::List(inner), Value::List(items)) = (&c.kind, v) {
+                for (i, item) in items.iter().enumerate() {
+                    self.check_values(file, &format!("{at}.{}", i + 1), inner, item, out);
+                }
+            }
+        }
+    }
+
+    /// Что не так со значением для этого вида столбца.
+    pub fn value_problem(&self, kind: &Kind, v: &Value) -> Option<String> {
+        let range = |n: f64, min: &Option<f64>, max: &Option<f64>| {
+            if min.is_some_and(|m| n < m) {
+                Some(format!("{n} меньше {}", min.unwrap_or_default()))
+            } else if max.is_some_and(|m| n > m) {
+                Some(format!("{n} больше {}", max.unwrap_or_default()))
+            } else {
+                None
+            }
+        };
+        match (kind, v) {
+            (Kind::Int { min, max }, Value::Number(n)) => {
+                if n.fract() != 0.0 {
+                    Some(format!("{n} — не целое"))
+                } else {
+                    range(*n, min, max)
+                }
+            }
+            (Kind::Float { min, max }, Value::Number(n)) => range(*n, min, max),
+            (Kind::Int { .. } | Kind::Float { .. }, _) => Some("здесь нужно число".into()),
+            (Kind::Bool, Value::Bool(_)) => None,
+            (Kind::Bool, _) => Some("здесь нужно да или нет".into()),
+            (Kind::List(_), Value::List(_)) => None,
+            (Kind::List(_), _) => Some("здесь нужен список".into()),
+            (_, Value::Text(t)) => match kind {
+                Kind::Choice(list) if !t.is_empty() && !list.contains(t) => {
+                    Some(format!("«{t}» нет в списке выбора"))
+                }
+                Kind::Ref(table) if !t.is_empty() => match self.tables.get(table) {
+                    Some(tt) if tt.row(t).is_none() => {
+                        Some(format!("в таблице «{table}» нет строки «{t}»"))
+                    }
+                    _ => None,
+                },
+                Kind::Color if !t.is_empty() && !is_color(t) => {
+                    Some(format!("«{t}» — не цвет, нужно #RRGGBB"))
+                }
+                _ => None,
+            },
+            (_, _) => Some("здесь нужен текст".into()),
+        }
+    }
+
+    /// Кто ссылается на строку `row` таблицы `table`: (таблица, строка, столбец).
+    pub fn refs_to(&self, table: &str, row: &str) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        for (tid, t) in &self.tables {
+            for r in &t.rows {
+                collect_refs(
+                    &t.columns,
+                    &r.values,
+                    table,
+                    row,
+                    &r.id,
+                    &mut |place, col| {
+                        out.push((tid.clone(), place.to_string(), col.to_string()));
+                    },
+                );
+            }
+        }
+        out
+    }
+}
+
+fn collect_refs(
+    cols: &[Column],
+    values: &BTreeMap<String, Value>,
+    table: &str,
+    row: &str,
+    place: &str,
+    found: &mut dyn FnMut(&str, &str),
+) {
+    for c in cols {
+        match (&c.kind, values.get(&c.id)) {
+            (Kind::Ref(t), Some(Value::Text(v))) if t == table && v == row => found(place, &c.id),
+            (Kind::List(inner), Some(Value::List(items))) => {
+                for item in items {
+                    collect_refs(inner, item, table, row, place, found);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn join(a: &str, b: &str) -> String {
+    if a.is_empty() {
+        b.to_string()
+    } else {
+        format!("{a}.{b}")
+    }
+}
+
+fn is_color(t: &str) -> bool {
+    t.len() == 7 && t.starts_with('#') && t[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Пример для проекта движка: еда и предметы (как таблица еды у Dead Cells).
+pub const EXAMPLE: &[(&str, &str)] = &[
+    ("eda.ron", include_str!("../../../data/eda.ron")),
+    ("predmety.ron", include_str!("../../../data/predmety.ron")),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_reads_without_problems() {
+        let (d, problems) = Data::from_texts(EXAMPLE);
+        assert!(problems.is_empty(), "{problems:#?}");
+        let eda = &d.tables["eda"];
+        let yabloko = eda.row("yabloko").expect("яблоко");
+        assert_eq!(yabloko.values["lechit"], Value::Number(10.0));
+        // На «муку» ссылается состав пирога.
+        assert_eq!(
+            d.refs_to("predmety", "muka"),
+            vec![("eda".into(), "pirog".into(), "chto".into())]
+        );
+    }
+
+    #[test]
+    fn write_and_read_back() {
+        let (d, _) = Data::from_texts(EXAMPLE);
+        for t in d.tables.values() {
+            let text = write_table(t);
+            assert_eq!(&parse_table(&text).unwrap(), t, "{text}");
+        }
+    }
+
+    #[test]
+    fn check_finds_mistakes() {
+        let (mut d, _) = Data::from_texts(EXAMPLE);
+        let eda = d.tables.get_mut("eda").unwrap();
+        let r = &mut eda.rows[0];
+        r.values.insert("lechit".into(), Value::Number(2.5));
+        r.values.insert("vid".into(), Value::Text("kamen".into()));
+        r.values.insert("lishnee".into(), Value::Bool(true));
+        eda.rows.push(eda.rows[0].clone());
+        let texts: Vec<String> = d.check().into_iter().map(|p| p.text).collect();
+        let has = |s: &str| texts.iter().any(|t| t.contains(s));
+        assert!(has("не целое"), "{texts:?}");
+        assert!(has("нет в списке"), "{texts:?}");
+        assert!(has("лишнее"), "{texts:?}");
+        assert!(has("две строки"), "{texts:?}");
+        // Битая ссылка.
+        let p = d.tables.get_mut("predmety").unwrap();
+        p.rows.retain(|r| r.id != "muka");
+        assert!(
+            d.check()
+                .iter()
+                .any(|p| p.text.contains("нет строки «muka»"))
+        );
+    }
+
+    #[test]
+    fn ids() {
+        assert!(valid_id("yabloko_2"));
+        assert!(!valid_id("Яблоко"));
+        assert!(!valid_id("2a"));
+        assert_eq!(table_id("predmety/eda.ron"), "eda");
+    }
+}
