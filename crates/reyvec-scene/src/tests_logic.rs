@@ -1525,3 +1525,74 @@ fn own_actions_in_scene_file_are_checked() {
     let many: Vec<String> = (0..17).map(|i| format!("(name: \"д{i}\")")).collect();
     assert!(scene(&many.join(", ")).contains("можно до 16"));
 }
+
+/// Сюжет с одним коротким диалогом «test.privet» для проверок Л.4.
+fn talk_dir(name: &str) -> std::path::PathBuf {
+    let dir = story_dir(&format!("talk-{name}"));
+    std::fs::create_dir_all(dir.join("story/dialogs")).unwrap();
+    std::fs::write(
+        dir.join("story/dialogs/test.privet.ron"),
+        r#"(format: "reyvec-dialog", version: 1, id: "test.privet", title: "Привет",
+            nodes: [Line(id: "a", at: (0, 0), who: "hero", text: "Привет!", next: "k"),
+                    End(id: "k", at: (300, 0))])"#,
+    )
+    .unwrap();
+    dir
+}
+
+fn talking(w: &SceneWorld) -> bool {
+    reyvec_script::talking(&w.story().unwrap())
+}
+
+/// Л.4: NPC с `talk` заговаривает по «Взять» рядом и сам — от провода `Talk`.
+#[test]
+fn npc_talks_by_key_nearby_and_by_wire_from_a_zone() {
+    let npc = r##"(name: "кузнец", at: (-0.6, -0.6), touch: (0.5, 0.6), talk: "test.privet"),
+            (name: "порог", at: (1.2, -0.6), zone: (size: (0.4, 0.6)),
+                wires: [(on: Entered, to: "кузнец", do: Talk)])"##;
+    let dir = talk_dir("key");
+    let mut w = scene_in(&dir, npc, &[]);
+    let mut t = run(&mut w, 0.0, 0.3);
+    // Далеко от кузнеца «Взять» разговор не начинает.
+    t = grab(&mut w, t);
+    assert!(!talking(&w));
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.1);
+    grab(&mut w, t);
+    assert!(talking(&w), "герой рядом нажал «Взять»");
+    {
+        let s = w.story().unwrap();
+        let h = lock_story(&s);
+        assert!(h.problems.is_empty(), "{:?}", h.problems);
+        assert!(h.state.talked.contains("test.privet"));
+    }
+    // Вошёл в зону — кузнец заговорил сам.
+    let mut w = scene_in(&dir, npc, &[]);
+    let t = run(&mut w, 0.0, 0.3);
+    assert!(!talking(&w));
+    stand(&mut w, 1.2, 1.0);
+    run(&mut w, t, 0.2);
+    assert!(talking(&w), "зона «порог» сказала кузнецу «заговорить»");
+}
+
+#[test]
+fn talk_names_mistakes() {
+    let e = scene(r##"(name: "кузнец", talk: "test.privet")"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("сюжета нет"), "{e}");
+    let dir = talk_dir("bad");
+    let built = |nodes: &str| {
+        let text = format!("(format: \"reyvec-scene\", version: 1, nodes: [{nodes}])");
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+            .err()
+            .unwrap()
+            .to_string()
+    };
+    let e = built(r##"(name: "кузнец", talk: "test.privt")"##);
+    assert!(e.contains("«test.privt» — такого диалога нет"), "{e}");
+    let e =
+        built(r##"(name: "плита", button: (), wires: [(on: Pressed, to: "плита", do: Talk)])"##);
+    assert!(e.contains("предмета с разговором"), "{e}");
+}

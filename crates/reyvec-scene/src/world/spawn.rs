@@ -292,6 +292,11 @@ impl Spawner<'_> {
         }
         let (center, half) = super::props::touch_box(n);
         self.world.entity_mut(me).insert(TouchArea(center, half));
+        if let Some(dialog) = &n.talk {
+            self.world
+                .entity_mut(me)
+                .insert(super::signals::Talker(dialog.clone()));
+        }
         if let Some(h) = Hazard::of(n) {
             self.world.entity_mut(me).insert((h, Dynamic));
         }

@@ -34,7 +34,7 @@ fn example_folder_matches_embedded() {
             .filter(|(p, _)| p.starts_with("characters/"))
             .count()
     );
-    assert_eq!(story.dialogs.len(), 3);
+    assert_eq!(story.dialogs.len(), 4);
     assert_eq!(story.quests.len(), 2);
     assert!(story.lang.contains_key("en"));
 }

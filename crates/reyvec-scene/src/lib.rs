@@ -371,6 +371,11 @@ pub struct NodeDesc {
     /// предмет — `[(when: "quest.dver.state == 'done'", do: Show)]`.
     #[serde(default)]
     pub story: Vec<StoryLinkDesc>,
+    /// Разговор (Л.4): имя диалога сюжета (`"kuznec.privet"`). Герой касается предмета и
+    /// нажимает «Взять» (E) — начинается этот диалог; провод `Talk` начинает его сам
+    /// («вошёл в комнату — NPC заговорил»).
+    #[serde(default)]
+    pub talk: Option<String>,
 }
 
 /// Платформа по пути: точки — сдвиги от места предмета (первая обычно `(0, 0)`),
@@ -600,6 +605,8 @@ pub enum WireAction {
     Uncount,
     /// Счётчик снова с начального числа (9.11).
     Reset,
+    /// Начать разговор предмета (Л.4): его диалог из `talk`.
+    Talk,
 }
 
 impl WireAction {
@@ -615,6 +622,7 @@ impl WireAction {
             Self::Signal => Some("script"),
             Self::Start | Self::Stop => Some("path"),
             Self::Count | Self::Uncount | Self::Reset => Some("counter"),
+            Self::Talk => Some("talk"),
             Self::Show | Self::Hide => None,
         }
     }
@@ -1361,6 +1369,7 @@ impl NodeDesc {
             counter: None,
             part: None,
             story: Vec::new(),
+            talk: None,
         }
     }
 

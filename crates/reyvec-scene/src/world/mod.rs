@@ -67,7 +67,7 @@ pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveI
 use script_api::{script_commands, script_view};
 use scripts::*;
 pub use signals::{Button, Checkpoint, Counter, Door, Mover};
-use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, travel};
+use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_key, travel};
 use spawn::*;
 
 /// Мир сцены: сущности из файла и расписание систем.
@@ -227,6 +227,7 @@ impl SceneWorld {
             counter: None,
             part: None,
             story: Vec::new(),
+            talk: None,
         };
         spawner.node(&root, None, "сцена")?;
         let entities = spawner.entities;
@@ -243,6 +244,7 @@ impl SceneWorld {
         signals::resolve(&mut world)?;
         // Связи с сюжетом (9.14): сюжет есть, условия разбираются.
         signals::check_story_links(&mut world)?;
+        signals::check_talkers(&mut world)?;
         // Точка появления (9.11): управляемый герой стоит ногами на её месте (остальные —
         // там, где они в файле).
         if let Some(n) = file.nodes.iter().find(|n| n.start) {
@@ -263,6 +265,7 @@ impl SceneWorld {
                 travel,
                 propagate,
                 gather_solids,
+                talk_by_key,
                 play,
                 hazards,
                 signals,
