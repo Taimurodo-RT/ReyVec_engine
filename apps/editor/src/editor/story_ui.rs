@@ -263,6 +263,8 @@ pub(crate) struct StoryUi {
     quest_lanes: bool,
     /// Какие сцены подключают скрипты проекта (уровни на схеме).
     levels: BTreeMap<PathBuf, Vec<PathBuf>>,
+    /// Предметы сцен с разговором (Сх.4): уровень → предмет → диалог на схеме.
+    talkers: Vec<schema::Talker>,
     /// «Избранное» развёрнуто.
     fav_open: bool,
     /// Высота развёрнутого «Избранного».
@@ -317,6 +319,7 @@ impl Default for StoryUi {
             schema_big: false,
             quest_lanes: false,
             levels: BTreeMap::new(),
+            talkers: Vec::new(),
             tree_todo: Vec::new(),
             fav_open: false,
             fav_h: tree::FAV_H,

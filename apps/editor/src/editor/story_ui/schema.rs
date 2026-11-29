@@ -26,6 +26,52 @@ pub(super) enum SNode {
     Var(String),
     Script(PathBuf),
     Level(PathBuf),
+    /// Предмет уровня с разговором (Сх.4): сцена и имя предмета.
+    Npc(PathBuf, String),
+}
+
+/// Предмет сцены с разговором (Сх.4, поле `talk`): сцена, имя предмета, диалог.
+pub(super) type Talker = (PathBuf, String, String);
+
+/// Предметы с разговором во всех сценах папки `scenes/` проекта.
+pub(super) fn project_talkers(project: &Path) -> Vec<Talker> {
+    fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk_dir(&p, out);
+            } else if p.extension().is_some_and(|x| x == "ron") {
+                out.push(p);
+            }
+        }
+    }
+    fn walk_nodes(nodes: &[reyvec_scene::NodeDesc], level: &Path, out: &mut Vec<Talker>) {
+        for n in nodes {
+            if let Some(d) = &n.talk {
+                out.push((level.to_path_buf(), n.name.clone(), d.clone()));
+            }
+            walk_nodes(&n.children, level, out);
+        }
+    }
+    let mut files = Vec::new();
+    walk_dir(&project.join("scenes"), &mut files);
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        if !text.contains("talk") {
+            continue;
+        }
+        if let Ok(file) = reyvec_scene::SceneFile::parse_in(&text, f.parent()) {
+            walk_nodes(&file.nodes, &f, &mut out);
+        }
+    }
+    out
 }
 
 /// Связь: `from` → `to`, чем именно.
@@ -50,6 +96,7 @@ pub(super) fn edges(
     s: &Story,
     scripts: &[Script],
     levels: &BTreeMap<PathBuf, Vec<PathBuf>>,
+    talkers: &[Talker],
 ) -> Vec<Edge> {
     let mut out = Vec::new();
     let mut add = |from: SNode, to: SNode, what: &str| {
@@ -202,6 +249,19 @@ pub(super) fn edges(
             }
         }
     }
+    // Сх.4: уровень → предмет → диалог без чтения кода.
+    for (level, name, dialog) in talkers {
+        if !s.dialogs.contains_key(dialog) {
+            continue;
+        }
+        let npc = SNode::Npc(level.clone(), name.clone());
+        add(SNode::Level(level.clone()), npc.clone(), "предмет");
+        add(
+            npc,
+            SNode::Note(Item::Dialog(dialog.clone())),
+            "заговаривает",
+        );
+    }
     out
 }
 
@@ -297,6 +357,7 @@ pub(super) fn kind_of(n: &SNode) -> (&'static str, Color32) {
         SNode::Var(_) => ("переменная", SELECT),
         SNode::Script(_) => ("скрипт", KIND_SCRIPT),
         SNode::Level(_) => ("уровень", KIND_PLAYER),
+        SNode::Npc(..) => ("предмет", FILE_SHAPE),
     }
 }
 
@@ -314,6 +375,7 @@ impl StoryUi {
             SNode::Note(it) => item_title(&self.story, it),
             SNode::Var(v) => v.clone(),
             SNode::Script(p) | SNode::Level(p) => file(p),
+            SNode::Npc(_, name) => name.clone(),
         }
     }
 
@@ -333,6 +395,11 @@ impl StoryUi {
             .loaded_for
             .as_deref()
             .map(|p| script_levels(p, &self.scripts))
+            .unwrap_or_default();
+        self.talkers = self
+            .loaded_for
+            .as_deref()
+            .map(project_talkers)
             .unwrap_or_default();
     }
 
@@ -374,7 +441,7 @@ impl StoryUi {
             muted(ui, "Откройте заметку");
             return;
         };
-        let all = edges(&self.story, &self.scripts, &self.levels);
+        let all = edges(&self.story, &self.scripts, &self.levels, &self.talkers);
         let lay = layout(&all, &center, self.schema_hops);
         if lay.columns.len() == 1 {
             muted(ui, "Ни с чем не связано");
@@ -624,7 +691,7 @@ impl StoryUi {
                 }
                 SNode::Var(_) => self.open(Item::Vars, false),
                 SNode::Script(p) => self.out.push(StoryOut::OpenScript(p, 1)),
-                SNode::Level(p) => self.out.push(StoryOut::OpenLevel(p)),
+                SNode::Level(p) | SNode::Npc(p, _) => self.out.push(StoryOut::OpenLevel(p)),
             }
         }
     }
@@ -659,7 +726,12 @@ mod tests {
         )];
         let mut levels = BTreeMap::new();
         levels.insert(script.clone(), vec![PathBuf::from("scenes/first-room.ron")]);
-        let all = edges(&s, &scripts, &levels);
+        let talkers = vec![(
+            PathBuf::from("scenes/logic-room.ron"),
+            "Петька".to_string(),
+            "uchenik.privet".to_string(),
+        )];
+        let all = edges(&s, &scripts, &levels, &talkers);
         let ruda = SNode::Note(Item::Dialog("kuznec.ruda".into()));
         let has = |a: &SNode, b: &SNode, w: &str| {
             all.iter()
@@ -677,6 +749,18 @@ mod tests {
             "говорит"
         ));
         assert!(has(&SNode::Script(script.clone()), &ruda, "начинает"));
+        // Сх.4: предмет с разговором — без скрипта.
+        let petka = SNode::Npc("scenes/logic-room.ron".into(), "Петька".into());
+        assert!(has(
+            &SNode::Level("scenes/logic-room.ron".into()),
+            &petka,
+            "предмет"
+        ));
+        assert!(has(
+            &petka,
+            &SNode::Note(Item::Dialog("uchenik.privet".into())),
+            "заговаривает"
+        ));
         assert!(has(
             &SNode::Level("scenes/first-room.ron".into()),
             &SNode::Script(script),
