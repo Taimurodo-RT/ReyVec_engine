@@ -1,0 +1,134 @@
+//! Отладочный показ сцены 2D (9.19): что видит физика и куда идут провода логики.
+//!
+//! Отрезки форм, сочленений и касаний даёт физика
+//! ([`reyvec_game::physics::Physics::debug_lines`]). Сцена добавляет то, чего Rapier не
+//! знает: прямоугольники героев и врагов (у них свой контроллер), кнопки и зоны, провода
+//! от предмета к цели (только что сработавший светится) и подписи деталей логики с их
+//! состоянием.
+
+use super::signals::Sender;
+use super::*;
+use crate::Signal;
+use reyvec_game::debug_view::{DebugKind, DebugLines, Line2};
+
+/// Длина стрелки касания, единиц сцены (герой ростом около 0,28).
+const CONTACT_LEN: f32 = 0.06;
+
+/// Провод светится столько шагов логики после сигнала (секунда).
+const WIRE_FLASH_STEPS: u64 = 60;
+
+/// Отладочный показ сцены 2D.
+#[derive(Clone, Debug, Default)]
+pub struct SceneDebug {
+    pub lines: DebugLines<Line2>,
+    /// Над деталью логики: где и что написать — имя и состояние.
+    pub labels: Vec<([f32; 2], String)>,
+}
+
+fn rect(out: &mut Vec<Line2>, a: Aabb, kind: DebugKind) {
+    let [x0, y0] = a.min.map(|v| v as f32);
+    let [x1, y1] = a.max.map(|v| v as f32);
+    let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    for i in 0..4 {
+        out.push(Line2 {
+            a: p[i],
+            b: p[(i + 1) % 4],
+            kind,
+        });
+    }
+}
+
+fn center(g: &GlobalPlacement) -> [f32; 2] {
+    let c = g.affine.translation();
+    [c.x as f32, c.y as f32]
+}
+
+impl SceneWorld {
+    /// Отладочный показ (9.19): формы физики, касания, герои, кнопки, зоны, провода и
+    /// подписи. Считается только по запросу (F6 в песочнице).
+    pub fn debug_view(&mut self) -> SceneDebug {
+        let mut lines = self
+            .world
+            .resource::<PhysicsRes>()
+            .physics
+            .debug_lines(CONTACT_LEN);
+        let mut labels = Vec::new();
+
+        let mut q = self.world.query::<&Player>();
+        for p in q.iter(&self.world) {
+            rect(
+                &mut lines.lines,
+                p.body.bounds(&p.tuning),
+                DebugKind::Walker,
+            );
+        }
+        let mut q = self.world.query::<(&Zone, &GlobalPlacement)>();
+        for (z, g) in q.iter(&self.world) {
+            rect(&mut lines.lines, z.area(g), DebugKind::Sensor);
+        }
+        let mut q = self
+            .world
+            .query::<(&Button, &GlobalPlacement, &Placement, Option<&Name>)>();
+        for (b, g, p, name) in q.iter(&self.world) {
+            rect(&mut lines.lines, b.area(g, p), DebugKind::Sensor);
+            if let Some(n) = name {
+                let state = if b.pressed {
+                    "нажата"
+                } else {
+                    "отпущена"
+                };
+                labels.push((center(g), format!("{}: {state}", n.as_str())));
+            }
+        }
+        let mut q = self
+            .world
+            .query::<(&Door, &GlobalPlacement, Option<&Name>)>();
+        for (d, g, name) in q.iter(&self.world) {
+            if let Some(n) = name {
+                let state = match (d.open, d.want) {
+                    (o, _) if o >= 1.0 => "открыта",
+                    (o, _) if o <= 0.0 && !d.want => "закрыта",
+                    (_, true) => "открывается",
+                    _ => "закрывается",
+                };
+                labels.push((center(g), format!("{}: {state}", n.as_str())));
+            }
+        }
+
+        // Провода: от предмета к каждой цели; сработавший недавно — светится.
+        let step = self.world.resource::<Events>().step;
+        let recent: Vec<(Entity, Signal)> = self
+            .world
+            .resource::<Logic>()
+            .recent
+            .iter()
+            .filter(|(s, ..)| s + WIRE_FLASH_STEPS >= step)
+            .map(|&(_, e, sig)| (e, sig))
+            .collect();
+        let mut q = self.world.query::<(Entity, &Sender, &GlobalPlacement)>();
+        let senders: Vec<_> = q
+            .iter(&self.world)
+            .map(|(e, s, g)| (e, s.wires.clone(), s.targets.clone(), center(g)))
+            .collect();
+        for (e, wires, targets, from) in senders {
+            for (w, targets) in wires.iter().zip(&targets) {
+                let live = recent.contains(&(e, w.on));
+                for &t in targets {
+                    let Some(g) = self.world.get::<GlobalPlacement>(t) else {
+                        continue;
+                    };
+                    lines.lines.push(Line2 {
+                        a: from,
+                        b: center(g),
+                        kind: if live {
+                            DebugKind::WireLive
+                        } else {
+                            DebugKind::Wire
+                        },
+                    });
+                }
+            }
+        }
+        SceneDebug { lines, labels }
+    }
+}

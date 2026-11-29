@@ -7,6 +7,7 @@ mod app;
 mod close_up;
 mod console;
 mod controls;
+mod debug_view;
 mod field_bench;
 mod fly;
 pub mod for_editor;

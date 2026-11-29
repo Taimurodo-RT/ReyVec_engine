@@ -22,6 +22,7 @@
 pub mod anim;
 pub mod combat;
 pub mod controller;
+pub mod debug_view;
 pub mod form;
 pub mod input;
 pub mod obstacle;

@@ -37,7 +37,7 @@ const PLATE_REACH: f64 = 0.01;
 
 impl Button {
     /// Прямоугольник кнопки в мире — на месте из файла, без проседания.
-    fn area(&self, g: &GlobalPlacement, place: &Placement) -> Aabb {
+    pub(super) fn area(&self, g: &GlobalPlacement, place: &Placement) -> Aabb {
         let a = area_in(g, [0.0, 0.0], self.half);
         let dy = (self.base.at[1] - place.at[1]) * g.scale;
         Aabb {

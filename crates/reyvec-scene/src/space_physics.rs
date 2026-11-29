@@ -15,6 +15,7 @@
 //! модели (glTF) телам пока не мешают — они для физики пустое место.
 
 use glam::{EulerRot, Mat3, Quat, Vec3};
+use reyvec_game::debug_view::{DebugKind, DebugLines, Line3};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::shape_mesh::{MeshSettings, mesh_program};
 use reyvec_sdf::space_file::ObjectEntry;
@@ -61,6 +62,8 @@ pub struct SpacePhysics {
     /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
     pending: Vec<(f32, usize, Wire3Action)>,
     events: Vec<Event3>,
+    /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
+    flash: Vec<f32>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
     fixed: usize,
     meshes: usize,
@@ -262,6 +265,22 @@ impl Part {
         }
     }
 
+    /// Состояние для подписи отладочного показа.
+    fn state(&self) -> &'static str {
+        match self.kind {
+            PartKind::Button { pressed: true, .. } => "нажата",
+            PartKind::Button { .. } => "отпущена",
+            PartKind::Door { amount, .. } if amount >= 1.0 => "открыта",
+            PartKind::Door { amount, .. } if amount <= 0.0 => "закрыта",
+            PartKind::Door { opening: true, .. } => "открывается",
+            PartKind::Door { .. } => "закрывается",
+            PartKind::Belt { on: true, .. } => "едет",
+            PartKind::Belt { .. } => "стоит",
+            PartKind::Motor { on: true, .. } => "крутится",
+            PartKind::Motor { .. } => "стоит",
+        }
+    }
+
     fn moving(&self) -> bool {
         match self.kind {
             PartKind::Door {
@@ -278,6 +297,17 @@ impl Part {
 pub struct Event3 {
     pub name: String,
     pub signal: Signal3,
+}
+
+/// Сколько секунд провод светится после сигнала в отладочном показе (9.19).
+pub const WIRE_FLASH: f32 = 1.0;
+
+/// Отладочный показ сцены «3D» (9.19): отрезки физики и проводов, подписи деталей.
+#[derive(Clone, Debug, Default)]
+pub struct SpaceDebug {
+    pub lines: DebugLines<Line3>,
+    /// Над деталью логики: где (м) и что написать — имя и состояние.
+    pub labels: Vec<([f32; 3], String)>,
 }
 
 /// Как далеко дотягивается E (9.17б), м от глаз.
@@ -303,6 +333,7 @@ impl SpacePhysics {
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
+            flash: Vec::new(),
             events: Vec::new(),
             fixed: 0,
             meshes: 0,
@@ -446,6 +477,9 @@ impl SpacePhysics {
 
     /// Логика кадра (9.17б): плиты, отложенные провода, двери.
     fn logic(&mut self, dt: f32) {
+        for f in &mut self.flash {
+            *f = (*f - dt).max(0.0);
+        }
         for k in 0..self.parts.len() {
             if let PartKind::Button {
                 mode: Button3Mode::Plate,
@@ -540,13 +574,16 @@ impl SpacePhysics {
             name: self.parts[k].name.clone(),
             signal,
         });
+        self.flash.resize(self.wires.len(), 0.0);
         let wires: Vec<_> = self
             .wires
             .iter()
-            .filter(|w| w.0 == k && w.1 == signal)
-            .map(|w| (w.2, w.3, w.4))
+            .enumerate()
+            .filter(|(_, w)| w.0 == k && w.1 == signal)
+            .map(|(n, w)| (n, w.2, w.3, w.4))
             .collect();
-        for (target, action, after) in wires {
+        for (n, target, action, after) in wires {
+            self.flash[n] = WIRE_FLASH;
             if after > 0.0 {
                 self.pending.push((after, target, action));
             } else {
@@ -597,6 +634,45 @@ impl SpacePhysics {
         }
         self.signal(k, signal);
         Some(self.parts[k].name.clone())
+    }
+
+    /// Отладочный показ (9.19): формы тел ближе `radius` к `eye`, касания, человечек,
+    /// провода логики (только что сработавший светится [`WIRE_FLASH`] секунд) и
+    /// подписи деталей с их состоянием.
+    pub fn debug_view(&self, eye: [f32; 3], radius: f32) -> SpaceDebug {
+        let mut lines = self.world.debug_lines(eye, radius);
+        let at = |k: usize| self.world.place(self.parts[k].id).map(|(p, _)| p);
+        for (n, w) in self.wires.iter().enumerate() {
+            let (Some(a), Some(b)) = (at(w.0), at(w.2)) else {
+                continue;
+            };
+            let live = self.flash.get(n).is_some_and(|&f| f > 0.0);
+            lines.lines.push(Line3 {
+                a,
+                b,
+                kind: if live {
+                    DebugKind::WireLive
+                } else {
+                    DebugKind::Wire
+                },
+            });
+        }
+        let labels = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(k, p)| {
+                let a = at(k)?;
+                let near = Vec3::from_array(a).distance(Vec3::from_array(eye)) <= radius;
+                near.then(|| {
+                    (
+                        [a[0], a[1] + 0.25, a[2]],
+                        format!("{}: {}", p.name, p.state()),
+                    )
+                })
+            })
+            .collect();
+        SpaceDebug { lines, labels }
     }
 
     /// Сигналы деталей с прошлого вызова.
@@ -1285,5 +1361,44 @@ mod tests {
         ))
         .unwrap_err();
         assert!(e.contains("density"), "{e}");
+    }
+
+    #[test]
+    fn debug_view_lights_the_wire_and_names_states() {
+        let s = scene(
+            r#"(name: "свет", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
+                   button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Open)]),
+               (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
+               (name: "ящик", material: "м", at: (1.0, 0.5, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ())"#,
+        );
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        run(&mut p, 0.1);
+        let eye = [0.0, 1.0, 2.0];
+        let v = p.debug_view(eye, 20.0);
+        assert_eq!(v.lines.count(DebugKind::Wire), 1, "провод молчит");
+        assert_eq!(v.lines.count(DebugKind::WireLive), 0);
+        assert!(v.lines.count(DebugKind::Moving) + v.lines.count(DebugKind::Asleep) >= 12);
+        assert!(v.lines.count(DebugKind::Kinematic) >= 12, "дверь");
+        assert!(
+            v.labels.iter().any(|(_, t)| t == "дверь: закрыта"),
+            "{:?}",
+            v.labels
+        );
+        assert!(v.labels.iter().any(|(_, t)| t == "свет: отпущена"));
+        assert_eq!(p.press(eye, [0.0, 0.0, -1.0]).as_deref(), Some("свет"));
+        run(&mut p, 0.1);
+        let v = p.debug_view(eye, 20.0);
+        assert_eq!(v.lines.count(DebugKind::WireLive), 1, "сигнал прошёл");
+        assert!(
+            v.labels.iter().any(|(_, t)| t == "дверь: открывается"),
+            "{:?}",
+            v.labels
+        );
+        assert!(v.labels.iter().any(|(_, t)| t == "свет: нажата"));
+        // Через секунду провод гаснет.
+        run(&mut p, 1.2);
+        let v = p.debug_view(eye, 20.0);
+        assert_eq!(v.lines.count(DebugKind::WireLive), 0);
+        assert!(v.labels.iter().any(|(_, t)| t == "дверь: открыта"));
     }
 }
