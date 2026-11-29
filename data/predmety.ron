@@ -1,0 +1,19 @@
+// Пример «Данных»: предметы. Ссылки на них стоят в таблице еды (состав блюда).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Предметы",
+    note: "Вещи, которые можно взять, купить или сделать.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "cena", title: "Цена", kind: Int(min: 0)),
+        (id: "ves", title: "Вес, кг", kind: Float(min: 0)),
+        (id: "vid", title: "Вид", kind: Choice(["instrument", "material", "oruzhie"])),
+    ],
+    rows: [
+        (id: "nozh", values: {"name": "Нож", "cena": 5, "ves": 0.3, "vid": "instrument"}),
+        (id: "ruda", values: {"name": "Кусок руды", "cena": 2, "ves": 1.5, "vid": "material"}),
+        (id: "muka", values: {"name": "Мука", "cena": 1, "ves": 1.0, "vid": "material"}),
+        (id: "mech", values: {"name": "Меч кузнеца", "cena": 40, "ves": 2.2, "vid": "oruzhie"}),
+    ],
+)

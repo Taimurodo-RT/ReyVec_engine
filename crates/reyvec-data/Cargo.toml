@@ -1,0 +1,16 @@
+[package]
+name = "reyvec-data"
+description = "ReyVec: таблицы данных игры (предметы, враги, еда…) — файлы data/*.ron, виды столбцов, ссылки и проверка (docs/game-data.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ron.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
