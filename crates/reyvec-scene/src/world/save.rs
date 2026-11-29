@@ -17,6 +17,7 @@ use super::script_api::set_prop;
 use super::signals::{Checkpoint, Counter, Door, Mover, Timer};
 use super::*;
 use crate::Prop;
+use reyvec_script::lock_story;
 
 /// Номер предмета по порядку сборки мира.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,9 @@ pub struct SaveState {
     pub items: Vec<ItemState>,
     #[serde(default)]
     pub bodies: Vec<BodyState>,
+    /// Сюжет (9.12б): его собственный текст сохранения.
+    #[serde(default)]
+    pub story: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,9 @@ pub struct ItemState {
     /// Враг: место, скорость, здоровье, сколько ещё разбит.
     #[serde(default)]
     pub enemy: Option<([f64; 2], [f64; 2], u32, f64)>,
+    /// Свои простые поля `me` скрипта (9.12б).
+    #[serde(default)]
+    pub script: Option<BTreeMap<String, Prop>>,
 }
 
 /// Тело физики по порядку тел предметов: место, поворот (градусы), скорость.
@@ -159,6 +166,16 @@ impl SceneWorld {
                     let d = &t.dummy;
                     (d.body.pos, d.body.vel, d.hp, d.broken)
                 }),
+                script: w
+                    .get::<Scripted>(e)
+                    .zip(w.get_resource::<ScriptRes>())
+                    .map(|(s, r)| {
+                        r.scripts
+                            .state(&s.actor)
+                            .iter()
+                            .map(|(k, v)| (k.clone(), Prop::from_script(v)))
+                            .collect()
+                    }),
             };
             let interesting = item.hidden
                 || item.place.is_some()
@@ -167,7 +184,8 @@ impl SceneWorld {
                 || item.checkpoint.is_some()
                 || item.counter.is_some()
                 || item.timer.is_some()
-                || item.enemy.is_some();
+                || item.enemy.is_some()
+                || item.script.is_some();
             if interesting {
                 items.push(item);
             }
@@ -188,6 +206,10 @@ impl SceneWorld {
                 })
             })
             .collect();
+        let story = w
+            .get_resource::<ScriptRes>()
+            .and_then(|r| r.scripts.story().cloned())
+            .and_then(|s| lock_story(&s).save().ok());
         SaveState {
             format: SAVE_FORMAT.into(),
             version: SAVE_VERSION,
@@ -195,6 +217,7 @@ impl SceneWorld {
             hero,
             items,
             bodies,
+            story,
         }
     }
 
@@ -224,6 +247,15 @@ impl SceneWorld {
                 "тела {} в сцене нет — файл сцены поменялся после сохранения",
                 b.index + 1
             ));
+        }
+        // Сюжет — до первого изменения мира: его ошибка тоже ничего не трогает.
+        let story = w
+            .get_resource::<ScriptRes>()
+            .and_then(|r| r.scripts.story().cloned());
+        if let (Some(text), Some(story)) = (&s.story, &story) {
+            lock_story(story)
+                .load(text)
+                .map_err(|e| format!("сюжет: {e}"))?;
         }
 
         if let Some(h) = &s.hero {
@@ -302,6 +334,17 @@ impl SceneWorld {
                 d.body.vel = vel;
                 d.hp = hp.min(d.max_hp);
                 d.broken = broken;
+            }
+            if let Some(state) = &i.script {
+                let state: Vec<(String, reyvec_script::PropValue)> =
+                    state.iter().map(|(k, v)| (k.clone(), v.script())).collect();
+                if w.contains_resource::<ScriptRes>() {
+                    w.resource_scope::<ScriptRes, _>(|w, mut res| {
+                        if let Some(s) = w.get::<Scripted>(e) {
+                            res.scripts.set_state(&s.actor, &state);
+                        }
+                    });
+                }
             }
         }
         // Твёрдое не должно «уехать» за шаг: прошлое место забываем.
