@@ -121,7 +121,11 @@ pub fn placeholders(text: &str) -> BTreeSet<String> {
 
 /// Заголовок таблицы. Первые четыре столбца читаются по месту, подписи — для человека.
 fn header(src: &str, dst: &str) -> [String; 4] {
-    let src = if src.is_empty() { "основной" } else { src };
+    let src = if src.is_empty() {
+        "основной"
+    } else {
+        src
+    };
     [
         "ключ".into(),
         "кто".into(),
