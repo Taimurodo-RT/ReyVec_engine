@@ -254,6 +254,9 @@ pub struct UiScreen {
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
     animating: bool,
+    /// Экран, который уходит (И.6д): его блоки с `.enter` уезжают обратно, потом
+    /// появляется [`Self::current`]. Пока он уходит, нажать на нём ничего нельзя.
+    leaving: Option<usize>,
     /// Папка экрана (`ui/`): от неё пути картинок. `None` — экран дан текстом.
     dir: Option<PathBuf>,
     /// Прочитанные картинки (И.6б) и для какой сборки экранов они проверены.
@@ -485,6 +488,7 @@ impl UiScreen {
                 styles.themes.push(t);
             }
             styles.add_rules(&part.styles, &file);
+            styles.add_animations(&part.animations);
         }
         // Темы и стили самого экрана — последними: при равенстве они сильнее.
         for t in &doc.themes {
@@ -497,6 +501,7 @@ impl UiScreen {
             styles.themes.push(t.clone());
         }
         styles.add_rules(&doc.styles, &names[0]);
+        styles.add_animations(&doc.animations);
         let mut ui = Self {
             decls: doc.screens,
             styles,
@@ -519,6 +524,7 @@ impl UiScreen {
             problem: None,
             history: Vec::new(),
             animating: false,
+            leaving: None,
             dir: None,
             images: std::collections::HashMap::new(),
             images_checked: None,
@@ -553,6 +559,8 @@ impl UiScreen {
         self.text_ids = text_ids;
         self.theme = theme;
         self.fresh = false;
+        // Деревья новые: уходящий экран просто исчезает.
+        self.leaving = None;
         self.generation += 1;
         // Дерево то же (другие тема или язык), поэтому наведение и фокус остаются:
         // язык можно сменить кнопкой, не теряя её.
@@ -808,6 +816,23 @@ impl UiScreen {
     /// появление блоков (`.enter`). Звать каждый кадр перед [`Self::draw`]. `true` —
     /// что-то ещё движется.
     pub fn advance(&mut self, dt: f32) -> bool {
+        // Уход быстрее въезда в полтора раза: игрок ждёт новый экран, а не старый.
+        if let Some(old) = self.leaving {
+            let gone = self
+                .screens
+                .get_mut(old)
+                .is_none_or(|s| !model::retreat(&mut s.root, dt * 1.5));
+            self.fresh = false;
+            self.animating = true;
+            if !gone {
+                return true;
+            }
+            self.leaving = None;
+            if let Some(s) = self.screens.get_mut(self.current) {
+                model::restart_enter(&mut s.root);
+            }
+            return true;
+        }
         let Some(s) = self.screens.get_mut(self.current) else {
             return false;
         };
@@ -1145,9 +1170,18 @@ impl UiScreen {
         if i == self.current {
             return;
         }
+        // Прежний экран уезжает обратно, если ему есть чем; уход во время ухода —
+        // сразу на новый.
+        let from = self.current;
+        self.leaving = match self.leaving {
+            None if model::has_enter(&self.screens[from].root) => Some(from),
+            _ => None,
+        };
         self.current = i;
         self.fresh = false;
-        model::restart_enter(&mut self.screens[i].root);
+        if self.leaving.is_none() {
+            model::restart_enter(&mut self.screens[i].root);
+        }
         // Пути наведения и фокуса вели в дерево прежнего экрана.
         self.hover = None;
         self.pressed = None;
@@ -1214,12 +1248,14 @@ impl UiScreen {
             return out;
         }
         let scale = viewport[1] / DESIGN_HEIGHT;
-        // Тексты экранов до текущего: номера их блоков идут раньше.
+        // Пока прежний экран уходит, виден он.
+        let shown = self.leaving.unwrap_or(self.current);
+        // Тексты экранов до показанного: номера их блоков идут раньше.
         let mut first_text = 0;
-        for s in &self.screens[..self.current] {
+        for s in &self.screens[..shown] {
             first_text += count_text(&s.root);
         }
-        let root = &self.screens[self.current].root;
+        let root = &self.screens[shown].root;
         let mut tree: TaffyTree<usize> = TaffyTree::new();
         let mut next_text = first_text;
         let Ok(node) = build(&mut tree, root, None, &mut next_text) else {
@@ -1264,6 +1300,10 @@ impl UiScreen {
             &mut Vec::new(),
             &mut out,
         );
+        if self.leaving.is_some() {
+            // Кнопки уходящего экрана уже не нажимаются, а нового ещё не видно.
+            out.targets.clear();
+        }
         out
     }
 
@@ -1293,6 +1333,8 @@ impl UiScreen {
         } else {
             (el.look, el.color)
         };
+        // `.animation(…)` (И.6д): кадры поверх того, что видно сейчас.
+        let (look, text_color) = model::with_motion(el, look, text_color);
         // `.enter(…)`: блок въезжает и проявляется, когда открыли экран.
         let (mut dx, mut dy, mut shown) = (0.0, 0.0, 1.0);
         if let Some((from, secs)) = look.enter {
@@ -1307,8 +1349,8 @@ impl UiScreen {
             }
             shown = k;
         }
-        let x = origin[0] + layout.location.x + dx;
-        let y = origin[1] + layout.location.y + dy;
+        let x = origin[0] + layout.location.x + dx + look.offset[0];
+        let y = origin[1] + layout.location.y + dy + look.offset[1];
         let (w, h) = (layout.size.width, layout.size.height);
         let opacity = opacity * look.opacity * shown;
         let rect = [x * scale, y * scale, (x + w) * scale, (y + h) * scale];
@@ -2584,6 +2626,112 @@ mod tests {
         assert!(bad.contains("Может, color?"), "{bad}");
         let bad = e("screen M { Rect().enter(sideways) }");
         assert!(bad.contains(".enter(fade"), "{bad}");
+    }
+
+    #[test]
+    fn keyframes_play_on_top_of_the_look() {
+        let mut ui = UiScreen::parse(
+            r#"animation Pulse {
+                50% { .opacity(0.5) .offset(y: -10) .glow(#FF0000, 20) }
+            }
+            screen S {
+                Rect().size(100, 100).background(#FFFFFF).glow(#FF0000, 4)
+                    .animation(Pulse, 1, repeat)
+                    .align(top_left)
+            }"#,
+        )
+        .unwrap();
+        // Свечение — первый прямоугольник, блок — второй.
+        let block = |ui: &mut UiScreen| {
+            let d = ui.draw([1920.0, 1080.0]);
+            let glow = match d.quads[0].kind {
+                QuadKind::Shadow { blur, .. } => blur,
+                _ => -1.0,
+            };
+            (d.quads[1].rect[1], d.quads[1].color[3], glow)
+        };
+        let (y0, a0, g0) = block(&mut ui);
+        assert!(y0.abs() < 0.01 && (a0 - 1.0).abs() < 0.01, "{y0} {a0}");
+        // На середине круга — кадр 50%: блок выше, прозрачнее, свечение шире.
+        assert!(ui.advance(0.5));
+        let (y1, a1, g1) = block(&mut ui);
+        assert!(
+            (y1 + 10.0).abs() < 0.01 && (a1 - 0.5).abs() < 0.01,
+            "{y1} {a1}"
+        );
+        assert!(g1 > g0 && g0 > 0.0, "{g1} {g0}");
+        // Круг замкнулся: снова как в начале, и анимация не кончается.
+        assert!(ui.advance(0.5));
+        let (y2, a2, _) = block(&mut ui);
+        assert!(y2.abs() < 0.01 && (a2 - 1.0).abs() < 0.01, "{y2} {a2}");
+        assert!(ui.advance(0.1));
+
+        // Один раз и с задержкой: до начала — как было, после конца — последний кадр.
+        let mut ui = UiScreen::parse(
+            r#"animation Rise { 0% { .offset(0, 40) } 100% { .offset(0, 0) } }
+            screen S { Rect().size(10, 10).background(#FFFFFF).animation(Rise, 0.5, delay: 0.5).align(top_left) }"#,
+        )
+        .unwrap();
+        let y = |ui: &mut UiScreen| ui.draw([1920.0, 1080.0]).quads[0].rect[1];
+        assert!((y(&mut ui) - 40.0).abs() < 0.01);
+        ui.advance(0.4);
+        assert!((y(&mut ui) - 40.0).abs() < 0.01);
+        ui.advance(0.35);
+        let mid = y(&mut ui);
+        assert!(mid > 1.0 && mid < 39.0, "{mid}");
+        ui.advance(0.5);
+        assert!(!ui.advance(0.1));
+        assert!(y(&mut ui).abs() < 0.01);
+
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        let bad = e("animation Pulse { 50% { .opacity(0) } } screen M { Rect().animation(Pulce) }");
+        assert!(bad.contains("Может, Pulse?"), "{bad}");
+        let bad = e("animation P { 50% { .size(10, 10) } } screen M { Rect().animation(P) }");
+        assert!(bad.contains(".size не бывает"), "{bad}");
+        let bad = e("animation P { 50% { .opacity(0) } 20% { .opacity(1) } } screen M { }");
+        assert!(bad.contains("по порядку"), "{bad}");
+        let bad = e("screen M { Rect().animation(P) }");
+        assert!(bad.contains("animation P {"), "{bad}");
+    }
+
+    #[test]
+    fn screen_leaves_the_way_it_came() {
+        let mut ui = UiScreen::parse(
+            r#"screen A {
+                Button("Дальше") { open(B) }.size(200, 100).background(#000000).enter(left, 0.3).align(top_left)
+            }
+            screen B {
+                Button("Назад") { back() }.size(200, 100).background(#000000).enter(right, 0.3).align(top_right)
+            }"#,
+        )
+        .unwrap();
+        ui.advance(1.0);
+        ui.draw([1920.0, 1080.0]);
+        ui.pointer_move([10.0, 10.0]);
+        ui.pointer_down();
+        assert!(ui.pointer_up().is_some());
+        // Открыт уже B, но виден A: он уезжает влево, и нажать на нём нечего.
+        assert_eq!(ui.current(), "B");
+        let d = ui.draw([1920.0, 1080.0]);
+        assert!(d.targets.is_empty());
+        assert!(d.quads[0].rect[0] < 1.0);
+        ui.advance(0.1);
+        let x = ui.draw([1920.0, 1080.0]).quads[0].rect[0];
+        assert!(x < -1.0, "{x}");
+        // Уехал: теперь въезжает B справа.
+        ui.advance(0.2);
+        ui.advance(0.0);
+        let d = ui.draw([1920.0, 1080.0]);
+        assert_eq!(d.targets.len(), 1);
+        assert!(
+            d.quads[0].rect[0] > 1920.0 - 200.0,
+            "{}",
+            d.quads[0].rect[0]
+        );
+        ui.advance(1.0);
+        ui.advance(0.0);
+        let x = ui.draw([1920.0, 1080.0]).quads[0].rect[0];
+        assert!((x - 1720.0).abs() < 0.01, "{x}");
     }
 
     #[test]

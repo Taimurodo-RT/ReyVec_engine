@@ -100,7 +100,7 @@ pub struct Look {
     /// `.transition(…)` (И.4б): за сколько секунд вид плавно перетекает в новый и какие
     /// свойства ([`ANIMATED`], биты по порядку); 0 — сразу.
     pub transition: f32,
-    pub transition_mask: u8,
+    pub transition_mask: u16,
     /// `.enter(right, 0.3)`: как блок появляется, когда его экран открыли.
     pub enter: Option<(Enter, f32)>,
     /// `.background(gradient(#верх, #низ, 90))` (И.6а): фон перетекает от `background`
@@ -116,7 +116,44 @@ pub struct Look {
     /// `.background(shader("fx/sparks.slang"))` (И.6г): живой фон — своя программа
     /// видеокарты из файла игры. Номер — из того же списка путей, что у картинок.
     pub effect: Option<crate::image::ImageId>,
+    /// `.offset(x: 0, y: -6)` (И.6д): сдвиг блока и всего внутри в пикселях экрана
+    /// 1920×1080, без перемены раскладки соседей. Чаще всего — в кадрах анимации.
+    pub offset: [f32; 2],
+    /// `.animation(Pulse, 1.5, repeat)` (И.6д): какая анимация блока играет.
+    pub motion: Option<MotionUse>,
 }
+
+/// Как блок играет анимацию: номер в [`Element::motions`], длина, задержка, по кругу.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionUse {
+    pub index: u8,
+    pub secs: f32,
+    pub delay: f32,
+    pub repeat: bool,
+}
+
+/// Анимация, найденная для блока: кадры с подставленными переменными блока и какие
+/// свойства они меняют (биты [`ANIMATED`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+    pub name: String,
+    pub keys: Vec<(f32, Vec<Modifier>)>,
+    pub mask: u16,
+}
+
+/// Модификаторы, которые можно писать в кадрах анимации, и бит свойства у каждого.
+const KEYFRAMED: &[(&str, usize)] = &[
+    ("background", 0),
+    ("border", 1),
+    ("opacity", 2),
+    ("fill", 3),
+    ("value", 4),
+    ("knob", 5),
+    ("color", 6),
+    ("shadow", 7),
+    ("glow", 7),
+    ("offset", 8),
+];
 
 /// Тень блока: цвет, размытие в пикселях экрана 1920×1080 и сдвиг.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +173,7 @@ pub const ANIMATED: &[&str] = &[
     "knob",
     "color",
     "shadow",
+    "offset",
 ];
 
 /// Откуда блок въезжает, когда открылся экран; `Fade` — только проявляется.
@@ -163,6 +201,9 @@ pub struct Anim {
     dur: f32,
     /// Сколько секунд прошло с открытия экрана (для `.enter`).
     pub entered: f32,
+    /// Сколько секунд играет анимация `.animation` и какая (номер).
+    pub played: f32,
+    motion_on: Option<u8>,
 }
 
 impl Default for Anim {
@@ -178,6 +219,8 @@ impl Default for Anim {
             t: 0.0,
             dur: 0.0,
             entered: f32::INFINITY,
+            played: 0.0,
+            motion_on: None,
         }
     }
 }
@@ -200,6 +243,8 @@ impl Default for Look {
             glow: None,
             image: None,
             effect: None,
+            offset: [0.0, 0.0],
+            motion: None,
         }
     }
 }
@@ -268,6 +313,10 @@ pub struct Element {
     pub bind: Option<Bind>,
     /// Плавные перемены вида и появление (И.4б).
     pub anim: Anim,
+    /// Анимации, которые упомянуты в модификаторах блока (И.6д).
+    pub motions: Vec<Motion>,
+    /// Кадры играющей анимации, посчитанные от нынешнего вида: доля, вид, цвет текста.
+    pub frames: Vec<(f32, Look, Color)>,
 }
 
 /// Связь в обе стороны (И.3в): путь в данных и как его меняют.
@@ -357,6 +406,8 @@ const MODIFIERS: &[&str] = &[
     "glow",
     "transition",
     "enter",
+    "offset",
+    "animation",
     "font",
     "color",
     "id",
@@ -763,7 +814,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 return Err(meaning(m.pos, help));
             };
             el.look.transition = number(last, help)?.max(0.0);
-            el.look.transition_mask = if names.is_empty() { u8::MAX } else { 0 };
+            el.look.transition_mask = if names.is_empty() { u16::MAX } else { 0 };
             for a in names {
                 let bit = match &a.value {
                     Value::Name(n) => ANIMATED.iter().position(|p| p == n),
@@ -797,6 +848,59 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             };
             let secs = m.args.get(1).map_or(Ok(0.25), |a| number(a, help))?;
             el.look.enter = Some((kind, secs.max(0.01)));
+        }
+        "offset" => {
+            let help = ".offset(x: 0, y: -6) или .offset(0, -6): сдвиг в пикселях";
+            let mut at = 0;
+            let mut off = [0.0, 0.0];
+            for a in &m.args {
+                let v = number(a, help)?;
+                match (a.name.as_deref(), at) {
+                    (Some("x"), _) => off[0] = v,
+                    (Some("y"), _) => off[1] = v,
+                    (None, 0 | 1) => {
+                        off[at] = v;
+                        at += 1;
+                    }
+                    _ => return Err(meaning(a.pos, help)),
+                }
+            }
+            if m.args.is_empty() {
+                return Err(meaning(m.pos, help));
+            }
+            el.look.offset = off;
+        }
+        "animation" => {
+            let help = ".animation(Pulse, 1.5, repeat, delay: 0.2): имя анимации, секунды, по кругу ли, задержка";
+            let Some(Arg {
+                value: Value::Name(name),
+                name: None,
+                ..
+            }) = m.args.first()
+            else {
+                return Err(meaning(m.pos, help));
+            };
+            let Some(index) = el.motions.iter().position(|x| x.name == *name) else {
+                return Err(meaning(m.pos, format!("нет анимации «{name}»")));
+            };
+            let mut secs = 1.0;
+            let mut delay = 0.0;
+            let mut repeat = false;
+            for a in &m.args[1..] {
+                match (a.name.as_deref(), &a.value) {
+                    (Some("delay"), _) => delay = number(a, help)?.max(0.0),
+                    (None, Value::Name(w)) if w == "repeat" => repeat = true,
+                    (None, Value::Name(w)) if w == "once" => repeat = false,
+                    (None, Value::Number(_)) => secs = number(a, help)?,
+                    _ => return Err(meaning(a.pos, help)),
+                }
+            }
+            el.look.motion = Some(MotionUse {
+                index: index as u8,
+                secs: secs.max(0.01),
+                delay,
+                repeat,
+            });
         }
         "visible" => {
             count(1..=1)?;
@@ -1189,6 +1293,7 @@ fn replay(el: &mut Element, font: f32, color: Color, states: u8, env: &Env) -> R
     })();
     el.script = script;
     result?;
+    keyframe_looks(el, states, env)?;
     if let Kind::Text(spec) = &mut el.kind {
         spec.size = el.font;
         spec.color = el.color;
@@ -1196,6 +1301,40 @@ fn replay(el: &mut Element, font: f32, color: Color, states: u8, env: &Env) -> R
             spec.text = joined(parts, &env.data)?;
         }
     }
+    Ok(())
+}
+
+/// Кадры играющей анимации от нынешнего вида блока: каждый кадр — вид блока с
+/// модификаторами кадра поверх. Без кадра на 0% или 100% там нынешний вид.
+fn keyframe_looks(el: &mut Element, states: u8, env: &Env) -> Result<(), UiError> {
+    el.frames.clear();
+    let Some(u) = el.look.motion else {
+        return Ok(());
+    };
+    let Some(keys) = el.motions.get(usize::from(u.index)).map(|m| m.keys.clone()) else {
+        return Ok(());
+    };
+    let (look, color) = (el.look, el.color);
+    let mut frames = Vec::with_capacity(keys.len() + 2);
+    if keys.first().is_none_or(|k| k.0 > 0.0) {
+        frames.push((0.0, look, color));
+    }
+    let result = (|| {
+        for (at, mods) in &keys {
+            (el.look, el.color) = (look, color);
+            for m in mods {
+                run(m, "", el, states, env, false)?;
+            }
+            frames.push((*at, el.look, el.color));
+        }
+        Ok(())
+    })();
+    (el.look, el.color) = (look, color);
+    result?;
+    if keys.last().is_none_or(|k| k.0 < 1.0) {
+        frames.push((1.0, look, color));
+    }
+    el.frames = frames;
     Ok(())
 }
 
@@ -1525,6 +1664,90 @@ fn control(node: &Node, ctx: &Ctx<'_>) -> Result<Bind, UiError> {
     })
 }
 
+/// Анимации, которые упомянуты в модификаторах блока (и в его состояниях): кадры с
+/// переменными блока. Проверяет, что в кадрах только то, что умеет плавно меняться.
+fn motions(script: &[Step], styles: &StyleSet, vars: &Vars) -> Result<Vec<Motion>, UiError> {
+    fn walk<'m>(m: &'m Modifier, out: &mut Vec<&'m Modifier>) {
+        if m.name == "animation" {
+            out.push(m);
+        }
+        for i in m.inner.iter().flatten() {
+            walk(i, out);
+        }
+    }
+    let mut uses = Vec::new();
+    for step in script {
+        if let Step::Mod(m, _) = step {
+            walk(m, &mut uses);
+        }
+    }
+    let mut out: Vec<Motion> = Vec::new();
+    for m in uses {
+        let Some(Arg {
+            value: Value::Name(name),
+            ..
+        }) = m.args.first()
+        else {
+            continue;
+        };
+        if out.iter().any(|x| x.name == *name) {
+            continue;
+        }
+        let Some(decl) = styles.animations.iter().find(|a| a.name == *name) else {
+            let known: Vec<&str> = styles.animations.iter().map(|a| a.name.as_str()).collect();
+            if known.is_empty() {
+                return Err(meaning(
+                    m.pos,
+                    format!(
+                        "нет анимации «{name}»: её пишут отдельно, animation {name} {{ 0% {{ .opacity(0) }} 100% {{ .opacity(1) }} }}"
+                    ),
+                ));
+            }
+            return Err(unknown(m.pos, "анимации", name, &known, ""));
+        };
+        if out.len() >= usize::from(u8::MAX) {
+            return Err(meaning(m.pos, "у одного блока слишком много анимаций"));
+        }
+        let mut mask = 0u16;
+        let mut keys = Vec::new();
+        for k in &decl.keys {
+            let mut mods = Vec::new();
+            for km in &k.modifiers {
+                let Some(&(_, bit)) = KEYFRAMED.iter().find(|(n, _)| *n == km.name) else {
+                    let names: Vec<&str> = KEYFRAMED.iter().map(|(n, _)| *n).collect();
+                    return Err(meaning(
+                        km.pos,
+                        format!(
+                            "в кадре анимации .{} не бывает: только то, что меняется плавно, {}",
+                            km.name,
+                            names
+                                .iter()
+                                .map(|n| format!(".{n}"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    ));
+                };
+                if km.inner.is_some() {
+                    return Err(meaning(
+                        km.pos,
+                        "в кадре анимации нет состояний в фигурных скобках",
+                    ));
+                }
+                mask |= 1 << bit;
+                mods.push(vars.resolve_modifier(km)?);
+            }
+            keys.push((k.at, mods));
+        }
+        out.push(Motion {
+            name: name.clone(),
+            keys,
+            mask,
+        });
+    }
+    Ok(out)
+}
+
 fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<Element, UiError> {
     let kind_name = node.kind.as_str();
     if !KINDS.contains(&kind_name) {
@@ -1733,6 +1956,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         actions: Vec::new(),
         bind,
         anim: Anim::default(),
+        motions: Vec::new(),
+        frames: Vec::new(),
     };
     let (from_styles, own) = styled(ctx, &me, &node.modifiers)?;
     let vars = own_vars(
@@ -1754,6 +1979,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         el.script
             .push(Step::Mod(vars.resolve_modifier(m)?, from.clone()));
     }
+    el.motions = motions(&el.script, ctx.styles, &vars)?;
     for step in &el.script {
         if let Step::Mod(m, _) = step {
             check_states(m, &el)?;
@@ -1841,6 +2067,8 @@ pub fn screen(
         actions: Vec::new(),
         bind: None,
         anim: Anim::default(),
+        motions: Vec::new(),
+        frames: Vec::new(),
     };
     let (from_styles, own) = styled(&root_ctx, &me, &decl.modifiers)?;
     let vars = own_vars(
@@ -1860,6 +2088,7 @@ pub fn screen(
         root.script
             .push(Step::Mod(vars.resolve_modifier(m)?, from.clone()));
     }
+    root.motions = motions(&root.script, styles, &vars)?;
     for step in &root.script {
         if let Step::Mod(m, _) = step {
             check_states(m, &root)?;
@@ -1916,81 +2145,127 @@ fn mix_opt(a: Option<Color>, b: Option<Color>, k: f32) -> Option<Color> {
     }
 }
 
+/// Вид на доле пути `k` от `a` к `b`: свойства из `mask` (биты [`ANIMATED`]) смешаны,
+/// остальные — сразу как у `b`.
+fn mix_look(
+    a: &Look,
+    a_color: Color,
+    b: &Look,
+    b_color: Color,
+    k: f32,
+    mask: u16,
+) -> (Look, Color) {
+    let on = |bit: usize| mask & (1 << bit) != 0;
+    let (a, b) = (*a, *b);
+    let mut now = b;
+    if on(0) {
+        now.background = mix_opt(a.background, b.background, k);
+        // Конец градиента: у простого фона — тот же цвет, что начало.
+        let end = |l: &Look| l.gradient.or(l.background.map(|c| (c, 0.0)));
+        now.gradient = match (a.gradient, b.gradient) {
+            (None, None) => None,
+            _ => match (end(&a), end(&b)) {
+                (Some((ca, ga)), Some((cb, gb))) => Some((mix_color(ca, cb, k), mix(ga, gb, k))),
+                (_, g) => g,
+            },
+        };
+    }
+    if on(1) {
+        now.border = match (a.border, b.border) {
+            (Some((ca, wa)), Some((cb, wb))) => Some((mix_color(ca, cb, k), mix(wa, wb, k))),
+            (Some((c, w)), None) => Some((mix_color(c, c.with_alpha(0.0), k), w)),
+            (None, Some((c, w))) => Some((mix_color(c.with_alpha(0.0), c, k), w)),
+            (None, None) => None,
+        };
+    }
+    if on(2) {
+        now.opacity = mix(a.opacity, b.opacity, k);
+    }
+    if on(3) {
+        now.fill = mix_opt(a.fill, b.fill, k);
+    }
+    if on(4) {
+        now.value = mix(a.value, b.value, k);
+    }
+    if on(5) {
+        now.knob = mix_opt(a.knob, b.knob, k);
+    }
+    if on(7) {
+        now.shadow = match (a.shadow, b.shadow) {
+            (Some(x), Some(y)) => Some(Shadow {
+                color: mix_color(x.color, y.color, k),
+                blur: mix(x.blur, y.blur, k),
+                offset: [
+                    mix(x.offset[0], y.offset[0], k),
+                    mix(x.offset[1], y.offset[1], k),
+                ],
+            }),
+            (Some(x), None) => Some(Shadow {
+                color: mix_color(x.color, x.color.with_alpha(0.0), k),
+                ..x
+            }),
+            (None, Some(y)) => Some(Shadow {
+                color: mix_color(y.color.with_alpha(0.0), y.color, k),
+                ..y
+            }),
+            (None, None) => None,
+        };
+        now.glow = match (a.glow, b.glow) {
+            (Some((ca, sa)), Some((cb, sb))) => Some((mix_color(ca, cb, k), mix(sa, sb, k))),
+            (Some((c, s)), None) => Some((mix_color(c, c.with_alpha(0.0), k), s)),
+            (None, Some((c, s))) => Some((mix_color(c.with_alpha(0.0), c, k), s)),
+            (None, None) => None,
+        };
+    }
+    if on(8) {
+        now.offset = [
+            mix(a.offset[0], b.offset[0], k),
+            mix(a.offset[1], b.offset[1], k),
+        ];
+    }
+    let color = if on(6) {
+        mix_color(a_color, b_color, k)
+    } else {
+        b_color
+    };
+    (now, color)
+}
+
 impl Anim {
     /// Вид на доле пути `k` от `from` к `target`: только свойства из `mask`, остальное —
     /// сразу новое.
-    fn blend(&mut self, k: f32, mask: u8) {
-        let on = |bit: usize| mask & (1 << bit) != 0;
-        let (a, b) = (self.from, self.target);
-        let mut now = b;
-        if on(0) {
-            now.background = mix_opt(a.background, b.background, k);
-            // Конец градиента: у простого фона — тот же цвет, что начало.
-            let end = |l: &Look| l.gradient.or(l.background.map(|c| (c, 0.0)));
-            now.gradient = match (a.gradient, b.gradient) {
-                (None, None) => None,
-                _ => match (end(&a), end(&b)) {
-                    (Some((ca, ga)), Some((cb, gb))) => {
-                        Some((mix_color(ca, cb, k), mix(ga, gb, k)))
-                    }
-                    (_, g) => g,
-                },
-            };
-        }
-        if on(1) {
-            now.border = match (a.border, b.border) {
-                (Some((ca, wa)), Some((cb, wb))) => Some((mix_color(ca, cb, k), mix(wa, wb, k))),
-                (Some((c, w)), None) => Some((mix_color(c, c.with_alpha(0.0), k), w)),
-                (None, Some((c, w))) => Some((mix_color(c.with_alpha(0.0), c, k), w)),
-                (None, None) => None,
-            };
-        }
-        if on(2) {
-            now.opacity = mix(a.opacity, b.opacity, k);
-        }
-        if on(3) {
-            now.fill = mix_opt(a.fill, b.fill, k);
-        }
-        if on(4) {
-            now.value = mix(a.value, b.value, k);
-        }
-        if on(5) {
-            now.knob = mix_opt(a.knob, b.knob, k);
-        }
-        if on(7) {
-            now.shadow = match (a.shadow, b.shadow) {
-                (Some(x), Some(y)) => Some(Shadow {
-                    color: mix_color(x.color, y.color, k),
-                    blur: mix(x.blur, y.blur, k),
-                    offset: [
-                        mix(x.offset[0], y.offset[0], k),
-                        mix(x.offset[1], y.offset[1], k),
-                    ],
-                }),
-                (Some(x), None) => Some(Shadow {
-                    color: mix_color(x.color, x.color.with_alpha(0.0), k),
-                    ..x
-                }),
-                (None, Some(y)) => Some(Shadow {
-                    color: mix_color(y.color.with_alpha(0.0), y.color, k),
-                    ..y
-                }),
-                (None, None) => None,
-            };
-            now.glow = match (a.glow, b.glow) {
-                (Some((ca, sa)), Some((cb, sb))) => Some((mix_color(ca, cb, k), mix(sa, sb, k))),
-                (Some((c, s)), None) => Some((mix_color(c, c.with_alpha(0.0), k), s)),
-                (None, Some((c, s))) => Some((mix_color(c.with_alpha(0.0), c, k), s)),
-                (None, None) => None,
-            };
-        }
-        self.now = now;
-        self.now_color = if on(6) {
-            mix_color(self.from_color, self.target_color, k)
-        } else {
-            self.target_color
-        };
+    fn blend(&mut self, k: f32, mask: u16) {
+        (self.now, self.now_color) = mix_look(
+            &self.from,
+            self.from_color,
+            &self.target,
+            self.target_color,
+            k,
+            mask,
+        );
     }
+}
+
+/// Вид блока `look` (что видно сейчас) с играющей анимацией поверх: свойства, которые
+/// меняют её кадры, берутся из кадров.
+pub fn with_motion(el: &Element, look: Look, color: Color) -> (Look, Color) {
+    let Some(u) = el.look.motion else {
+        return (look, color);
+    };
+    let f = &el.frames;
+    let Some(m) = el.motions.get(usize::from(u.index)) else {
+        return (look, color);
+    };
+    if f.len() < 2 {
+        return (look, color);
+    }
+    let t = ((el.anim.played - u.delay) / u.secs).max(0.0);
+    let t = if u.repeat { t.fract() } else { t.min(1.0) };
+    let j = f[..f.len() - 1].iter().rposition(|x| x.0 <= t).unwrap_or(0);
+    let (a, b) = (&f[j], &f[j + 1]);
+    let k = ease(((t - a.0) / (b.0 - a.0).max(1e-6)).clamp(0.0, 1.0));
+    let (key, key_color) = mix_look(&a.1, a.2, &b.1, b.2, k, m.mask);
+    mix_look(&key, key_color, &look, color, 0.0, m.mask)
 }
 
 /// После пересчёта вида: где вид поменялся и у блока есть `.transition`, начинается
@@ -2046,10 +2321,49 @@ pub fn advance(el: &mut Element, dt: f32) -> bool {
         a.entered += dt;
         moving = true;
     }
+    if let Some(u) = el.look.motion {
+        if a.motion_on != Some(u.index) {
+            a.motion_on = Some(u.index);
+            a.played = 0.0;
+        }
+        if u.repeat || a.played < u.delay + u.secs {
+            a.played += dt;
+            // По кругу: время не растёт без конца, точность не теряется.
+            if u.repeat && a.played > u.delay + u.secs {
+                a.played -= u.secs;
+            }
+            moving = true;
+        }
+    } else {
+        a.motion_on = None;
+    }
     for c in &mut el.children {
         moving |= advance(c, dt);
     }
     moving
+}
+
+/// Экран уходит (И.6д): блоки с `.enter` уезжают обратно, тем же путём. `true` — ещё
+/// уезжают.
+pub fn retreat(el: &mut Element, dt: f32) -> bool {
+    let mut moving = false;
+    if let Some((_, secs)) = el.look.enter {
+        let a = &mut el.anim;
+        a.entered = a.entered.min(secs);
+        if a.entered > 0.0 {
+            a.entered = (a.entered - dt).max(0.0);
+            moving = true;
+        }
+    }
+    for c in &mut el.children {
+        moving |= retreat(c, dt);
+    }
+    moving
+}
+
+/// Есть ли у блока или внутри него `.enter`: тогда экрану есть чем уходить.
+pub fn has_enter(el: &Element) -> bool {
+    el.look.enter.is_some() || el.children.iter().any(has_enter)
 }
 
 /// Экран открылся: блоки с `.enter` появляются заново.
@@ -2057,6 +2371,8 @@ pub fn restart_enter(el: &mut Element) {
     if el.look.enter.is_some() {
         el.anim.entered = 0.0;
     }
+    // Анимации тоже играют сначала.
+    el.anim.played = 0.0;
     for c in &mut el.children {
         restart_enter(c);
     }

@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use crate::UiError;
 use crate::data::is_live;
-use crate::syntax::{Arg, Modifier, Pos, Selector, StyleRule, ThemeDecl, Value};
+use crate::syntax::{AnimationDecl, Arg, Modifier, Pos, Selector, StyleRule, ThemeDecl, Value};
 
 /// Ступень лестницы силы стиля.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,6 +56,9 @@ fn matches(sel: &Selector, info: &Info) -> bool {
 pub struct StyleSet {
     pub rules: Vec<FlatRule>,
     pub themes: Vec<ThemeDecl>,
+    /// Анимации `animation Имя { ... }` (И.6д) из всех файлов; у одинаковых имён
+    /// действует записанная позже.
+    pub animations: Vec<AnimationDecl>,
 }
 
 impl StyleSet {
@@ -63,6 +66,14 @@ impl StyleSet {
     pub fn add_rules(&mut self, rules: &[StyleRule], file_name: &str) {
         for r in rules {
             self.flatten(r, &[], file_name);
+        }
+    }
+
+    /// Добавляет анимации файла: позже записанная с тем же именем заменяет прежнюю.
+    pub fn add_animations(&mut self, list: &[AnimationDecl]) {
+        for a in list {
+            self.animations.retain(|o| o.name != a.name);
+            self.animations.push(a.clone());
         }
     }
 

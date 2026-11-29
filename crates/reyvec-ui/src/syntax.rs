@@ -184,6 +184,23 @@ pub struct ThemeDecl {
     pub pos: Pos,
 }
 
+/// Ключевой кадр анимации: доля пути от 0 до 1 и модификаторы вида в этот миг.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keyframe {
+    pub at: f32,
+    pub modifiers: Vec<Modifier>,
+    pub pos: Pos,
+}
+
+/// Анимация (И.6д): `animation Pulse { 0% { .glow(#F5A54A, 8) } 50% { ... } }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimationDecl {
+    pub name: String,
+    /// Кадры по возрастанию доли.
+    pub keys: Vec<Keyframe>,
+    pub pos: Pos,
+}
+
 /// Разобранный файл.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
@@ -192,6 +209,7 @@ pub struct Document {
     pub screens: Vec<ScreenDecl>,
     pub themes: Vec<ThemeDecl>,
     pub styles: Vec<StyleRule>,
+    pub animations: Vec<AnimationDecl>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -639,6 +657,7 @@ impl Parser {
                         || !doc.screens.is_empty()
                         || !doc.themes.is_empty()
                         || !doc.styles.is_empty()
+                        || !doc.animations.is_empty()
                     {
                         return Err(UiError::Syntax {
                             pos,
@@ -664,9 +683,21 @@ impl Parser {
                     let rule = self.style_rule()?;
                     doc.styles.push(rule);
                 }
+                Tok::Ident(word) if word == "animation" => {
+                    let pos = self.next().1;
+                    let (name, _) = self.ident("имя анимации после «animation»")?;
+                    if doc.animations.iter().any(|a| a.name == name) {
+                        return Err(UiError::Syntax {
+                            pos,
+                            message: format!("анимация «{name}» уже есть в этом файле"),
+                        });
+                    }
+                    let keys = self.keyframes(&name)?;
+                    doc.animations.push(AnimationDecl { name, keys, pos });
+                }
                 other => {
                     return Err(self.error(format!(
-                        "файл состоит из head {{ ... }}, «screen Имя {{ ... }}», «layer Имя {{ ... }}», «theme Имя {{ ... }}» и «style Имя {{ ... }}», а здесь {}",
+                        "файл состоит из head {{ ... }}, «screen Имя {{ ... }}», «layer Имя {{ ... }}», «theme Имя {{ ... }}», «style Имя {{ ... }}» и «animation Имя {{ ... }}», а здесь {}",
                         other.describe()
                     )));
                 }
@@ -850,6 +881,59 @@ impl Parser {
                 other => {
                     return Err(self.error(format!(
                         "в стиле пишутся модификаторы (.background(#262B36)) и вложенные стили (Button {{ ... }}), а здесь {}",
+                        other.describe()
+                    )));
+                }
+            }
+        }
+    }
+
+    /// `{ 0% { модификаторы } 50% { ... } 100% { ... } }` (слово и имя уже прочитаны).
+    fn keyframes(&mut self, name: &str) -> Result<Vec<Keyframe>, UiError> {
+        self.expect(Tok::LBrace, &format!("«{{» после «animation {name}»"))?;
+        let mut keys: Vec<Keyframe> = Vec::new();
+        loop {
+            match self.peek().clone() {
+                Tok::RBrace => {
+                    let pos = self.next().1;
+                    if keys.is_empty() {
+                        return Err(UiError::Syntax {
+                            pos,
+                            message: format!(
+                                "в анимации «{name}» нет кадров: 0% {{ .opacity(0) }} 100% {{ .opacity(1) }}"
+                            ),
+                        });
+                    }
+                    return Ok(keys);
+                }
+                Tok::Percent(p) => {
+                    let pos = self.next().1;
+                    if !(0.0..=100.0).contains(&p) {
+                        return Err(UiError::Syntax {
+                            pos,
+                            message: format!("кадр {p}%: доля от 0% до 100%"),
+                        });
+                    }
+                    let at = p / 100.0;
+                    if keys.last().is_some_and(|k| k.at >= at) {
+                        return Err(UiError::Syntax {
+                            pos,
+                            message: format!("кадр {p}%: кадры пишутся по порядку, от 0% к 100%"),
+                        });
+                    }
+                    self.expect(Tok::LBrace, &format!("«{{» после {p}%"))?;
+                    let modifiers = self.modifiers()?;
+                    self.expect(Tok::RBrace, &format!("«}}» после модификаторов кадра {p}%"))?;
+                    keys.push(Keyframe { at, modifiers, pos });
+                }
+                Tok::Eof => {
+                    return Err(
+                        self.error(format!("не хватает «}}»: анимация «{name}» не закрыта"))
+                    );
+                }
+                other => {
+                    return Err(self.error(format!(
+                        "в анимации пишутся кадры: 50% {{ .glow(#F5A54A, 24) }}, а здесь {}",
                         other.describe()
                     )));
                 }
