@@ -13,7 +13,8 @@
 use std::time::Instant;
 
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
-use rapier3d::parry::shape::Capsule;
+use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
+use rapier3d::parry::shape::{Capsule, Cuboid};
 use rapier3d::prelude::*;
 
 /// Ровный шаг физики, секунды.
@@ -208,6 +209,8 @@ pub struct Physics3D {
     /// Подвижные тела по порядку добавления.
     moving: Vec<RigidBodyHandle>,
     walkers: Vec<Option<Walker>>,
+    /// Тел логики (двери, кнопки): с ними мир шагает, даже без подвижных тел.
+    kinematic: usize,
     /// Время, ещё не отшагнутое (меньше шага).
     left: f32,
     steps: u64,
@@ -236,6 +239,7 @@ impl Physics3D {
             gravity: Vector::new(0.0, -gravity, 0.0),
             moving: Vec::new(),
             walkers: Vec::new(),
+            kinematic: 0,
             left: 0.0,
             steps: 0,
             step_ms: 0.0,
@@ -286,6 +290,110 @@ impl Physics3D {
         Ok(BodyId3(h))
     }
 
+    /// Тело детали логики (9.17б). `moves` — дверь: её двигает не физика, а логика
+    /// ([`Self::move_kinematic`]), подвижные тела о неё бьются. Без `moves` — кнопка или
+    /// плита: неподвижная, но со своим номером (на что нажали, что на ней лежит).
+    /// Неподвижное не кинематическое нарочно: контроллер ходьбы Rapier везёт человечка
+    /// вместе с кинематической опорой, и со стоящей опоры он бы не сошёл.
+    pub fn add_part(
+        &mut self,
+        shape: &Shape3D,
+        local: ([f32; 3], [f32; 4]),
+        at: [f32; 3],
+        rot: [f32; 4],
+        moves: bool,
+    ) -> Result<BodyId3, String> {
+        if !shape.can_move() {
+            return Err("сетка и плоскость бывают только неподвижными".into());
+        }
+        let c = shape
+            .collider()?
+            .position(Self::pose(local.0, local.1))
+            .friction(0.7)
+            .build();
+        let b = if moves {
+            self.kinematic += 1;
+            RigidBodyBuilder::kinematic_position_based()
+        } else {
+            RigidBodyBuilder::fixed()
+        };
+        let h = self.bodies.insert(b.pose(Self::pose(at, rot)).build());
+        self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        Ok(BodyId3(h))
+    }
+
+    /// Куда встанет тело логики к концу следующего шага.
+    pub fn move_kinematic(&mut self, id: BodyId3, at: [f32; 3]) {
+        if let Some(b) = self.bodies.get_mut(id.0) {
+            b.set_next_kinematic_translation(Vector::new(at[0], at[1], at[2]));
+        }
+    }
+
+    /// Первое тело на луче из `from` по `dir` не дальше `max` метров (человечки не в
+    /// счёт): номер и расстояние. Неподвижное мира без номера тоже заслоняет — `None`.
+    pub fn cast_ray(&self, from: [f32; 3], dir: [f32; 3], max: f32) -> Option<(BodyId3, f32)> {
+        let mut filter = QueryFilter::default().exclude_sensors();
+        let walkers: Vec<RigidBodyHandle> = self.walkers.iter().flatten().map(|w| w.body).collect();
+        let skip =
+            |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|p| !walkers.contains(&p));
+        filter = filter.predicate(&skip);
+        let queries = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+        let d = Vector::new(dir[0], dir[1], dir[2]).normalize_or(Vector::Z);
+        let ray = Ray::new(Vector::new(from[0], from[1], from[2]), d);
+        let (collider, toi) = queries.cast_ray(&ray, max, true)?;
+        let parent = self.colliders.get(collider)?.parent()?;
+        Some((BodyId3(parent), toi))
+    }
+
+    /// Стоит ли что-то подвижное (тело или человечек) на теле `id` (9.17б: нажимная
+    /// плита): ищет в тонком слое над верхом его коробки.
+    pub fn anything_on(&self, id: BodyId3) -> bool {
+        let Some(body) = self.bodies.get(id.0) else {
+            return false;
+        };
+        let mut aabb: Option<Aabb> = None;
+        for &c in body.colliders() {
+            if let Some(c) = self.colliders.get(c) {
+                let b = c.compute_aabb();
+                aabb = Some(aabb.map_or(b, |a| a.merged(&b)));
+            }
+        }
+        let Some(aabb) = aabb else {
+            return false;
+        };
+        let half = Vector::new(
+            ((aabb.maxs.x - aabb.mins.x) * 0.5 - 0.02).max(0.01),
+            0.06,
+            ((aabb.maxs.z - aabb.mins.z) * 0.5 - 0.02).max(0.01),
+        );
+        let center = Vector::new(
+            (aabb.mins.x + aabb.maxs.x) * 0.5,
+            aabb.maxs.y + 0.06,
+            (aabb.mins.z + aabb.maxs.z) * 0.5,
+        );
+        let slab = Cuboid::new(half);
+        let queries = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default()
+                .exclude_sensors()
+                .exclude_rigid_body(id.0),
+        );
+        queries
+            .intersect_shape(Pose::from_translation(center), &slab)
+            .filter_map(|(_, c)| c.parent())
+            .any(|p| {
+                self.bodies.get(p).is_some_and(|b| b.is_dynamic())
+                    || self.walkers.iter().flatten().any(|w| w.body == p)
+            })
+    }
+
     /// Сколько подвижных тел.
     pub fn len(&self) -> usize {
         self.moving.len()
@@ -297,7 +405,8 @@ impl Physics3D {
 
     /// Прибавляет время кадра `dt` и делает набежавшие шаги. Возвращает, сколько.
     pub fn advance(&mut self, dt: f32) -> u32 {
-        if self.moving.is_empty() && self.walkers.iter().all(Option::is_none) {
+        if self.moving.is_empty() && self.kinematic == 0 && self.walkers.iter().all(Option::is_none)
+        {
             return 0;
         }
         self.left = (self.left + dt.max(0.0)).min(STEP * MAX_STEPS as f32);

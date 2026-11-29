@@ -31,7 +31,8 @@ pub mod view3d;
 pub use camera3d::{Camera3D, FlyInput, Projection};
 pub use shape3d::{Lamp3, Material3, Program, Shape3};
 pub use space_file::{
-    BodyEntry, Hand, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, SpaceFrame, SpaceScene,
+    BodyEntry, Button3Entry, Button3Mode, Door3Entry, Hand, ObjectEntry, ObjectPlace, ScreenFace,
+    ScreenHit, Signal3, SpaceFrame, SpaceScene, Wire3Action, Wire3Entry,
 };
 
 /// Точка или вектор на плоскости. Y смотрит вверх (соглашение движка).

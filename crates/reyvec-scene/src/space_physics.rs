@@ -18,7 +18,7 @@ use glam::{EulerRot, Mat3, Quat, Vec3};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::shape_mesh::{MeshSettings, mesh_program};
 use reyvec_sdf::space_file::ObjectEntry;
-use reyvec_sdf::{ObjectPlace, Shape3, SpaceScene};
+use reyvec_sdf::{Button3Mode, ObjectPlace, Shape3, Signal3, SpaceScene, Wire3Action};
 
 /// Тяжесть, м/с².
 pub const GRAVITY: f32 = 9.81;
@@ -54,6 +54,13 @@ pub struct SpacePhysics {
     changes: u64,
     /// Человечек, если ходим (9.17).
     walker: Option<WalkerId>,
+    /// Кнопки и двери (9.17б).
+    parts: Vec<Part>,
+    /// Провода: от детали, на сигнал, к детали, что сделать, через сколько секунд.
+    wires: Vec<(usize, Signal3, usize, Wire3Action, f32)>,
+    /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
+    pending: Vec<(f32, usize, Wire3Action)>,
+    events: Vec<Event3>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
     fixed: usize,
     meshes: usize,
@@ -180,6 +187,87 @@ fn label(o: &ObjectEntry, i: usize) -> String {
     }
 }
 
+/// Форма подвижного тела (или тела логики) из формы предмета: простые части вместе,
+/// иначе выпуклая оболочка сетки. Сдвиг и поворот формы в теле.
+fn body_shape(shape: &Shape3) -> Result<(Shape3D, Vec3, Quat), String> {
+    Ok(match pieces(shape) {
+        Some(mut p) if p.len() == 1 => p.remove(0),
+        Some(p) => (
+            Shape3D::Compound(
+                p.into_iter()
+                    .map(|(s, a, r)| (s, a.to_array(), xyzw(r)))
+                    .collect(),
+            ),
+            Vec3::ZERO,
+            Quat::IDENTITY,
+        ),
+        None => {
+            let (points, _) = mesh(shape)?;
+            let step = points.len().div_ceil(HULL_POINTS).max(1);
+            let hull = points.iter().step_by(step).map(|p| p.to_array()).collect();
+            (Shape3D::Convex(hull), Vec3::ZERO, Quat::IDENTITY)
+        }
+    })
+}
+
+/// Кнопка или дверь 3D (9.17б).
+#[derive(Clone, Debug)]
+enum PartKind {
+    Button {
+        mode: Button3Mode,
+        pressed: bool,
+    },
+    Door {
+        home: Vec3,
+        by: Vec3,
+        time: f32,
+        /// Насколько открыта: 0 — закрыта, 1 — открыта.
+        amount: f32,
+        /// Куда едет: открываться или закрываться.
+        opening: bool,
+    },
+}
+
+/// Предмет-деталь логики: номер предмета, тело, что это.
+#[derive(Clone, Debug)]
+struct Part {
+    object: usize,
+    name: String,
+    turn: [f32; 3],
+    id: BodyId3,
+    kind: PartKind,
+}
+
+impl Part {
+    fn door_at(&self) -> Option<Vec3> {
+        match self.kind {
+            PartKind::Door {
+                home, by, amount, ..
+            } => Some(home + by * amount),
+            PartKind::Button { .. } => None,
+        }
+    }
+
+    fn moving(&self) -> bool {
+        match self.kind {
+            PartKind::Door {
+                amount, opening, ..
+            } => (opening && amount < 1.0) || (!opening && amount > 0.0),
+            PartKind::Button { .. } => false,
+        }
+    }
+}
+
+/// Сигнал детали логики 3D: имя предмета и что случилось (для подсказок и проверок).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event3 {
+    pub name: String,
+    pub signal: Signal3,
+}
+
+/// Как далеко дотягивается E (9.17б), м от глаз.
+pub const REACH: f32 = 2.5;
+
 impl SpacePhysics {
     /// Физика сцены, если в ней есть предметы с `body`; без них — `None`.
     pub fn new(scene: &SpaceScene) -> Result<Option<Self>, String> {
@@ -197,6 +285,10 @@ impl SpacePhysics {
             settled: Vec::new(),
             changes: 0,
             walker: None,
+            parts: Vec::new(),
+            wires: Vec::new(),
+            pending: Vec::new(),
+            events: Vec::new(),
             fixed: 0,
             meshes: 0,
         };
@@ -205,24 +297,7 @@ impl SpacePhysics {
             let at = Vec3::from(o.at);
             let rot = quat(o.turn);
             if let Some(b) = o.body {
-                let (shape, local_at, local_rot) = match pieces(&o.shape) {
-                    Some(mut p) if p.len() == 1 => p.remove(0),
-                    Some(p) => (
-                        Shape3D::Compound(
-                            p.into_iter()
-                                .map(|(s, a, r)| (s, a.to_array(), xyzw(r)))
-                                .collect(),
-                        ),
-                        Vec3::ZERO,
-                        Quat::IDENTITY,
-                    ),
-                    None => {
-                        let (points, _) = mesh(&o.shape).map_err(here)?;
-                        let step = points.len().div_ceil(HULL_POINTS).max(1);
-                        let hull = points.iter().step_by(step).map(|p| p.to_array()).collect();
-                        (Shape3D::Convex(hull), Vec3::ZERO, Quat::IDENTITY)
-                    }
-                };
+                let (shape, local_at, local_rot) = body_shape(&o.shape).map_err(here)?;
                 let d = Body3D {
                     shape,
                     local: (local_at.to_array(), xyzw(local_rot)),
@@ -235,6 +310,46 @@ impl SpacePhysics {
                     .add_body(&d, at.to_array(), xyzw(rot))
                     .map_err(here)?;
                 out.bodies.push((i, id));
+                continue;
+            }
+            if o.button.is_some() || o.door.is_some() {
+                let (shape, local_at, local_rot) = body_shape(&o.shape).map_err(here)?;
+                let door = o.door.map(|d| (d, Vec3::from(d.by)));
+                let start = match door {
+                    Some((d, by)) if d.open => at + by,
+                    _ => at,
+                };
+                let id = out
+                    .world
+                    .add_part(
+                        &shape,
+                        (local_at.to_array(), xyzw(local_rot)),
+                        start.to_array(),
+                        xyzw(rot),
+                        door.is_some(),
+                    )
+                    .map_err(here)?;
+                let kind = match (o.button, door) {
+                    (Some(b), _) => PartKind::Button {
+                        mode: b.mode,
+                        pressed: false,
+                    },
+                    (None, Some((d, by))) => PartKind::Door {
+                        home: at,
+                        by,
+                        time: d.time,
+                        amount: if d.open { 1.0 } else { 0.0 },
+                        opening: d.open,
+                    },
+                    (None, None) => unreachable!(),
+                };
+                out.parts.push(Part {
+                    object: i,
+                    name: o.name.clone(),
+                    turn: o.turn,
+                    id,
+                    kind,
+                });
                 continue;
             }
             let moving = o.bob.period != 0.0 || o.circle.period != 0.0 || o.spin != [0.0; 3];
@@ -282,7 +397,150 @@ impl SpacePhysics {
             out.fixed += 1;
             out.meshes += 1;
         }
+        // Провода: от детали к двери (имена проверил файл сцены).
+        for (k, part) in out.parts.iter().enumerate() {
+            for w in &scene.objects()[part.object].wires {
+                if let Some(t) = out.parts.iter().position(|p| p.name == w.to) {
+                    out.wires.push((k, w.on, t, w.action, w.after));
+                }
+            }
+        }
         Ok(out)
+    }
+
+    /// Логика кадра (9.17б): плиты, отложенные провода, двери.
+    fn logic(&mut self, dt: f32) {
+        for k in 0..self.parts.len() {
+            if let PartKind::Button {
+                mode: Button3Mode::Plate,
+                pressed,
+            } = self.parts[k].kind
+            {
+                let on = self.world.anything_on(self.parts[k].id);
+                if on != pressed {
+                    self.parts[k].kind = PartKind::Button {
+                        mode: Button3Mode::Plate,
+                        pressed: on,
+                    };
+                    self.signal(
+                        k,
+                        if on {
+                            Signal3::Pressed
+                        } else {
+                            Signal3::Released
+                        },
+                    );
+                }
+            }
+        }
+        let mut due = Vec::new();
+        self.pending.retain_mut(|(left, target, action)| {
+            *left -= dt;
+            if *left <= 0.0 {
+                due.push((*target, *action));
+                false
+            } else {
+                true
+            }
+        });
+        for (target, action) in due {
+            self.act(target, action);
+        }
+        for k in 0..self.parts.len() {
+            let part = &mut self.parts[k];
+            let PartKind::Door {
+                time,
+                amount,
+                opening,
+                ..
+            } = &mut part.kind
+            else {
+                continue;
+            };
+            let was = *amount;
+            let step = dt / time.max(1e-3);
+            *amount = if *opening {
+                (*amount + step).min(1.0)
+            } else {
+                (*amount - step).max(0.0)
+            };
+            if *amount == was {
+                continue;
+            }
+            let done = match (*opening, *amount) {
+                (true, a) if a >= 1.0 => Some(Signal3::Opened),
+                (false, a) if a <= 0.0 => Some(Signal3::Closed),
+                _ => None,
+            };
+            if let Some(at) = part.door_at() {
+                let id = part.id;
+                self.world.move_kinematic(id, at.to_array());
+            }
+            if let Some(signal) = done {
+                self.signal(k, signal);
+            }
+        }
+    }
+
+    /// Деталь `k` подала сигнал: провода с него.
+    fn signal(&mut self, k: usize, signal: Signal3) {
+        self.events.push(Event3 {
+            name: self.parts[k].name.clone(),
+            signal,
+        });
+        let wires: Vec<_> = self
+            .wires
+            .iter()
+            .filter(|w| w.0 == k && w.1 == signal)
+            .map(|w| (w.2, w.3, w.4))
+            .collect();
+        for (target, action, after) in wires {
+            if after > 0.0 {
+                self.pending.push((after, target, action));
+            } else {
+                self.act(target, action);
+            }
+        }
+    }
+
+    /// Провод делает `action` с дверью `target`.
+    fn act(&mut self, target: usize, action: Wire3Action) {
+        if let PartKind::Door { opening, .. } = &mut self.parts[target].kind {
+            *opening = match action {
+                Wire3Action::Open => true,
+                Wire3Action::Close => false,
+                Wire3Action::Toggle => !*opening,
+            };
+        }
+    }
+
+    /// E (9.17б): нажать кнопку, на которую смотрят глаза `eye` по `dir`, не дальше
+    /// [`REACH`]. Возвращает имя нажатой кнопки; плиту рукой не нажать.
+    pub fn press(&mut self, eye: [f32; 3], dir: [f32; 3]) -> Option<String> {
+        let (id, _) = self.world.cast_ray(eye, dir, REACH)?;
+        let k = self.parts.iter().position(|p| p.id == id)?;
+        let PartKind::Button { mode, pressed } = self.parts[k].kind else {
+            return None;
+        };
+        let signal = match mode {
+            Button3Mode::Plate => return None,
+            Button3Mode::Push => Signal3::Pressed,
+            Button3Mode::Switch if pressed => Signal3::Released,
+            Button3Mode::Switch => Signal3::Pressed,
+        };
+        if mode == Button3Mode::Switch {
+            self.parts[k].kind = PartKind::Button {
+                mode,
+                pressed: !pressed,
+            };
+        }
+        self.signal(k, signal);
+        Some(self.parts[k].name.clone())
+    }
+
+    /// Сигналы деталей с прошлого вызова.
+    pub fn take_events(&mut self) -> Vec<Event3> {
+        std::mem::take(&mut self.events)
     }
 
     /// Встать человечком (9.17) так, чтобы глаза были в `eye`; дальше он падает на то,
@@ -320,6 +578,7 @@ impl SpacePhysics {
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
+        self.logic(dt);
         let before = self.world.steps();
         let n = self.world.advance(dt);
         self.settle(before / SETTLE_STEPS != self.world.steps() / SETTLE_STEPS);
@@ -358,6 +617,14 @@ impl SpacePhysics {
                     still: self.settled.get(k).copied().unwrap_or(false),
                 })
             })
+            .chain(self.parts.iter().filter_map(|p| {
+                Some(ObjectPlace {
+                    object: p.object,
+                    at: p.door_at()?.to_array(),
+                    turn: p.turn,
+                    still: !p.moving(),
+                })
+            }))
             .collect()
     }
 
@@ -405,6 +672,7 @@ pub struct SpacePhysicsStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reyvec_sdf::ObjectPlace;
 
     fn scene(objects: &str) -> SpaceScene {
         let text = format!(
@@ -706,6 +974,149 @@ mod tests {
             (eye[1] - EYE_HEIGHT - 0.2).abs() < 0.05,
             "поднялся на ступень: {eye:?}"
         );
+    }
+
+    fn door_room() -> SpaceScene {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("door-room.ron")).unwrap();
+        SpaceScene::parse_in(&text, Some(dir)).unwrap()
+    }
+
+    fn place_of(p: &SpacePhysics, s: &SpaceScene, name: &str) -> ObjectPlace {
+        let i = s.objects().iter().position(|o| o.name == name).unwrap();
+        *p.places().iter().find(|q| q.object == i).unwrap()
+    }
+
+    fn walk_to(p: &mut SpacePhysics, target: [f32; 2], seconds: f32) {
+        for _ in 0..(seconds * 60.0) as usize {
+            let (eye, _) = p.walker_eye().unwrap();
+            let d = Vec3::new(target[0] - eye[0], 0.0, target[1] - eye[2]);
+            let wish = if d.length() > 0.05 {
+                d.normalize() * 1.6
+            } else {
+                Vec3::ZERO
+            };
+            p.walk(wish.to_array(), false);
+            p.advance(1.0 / 60.0);
+        }
+    }
+
+    /// 9.17б: кнопка открывает дверь, человечек проходит, плита держит вторую дверь,
+    /// пока на ней стоят, и закрывает её, когда ушли.
+    #[test]
+    fn button_opens_the_door_and_the_plate_holds_the_second_one() {
+        let s = door_room();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        p.start_walk([0.0, EYE_HEIGHT, 1.2]);
+        run(&mut p, 0.5);
+        let shut = place_of(&p, &s, "дверь 1");
+        assert!(shut.still, "закрытая дверь стоит — в неподвижном");
+        // Сквозь закрытую дверь не пройти.
+        walk_to(&mut p, [0.0, -1.0], 2.0);
+        let (eye, _) = p.walker_eye().unwrap();
+        assert!(eye[2] > 0.3, "дверь держит: {eye:?}");
+        // Кнопка левее двери на высоте 1,2: смотрим на неё и жмём E.
+        let to_button = Vec3::new(-0.95, 1.2, 0.13) - Vec3::from(eye);
+        assert_eq!(
+            p.press(eye, to_button.to_array()).as_deref(),
+            Some("кнопка 1")
+        );
+        // Мимо кнопки (в стену) — ничего.
+        assert_eq!(p.press(eye, [1.0, -0.2, -1.0]), None);
+        run(&mut p, 0.4);
+        assert!(!place_of(&p, &s, "дверь 1").still, "едет — движется");
+        run(&mut p, 0.6);
+        let open = place_of(&p, &s, "дверь 1");
+        assert!(
+            (open.at[0] - 1.22).abs() < 1e-3 && open.still,
+            "открыта: {open:?}"
+        );
+        let events = p.take_events();
+        assert!(events.contains(&Event3 {
+            name: "кнопка 1".into(),
+            signal: Signal3::Pressed
+        }));
+        assert!(events.contains(&Event3 {
+            name: "дверь 1".into(),
+            signal: Signal3::Opened
+        }));
+        // Проходим к плите и встаём на неё: вторая дверь открывается.
+        walk_to(&mut p, [0.0, -1.5], 2.0);
+        walk_to(&mut p, [-1.6, -2.2], 2.5);
+        run(&mut p, 1.0);
+        let d2 = place_of(&p, &s, "дверь 2");
+        assert!(
+            (d2.at[0] + 1.22).abs() < 1e-3,
+            "вторая открыта, пока стоим: {d2:?}"
+        );
+        // Уходим — через полсекунды и ещё 0,6 с хода закрыта.
+        walk_to(&mut p, [0.0, -2.5], 2.0);
+        run(&mut p, 1.5);
+        let d2 = place_of(&p, &s, "дверь 2");
+        assert!(d2.at[0].abs() < 1e-3, "закрылась: {d2:?}");
+        let events = p.take_events();
+        assert!(events.contains(&Event3 {
+            name: "плита".into(),
+            signal: Signal3::Released
+        }));
+    }
+
+    #[test]
+    fn a_body_on_the_plate_keeps_it_pressed_and_switch_toggles() {
+        let s = scene(
+            r#"(name: "плита", material: "м", at: (0.0, 0.02, 0.0), shape: Box(size: (0.8, 0.04, 0.8)),
+                   button: (mode: Plate), wires: [(on: Pressed, to: "дверь", do: Open), (on: Released, to: "дверь", do: Close)]),
+               (name: "ящик", material: "м", at: (0.0, 0.6, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+               (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
+               (name: "свет", material: "м", at: (5.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
+                   button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Close)])"#,
+        );
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        run(&mut p, 2.0);
+        assert!(
+            (place_of(&p, &s, "дверь").at[1] - 3.0).abs() < 1e-3,
+            "ящик на плите"
+        );
+        // Переключатель: первый E — Pressed (закрыть), второй — Released (провода нет).
+        assert_eq!(
+            p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+            Some("свет")
+        );
+        assert_eq!(
+            p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+            Some("свет")
+        );
+        let e: Vec<Signal3> = p
+            .take_events()
+            .into_iter()
+            .filter(|e| e.name == "свет")
+            .map(|e| e.signal)
+            .collect();
+        assert_eq!(e, vec![Signal3::Pressed, Signal3::Released]);
+        // Далеко (3 м) — не дотянуться; плиту рукой не нажать.
+        assert_eq!(p.press([5.0, 1.0, 3.5], [0.0, 0.0, -1.0]), None);
+        assert_eq!(p.press([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), None);
+    }
+
+    #[test]
+    fn wire_mistakes_are_named() {
+        let head = r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: ["#;
+        let bad = |objects: &str| SpaceScene::parse(&format!("{head}{objects}])")).unwrap_err();
+        let e = bad(
+            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "нет", do: Open)])"#,
+        );
+        assert!(e.contains("такого предмета нет"), "{e}");
+        let e = bad(
+            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Open)])"#,
+        );
+        assert!(e.contains("не дверь"), "{e}");
+        let e = bad(
+            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), wires: [(on: Pressed, to: "к", do: Open)])"#,
+        );
+        assert!(e.contains("нет button"), "{e}");
+        let e =
+            bad(r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), door: (), body: ())"#);
+        assert!(e.contains("не бывает телом"), "{e}");
     }
 
     #[test]

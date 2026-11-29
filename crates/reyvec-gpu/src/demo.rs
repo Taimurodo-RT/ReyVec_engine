@@ -2091,6 +2091,21 @@ impl Demo {
         }
     }
 
+    /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
+    pub fn space_press(&mut self) -> Option<String> {
+        let c = &self.space_camera;
+        let (eye, dir) = (c.eye.to_array(), c.forward().to_array());
+        self.space_physics.as_mut()?.press(eye, dir)
+    }
+
+    /// Сигналы кнопок и дверей с прошлого вызова (9.17б), для журнала.
+    pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
+        self.space_physics
+            .as_mut()
+            .map(|p| p.take_events())
+            .unwrap_or_default()
+    }
+
     /// Где глаза человечка (9.17); `None` — не ходим.
     pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
         self.space_physics
