@@ -1684,7 +1684,7 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
             ));
         }
     };
-    let template = ctx.texts.get(ctx.lang, key.0, key.1)?;
+    let (template, (lang, file)) = ctx.texts.get_from(ctx.lang, key.0, key.1)?;
     let mut values = Vec::new();
     for r in rest {
         let Some(name) = &r.name else {
@@ -1701,6 +1701,63 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
     let mut text = String::new();
     while let Some(open) = rest.find('{') {
         let after = &rest[open + 1..];
+        // Форма числа (И.10а): {n|монета|монеты|монет}.
+        if let Some(close) = after.find('}')
+            && let Some((name, forms)) = after[..close].split_once('|')
+        {
+            let forms: Vec<&str> = forms.split('|').collect();
+            let want = crate::lang::plural_forms(&lang);
+            if forms.len() != want {
+                return Err(meaning(
+                    key.1,
+                    format!(
+                        "{file}, текст «{}»: {{{}}} — у языка «{lang}» {want} {} числа, а здесь {}. Например: {}",
+                        key.0,
+                        &after[..close],
+                        plural_word(want),
+                        forms.len(),
+                        match want {
+                            3 => "{n|монета|монеты|монет}",
+                            1 => "{n|枚}",
+                            _ => "{n|coin|coins}",
+                        }
+                    ),
+                ));
+            }
+            let Some((_, v)) = values.iter().find(|(n, _)| *n == name) else {
+                return Err(meaning(
+                    key.1,
+                    format!(
+                        "{file}, текст «{}»: для {{{}}} нужна подстановка {name}: tr(\"{}\", {name}: 5)",
+                        key.0,
+                        &after[..close],
+                        key.0
+                    ),
+                ));
+            };
+            text.push_str(&rest[..open]);
+            if !text.is_empty() {
+                out.push(lit(std::mem::take(&mut text), key.1));
+            }
+            let form = if is_live(&v.value) {
+                let mut args = vec![v.clone(), lit(lang.clone(), key.1)];
+                args.extend(forms.iter().map(|f| lit((*f).to_owned(), key.1)));
+                Arg {
+                    name: None,
+                    value: Value::Call("plural".into(), args),
+                    pos: v.pos,
+                }
+            } else {
+                let i = match &v.value {
+                    Value::Number(n) => crate::lang::plural_form(&lang, f64::from(*n)),
+                    _ => forms.len() - 1,
+                };
+                lit(forms[i].to_owned(), key.1)
+            };
+            out.push(form);
+            rest = &after[close + 1..];
+            continue;
+        }
         let found = after.find('}').and_then(|close| {
             let name = &after[..close];
             values
@@ -1728,6 +1785,11 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
         out.push(lit(text, key.1));
     }
     Ok(out)
+}
+
+/// «форма», «формы» или «форм» для числа форм в ошибке.
+fn plural_word(n: usize) -> &'static str {
+    ["форма", "формы", "форм"][crate::lang::plural_form("ru", n as f64)]
 }
 
 /// Действие кнопки из записи `имя(значения)` в её фигурных скобках.
