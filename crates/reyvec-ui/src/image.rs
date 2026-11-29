@@ -1,0 +1,175 @@
+//! Картинки интерфейса (И.6б): `.background(image("images/icon.png"))` и рамка из
+//! девяти частей `.background(frame("images/plate.png", slice: 12))`.
+//!
+//! Вид блока ([`crate::model::Look`]) хранит не путь, а короткий номер картинки
+//! ([`ImageId`]): так вид остаётся простым значением, которое легко копировать и плавно
+//! менять. Номер выдаёт общий для программы список путей ([`intern`]). Пиксели читает
+//! [`crate::UiScreen`] из папки экрана и отдаёт видеокарте в [`crate::UiDraw::images`].
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Номер картинки: путь от папки `ui/`, как он написан в файле.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ImageId(pub u32);
+
+static PATHS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static NEXT_KEY: AtomicU64 = AtomicU64::new(1);
+
+/// Номер картинки по пути; один путь — всегда один номер.
+pub fn intern(path: &str) -> ImageId {
+    let mut paths = PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = paths.iter().position(|p| p == path) {
+        return ImageId(i as u32);
+    }
+    paths.push(path.to_owned());
+    ImageId((paths.len() - 1) as u32)
+}
+
+/// Путь картинки по номеру.
+pub fn path(id: ImageId) -> String {
+    let paths = PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    paths.get(id.0 as usize).cloned().unwrap_or_default()
+}
+
+/// Как блок показывает картинку.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageUse {
+    pub id: ImageId,
+    /// Рамка из девяти частей: ширина края в пикселях картинки. Края рисуются этой же
+    /// шириной в пикселях экрана 1920×1080, углы не растягиваются; 0 — картинка
+    /// растягивается целиком.
+    pub slice: f32,
+}
+
+/// Прочитанная картинка: RGBA по 8 бит, цвета sRGB, прозрачность не умножена.
+#[derive(Debug, PartialEq)]
+pub struct UiImage {
+    /// Растёт с каждым чтением: видеокарта по нему понимает, что картинка новая.
+    pub key: u64,
+    pub size: [u32; 2],
+    pub pixels: Vec<u8>,
+}
+
+impl UiImage {
+    /// Картинка из готовых пикселей (`width * height * 4` байт).
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Arc<Self> {
+        Arc::new(Self {
+            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            size: [width, height],
+            pixels,
+        })
+    }
+
+    /// Читает PNG. Серые, палитровые и без прозрачности тоже подходят.
+    pub fn decode_png(bytes: &[u8]) -> Result<Arc<Self>, String> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+        let size = reader
+            .output_buffer_size()
+            .ok_or_else(|| "картинка слишком большая".to_owned())?;
+        let mut buf = vec![0; size];
+        let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        buf.truncate(info.buffer_size());
+        let (w, h) = (info.width, info.height);
+        let pixels = match info.color_type {
+            png::ColorType::Rgba => buf,
+            png::ColorType::Rgb => buf
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            png::ColorType::GrayscaleAlpha => buf
+                .chunks_exact(2)
+                .flat_map(|p| [p[0], p[0], p[0], p[1]])
+                .collect(),
+            png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::Indexed => {
+                return Err("палитра не развернулась в цвета".into());
+            }
+        };
+        if w == 0 || h == 0 || pixels.len() != (w * h * 4) as usize {
+            return Err(format!("странный размер {w}×{h}"));
+        }
+        Ok(Self::new(w, h, pixels))
+    }
+}
+
+/// Девять частей рамки: для каждой — где она на экране и где в картинке (доли 0…1).
+/// `rect` — блок в пикселях окна, `edge` — ширина края на экране (уже в пикселях окна),
+/// `slice` и `size` — край и размер картинки в её пикселях. Части нулевой ширины
+/// пропускаются; край не шире половины блока.
+pub fn nine_parts(
+    rect: [f32; 4],
+    edge: f32,
+    slice: f32,
+    size: [u32; 2],
+) -> Vec<([f32; 4], [f32; 4])> {
+    let [l, t, r, b] = rect;
+    let e = edge.min((r - l) * 0.5).min((b - t) * 0.5).max(0.0);
+    let (w, h) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let (su, sv) = ((slice / w).min(0.5), (slice / h).min(0.5));
+    let xs = [l, l + e, r - e, r];
+    let ys = [t, t + e, b - e, b];
+    let us = [0.0, su, 1.0 - su, 1.0];
+    let vs = [0.0, sv, 1.0 - sv, 1.0];
+    let mut out = Vec::with_capacity(9);
+    for j in 0..3 {
+        for i in 0..3 {
+            if xs[i + 1] - xs[i] <= 0.0 || ys[j + 1] - ys[j] <= 0.0 {
+                continue;
+            }
+            out.push((
+                [xs[i], ys[j], xs[i + 1], ys[j + 1]],
+                [us[i], vs[j], us[i + 1], vs[j + 1]],
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_path_one_number() {
+        let a = intern("images/a.png");
+        assert_eq!(intern("images/a.png"), a);
+        assert_ne!(intern("images/b.png"), a);
+        assert_eq!(path(a), "images/a.png");
+    }
+
+    #[test]
+    fn nine_parts_keep_corners() {
+        // Блок 100×40, край 10, картинка 32×32 с краем 8.
+        let parts = nine_parts([0.0, 0.0, 100.0, 40.0], 10.0, 8.0, [32, 32]);
+        assert_eq!(parts.len(), 9);
+        assert_eq!(parts[0], ([0.0, 0.0, 10.0, 10.0], [0.0, 0.0, 0.25, 0.25]));
+        assert_eq!(
+            parts[4],
+            ([10.0, 10.0, 90.0, 30.0], [0.25, 0.25, 0.75, 0.75])
+        );
+        assert_eq!(parts[8].0, [90.0, 30.0, 100.0, 40.0]);
+        // Блок ниже двух краёв: края сжимаются до половины, середины по высоте нет.
+        let thin = nine_parts([0.0, 0.0, 100.0, 12.0], 10.0, 8.0, [32, 32]);
+        assert_eq!(thin.len(), 6);
+        assert_eq!(thin[0].0, [0.0, 0.0, 6.0, 6.0]);
+    }
+
+    #[test]
+    fn png_of_any_kind_becomes_rgba() {
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, 2, 1);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+        }
+        let img = UiImage::decode_png(&bytes).unwrap();
+        assert_eq!(img.size, [2, 1]);
+        assert_eq!(img.pixels, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+        assert!(UiImage::decode_png(b"not png").is_err());
+    }
+}

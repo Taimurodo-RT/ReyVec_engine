@@ -30,6 +30,7 @@
 
 pub mod data;
 pub mod edit;
+pub mod image;
 pub mod lang;
 pub mod model;
 pub mod style;
@@ -96,6 +97,14 @@ pub enum QuadKind {
     /// Мягкая тень или свечение (И.6а): скруглённый прямоугольник `rect`, размытый на
     /// `blur` пикселей окна наружу и внутрь края. Рисуется шире `rect` на `blur`.
     Shadow { radius: f32, blur: f32 },
+    /// Картинка (И.6б): `image` — номер в [`UiDraw::images`], `uv` — её часть в долях
+    /// (у рамки из девяти частей — своя часть на каждый прямоугольник), `radius` —
+    /// скругление углов (у частей рамки 0). `color` — множитель (белый с прозрачностью).
+    Image {
+        image: u32,
+        uv: [f32; 4],
+        radius: f32,
+    },
     Glyph {
         /// Прямоугольник буквы в пикселях атласа: левый, верхний, правый, нижний.
         uv: [f32; 4],
@@ -193,6 +202,8 @@ pub struct UiDraw {
     /// Все видимые блоки с путями в дереве, родитель раньше детей (И.5: редактор выбирает
     /// блок щелчком и обводит выбранный).
     pub blocks: Vec<UiBlock>,
+    /// Картинки, на которые ссылаются [`QuadKind::Image`] (И.6б).
+    pub images: Vec<std::sync::Arc<image::UiImage>>,
 }
 
 /// Видимый блок экрана: путь в дереве и где он, пиксели окна.
@@ -238,6 +249,11 @@ pub struct UiScreen {
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
     animating: bool,
+    /// Папка экрана (`ui/`): от неё пути картинок. `None` — экран дан текстом.
+    dir: Option<PathBuf>,
+    /// Прочитанные картинки (И.6б) и для какой сборки экранов они проверены.
+    images: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiImage>>,
+    images_checked: Option<u64>,
     /// Где мышь (пиксели окна) и какой ползунок она тянет.
     pointer: [f32; 2],
     drag: Option<Vec<usize>>,
@@ -278,7 +294,63 @@ impl UiScreen {
         })?;
         screen.files.push(main);
         screen.files.extend(read);
+        screen.dir = Some(dir.to_path_buf());
+        // Картинки читаются сразу: тогда их файлы тоже в `files()`, и правку картинки
+        // видно, как правку экрана.
+        screen.read_images()?;
         Ok(screen)
+    }
+
+    /// Даёт экрану картинку по пути, как он написан в файле (для экранов, данных текстом,
+    /// и для проверок).
+    pub fn set_image(&mut self, path: &str, img: std::sync::Arc<image::UiImage>) {
+        self.images.insert(image::intern(path), img);
+        self.fresh = false;
+    }
+
+    /// Читает картинки, которые упоминают модификаторы экранов (и их состояния), если
+    /// их ещё нет. Без папки экрана ничего не делает.
+    fn read_images(&mut self) -> Result<(), UiError> {
+        self.images_checked = Some(self.generation);
+        let Some(dir) = self.dir.clone() else {
+            return Ok(());
+        };
+        let mut found = Vec::new();
+        for s in &self.screens {
+            image_paths(&s.root, &mut found);
+        }
+        for (path, pos) in found {
+            let id = image::intern(&path);
+            if self.images.contains_key(&id) {
+                continue;
+            }
+            let file = dir.join(&path);
+            let img = std::fs::read(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| image::UiImage::decode_png(&bytes));
+            match img {
+                Ok(img) => {
+                    self.images.insert(id, img);
+                    if !self.files.contains(&file) {
+                        self.files.push(file);
+                    }
+                }
+                Err(e) => {
+                    let err = UiError::Meaning {
+                        pos,
+                        message: format!("картинка «{path}» не прочитана: {e}"),
+                    };
+                    return Err(match self.names.get(usize::from(pos.file)) {
+                        Some(f) if pos.file > 0 => UiError::File {
+                            file: f.clone(),
+                            source: Box::new(err),
+                        },
+                        _ => err,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Разбирает экран `src` (его имя для ошибок — `name`); файлы из `head` даёт `read`
@@ -399,6 +471,9 @@ impl UiScreen {
             problem: None,
             history: Vec::new(),
             animating: false,
+            dir: None,
+            images: std::collections::HashMap::new(),
+            images_checked: None,
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
@@ -1050,6 +1125,12 @@ impl UiScreen {
             self.restyle = false;
             self.apply_states();
         }
+        // После смены темы или языка в экранах могут быть новые картинки.
+        if self.images_checked != Some(self.generation)
+            && let Err(e) = self.read_images()
+        {
+            self.problem = Some(e);
+        }
         if !self.fresh || self.draw.viewport != viewport {
             self.draw = self.lay_out(viewport);
             self.fresh = true;
@@ -1071,6 +1152,7 @@ impl UiScreen {
             solid: Vec::new(),
             viewport,
             blocks: Vec::new(),
+            images: Vec::new(),
         };
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
@@ -1227,6 +1309,46 @@ impl UiScreen {
                 });
             }
         }
+        if let Some(use_) = look.image
+            && let Some(img) = self.images.get(&use_.id)
+            && w > 0.0
+            && h > 0.0
+        {
+            if opacity > 0.0 {
+                out.solid.push(rect);
+            }
+            let index = match out.images.iter().position(|i| i.key == img.key) {
+                Some(i) => i,
+                None => {
+                    out.images.push(img.clone());
+                    out.images.len() - 1
+                }
+            } as u32;
+            let color = [1.0, 1.0, 1.0, opacity];
+            if use_.slice > 0.0 {
+                for (r, uv) in image::nine_parts(rect, use_.slice * scale, use_.slice, img.size) {
+                    out.quads.push(UiQuad {
+                        rect: r,
+                        color,
+                        kind: QuadKind::Image {
+                            image: index,
+                            uv,
+                            radius: 0.0,
+                        },
+                    });
+                }
+            } else {
+                out.quads.push(UiQuad {
+                    rect,
+                    color,
+                    kind: QuadKind::Image {
+                        image: index,
+                        uv: [0.0, 0.0, 1.0, 1.0],
+                        radius: look.radius * scale,
+                    },
+                });
+            }
+        }
         if (background.is_some() || border.0 > 0.0) && w > 0.0 && h > 0.0 {
             if opacity > 0.0 {
                 out.solid.push(rect);
@@ -1338,6 +1460,53 @@ fn clear_dynamic(el: &mut Element) {
     el.dynamic = 0;
     for c in &mut el.children {
         clear_dynamic(c);
+    }
+}
+
+/// Пути картинок из модификаторов блока и всего внутри (с состояниями), с местом в файле.
+fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
+    fn args(list: &[syntax::Arg], out: &mut Vec<(String, Pos)>) {
+        for a in list {
+            value(&a.value, a.pos, out);
+        }
+    }
+    fn value(v: &syntax::Value, pos: Pos, out: &mut Vec<(String, Pos)>) {
+        match v {
+            syntax::Value::Call(f, list) => {
+                if let (
+                    "image" | "frame",
+                    Some(syntax::Arg {
+                        value: syntax::Value::Text(p),
+                        ..
+                    }),
+                ) = (f.as_str(), list.first())
+                    && !out.iter().any(|(q, _)| q == p)
+                {
+                    out.push((p.clone(), pos));
+                }
+                args(list, out);
+            }
+            syntax::Value::If(_, a, b) => {
+                value(a, pos, out);
+                value(b, pos, out);
+            }
+            _ => {}
+        }
+    }
+    fn modifier(m: &syntax::Modifier, out: &mut Vec<(String, Pos)>) {
+        args(&m.args, out);
+        for i in m.inner.iter().flatten() {
+            modifier(i, out);
+        }
+    }
+    for step in &el.script {
+        match step {
+            model::Step::Mod(m, _) => modifier(m, out),
+            model::Step::Args(a, _) => args(a, out),
+        }
+    }
+    for c in &el.children {
+        image_paths(c, out);
     }
 }
 
@@ -2513,5 +2682,73 @@ mod tests {
             draw.quads[0].kind,
             QuadKind::Block { gradient: None, .. }
         ));
+    }
+
+    /// Картинки (И.6б): читаются из папки экрана вместе с файлом и попадают в `files()`;
+    /// рамка режется на девять частей, простая картинка — один прямоугольник.
+    #[test]
+    fn images_are_read_with_the_screen_and_frames_split_in_nine() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-images-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, 4, 4);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[200; 64]).unwrap();
+        }
+        std::fs::write(dir.join("images/p.png"), &bytes).unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S {
+                Column {
+                    Rect().size(64, 64).background(image("images/p.png")).radius(8)
+                    Rect().size(200, 60).background(frame("images/p.png", slice: 1))
+                        .hover { .background(#FF0000) }
+                }
+            }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        assert!(ui.files().iter().any(|f| f.ends_with("images/p.png")));
+        let draw = ui.draw([1920.0, 1080.0]);
+        assert_eq!(draw.images.len(), 1, "одна картинка на два блока");
+        assert_eq!(draw.images[0].size, [4, 4]);
+        let kinds: Vec<_> = draw.quads.iter().map(|q| q.kind).collect();
+        assert_eq!(kinds.len(), 1 + 9, "{kinds:?}");
+        assert!(matches!(
+            kinds[0],
+            QuadKind::Image {
+                image: 0,
+                radius: 8.0,
+                ..
+            }
+        ));
+        // Угол рамки — квадрат шириной края (1 пиксель экрана 1920×1080).
+        let r = draw.quads[1].rect;
+        assert_eq!((r[2] - r[0], r[3] - r[1]), (1.0, 1.0));
+
+        std::fs::write(
+            dir.join("t.rui"),
+            r#"screen T { Rect().background(image("images/нет.png")) }"#,
+        )
+        .unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("картинка «images/нет.png» не прочитана"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        let bad = e(r#"screen A { Rect().background(frame("a.png")) }"#);
+        assert!(bad.contains("slice: 12"), "{bad}");
+        let bad = e(r#"screen A { Rect().background(image("a.jpg")) }"#);
+        assert!(bad.contains("только файлы .png"), "{bad}");
+        // Экран, данный текстом, без своей картинки просто её не рисует.
+        let mut ui =
+            UiScreen::parse(r#"screen A { Rect().size(9, 9).background(image("x.png")) }"#)
+                .unwrap();
+        assert!(ui.draw([1920.0, 1080.0]).quads.is_empty());
+        ui.set_image("x.png", image::UiImage::new(1, 1, vec![255; 4]));
+        assert_eq!(ui.draw([1920.0, 1080.0]).quads.len(), 1);
     }
 }
