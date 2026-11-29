@@ -254,6 +254,11 @@ pub struct UiScreen {
     /// Прочитанные картинки (И.6б) и для какой сборки экранов они проверены.
     images: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiImage>>,
     images_checked: Option<u64>,
+    /// Векторные рисунки (И.6в) и их картинки под размер блока на экране (пиксели).
+    vectors: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiVector>>,
+    rasters: std::cell::RefCell<
+        std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
+    >,
     /// Где мышь (пиксели окна) и какой ползунок она тянет.
     pointer: [f32; 2],
     drag: Option<Vec<usize>>,
@@ -308,6 +313,14 @@ impl UiScreen {
         self.fresh = false;
     }
 
+    /// То же для векторного рисунка SVG (`shape("…")`).
+    pub fn set_vector(&mut self, path: &str, vector: std::sync::Arc<image::UiVector>) {
+        let id = image::intern(path);
+        self.vectors.insert(id, vector);
+        self.rasters.borrow_mut().retain(|k, _| k.0 != id);
+        self.fresh = false;
+    }
+
     /// Читает картинки, которые упоминают модификаторы экранов (и их состояния), если
     /// их ещё нет. Без папки экрана ничего не делает.
     fn read_images(&mut self) -> Result<(), UiError> {
@@ -321,16 +334,25 @@ impl UiScreen {
         }
         for (path, pos) in found {
             let id = image::intern(&path);
-            if self.images.contains_key(&id) {
+            let vector = path.to_ascii_lowercase().ends_with(".svg");
+            if self.images.contains_key(&id) || self.vectors.contains_key(&id) {
                 continue;
             }
             let file = dir.join(&path);
-            let img = std::fs::read(&file)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| image::UiImage::decode_png(&bytes));
-            match img {
-                Ok(img) => {
-                    self.images.insert(id, img);
+            let bytes = std::fs::read(&file).map_err(|e| e.to_string());
+            let read = if vector {
+                bytes.and_then(|b| image::UiVector::parse(&b)).map(|v| {
+                    self.vectors.insert(id, v);
+                })
+            } else {
+                bytes
+                    .and_then(|b| image::UiImage::decode_png(&b))
+                    .map(|img| {
+                        self.images.insert(id, img);
+                    })
+            };
+            match read {
+                Ok(()) => {
                     if !self.files.contains(&file) {
                         self.files.push(file);
                     }
@@ -474,6 +496,8 @@ impl UiScreen {
             dir: None,
             images: std::collections::HashMap::new(),
             images_checked: None,
+            vectors: std::collections::HashMap::new(),
+            rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
@@ -1132,6 +1156,10 @@ impl UiScreen {
             self.problem = Some(e);
         }
         if !self.fresh || self.draw.viewport != viewport {
+            // Картинки рисунков под старые размеры не копятся без конца.
+            if self.rasters.borrow().len() > 64 {
+                self.rasters.borrow_mut().clear();
+            }
             self.draw = self.lay_out(viewport);
             self.fresh = true;
         }
@@ -1309,8 +1337,22 @@ impl UiScreen {
                 });
             }
         }
-        if let Some(use_) = look.image
-            && let Some(img) = self.images.get(&use_.id)
+        let picture = look.image.and_then(|use_| {
+            if !use_.vector {
+                return self.images.get(&use_.id).cloned();
+            }
+            let vector = self.vectors.get(&use_.id)?;
+            let px = |v: f32| (v * scale).round().clamp(1.0, 4096.0) as u32;
+            let key = (use_.id, px(w), px(h));
+            let mut rasters = self.rasters.borrow_mut();
+            Some(
+                rasters
+                    .entry(key)
+                    .or_insert_with(|| vector.raster(key.1, key.2))
+                    .clone(),
+            )
+        });
+        if let (Some(use_), Some(img)) = (look.image, picture.as_ref())
             && w > 0.0
             && h > 0.0
         {
@@ -1474,7 +1516,7 @@ fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
         match v {
             syntax::Value::Call(f, list) => {
                 if let (
-                    "image" | "frame",
+                    "image" | "frame" | "shape",
                     Some(syntax::Arg {
                         value: syntax::Value::Text(p),
                         ..
@@ -2743,6 +2785,28 @@ mod tests {
         assert!(bad.contains("slice: 12"), "{bad}");
         let bad = e(r#"screen A { Rect().background(image("a.jpg")) }"#);
         assert!(bad.contains("только файлы .png"), "{bad}");
+        let bad = e(r#"screen A { Rect().background(shape("a.png")) }"#);
+        assert!(bad.contains("нужен файл .svg"), "{bad}");
+        // Рисунок SVG рисуется под размер блока в пикселях окна и берётся готовым, пока
+        // размер тот же.
+        let mut ui =
+            UiScreen::parse(r#"screen A { Rect().size(200, 100).background(shape("v.svg")) }"#)
+                .unwrap();
+        ui.set_vector(
+            "v.svg",
+            image::UiVector::parse(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"><rect width="2" height="1"/></svg>"#,
+            )
+            .unwrap(),
+        );
+        let key = {
+            let d = ui.draw([960.0, 540.0]);
+            assert_eq!(d.images[0].size, [100, 50]);
+            d.images[0].key
+        };
+        ui.draw([961.0, 540.0]);
+        assert_eq!(ui.draw([960.0, 540.0]).images[0].key, key);
+        assert_eq!(ui.draw([1920.0, 1080.0]).images[0].size, [200, 100]);
         // Экран, данный текстом, без своей картинки просто её не рисует.
         let mut ui =
             UiScreen::parse(r#"screen A { Rect().size(9, 9).background(image("x.png")) }"#)

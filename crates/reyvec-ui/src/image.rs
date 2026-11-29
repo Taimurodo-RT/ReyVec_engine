@@ -40,6 +40,9 @@ pub struct ImageUse {
     /// шириной в пикселях экрана 1920×1080, углы не растягиваются; 0 — картинка
     /// растягивается целиком.
     pub slice: f32,
+    /// Векторный рисунок SVG (`shape("…")`, И.6в): рисуется под размер блока на экране,
+    /// вписанным с сохранением пропорций.
+    pub vector: bool,
 }
 
 /// Прочитанная картинка: RGBA по 8 бит, цвета sRGB, прозрачность не умножена.
@@ -128,6 +131,54 @@ pub fn nine_parts(
     out
 }
 
+/// Векторный рисунок SVG, разобранный один раз.
+pub struct UiVector {
+    tree: resvg::usvg::Tree,
+}
+
+impl std::fmt::Debug for UiVector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.tree.size();
+        write!(f, "UiVector({}×{})", s.width(), s.height())
+    }
+}
+
+impl UiVector {
+    pub fn parse(bytes: &[u8]) -> Result<Arc<Self>, String> {
+        let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
+            .map_err(|e| e.to_string())?;
+        Ok(Arc::new(Self { tree }))
+    }
+
+    /// Рисунок в картинку `width`×`height` пикселей: вписан по середине, пропорции те же.
+    /// Это работа процессора один раз на размер: при том же размере окна картинка берётся
+    /// готовой.
+    pub fn raster(&self, width: u32, height: u32) -> Arc<UiImage> {
+        let (w, h) = (width.max(1), height.max(1));
+        let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(w, h) else {
+            return UiImage::new(1, 1, vec![0; 4]);
+        };
+        let size = self.tree.size();
+        let k = (w as f32 / size.width()).min(h as f32 / size.height());
+        let dx = (w as f32 - size.width() * k) * 0.5;
+        let dy = (h as f32 - size.height() * k) * 0.5;
+        let t = resvg::tiny_skia::Transform::from_scale(k, k).post_translate(dx, dy);
+        resvg::render(&self.tree, t, &mut pixmap.as_mut());
+        // tiny-skia хранит цвет, умноженный на прозрачность; картинкам интерфейса нужен
+        // простой.
+        let mut pixels = pixmap.take();
+        for p in pixels.chunks_exact_mut(4) {
+            let a = u32::from(p[3]);
+            if a > 0 && a < 255 {
+                for c in &mut p[..3] {
+                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        UiImage::new(w, h, pixels)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +206,20 @@ mod tests {
         let thin = nine_parts([0.0, 0.0, 100.0, 12.0], 10.0, 8.0, [32, 32]);
         assert_eq!(thin.len(), 6);
         assert_eq!(thin[0].0, [0.0, 0.0, 6.0, 6.0]);
+    }
+
+    #[test]
+    fn svg_is_fitted_into_the_block() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+            <rect width="10" height="10" fill="#FF0000"/></svg>"##;
+        let v = UiVector::parse(svg).unwrap();
+        // Блок шире рисунка: квадрат по середине, по бокам пусто.
+        let img = v.raster(40, 20);
+        assert_eq!(img.size, [40, 20]);
+        let px = |x: usize, y: usize| &img.pixels[(y * 40 + x) * 4..(y * 40 + x) * 4 + 4];
+        assert_eq!(px(20, 10), [255, 0, 0, 255]);
+        assert_eq!(px(2, 10)[3], 0);
+        assert!(UiVector::parse(b"<svg").is_err());
     }
 
     #[test]

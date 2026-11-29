@@ -22,6 +22,8 @@ screen Demo {
             Rect().size(64, 64).background(image("images/anvil.png"))
             Text("ReyVec").class(title)
         }
+        // Разделитель с завитками — векторный рисунок SVG (И.6в): чёткий в любом окне.
+        Rect().height(28).background(shape("images/divider.svg"))
         Text(tr("demo.hint")).class(hint)
         // Подсказка видна, только когда игрок на клавиатуре.
         Text(tr("demo.keys")).class(hint)

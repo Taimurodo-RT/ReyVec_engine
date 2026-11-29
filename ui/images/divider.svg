@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="28" viewBox="0 0 420 28">
+  <!-- Разделитель с завитками для меню песочницы (И.6в). Цвет — раскалённый металл. -->
+  <defs>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="10" x2="410" y1="0" y2="0">
+      <stop offset="0" stop-color="#F5A54A" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#F5A54A" stop-opacity="0.9"/>
+      <stop offset="0.65" stop-color="#F5A54A" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#F5A54A" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M10 14 H182 M238 14 H410" stroke="url(#fade)" stroke-width="2" fill="none"/>
+  <path d="M182 14 C176 4, 166 6, 168 12 C170 17, 178 15, 176 11" stroke="#F5A54A" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <path d="M238 14 C244 4, 254 6, 252 12 C250 17, 242 15, 244 11" stroke="#F5A54A" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <path d="M210 3 L221 14 L210 25 L199 14 Z" fill="#F5A54A"/>
+  <path d="M210 8 L215 14 L210 20 L205 14 Z" fill="#171A21"/>
+</svg>

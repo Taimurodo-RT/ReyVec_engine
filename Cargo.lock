@@ -3579,6 +3579,7 @@ name = "reyvec-ui"
 version = "0.1.0"
 dependencies = [
  "png",
+ "resvg",
  "reyvec-text",
  "reyvec-vector",
  "ron",
