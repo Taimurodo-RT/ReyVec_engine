@@ -324,15 +324,13 @@ fn run(
                 // Файл сцены сохранили: персонаж остаётся там, где был.
                 // Другой файл (`keep_player` — нет): герой на месте из файла.
                 Command::Replace(mut new, keep_player) => {
-                    let body = world.player_body();
+                    let heroes = world.heroes();
                     new.keep_story_from(&world);
                     *shared.story.lock().expect("сюжет") = new.story();
                     world = *new;
                     world.continue_from(start + step_index as f64 * step);
-                    if let Some(body) = body
-                        && keep_player
-                    {
-                        world.set_player_body(body);
+                    if keep_player {
+                        world.set_heroes(&heroes);
                     }
                 }
                 Command::Debug(c) => {

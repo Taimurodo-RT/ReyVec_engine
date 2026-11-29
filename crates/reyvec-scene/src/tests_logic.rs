@@ -1085,3 +1085,178 @@ fn script_fields_are_saved_and_sleepers_forgotten() {
     assert_eq!(k(&state), Some(1.0));
     assert_eq!(k(&next), Some(2.0), "сон после загрузки забыт");
 }
+
+fn two_heroes() -> SceneWorld {
+    let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
+}
+
+/// Ведёт управляемого героя стрелками к `x` (не дольше `seconds`).
+fn walk(w: &mut SceneWorld, mut t: f64, x: f64, seconds: f64) -> f64 {
+    use reyvec_game::{Action, InputFrame};
+    for _ in 0..(seconds * 60.0) as usize {
+        let at = w.player_body().unwrap().pos[0];
+        if (at - x).abs() < 0.04 {
+            break;
+        }
+        let a = if at < x { Action::Right } else { Action::Left };
+        w.set_input(InputFrame::new(&[a], &[]));
+        t = run(w, t, 1.0 / 60.0);
+    }
+    w.set_input(InputFrame::default());
+    run(w, t, 0.4)
+}
+
+fn switch(w: &mut SceneWorld, t: f64) -> f64 {
+    use reyvec_game::{Action, InputFrame};
+    w.set_input(InputFrame::new(&[], &[Action::Switch]));
+    let t = run(w, t, 1.0 / 60.0);
+    w.set_input(InputFrame::default());
+    t
+}
+
+#[test]
+fn input_goes_only_to_the_controlled_hero_and_tab_switches() {
+    let mut w = two_heroes();
+    let mut t = run(&mut w, 0.0, 0.5);
+    let start = w.heroes();
+    assert_eq!(start.len(), 2);
+    assert!(start[0].1 && !start[1].1, "управляется первый по файлу");
+    // Бежит герой, робот стоит.
+    t = walk(&mut w, t, -3.3, 2.0);
+    let now = w.heroes();
+    assert!((now[0].0.pos[0] + 3.3).abs() < 0.06, "{:?}", now[0].0.pos);
+    assert!(
+        (now[1].0.pos[0] - start[1].0.pos[0]).abs() < 1e-6,
+        "робот стоит"
+    );
+    // Tab — управление и камера у робота.
+    t = switch(&mut w, t);
+    assert!(w.heroes()[1].1 && !w.heroes()[0].1);
+    let view = w.snapshot().player.unwrap();
+    assert!(
+        (f64::from(view.at[0]) - start[1].0.pos[0]).abs() < 0.01,
+        "{view:?}"
+    );
+    assert_eq!(view.size, [0.16, 0.2]);
+    let hero_x = w.heroes()[0].0.pos[0];
+    t = walk(&mut w, t, -2.6, 2.0);
+    // Робот быстрый: тормозит дальше.
+    assert!(
+        (w.heroes()[1].0.pos[0] + 2.6).abs() < 0.3,
+        "{:?}",
+        w.heroes()[1].0.pos
+    );
+    assert!(
+        (w.heroes()[0].0.pos[0] - hero_x).abs() < 1e-6,
+        "теперь стоит герой"
+    );
+    // Робот быстрее героя и прыгает ниже.
+    use reyvec_game::{Action, InputFrame};
+    w.set_input(InputFrame::new(&[Action::Jump], &[Action::Jump]));
+    let mut top = f64::MIN;
+    for _ in 0..40 {
+        t = run(&mut w, t, 1.0 / 60.0);
+        w.set_input(InputFrame::new(&[Action::Jump], &[]));
+        top = top.max(w.heroes()[1].0.pos[1]);
+    }
+    w.set_input(InputFrame::default());
+    assert!(top - start[1].0.pos[1] < 0.3, "низкий прыжок робота: {top}");
+    // Ещё Tab — снова герой.
+    t = run(&mut w, t, 1.0);
+    switch(&mut w, t);
+    assert!(w.heroes()[0].1);
+}
+
+#[test]
+fn robot_has_own_bones_and_its_wheel_rolls() {
+    let mut w = two_heroes();
+    let mut t = run(&mut w, 0.0, 0.3);
+    t = switch(&mut w, t);
+    let wheel = |w: &mut SceneWorld| {
+        let robot = w.find("робот").unwrap();
+        let mut q = w.world_mut().query::<(&crate::world::BoneOf, &Placement)>();
+        let all: Vec<_> = q
+            .iter(w.world_mut())
+            .filter(|(b, _)| b.owner == robot)
+            .map(|(b, p)| (b.bone, p.angle - b.base.angle))
+            .collect();
+        assert_eq!(all.len(), 3, "корпус, колесо, антенна: {all:?}");
+        all.iter().find(|(b, _)| *b == 1).unwrap().1
+    };
+    let before = wheel(&mut w);
+    // Едет вправо: колесо поворачивается по часовой (угол убывает), сколько проехал —
+    // столько и оборотов по ободу.
+    let x0 = w.heroes()[1].0.pos[0];
+    use reyvec_game::{Action, InputFrame};
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    let mut turned = 0.0;
+    let mut last = before;
+    for _ in 0..20 {
+        t = run(&mut w, t, 1.0 / 60.0);
+        let a = wheel(&mut w);
+        turned += (a - last + 540.0).rem_euclid(360.0) - 180.0;
+        last = a;
+    }
+    let path = w.heroes()[1].0.pos[0] - x0;
+    let want = -360.0 * path / 0.377;
+    assert!(path > 0.3, "{path}");
+    // Бег начинается с доли шага 0,15 (первый шаг ноги — почти сразу), это 54° сверху.
+    assert!(
+        (turned - want + 54.0).abs() < 25.0,
+        "колесо {turned}°, по пути {want}°"
+    );
+}
+
+#[test]
+fn two_heroes_open_the_door_for_each_other_and_save_who_is_controlled() {
+    let mut w = two_heroes();
+    let mut t = run(&mut w, 0.0, 0.3);
+    // Робот на плиту перед дверью — дверь открылась, герой проходит.
+    t = switch(&mut w, t);
+    t = walk(&mut w, t, -2.0, 3.0);
+    t = run(&mut w, t, 1.0);
+    assert_eq!(w.door("дверь").unwrap().open, 1.0);
+    t = switch(&mut w, t);
+    t = walk(&mut w, t, 0.0, 4.0);
+    assert!(w.heroes()[0].0.pos[0] > -0.1, "герой за дверью");
+    // Герой на плите за дверью — робот тоже проходит.
+    t = switch(&mut w, t);
+    t = walk(&mut w, t, 0.6, 4.0);
+    assert!(
+        w.heroes()[1].0.pos[0] > 0.5,
+        "робот за дверью: {:?}",
+        w.heroes()[1].0.pos
+    );
+    // Сохранение помнит, кем управляли.
+    let saved = w.save();
+    assert_eq!(saved.heroes.len(), 2);
+    assert!(saved.heroes[1].controlled && saved.hero.is_none());
+    let mut fresh = two_heroes();
+    run(&mut fresh, 0.0, 0.1);
+    fresh
+        .load(&SaveState::parse(&saved.to_text()).unwrap())
+        .unwrap();
+    assert!(fresh.heroes()[1].1);
+    assert!((fresh.player_body().unwrap().pos[0] - w.heroes()[1].0.pos[0]).abs() < 1e-9);
+    let _ = t;
+}
+
+#[test]
+fn up_to_eight_heroes_in_a_scene() {
+    let hero = r#"(name: "г", player: ())"#;
+    let nodes = |n: usize| vec![hero; n].join(", ");
+    let ok = format!(
+        "(format: \"reyvec-scene\", version: 1, nodes: [{}])",
+        nodes(8)
+    );
+    assert!(SceneFile::parse(&ok).is_ok());
+    let bad = format!(
+        "(format: \"reyvec-scene\", version: 1, nodes: [{}])",
+        nodes(9)
+    );
+    let e = SceneFile::parse(&bad).unwrap_err().to_string();
+    assert!(e.contains("героев в сцене можно до 8"), "{e}");
+}

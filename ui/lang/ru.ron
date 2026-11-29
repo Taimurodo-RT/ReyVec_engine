@@ -36,6 +36,7 @@
         "controls.dash": "Рывок",
         "controls.attack": "Удар",
         "controls.grab": "Взять",
+        "controls.switch": "Сменить героя",
         "controls.replace": "Заменить",
         "controls.add": "Добавить",
         "controls.behaviour": "Поведение",

@@ -51,7 +51,8 @@ pub(super) fn run_scripts(
         // Стоп-кадр: скрипты тоже ждут.
         return;
     }
-    let (hero, hero_box) = match players.iter().next() {
+    // Скрипты видят управляемого героя (9.13б).
+    let (hero, hero_box) = match players.iter().max_by_key(|p| p.controlled) {
         Some(p) => (
             reyvec_script::HeroIn {
                 x: p.body.pos[0],

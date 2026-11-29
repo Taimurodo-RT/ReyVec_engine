@@ -162,7 +162,8 @@ fn hands(
             hands.drop_all(&mut phys.physics);
             continue;
         }
-        if let Some(down) = grab
+        // «Взять» — только у управляемого героя (9.13б).
+        if let Some(down) = grab.filter(|_| p.controlled)
             && let Some(HandsEvent::Threw { vel, .. }) = hands.press(&mut phys.physics, &who, down)
         {
             let at = [p.body.pos[0] as f32, p.body.pos[1] as f32];

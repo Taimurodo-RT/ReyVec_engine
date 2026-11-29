@@ -139,26 +139,30 @@ pub(super) fn collect(
         lights: lit.into_iter().map(|(_, l)| l).collect(),
         objects: sdf.into_iter().map(|(_, o)| o).chain(jellies).collect(),
         entities: 0,
-        player: players.iter().next().map(|p| PlayerView {
-            at: [p.body.pos[0] as f32, p.body.pos[1] as f32],
-            vel: [p.body.vel[0] as f32, p.body.vel[1] as f32],
-            on_ground: p.body.on_ground,
-            hanging: p.body.on_ledge(),
-            solids: solids.0.len(),
-            striking: p.fighter.striking(),
-            swings: p.fighter.swings,
-            hits: p.hits,
-            anim: if p.anim.attacking() {
-                "бьёт"
-            } else {
-                p.anim.clip().label()
-            },
-            hp: p.health.hp,
-            max_hp: p.health.max,
-            invulnerable: p.health.invulnerable > 0.0,
-            size: [p.tuning.size[0] as f32, p.tuning.size[1] as f32],
-            god: p.god,
-        }),
+        // Управляемый герой (9.13б): за ним камера, его здоровье на экране.
+        player: players
+            .iter()
+            .max_by_key(|p| p.controlled)
+            .map(|p| PlayerView {
+                at: [p.body.pos[0] as f32, p.body.pos[1] as f32],
+                vel: [p.body.vel[0] as f32, p.body.vel[1] as f32],
+                on_ground: p.body.on_ground,
+                hanging: p.body.on_ledge(),
+                solids: solids.0.len(),
+                striking: p.fighter.striking(),
+                swings: p.fighter.swings,
+                hits: p.hits,
+                anim: if p.anim.attacking() {
+                    "бьёт"
+                } else {
+                    p.anim.clip().label()
+                },
+                hp: p.health.hp,
+                max_hp: p.health.max,
+                invulnerable: p.health.invulnerable > 0.0,
+                size: [p.tuning.size[0] as f32, p.tuning.size[1] as f32],
+                god: p.god,
+            }),
         input_stamp: press.0,
         shake: if combat.shake_time > 0.0 {
             (combat.shake * combat.shake_left / combat.shake_time) as f32

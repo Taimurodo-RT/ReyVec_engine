@@ -11,7 +11,7 @@
 //   reset_controls() — всё управление как было по умолчанию
 //   save_story(), load_story() — сохранить и загрузить сюжет
 //   close()          — вернуться в игру
-// Действия: left, right, up, down, jump, dash, attack, grab.
+// Действия: left, right, up, down, jump, dash, attack, grab, switch.
 //
 // Данные, которые даёт игра:
 //   game.story.on       — у сцены есть сюжет (true или false)
@@ -133,6 +133,16 @@ screen Controls {
             Button(tr("controls.replace")) { bind(grab) }
             Button(tr("controls.add")) { add_key(grab) }
                 .when(settings.controls.grab_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.switch")).class(action)
+            Text("\(settings.controls.switch)").class(keys)
+                .when(settings.controls.switch_count == 0) { .color(var(danger)) }
+                .when(settings.controls.switch_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(switch) }
+            Button(tr("controls.add")) { add_key(switch) }
+                .when(settings.controls.switch_count >= 4) { .opacity(0.4) }
         }
 
         Text(tr("controls.behaviour")).class(section)

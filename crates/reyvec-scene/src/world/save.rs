@@ -35,8 +35,12 @@ pub struct SaveState {
     /// Имя файла сцены (пишет программа).
     #[serde(default)]
     pub scene: String,
-    #[serde(default)]
+    /// Герой сохранений до 9.13б (один); теперь пишется `heroes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hero: Option<HeroState>,
+    /// Все герои по порядку в файле сцены (9.13б).
+    #[serde(default)]
+    pub heroes: Vec<HeroState>,
     #[serde(default)]
     pub items: Vec<ItemState>,
     #[serde(default)]
@@ -53,6 +57,9 @@ pub struct HeroState {
     pub facing: f64,
     pub hp: u32,
     pub spawn: [f64; 2],
+    /// Им управляли (9.13б).
+    #[serde(default)]
+    pub controlled: bool,
 }
 
 /// Предмет: номер сборки, имя и что у него есть из меняющегося.
@@ -129,13 +136,23 @@ impl SceneWorld {
     /// Состояние мира сейчас.
     pub fn save(&mut self) -> SaveState {
         let w = &mut self.world;
-        let hero = w.query::<&Player>().iter(w).next().map(|p| HeroState {
-            at: p.body.pos,
-            vel: p.body.vel,
-            facing: p.body.facing,
-            hp: p.health.hp,
-            spawn: p.spawn,
-        });
+        let mut q = w.query::<(Entity, &Player)>();
+        let mut heroes: Vec<(_, HeroState)> = q
+            .iter(w)
+            .map(|(e, p)| {
+                let h = HeroState {
+                    at: p.body.pos,
+                    vel: p.body.vel,
+                    facing: p.body.facing,
+                    hp: p.health.hp,
+                    spawn: p.spawn,
+                    controlled: p.controlled,
+                };
+                (e.index(), h)
+            })
+            .collect();
+        heroes.sort_by_key(|(i, _)| *i);
+        let heroes = heroes.into_iter().map(|(_, h)| h).collect();
         let mut items = Vec::new();
         let mut q = w.query::<(Entity, &SaveId, &Name)>();
         let list: Vec<(Entity, u32, String)> = q
@@ -214,7 +231,8 @@ impl SceneWorld {
             format: SAVE_FORMAT.into(),
             version: SAVE_VERSION,
             scene: String::new(),
-            hero,
+            hero: None,
+            heroes,
             items,
             bodies,
             story,
@@ -248,6 +266,13 @@ impl SceneWorld {
                 b.index + 1
             ));
         }
+        let heroes_now = w.query::<&Player>().iter(w).count();
+        if !s.heroes.is_empty() && s.heroes.len() != heroes_now {
+            return Err(format!(
+                "героев в сохранении {}, а в сцене {heroes_now} — файл сцены поменялся после сохранения",
+                s.heroes.len()
+            ));
+        }
         // Сюжет — до первого изменения мира: его ошибка тоже ничего не трогает.
         let story = w
             .get_resource::<ScriptRes>()
@@ -258,19 +283,31 @@ impl SceneWorld {
                 .map_err(|e| format!("сюжет: {e}"))?;
         }
 
-        if let Some(h) = &s.hero {
-            let mut q = w.query::<(&mut Player, &mut Placement)>();
-            if let Some((mut p, mut place)) = q.iter_mut(w).next() {
-                let mut body = reyvec_game::Body::new(h.at);
-                body.vel = h.vel;
-                body.facing = h.facing;
-                p.body = body;
-                p.health.hp = h.hp.clamp(1, p.health.max);
-                p.spawn = h.spawn;
-                place.at = h.at;
-                place.flip = h.facing < 0.0;
-            }
+        // Прежнее сохранение с одним героем — он первый и управляемый.
+        let old = s.hero.iter().map(|h| HeroState {
+            controlled: true,
+            ..h.clone()
+        });
+        let saved_heroes: Vec<HeroState> = if s.heroes.is_empty() {
+            old.collect()
+        } else {
+            s.heroes.clone()
+        };
+        let mut q = w.query::<(Entity, &mut Player, &mut Placement)>();
+        let mut heroes: Vec<_> = q.iter_mut(w).collect();
+        heroes.sort_by_key(|(e, _, _)| e.index());
+        for ((_, p, place), h) in heroes.iter_mut().zip(&saved_heroes) {
+            let mut body = reyvec_game::Body::new(h.at);
+            body.vel = h.vel;
+            body.facing = h.facing;
+            p.body = body;
+            p.health.hp = h.hp.clamp(1, p.health.max);
+            p.spawn = h.spawn;
+            p.controlled = h.controlled;
+            place.at = h.at;
+            place.flip = h.facing < 0.0;
         }
+        drop(heroes);
         // Спрятанное — ровно как в сохранении; свойства — до этого (их `hidden` тоже).
         let saved: BTreeMap<u32, &ItemState> = s.items.iter().map(|i| (i.id, i)).collect();
         for (id, (e, _)) in &by_id {

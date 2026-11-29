@@ -1082,9 +1082,9 @@ fn player_errors_are_in_russian() {
     let nested = minimal(r##"nodes: [(children: [(player: ())])]"##);
     let e = SceneFile::parse(&nested).unwrap_err().to_string();
     assert!(e.contains("верхнего уровня"), "{e}");
+    // Двое героев можно (9.13б), больше восьми — нет (up_to_eight_heroes_in_a_scene).
     let two = minimal(r##"nodes: [(player: ()), (player: ())]"##);
-    let e = SceneFile::parse(&two).unwrap_err().to_string();
-    assert!(e.contains("персонаж игрока в сцене один"), "{e}");
+    assert!(SceneFile::parse(&two).is_ok());
     let bad = minimal(r##"nodes: [(player: (speed: -1))]"##);
     let e = SceneFile::parse(&bad).unwrap_err().to_string();
     assert!(e.contains("speed"), "{e}");

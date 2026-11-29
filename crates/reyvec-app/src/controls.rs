@@ -346,6 +346,7 @@ impl Default for Controls {
                 ],
             ),
             (Action::Grab, vec![key(K::KeyC), key(K::KeyE)]),
+            (Action::Switch, vec![key(K::Tab)]),
         ] {
             c.binds.insert(ActionKey::of(a), inputs);
         }

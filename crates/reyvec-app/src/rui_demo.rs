@@ -355,6 +355,7 @@ fn action_id(a: Action) -> &'static str {
         Action::Dash => "dash",
         Action::Attack => "attack",
         Action::Grab => "grab",
+        Action::Switch => "switch",
     }
 }
 
@@ -1564,8 +1565,8 @@ mod tests {
         assert_eq!(s.current(), "Controls");
         assert!(s.problem().is_none(), "{:?}", s.problem());
         let buttons = pause_buttons(&mut demo);
-        // 8 «Заменить», 8 «Добавить», 2 настройки, 2 внизу.
-        assert_eq!(buttons.len(), 8 + 8 + 2 + 2, "{buttons:?}");
+        // 9 «Заменить», 9 «Добавить», 2 настройки, 2 внизу.
+        assert_eq!(buttons.len(), 9 + 9 + 2 + 2, "{buttons:?}");
         for (name, r) in &buttons {
             assert!(
                 r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 1920.0 && r[3] <= 1080.0,

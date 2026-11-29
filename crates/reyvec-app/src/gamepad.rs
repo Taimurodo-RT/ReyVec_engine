@@ -107,6 +107,7 @@ fn button_action(b: Button) -> Option<Action> {
         Button::West | Button::RightTrigger | Button::RightTrigger2 => Some(Action::Dash),
         Button::North => Some(Action::Attack),
         Button::East => Some(Action::Grab),
+        Button::Select => Some(Action::Switch),
         Button::DPadLeft => Some(Action::Left),
         Button::DPadRight => Some(Action::Right),
         Button::DPadUp => Some(Action::Up),

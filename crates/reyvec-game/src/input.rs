@@ -24,10 +24,12 @@ pub enum Action {
     Attack,
     /// Взять, бросить (9.6в): поднять лёгкий предмет и бросить его, тяжёлый тянуть.
     Grab,
+    /// Сменить героя (9.13б): управление переходит к следующему герою сцены.
+    Switch,
 }
 
 impl Action {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Left,
         Self::Right,
         Self::Up,
@@ -36,6 +38,7 @@ impl Action {
         Self::Dash,
         Self::Attack,
         Self::Grab,
+        Self::Switch,
     ];
 
     /// Название для меню.
@@ -49,6 +52,7 @@ impl Action {
             Self::Dash => "Рывок",
             Self::Attack => "Удар",
             Self::Grab => "Взять",
+            Self::Switch => "Сменить героя",
         }
     }
 
@@ -63,6 +67,7 @@ impl Action {
             Self::Dash => "рывок",
             Self::Attack => "удар",
             Self::Grab => "взять",
+            Self::Switch => "сменить героя",
         }
     }
 

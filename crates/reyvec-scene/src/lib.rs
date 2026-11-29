@@ -1081,6 +1081,10 @@ pub struct SolidDesc {
     pub oneway: bool,
 }
 
+/// Сколько героев (предметов с `player`) можно в одной сцене (9.13б): управляется один,
+/// клавиша «Сменить героя» передаёт управление следующему.
+pub const MAX_HEROES: usize = 8;
+
 /// Настройки персонажа игрока. Всё можно не писать: тогда берётся как в
 /// [`reyvec_game::Tuning::default`]. Расстояния в единицах сцены (высота кадра — 2),
 /// время в секундах.
@@ -2444,9 +2448,9 @@ impl SceneFile {
             }
         }
         let players = self.nodes.iter().filter(|n| n.player.is_some()).count();
-        if players > 1 {
+        if players > MAX_HEROES {
             return Err(SceneError::new(format!(
-                "player задан у {players} предметов, а персонаж игрока в сцене один"
+                "player задан у {players} предметов, а героев в сцене можно до {MAX_HEROES}"
             )));
         }
         let starts = self.nodes.iter().filter(|n| n.start).count();
