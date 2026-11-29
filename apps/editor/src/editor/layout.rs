@@ -18,6 +18,10 @@ pub(crate) enum Tab {
     Console,
     /// Счётчики кадра.
     Profiler,
+    /// Файлы и блоки экранов интерфейса игры (И.5а).
+    UiScreens,
+    /// Свойства выбранного блока экрана и откуда они взялись (И.5а).
+    UiProps,
     /// Инструмент, который ещё не сделан: название и что в нём будет.
     Soon {
         title: &'static str,
@@ -34,6 +38,8 @@ impl Tab {
             Tab::Assets => "Ассеты",
             Tab::Console => "Консоль",
             Tab::Profiler => "Профайлер",
+            Tab::UiScreens => "Экраны",
+            Tab::UiProps => "Свойства элемента",
             Tab::Soon { title, .. } => title,
         }
     }
@@ -143,15 +149,9 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
     },
     Workspace {
         name: "Интерфейс",
-        hint: "Меню, здоровье и другие экраны игры",
-        left: &[soon(
-            "Экраны",
-            "Главное меню, пауза, настройки, полоса здоровья, окна диалогов.",
-        )],
-        right: &[soon(
-            "Свойства элемента",
-            "Место, размер, текст, цвета и что делает кнопка.",
-        )],
+        hint: "Меню, здоровье и другие экраны игры (файлы .rui папки ui)",
+        left: &[Tab::UiScreens],
+        right: &[Tab::UiProps],
         bottom: &[
             soon("Стили", "Шрифты, цвета и рамки интерфейса игры."),
             Tab::Console,
@@ -177,6 +177,9 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
 pub(crate) const STORY_WORKSPACE: &str = "Сюжет";
 
 pub(crate) const ASSETS_WORKSPACE: &str = "Ассеты";
+
+/// Пространство с экранами интерфейса игры (И.5а).
+pub(crate) const UI_WORKSPACE: &str = "Интерфейс";
 
 /// С какого пространства редактор открывается: «Мир».
 pub(crate) const START_WORKSPACE: usize = 2;

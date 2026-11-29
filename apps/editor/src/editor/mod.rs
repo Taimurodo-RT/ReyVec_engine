@@ -47,6 +47,7 @@ mod story_ui;
 mod theme;
 mod thumbs;
 mod ui;
+mod ui_screens;
 mod viewport;
 
 use std::collections::HashSet;
@@ -188,6 +189,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         centered: false,
         cursor: None,
         endless: false,
+        game_ui_shown: false,
         endless_cursor: endless::EndlessCursor::default(),
         snapshot_requested: false,
         scenes,
@@ -306,6 +308,8 @@ struct Editor {
     cursor: Option<PhysicalPosition<f64>>,
     /// Тянут число или камеру без края экрана (по прошлому кадру интерфейса).
     endless: bool,
+    /// В прошлом кадре движок рисовал экран интерфейса игры («Интерфейс», И.5а).
+    game_ui_shown: bool,
     endless_cursor: endless::EndlessCursor,
     snapshot_requested: bool,
     /// Уровни проекта (меню «Файл → Открыть уровень»).
@@ -1699,7 +1703,9 @@ impl Editor {
 
         // На подставке 3D рисуется только в окне просмотра, не под панелями.
         let ppp = out.pixels_per_point;
-        let view_rect = self.shape.as_ref().and(self.ui.viewport()).map(|r| {
+        // Экран игры в «Интерфейсе» (И.5а) тоже раскладывается под окно просмотра.
+        let in_view = self.shape.is_some() || self.ui.in_ui_screens();
+        let view_rect = self.ui.viewport().filter(|_| in_view).map(|r| {
             let px = |v: f32| (v * ppp).round().max(0.0) as u32;
             let (x, y) = (px(r.left()), px(r.top()));
             [
@@ -1718,6 +1724,17 @@ impl Editor {
             HIDDEN_SCENE_PX,
         ]));
         renderer.set_view_rect(view_rect);
+        let screen = view_rect
+            .filter(|_| self.ui.in_ui_screens() && renderer.view_rect_supported())
+            .and_then(|r| self.ui.ui_layer([r[2] as f32, r[3] as f32]));
+        let shown = screen.is_some();
+        if shown || self.game_ui_shown {
+            let layers: Vec<_> = screen.into_iter().collect();
+            if let Err(e) = renderer.set_game_ui(&layers) {
+                tracing::warn!("Экран интерфейса не загрузился на видеокарту: {e}");
+            }
+        }
+        self.game_ui_shown = shown;
         let size = window.inner_size();
         // В правке и на паузе анимация сцены стоит: кадр тот же, движку меньше работы.
         let time = self.anim.tick(self.play == PlayState::Playing);

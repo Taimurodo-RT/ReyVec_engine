@@ -3439,6 +3439,8 @@ dependencies = [
  "reyvec-script",
  "reyvec-sdf",
  "reyvec-story",
+ "reyvec-text",
+ "reyvec-ui",
  "reyvec-vector",
  "ron",
  "serde",
