@@ -627,8 +627,8 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             }
             if let Some(p) = &info.space_physics {
                 ui.label(mono(format!(
-                    "Физика 3D: тел {} (не спят {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв",
-                    p.bodies, p.awake, p.fixed, p.meshes, p.step_ms
+                    "Физика 3D: тел {} (не спят {}, улеглись в неподвижное {}, смен {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв",
+                    p.bodies, p.awake, p.settled, p.changes, p.fixed, p.meshes, p.step_ms
                 )));
             }
             if let Some(s) = &info.scripts {
@@ -2317,6 +2317,8 @@ mod tests {
             space_physics: Some(reyvec_scene::space_physics::SpacePhysicsStats {
                 bodies: 33,
                 awake: 12,
+                settled: 21,
+                changes: 3,
                 fixed: 25,
                 meshes: 0,
                 step_ms: 0.4,
