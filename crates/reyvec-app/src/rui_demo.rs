@@ -108,7 +108,44 @@ const BUILT_IN_SCRIPT: &str = include_str!("../../../ui/demo.luau");
 const BUILT_IN_LANGS: &[(&str, &str)] = &[
     ("ru", include_str!("../../../ui/lang/ru.ron")),
     ("en", include_str!("../../../ui/lang/en.ron")),
+    ("ja", include_str!("../../../ui/lang/ja.ron")),
 ];
+
+/// Запасной шрифт примера, если папки `ui/fonts` рядом нет (И.10б).
+const BUILT_IN_FONTS: &[&[u8]] = &[include_bytes!("../../../ui/fonts/NotoSansJP-ui.ttf")];
+
+/// Запасные шрифты интерфейса (И.10б): все `*.ttf` и `*.otf` из `ui/fonts` по имени
+/// файла, без папки — вшитые. Читаются один раз за запуск.
+fn fallback_fonts(dir: &Path) -> &'static [std::sync::Arc<Vec<u8>>] {
+    static FONTS: std::sync::OnceLock<Vec<std::sync::Arc<Vec<u8>>>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let folder = dir.join("fonts");
+        let Ok(list) = std::fs::read_dir(&folder) else {
+            return BUILT_IN_FONTS
+                .iter()
+                .map(|f| std::sync::Arc::new(f.to_vec()))
+                .collect();
+        };
+        let mut files: Vec<PathBuf> = list
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("ttf") || x.eq_ignore_ascii_case("otf"))
+            })
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .filter_map(|p| match std::fs::read(&p) {
+                Ok(data) => Some(std::sync::Arc::new(data)),
+                Err(e) => {
+                    tracing::warn!("интерфейс: шрифт {} не прочитать: {e}", p.display());
+                    None
+                }
+            })
+            .collect()
+    })
+}
 
 /// Главный язык: его слова видны, если в другом языке ключа нет.
 const MAIN_LANG: &str = "ru";
@@ -236,6 +273,11 @@ impl Page {
         };
         match loaded {
             Ok(mut screen) => {
+                for font in fallback_fonts(dir) {
+                    if let Err(e) = screen.add_fallback_font(font.clone()) {
+                        tracing::warn!("интерфейс: {e}");
+                    }
+                }
                 let texts = texts(dir);
                 let files: Vec<PathBuf> = match &texts {
                     Ok(t) => t.files().to_vec(),
@@ -1520,6 +1562,35 @@ mod tests {
             "{:?}",
             bar.rect
         );
+    }
+
+    #[test]
+    fn built_in_screens_fit_in_every_language() {
+        // Длинные переводы (И.10б): на каждом экране примера и на каждом языке тексты
+        // влезают в свои места. Японский — из запасного шрифта.
+        let mut problems = Vec::new();
+        for file in ["demo.rui", "hud.rui", "pause.rui", "space.rui", "phone.rui"] {
+            for lang in ["ru", "en", "ja"] {
+                let mut s = built_in(file);
+                for f in BUILT_IN_FONTS {
+                    s.add_fallback_font(std::sync::Arc::new(f.to_vec()))
+                        .unwrap();
+                }
+                s.set_lang(lang).unwrap();
+                let names: Vec<String> = s.names().map(str::to_owned).collect();
+                for name in names {
+                    s.show(&name);
+                    s.advance(10.0);
+                    s.draw([1920.0, 1080.0]);
+                    s.advance(10.0);
+                    s.draw([1920.0, 1080.0]);
+                    for o in s.overflowing() {
+                        problems.push(format!("{file} {name} {lang}: {o}"));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 
     #[test]

@@ -3,3 +3,5 @@
 *.ps1 text eol=crlf
 *.spv binary
 *.clay binary
+*.ttf binary
+*.otf binary
