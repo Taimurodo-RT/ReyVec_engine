@@ -1953,6 +1953,40 @@ fn script_level(dir: &std::path::Path, beetle: &str) -> SceneWorld {
     SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap()
 }
 
+/// Д.3: скрипт читает таблицы данных игры из папки `data/` проекта выше папки сцены.
+#[test]
+fn script_reads_game_data_tables() {
+    let root = std::env::temp_dir().join(format!("reyvec-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("scenes");
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    for (rel, text) in reyvec_data::EXAMPLE {
+        let p = root.join("data").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    std::fs::write(
+        dir.join("scripts/yabloko.luau"),
+        "function update(me)\n  assert(data.eda.yabloko.lechit == 10)\n  me.cena = data.predmety.mech.cena\nend\n",
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+        (name: "яблоко", at: (0.0, 0.0), script: "scripts/yabloko.luau",
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: "#d9483b")]),
+    ]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    steps(&mut w, 0, 5);
+    let snap = w.snapshot();
+    assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+    assert_eq!(snap.scripts.actors, 1, "{:?}", snap.scripts);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Сю.5: скрипт кузнеца начинает разговор, когда герой подошёл; сюжет найден в папке
 /// проекта выше папки сцены.
 #[test]

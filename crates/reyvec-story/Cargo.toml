@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 # Условия реплик — выражения Luau в той же песочнице, что у скриптов (решение 0013).
 mlua = { version = "0.12", features = ["luau", "send"] }
+# Значения блоков персонажа (Бл.1) — те же, что в таблицах данных игры.
+reyvec-data.workspace = true
 ron.workspace = true
 serde.workspace = true
 tracing.workspace = true

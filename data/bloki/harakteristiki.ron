@@ -1,0 +1,16 @@
+// Вид блока персонажа (Бл.1): «Характеристики», образец для RPG. Столбцы — поля блока,
+// строки не нужны. Персонаж хранит у себя только заполненные поля:
+// blocks: {"harakteristiki": {"sila": 7}}. Скрипт читает npc.block("kuznec", "harakteristiki").sila.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Блок: Характеристики",
+    note: "Вид блока персонажа для RPG. Поля блока — столбцы ниже.",
+    columns: [
+        (id: "zdorovie", title: "Здоровье", kind: Int(min: 1)),
+        (id: "sila", title: "Сила", kind: Int(min: 1, max: 10)),
+        (id: "lovkost", title: "Ловкость", kind: Int(min: 1, max: 10)),
+        (id: "udacha", title: "Удача", kind: Int(min: 1, max: 10)),
+    ],
+    rows: [],
+)

@@ -310,7 +310,7 @@ fn field_label(ui: &mut Ui, c: &Column) {
 }
 
 /// Вложенный список: строчки со своими столбцами, «+ добавить» и «×».
-fn list_editor(
+pub(crate) fn list_editor(
     ui: &mut Ui,
     data: &Data,
     story: &StoryNames,
@@ -386,7 +386,7 @@ fn list_editor(
 }
 
 /// Поле ячейки по виду столбца. Пишет в `values`, только если поменяли.
-pub(super) fn value_cell(
+pub(crate) fn value_cell(
     ui: &mut Ui,
     data: &Data,
     story: &StoryNames,

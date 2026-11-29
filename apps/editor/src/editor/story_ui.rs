@@ -191,6 +191,9 @@ enum Glyph {
 pub(crate) struct StoryUi {
     /// Папка `story/` проекта.
     dir: Option<PathBuf>,
+    /// Таблицы данных проекта (`data/`): виды блоков персонажей и ссылки в них (Бл.1).
+    data: reyvec_data::Data,
+    data_at: f64,
     /// Для какого проекта прочитан сюжет.
     loaded_for: Option<PathBuf>,
     story: Story,
@@ -285,6 +288,8 @@ impl Default for StoryUi {
             script: false,
             scripts: Vec::new(),
             scripts_at: f64::NEG_INFINITY,
+            data: reyvec_data::Data::default(),
+            data_at: f64::NEG_INFINITY,
             renaming: None,
             lang: lang::LangView::default(),
             bottom: Bottom::Test,
@@ -446,6 +451,19 @@ impl StoryUi {
         if self.side == Side::Schema || self.schema_big {
             self.refresh_levels();
         }
+    }
+
+    /// Перечитать `data/` проекта (виды блоков), не чаще раза в 3 с.
+    fn refresh_data(&mut self, now: f64) {
+        if now - self.data_at < 3.0 {
+            return;
+        }
+        self.data_at = now;
+        self.data = self
+            .loaded_for
+            .as_deref()
+            .map(|p| reyvec_data::Data::load_dir(&p.join("data")).0)
+            .unwrap_or_default();
     }
 
     /// Открыть окно переименования.
@@ -959,6 +977,7 @@ impl StoryUi {
                         relations: BTreeMap::new(),
                         day: Vec::new(),
                         chats: Vec::new(),
+                        blocks: BTreeMap::new(),
                     },
                 );
                 s.files

@@ -76,6 +76,11 @@ pub const QUEST_FUNCS: &[Func] = &[
 /// `npc.*` (Сю.9): память и отношения персонажей.
 pub const NPC_FUNCS: &[Func] = &[
     func(
+        "block",
+        "(персонаж, блок)",
+        "блок персонажа (Бл.1): npc.block(\"kuznec\", \"harakteristiki\").sila; nil — блока нет",
+    ),
+    func(
         "remember",
         "(персонаж, факт, текст [, важность])",
         "персонаж запомнил (важность 1–10, по умолчанию 5; 10 — навсегда)",
@@ -136,6 +141,9 @@ pub struct StoryHost {
     pub distances: HashMap<String, f64>,
     /// Что герой сейчас слышит от персонажей, говорящих между собой (Сю.12).
     pub heard: Vec<Heard>,
+    /// Виды блоков персонажей из `data/bloki` (Бл.1): вид → поля. `None` — данных нет,
+    /// блоки отдаются как записаны.
+    pub block_kinds: Option<std::collections::BTreeMap<String, Vec<reyvec_data::Column>>>,
 }
 
 /// Сколько последних событий и ошибок сюжета хранить.
@@ -232,6 +240,7 @@ impl StoryHost {
             problems,
             distances,
             heard,
+            ..
         } = self;
         // Время игры идёт и без разговора: слабые факты памяти забываются.
         story.memory_tick(state, f64::from(dt));
@@ -372,7 +381,7 @@ fn from_lua(name: &str, was: &Value, v: &Lv) -> Result<Value, String> {
 }
 
 /// Ошибка со строкой скрипта, откуда позвали: «kuznec.luau:4: нет диалога …».
-fn err(lua: &Lua, e: String) -> mlua::Error {
+pub(crate) fn err(lua: &Lua, e: String) -> mlua::Error {
     let at = (1..6).find_map(|level| {
         lua.inspect_stack(level, |d| {
             let line = d.current_line()?;
@@ -572,6 +581,30 @@ pub(crate) fn install(lua: &Lua, host: &SharedStory) -> mlua::Result<()> {
                 Ok(r)
             },
         )?,
+    )?;
+    // Блоки персонажа (Бл.1): только читать.
+    let h = Arc::clone(host);
+    npc.set(
+        "block",
+        lua.create_function(move |lua, (who, block): (String, String)| {
+            let g = lock(&h);
+            let Some(c) = g.story.characters.get(&who) else {
+                return Err(err(lua, format!("npc.block: нет персонажа «{who}»")));
+            };
+            let columns = match &g.block_kinds {
+                Some(kinds) => match kinds.get(&block) {
+                    Some(cols) => Some(cols.as_slice()),
+                    // Вида блока нет в data/bloki: игра такой блок не загружает.
+                    None => return Ok(Lv::Nil),
+                },
+                None => None,
+            };
+            let Some(values) = c.blocks.get(&block) else {
+                return Ok(Lv::Nil);
+            };
+            let at = format!("{who}.{block}");
+            crate::data::block_table(lua, columns, values, &at).map(Lv::Table)
+        })?,
     )?;
     // Жизнь персонажей (Сю.12).
     let h = Arc::clone(host);

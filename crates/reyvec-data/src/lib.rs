@@ -562,6 +562,14 @@ fn is_color(t: &str) -> bool {
 pub const EXAMPLE: &[(&str, &str)] = &[
     ("eda.ron", include_str!("../../../data/eda.ron")),
     ("predmety.ron", include_str!("../../../data/predmety.ron")),
+    (
+        "bloki/harakteristiki.ron",
+        include_str!("../../../data/bloki/harakteristiki.ron"),
+    ),
+    (
+        "bloki/torgovlya.ron",
+        include_str!("../../../data/bloki/torgovlya.ron"),
+    ),
 ];
 
 #[cfg(test)]

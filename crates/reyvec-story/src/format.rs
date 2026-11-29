@@ -139,6 +139,10 @@ pub struct Character {
     /// Разговоры с другими персонажами, когда оба в одном месте (Сю.12).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chats: Vec<crate::life::Chat>,
+    /// Блоки персонажа (Бл.1): вид блока (`data/bloki/<вид>.ron`) → поле → значение.
+    /// Какие поля бывают, описывает вид блока; здесь только заполненные.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocks: BTreeMap<String, BTreeMap<String, reyvec_data::Value>>,
 }
 
 /// Вариант ответа игрока у реплики.

@@ -34,9 +34,10 @@ const KEYWORDS: [&str; 19] = [
 ];
 
 /// Имена, которые есть у скрипта и без объявления.
-const KNOWN: [&str; 20] = [
+const KNOWN: [&str; 21] = [
     "me", "hero", "dt", "update", "math", "string", "table", "print", "pairs", "ipairs",
     "tostring", "tonumber", "type", "select", "error", "pcall", "bit32", "story", "quest", "npc",
+    "data",
 ];
 
 /// Разбить текст на куски (байтовые границы); куски идут подряд и покрывают весь текст.
@@ -346,6 +347,128 @@ pub(crate) fn story_warnings(text: &str, names: &StoryNames) -> Vec<Warning> {
             range: r,
             text: format!("В сюжете нет {} «{name}».{near}", kind.what()),
         });
+    }
+    out
+}
+
+/// Таблицы данных проекта (Д.3) для подсказок `data.<таблица>.<строка>.<поле>`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct DataNames {
+    /// Таблица → (строки, поля).
+    pub tables: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)>,
+}
+
+impl DataNames {
+    /// Из папки `data/` проекта (нет папки — пусто, и имена не проверяются).
+    pub(crate) fn of_project(project: &std::path::Path) -> Self {
+        let (d, _) = reyvec_data::Data::load_dir(&project.join("data"));
+        let tables = d
+            .tables
+            .into_iter()
+            .map(|(id, t)| {
+                let rows = t.rows.into_iter().map(|r| r.id).collect();
+                let mut fields: Vec<String> = t.columns.into_iter().map(|c| c.id).collect();
+                fields.push("id".into());
+                (id, (rows, fields))
+            })
+            .collect();
+        Self { tables }
+    }
+
+    /// Что можно написать после цепочки `data.a.b.`: таблицы, строки или поля.
+    fn after(&self, chain: &[&str]) -> Option<Vec<String>> {
+        match chain {
+            ["data"] => Some(self.tables.keys().cloned().collect()),
+            ["data", t] => self.tables.get(*t).map(|(rows, _)| rows.clone()),
+            ["data", t, _] => self.tables.get(*t).map(|(_, fields)| fields.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Цепочка имён через точку перед `end` (байт точки + 1): `data.eda.` → [data, eda].
+fn chain_before(before: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = before;
+    while let Some(head) = rest.strip_suffix('.') {
+        let start = head
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(0, |i| i + 1);
+        let word = &head[start..];
+        if word.is_empty() {
+            break;
+        }
+        out.push(word);
+        rest = &head[..start];
+    }
+    out.reverse();
+    out
+}
+
+/// Подсказка после `data.`, `data.<таблица>.` и `data.<таблица>.<строка>.`.
+pub(crate) fn data_complete(
+    text: &str,
+    cursor: usize,
+    names: &DataNames,
+) -> Option<(usize, String, Vec<String>)> {
+    if names.tables.is_empty() || in_text_or_comment(text, cursor) {
+        return None;
+    }
+    let before = text.get(..cursor)?;
+    let word_start = before
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |i| i + 1);
+    let typed = &before[word_start..];
+    let chain = chain_before(&before[..word_start]);
+    let found: Vec<String> = names
+        .after(&chain)?
+        .into_iter()
+        .filter(|n| n.starts_with(typed) && n.as_str() != typed)
+        .collect();
+    (!found.is_empty()).then(|| (word_start, typed.to_owned(), found))
+}
+
+/// Опечатки в `data.<таблица>.<строка>.<поле>`: нет такой таблицы, строки или поля.
+pub(crate) fn data_warnings(text: &str, names: &DataNames) -> Vec<Warning> {
+    if names.tables.is_empty() {
+        return Vec::new();
+    }
+    let w = words(text);
+    let mut out = Vec::new();
+    for i in 0..w.len() {
+        if w[i].2 != "data" || (i > 0 && w[i - 1].2 == ".") {
+            continue;
+        }
+        let mut chain = vec!["data"];
+        let mut j = i + 1;
+        while j + 1 < w.len() && w[j].2 == "." && chain.len() < 4 {
+            let (r, name) = (&w[j + 1].0, w[j + 1].2);
+            let Some(allowed) = names.after(&chain) else {
+                break;
+            };
+            if !allowed.iter().any(|n| n == name) {
+                let what = match chain.len() {
+                    1 => "таблицы",
+                    2 => "строки",
+                    _ => "поля",
+                };
+                let near = allowed
+                    .iter()
+                    .map(|n| (distance(n, name), n))
+                    .filter(|(d, _)| *d <= 3)
+                    .min_by_key(|(d, _)| *d)
+                    .map(|(_, n)| format!(" Может, {n}?"))
+                    .unwrap_or_default();
+                out.push(Warning {
+                    line: text[..r.start].matches('\n').count() + 1,
+                    range: r.clone(),
+                    text: format!("В данных нет {what} «{name}» ({}).{near}", chain.join(".")),
+                });
+                break;
+            }
+            chain.push(name);
+            j += 2;
+        }
     }
     out
 }
@@ -755,6 +878,7 @@ pub(crate) fn hover(text: &str, at: usize) -> Option<String> {
                 "story" => "story: сюжет — разговоры и переменные мира (story.talk, story.get…)",
                 "quest" => "quest: задания (quest.start, quest.add, quest.state…)",
                 "npc" => "npc: память и отношения персонажей (npc.remember, npc.knows…)",
+                "data" => "data: таблицы данных игры из вкладки «Данные» (data.eda.yabloko.lechit), только читать",
                 _ => return None,
             }
             .to_owned(),
@@ -1065,6 +1189,41 @@ mod tests {
         assert_eq!(next_indent("function update(me, hero, dt)"), "    ");
         assert_eq!(next_indent("    me.x = 1 -- then"), "    ");
         assert_eq!(next_indent("\tx = 1"), "\t");
+    }
+
+    #[test]
+    fn data_names_complete_and_typos_are_flagged() {
+        let (d, _) = reyvec_data::Data::from_texts(reyvec_data::EXAMPLE);
+        let names = DataNames {
+            tables: d
+                .tables
+                .iter()
+                .map(|(id, t)| {
+                    let rows = t.rows.iter().map(|r| r.id.clone()).collect();
+                    let fields = t.columns.iter().map(|c| c.id.clone()).collect();
+                    (id.clone(), (rows, fields))
+                })
+                .collect(),
+        };
+        let t = "local a = data.e";
+        let (at, typed, items) = data_complete(t, t.len(), &names).unwrap();
+        assert_eq!(
+            (at, typed.as_str(), items),
+            (t.len() - 1, "e", vec!["eda".to_string()])
+        );
+        let t = "local a = data.eda.";
+        let (_, _, items) = data_complete(t, t.len(), &names).unwrap();
+        assert!(items.contains(&"yabloko".to_string()), "{items:?}");
+        let t = "local a = data.eda.yabloko.le";
+        let (_, _, items) = data_complete(t, t.len(), &names).unwrap();
+        assert_eq!(items, vec!["lechit".to_string()]);
+        // Опечатки: строка и поле.
+        let t = "local a = data.eda.yablok.lechit\nlocal b = data.eda.hleb.lechitt\nlocal c = data.eda.hleb.name";
+        let w = data_warnings(t, &names);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w[0].text.contains("строки «yablok»") && w[0].text.contains("yabloko"));
+        assert_eq!(w[1].line, 2);
+        assert!(data_warnings("me.data.x = 1", &names).is_empty());
     }
 
     #[test]

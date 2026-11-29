@@ -4,14 +4,16 @@
 //! характера и короткими сведениями (где он в начале игры, с кем знаком, в скольких
 //! диалогах говорит). Ниже две колонки карточек: слева «Характер» и «Как говорит», справа
 //! «Отношения» шкалами, «Распорядок дня» полосой суток, «Разговоры» и «Память». Пояснения
-//! спрятаны в «?» у заголовка карточки, чтобы лист не был стеной текста.
+//! спрятаны в «?» у заголовка карточки, чтобы лист не был стеной текста. Под ними —
+//! блоки персонажа (Бл.1): «Характеристики», «Торговля» и любые свои виды из `data/bloki`,
+//! «+ блок» добавляет блок, поля — по столбцам вида блока.
 
 use std::collections::BTreeMap;
 
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{
-    Align2, Color32, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, TextEdit,
-    Ui, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke,
+    TextEdit, Ui, vec2,
 };
 use reyvec_story::Node;
 use reyvec_story::life::{Chat, Routine, START_HOUR, routine_at};
@@ -95,6 +97,8 @@ impl StoryUi {
                 })
             })
             .count();
+        let names = super::super::data_ui::StoryNames::of(&self.story);
+        self.refresh_data(ui.input(|i| i.time));
         let Some(c) = self.story.characters.get_mut(id) else {
             return false;
         };
@@ -178,6 +182,7 @@ impl StoryUi {
             relations,
             day,
             chats,
+            blocks,
             ..
         } = c;
         let mut left = |ui: &mut Ui| {
@@ -288,11 +293,188 @@ impl StoryUi {
             ui.add_space(GAP_XL);
             changed |= right(ui);
         }
+        ui.add_space(GAP_XL);
+        changed |= blocks_section(ui, cid, blocks, &self.data, &names);
         if rename {
             self.ask_rename(Kind::Character, id);
         }
         changed
     }
+}
+
+/// Блоки персонажа (Бл.1): карточка на каждый блок, поля — по столбцам вида блока из
+/// `data/bloki`; «+ блок» и «Убрать блок». `true` — что-то поменяли.
+fn blocks_section(
+    ui: &mut Ui,
+    cid: &str,
+    blocks: &mut BTreeMap<String, BTreeMap<String, reyvec_data::Value>>,
+    data: &reyvec_data::Data,
+    names: &super::super::data_ui::StoryNames,
+) -> bool {
+    use super::super::data_ui::cells::{list_editor, value_cell};
+    let kinds: Vec<(&String, &reyvec_data::Table)> = data
+        .tables
+        .iter()
+        .filter(|(id, _)| data.file(id).starts_with("bloki/"))
+        .collect();
+    let title_of = |id: &str| {
+        kinds
+            .iter()
+            .find(|(k, _)| k.as_str() == id)
+            .map(|(_, t)| {
+                let t = t.title.trim();
+                t.strip_prefix("Блок:").unwrap_or(t).trim().to_string()
+            })
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let mut changed = false;
+    let mut add = None;
+    let mut remove = None;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Блоки")
+                .size(FONT_H2 - 2.0)
+                .strong()
+                .color(TEXT),
+        );
+        help_dot(
+            ui,
+            "Игровые блоки персонажа: характеристики, торговля, бой — что нужно игре. \
+             Виды блоков — таблицы в папке data/bloki (вкладка «Данные»): их столбцы — поля \
+             блока. Игра загружает только блоки, вид которых есть в data/bloki. Скрипт \
+             читает так: npc.block(\"кто\", \"блок\").поле.",
+        );
+        let free: Vec<&(&String, &reyvec_data::Table)> = kinds
+            .iter()
+            .filter(|(k, _)| !blocks.contains_key(*k))
+            .collect();
+        ui.add_enabled_ui(!free.is_empty(), |ui| {
+            ui.menu_button("+ блок", |ui| {
+                for (k, _) in free {
+                    if ui.button(title_of(k)).clicked() {
+                        add = Some((*k).clone());
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_disabled_hover_text("Все виды блоков из data/bloki уже добавлены");
+        });
+    });
+    ui.add_space(GAP_M);
+    if blocks.is_empty() {
+        ui.label(
+            RichText::new(if kinds.is_empty() {
+                "Видов блоков пока нет: создай таблицу в папке data/bloki во вкладке «Данные» — \
+                 её столбцы станут полями блока."
+            } else {
+                "У персонажа нет блоков. «+ блок» добавит, например, характеристики."
+            })
+            .color(MUTED)
+            .size(FONT_BODY),
+        );
+    }
+    for (bid, values) in blocks.iter_mut() {
+        let kind = kinds.iter().find(|(k, _)| *k == bid).map(|(_, t)| *t);
+        let accent = if kind.is_some() { KIND_SCRIPT } else { MUTED };
+        sheet_card(ui, accent, &title_of(bid), "", |ui| {
+            match kind {
+                Some(t) => {
+                    egui::Grid::new(Id::unique(("char-block", cid, bid.as_str())))
+                        .num_columns(2)
+                        .spacing(vec2(GAP_XL, GAP_M))
+                        .show(ui, |ui| {
+                            for col in &t.columns {
+                                if matches!(col.kind, reyvec_data::Kind::List(_)) {
+                                    continue;
+                                }
+                                let title = if col.title.is_empty() {
+                                    &col.id
+                                } else {
+                                    &col.title
+                                };
+                                ui.label(RichText::new(title).color(TEXT_DIM))
+                                    .on_hover_text(format!("{} · {}", col.id, col.kind.name()));
+                                changed |= value_cell(
+                                    ui,
+                                    data,
+                                    names,
+                                    col,
+                                    values,
+                                    Id::unique((
+                                        "char-block-f",
+                                        cid,
+                                        bid.as_str(),
+                                        col.id.as_str(),
+                                    )),
+                                    200.0,
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    for col in &t.columns {
+                        if let reyvec_data::Kind::List(inner) = &col.kind {
+                            ui.add_space(GAP_M);
+                            ui.label(
+                                RichText::new(if col.title.is_empty() {
+                                    &col.id
+                                } else {
+                                    &col.title
+                                })
+                                .color(TEXT_DIM),
+                            );
+                            changed |= list_editor(
+                                ui,
+                                data,
+                                names,
+                                inner,
+                                values,
+                                &col.id,
+                                Id::unique(("char-block-l", cid, bid.as_str(), col.id.as_str())),
+                            );
+                        }
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!(
+                            "Вида блока «{bid}» нет в data/bloki — игра этот блок не загружает."
+                        ))
+                        .color(MUTED),
+                    );
+                    for (k, v) in values.iter() {
+                        ui.label(
+                            RichText::new(format!("{k}: {v:?}"))
+                                .monospace()
+                                .color(MUTED)
+                                .size(FONT_SMALL),
+                        );
+                    }
+                }
+            }
+            ui.add_space(GAP_S);
+            code_chip(ui, &format!("npc.block(\"{cid}\", \"{bid}\")"));
+            if ui
+                .small_button(RichText::new("Убрать блок").color(BAD))
+                .clicked()
+            {
+                remove = Some(bid.clone());
+            }
+        });
+        ui.add_space(GAP_L);
+    }
+    if !ui.ctx().will_discard() {
+        if let Some(k) = add {
+            blocks.insert(k, BTreeMap::new());
+            changed = true;
+        }
+        if let Some(k) = remove {
+            blocks.remove(&k);
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Портрет-медальон: круг в цвете персонажа с первыми буквами имени.

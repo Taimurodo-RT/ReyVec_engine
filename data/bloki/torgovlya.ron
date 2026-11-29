@@ -1,0 +1,15 @@
+// Вид блока персонажа (Бл.1): «Торговля» — что персонаж продаёт и за сколько.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Блок: Торговля",
+    note: "Вид блока персонажа: торговец. Товар — ссылки на таблицу «Предметы».",
+    columns: [
+        (id: "tovar", title: "Товар", kind: List([
+            (id: "chto", title: "Что", kind: Ref("predmety")),
+            (id: "cena", title: "Цена", kind: Int(min: 0)),
+        ])),
+        (id: "nacenka", title: "Наценка", kind: Float(min: 0)),
+    ],
+    rows: [],
+)
