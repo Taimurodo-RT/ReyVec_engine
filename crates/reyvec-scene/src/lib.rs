@@ -540,7 +540,7 @@ impl WireAction {
 }
 
 /// Значение свойства предмета (9.8).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Prop {
     Flag(bool),
@@ -3145,8 +3145,9 @@ pub use reyvec_script::{Answer, Heard, Screen, SharedStory, StoryHost, lock_stor
 pub use reyvec_story as story;
 pub use tiles::TilesDesc;
 pub use world::{
-    Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement, Hidden, LightSource,
-    Motion, Mover, Placement, Pointer, Props, SceneTime, SceneWorld, SdfShape, SvgPicture,
+    BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
+    HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
+    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneTime, SceneWorld, SdfShape, SvgPicture,
     VectorShape,
 };
 

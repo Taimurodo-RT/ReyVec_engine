@@ -1,0 +1,326 @@
+//! Сохранение и загрузка (9.12): состояние мира сцены в файл RON и обратно.
+//!
+//! Сохраняется то, что меняется по ходу игры: герой (место, скорость, здоровье, точка
+//! появления), двери, кнопки, платформы по пути, контрольные точки, счётчики, таймеры,
+//! что спрятано, свойства предметов, враги и тела физики. Сам мир строится из файла
+//! сцены как обычно, а сохранение кладётся поверх.
+//!
+//! Предмет узнаётся по номеру сборки ([`SaveId`]) и имени: мир из того же файла сцены
+//! собирается в том же порядке. Если имя под номером другое — файл сцены с тех пор
+//! поменяли, и сохранение не подходит (ошибка, мир не тронут).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::script_api::set_prop;
+use super::signals::{Checkpoint, Counter, Door, Mover, Timer};
+use super::*;
+use crate::Prop;
+
+/// Номер предмета по порядку сборки мира.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaveId(pub u32);
+
+/// Что пишет файл сохранения.
+pub const SAVE_FORMAT: &str = "reyvec-save";
+pub const SAVE_VERSION: u32 = 1;
+
+/// Состояние мира сцены для файла сохранения.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SaveState {
+    pub format: String,
+    pub version: u32,
+    /// Имя файла сцены (пишет программа).
+    #[serde(default)]
+    pub scene: String,
+    #[serde(default)]
+    pub hero: Option<HeroState>,
+    #[serde(default)]
+    pub items: Vec<ItemState>,
+    #[serde(default)]
+    pub bodies: Vec<BodyState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeroState {
+    pub at: [f64; 2],
+    pub vel: [f64; 2],
+    pub facing: f64,
+    pub hp: u32,
+    pub spawn: [f64; 2],
+}
+
+/// Предмет: номер сборки, имя и что у него есть из меняющегося.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ItemState {
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub place: Option<([f64; 2], f64, bool)>,
+    #[serde(default)]
+    pub props: Option<BTreeMap<String, Prop>>,
+    /// Насколько открыта и открывается ли.
+    #[serde(default)]
+    pub door: Option<(f64, bool)>,
+    #[serde(default)]
+    pub pressed: Option<bool>,
+    /// Едет ли, к какой точке, обратно ли, сколько стоять, где.
+    #[serde(default)]
+    pub mover: Option<(bool, usize, bool, f64, [f64; 2])>,
+    #[serde(default)]
+    pub checkpoint: Option<bool>,
+    #[serde(default)]
+    pub counter: Option<(u32, bool)>,
+    #[serde(default)]
+    pub timer: Option<f64>,
+    /// Враг: место, скорость, здоровье, сколько ещё разбит.
+    #[serde(default)]
+    pub enemy: Option<([f64; 2], [f64; 2], u32, f64)>,
+}
+
+/// Тело физики по порядку тел предметов: место, поворот (градусы), скорость.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BodyState {
+    pub index: usize,
+    pub at: [f64; 2],
+    pub angle: f64,
+    pub vel: [f64; 2],
+}
+
+impl SaveState {
+    pub fn to_text(&self) -> String {
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).unwrap_or_default()
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let s: Self = ron::from_str(text).map_err(|e| {
+            format!(
+                "строка {}, столбец {}: {}",
+                e.span.start.line,
+                e.span.start.col,
+                crate::russian(&e.code)
+            )
+        })?;
+        if s.format != SAVE_FORMAT {
+            return Err(format!("format «{}», а нужно «{SAVE_FORMAT}»", s.format));
+        }
+        if s.version != SAVE_VERSION {
+            return Err(format!(
+                "version {} — эта версия понимает только {SAVE_VERSION}",
+                s.version
+            ));
+        }
+        Ok(s)
+    }
+}
+
+impl SceneWorld {
+    /// Состояние мира сейчас.
+    pub fn save(&mut self) -> SaveState {
+        let w = &mut self.world;
+        let hero = w.query::<&Player>().iter(w).next().map(|p| HeroState {
+            at: p.body.pos,
+            vel: p.body.vel,
+            facing: p.body.facing,
+            hp: p.health.hp,
+            spawn: p.spawn,
+        });
+        let mut items = Vec::new();
+        let mut q = w.query::<(Entity, &SaveId, &Name)>();
+        let list: Vec<(Entity, u32, String)> = q
+            .iter(w)
+            .map(|(e, id, n)| (e, id.0, n.as_str().to_owned()))
+            .collect();
+        for (e, id, name) in list {
+            let moves = w.get::<Door>(e).is_some()
+                || w.get::<Mover>(e).is_some()
+                || w.get::<Button>(e).is_some();
+            let item = ItemState {
+                id,
+                name,
+                hidden: w.get::<Hidden>(e).is_some(),
+                place: moves
+                    .then(|| w.get::<Placement>(e).map(|p| (p.at, p.angle, p.flip)))
+                    .flatten(),
+                props: w.get::<Props>(e).map(|p| p.values.clone()),
+                door: w.get::<Door>(e).map(|d| (d.open, d.want)),
+                pressed: w.get::<Button>(e).map(|b| b.pressed),
+                mover: w
+                    .get::<Mover>(e)
+                    .map(|m| (m.run, m.next, m.back, m.pause, m.pos)),
+                checkpoint: w.get::<Checkpoint>(e).map(|c| c.current),
+                counter: w.get::<Counter>(e).map(|c| (c.count, c.open)),
+                timer: w.get::<Timer>(e).map(|t| t.left),
+                enemy: w.get::<Target>(e).map(|t| {
+                    let d = &t.dummy;
+                    (d.body.pos, d.body.vel, d.hp, d.broken)
+                }),
+            };
+            let interesting = item.hidden
+                || item.place.is_some()
+                || item.props.is_some()
+                || item.door.is_some()
+                || item.checkpoint.is_some()
+                || item.counter.is_some()
+                || item.timer.is_some()
+                || item.enemy.is_some();
+            if interesting {
+                items.push(item);
+            }
+        }
+        items.sort_by_key(|i| i.id);
+        let res = w.resource::<PhysicsRes>();
+        let bodies = res
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &b)| {
+                let (at, angle) = res.physics.pose(b)?;
+                Some(BodyState {
+                    index,
+                    at,
+                    angle,
+                    vel: res.physics.velocity(b).unwrap_or([0.0; 2]),
+                })
+            })
+            .collect();
+        SaveState {
+            format: SAVE_FORMAT.into(),
+            version: SAVE_VERSION,
+            scene: String::new(),
+            hero,
+            items,
+            bodies,
+        }
+    }
+
+    /// Кладёт сохранение поверх мира. Ошибка — сохранение от другого файла сцены (мир
+    /// тогда не тронут).
+    pub fn load(&mut self, s: &SaveState) -> Result<(), String> {
+        let w = &mut self.world;
+        let mut q = w.query::<(Entity, &SaveId, &Name)>();
+        let by_id: BTreeMap<u32, (Entity, String)> = q
+            .iter(w)
+            .map(|(e, id, n)| (id.0, (e, n.as_str().to_owned())))
+            .collect();
+        for i in &s.items {
+            match by_id.get(&i.id) {
+                Some((_, n)) if *n == i.name => {}
+                _ => {
+                    return Err(format!(
+                        "в сцене нет предмета «{}» на его месте — файл сцены поменялся после сохранения",
+                        i.name
+                    ));
+                }
+            }
+        }
+        let bodies = w.resource::<PhysicsRes>().bodies.len();
+        if let Some(b) = s.bodies.iter().find(|b| b.index >= bodies) {
+            return Err(format!(
+                "тела {} в сцене нет — файл сцены поменялся после сохранения",
+                b.index + 1
+            ));
+        }
+
+        if let Some(h) = &s.hero {
+            let mut q = w.query::<(&mut Player, &mut Placement)>();
+            if let Some((mut p, mut place)) = q.iter_mut(w).next() {
+                let mut body = reyvec_game::Body::new(h.at);
+                body.vel = h.vel;
+                body.facing = h.facing;
+                p.body = body;
+                p.health.hp = h.hp.clamp(1, p.health.max);
+                p.spawn = h.spawn;
+                place.at = h.at;
+                place.flip = h.facing < 0.0;
+            }
+        }
+        // Спрятанное — ровно как в сохранении; свойства — до этого (их `hidden` тоже).
+        let saved: BTreeMap<u32, &ItemState> = s.items.iter().map(|i| (i.id, i)).collect();
+        for (id, (e, _)) in &by_id {
+            let e = *e;
+            let item = saved.get(id);
+            if let Some(props) = item.and_then(|i| i.props.as_ref()) {
+                let old: Vec<String> = w
+                    .get::<Props>(e)
+                    .map(|p| p.values.keys().cloned().collect())
+                    .unwrap_or_default();
+                for k in old.iter().filter(|k| !props.contains_key(*k)) {
+                    set_prop(w, e, k, None);
+                }
+                for (k, v) in props {
+                    set_prop(w, e, k, Some(v.clone()));
+                }
+            }
+            let hidden = item.is_some_and(|i| i.hidden);
+            let mut ent = w.entity_mut(e);
+            if hidden {
+                ent.insert((Hidden, Dynamic));
+            } else {
+                ent.remove::<Hidden>();
+            }
+            let Some(i) = item else { continue };
+            if let (Some((at, angle, flip)), Some(mut p)) = (i.place, ent.get_mut::<Placement>()) {
+                p.at = at;
+                p.angle = angle;
+                p.flip = flip;
+            }
+            if let (Some((open, want)), Some(mut d)) = (i.door, ent.get_mut::<Door>()) {
+                d.open = open;
+                d.want = want;
+            }
+            if let (Some(pressed), Some(mut b)) = (i.pressed, ent.get_mut::<Button>()) {
+                b.pressed = pressed;
+            }
+            if let (Some((run, next, back, pause, pos)), Some(mut m)) =
+                (i.mover, ent.get_mut::<Mover>())
+            {
+                m.run = run;
+                m.next = next.min(m.points.len() - 1);
+                m.back = back;
+                m.pause = pause;
+                m.pos = pos;
+                m.time = None;
+            }
+            if let (Some(current), Some(mut c)) = (i.checkpoint, ent.get_mut::<Checkpoint>()) {
+                c.current = current;
+            }
+            if let (Some((count, open)), Some(mut c)) = (i.counter, ent.get_mut::<Counter>()) {
+                c.count = count;
+                c.open = open;
+            }
+            if let (Some(left), Some(mut t)) = (i.timer, ent.get_mut::<Timer>()) {
+                t.left = left;
+            }
+            if let (Some((at, vel, hp, broken)), Some(mut t)) = (i.enemy, ent.get_mut::<Target>()) {
+                let d = &mut t.dummy;
+                d.body = reyvec_game::Body::new(at);
+                d.body.vel = vel;
+                d.hp = hp.min(d.max_hp);
+                d.broken = broken;
+            }
+        }
+        // Твёрдое не должно «уехать» за шаг: прошлое место забываем.
+        for mut solid in w.query::<&mut Solid>().iter_mut(w) {
+            solid.last = None;
+        }
+        let mut res = w.resource_mut::<PhysicsRes>();
+        let res = &mut *res;
+        for b in &s.bodies {
+            let id = res.bodies[b.index];
+            res.physics.set_place(id, b.at, b.angle);
+            res.physics.set_velocity(id, b.vel, 0.0);
+        }
+        // Плиты и герой видят тела уже на новых местах.
+        let ids = res.bodies.clone();
+        res.surfaces = res.physics.surfaces(&ids, PLATFORM_IDS);
+        let soft = res.physics.soft_surfaces(SOFT_IDS);
+        res.surfaces.extend(soft);
+        w.resource_mut::<Logic>().clear_delayed();
+        Ok(())
+    }
+}

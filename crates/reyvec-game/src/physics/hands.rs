@@ -320,6 +320,14 @@ impl Physics {
             b.set_linvel(v([0.0, 0.0]), true);
             b.set_angvel(0.0, true);
         }
+        // Формы столкновения — сразу на новом месте, не после шага.
+        self.bodies
+            .propagate_modified_body_positions_to_colliders(&mut self.colliders);
+        // Перенос — не движение: стоящих на теле он не везёт.
+        if let Some(last) = self.last.get_mut(&id.0) {
+            *last = at;
+            self.last_angle.insert(id.0, angle.to_radians());
+        }
     }
 
     /// Задать скорость и вращение тела (градусы не нужны: радианы в секунду).

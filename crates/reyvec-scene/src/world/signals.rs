@@ -231,6 +231,15 @@ pub(super) struct Logic {
     arrived: Vec<Entity>,
 }
 
+impl Logic {
+    /// Забыть отложенные действия (после загрузки сохранения, 9.12).
+    pub(super) fn clear_delayed(&mut self) {
+        self.delayed.clear();
+        self.arrived.clear();
+        self.time = None;
+    }
+}
+
 /// Действие провода: с кем, что, от какого сигнала и чьего.
 #[derive(Clone, Copy, Debug)]
 struct Act {

@@ -33,6 +33,11 @@ enum Command {
     Replace(Box<SceneWorld>, bool),
     /// Команда консоли разработчика (6.11); ответ уходит в [`SceneLogic::take_replies`].
     Debug(DebugCommand),
+    /// Сохранить мир в файл (9.12): путь, имя файла сцены, куда ответить.
+    Save(std::path::PathBuf, String, Sender<Result<String, String>>),
+    /// Загрузить мир из файла (9.12): путь, имя файла сцены, которой он должен быть,
+    /// куда ответить.
+    Load(std::path::PathBuf, String, Sender<Result<String, String>>),
 }
 
 /// Самое медленное и самое быстрое время из консоли.
@@ -194,6 +199,31 @@ impl SceneLogic {
         }
     }
 
+    /// Сохранить мир сцены `scene` в файл `path` (9.12). Ответ придёт в возвращённый
+    /// приёмник после ближайшего шага.
+    pub fn save(&self, path: &std::path::Path, scene: &str) -> Receiver<Result<String, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = self
+            .commands
+            .send(Command::Save(path.to_path_buf(), scene.to_owned(), tx));
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+        rx
+    }
+
+    /// Загрузить мир из файла `path` (9.12): сохранение должно быть от сцены `scene`.
+    pub fn load(&self, path: &std::path::Path, scene: &str) -> Receiver<Result<String, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = self
+            .commands
+            .send(Command::Load(path.to_path_buf(), scene.to_owned(), tx));
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+        rx
+    }
+
     /// Ответы на команды консоли, пришедшие с прошлого вызова.
     pub fn take_replies(&self) -> Vec<Result<String, String>> {
         self.replies.try_iter().collect()
@@ -307,6 +337,13 @@ fn run(
                 }
                 Command::Debug(c) => {
                     let _ = replies.send(world.debug(&c));
+                    changed = true;
+                }
+                Command::Save(path, scene, reply) => {
+                    let _ = reply.send(save_to(&mut world, &path, &scene));
+                }
+                Command::Load(path, scene, reply) => {
+                    let _ = reply.send(load_from(&mut world, &path, &scene));
                     changed = true;
                 }
             }
@@ -424,4 +461,35 @@ impl Scene {
         }
         out
     }
+}
+
+/// Пишет сохранение мира в файл.
+fn save_to(world: &mut SceneWorld, path: &std::path::Path, scene: &str) -> Result<String, String> {
+    let mut state = world.save();
+    state.scene = scene.to_owned();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("не создать {}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, state.to_text())
+        .map_err(|e| format!("не записать {}: {e}", path.display()))?;
+    Ok(format!("сохранено: {}", path.display()))
+}
+
+/// Читает сохранение из файла и кладёт поверх мира.
+fn load_from(
+    world: &mut SceneWorld,
+    path: &std::path::Path,
+    scene: &str,
+) -> Result<String, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| format!("сохранения нет: {} (сначала F5)", path.display()))?;
+    let state = crate::SaveState::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !state.scene.is_empty() && state.scene != scene {
+        return Err(format!(
+            "это сохранение сцены «{}», а открыта «{scene}»",
+            state.scene
+        ));
+    }
+    world.load(&state)?;
+    Ok(format!("загружено: {}", path.display()))
 }

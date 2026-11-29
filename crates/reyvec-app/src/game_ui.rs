@@ -22,6 +22,8 @@ use crate::controls::{Controls, Input, MAX_KEYS, MenuAction, OPTIONS, controls_p
 use crate::story_window::StoryWindow;
 
 /// Сколько живёт число урона, секунды, и на сколько поднимается (единиц сцены).
+/// Сколько секунд видна надпись поверх игры.
+const TOAST_LIFE: f32 = 2.5;
 const FLOAT_LIFE: f32 = 0.9;
 const FLOAT_RISE: f32 = 0.22;
 /// Сколько видна надпись «Герой повержен», секунды.
@@ -146,6 +148,8 @@ pub(crate) struct GameUi {
     pub file_menu: bool,
     /// Строка под настройками: куда сохранено или что не так.
     note: Option<(String, bool)>,
+    /// Надпись поверх игры (9.12: «Сохранено»): текст, ошибка ли, сколько ещё видна.
+    toast: Option<(String, bool, f32)>,
     quit: bool,
     last: Instant,
     /// Консоль разработчика (6.11).
@@ -172,12 +176,18 @@ impl GameUi {
             file_hud: false,
             file_menu: false,
             note: None,
+            toast: None,
             quit: false,
             last: Instant::now(),
             console: Console::new(),
             story: StoryWindow::new(),
             host: None,
         }
+    }
+
+    /// Показать надпись поверх игры на пару секунд (9.12).
+    pub(crate) fn toast(&mut self, text: &str, error: bool) {
+        self.toast = Some((text.to_owned(), error, TOAST_LIFE));
     }
 
     /// Строки главного меню: сохранение сюжета — только если сюжет есть.
@@ -382,6 +392,10 @@ impl GameUi {
         }
         self.floats.retain(|f| f.age < FLOAT_LIFE);
         self.banner = (self.banner - dt).max(0.0);
+        if let Some(t) = &mut self.toast {
+            t.2 -= dt;
+        }
+        self.toast.take_if(|t| t.2 <= 0.0);
 
         let screen = ctx.content_rect();
         let painter = ctx.layer_painter(LayerId::background());
@@ -414,6 +428,21 @@ impl GameUi {
                 "Герой повержен",
                 44.0,
                 RED.gamma_multiply(alpha),
+            );
+        }
+        if let Some((text, error, left)) = &self.toast {
+            let alpha = (left / 0.5).min(1.0);
+            let color = if *error {
+                RED
+            } else {
+                Color32::from_rgb(230, 240, 255)
+            };
+            outlined(
+                &painter,
+                screen.center_top() + Vec2::new(0.0, screen.height() * 0.08),
+                text,
+                28.0,
+                color.gamma_multiply(alpha),
             );
         }
         self.host.clone_from(&view.story);
@@ -800,6 +829,7 @@ mod tests {
             file_hud: false,
             file_menu: false,
             note: None,
+            toast: None,
             quit: false,
             last: Instant::now(),
             console: Console::new(),

@@ -138,8 +138,9 @@ impl Spawner<'_> {
     }
 
     pub(super) fn spawn(&mut self, bundle: impl Bundle, parent: Option<Entity>) -> Entity {
+        let id = super::save::SaveId(self.entities as u32);
         self.entities += 1;
-        let mut e = self.world.spawn(bundle);
+        let mut e = self.world.spawn((bundle, id));
         if let Some(p) = parent {
             e.insert(ChildOf(p));
         }

@@ -939,3 +939,84 @@ fn each_copy_of_a_part_lights_its_own_flag() {
     run(&mut w, t, 0.3);
     assert!(!inner_hidden(&mut w, "финиш", "огни"));
 }
+
+#[test]
+fn save_and_load_put_everything_back() {
+    let mut w = puzzle();
+    let mut t = run(&mut w, 0.0, 0.5);
+    // Открыли дверь, коснулись флажка, включили плот.
+    assert!(w.move_body("ящик", [-1.85, -0.65]));
+    stand(&mut w, -3.2, 1.0);
+    t = run(&mut w, t, 1.5);
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.3);
+    let e = w.find("плот").unwrap();
+    w.world_mut().get_mut::<Mover>(e).unwrap().run = true;
+    run(&mut w, t, 0.7);
+    let state = w.save();
+    let text = state.to_text();
+    let back = SaveState::parse(&text).unwrap();
+    assert_eq!(back, state, "текст читается обратно тем же");
+    let raft = place(&mut w, "плот").at;
+
+    // Новый мир из того же файла: всё как в начале.
+    let mut fresh = puzzle();
+    let mut t2 = run(&mut fresh, 0.0, 0.2);
+    assert!(!fresh.door("дверь").unwrap().want);
+    fresh.load(&back).unwrap();
+    t2 = run(&mut fresh, t2, 1.0 / 60.0);
+    assert!(fresh.door("дверь").unwrap().want, "дверь открыта");
+    assert_eq!(fresh.door("дверь").unwrap().open, 1.0);
+    assert_eq!(
+        fresh.counter("замок").unwrap().count,
+        1,
+        "ящик на плите, герой сошёл"
+    );
+    assert_eq!(fresh.checkpoint("флажок 1"), Some(true));
+    assert!(
+        !inner_hidden(&mut fresh, "флажок 1", "огонь"),
+        "огонь флажка горит"
+    );
+    assert_eq!(
+        fresh.is_hidden("огонёк 1"),
+        Some(true),
+        "герой сошёл с дальней плиты"
+    );
+    assert_eq!(
+        fresh.is_hidden("огонёк 2"),
+        Some(false),
+        "ящик на плите у двери"
+    );
+    let spawn = fresh.player_spawn().unwrap();
+    assert!(
+        (spawn[0] + 0.6).abs() < 1e-9,
+        "появление у флажка: {spawn:?}"
+    );
+    let hero = fresh.player_body().unwrap().pos;
+    assert!((hero[0] + 0.6).abs() < 0.05, "{hero:?}");
+    let x = place(&mut fresh, "плот").at[0];
+    assert!(
+        (x - raft[0]).abs() < 0.02,
+        "плот на месте: {x} против {}",
+        raft[0]
+    );
+    run(&mut fresh, t2, 0.3);
+    assert!(place(&mut fresh, "плот").at[0] != x, "плот едет дальше");
+    // Ящик на плите у двери.
+    let lit = fresh.button("плита у двери").unwrap().pressed;
+    assert!(lit, "ящик давит плиту после загрузки");
+}
+
+#[test]
+fn save_from_another_scene_is_refused() {
+    let mut room = room();
+    run(&mut room, 0.0, 0.2);
+    let state = room.save();
+    let mut w = puzzle();
+    run(&mut w, 0.0, 0.2);
+    let e = w.load(&state).unwrap_err();
+    assert!(e.contains("файл сцены поменялся"), "{e}");
+    assert!(!w.door("дверь").unwrap().want, "мир не тронут");
+    let e = SaveState::parse(r#"(format: "другое", version: 1)"#).unwrap_err();
+    assert!(e.contains("reyvec-save"), "{e}");
+}
