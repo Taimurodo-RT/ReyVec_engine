@@ -287,7 +287,7 @@ const NODE_H: f32 = 40.0;
 const COL_GAP: f32 = 90.0;
 const ROW_GAP: f32 = 12.0;
 
-fn kind_of(n: &SNode) -> (&'static str, Color32) {
+pub(super) fn kind_of(n: &SNode) -> (&'static str, Color32) {
     match n {
         SNode::Note(Item::Dialog(_)) => ("диалог", Color32::from_rgb(201, 74, 74)),
         SNode::Note(Item::Quest(_)) => ("задание", Color32::from_rgb(63, 166, 107)),
@@ -301,7 +301,7 @@ fn kind_of(n: &SNode) -> (&'static str, Color32) {
 }
 
 impl StoryUi {
-    fn node_title(&self, n: &SNode) -> String {
+    pub(super) fn node_title(&self, n: &SNode) -> String {
         let file = |p: &Path| {
             self.loaded_for
                 .as_deref()

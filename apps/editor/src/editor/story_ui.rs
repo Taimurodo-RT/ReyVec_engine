@@ -28,6 +28,7 @@ mod character;
 mod lanes;
 mod lang;
 mod machine;
+mod map;
 mod schema;
 mod tree;
 use bottom::Bottom;
@@ -173,6 +174,7 @@ enum Side {
 /// Значки, нарисованные линиями.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Glyph {
+    Map,
     Person,
     Bubble,
     Flag,
@@ -194,6 +196,11 @@ pub(crate) struct StoryUi {
     /// Таблицы данных проекта (`data/`): виды блоков персонажей и ссылки в них (Бл.1).
     data: reyvec_data::Data,
     data_at: f64,
+    /// Карта сюжета (Сх.3) посередине вместо заметки, её фильтры и поиск.
+    map_open: bool,
+    map_hidden: BTreeSet<&'static str>,
+    map_find: String,
+    map_hover: Option<schema::SNode>,
     /// Для какого проекта прочитан сюжет.
     loaded_for: Option<PathBuf>,
     story: Story,
@@ -290,6 +297,10 @@ impl Default for StoryUi {
             scripts_at: f64::NEG_INFINITY,
             data: reyvec_data::Data::default(),
             data_at: f64::NEG_INFINITY,
+            map_open: false,
+            map_hidden: BTreeSet::new(),
+            map_find: String::new(),
+            map_hover: None,
             renaming: None,
             lang: lang::LangView::default(),
             bottom: Bottom::Test,
@@ -448,7 +459,7 @@ impl StoryUi {
             .map(story_refs::project_scripts)
             .unwrap_or_default();
         self.scripts_at = now;
-        if self.side == Side::Schema || self.schema_big {
+        if self.side == Side::Schema || self.schema_big || self.map_open {
             self.refresh_levels();
         }
     }
@@ -636,7 +647,7 @@ impl StoryUi {
         // пока видны ссылки или открыто переименование.
         let schema = self.side == Side::Schema || self.schema_big;
         let lanes = self.quest_lanes && matches!(self.current(), Some(Item::Quest(_)));
-        if (self.side == Side::Links || schema || lanes || self.renaming.is_some())
+        if (self.side == Side::Links || schema || lanes || self.map_open || self.renaming.is_some())
             && now - self.scripts_at > 2.0
         {
             self.reload_scripts(now);
@@ -688,6 +699,16 @@ impl StoryUi {
             {
                 self.filter.clear();
                 ui.memory_mut(|m| m.request_focus(Id::unique("story-filter")));
+            }
+            if glyph_button(
+                ui,
+                Glyph::Map,
+                "Карта сюжета: всё сразу — уровни, скрипты, персонажи, диалоги, задания, переменные",
+                self.map_open,
+            )
+            .clicked()
+            {
+                self.map_open = !self.map_open;
             }
             ui.add_space(GAP_L);
             let cur = self.current();
@@ -1077,6 +1098,18 @@ impl StoryUi {
 
     /// Открытая заметка под вкладками.
     fn note(&mut self, ui: &mut Ui, now: f64) {
+        if self.map_open {
+            let mut s = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(
+                        ui.available_rect_before_wrap()
+                            .shrink2(vec2(GAP_XXL, GAP_L)),
+                    )
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            self.map_view(&mut s);
+            return;
+        }
         let Some(item) = self.current() else {
             ui.add_space(80.0);
             ui.vertical_centered(|ui| {
@@ -3315,6 +3348,16 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
         Glyph::Flag => {
             p.line_segment([v(-5.0, -7.0), v(-5.0, 7.0)], s);
             p.line(vec![v(-5.0, -6.0), v(5.0, -3.5), v(-5.0, 0.5)], s);
+        }
+        Glyph::Map => {
+            // Три кружка, связанные линиями: карта связей.
+            let (a, b, d) = (v(-5.0, -4.0), v(5.0, -1.0), v(-2.0, 5.0));
+            p.line_segment([a, b], s);
+            p.line_segment([a, d], s);
+            p.line_segment([b, d], s);
+            for q in [a, b, d] {
+                p.circle_filled(q, 2.4, s.color);
+            }
         }
         Glyph::Globe => {
             p.circle_stroke(c, 6.5, s);
