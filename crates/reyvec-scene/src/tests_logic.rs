@@ -624,3 +624,218 @@ fn ray_finds_the_wall_and_names_it() {
     assert_eq!(p.get("spawn_err"), Some(&Prop::Flag(true)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn path_platform_rides_waits_and_comes_back() {
+    let mut w = scene(
+        r##"(name: "лифт", at: (0.0, -0.6),
+            path: (points: [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)], speed: 2.0, wait: 0.25),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.4, 0.06), color: "#888888", solid: true)])"##,
+    )
+    .unwrap();
+    // 1 м за 0,5 с, стоит 0,25 с, ещё 0,5 м за 0,25 с.
+    let mut t = run(&mut w, 0.0, 0.6);
+    let at = place(&mut w, "лифт").at;
+    assert!(
+        (at[0] - 1.0).abs() < 1e-9 && (at[1] + 0.6).abs() < 1e-9,
+        "{at:?}"
+    );
+    t = run(&mut w, t, 0.5);
+    let at = place(&mut w, "лифт").at;
+    assert!((at[1] + 0.1).abs() < 1e-9, "не поднялся: {at:?}");
+    // Доехал до конца — едет обратно по тем же точкам.
+    t = run(&mut w, t, 0.55);
+    assert!(place(&mut w, "лифт").at[1] < -0.1, "не поехал обратно");
+    let arrived = fired(&mut w)
+        .into_iter()
+        .filter(|s| s.1 == Signal::Arrived)
+        .count();
+    assert_eq!(arrived, 3);
+    let _ = t;
+}
+
+#[test]
+fn path_platform_runs_while_its_button_is_pressed() {
+    let mut w = scene(
+        r##"(name: "кнопка", at: (1.5, -0.76), button: (size: (0.3, 0.04)),
+            wires: [(on: Pressed, to: "плот", do: Start), (on: Released, to: "плот", do: Stop)]),
+           (name: "плот", at: (-0.8, 0.2),
+            path: (points: [(0.0, 0.0), (1.5, 0.0)], speed: 1.0, run: false),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.06), color: "#888888", solid: true)])"##,
+    )
+    .unwrap();
+    let mut t = run(&mut w, 0.0, 0.5);
+    assert_eq!(place(&mut w, "плот").at[0], -0.8, "без кнопки стоит");
+    stand(&mut w, 1.5, 1.0);
+    t = run(&mut w, t, 0.5);
+    let x = place(&mut w, "плот").at[0];
+    assert!(x > -0.5, "кнопка нажата — едет: {x}");
+    stand(&mut w, 0.5, 1.0);
+    t = run(&mut w, t, 0.1);
+    let x = place(&mut w, "плот").at[0];
+    run(&mut w, t, 0.5);
+    assert_eq!(place(&mut w, "плот").at[0], x, "отпустили — встал");
+}
+
+#[test]
+fn path_platform_carries_the_hero() {
+    let mut w = scene(
+        r##"(name: "плот", at: (-0.8, -0.6),
+            path: (points: [(0.0, 0.0), (1.5, 0.0)], speed: 1.0),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.06), color: "#888888", solid: true)])"##,
+    )
+    .unwrap();
+    let mut b = reyvec_game::Body::new([-0.8, -0.42]);
+    b.facing = 1.0;
+    w.set_player_body(b);
+    run(&mut w, 0.0, 1.0);
+    let x = place(&mut w, "плот").at[0];
+    assert!((x - 0.2).abs() < 0.02, "{x}");
+    let hero = w.player_body().unwrap().pos[0];
+    assert!(
+        (hero - x).abs() < 0.05,
+        "плот не везёт героя: {hero} против {x}"
+    );
+}
+
+#[test]
+fn checkpoint_moves_the_respawn_and_signals_once() {
+    let mut w = scene(
+        r##"(name: "старт", at: (-1.2, -0.78), start: true),
+           (name: "флажок", at: (0.6, -0.38), checkpoint: (size: (0.3, 0.8)),
+            wires: [(on: Reached, to: "огонёк", do: Show)]),
+           (name: "огонёк", at: (0.6, 0.1), props: {"hidden": true},
+            shapes: [Circle(at: (0.0, 0.0), r: 0.03, color: "#ffcc44")])"##,
+    )
+    .unwrap();
+    let mut t = run(&mut w, 0.0, 0.3);
+    // Точка появления: герой стоит ногами на её месте.
+    let start = w.player_spawn().unwrap();
+    assert!((start[0] + 1.2).abs() < 1e-9 && (start[1] - (-0.78 + 0.14)).abs() < 1e-9);
+    let hero = w.player_body().unwrap().pos;
+    assert!((hero[0] + 1.2).abs() < 0.01, "{hero:?}");
+    assert_eq!(w.checkpoint("флажок"), Some(false));
+    stand(&mut w, 0.6, 1.0);
+    t = run(&mut w, t, 0.2);
+    assert_eq!(w.checkpoint("флажок"), Some(true));
+    assert_eq!(w.is_hidden("огонёк"), Some(false));
+    let spawn = w.player_spawn().unwrap();
+    assert!((spawn[0] - 0.6).abs() < 1e-9 && (spawn[1] - (-0.78 + 0.14)).abs() < 1e-9);
+    // Стоит дальше — сигнал не повторяется.
+    run(&mut w, t, 0.5);
+    let reached = fired(&mut w)
+        .into_iter()
+        .filter(|s| s.1 == Signal::Reached)
+        .count();
+    assert_eq!(reached, 1);
+}
+
+#[test]
+fn counter_lock_opens_when_all_plates_are_pressed() {
+    let mut w = scene(
+        r##"(name: "плита 1", at: (-0.6, -0.76), button: (size: (0.2, 0.04)), tags: ["плита"],
+            wires: [(on: Pressed, to: "замок", do: Count), (on: Released, to: "замок", do: Uncount)]),
+           (name: "плита 2", at: (0.6, -0.76), button: (size: (0.2, 0.04)), tags: ["плита"],
+            wires: [(on: Pressed, to: "замок", do: Count), (on: Released, to: "замок", do: Uncount)]),
+           (name: "ящик", at: (0.6, -0.3), body: (size: (0.12, 0.12))),
+           (name: "замок", counter: (need: 2),
+            wires: [(on: Unlocked, to: "дверь", do: Open), (on: Locked, to: "дверь", do: Close)]),
+           (name: "дверь", at: (1.6, -0.5), door: (by: (0.0, 0.5), time: 0.2),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.5), color: "#888888", solid: true)])"##,
+    )
+    .unwrap();
+    let mut t = run(&mut w, 0.0, 1.0);
+    assert_eq!(
+        w.counter("замок").unwrap().count,
+        1,
+        "ящик давит вторую плиту"
+    );
+    assert!(!w.door("дверь").unwrap().want);
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.5);
+    assert_eq!(w.counter("замок").unwrap().count, 2);
+    assert_eq!(
+        w.door("дверь").unwrap().open,
+        1.0,
+        "обе плиты нажаты — открыта"
+    );
+    stand(&mut w, -1.4, 1.0);
+    run(&mut w, t, 0.5);
+    assert_eq!(w.counter("замок").unwrap().count, 1);
+    assert!(!w.door("дверь").unwrap().want, "сошёл с плиты — закрылась");
+}
+
+#[test]
+fn new_parts_report_mistakes_in_the_file() {
+    for (nodes, want) in [
+        (
+            r##"(name: "п", path: (points: [(0.0, 0.0)]))"##,
+            "от 2 до 64 точек",
+        ),
+        (
+            r##"(name: "к", button: (), wires: [(on: Pressed, to: "п", do: Count)]),
+               (name: "п", at: (0.0, 0.0))"##,
+            "только для счётчика-замка",
+        ),
+        (
+            r##"(name: "к", button: (), wires: [(on: Pressed, to: "п", do: Start)]),
+               (name: "п", at: (0.0, 0.0))"##,
+            "только для платформы по пути",
+        ),
+        (r##"(name: "з", counter: (need: 0))"##, "need 0"),
+        (
+            r##"(name: "а", start: true), (name: "б", start: true)"##,
+            "точка появления в сцене одна",
+        ),
+        (
+            r##"(name: "ф", wires: [(on: Reached, to: "ф", do: Hide)])"##,
+            "только у предмета с checkpoint",
+        ),
+    ] {
+        let err = scene(nodes).err().unwrap_or_default();
+        assert!(err.contains(want), "{nodes}: {err}");
+    }
+}
+
+fn puzzle() -> SceneWorld {
+    let path = std::path::Path::new(EXAMPLE_DIR).join("puzzle-room.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
+}
+
+#[test]
+fn puzzle_room_can_be_solved() {
+    let mut w = puzzle();
+    let mut t = run(&mut w, 0.0, 0.5);
+    assert!((w.player_body().unwrap().pos[0] + 5.2).abs() < 0.01);
+    // Ящик на плиту у двери, герой на дальнюю — дверь открылась и остаётся открытой.
+    assert!(w.move_body("ящик", [-1.85, -0.65]));
+    stand(&mut w, -3.2, 1.0);
+    t = run(&mut w, t, 1.5);
+    assert_eq!(w.counter("замок").unwrap().count, 2);
+    assert_eq!(w.is_hidden("огонёк 1"), Some(false));
+    assert_eq!(w.is_hidden("огонёк 2"), Some(false));
+    assert_eq!(w.door("дверь").unwrap().open, 1.0);
+    stand(&mut w, -2.6, 1.0);
+    t = run(&mut w, t, 0.5);
+    assert!(
+        w.door("дверь").unwrap().want,
+        "сошёл с плиты — дверь всё равно открыта"
+    );
+    // Флажок 1, потом падение на шипы — появился у флажка.
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.3);
+    assert_eq!(w.checkpoint("флажок 1"), Some(true));
+    w.set_player_body(reyvec_game::Body::new([1.5, -1.3]));
+    t = run(&mut w, t, 0.5);
+    let x = w.player_body().unwrap().pos[0];
+    assert!((x + 0.6).abs() < 0.05, "не появился у флажка: {x}");
+    // Лифт ездит сам и довозит до верха.
+    let mut top = f64::MIN;
+    for _ in 0..60 {
+        t = run(&mut w, t, 0.1);
+        top = top.max(place(&mut w, "лифт").at[1]);
+    }
+    assert!((top - 0.57).abs() < 1e-6, "{top}");
+}

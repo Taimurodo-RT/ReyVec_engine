@@ -7,6 +7,9 @@
 //! другим предметом: открыть, закрыть или переключить дверь, показать или спрятать
 //! предмет. С задержкой `after` действие ждёт в очереди.
 //!
+//! Готовые детали 9.11: платформа по пути ([`Mover`], едет в [`travel`] до шага героя),
+//! контрольная точка ([`Checkpoint`]) и счётчик-замок ([`Counter`]).
+//!
 //! Имена и метки проводов находятся один раз, при сборке мира ([`resolve`]): ошибка в
 //! имени — ошибка файла сцены, а не тихо молчащий провод.
 
@@ -68,6 +71,126 @@ pub(super) struct Timer {
     pub(super) left: f64,
 }
 
+/// Платформа по пути (`path` в файле, 9.11): точки в координатах родителя, к какой
+/// едет, в какую сторону по списку, сколько ещё стоять.
+#[derive(Component, Clone, Debug)]
+pub struct Mover {
+    pub(super) points: Vec<[f64; 2]>,
+    pub(super) speed: f64,
+    pub(super) wait: f64,
+    pub(super) looped: bool,
+    pub run: bool,
+    pub(super) next: usize,
+    pub(super) back: bool,
+    pub(super) pause: f64,
+    pub(super) pos: [f64; 2],
+    pub(super) time: Option<f64>,
+}
+
+impl Mover {
+    pub(super) fn of(d: &crate::PathDesc, base: [f64; 2]) -> Self {
+        let points: Vec<[f64; 2]> = d
+            .points
+            .iter()
+            .map(|p| [base[0] + p.0, base[1] + p.1])
+            .collect();
+        Self {
+            pos: points[0],
+            points,
+            speed: d.speed,
+            wait: d.wait,
+            looped: d.looped,
+            run: d.run,
+            next: 1,
+            back: false,
+            pause: 0.0,
+            time: None,
+        }
+    }
+
+    /// Шаг на `dt` секунд; `true` — доехала до точки.
+    fn step(&mut self, dt: f64) -> bool {
+        if !self.run {
+            return false;
+        }
+        if self.pause > 0.0 {
+            self.pause -= dt;
+            return false;
+        }
+        let goal = self.points[self.next];
+        let d = [goal[0] - self.pos[0], goal[1] - self.pos[1]];
+        let len = d[0].hypot(d[1]);
+        let go = self.speed * dt;
+        if go < len {
+            self.pos = [self.pos[0] + d[0] / len * go, self.pos[1] + d[1] / len * go];
+            return false;
+        }
+        self.pos = goal;
+        self.pause = self.wait;
+        let last = self.points.len() - 1;
+        self.next = if self.looped {
+            (self.next + 1) % self.points.len()
+        } else {
+            if self.next == last {
+                self.back = true;
+            } else if self.next == 0 {
+                self.back = false;
+            }
+            if self.back {
+                self.next - 1
+            } else {
+                self.next + 1
+            }
+        };
+        true
+    }
+}
+
+/// Платформы по пути едут — до шага героя, чтобы везти его в том же шаге.
+pub(super) fn travel(
+    time: Res<SceneTime>,
+    mut logic: ResMut<Logic>,
+    mut q: Query<(Entity, &mut Mover, &mut Placement)>,
+) {
+    let now = time.0;
+    for (e, mut m, mut place) in &mut q {
+        let dt = m.time.map_or(0.0, |t| (now - t).clamp(0.0, 0.25));
+        m.time = Some(now);
+        if m.step(dt) {
+            logic.arrived.push(e);
+        }
+        place.at = m.pos;
+    }
+}
+
+/// Контрольная точка (`checkpoint` в файле, 9.11): текущая ли она.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Checkpoint {
+    pub(super) half: [f64; 2],
+    pub current: bool,
+}
+
+/// Счётчик-замок (`counter` в файле, 9.11).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Counter {
+    pub need: u32,
+    pub count: u32,
+    pub(super) start: u32,
+    /// Открыт ли замок на прошлом шаге: сигнал — перемена.
+    pub(super) open: bool,
+}
+
+impl Counter {
+    pub(super) fn of(d: crate::CounterDesc) -> Self {
+        Self {
+            need: d.need,
+            count: d.count,
+            start: d.count,
+            open: d.count >= d.need,
+        }
+    }
+}
+
 /// Предмет с проводами: провода, их найденные цели и что было на прошлом шаге (сигналы —
 /// это перемены: «начал касаться», «вошёл», «разбит»).
 #[derive(Component, Clone, Debug)]
@@ -104,6 +227,8 @@ pub(super) struct Logic {
     pub(super) recent: VecDeque<(u64, Entity, Signal)>,
     /// Сигналы скриптам (9.10): кому, имя, от кого. Забирает шаг скриптов.
     pub(super) to_scripts: Vec<(Entity, String, String)>,
+    /// Платформы, доехавшие до точки в этом шаге (9.11).
+    arrived: Vec<Entity>,
 }
 
 /// Действие провода: с кем, что, от какого сигнала и чьего.
@@ -158,22 +283,26 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                     _ => "нет цели".into(),
                 }));
             }
-            if w.action.needs_door()
-                && let Some(t) = found.iter().find(|t| world.get::<Door>(**t).is_none())
-            {
-                let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
-                return Err(here(format!(
-                    "{:?} — только для двери, а у «{t}» нет door",
-                    w.action
-                )));
-            }
-            if w.action == WireAction::Signal
-                && let Some(t) = found.iter().find(|t| world.get::<Scripted>(**t).is_none())
-            {
-                let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
-                return Err(here(format!(
-                    "Signal — сигнал скрипту, а у «{t}» нет script"
-                )));
+            if let Some(need) = w.action.needs() {
+                let has = |t: Entity| match need {
+                    "door" => world.get::<Door>(t).is_some(),
+                    "script" => world.get::<Scripted>(t).is_some(),
+                    "path" => world.get::<Mover>(t).is_some(),
+                    _ => world.get::<Counter>(t).is_some(),
+                };
+                if let Some(t) = found.iter().find(|t| !has(**t)) {
+                    let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
+                    let what = match need {
+                        "door" => "двери",
+                        "script" => "предмета со скриптом",
+                        "path" => "платформы по пути",
+                        _ => "счётчика-замка",
+                    };
+                    return Err(here(format!(
+                        "{:?} — только для {what}, а у «{t}» нет {need}",
+                        w.action
+                    )));
+                }
             }
             if matches!(w.action, WireAction::Show | WireAction::Hide) {
                 // Показ и прятанье меняют вид по ходу игры: объёмный вид не запекает
@@ -202,10 +331,48 @@ pub(super) fn signals(world: &mut World) {
         dt
     };
     let mut fired: Vec<(Entity, Signal)> = Vec::new();
+    let arrived = std::mem::take(&mut world.resource_mut::<Logic>().arrived);
+    fired.extend(arrived.into_iter().map(|e| (e, Signal::Arrived)));
+
+    // Счётчики: перемена с прошлого шага (провода прошлого шага их сдвинули).
+    let mut q = world.query::<(Entity, &mut Counter)>();
+    for (e, mut c) in q.iter_mut(world) {
+        let open = c.count >= c.need;
+        if open != c.open {
+            c.open = open;
+            fired.push((
+                e,
+                if open {
+                    Signal::Unlocked
+                } else {
+                    Signal::Locked
+                },
+            ));
+        }
+    }
 
     // Герои: прямоугольники и удары.
     let mut q = world.query::<&Player>();
     let heroes: Vec<Aabb> = q.iter(world).map(|p| p.body.bounds(&p.tuning)).collect();
+
+    // Контрольные точки: коснулся новой — она текущая, герой появится у её низа.
+    let mut q = world.query::<(Entity, &Checkpoint, &GlobalPlacement)>();
+    let reached: Option<(Entity, Aabb)> = q.iter(world).find_map(|(e, c, g)| {
+        let area = area_in(g, [0.0, 0.0], c.half);
+        (!c.current && !g.hidden && heroes.iter().any(|h| h.overlaps(&area))).then_some((e, area))
+    });
+    if let Some((e, area)) = reached {
+        let mut q = world.query::<(Entity, &mut Checkpoint)>();
+        for (other, mut c) in q.iter_mut(world) {
+            c.current = other == e;
+        }
+        let mut q = world.query::<&mut Player>();
+        for mut p in q.iter_mut(world) {
+            let half = p.tuning.half();
+            p.spawn = [(area.min[0] + area.max[0]) * 0.5, area.min[1] + half[1]];
+        }
+        fired.push((e, Signal::Reached));
+    }
     let bodies: Vec<Aabb> = world
         .resource::<PhysicsRes>()
         .surfaces
@@ -423,5 +590,19 @@ pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
         }
         // Сигнал скрипту ставит в очередь сам шаг сигналов.
         WireAction::Signal => {}
+        WireAction::Start | WireAction::Stop => {
+            if let Some(mut m) = e.get_mut::<Mover>() {
+                m.run = a == WireAction::Start;
+            }
+        }
+        WireAction::Count | WireAction::Uncount | WireAction::Reset => {
+            if let Some(mut c) = e.get_mut::<Counter>() {
+                c.count = match a {
+                    WireAction::Count => (c.count + 1).min(1000),
+                    WireAction::Uncount => c.count.saturating_sub(1),
+                    _ => c.start,
+                };
+            }
+        }
     }
 }

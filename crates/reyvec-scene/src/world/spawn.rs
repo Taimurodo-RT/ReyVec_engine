@@ -299,6 +299,23 @@ impl Spawner<'_> {
             }
             e.insert((door, Dynamic));
         }
+        if let Some(d) = &n.path {
+            let m = Mover::of(d, placement.at);
+            let mut e = self.world.entity_mut(me);
+            if let Some(mut p) = e.get_mut::<Placement>() {
+                p.at = m.pos;
+            }
+            e.insert((m, Dynamic));
+        }
+        if let Some(c) = n.checkpoint {
+            self.world.entity_mut(me).insert(Checkpoint {
+                half: [c.size.0 * 0.5, c.size.1 * 0.5],
+                current: false,
+            });
+        }
+        if let Some(c) = n.counter {
+            self.world.entity_mut(me).insert(Counter::of(c));
+        }
         if let Some(t) = n.timer {
             self.world.entity_mut(me).insert(Timer {
                 every: t.every,

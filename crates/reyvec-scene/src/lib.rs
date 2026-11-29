@@ -331,6 +331,65 @@ pub struct NodeDesc {
     /// `(on: Pressed, to: "дверь", do: Open)`. Без скрипта.
     #[serde(default)]
     pub wires: Vec<WireDesc>,
+    /// Платформа по пути (9.11): едет по точкам `points` (сдвиги от своего места) со
+    /// скоростью `speed`, на каждой стоит `wait` секунд. Провода `Start` и `Stop`.
+    #[serde(default)]
+    pub path: Option<PathDesc>,
+    /// Контрольная точка (9.11): герой коснулся прямоугольника `size` — после гибели
+    /// появляется здесь (на нижнем краю прямоугольника). Сигнал `Reached`.
+    #[serde(default)]
+    pub checkpoint: Option<CheckpointDesc>,
+    /// Точка появления (9.11): герой начинает сцену здесь, стоя ногами на месте
+    /// предмета. Одна на сцену, только у предмета верхнего уровня.
+    #[serde(default)]
+    pub start: bool,
+    /// Счётчик-замок (9.11): провода `Count` и `Uncount` прибавляют и отнимают по
+    /// одному, набралось `need` — сигнал `Unlocked`, стало меньше — `Locked`.
+    #[serde(default)]
+    pub counter: Option<CounterDesc>,
+}
+
+/// Платформа по пути: точки — сдвиги от места предмета (первая обычно `(0, 0)`),
+/// `speed` — метров в секунду, `wait` — секунд стоять на каждой точке, `looped` — после
+/// последней ехать к первой (иначе обратно по тем же точкам), `run` — едет ли с начала.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathDesc {
+    pub points: Vec<P>,
+    #[serde(default = "one_f64")]
+    pub speed: f64,
+    #[serde(default)]
+    pub wait: f64,
+    #[serde(default)]
+    pub looped: bool,
+    #[serde(default = "yes")]
+    pub run: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Контрольная точка: размер прямоугольника касания (середина — место предмета).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CheckpointDesc {
+    pub size: P,
+}
+
+impl Default for CheckpointDesc {
+    fn default() -> Self {
+        Self { size: (0.4, 0.8) }
+    }
+}
+
+/// Счётчик-замок: сколько нужно (`need`) и сколько уже есть с начала (`count`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CounterDesc {
+    pub need: u32,
+    #[serde(default)]
+    pub count: u32,
 }
 
 /// Кнопка: `size` — ширина и высота (середина — место предмета), `mode` — плита или
@@ -420,6 +479,14 @@ pub enum Signal {
     Broken,
     /// Сработал таймер.
     Timer,
+    /// Платформа по пути доехала до точки (9.11).
+    Arrived,
+    /// Герой коснулся контрольной точки, и она стала текущей (9.11).
+    Reached,
+    /// Счётчик набрал сколько нужно (9.11).
+    Unlocked,
+    /// Счётчик снова меньше нужного (9.11).
+    Locked,
 }
 
 /// Что провод делает с предметом (9.9).
@@ -437,12 +504,33 @@ pub enum WireAction {
     Hide,
     /// Сказать скрипту предмета (9.10): его `on_signal(me, сигнал, от кого)`.
     Signal,
+    /// Платформа по пути поехала (9.11).
+    Start,
+    /// Платформа по пути встала, где была (9.11).
+    Stop,
+    /// Счётчику плюс один (9.11).
+    Count,
+    /// Счётчику минус один (9.11).
+    Uncount,
+    /// Счётчик снова с начального числа (9.11).
+    Reset,
 }
 
 impl WireAction {
     /// Действие только для двери.
     pub fn needs_door(self) -> bool {
         matches!(self, Self::Open | Self::Close | Self::Toggle)
+    }
+
+    /// Чего это действие требует у цели: имя поля в файле, если что-то нужно.
+    pub fn needs(self) -> Option<&'static str> {
+        match self {
+            Self::Open | Self::Close | Self::Toggle => Some("door"),
+            Self::Signal => Some("script"),
+            Self::Start | Self::Stop => Some("path"),
+            Self::Count | Self::Uncount | Self::Reset => Some("counter"),
+            Self::Show | Self::Hide => None,
+        }
     }
 }
 
@@ -1173,6 +1261,10 @@ impl NodeDesc {
             door: None,
             timer: None,
             wires: Vec::new(),
+            path: None,
+            checkpoint: None,
+            start: false,
+            counter: None,
         }
     }
 
@@ -1183,6 +1275,7 @@ impl NodeDesc {
             check_size("button: size.1", b.size.1)?;
         }
         let moves = self.body.is_some()
+            || self.path.is_some()
             || self.spin != 0.0
             || self.swing.is_some()
             || self.bob.is_some()
@@ -1190,9 +1283,47 @@ impl NodeDesc {
             || self.dummy.is_some();
         if (self.button.is_some() || self.door.is_some()) && moves {
             return Err(
-                "button и door — у неподвижного предмета (без body, spin, swing, bob, player, dummy)"
+                "button и door — у неподвижного предмета (без body, path, spin, swing, bob, player, dummy)"
                     .into(),
             );
+        }
+        if let Some(p) = &self.path {
+            if self.body.is_some()
+                || self.spin != 0.0
+                || self.swing.is_some()
+                || self.bob.is_some()
+                || self.player.is_some()
+                || self.dummy.is_some()
+            {
+                return Err("path — у предмета без body, spin, swing, bob, player, dummy".into());
+            }
+            if !(2..=64).contains(&p.points.len()) {
+                return Err(format!(
+                    "path: points — нужно от 2 до 64 точек, а их {}",
+                    p.points.len()
+                ));
+            }
+            for (i, &pt) in p.points.iter().enumerate() {
+                check_point(&format!("path: точка {}", i + 1), pt)?;
+            }
+            if !(p.speed.is_finite() && (0.01..=100.0).contains(&p.speed)) {
+                return Err(format!(
+                    "path: speed {} — нужно от 0,01 до 100 метров в секунду",
+                    p.speed
+                ));
+            }
+            if !(p.wait.is_finite() && (0.0..=600.0).contains(&p.wait)) {
+                return Err(format!("path: wait {} — нужно от 0 до 600 секунд", p.wait));
+            }
+        }
+        if let Some(c) = self.checkpoint {
+            check_size("checkpoint: size.0", c.size.0)?;
+            check_size("checkpoint: size.1", c.size.1)?;
+        }
+        if let Some(c) = self.counter
+            && !(1..=1000).contains(&c.need)
+        {
+            return Err(format!("counter: need {} — нужно от 1 до 1000", c.need));
         }
         if self.button.is_some() && self.door.is_some() {
             return Err("button и door — у разных предметов".into());
@@ -1231,6 +1362,9 @@ impl NodeDesc {
                 Signal::Entered | Signal::Left => self.zone.is_some(),
                 Signal::Broken => self.dummy.is_some(),
                 Signal::Timer => self.timer.is_some(),
+                Signal::Arrived => self.path.is_some(),
+                Signal::Reached => self.checkpoint.is_some(),
+                Signal::Unlocked | Signal::Locked => self.counter.is_some(),
                 Signal::Touched => true,
             };
             if !has {
@@ -1238,6 +1372,9 @@ impl NodeDesc {
                     Signal::Pressed | Signal::Released => "button",
                     Signal::Entered | Signal::Left => "zone",
                     Signal::Broken => "dummy",
+                    Signal::Arrived => "path",
+                    Signal::Reached => "checkpoint",
+                    Signal::Unlocked | Signal::Locked => "counter",
                     _ => "timer",
                 };
                 return Err(format!(
@@ -1459,6 +1596,7 @@ impl NodeDesc {
                 ("soft", child.soft.is_some()),
                 ("repeat", child.repeat.is_some()),
                 ("spawn", child.spawn.is_some()),
+                ("start", child.start),
             ] {
                 if set {
                     return Err(SceneError::new(format!(
@@ -2299,6 +2437,12 @@ impl SceneFile {
                 "player задан у {players} предметов, а персонаж игрока в сцене один"
             )));
         }
+        let starts = self.nodes.iter().filter(|n| n.start).count();
+        if starts > 1 {
+            return Err(SceneError::new(format!(
+                "start задан у {starts} предметов, а точка появления в сцене одна"
+            )));
+        }
         Ok(())
     }
 
@@ -2981,8 +3125,9 @@ pub use reyvec_script::{Answer, Heard, Screen, SharedStory, StoryHost, lock_stor
 pub use reyvec_story as story;
 pub use tiles::TilesDesc;
 pub use world::{
-    Button, DebugCommand, Door, Dynamic, GlobalPlacement, Hidden, LightSource, Motion, Placement,
-    Pointer, Props, SceneTime, SceneWorld, SdfShape, SvgPicture, VectorShape,
+    Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement, Hidden, LightSource,
+    Motion, Mover, Placement, Pointer, Props, SceneTime, SceneWorld, SdfShape, SvgPicture,
+    VectorShape,
 };
 
 #[cfg(test)]

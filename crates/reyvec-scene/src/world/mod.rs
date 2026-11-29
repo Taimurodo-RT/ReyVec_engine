@@ -64,8 +64,8 @@ use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
 use script_api::{script_commands, script_view};
 use scripts::*;
-pub use signals::{Button, Door};
-use signals::{Logic, Sender, Timer, signals};
+pub use signals::{Button, Checkpoint, Counter, Door, Mover};
+use signals::{Logic, Sender, Timer, signals, travel};
 use spawn::*;
 
 /// Мир сцены: сущности из файла и расписание систем.
@@ -185,6 +185,10 @@ impl SceneWorld {
             door: None,
             timer: None,
             wires: Vec::new(),
+            path: None,
+            checkpoint: None,
+            start: false,
+            counter: None,
         };
         spawner.node(&root, None, "сцена")?;
         let entities = spawner.entities;
@@ -199,6 +203,15 @@ impl SceneWorld {
         }
         // Провода (9.9) — когда все предметы уже есть.
         signals::resolve(&mut world)?;
+        // Точка появления (9.11): герой стоит ногами на её месте.
+        if let Some(n) = file.nodes.iter().find(|n| n.start) {
+            let mut q = world.query::<&mut Player>();
+            for mut p in q.iter_mut(&mut world) {
+                let at = [n.at.0, n.at.1 + p.tuning.half()[1]];
+                p.spawn = at;
+                p.body = Body::new(at);
+            }
+        }
         let mut schedule = Schedule::default();
         world.init_resource::<SceneTime>();
         // Места считаются дважды: сначала для всего, что движется само (платформы едут
@@ -206,6 +219,7 @@ impl SceneWorld {
         schedule.add_systems(
             (
                 animate,
+                travel,
                 propagate,
                 gather_solids,
                 play,
@@ -465,6 +479,40 @@ impl SceneWorld {
     pub fn button(&mut self, name: &str) -> Option<Button> {
         let e = self.find(name)?;
         self.world.get::<Button>(e).copied()
+    }
+
+    /// Переносит физическое тело предмета `name` в точку `at` и останавливает его.
+    pub fn move_body(&mut self, name: &str, at: [f64; 2]) -> bool {
+        let Some(id) = self
+            .find(name)
+            .and_then(|e| self.world.get::<PhysBody>(e))
+            .map(|b| b.id)
+        else {
+            return false;
+        };
+        self.world
+            .resource_mut::<PhysicsRes>()
+            .physics
+            .set_place(id, at, 0.0);
+        true
+    }
+
+    /// Счётчик-замок `name` (9.11).
+    pub fn counter(&mut self, name: &str) -> Option<Counter> {
+        let e = self.find(name)?;
+        self.world.get::<Counter>(e).copied()
+    }
+
+    /// Текущая ли контрольная точка `name` (9.11).
+    pub fn checkpoint(&mut self, name: &str) -> Option<bool> {
+        let e = self.find(name)?;
+        self.world.get::<Checkpoint>(e).map(|c| c.current)
+    }
+
+    /// Где герой появится после гибели (9.11).
+    pub fn player_spawn(&mut self) -> Option<[f64; 2]> {
+        let mut q = self.world.query::<&Player>();
+        q.iter(&self.world).next().map(|p| p.spawn)
     }
 
     /// Спрятан ли предмет `name` (9.9).
