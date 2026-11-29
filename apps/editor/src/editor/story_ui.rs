@@ -26,6 +26,7 @@ use super::theme::*;
 mod bottom;
 mod character;
 mod lang;
+mod machine;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};

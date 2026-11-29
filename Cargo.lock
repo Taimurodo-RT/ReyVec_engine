@@ -3444,6 +3444,7 @@ dependencies = [
  "reyvec-vector",
  "ron",
  "serde",
+ "serde_json",
  "tracing",
  "vorbis_rs",
  "winit",
