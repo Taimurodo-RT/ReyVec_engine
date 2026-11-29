@@ -612,10 +612,12 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             let a = &m.args[0];
             el.look.image = None;
             if let Value::Call(f, args) = &a.value
-                && (f == "image" || f == "frame")
+                && (f == "image" || f == "frame" || f == "shape")
             {
                 let help = if f == "image" {
                     "image(\"images/icon.png\"): путь к картинке PNG от папки ui/"
+                } else if f == "shape" {
+                    "shape(\"images/shield.svg\"): путь к рисунку SVG от папки ui/"
                 } else {
                     "frame(\"images/plate.png\", slice: 12): картинка и ширина края в её пикселях"
                 };
@@ -631,21 +633,30 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                     _ => return Err(meaning(a.pos, help)),
                 };
                 let slice = match (f.as_str(), rest) {
-                    ("image", []) => 0.0,
+                    ("image" | "shape", []) => 0.0,
                     ("frame", [n]) if matches!(n.name.as_deref(), None | Some("slice")) => {
                         number(n, help)?.max(0.0)
                     }
                     _ => return Err(meaning(a.pos, help)),
                 };
-                if !path.to_ascii_lowercase().ends_with(".png") {
+                let vector = f == "shape";
+                let ext = if vector { ".svg" } else { ".png" };
+                if !path.to_ascii_lowercase().ends_with(ext) {
                     return Err(meaning(
                         a.pos,
-                        format!("{help}; пока читаются только файлы .png"),
+                        if vector {
+                            format!("{help}; здесь нужен файл .svg")
+                        } else {
+                            format!(
+                                "{help}; пока читаются только файлы .png (рисунки .svg — shape)"
+                            )
+                        },
                     ));
                 }
                 el.look.image = Some(crate::image::ImageUse {
                     id: crate::image::intern(path),
                     slice,
+                    vector,
                 });
                 el.look.background = None;
                 el.look.gradient = None;

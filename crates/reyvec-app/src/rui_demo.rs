@@ -69,8 +69,20 @@ const BUILT_IN_IMAGES: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// Векторные рисунки примера (И.6в).
+const BUILT_IN_VECTORS: &[(&str, &[u8])] = &[(
+    "images/divider.svg",
+    include_bytes!("../../../ui/images/divider.svg"),
+)];
+
 /// Даёт экрану, разобранному из вшитого текста, вшитые картинки.
 fn add_built_in_images(screen: &mut UiScreen) {
+    for (path, bytes) in BUILT_IN_VECTORS {
+        match reyvec_ui::image::UiVector::parse(bytes) {
+            Ok(v) => screen.set_vector(path, v),
+            Err(e) => tracing::warn!("интерфейс: вшитый рисунок {path}: {e}"),
+        }
+    }
     for (path, bytes) in BUILT_IN_IMAGES {
         match reyvec_ui::image::UiImage::decode_png(bytes) {
             Ok(img) => screen.set_image(path, img),
@@ -1025,7 +1037,7 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
             .count();
-        assert!(parts > 9 * 5, "частей картинок {parts}"); // значок и пять пластин
+        assert!(parts > 9 * 5 + 1, "частей картинок {parts}"); // значок, разделитель и пять пластин
         assert!(s.themes().len() >= 2);
         s.set_lang("en").expect("английский");
         assert!(!s.draw([1920.0, 1080.0]).quads.is_empty());
