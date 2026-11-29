@@ -569,6 +569,21 @@ impl WindowRenderer {
         }
     }
 
+    /// Своё действие игры номер `i` нажато или отпущено (9.13в).
+    pub fn game_custom(&mut self, i: usize, down: bool) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.game_custom(i, down);
+        }
+    }
+
+    /// Свои действия игры сцены из файла (9.13в); без сцены — пусто.
+    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
+        self.demo
+            .as_ref()
+            .map(|d| d.file_actions())
+            .unwrap_or_default()
+    }
+
     /// Всё отпущено (окно потеряло фокус).
     pub fn release_game_input(&mut self) {
         if let Some(demo) = self.demo.as_mut() {

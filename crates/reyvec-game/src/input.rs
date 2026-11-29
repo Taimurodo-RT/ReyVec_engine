@@ -83,6 +83,9 @@ impl Action {
 
 const COUNT: usize = Action::ALL.len();
 
+/// Сколько своих действий может объявить игра (9.13в, `actions` в файле сцены).
+pub const GAME_ACTIONS: usize = 16;
+
 /// Ввод, общий для окна и потока логики.
 #[derive(Debug)]
 pub struct InputShared {
@@ -97,6 +100,9 @@ pub struct InputShared {
     /// Нажатия «с прицелом» с прошлого чтения: действие направлено в точку прицела
     /// (удар мышью в сторону курсора).
     aimed: AtomicU32,
+    /// Свои действия игры (9.13в): зажатые (биты по номеру) и счётчики нажатий.
+    game_held: AtomicU32,
+    game_presses: [AtomicU32; GAME_ACTIONS],
 }
 
 impl Default for InputShared {
@@ -115,6 +121,24 @@ impl InputShared {
             aim: [AtomicU64::new(0), AtomicU64::new(0)],
             aim_on: AtomicBool::new(false),
             aimed: AtomicU32::new(0),
+            game_held: AtomicU32::new(0),
+            game_presses: std::array::from_fn(|_| AtomicU32::new(0)),
+        }
+    }
+
+    /// Своё действие игры номер `i` (9.13в) нажато или отпущено.
+    pub fn set_game(&self, i: usize, down: bool) {
+        if i >= GAME_ACTIONS {
+            return;
+        }
+        let bit = 1u32 << i;
+        if down {
+            let was = self.game_held.fetch_or(bit, Ordering::AcqRel);
+            if was & bit == 0 {
+                self.game_presses[i].fetch_add(1, Ordering::AcqRel);
+            }
+        } else {
+            self.game_held.fetch_and(!bit, Ordering::AcqRel);
         }
     }
 
@@ -153,6 +177,7 @@ impl InputShared {
     /// Всё отпущено (окно потеряло фокус: отпускание клавиш оно уже не узнает).
     pub fn release_all(&self) {
         self.held.store(0, Ordering::Release);
+        self.game_held.store(0, Ordering::Release);
     }
 
     fn now_ns(&self) -> u64 {
@@ -177,6 +202,9 @@ pub struct InputFrame {
     /// Когда было последнее нажатие, взятое в этот шаг (0 — нажатий не было): по нему
     /// кадр узнаёт, сколько прошло от нажатия до ответа на экране.
     stamp: u64,
+    /// Свои действия игры (9.13в): зажатые и нажатые с прошлого шага, биты по номеру.
+    game_held: u32,
+    game_pressed: u32,
 }
 
 impl InputFrame {
@@ -189,7 +217,28 @@ impl InputFrame {
             aimed: 0,
             aim: None,
             stamp: 0,
+            game_held: 0,
+            game_pressed: 0,
         }
+    }
+
+    /// Тот же ввод, где из своих действий игры зажаты `held` и нажаты `pressed` (номера,
+    /// для проверок).
+    pub fn with_game(mut self, held: &[usize], pressed: &[usize]) -> Self {
+        let bits = |a: &[usize]| a.iter().fold(0u32, |b, &i| b | (1 << i));
+        self.game_held = bits(held) | bits(pressed);
+        self.game_pressed = bits(pressed);
+        self
+    }
+
+    /// Своё действие игры номер `i` зажато (или нажато с прошлого шага).
+    pub fn game_held(&self, i: usize) -> bool {
+        i < GAME_ACTIONS && self.game_held & (1 << i) != 0
+    }
+
+    /// Своё действие игры номер `i` нажато с прошлого шага.
+    pub fn game_pressed(&self, i: usize) -> bool {
+        i < GAME_ACTIONS && self.game_pressed & (1 << i) != 0
     }
 
     /// Тот же ввод с точкой прицела `aim`; `aimed` из нажатых направлены в неё.
@@ -234,6 +283,7 @@ impl InputFrame {
 #[derive(Debug, Default)]
 pub struct InputReader {
     seen: [u32; COUNT],
+    game_seen: [u32; GAME_ACTIONS],
     /// Среднее время от нажатия до шага логики, который его взял, мс.
     latency_ms: f64,
     samples: u64,
@@ -249,6 +299,14 @@ impl InputReader {
             if n != self.seen[a as usize] {
                 self.seen[a as usize] = n;
                 pressed |= a.bit();
+            }
+        }
+        let mut game_pressed = 0;
+        for (i, seen) in self.game_seen.iter_mut().enumerate() {
+            let n = shared.game_presses[i].load(Ordering::Acquire);
+            if n != *seen {
+                *seen = n;
+                game_pressed |= 1 << i;
             }
         }
         let mut stamp = 0;
@@ -275,6 +333,8 @@ impl InputReader {
             aimed: shared.aimed.swap(0, Ordering::AcqRel) & pressed,
             aim,
             stamp,
+            game_held: shared.game_held.load(Ordering::Acquire) | game_pressed,
+            game_pressed,
         }
     }
 
@@ -333,6 +393,30 @@ mod tests {
         assert!(!f.pressed(Action::Right));
         assert!(f.held(Action::Right));
         assert_eq!(f.x(), 1.0);
+    }
+
+    #[test]
+    fn game_actions_are_read_like_built_in_ones() {
+        let shared = InputShared::new();
+        let mut reader = InputReader::default();
+        shared.set_game(3, true);
+        shared.set_game(3, false);
+        let f = reader.read(&shared);
+        assert!(
+            f.game_pressed(3) && f.game_held(3),
+            "короткий тычок не пропал"
+        );
+        assert!(!f.game_held(2));
+        shared.set_game(3, true);
+        shared.set_game(3, true);
+        let f = reader.read(&shared);
+        assert!(f.game_pressed(3));
+        let f = reader.read(&shared);
+        assert!(!f.game_pressed(3) && f.game_held(3), "повтор — не нажатие");
+        shared.release_all();
+        assert!(!reader.read(&shared).game_held(3));
+        shared.set_game(GAME_ACTIONS, true);
+        assert!(!reader.read(&shared).game_held(GAME_ACTIONS));
     }
 
     #[test]

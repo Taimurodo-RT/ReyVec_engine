@@ -545,11 +545,14 @@ pub(super) const PLAYER_STEP: f64 = 1.0 / 60.0;
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct SceneTime(pub f64);
 
-/// Фон и общий свет сцены.
-#[derive(Resource, Clone, Copy, Debug)]
+/// Фон и общий свет сцены, свои действия игры (9.13в).
+#[derive(Resource, Clone, Debug)]
 pub(super) struct Settings {
     pub(super) background: Background,
     pub(super) ambient: [f32; 3],
+    pub(super) actions: Arc<Vec<crate::GameActionDesc>>,
+    /// Имена действий для скриптов: свои, потом встроенные.
+    pub(super) action_names: Vec<String>,
 }
 
 /// Последний снимок для рисования.

@@ -27,7 +27,9 @@ use mlua::{Function, Lua, RegistryKey, Table, VmState};
 use reyvec_story::Value;
 
 mod scene;
-pub use scene::{RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView, ViewItem};
+pub use scene::{
+    InputView, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView, ViewItem,
+};
 mod story;
 pub use story::{
     Answer, Func, Heard, KEEP, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory, StoryHost,

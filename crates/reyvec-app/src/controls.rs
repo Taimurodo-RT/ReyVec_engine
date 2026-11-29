@@ -277,6 +277,8 @@ pub(crate) enum Route {
     OpenMenu,
     Menu(MenuAction),
     Game(Action),
+    /// Своё действие игры номер … (9.13в, `actions` файла сцены).
+    GameOwn(usize),
     /// Тащить камеру (кнопка из настройки «камера в игре»).
     Camera,
     /// Клавишам песочницы.
@@ -288,6 +290,11 @@ pub(crate) enum Route {
 pub struct Controls {
     binds: BTreeMap<ActionKey, Vec<Input>>,
     options: Vec<usize>,
+    /// Свои действия игры (9.13в) по порядку файла сцены и их клавиши.
+    own: Vec<(String, Vec<Input>)>,
+    /// Клавиши своих действий из файла настроек (раздел «свои»): главнее клавиш из
+    /// файла сцены и хранятся, даже пока сцены с этим действием нет.
+    own_saved: BTreeMap<String, Vec<String>>,
 }
 
 /// Действие как ключ упорядоченной таблицы (в порядке [`Action::ALL`]).
@@ -311,6 +318,8 @@ struct ControlsFile {
     keys: BTreeMap<String, Vec<String>>,
     #[serde(rename = "поведение", default)]
     options: BTreeMap<String, String>,
+    #[serde(rename = "свои", default, skip_serializing_if = "BTreeMap::is_empty")]
+    own: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Controls {
@@ -319,6 +328,8 @@ impl Default for Controls {
         let mut c = Self {
             binds: BTreeMap::new(),
             options: OPTIONS.iter().map(|o| o.default).collect(),
+            own: Vec::new(),
+            own_saved: BTreeMap::new(),
         };
         let key = Input::Key;
         for (a, inputs) in [
@@ -355,6 +366,57 @@ impl Default for Controls {
 }
 
 impl Controls {
+    /// Свои действия игры сцены (9.13в): имена и клавиши по умолчанию из файла сцены.
+    /// Клавиши из раздела «свои» файла настроек главнее. Клавиша, уже занятая встроенным
+    /// действием, своему не достаётся. Возвращает предупреждения (клавиши нет, занята).
+    pub fn set_own_actions(&mut self, actions: &[(String, Vec<String>)]) -> Vec<String> {
+        let mut warnings = Vec::new();
+        self.own.clear();
+        for (name, defaults) in actions {
+            let keys = self.own_saved.get(name).unwrap_or(defaults);
+            let mut inputs = Vec::new();
+            for k in keys {
+                match parse_scene_key(k) {
+                    Some(i) if self.action_of(i).is_some() => warnings.push(format!(
+                        "«{name}»: клавиша {k} уже у действия «{}»",
+                        self.action_of(i).map(Action::label).unwrap_or_default()
+                    )),
+                    Some(i) if self.own.iter().any(|(_, x)| x.contains(&i)) => {
+                        warnings.push(format!(
+                            "«{name}»: клавиша {k} уже у другого своего действия"
+                        ));
+                    }
+                    Some(i) => inputs.push(i),
+                    None => warnings.push(format!("«{name}»: нет такой клавиши «{k}»")),
+                }
+            }
+            self.own.push((name.clone(), inputs));
+        }
+        warnings
+    }
+
+    /// Клавиши встроенных действий и поведение — как по умолчанию; свои действия игры
+    /// остаются, как были.
+    pub(crate) fn reset_keys(&mut self) {
+        let own = std::mem::take(&mut self.own);
+        let saved = std::mem::take(&mut self.own_saved);
+        *self = Self::default();
+        self.own = own;
+        self.own_saved = saved;
+    }
+
+    /// Своё действие игры, которому назначен источник `input` (номер по файлу сцены).
+    pub fn own_action_of(&self, input: Input) -> Option<usize> {
+        self.own
+            .iter()
+            .position(|(_, inputs)| inputs.contains(&input))
+    }
+
+    /// Свои действия игры и их клавиши (для подсказки).
+    pub fn own_actions(&self) -> &[(String, Vec<Input>)] {
+        &self.own
+    }
+
     /// Действие источника `input` в игре.
     pub fn action_of(&self, input: Input) -> Option<Action> {
         self.binds
@@ -471,6 +533,9 @@ impl Controls {
                     if let Some(a) = self.action_of(input) {
                         return Route::Game(a);
                     }
+                    if let Some(i) = self.own_action_of(input) {
+                        return Route::GameOwn(i);
+                    }
                     if let Input::Mouse(m) = input
                         && Some(m) == self.camera_button()
                     {
@@ -519,6 +584,7 @@ impl Controls {
                 None => warnings.push(format!("у «{name}» нет варианта «{value}»")),
             }
         }
+        out.own_saved = file.own;
         Ok((out, warnings))
     }
 
@@ -542,6 +608,7 @@ impl Controls {
                     )
                 })
                 .collect(),
+            own: self.own_saved.clone(),
         };
         let pretty = ron::ser::PrettyConfig::new().struct_names(false);
         ron::ser::to_string_pretty(&file, pretty).unwrap_or_default()
@@ -678,9 +745,59 @@ fn parse_key(name: &str) -> Option<KeyCode> {
         .find(|k| format!("{k:?}") == name)
 }
 
+/// Клавиша по имени из файла сцены (9.13в): как в файле настроек (`"KeyF"`) или как
+/// в меню (`"F"`, `"Пробел"`, без разницы в регистре букв).
+fn parse_scene_key(name: &str) -> Option<Input> {
+    Input::parse(name).or_else(|| {
+        let low = name.to_lowercase();
+        KEYS.iter()
+            .find(|(_, label)| label.to_lowercase() == low)
+            .map(|(k, _)| Input::Key(*k))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_game_actions_get_keys_from_scene_and_settings() {
+        let mut c = Controls::default();
+        let w = c.set_own_actions(&[
+            ("фонарь".into(), vec!["F".into()]),
+            (
+                "присесть".into(),
+                vec!["Пробел".into(), "Z".into(), "Нет".into()],
+            ),
+        ]);
+        // Пробел — у прыжка, «Нет» — не клавиша.
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert_eq!(c.own_action_of(Input::Key(KeyCode::KeyF)), Some(0));
+        assert_eq!(c.own_action_of(Input::Key(KeyCode::KeyZ)), Some(1));
+        let stack = [Scheme::Game];
+        assert_eq!(
+            c.route(&stack, Input::Key(KeyCode::KeyF)),
+            Route::GameOwn(0)
+        );
+        assert_eq!(
+            c.route(&stack, Input::Key(KeyCode::Space)),
+            Route::Game(Action::Jump)
+        );
+        // Раздел «свои» файла настроек главнее сцены и сохраняется.
+        let text = "(клавиши: {}, свои: {\"фонарь\": [\"L\"]})";
+        let (mut back, warnings) = Controls::from_text(text).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        back.set_own_actions(&[("фонарь".into(), vec!["F".into()])]);
+        assert_eq!(back.own_action_of(Input::Key(KeyCode::KeyL)), Some(0));
+        assert_eq!(back.own_action_of(Input::Key(KeyCode::KeyF)), None);
+        assert!(back.to_text().contains("свои"));
+        back.reset_keys();
+        assert_eq!(
+            back.own_action_of(Input::Key(KeyCode::KeyL)),
+            Some(0),
+            "сброс не трогает свои"
+        );
+    }
 
     #[test]
     fn defaults_match_the_old_keys() {

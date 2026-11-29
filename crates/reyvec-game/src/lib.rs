@@ -32,7 +32,7 @@ pub use anim::{Animator, BonePose, Clip, Pose, Rig};
 pub use combat::{AttackTuning, Dummy, Fighter, Health, Hurt};
 pub use controller::{Body, Collider, Intent, StepEvents, Tuning};
 pub use form::Form;
-pub use input::{Action, InputFrame, InputReader, InputShared};
+pub use input::{Action, GAME_ACTIONS, InputFrame, InputReader, InputShared};
 pub use obstacle::{Obstacle, ObstacleShape};
 pub use rapier2d::parry::shape::SharedShape;
 pub use space::{Filter, Hit, Space, Surface, layer};

@@ -114,6 +114,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         dragging: false,
         grabbing: false,
         save_reply: None,
+        own_actions: std::sync::Arc::default(),
         scene_watcher: None,
         scene_file_label: None,
         space_watcher: None,
@@ -186,6 +187,8 @@ struct App {
     grabbing: bool,
     /// Ждём ответа потока логики на F5 или F9 (9.12).
     save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Свои действия игры, клавиши которых уже назначены (9.13в): меняются со сценой.
+    own_actions: std::sync::Arc<Vec<reyvec_scene::GameActionDesc>>,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     scene_file_label: Option<String>,
@@ -780,6 +783,18 @@ impl App {
             };
             let pan = crate::sound::pan_for(at[0], camera.center.x, camera.zoom, aspect);
             self.audio.play(sound, decibels, pan);
+        }
+        // Свои действия игры (9.13в): сменилась сцена — клавиши назначаются заново.
+        let own = renderer.file_actions();
+        if !std::sync::Arc::ptr_eq(&own, &self.own_actions) && *own != *self.own_actions {
+            let list: Vec<(String, Vec<String>)> = own
+                .iter()
+                .map(|a| (a.name.clone(), a.keys.clone()))
+                .collect();
+            for w in self.game_ui.controls_mut().set_own_actions(&list) {
+                tracing::warn!("Свои действия игры: {w}");
+            }
+            self.own_actions = own;
         }
         // Консоль разработчика (6.11): команды набранного в прошлом кадре — потоку
         // логики, его ответы — в журнал.
@@ -1425,6 +1440,18 @@ impl ApplicationHandler for App {
                         // Колесо — щелчок: нажато и сразу отпущено.
                         if matches!(input, Input::Wheel(_)) {
                             r.game_action(action, false);
+                        }
+                    }
+                    return;
+                }
+                Route::GameOwn(i) => {
+                    if repeat {
+                        return;
+                    }
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.game_custom(i, down);
+                        if matches!(input, Input::Wheel(_)) {
+                            r.game_custom(i, false);
                         }
                     }
                     return;

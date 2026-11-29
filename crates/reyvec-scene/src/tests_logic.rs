@@ -1260,3 +1260,87 @@ fn up_to_eight_heroes_in_a_scene() {
     let e = SceneFile::parse(&bad).unwrap_err().to_string();
     assert!(e.contains("героев в сцене можно до 8"), "{e}");
 }
+
+#[test]
+fn own_game_action_reaches_scripts() {
+    use reyvec_game::InputFrame;
+    let mut w = two_heroes();
+    let mut t = run(&mut w, 0.0, 0.3);
+    assert_eq!(w.snapshot().actions.len(), 1);
+    assert_eq!(w.snapshot().actions[0].name, "фара");
+    assert_eq!(w.is_hidden("свет фары"), Some(true));
+    // F — фара загорелась, ещё раз — погасла; держать не нужно.
+    for want in [false, true] {
+        w.set_input(InputFrame::default().with_game(&[], &[0]));
+        t = run(&mut w, t, 1.0 / 60.0);
+        w.set_input(InputFrame::default());
+        t = run(&mut w, t, 0.2);
+        assert_eq!(w.is_hidden("свет фары"), Some(want));
+    }
+}
+
+#[test]
+fn scripts_read_built_in_actions_and_name_mistakes() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::env::temp_dir().join(format!("reyvec-9-13v-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("jump.luau"),
+        "function update(me, hero, dt)\n  me.x = input.held(\"прыжок\") and 1 or 0\nend\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("bad.luau"),
+        "function update(me, hero, dt)\n  if input.held(\"полёт\") then me.hidden = true end\nend\n",
+    )
+    .unwrap();
+    let text = r##"(format: "reyvec-scene", version: 1,
+        actions: [(name: "свисток", keys: ["G"])],
+        nodes: [
+            (name: "знак", script: "jump.luau", shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: "#ffffff")]),
+            (name: "ошибка", at: (1.0, 0.0), script: "bad.luau"),
+        ])"##;
+    let file = SceneFile::parse_in(text, Some(&dir)).unwrap();
+    let mut w =
+        SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap();
+    let mut t = run(&mut w, 0.0, 0.1);
+    assert_eq!(place(&mut w, "знак").at[0], 0.0);
+    w.set_input(InputFrame::new(&[Action::Jump], &[]));
+    t = run(&mut w, t, 0.1);
+    assert_eq!(place(&mut w, "знак").at[0], 1.0);
+    let errors = w.snapshot().scripts.errors;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("действия «полёт» нет") && e.contains("свисток")),
+        "{errors:?}"
+    );
+    let _ = (t, std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn own_actions_in_scene_file_are_checked() {
+    let scene = |actions: &str| {
+        SceneFile::parse(&format!(
+            "(format: \"reyvec-scene\", version: 1, actions: [{actions}])"
+        ))
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default()
+    };
+    assert_eq!(scene(r#"(name: "фара", keys: ["F"])"#), "");
+    for (actions, want) in [
+        (r#"(name: "прыжок")"#, "уже встроенное"),
+        (r#"(name: "а"), (name: "а")"#, "повторяется"),
+        (r#"(name: " а")"#, "без пробелов"),
+        (r#"(name: "а", keys: ["1", "2", "3", "4", "5"])"#, "до 4"),
+    ] {
+        assert!(
+            scene(actions).contains(want),
+            "{actions}: {}",
+            scene(actions)
+        );
+    }
+    let many: Vec<String> = (0..17).map(|i| format!("(name: \"д{i}\")")).collect();
+    assert!(scene(&many.join(", ")).contains("можно до 16"));
+}

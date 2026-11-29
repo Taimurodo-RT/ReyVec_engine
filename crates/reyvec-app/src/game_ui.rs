@@ -221,6 +221,11 @@ impl GameUi {
         &self.controls
     }
 
+    /// Привязки для правки (свои действия игры, 9.13в).
+    pub(crate) fn controls_mut(&mut self) -> &mut Controls {
+        &mut self.controls
+    }
+
     pub(crate) fn menu_open(&self) -> bool {
         self.menu != Menu::Closed
     }
@@ -293,7 +298,7 @@ impl GameUi {
                     self.controls.set_option(i, next);
                     self.save();
                 } else if row == actions + OPTIONS.len() {
-                    self.controls = Controls::default();
+                    self.controls.reset_keys();
                     self.capture = None;
                     self.save();
                 } else {
@@ -519,7 +524,7 @@ impl GameUi {
                 }
             }
             PauseCommand::ResetControls => {
-                self.controls = Controls::default();
+                self.controls.reset_keys();
                 self.capture = None;
                 self.save();
             }
