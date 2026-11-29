@@ -27,6 +27,7 @@ mod bottom;
 mod character;
 mod lang;
 mod machine;
+mod tree;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
@@ -142,7 +143,7 @@ pub(crate) enum Item {
 }
 
 /// Папки дерева.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Folder {
     Characters,
     Dialogs,
@@ -232,6 +233,16 @@ pub(crate) struct StoryUi {
     typed: Option<Typed>,
     /// Что предложила модель для выбранной реплики (Сю.11).
     suggested: Option<Suggested>,
+    /// Открыто окно «Удалить?» для этой заметки.
+    deleting: Option<Item>,
+    /// Избранные заметки (внизу левой панели).
+    favorites: Vec<Item>,
+    /// Просьбы дерева этого кадра (меню, звёздочки).
+    tree_todo: Vec<tree::TreeAction>,
+    /// «Избранное» развёрнуто.
+    fav_open: bool,
+    /// Высота развёрнутого «Избранного».
+    fav_h: f32,
 }
 
 impl Default for StoryUi {
@@ -268,6 +279,11 @@ impl Default for StoryUi {
             text_view: false,
             typed: None,
             suggested: None,
+            deleting: None,
+            favorites: Vec::new(),
+            tree_todo: Vec::new(),
+            fav_open: false,
+            fav_h: tree::FAV_H,
         }
     }
 }
@@ -301,6 +317,7 @@ impl StoryUi {
             return;
         };
         let (story, problems) = Story::load_dir(&dir);
+        self.favorites = tree::load_favorites(&dir);
         self.story = story;
         self.problems = problems;
         self.dirty.clear();
@@ -498,6 +515,10 @@ impl StoryUi {
         self.tabs.iter_mut().for_each(swap);
         self.back.iter_mut().for_each(swap);
         self.forward.iter_mut().for_each(swap);
+        if kind != Kind::Var {
+            self.favorites.iter_mut().for_each(swap);
+            self.store_favorites();
+        }
         let scripts = if in_scripts > 0 {
             format!(", в скриптах — {in_scripts} (файлов: {files})")
         } else {
@@ -554,6 +575,7 @@ impl StoryUi {
                 .layout(Layout::top_down(Align::Min)),
         );
         self.sidebar(&mut l);
+        self.tree_actions(ui.ctx());
         let mut c = ui.new_child(
             UiBuilder::new()
                 .max_rect(center)
@@ -568,6 +590,7 @@ impl StoryUi {
         self.rightbar(&mut r);
         self.switcher(ui.ctx());
         self.rename_window(ui.ctx());
+        self.delete_window(ui.ctx());
         // Скрипты могли поменяться в редакторе кода: перечитываются раз в пару секунд,
         // пока видны ссылки или открыто переименование.
         if (self.side == Side::Links || self.renaming.is_some()) && now - self.scripts_at > 2.0 {
@@ -777,7 +800,6 @@ impl StoryUi {
             }
             return;
         }
-        let cur = self.current();
         // Где именно нашлось: строки под заметкой, щелчок ведёт к карточке (как поиск Obsidian).
         let hits = story_refs::search(&self.story, &self.filter);
         let query = self.filter.trim().to_lowercase();
@@ -786,24 +808,19 @@ impl StoryUi {
             ui.add_space(GAP_S);
         }
         let mut jump = None;
+        // Внизу — «Избранное» и имя проекта; дерево — на остальном месте.
+        let fav_h = self.favorites_height(ui.available_height() - FOOTER);
         egui::ScrollArea::vertical()
             .id_salt("story-tree")
             .auto_shrink([false, false])
-            .max_height(ui.available_height() - 28.0)
+            .max_height(ui.available_height() - FOOTER - fav_h)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 let vars_title = format!("Мир · {} переменных", self.story.vars.len());
-                if self.matches(&Item::Vars, &vars_title)
-                    && tree_row(
-                        ui,
-                        &vars_title,
-                        0.0,
-                        cur == Some(Item::Vars),
-                        self.dirty.contains(&Item::Vars),
-                    )
-                    .clicked()
-                {
-                    self.open(Item::Vars, false);
+                if self.matches(&Item::Vars, &vars_title) {
+                    let r = self.item_row(ui, "tree", &Item::Vars, &vars_title, 0.0);
+                    self.item_clicks(ui, &r, &Item::Vars);
+                    self.item_menu(&r, &Item::Vars);
                 }
                 for (i, (f, name)) in FOLDERS.iter().enumerate() {
                     let items: Vec<_> = self
@@ -815,7 +832,9 @@ impl StoryUi {
                         continue;
                     }
                     let open = !self.closed.contains(&(i as u8)) || !self.filter.trim().is_empty();
-                    if folder_row(ui, name, items.len(), open).clicked() {
+                    let fr = folder_row(ui, name, items.len(), open);
+                    self.folder_menu(&fr, *f);
+                    if fr.clicked() {
                         if open {
                             self.closed.insert(i as u8);
                         } else {
@@ -824,21 +843,12 @@ impl StoryUi {
                     }
                     if open {
                         for (item, title) in items {
-                            let r = tree_row(
-                                ui,
-                                &title,
-                                INDENT,
-                                cur.as_ref() == Some(&item),
-                                self.dirty.contains(&item),
+                            let r = self.item_row(ui, "tree", &item, &title, INDENT);
+                            let r = r.on_hover_text(
+                                "Ctrl+щелчок или средняя кнопка — в новой вкладке, правая — меню",
                             );
-                            let r =
-                                r.on_hover_text("Ctrl+щелчок или средняя кнопка — в новой вкладке");
-                            if r.clicked() {
-                                let ctrl = ui.input(|i| i.modifiers.command);
-                                self.open(item.clone(), ctrl);
-                            } else if r.middle_clicked() {
-                                self.open(item.clone(), true);
-                            }
+                            self.item_clicks(ui, &r, &item);
+                            self.item_menu(&r, &item);
                             let mine: Vec<_> = hits.iter().filter(|h| h.item == item).collect();
                             for h in mine.iter().take(SNIPPETS) {
                                 if snippet_row(ui, &h.text, &query).clicked() {
@@ -861,6 +871,12 @@ impl StoryUi {
                 self.scroll_to = Some(h.place);
             }
         }
+        let full = ui.max_rect();
+        let fav = Rect::from_min_max(
+            Pos2::new(full.min.x, full.max.y - FOOTER - fav_h),
+            Pos2::new(full.max.x, full.max.y - FOOTER + 4.0),
+        );
+        self.favorites_panel(ui, fav);
         // Внизу — имя проекта, как имя хранилища в Obsidian.
         let name = self
             .loaded_for
@@ -958,7 +974,7 @@ impl StoryUi {
                             },
                             Node::End {
                                 id: "konec".into(),
-                                at: (240.0, 0.0),
+                                at: (380.0, 0.0),
                             },
                         ],
                     },
@@ -3030,6 +3046,9 @@ fn folder_row(ui: &mut Ui, name: &str, count: usize, open: bool) -> egui::Respon
     r
 }
 
+/// Место под деревом для имени проекта.
+const FOOTER: f32 = 28.0;
+
 /// Сколько найденных строк показывать под заметкой в дереве.
 const SNIPPETS: usize = 3;
 
@@ -3101,7 +3120,11 @@ fn tree_row(ui: &mut Ui, title: &str, indent: f32, on: bool, dirty: bool) -> egu
         );
     }
     ui.painter()
-        .with_clip_rect(rect.shrink2(vec2(4.0, 0.0)))
+        // Справа место под звёздочку избранного и точку несохранённого.
+        .with_clip_rect(Rect::from_min_max(
+            rect.min + vec2(4.0, 0.0),
+            rect.max - vec2(36.0, 0.0),
+        ))
         .text(
             Pos2::new(rect.min.x + 8.0 + indent + 6.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -3504,6 +3527,45 @@ mod tests {
             panic!()
         };
         assert_eq!(text, "Ну?");
+    }
+
+    /// Меню дерева: создать, в избранное, переименовать (избранное идёт следом), удалить
+    /// (файл — в корзину проекта, вкладка и избранное убираются).
+    #[test]
+    fn create_favorite_rename_delete() {
+        let tmp = std::env::temp_dir().join(format!("reyvec-story-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        for (rel, text) in reyvec_story::EXAMPLE {
+            let p = tmp.join("story").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let mut ui = StoryUi::default();
+        ui.sync(Some(&tmp));
+        ui.create(Folder::Dialogs);
+        let item = Item::Dialog("novyi_dialog".into());
+        assert_eq!(ui.current(), Some(item.clone()));
+        assert!(tmp.join("story/dialogs/novyi_dialog.ron").exists());
+        ui.toggle_favorite(&item);
+        assert!(tmp.join("story/izbrannoe.txt").exists());
+        ui.rename(Kind::Dialog, "novyi_dialog", "lishnii");
+        let item = Item::Dialog("lishnii".into());
+        assert_eq!(ui.favorites, vec![item.clone()]);
+        ui.reload();
+        assert_eq!(
+            ui.favorites,
+            vec![item.clone()],
+            "избранное читается с диска"
+        );
+        ui.delete(&item);
+        assert!(!ui.story.dialogs.contains_key("lishnii"));
+        assert!(!tmp.join("story/dialogs/lishnii.ron").exists());
+        assert!(ui.tabs.iter().all(|t| *t != item));
+        assert!(ui.favorites.is_empty());
+        assert!(!tmp.join("story/izbrannoe.txt").exists());
+        let bin = crate::editor::project_files::trash_list(&tmp);
+        assert_eq!(bin.len(), 1, "файл в корзине проекта");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
