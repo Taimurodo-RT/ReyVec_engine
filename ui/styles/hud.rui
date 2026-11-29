@@ -31,3 +31,19 @@ style plate_text {
     .font(14)
     .color(var(text))
 }
+
+// Значки над станками в 3D (И.9б).
+style machine_alert {
+    .font(13)
+    .color(#FFFFFF)
+    .padding(2, 8)
+    .radius(8)
+    .background(var(danger))
+}
+
+style Bar.machine_work {
+    .size(46, 6)
+    .radius(3)
+    .background(#00000090)
+    .fill(var(accent))
+}

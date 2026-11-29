@@ -1020,6 +1020,23 @@ impl App {
             Vec::new()
         };
         self.rui_demo.set_plates(&plates);
+        // Значки над станками в сцене «3D» (И.9б): точки и стены считает отрисовщик в
+        // прошлом кадре.
+        let space = renderer.scene() == DemoScene::Space;
+        renderer.set_space_marks(space);
+        let machines = space.then(|| {
+            renderer
+                .space_marks()
+                .iter()
+                .filter(|m| m.name.starts_with(crate::rui_demo::MACHINE_WORD))
+                .map(|m| crate::rui_demo::Machine {
+                    name: m.name.clone(),
+                    at: m.at.and_then(|p| plate_point(p, picture)),
+                    seen: m.seen,
+                })
+                .collect()
+        });
+        self.rui_demo.set_machines(machines);
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
             hero,

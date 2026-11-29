@@ -93,6 +93,27 @@ pub fn compute(v: &Value, pos: Pos, data: &UiData) -> Result<Value, UiError> {
             None if data.is_empty() => Ok(Value::Number(0.0)),
             None => Err(missing(n, pos, data)),
         },
+        // Форма числа (И.10а): число, код языка, формы — в одну форму.
+        Value::Call(f, args) if f == "plural" && args.len() >= 3 => {
+            let forms: Vec<&str> = args[2..]
+                .iter()
+                .filter_map(|a| match &a.value {
+                    Value::Text(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let lang = match &args[1].value {
+                Value::Text(t) => t.as_str(),
+                _ => "",
+            };
+            let i = match compute(&args[0].value, args[0].pos, data)? {
+                Value::Number(n) => crate::lang::plural_form(lang, f64::from(n)),
+                _ => forms.len().saturating_sub(1),
+            };
+            Ok(Value::Text(
+                forms.get(i).copied().unwrap_or_default().to_owned(),
+            ))
+        }
         Value::Call(f, args) => Ok(Value::Call(
             f.clone(),
             args.iter()

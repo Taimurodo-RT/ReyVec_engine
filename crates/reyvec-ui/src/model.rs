@@ -328,13 +328,32 @@ pub struct Element {
     /// `.follow(путь)` (И.9): блок висит над предметом мира — игра даёт точку на
     /// экране по этому пути ([`crate::UiScreen::set_point`]), блок встаёт над ней серединой
     /// нижнего края. Раскладывается один раз, а точка двигает его каждый кадр.
-    pub follow: Option<String>,
+    pub follow: Option<Follow>,
     /// Плавные перемены вида и появление (И.4б).
     pub anim: Anim,
     /// Анимации, которые упомянуты в модификаторах блока (И.6д).
     pub motions: Vec<Motion>,
     /// Кадры играющей анимации, посчитанные от нынешнего вида: доля, вид, цвет текста.
     pub frames: Vec<(f32, Look, Color)>,
+}
+
+/// Куда смотрит `.follow` (И.9) и что делать блоку, когда предмет за стеной.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Follow {
+    pub path: String,
+    pub behind: Behind,
+}
+
+/// Блок над предметом, загороженным от камеры (`.follow(путь, behind: …)`, И.9б).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Behind {
+    /// Пропадает (так по умолчанию).
+    #[default]
+    Hide,
+    /// Остаётся бледным.
+    Dim,
+    /// Виден как обычно.
+    Show,
 }
 
 /// Связь в обе стороны (И.3в): путь в данных и как его меняют.
@@ -1482,25 +1501,41 @@ fn id_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
     Ok(id)
 }
 
-/// `.follow(путь)` блока (И.9): путь к точке предмета мира в данных игры.
-fn follow_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+/// `.follow(путь)` блока (И.9): путь к точке предмета мира в данных игры и
+/// `behind: hide | dim | show` — что делать, когда предмет за стеной (И.9б).
+fn follow_of(modifiers: &[Modifier]) -> Result<Option<Follow>, UiError> {
+    const HELP: &str = ".follow: путь к предмету мира в данных игры, .follow(enemy) внутри for enemy in game.enemies или .follow(game.boss); за стеной: .follow(enemy, behind: dim) — hide (пропадает), dim (бледный) или show (виден)";
     let mut out = None;
     for m in modifiers.iter().filter(|m| m.name == "follow") {
-        match &m.args[..] {
+        let (first, rest) = match m.args.split_first() {
+            Some(a) if m.inner.is_none() => a,
+            _ => return Err(meaning(m.pos, HELP)),
+        };
+        let path = match first {
+            Arg {
+                name: None,
+                value: Value::Name(path),
+                ..
+            } if crate::data::is_path(path) => path.clone(),
+            _ => return Err(meaning(first.pos, HELP)),
+        };
+        let behind = match rest {
+            [] => Behind::Hide,
             [
                 Arg {
-                    name: None,
-                    value: Value::Name(path),
+                    name: Some(n),
+                    value: Value::Name(w),
                     ..
                 },
-            ] if crate::data::is_path(path) && m.inner.is_none() => out = Some(path.clone()),
-            _ => {
-                return Err(meaning(
-                    m.pos,
-                    ".follow: путь к предмету мира в данных игры, .follow(enemy) внутри for enemy in game.enemies или .follow(game.boss)",
-                ));
-            }
-        }
+            ] if n == "behind" => match w.as_str() {
+                "hide" => Behind::Hide,
+                "dim" => Behind::Dim,
+                "show" => Behind::Show,
+                _ => return Err(meaning(rest[0].pos, HELP)),
+            },
+            [a, ..] => return Err(meaning(a.pos, HELP)),
+        };
+        out = Some(Follow { path, behind });
     }
     Ok(out)
 }
@@ -1649,7 +1684,7 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
             ));
         }
     };
-    let template = ctx.texts.get(ctx.lang, key.0, key.1)?;
+    let (template, (lang, file)) = ctx.texts.get_from(ctx.lang, key.0, key.1)?;
     let mut values = Vec::new();
     for r in rest {
         let Some(name) = &r.name else {
@@ -1666,6 +1701,63 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
     let mut text = String::new();
     while let Some(open) = rest.find('{') {
         let after = &rest[open + 1..];
+        // Форма числа (И.10а): {n|монета|монеты|монет}.
+        if let Some(close) = after.find('}')
+            && let Some((name, forms)) = after[..close].split_once('|')
+        {
+            let forms: Vec<&str> = forms.split('|').collect();
+            let want = crate::lang::plural_forms(&lang);
+            if forms.len() != want {
+                return Err(meaning(
+                    key.1,
+                    format!(
+                        "{file}, текст «{}»: {{{}}} — у языка «{lang}» {want} {} числа, а здесь {}. Например: {}",
+                        key.0,
+                        &after[..close],
+                        plural_word(want),
+                        forms.len(),
+                        match want {
+                            3 => "{n|монета|монеты|монет}",
+                            1 => "{n|枚}",
+                            _ => "{n|coin|coins}",
+                        }
+                    ),
+                ));
+            }
+            let Some((_, v)) = values.iter().find(|(n, _)| *n == name) else {
+                return Err(meaning(
+                    key.1,
+                    format!(
+                        "{file}, текст «{}»: для {{{}}} нужна подстановка {name}: tr(\"{}\", {name}: 5)",
+                        key.0,
+                        &after[..close],
+                        key.0
+                    ),
+                ));
+            };
+            text.push_str(&rest[..open]);
+            if !text.is_empty() {
+                out.push(lit(std::mem::take(&mut text), key.1));
+            }
+            let form = if is_live(&v.value) {
+                let mut args = vec![v.clone(), lit(lang.clone(), key.1)];
+                args.extend(forms.iter().map(|f| lit((*f).to_owned(), key.1)));
+                Arg {
+                    name: None,
+                    value: Value::Call("plural".into(), args),
+                    pos: v.pos,
+                }
+            } else {
+                let i = match &v.value {
+                    Value::Number(n) => crate::lang::plural_form(&lang, f64::from(*n)),
+                    _ => forms.len() - 1,
+                };
+                lit(forms[i].to_owned(), key.1)
+            };
+            out.push(form);
+            rest = &after[close + 1..];
+            continue;
+        }
         let found = after.find('}').and_then(|close| {
             let name = &after[..close];
             values
@@ -1693,6 +1785,11 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
         out.push(lit(text, key.1));
     }
     Ok(out)
+}
+
+/// «форма», «формы» или «форм» для числа форм в ошибке.
+fn plural_word(n: usize) -> &'static str {
+    ["форма", "формы", "форм"][crate::lang::plural_form("ru", n as f64)]
 }
 
 /// Действие кнопки из записи `имя(значения)` в её фигурных скобках.

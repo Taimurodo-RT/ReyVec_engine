@@ -1,0 +1,29 @@
+// Значки над станками в сценах «3D» (шаг И.9б), например на заводе (scenes/3d/factory.ron).
+// Станки — модели сцены, чьё имя начинается со слова «станок». Данные игры:
+//   game.machines          — станки: game.machines.count — сколько их
+//   game.machines.0.name   — имя станка из файла сцены
+//   game.machines.0.coal   — кончился уголь (true или false)
+//   game.machines.0.work   — сколько готово от заказа, от 0 до 1
+// Это пример песочницы: уголь кончается и заказ идёт сам по часам, в игре это даёт игра.
+// Где станок на экране и не загорожен ли он стеной, движок говорит сам: значок
+// с .follow(machine) висит над верхом станка. За стеной — по настройке behind:
+// hide — пропадает (так по умолчанию), dim — бледный, show — виден как обычно.
+// Правка этого файла сразу видна в окне.
+
+head {
+    theme("themes/base")
+    styles("styles/hud")
+}
+
+layer Machines {
+    for machine in game.machines {
+        Column(spacing: 2, align: center) {
+            if machine.coal {
+                Text(tr("machine.no_coal")).class(machine_alert)
+            } else {
+                Bar(machine.work).class(machine_work)
+            }
+        }
+        .follow(machine, behind: hide)
+    }
+}

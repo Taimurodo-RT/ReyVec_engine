@@ -791,6 +791,22 @@ impl WindowRenderer {
         }
     }
 
+    /// Считать ли значки над моделями сцены «3D» (И.9б) со следующего кадра.
+    pub fn set_space_marks(&mut self, on: bool) {
+        if let Some(d) = self.demo.as_mut() {
+            d.set_space_marks(on);
+        }
+    }
+
+    /// Значки над моделями сцены «3D» в последнем кадре (И.9б): где точка над каждой
+    /// моделью на экране и видна ли она из камеры. Пусто вне сцены «3D».
+    pub fn space_marks(&self) -> &[crate::SpaceMark] {
+        match self.demo.as_ref() {
+            Some(d) if self.scene == DemoScene::Space => d.space_marks(),
+            _ => &[],
+        }
+    }
+
     /// Есть ли в сцене «3D» экран в руке (`held: true`, И.7г).
     pub fn space_has_held_screen(&self) -> bool {
         self.scene == DemoScene::Space
