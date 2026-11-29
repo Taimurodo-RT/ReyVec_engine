@@ -134,6 +134,14 @@ impl SceneWorld {
             }
             scripts.set_story(story);
         }
+        // Таблицы данных игры (Д.3): папка `data/` рядом со сценой или выше.
+        if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
+            let (data, problems) = reyvec_data::Data::load_dir(&data_dir);
+            for p in &problems {
+                tracing::warn!("данные: {} {}: {}", p.file, p.place, p.text);
+            }
+            scripts.set_data(&data);
+        }
         world.insert_resource(ScriptRes {
             scripts,
             until_check: SCRIPT_CHECK_STEPS,
@@ -586,6 +594,19 @@ impl SceneWorld {
 
 /// Папка `story/` проекта: рядом со сценой или в одной из папок выше (сцены обычно лежат
 /// в `scenes/`, сюжет — в корне проекта).
+/// Папка `data/` проекта: рядом со сценой или до трёх папок выше, с файлами `.ron`.
+fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    scene_dir
+        .ancestors()
+        .take(4)
+        .map(|d| d.join("data"))
+        .find(|d| {
+            std::fs::read_dir(d).is_ok_and(|mut it| {
+                it.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "ron")))
+            })
+        })
+}
+
 fn find_story_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     scene_dir
         .ancestors()

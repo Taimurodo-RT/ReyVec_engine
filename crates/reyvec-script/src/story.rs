@@ -372,7 +372,7 @@ fn from_lua(name: &str, was: &Value, v: &Lv) -> Result<Value, String> {
 }
 
 /// Ошибка со строкой скрипта, откуда позвали: «kuznec.luau:4: нет диалога …».
-fn err(lua: &Lua, e: String) -> mlua::Error {
+pub(crate) fn err(lua: &Lua, e: String) -> mlua::Error {
     let at = (1..6).find_map(|level| {
         lua.inspect_stack(level, |d| {
             let line = d.current_line()?;

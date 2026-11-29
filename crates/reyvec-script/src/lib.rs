@@ -26,6 +26,7 @@ use std::time::{Instant, SystemTime};
 use mlua::{Function, Lua, RegistryKey, Table, VmState};
 use reyvec_story::Value;
 
+mod data;
 mod scene;
 pub use scene::{
     InputView, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView, ViewItem,
@@ -390,6 +391,13 @@ impl Scripts {
         }
         self.story = Some(Arc::clone(&host));
         host
+    }
+
+    /// Таблицы данных игры для `data.*` (Д.3): кладутся один раз, только на чтение.
+    pub fn set_data(&mut self, data: &reyvec_data::Data) {
+        if let Err(e) = data::install(&self.lua, data) {
+            tracing::warn!("данные для скриптов: {e}");
+        }
     }
 
     /// Сюжет, если он есть.

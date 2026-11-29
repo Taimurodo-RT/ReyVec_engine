@@ -18,6 +18,8 @@ reyvec-vector.workspace = true
 reyvec-game.workspace = true
 reyvec-script.workspace = true
 reyvec-story.workspace = true
+# Таблицы данных игры (Д.3) для `data.*` в скриптах.
+reyvec-data.workspace = true
 reyvec-sdf.workspace = true
 serde.workspace = true
 thiserror.workspace = true

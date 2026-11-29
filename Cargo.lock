@@ -3519,6 +3519,7 @@ dependencies = [
  "bevy_ecs",
  "glam 0.30.10",
  "notify",
+ "reyvec-data",
  "reyvec-game",
  "reyvec-motif",
  "reyvec-script",
@@ -3537,6 +3538,7 @@ name = "reyvec-script"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "reyvec-data",
  "reyvec-story",
  "tracing",
 ]
