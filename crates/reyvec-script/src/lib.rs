@@ -709,6 +709,71 @@ impl Scripts {
         }
     }
 
+    /// Свои простые поля `me` (9.12, сохранение): да/нет, числа и строки, кроме полей
+    /// движка (`ME_FIELDS`), `props` и `tags`. Таблицы и функции не сохраняются.
+    pub fn state(&self, actor: &Actor) -> Vec<(String, PropValue)> {
+        let Ok(me) = self.lua.registry_value::<Table>(&actor.me) else {
+            return Vec::new();
+        };
+        let engine = |k: &str| k == "props" || k == "tags" || ME_FIELDS.iter().any(|f| f.name == k);
+        let mut out = Vec::new();
+        for (k, v) in me.pairs::<mlua::Value, mlua::Value>().flatten() {
+            let mlua::Value::String(k) = k else { continue };
+            let Ok(k) = k.to_str().map(|k| k.to_string()) else {
+                continue;
+            };
+            if engine(&k) {
+                continue;
+            }
+            let v = match v {
+                mlua::Value::Boolean(b) => PropValue::Flag(b),
+                mlua::Value::Integer(n) => PropValue::Number(n as f64),
+                mlua::Value::Number(n) => PropValue::Number(n),
+                mlua::Value::String(t) => match t.to_str() {
+                    Ok(t) => PropValue::Text(t.to_string()),
+                    Err(_) => continue,
+                },
+                _ => continue,
+            };
+            out.push((k, v));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Кладёт сохранённые поля в `me` (9.12): свои простые поля, которых нет в
+    /// сохранении, стираются, уснувшие в `wait` потоки предмета забываются — скрипт
+    /// продолжает с `update`.
+    pub fn set_state(&mut self, actor: &Actor, state: &[(String, PropValue)]) {
+        let old = self.state(actor);
+        let set = || -> mlua::Result<()> {
+            let me: Table = self.lua.registry_value(&actor.me)?;
+            for (k, _) in &old {
+                me.raw_set(k.as_str(), mlua::Value::Nil)?;
+            }
+            for (k, v) in state {
+                match v {
+                    PropValue::Flag(b) => me.raw_set(k.as_str(), *b)?,
+                    PropValue::Number(n) => me.raw_set(k.as_str(), *n)?,
+                    PropValue::Text(t) => me.raw_set(k.as_str(), t.as_str())?,
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = set() {
+            tracing::warn!("скрипт: сохранение не положено: {e}");
+        }
+        let mut k = 0;
+        while k < self.sleepers.len() {
+            if self.sleepers[k].actor == actor.key {
+                let s = self.sleepers.remove(k);
+                let _ = self.lua.remove_registry_value(s.thread);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
     /// Шаг скрипта для предмета: проснувшиеся после `wait()` продолжают, потом
     /// `update` (если он сам не спит).
     pub fn run(&mut self, actor: &Actor, input: &ActorIn, hero: &HeroIn, dt: f64) -> ActorOut {

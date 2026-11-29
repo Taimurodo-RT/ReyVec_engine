@@ -1020,3 +1020,68 @@ fn save_from_another_scene_is_refused() {
     let e = SaveState::parse(r#"(format: "другое", version: 1)"#).unwrap_err();
     assert!(e.contains("reyvec-save"), "{e}");
 }
+
+#[test]
+fn script_fields_are_saved_and_sleepers_forgotten() {
+    let dir = std::env::temp_dir().join(format!("reyvec-9-12b-{}", std::process::id()));
+    let nodes = r##"(name: "счётчик", at: (0.0, -0.6), script: "count.luau"),
+        (name: "соня", at: (0.5, -0.6), script: "sleepy.luau")"##;
+    let scripts = [
+        (
+            "sleepy.luau",
+            r#"function update(me, hero, dt)
+            me.k = (me.k or 0) + 1
+            wait(100)
+        end"#,
+        ),
+        (
+            "count.luau",
+            r#"function update(me, hero, dt)
+            me.n = (me.n or 0) + 1
+            me.name_seen = me.name
+            me.ok = true
+            me.list = { 1, 2 }
+        end"#,
+        ),
+    ];
+    let mut w = scene_in(&dir, nodes, &scripts);
+    run(&mut w, 0.0, 0.5);
+    let state = w.save();
+    let item = state.items.iter().find(|i| i.name == "счётчик").unwrap();
+    let saved = item.script.clone().unwrap();
+    let n = saved.get("n").and_then(Prop::number).unwrap();
+    assert!(n >= 29.0, "{n}");
+    assert_eq!(saved.get("ok"), Some(&Prop::Flag(true)));
+    assert_eq!(saved.get("name_seen"), Some(&Prop::Text("счётчик".into())));
+    assert!(!saved.contains_key("list"), "таблицы не сохраняются");
+    assert!(!saved.contains_key("x"), "поля движка не сохраняются");
+
+    let mut fresh = scene_in(&dir, nodes, &scripts);
+    run(&mut fresh, 0.0, 0.05);
+    fresh
+        .load(&SaveState::parse(&state.to_text()).unwrap())
+        .unwrap();
+    let again = fresh.save();
+    let got = again.items.iter().find(|i| i.name == "счётчик").unwrap();
+    assert_eq!(
+        got.script.as_ref().unwrap().get("n"),
+        Some(&Prop::Number(n))
+    );
+    run(&mut fresh, 0.05, 1.0 / 60.0);
+    let next = fresh.save();
+    let got = next.items.iter().find(|i| i.name == "счётчик").unwrap();
+    assert_eq!(
+        got.script.as_ref().unwrap().get("n"),
+        Some(&Prop::Number(n + 1.0)),
+        "скрипт продолжает со своего числа"
+    );
+    // Соня спала в wait(100): после загрузки её сон забыт, update идёт снова.
+    let k = |s: &SaveState| {
+        s.items
+            .iter()
+            .find(|i| i.name == "соня")
+            .and_then(|i| i.script.as_ref()?.get("k").and_then(Prop::number))
+    };
+    assert_eq!(k(&state), Some(1.0));
+    assert_eq!(k(&next), Some(2.0), "сон после загрузки забыт");
+}
