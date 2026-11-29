@@ -398,6 +398,25 @@ pub struct Goal {
     pub text: String,
     #[serde(default = "one")]
     pub count: u32,
+    /// Событие сцены (9.14), которое прибавляет к цели единицу: `on: (signal: "Opened",
+    /// from: "дверь")`. Нет — цель двигает скрипт (`quest.add`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<SceneEvent>,
+}
+
+/// Событие сцены, которое слышит сюжет (9.14): сигнал предмета по имени, как у проводов
+/// сцены (`Pressed`, `Entered`, `Opened`, `Taken`, …). Имена сигналов проверяет сцена.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneEvent {
+    pub signal: String,
+    pub from: String,
+}
+
+impl SceneEvent {
+    pub fn is(&self, signal: &str, from: &str) -> bool {
+        self.signal == signal && self.from == from
+    }
 }
 
 /// Стадия задания.
@@ -439,6 +458,10 @@ pub struct Quest {
     /// Условие Luau провала: стало верным, пока задание идёт, — задание провалено.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fail_when: String,
+    /// Событие сцены, которое начинает задание (9.14). Нет — задание начинает скрипт или
+    /// карточка диалога.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_on: Option<SceneEvent>,
 }
 
 impl Quest {

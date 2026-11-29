@@ -67,7 +67,7 @@ pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveI
 use script_api::{script_commands, script_view};
 use scripts::*;
 pub use signals::{Button, Checkpoint, Counter, Door, Mover};
-use signals::{Logic, Sender, Timer, signals, travel};
+use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, travel};
 use spawn::*;
 
 /// Мир сцены: сущности из файла и расписание систем.
@@ -124,6 +124,7 @@ impl SceneWorld {
             hands: std::collections::HashMap::new(),
             fallen: Vec::new(),
             grab: None,
+            taken: Vec::new(),
         });
         let mut scripts = reyvec_script::Scripts::new();
         // Сюжет проекта (Сю.5): папка `story/` рядом со сценой или выше.
@@ -132,7 +133,27 @@ impl SceneWorld {
             for p in &problems {
                 tracing::warn!("сюжет: {} {}: {}", p.file, p.place, p.text);
             }
+            let ears: Vec<(String, String)> = story
+                .scene_ears()
+                .into_iter()
+                .map(|e| (e.signal.clone(), e.from.clone()))
+                .collect();
             scripts.set_story(story);
+            if let Some(host) = scripts.story() {
+                let mut h = reyvec_script::lock_story(host);
+                for (signal, _) in &ears {
+                    if crate::Signal::parse(signal).is_none() {
+                        let all: Vec<&str> = crate::Signal::ALL.iter().map(|s| s.name()).collect();
+                        h.problem(format!(
+                            "в заданиях сигнал «{signal}» — такого нет; есть: {}",
+                            all.join(", ")
+                        ));
+                    }
+                }
+            }
+            world.insert_resource(StoryEars(ears.into_iter().map(|(_, from)| from).collect()));
+        } else {
+            world.init_resource::<StoryEars>();
         }
         // Таблицы данных игры (Д.3): папка `data/` рядом со сценой или выше.
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
@@ -205,6 +226,7 @@ impl SceneWorld {
             start: false,
             counter: None,
             part: None,
+            story: Vec::new(),
         };
         spawner.node(&root, None, "сцена")?;
         let entities = spawner.entities;
@@ -219,6 +241,8 @@ impl SceneWorld {
         }
         // Провода (9.9) — когда все предметы уже есть.
         signals::resolve(&mut world)?;
+        // Связи с сюжетом (9.14): сюжет есть, условия разбираются.
+        signals::check_story_links(&mut world)?;
         // Точка появления (9.11): управляемый герой стоит ногами на её месте (остальные —
         // там, где они в файле).
         if let Some(n) = file.nodes.iter().find(|n| n.start) {
@@ -247,6 +271,7 @@ impl SceneWorld {
                 run_scripts,
                 script_commands,
                 drive_story,
+                story_links,
                 combat_look,
                 pose_bones,
                 propagate_again,

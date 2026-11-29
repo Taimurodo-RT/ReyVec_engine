@@ -17,7 +17,8 @@ use std::collections::{HashMap, VecDeque};
 
 use super::props::{area_in, touch_box};
 use super::*;
-use crate::{ButtonMode, Signal, WireAction, WireDesc};
+use crate::{ButtonMode, Signal, StoryLinkDesc, WireAction, WireDesc};
+use reyvec_script::{StoryHost, lock_story};
 
 /// Кнопка: плита или переключатель (`button` в файле).
 #[derive(Component, Clone, Copy, Debug)]
@@ -201,11 +202,14 @@ pub(super) struct Sender {
     pub(super) touching: bool,
     pub(super) inside: bool,
     pub(super) alive: bool,
+    /// Сюжет слушает этот предмет (9.14): касание отслеживается и без провода.
+    pub(super) heard: bool,
 }
 
 impl Sender {
-    pub(super) fn of(n: &NodeDesc) -> Self {
+    pub(super) fn of(n: &NodeDesc, heard: bool) -> Self {
         Self {
+            heard,
             wires: n.wires.clone(),
             targets: Vec::new(),
             touch: touch_box(n),
@@ -229,6 +233,8 @@ pub(super) struct Logic {
     pub(super) to_scripts: Vec<(Entity, String, String)>,
     /// Платформы, доехавшие до точки в этом шаге (9.11).
     arrived: Vec<Entity>,
+    /// Двери, доехавшие до конца в прошлом шаге: открылась ли (9.14).
+    doors_done: Vec<(Entity, bool)>,
 }
 
 impl Logic {
@@ -236,6 +242,7 @@ impl Logic {
     pub(super) fn clear_delayed(&mut self) {
         self.delayed.clear();
         self.arrived.clear();
+        self.doors_done.clear();
         self.time = None;
     }
 }
@@ -361,6 +368,22 @@ pub(super) fn signals(world: &mut World) {
     let mut fired: Vec<(Entity, Signal)> = Vec::new();
     let arrived = std::mem::take(&mut world.resource_mut::<Logic>().arrived);
     fired.extend(arrived.into_iter().map(|e| (e, Signal::Arrived)));
+    let doors = std::mem::take(&mut world.resource_mut::<Logic>().doors_done);
+    fired.extend(
+        doors
+            .into_iter()
+            .map(|(e, open)| (e, if open { Signal::Opened } else { Signal::Closed })),
+    );
+    // Поднятые тела (9.14): тело физики → предмет.
+    let taken = std::mem::take(&mut world.resource_mut::<PhysicsRes>().taken);
+    if !taken.is_empty() {
+        let mut q = world.query::<(Entity, &PhysBody)>();
+        for (e, b) in q.iter(world) {
+            if taken.contains(&b.id) {
+                fired.push((e, Signal::Taken));
+            }
+        }
+    }
 
     // Счётчики: перемена с прошлого шага (провода прошлого шага их сдвинули).
     let mut q = world.query::<(Entity, &mut Counter)>();
@@ -481,7 +504,7 @@ pub(super) fn signals(world: &mut World) {
         Option<&Target>,
     )>();
     for (e, mut s, g, zone, target) in q.iter_mut(world) {
-        let wants = |sig: Signal| s.wires.iter().any(|w| w.on == sig);
+        let wants = |sig: Signal| s.heard || s.wires.iter().any(|w| w.on == sig);
         if wants(Signal::Touched) {
             let area = area_in(g, s.touch.0, s.touch.1);
             let now = !g.hidden && heroes.iter().any(|h| h.overlaps(&area));
@@ -515,6 +538,8 @@ pub(super) fn signals(world: &mut World) {
             t.left = (t.left + t.every).max(t.every * 0.5);
         }
     }
+
+    tell_story(world, &fired);
 
     // Провода: сигнал → действие сейчас или в очередь.
     let mut act: Vec<Act> = Vec::new();
@@ -579,8 +604,9 @@ pub(super) fn signals(world: &mut World) {
     }
 
     // Двери едут.
-    let mut q = world.query::<(&mut Door, &mut Placement)>();
-    for (mut d, mut place) in q.iter_mut(world) {
+    let mut done = Vec::new();
+    let mut q = world.query::<(Entity, &mut Door, &mut Placement)>();
+    for (e, mut d, mut place) in q.iter_mut(world) {
         let goal = if d.want { 1.0 } else { 0.0 };
         if d.open == goal {
             continue;
@@ -592,6 +618,156 @@ pub(super) fn signals(world: &mut World) {
             (d.open - k).max(goal)
         };
         place.at = d.place();
+        if d.open == goal {
+            done.push((e, d.want));
+        }
+    }
+    world.resource_mut::<Logic>().doors_done = done;
+}
+
+/// Сюжет слышит сигналы предметов с именами (9.14): задания начинаются и идут дальше.
+fn tell_story(world: &World, fired: &[(Entity, Signal)]) {
+    if fired.is_empty() {
+        return;
+    }
+    let Some(host) = world.resource::<ScriptRes>().scripts.story().cloned() else {
+        return;
+    };
+    let ears = &world.resource::<StoryEars>().0;
+    let heard: Vec<(Signal, &str)> = fired
+        .iter()
+        .filter_map(|&(e, sig)| {
+            let n = world.get::<Name>(e)?.as_str();
+            ears.contains(n).then_some((sig, n))
+        })
+        .collect();
+    if heard.is_empty() {
+        return;
+    }
+    let mut h = lock_story(&host);
+    let mut problems = Vec::new();
+    {
+        let StoryHost { story, state, .. } = &mut *h;
+        for (sig, from) in heard {
+            if let Err(e) = story.scene_event(state, sig.name(), from) {
+                problems.push(format!("событие {} «{from}»: {e}", sig.name()));
+            }
+        }
+    }
+    for p in problems {
+        h.problem(p);
+    }
+}
+
+/// Связи предмета с сюжетом (9.14) и что условие давало в прошлый раз.
+#[derive(Component, Clone, Debug)]
+pub(super) struct StoryLinks {
+    links: Vec<StoryLinkDesc>,
+    /// Прошлый ответ условия; нет — ещё не считалось (после загрузки — заново).
+    last: Vec<Option<bool>>,
+    /// Ошибка условия уже показана: не повторять её каждый шаг.
+    failed: Vec<bool>,
+}
+
+impl StoryLinks {
+    pub(super) fn of(links: &[StoryLinkDesc]) -> Self {
+        Self {
+            links: links.to_vec(),
+            last: vec![None; links.len()],
+            failed: vec![false; links.len()],
+        }
+    }
+
+    /// Забыть прошлые ответы (после загрузки сохранения): верные условия сделают своё
+    /// действие ещё раз.
+    pub(super) fn forget(&mut self) {
+        self.last.fill(None);
+    }
+}
+
+/// Проверка при сборке мира: связи с сюжетом есть — есть и сюжет, условия разбираются.
+pub(super) fn check_story_links(world: &mut World) -> Result<(), SceneError> {
+    let mut q = world.query::<(Option<&Name>, &StoryLinks)>();
+    let links: Vec<(String, Vec<String>)> = q
+        .iter(world)
+        .map(|(n, l)| {
+            (
+                n.map_or("?", |n| n.as_str()).to_owned(),
+                l.links.iter().map(|l| l.when.clone()).collect(),
+            )
+        })
+        .collect();
+    if links.is_empty() {
+        return Ok(());
+    }
+    let Some(host) = world.resource::<ScriptRes>().scripts.story().cloned() else {
+        return Err(SceneError::new(format!(
+            "предмет «{}»: связи story есть, а сюжета нет (нужна папка story/ рядом со сценой \
+             или выше)",
+            links[0].0
+        )));
+    };
+    let mut h = lock_story(&host);
+    for (name, whens) in links {
+        for (i, when) in whens.iter().enumerate() {
+            h.story.check_cond(when).map_err(|e| {
+                SceneError::new(format!(
+                    "предмет «{name}», story, связь {}: условие «{when}»: {e}",
+                    i + 1
+                ))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Условия связей с сюжетом (9.14): перемена ответа — действие с предметом.
+pub(super) fn story_links(world: &mut World) {
+    let Some(host) = world.resource::<ScriptRes>().scripts.story().cloned() else {
+        return;
+    };
+    let mut acts: Vec<(Entity, WireAction)> = Vec::new();
+    {
+        let mut h = lock_story(&host);
+        let mut problems = Vec::new();
+        let StoryHost { story, state, .. } = &mut *h;
+        let mut q = world.query::<(Entity, Option<&Name>, &mut StoryLinks)>();
+        for (e, name, mut l) in q.iter_mut(world) {
+            let l = &mut *l;
+            for (i, link) in l.links.iter().enumerate() {
+                match story.eval(&link.when, state) {
+                    Ok(now) => {
+                        l.failed[i] = false;
+                        let was = l.last[i].replace(now);
+                        if was == Some(now) {
+                            continue;
+                        }
+                        if now {
+                            acts.push((e, link.action));
+                        } else if was == Some(true)
+                            && let Some(a) = link.otherwise
+                        {
+                            acts.push((e, a));
+                        }
+                    }
+                    Err(err) if !l.failed[i] => {
+                        l.failed[i] = true;
+                        let name = name.map_or("?", |n| n.as_str());
+                        problems.push(format!(
+                            "предмет «{name}», связь с сюжетом {}: {err}",
+                            i + 1
+                        ));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        for p in problems {
+            h.problem(p);
+        }
+    }
+    for (e, a) in acts {
+        apply(world, e, a);
     }
 }
 

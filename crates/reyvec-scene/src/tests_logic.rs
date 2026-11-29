@@ -1244,6 +1244,187 @@ fn two_heroes_open_the_door_for_each_other_and_save_who_is_controlled() {
     let _ = t;
 }
 
+/// Стадия задания «Двое за дверью» и есть ли у него награда.
+fn door_quest(w: &SceneWorld) -> (reyvec_story::Status, String) {
+    let s = w.story().unwrap();
+    let h = lock_story(&s);
+    let q = h.story.quest_state(&h.state, "dver");
+    (q.status, q.stage)
+}
+
+#[test]
+fn door_quest_follows_scene_events_and_lights_the_reward() {
+    use reyvec_story::Status;
+    let mut w = two_heroes();
+    let mut t = run(&mut w, 0.0, 0.3);
+    assert_eq!(door_quest(&w).0, Status::None);
+    assert_eq!(w.is_hidden("награда"), Some(true));
+    // Робот на плите — задание началось, дверь открылась — стадия «вдвоём».
+    t = switch(&mut w, t);
+    t = walk(&mut w, t, -2.0, 3.0);
+    t = run(&mut w, t, 1.0);
+    assert_eq!(door_quest(&w), (Status::Active, "vdvoem".into()));
+    t = switch(&mut w, t);
+    t = walk(&mut w, t, 0.0, 4.0);
+    assert_eq!(door_quest(&w), (Status::Active, "naverh".into()));
+    assert_eq!(w.is_hidden("награда"), Some(true));
+    // Герой в финише (ставим прямо в зону) — задание выполнено, сюжет зажёг награду.
+    w.set_player_body(reyvec_game::Body::new([3.6, -0.1]));
+    run(&mut w, t, 0.3);
+    assert_eq!(door_quest(&w).0, Status::Done);
+    assert_eq!(w.is_hidden("награда"), Some(false));
+    {
+        let s = w.story().unwrap();
+        let h = lock_story(&s);
+        assert_eq!(
+            h.state.vars["dvoe.proshli"],
+            reyvec_story::Value::Bool(true)
+        );
+        assert!(h.problems.is_empty(), "{:?}", h.problems);
+    }
+    // После загрузки сохранения награда на месте.
+    let saved = w.save();
+    let mut fresh = two_heroes();
+    run(&mut fresh, 0.0, 0.1);
+    fresh
+        .load(&SaveState::parse(&saved.to_text()).unwrap())
+        .unwrap();
+    run(&mut fresh, 0.0, 0.1);
+    assert_eq!(door_quest(&fresh).0, Status::Done);
+    assert_eq!(fresh.is_hidden("награда"), Some(false));
+}
+
+/// Папка со сценой и сюжетом для проверок 9.14: переменная `lampa.svet` и задание «ящик».
+fn story_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("reyvec-9-14-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("story/quests")).unwrap();
+    std::fs::write(
+        dir.join("story/vars.ron"),
+        r#"(format: "reyvec-story-vars", version: 1, vars: {"lampa.svet": false})"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("story/quests/yashik.ron"),
+        r#"(format: "reyvec-quest", version: 1, id: "yashik", title: "Ящик",
+            start_on: (signal: "Entered", from: "склад"),
+            stages: [(id: "vzyat", journal: "Поднять ящик.",
+                goals: [(id: "y", text: "Ящик", on: (signal: "Taken", from: "ящик"))])])"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn scene_items_follow_story_conditions_both_ways() {
+    let dir = story_dir("links");
+    let mut w = scene_in(
+        &dir,
+        r##"(name: "лампа", props: { "hidden": true },
+                story: [(when: "lampa.svet", do: Show, else: Hide)]),
+            (name: "дверь", at: (1.0, -0.5), door: (by: (0.0, 0.5), time: 0.2),
+                story: [(when: "quest.yashik.state == 'done'", do: Open)])"##,
+        &[],
+    );
+    let mut t = run(&mut w, 0.0, 0.2);
+    assert_eq!(w.is_hidden("лампа"), Some(true));
+    let set = |w: &SceneWorld, on: bool| {
+        let s = w.story().unwrap();
+        lock_story(&s)
+            .state
+            .vars
+            .insert("lampa.svet".into(), reyvec_story::Value::Bool(on));
+    };
+    set(&w, true);
+    t = run(&mut w, t, 0.1);
+    assert_eq!(w.is_hidden("лампа"), Some(false));
+    set(&w, false);
+    t = run(&mut w, t, 0.1);
+    assert_eq!(w.is_hidden("лампа"), Some(true));
+    // Не начатое задание в условии — «none», а не ошибка.
+    assert_eq!(w.door("дверь").unwrap().open, 0.0);
+    {
+        let s = w.story().unwrap();
+        let mut h = lock_story(&s);
+        assert!(h.problems.is_empty(), "{:?}", h.problems);
+        let reyvec_script::StoryHost { story, state, .. } = &mut *h;
+        story.quest_start(state, "yashik").unwrap();
+        story.quest_complete(state, "yashik").unwrap();
+    }
+    run(&mut w, t, 0.5);
+    assert_eq!(w.door("дверь").unwrap().open, 1.0);
+}
+
+#[test]
+fn quest_starts_in_a_zone_and_closes_when_the_crate_is_taken() {
+    use reyvec_story::Status;
+    let dir = story_dir("taken");
+    let mut w = scene_in(
+        &dir,
+        r##"(name: "склад", at: (-1.0, -0.6), zone: (size: (1.6, 0.6))),
+            (name: "ящик", at: (-1.2, -0.72), body: (size: (0.12, 0.12), material: Wood),
+                shapes: [Rect(at: (0.0, 0.0), size: (0.12, 0.12), color: "#b87a40")])"##,
+        &[],
+    );
+    let quest = |w: &SceneWorld| {
+        let s = w.story().unwrap();
+        let h = lock_story(&s);
+        h.story.quest_state(&h.state, "yashik").status
+    };
+    let mut t = run(&mut w, 0.0, 0.5);
+    assert_eq!(quest(&w), Status::Active, "герой стоит в зоне склада");
+    stand(&mut w, -1.2 - 0.06 - 0.07 - 0.02, 1.0);
+    t = run(&mut w, t, 0.2);
+    grab(&mut w, t);
+    assert!(fired(&mut w).contains(&("ящик".into(), Signal::Taken)));
+    assert_eq!(quest(&w), Status::Done);
+}
+
+#[test]
+fn story_links_and_scene_events_name_mistakes() {
+    // Связи без сюжета.
+    let e = scene(r##"(name: "лампа", story: [(when: "свет", do: Show)])"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("сюжета нет"), "{e}");
+    // Дверное действие у предмета без двери.
+    let e = scene(r##"(name: "лампа", story: [(when: "свет", do: Open)])"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("у предмета нет door"), "{e}");
+    // Условие не разбирается.
+    let dir = story_dir("bad");
+    std::fs::write(
+        dir.join("s.ron"),
+        r##"(format: "reyvec-scene", version: 1, nodes: [
+        (name: "лампа", story: [(when: "lampa.svet ===", do: Show)])])"##,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(dir.join("s.ron")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let e = SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("предмет «лампа», story, связь 1"), "{e}");
+    // Сигнала в задании нет — сюжет говорит об этом.
+    std::fs::write(
+        dir.join("story/quests/yashik.ron"),
+        r#"(format: "reyvec-quest", version: 1, id: "yashik", title: "Ящик",
+            start_on: (signal: "Opend", from: "дверь"), stages: [(id: "a", journal: "")])"#,
+    )
+    .unwrap();
+    let w = scene_in(&dir, "", &[]);
+    let s = w.story().unwrap();
+    let h = lock_story(&s);
+    assert!(
+        h.problems
+            .iter()
+            .any(|p| p.contains("«Opend» — такого нет")),
+        "{:?}",
+        h.problems
+    );
+}
+
 #[test]
 fn up_to_eight_heroes_in_a_scene() {
     let hero = r#"(name: "г", player: ())"#;

@@ -10,5 +10,6 @@
         "kuznec.znakom": false,
         "kuznec.nastroenie": 0,
         "hero.mech": false,
+        "dvoe.proshli": false,
     },
 )

@@ -406,6 +406,8 @@ pub(super) struct PhysicsRes {
     pub(super) hands: std::collections::HashMap<u64, reyvec_game::physics::Hands>,
     /// Герои нажали «взять» на этом шаге (со стрелкой вниз — положить).
     pub(super) grab: Option<bool>,
+    /// Тела, которые герои подняли или взялись тянуть в этом шаге (сигнал `Taken`, 9.14).
+    pub(super) taken: Vec<BodyId>,
 }
 
 /// Невидимая заранее созданная копия предмета с `spawn`: место для выброшенного тела.
@@ -531,6 +533,10 @@ pub(super) struct LastPress(pub(super) u64);
 /// начинает с нуля (время сцены с начала).
 #[derive(Resource)]
 pub(super) struct LastStep(pub(super) f64);
+
+/// Имена предметов, чьи сигналы слушает сюжет (9.14): `start_on` и `on` целей заданий.
+#[derive(Resource, Default)]
+pub(super) struct StoryEars(pub(super) std::collections::HashSet<String>);
 
 /// Время сцены прошлого шага сюжета (паузы карточек «Подождать», Сю.7).
 #[derive(Resource)]

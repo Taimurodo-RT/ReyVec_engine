@@ -367,6 +367,10 @@ pub struct NodeDesc {
     /// заменяют поля детали; `props`, `tags` и `children` дописываются.
     #[serde(default)]
     pub part: Option<String>,
+    /// Связи с сюжетом (9.14): по условию сюжета открыть, показать, спрятать этот
+    /// предмет — `[(when: "quest.dver.state == 'done'", do: Show)]`.
+    #[serde(default)]
+    pub story: Vec<StoryLinkDesc>,
 }
 
 /// Платформа по пути: точки — сдвиги от места предмета (первая обычно `(0, 0)`),
@@ -507,6 +511,68 @@ pub enum Signal {
     Unlocked,
     /// Счётчик снова меньше нужного (9.11).
     Locked,
+    /// Дверь открылась до конца (9.14).
+    Opened,
+    /// Дверь закрылась до конца (9.14).
+    Closed,
+    /// Герой поднял предмет или взялся его тянуть (9.14).
+    Taken,
+}
+
+impl Signal {
+    pub const ALL: [Signal; 14] = [
+        Self::Pressed,
+        Self::Released,
+        Self::Touched,
+        Self::Entered,
+        Self::Left,
+        Self::Broken,
+        Self::Timer,
+        Self::Arrived,
+        Self::Reached,
+        Self::Unlocked,
+        Self::Locked,
+        Self::Opened,
+        Self::Closed,
+        Self::Taken,
+    ];
+
+    /// Имя, как в файле сцены и в сюжете (`Pressed`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pressed => "Pressed",
+            Self::Released => "Released",
+            Self::Touched => "Touched",
+            Self::Entered => "Entered",
+            Self::Left => "Left",
+            Self::Broken => "Broken",
+            Self::Timer => "Timer",
+            Self::Arrived => "Arrived",
+            Self::Reached => "Reached",
+            Self::Unlocked => "Unlocked",
+            Self::Locked => "Locked",
+            Self::Opened => "Opened",
+            Self::Closed => "Closed",
+            Self::Taken => "Taken",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Signal> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
+/// делается `do`, снова неверным — `else` (если есть). `(when: "quest.dver.state ==
+/// 'done'", do: Show)`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoryLinkDesc {
+    pub when: String,
+    #[serde(rename = "do")]
+    pub action: WireAction,
+    #[serde(default, rename = "else")]
+    pub otherwise: Option<WireAction>,
 }
 
 /// Что провод делает с предметом (9.9).
@@ -1294,6 +1360,7 @@ impl NodeDesc {
             start: false,
             counter: None,
             part: None,
+            story: Vec::new(),
         }
     }
 
@@ -1394,6 +1461,8 @@ impl NodeDesc {
                 Signal::Arrived => self.path.is_some(),
                 Signal::Reached => self.checkpoint.is_some(),
                 Signal::Unlocked | Signal::Locked => self.counter.is_some(),
+                Signal::Opened | Signal::Closed => self.door.is_some(),
+                Signal::Taken => self.body.is_some(),
                 Signal::Touched => true,
             };
             if !has {
@@ -1404,12 +1473,39 @@ impl NodeDesc {
                     Signal::Arrived => "path",
                     Signal::Reached => "checkpoint",
                     Signal::Unlocked | Signal::Locked => "counter",
+                    Signal::Opened | Signal::Closed => "door",
+                    Signal::Taken => "body",
                     _ => "timer",
                 };
                 return Err(format!(
                     "{here}: сигнал {:?} бывает только у предмета с {what}",
                     w.on
                 ));
+            }
+        }
+        for (i, l) in self.story.iter().enumerate() {
+            let here = format!("story, связь {}", i + 1);
+            if l.when.trim().is_empty() {
+                return Err(format!("{here}: пустое условие when"));
+            }
+            for a in std::iter::once(l.action).chain(l.otherwise) {
+                if a == WireAction::Signal {
+                    return Err(format!(
+                        "{here}: Signal — только для проводов; скрипт сам читает сюжет (story.get)"
+                    ));
+                }
+                let has = match a.needs() {
+                    Some("door") => self.door.is_some(),
+                    Some("path") => self.path.is_some(),
+                    Some("counter") => self.counter.is_some(),
+                    _ => true,
+                };
+                if !has {
+                    return Err(format!(
+                        "{here}: {a:?} — у предмета нет {}",
+                        a.needs().unwrap_or_default()
+                    ));
+                }
             }
         }
         Ok(())

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::format::SceneEvent;
 use crate::{State, Story};
 
 /// Где задание сейчас.
@@ -172,6 +173,60 @@ impl Story {
             }
         }
         Ok(())
+    }
+
+    /// Событие сцены (9.14): сигнал `signal` предмета `from`. Начинает задания с таким
+    /// `start_on` и прибавляет единицу к целям текущих стадий с таким `on`, потом проверяет
+    /// условия ([`Story::quest_tick`]). Возвращает, поменялось ли что-то в заданиях.
+    pub fn scene_event(
+        &mut self,
+        state: &mut State,
+        signal: &str,
+        from: &str,
+    ) -> Result<bool, String> {
+        let before = state.quests.clone();
+        let mut hits: Vec<(String, String)> = Vec::new();
+        let mut starts: Vec<String> = Vec::new();
+        for (id, q) in &self.quests {
+            let s = state.quests.get(id);
+            let status = s.map_or(Status::None, |s| s.status);
+            if status == Status::None && q.start_on.as_ref().is_some_and(|e| e.is(signal, from)) {
+                starts.push(id.clone());
+            }
+            if status != Status::Active {
+                continue;
+            }
+            let Some(stage) = s.and_then(|s| q.stage(&s.stage)) else {
+                continue;
+            };
+            for g in &stage.goals {
+                if g.on.as_ref().is_some_and(|e| e.is(signal, from)) {
+                    hits.push((id.clone(), g.id.clone()));
+                }
+            }
+        }
+        for id in starts {
+            self.quest_start(state, &id)?;
+        }
+        for (id, goal) in hits {
+            self.quest_add(state, &id, &goal, 1)?;
+        }
+        self.quest_tick(state)?;
+        Ok(state.quests != before)
+    }
+
+    /// Какие события сцены слушает сюжет: (сигнал, предмет) из `start_on` и `on` целей.
+    pub fn scene_ears(&self) -> Vec<&SceneEvent> {
+        let mut out: Vec<&SceneEvent> = Vec::new();
+        for q in self.quests.values() {
+            let goals = q.stages.iter().flat_map(|s| &s.goals);
+            for e in q.start_on.iter().chain(goals.filter_map(|g| g.on.as_ref())) {
+                if !out.contains(&e) {
+                    out.push(e);
+                }
+            }
+        }
+        out
     }
 
     /// Записи журнала: (задание, запись текущей стадии, цели «текст, сделано, нужно»)

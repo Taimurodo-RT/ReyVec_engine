@@ -85,3 +85,42 @@ fn bad_conditions_and_rewards_are_problems() {
     );
     assert!(text.iter().any(|t| t.starts_with("fail_when:")), "{text:?}");
 }
+
+/// 9.14: задание начинается и идёт от событий сцены, без скрипта.
+#[test]
+fn scene_events_start_and_close_a_quest() {
+    let door = r#"(
+        format: "reyvec-quest", version: 1, id: "dver", title: "Дверь",
+        start_on: (signal: "Entered", from: "у двери"),
+        stages: [
+            (id: "plity", journal: "Нажать плиты.", goals: [
+                (id: "levaya", text: "Левая", on: (signal: "Pressed", from: "левая плита")),
+                (id: "pravaya", text: "Правая", on: (signal: "Pressed", from: "правая плита")),
+            ], next: "otkryt"),
+            (id: "otkryt", journal: "Открыть дверь.", goals: [
+                (id: "dver", text: "Дверь открыта", on: (signal: "Opened", from: "дверь")),
+            ]),
+        ],
+        rewards: [(var: "hero.money", add: 1)],
+    )"#;
+    let (mut s, problems) = Story::from_texts(&[("vars.ron", VARS), ("quests/dver.ron", door)]);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(s.scene_ears().len(), 4);
+    let mut st = s.new_state();
+    // Задание ещё не начато: плита не считается.
+    assert!(!s.scene_event(&mut st, "Pressed", "левая плита").unwrap());
+    assert!(s.scene_event(&mut st, "Entered", "у двери").unwrap());
+    assert_eq!(s.quest_state(&st, "dver").status, Status::Active);
+    // Чужие события ничего не меняют.
+    assert!(!s.scene_event(&mut st, "Released", "левая плита").unwrap());
+    assert!(!s.scene_event(&mut st, "Opened", "дверь").unwrap());
+    assert!(s.scene_event(&mut st, "Pressed", "левая плита").unwrap());
+    // Вторая плита — стадия «открыть».
+    s.scene_event(&mut st, "Pressed", "правая плита").unwrap();
+    assert_eq!(s.quest_state(&st, "dver").stage, "otkryt");
+    s.scene_event(&mut st, "Opened", "дверь").unwrap();
+    assert_eq!(s.quest_state(&st, "dver").status, Status::Done);
+    assert_eq!(st.vars["hero.money"], Value::Int(6));
+    // Повторный вход не начинает выполненное задание заново.
+    assert!(!s.scene_event(&mut st, "Entered", "у двери").unwrap());
+}

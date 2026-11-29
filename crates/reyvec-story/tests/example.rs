@@ -35,7 +35,7 @@ fn example_folder_matches_embedded() {
             .count()
     );
     assert_eq!(story.dialogs.len(), 3);
-    assert_eq!(story.quests.len(), 1);
+    assert_eq!(story.quests.len(), 2);
     assert!(story.lang.contains_key("en"));
 }
 
