@@ -183,6 +183,16 @@ pub struct UiDraw {
     pub solid: Vec<[f32; 4]>,
     /// Размер окна, под который разложен экран.
     pub viewport: [f32; 2],
+    /// Все видимые блоки с путями в дереве, родитель раньше детей (И.5: редактор выбирает
+    /// блок щелчком и обводит выбранный).
+    pub blocks: Vec<UiBlock>,
+}
+
+/// Видимый блок экрана: путь в дереве и где он, пиксели окна.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiBlock {
+    pub path: Vec<usize>,
+    pub rect: [f32; 4],
 }
 
 /// Экран из файла `.rui`, готовый к рисованию.
@@ -932,6 +942,56 @@ impl UiScreen {
         out
     }
 
+    /// Корень экрана, который сейчас рисуется: дерево блоков для редактора (И.5).
+    pub fn root(&self) -> Option<&Element> {
+        self.screens.get(self.current).map(|s| &s.root)
+    }
+
+    /// Блок по пути в дереве (номера детей от корня).
+    pub fn element(&self, path: &[usize]) -> Option<&Element> {
+        let mut el = self.root()?;
+        for &i in path {
+            el = el.children.get(i)?;
+        }
+        Some(el)
+    }
+
+    /// Самый верхний блок под точкой `p` (пиксели окна последнего [`Self::draw`]), кроме
+    /// корня; `None` — под точкой только корень экрана.
+    pub fn block_at(&self, p: [f32; 2]) -> Option<Vec<usize>> {
+        self.draw
+            .blocks
+            .iter()
+            .rev()
+            .find(|b| {
+                !b.path.is_empty()
+                    && p[0] >= b.rect[0]
+                    && p[0] <= b.rect[2]
+                    && p[1] >= b.rect[1]
+                    && p[1] <= b.rect[3]
+            })
+            .map(|b| b.path.clone())
+    }
+
+    /// Первая надпись внутри блока (сам `Text` или первый текст среди детей).
+    pub fn text_inside(&self, path: &[usize]) -> Option<String> {
+        self.element(path).and_then(first_text)
+    }
+
+    /// Где блок `path` на экране после последнего [`Self::draw`].
+    pub fn block_rect(&self, path: &[usize]) -> Option<[f32; 4]> {
+        self.draw
+            .blocks
+            .iter()
+            .find(|b| b.path == path)
+            .map(|b| b.rect)
+    }
+
+    /// Имя файла по номеру из [`Pos::file`]: 0 — сам экран, дальше файлы из `head`.
+    pub fn file_name(&self, file: usize) -> Option<&str> {
+        self.names.get(file).map(String::as_str)
+    }
+
     /// Имена экранов файла по порядку.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.screens.iter().map(|s| s.name.as_str())
@@ -1003,6 +1063,7 @@ impl UiScreen {
             targets: Vec::new(),
             solid: Vec::new(),
             viewport,
+            blocks: Vec::new(),
         };
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
@@ -1106,6 +1167,10 @@ impl UiScreen {
         let (w, h) = (layout.size.width, layout.size.height);
         let opacity = opacity * look.opacity * shown;
         let rect = [x * scale, y * scale, (x + w) * scale, (y + h) * scale];
+        out.blocks.push(UiBlock {
+            path: path.clone(),
+            rect,
+        });
         if el.interactive {
             // Тонкий ползунок ловит мышь и чуть выше и ниже себя.
             let grab = if el.bind.is_some() && h < 32.0 {
@@ -1569,6 +1634,25 @@ mod tests {
             assert!((g.color[3] - 0.5).abs() < 1e-6, "прозрачность родителя");
         }
         assert!(!ui.atlas().is_empty());
+    }
+
+    #[test]
+    fn blocks_are_found_under_the_pointer() {
+        let mut s = UiScreen::parse(
+            "screen Main {\n    Column {\n        Rect().size(100, 50).background(#FF0000)\n        Text(\"Привет\")\n    }\n}",
+        )
+        .unwrap();
+        let draw = s.draw([1920.0, 1080.0]).clone();
+        // Корень, столбец, прямоугольник, текст: родитель раньше детей.
+        let paths: Vec<Vec<usize>> = draw.blocks.iter().map(|b| b.path.clone()).collect();
+        assert_eq!(paths, [vec![], vec![0], vec![0, 0], vec![0, 1]]);
+        let r = s.block_rect(&[0, 0]).unwrap();
+        let mid = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+        assert_eq!(s.block_at(mid), Some(vec![0, 0]));
+        assert_eq!(s.block_at([1.0, 1.0]), None, "мимо всего — только корень");
+        assert_eq!(s.text_inside(&[0]).as_deref(), Some("Привет"));
+        assert_eq!(s.element(&[0, 1]).unwrap().type_name, "Text");
+        assert!(s.element(&[5]).is_none());
     }
 
     #[test]
