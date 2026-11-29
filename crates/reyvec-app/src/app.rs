@@ -954,6 +954,13 @@ impl App {
         }
         // Экраны интерфейса в мире (И.7): их просит сцена «3D» (`Screen` в файле сцены).
         let wanted = renderer.space_screens();
+        // Мышь по экранам в мире (И.7б): луч из-под мыши каждый кадр — экран мог
+        // уехать, а камера повернуться.
+        let hit = (!wanted.is_empty())
+            .then(|| self.rui_demo.cursor())
+            .flatten()
+            .and_then(|c| renderer.world_screen_at(c));
+        self.rui_demo.world_pointer(hit);
         let world = self.rui_demo.world_frame(&wanted);
         let list: Vec<reyvec_gpu::WorldUi<'_>> = world
             .iter()
