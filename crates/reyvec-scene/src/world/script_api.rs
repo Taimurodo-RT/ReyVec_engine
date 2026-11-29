@@ -15,6 +15,39 @@ use crate::{Prop, WireAction};
 #[derive(Resource, Default)]
 pub(super) struct ViewBuilt(bool);
 
+/// Чей номер поверхности мира столкновений (для `scene.ray`): номер и имя предмета.
+#[derive(Resource, Default, Clone)]
+pub(super) struct RayNames(std::sync::Arc<std::collections::HashMap<u64, (u64, String)>>);
+
+/// Ближайший предок с именем (сама сущность, если у неё есть имя).
+fn named_owner(world: &World, mut e: Entity) -> Option<(Entity, String)> {
+    for _ in 0..64 {
+        if let Some(n) = world.get::<Name>(e) {
+            return Some((e, n.as_str().to_owned()));
+        }
+        e = world.get::<ChildOf>(e)?.parent();
+    }
+    None
+}
+
+/// Луч скриптам на этот шаг: снимок мира столкновений (уровень и тела).
+fn ray_fn(world: &World) -> reyvec_script::RayFn {
+    let mut space = Space::default();
+    space.extend(world.resource::<Solids>().2.iter().cloned());
+    space.extend(world.resource::<PhysicsRes>().surfaces.iter().cloned());
+    let names = world.resource::<RayNames>().0.clone();
+    Box::new(move |at, dir, max| {
+        let (dist, hit) = space.ray(at, dir, max)?;
+        let len = dir[0].hypot(dir[1]);
+        Some(reyvec_script::RayHit {
+            at: [at[0] + dir[0] / len * dist, at[1] + dir[1] / len * dist],
+            normal: hit.normal,
+            dist,
+            item: names.get(&hit.id).cloned(),
+        })
+    })
+}
+
 type ViewQuery<'a> = (
     Entity,
     &'a Name,
@@ -46,6 +79,7 @@ pub(super) fn script_view(world: &mut World) {
                 it.hidden = g.hidden;
             }
         }
+        view.ray = Some(ray_fn(world));
         return;
     }
     let mut items: Vec<(u32, ViewItem)> = q
@@ -78,6 +112,28 @@ pub(super) fn script_view(world: &mut World) {
     // По порядку в файле (метки — как у сигналов), без свойств — в конце.
     items.sort_by_key(|(o, it)| (*o, it.id));
     view.set_items(items.into_iter().map(|(_, it)| it).collect());
+    view.spawners = world.resource::<PhysicsRes>().extra.spawners();
+    view.cues = crate::Cue::NAMES.iter().map(|(n, _)| *n).collect();
+    // Чьи поверхности: твёрдое уровня — по предку с именем, тела — по номеру тела.
+    let mut names = std::collections::HashMap::new();
+    let mut solids = world.query_filtered::<Entity, With<Solid>>();
+    for e in solids.iter(world) {
+        if let Some((owner, name)) = named_owner(world, e) {
+            names.insert(e.to_bits(), (owner.to_bits(), name));
+        }
+    }
+    let bodies = world.resource::<PhysicsRes>().bodies.clone();
+    let mut q = world.query::<(Entity, &Name, &PhysBody)>();
+    for (e, n, b) in q.iter(world) {
+        if let Some(i) = bodies.iter().position(|id| *id == b.id) {
+            names.insert(
+                PLATFORM_IDS + i as u64,
+                (e.to_bits(), n.as_str().to_owned()),
+            );
+        }
+    }
+    world.insert_resource(RayNames(std::sync::Arc::new(names)));
+    view.ray = Some(ray_fn(world));
     drop(view);
     world.insert_resource(ViewBuilt(true));
 }
@@ -133,6 +189,45 @@ fn command(world: &mut World, c: SceneCommand) {
                 .resource_mut::<PhysicsRes>()
                 .physics
                 .kick(b.id, vel, 0.0);
+        }
+        SceneCommand::Spawn { name, at, vel } => {
+            world
+                .resource_mut::<PhysicsRes>()
+                .extra
+                .request(&name, at, vel);
+        }
+        SceneCommand::Cue {
+            cue,
+            at,
+            power,
+            dir,
+            sound,
+            burst,
+        } => {
+            let Some(cue) = crate::Cue::named(&cue) else {
+                return;
+            };
+            let mut events = world.resource_mut::<Events>();
+            let step = events.step;
+            events.list.push_back((
+                step,
+                GameEvent::Cue {
+                    at: [at[0] as f32, at[1] as f32],
+                    cue,
+                    power: power as f32,
+                    dir: dir as f32,
+                    sound,
+                    burst,
+                },
+            ));
+        }
+        SceneCommand::Shake { power, time } => {
+            let mut c = world.resource_mut::<Combat>();
+            if time > 0.0 && power > 0.0 {
+                c.shake = power;
+                c.shake_time = time;
+                c.shake_left = time;
+            }
         }
         SceneCommand::Signal { id, name, from } => {
             if let Some(e) = entity(world, id)

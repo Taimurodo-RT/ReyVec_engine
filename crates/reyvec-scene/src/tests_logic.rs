@@ -499,3 +499,128 @@ fn signal_wire_needs_a_script() {
             .unwrap();
     assert!(e.contains("script") && e.contains("пол"), "{e}");
 }
+
+// --- 9.10б: заготовки, звук, частицы, тряска, луч ---
+
+fn barrels_out(w: &mut SceneWorld) -> usize {
+    (1..=4)
+        .filter(|k| place(w, &format!("бочка ~{k}")).opacity > 0.0)
+        .count()
+}
+
+#[test]
+fn barrel_thrower_throws_only_when_the_hero_is_near() {
+    let mut w = room();
+    // Герой далеко (у старта, 3,4 м): бочек нет.
+    let mut t = run(&mut w, 0.0, 2.0);
+    assert_eq!(barrels_out(&mut w), 0, "бросает в далёкого героя");
+    // Подошёл: бросок сразу и ещё один через паузу 2 с.
+    stand(&mut w, -1.5, -1.0);
+    t = run(&mut w, t, 0.3);
+    assert_eq!(barrels_out(&mut w), 1);
+    let thrower = place(&mut w, "бочкарь").at;
+    let barrel = (1..=4)
+        .map(|k| place(&mut w, &format!("бочка ~{k}")))
+        .find(|p| p.opacity > 0.0)
+        .unwrap();
+    assert!(
+        barrel.at[0] > thrower[0],
+        "бочка летит не к герою: {:?}",
+        barrel.at
+    );
+    run(&mut w, t, 2.0);
+    assert_eq!(barrels_out(&mut w), 2);
+    let swings = w
+        .events()
+        .iter()
+        .filter(|(_, e)| {
+            matches!(
+                e,
+                GameEvent::Cue {
+                    cue: Cue::Swing,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert!(swings <= 1, "звук броска на каждом шаге: {swings}");
+}
+
+#[test]
+fn trap_rings_sparks_and_shakes() {
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    stand(&mut w, 0.4, 1.0);
+    let mut cues = Vec::new();
+    let mut shook = false;
+    for _ in 0..60 {
+        t = run(&mut w, t, 1.0 / 60.0);
+        let s = w.snapshot();
+        shook |= s.shake > 0.0;
+        for (_, e) in s.events {
+            if let GameEvent::Cue {
+                cue, sound, burst, ..
+            } = e
+                && !cues.contains(&(cue, sound, burst))
+            {
+                cues.push((cue, sound, burst));
+            }
+        }
+    }
+    assert!(cues.contains(&(Cue::Metal, true, false)), "{cues:?}");
+    assert!(cues.contains(&(Cue::Metal, false, true)), "{cues:?}");
+    assert!(shook, "не трясёт");
+    // Отклик как обычное событие: звон металла.
+    let plain = GameEvent::Cue {
+        at: [0.0, 0.0],
+        cue: Cue::Metal,
+        power: 0.5,
+        dir: 0.0,
+        sound: true,
+        burst: false,
+    }
+    .plain();
+    assert!(matches!(
+        plain,
+        GameEvent::Impact {
+            material: Material::Metal,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn ray_finds_the_wall_and_names_it() {
+    let dir = std::env::temp_dir().join(format!("reyvec-9-10b-{}", std::process::id()));
+    let mut w = scene_in(
+        &dir,
+        r##"(name: "глаз", at: (0.0, -0.5), script: "eye.luau"),
+           (name: "стена", at: (1.0, -0.4), shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.8), color: "#888888", solid: true)])"##,
+        &[(
+            "eye.luau",
+            r#"
+            function update(me, hero, dt)
+                local hit = scene.ray(me.x, me.y, 1, 0, 5)
+                me.props.dist = hit and hit.dist or -1
+                me.props.what = hit and hit.name or "ничего"
+                local up = scene.ray(me.x, me.y, 0, 1, 5)
+                me.props.up = up == nil
+                local ok = pcall(scene.spawn, "нет такого", 0, 0)
+                me.props.spawn_err = not ok
+                scene.set(me, "dist", me.props.dist)
+                scene.set(me, "what", me.props.what)
+                scene.set(me, "up", me.props.up)
+                scene.set(me, "spawn_err", me.props.spawn_err)
+            end
+            "#,
+        )],
+    );
+    run(&mut w, 0.0, 0.1);
+    let p = w.props("глаз").unwrap();
+    let dist = p.get("dist").and_then(Prop::number).unwrap();
+    assert!((dist - 0.9).abs() < 1e-3, "{dist}");
+    assert_eq!(p.get("what"), Some(&Prop::Text("стена".into())));
+    assert_eq!(p.get("up"), Some(&Prop::Flag(true)));
+    assert_eq!(p.get("spawn_err"), Some(&Prop::Flag(true)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

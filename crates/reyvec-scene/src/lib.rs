@@ -1801,6 +1801,101 @@ pub enum GameEvent {
         speed: f32,
         material: Material,
     },
+    /// Звук или частицы по просьбе скрипта (9.10, `scene.sound`, `scene.burst`): какой
+    /// отклик, сила (0…1 и больше), направление (−1, 0, 1); звучит ли и сыплются ли
+    /// частицы.
+    Cue {
+        at: [f32; 2],
+        cue: Cue,
+        power: f32,
+        dir: f32,
+        sound: bool,
+        burst: bool,
+    },
+}
+
+/// Готовый отклик для скрипта (9.10): звук и частицы того же события игры.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Step,
+    Pickup,
+    Jump,
+    Land,
+    Dash,
+    Swing,
+    Hit,
+    Hurt,
+    Puff,
+    Wood,
+    Metal,
+    Stone,
+    Rubber,
+}
+
+impl Cue {
+    /// Имена для скрипта.
+    pub const NAMES: &[(&str, Cue)] = &[
+        ("step", Cue::Step),
+        ("pickup", Cue::Pickup),
+        ("jump", Cue::Jump),
+        ("land", Cue::Land),
+        ("dash", Cue::Dash),
+        ("swing", Cue::Swing),
+        ("hit", Cue::Hit),
+        ("hurt", Cue::Hurt),
+        ("puff", Cue::Puff),
+        ("wood", Cue::Wood),
+        ("metal", Cue::Metal),
+        ("stone", Cue::Stone),
+        ("rubber", Cue::Rubber),
+    ];
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, c)| *c)
+    }
+}
+
+impl GameEvent {
+    /// Отклик скрипта как обычное событие игры (те же звук и частицы); другое событие —
+    /// само себя.
+    pub fn plain(&self) -> GameEvent {
+        let GameEvent::Cue {
+            at,
+            cue,
+            power,
+            dir,
+            ..
+        } = *self
+        else {
+            return *self;
+        };
+        let impact = |material| GameEvent::Impact {
+            at,
+            speed: 0.6 + 3.0 * power.clamp(0.0, 2.0),
+            material,
+        };
+        match cue {
+            Cue::Step => GameEvent::Run { at, dir },
+            Cue::Pickup => GameEvent::Pickup { at },
+            Cue::Jump => GameEvent::Jumped { at },
+            Cue::Land => GameEvent::Landed {
+                at,
+                speed: 4.0 * power.clamp(0.0, 2.0),
+            },
+            Cue::Dash => GameEvent::Dashed { at, dir },
+            Cue::Swing => GameEvent::Swing { at, dir },
+            Cue::Hit => GameEvent::Hit { at, dir },
+            Cue::Hurt => GameEvent::Hurt { at, amount: 0, dir },
+            Cue::Puff => GameEvent::Died { at },
+            Cue::Wood => impact(Material::Wood),
+            Cue::Metal => impact(Material::Metal),
+            Cue::Stone => impact(Material::Stone),
+            Cue::Rubber => impact(Material::Rubber),
+        }
+    }
 }
 
 /// Что видно о персонаже игрока снаружи мира: для камеры и панели.

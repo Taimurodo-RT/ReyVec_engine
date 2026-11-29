@@ -460,6 +460,49 @@ impl Space {
         })
     }
 
+    /// Луч из `at` в сторону `dir` (длина не важна) не дальше `max` (9.10, `scene.ray`):
+    /// на каком расстоянии первая поверхность и что за она. Доски луч не видит, точка
+    /// внутри формы — не попадание.
+    pub fn ray(&self, at: [f64; 2], dir: [f64; 2], max: f64) -> Option<(f64, Hit)> {
+        let len = dir[0].hypot(dir[1]);
+        if !(len > 1e-12 && max > 0.0 && max.is_finite()) {
+            return None;
+        }
+        let d = [dir[0] / len, dir[1] / len];
+        let end = [at[0] + d[0] * max, at[1] + d[1] * max];
+        let reach = Aabb {
+            min: [at[0].min(end[0]) - EPS, at[1].min(end[1]) - EPS],
+            max: [at[0].max(end[0]) + EPS, at[1].max(end[1]) + EPS],
+        };
+        let ray = Ray::new(v(at), v(d));
+        let mut best: Option<(f64, Hit)> = None;
+        for (index, s) in self.surfaces.iter().enumerate() {
+            if s.oneway || !aabb_touch(&reach, &s.aabb) {
+                continue;
+            }
+            let Some(hit) = s
+                .shape
+                .cast_ray_and_get_normal(&s.pose, &ray, max as f32, true)
+            else {
+                continue;
+            };
+            let toi = f64::from(hit.time_of_impact);
+            if toi <= 0.0 || best.as_ref().is_some_and(|(b, _)| *b <= toi) {
+                continue;
+            }
+            best = Some((
+                toi,
+                Hit {
+                    id: s.id,
+                    index,
+                    normal: normalize(p(hit.normal)),
+                    oneway: false,
+                },
+            ));
+        }
+        best
+    }
+
     /// Первая поверхность под точкой `at` не дальше `max` вниз: высота и что за
     /// поверхность. Доски — по [`Filter::platforms`].
     pub fn ray_down(&self, at: [f64; 2], max: f64, f: &Filter) -> Option<(f64, Hit)> {

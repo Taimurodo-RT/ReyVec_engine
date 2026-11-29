@@ -174,6 +174,40 @@
             shapes: [Rect(at: (0.0, 0.0), size: (0.4, 0.05), corner: 0.01, color: "#7a6048", solid: true)],
         ),
 
+        // Наверху слева (9.10): бочкарь на полке бросает бочки, когда герой ближе трёх
+        // метров. Бочки — образец «бочка» (spawn без every: только по скрипту), бросок —
+        // scene.spawn в scripts/barrels.luau. Тяжёлая бочка с разгона ранит.
+        (
+            name: "полка бочкаря",
+            at: (-3.2, 0.5),
+            depth: 2,
+            solids: [(at: (0.0, 0.0), size: (1.2, 0.06))],
+            shapes: [Rect(at: (0.0, 0.0), size: (1.2, 0.06), corner: 0.01, color: "#5a4a3a")],
+        ),
+        (
+            name: "бочкарь",
+            at: (-3.4, 0.68),
+            depth: 2.5,
+            script: "scripts/barrels.luau",
+            dummy: (size: (0.16, 0.3), hp: 3, respawn: 4.0),
+            props: { "дальность": 3.0, "пауза": 2.0 },
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.16, 0.24), corner: 0.05, color: "#7a5a9a"),
+                Circle(at: (0.0, 0.11), r: 0.05, color: "#e8c9a0"),
+            ],
+        ),
+        (
+            name: "бочка",
+            at: (-3.4, 1.0),
+            depth: 2,
+            body: (size: (0.12, 0.12), round: true, density: 3.0, bounce: 0.2, material: Wood),
+            shapes: [
+                Circle(at: (0.0, 0.0), r: 0.06, color: "#9a6a3a"),
+                Rect(at: (0.0, 0.0), size: (0.12, 0.014), color: "#4a3a2a"),
+            ],
+            spawn: (life: 5.0, max: 4),
+        ),
+
         // Слева: два ящика. Обычный берётся руками (C или E), приклеенный — нет.
         (
             name: "ящик",

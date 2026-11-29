@@ -52,10 +52,40 @@ pub enum SceneCommand {
     Push { id: u64, vel: [f64; 2] },
     /// Сигнал скрипту предмета: его `on_signal(me, name, from)`.
     Signal { id: u64, name: String, from: String },
+    /// Новое тело образца выброса `name` (`spawn` в файле сцены).
+    Spawn {
+        name: String,
+        at: [f64; 2],
+        vel: [f64; 2],
+    },
+    /// Звук и (или) частицы готового отклика `cue`.
+    Cue {
+        cue: String,
+        at: [f64; 2],
+        power: f64,
+        dir: f64,
+        sound: bool,
+        burst: bool,
+    },
+    /// Тряска камеры: размах и длительность.
+    Shake { power: f64, time: f64 },
 }
 
+/// Что нашёл луч (`scene.ray`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RayHit {
+    pub at: [f64; 2],
+    pub normal: [f64; 2],
+    pub dist: f64,
+    /// Предмет, если луч попал в предмет сцены (а не, например, в выброшенное тело).
+    pub item: Option<(u64, String)>,
+}
+
+/// Луч в мире столкновений: откуда, куда, как далеко.
+pub type RayFn = Box<dyn Fn([f64; 2], [f64; 2], f64) -> Option<RayHit> + Send>;
+
 /// Вид сцены для скриптов и очередь их команд.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SceneView {
     items: Vec<ViewItem>,
     by_id: HashMap<u64, usize>,
@@ -64,6 +94,20 @@ pub struct SceneView {
     commands: Vec<SceneCommand>,
     /// Имя предмета, чей скрипт сейчас идёт (для `from` у сигнала).
     pub(crate) current: String,
+    /// Имена образцов выброса и откликов (для проверки в `scene.spawn` и `scene.sound`).
+    pub spawners: Vec<String>,
+    pub cues: Vec<&'static str>,
+    /// Луч: ставит движок перед шагом скриптов.
+    pub ray: Option<RayFn>,
+}
+
+impl std::fmt::Debug for SceneView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SceneView")
+            .field("items", &self.items.len())
+            .field("commands", &self.commands)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Общий вид: его держат функции `scene` и движок.
@@ -148,6 +192,23 @@ pub const SCENE_FUNCS: &[(&str, &str)] = &[
     (
         "signal",
         "scene.signal(предмет, \"имя\") — его скрипту on_signal(me, имя, от кого)",
+    ),
+    (
+        "spawn",
+        "scene.spawn(\"образец\", x, y, vx, vy) — новое тело образца с spawn в файле сцены",
+    ),
+    (
+        "sound",
+        "scene.sound(\"hit\", x, y, сила) — звук: step, pickup, jump, land, dash, swing, hit, hurt, puff, wood, metal, stone, rubber",
+    ),
+    (
+        "burst",
+        "scene.burst(\"wood\", x, y, сила, куда) — частицы тех же откликов (куда: -1, 0, 1)",
+    ),
+    ("shake", "scene.shake(размах, секунды) — тряска камеры"),
+    (
+        "ray",
+        "scene.ray(x, y, dx, dy, длина) — луч: { x, y, nx, ny, dist, name, id } или nil",
     ),
 ];
 
@@ -345,6 +406,107 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             view.commands.push(SceneCommand::Signal { id, name, from });
             Ok(())
         })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "spawn",
+        lua.create_function(
+            move |lua, (name, x, y, vx, vy): (String, f64, f64, Option<f64>, Option<f64>)| {
+                let mut view = lock(&v);
+                if !view.spawners.contains(&name) {
+                    return Err(err(
+                        lua,
+                        format!("scene.spawn: нет образца «{name}» (предмета с body и spawn)"),
+                    ));
+                }
+                let (vx, vy) = (vx.unwrap_or(0.0), vy.unwrap_or(0.0));
+                if ![x, y, vx, vy].iter().all(|n| n.is_finite()) {
+                    return Err(err(lua, "scene.spawn: место и скорость — числа".into()));
+                }
+                view.commands.push(SceneCommand::Spawn {
+                    name,
+                    at: [x, y],
+                    vel: [vx, vy],
+                });
+                Ok(())
+            },
+        )?,
+    )?;
+    for (func, sound, burst) in [("sound", true, false), ("burst", false, true)] {
+        let v = Arc::clone(view);
+        scene.set(
+            func,
+            lua.create_function(
+                move |lua, (cue, x, y, power, dir): (String, f64, f64, Option<f64>, Option<f64>)| {
+                    let mut view = lock(&v);
+                    if !view.cues.contains(&cue.as_str()) {
+                        return Err(err(
+                            lua,
+                            format!(
+                                "scene.{func}: нет отклика «{cue}», есть: {}",
+                                view.cues.join(", ")
+                            ),
+                        ));
+                    }
+                    let power = power.unwrap_or(1.0);
+                    let dir = dir.unwrap_or(0.0);
+                    if ![x, y, power, dir].iter().all(|n| n.is_finite()) {
+                        return Err(err(lua, format!("scene.{func}: нужны числа")));
+                    }
+                    view.commands.push(SceneCommand::Cue {
+                        cue,
+                        at: [x, y],
+                        power: power.clamp(0.0, 2.0),
+                        dir: dir.clamp(-1.0, 1.0),
+                        sound,
+                        burst,
+                    });
+                    Ok(())
+                },
+            )?,
+        )?;
+    }
+    let v = Arc::clone(view);
+    scene.set(
+        "shake",
+        lua.create_function(move |lua, (power, time): (f64, Option<f64>)| {
+            let time = time.unwrap_or(0.3);
+            if !(power.is_finite() && time.is_finite()) {
+                return Err(err(lua, "scene.shake: нужны числа".into()));
+            }
+            lock(&v).commands.push(SceneCommand::Shake {
+                power: power.clamp(0.0, 0.2),
+                time: time.clamp(0.0, 3.0),
+            });
+            Ok(())
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "ray",
+        lua.create_function(
+            move |lua, (x, y, dx, dy, len): (f64, f64, f64, f64, Option<f64>)| {
+                let view = lock(&v);
+                let len = len.unwrap_or(10.0).clamp(0.0, 100.0);
+                let Some(ray) = view.ray.as_ref() else {
+                    return Ok(Lv::Nil);
+                };
+                let Some(hit) = ray([x, y], [dx, dy], len) else {
+                    return Ok(Lv::Nil);
+                };
+                let t = lua.create_table()?;
+                t.raw_set("x", hit.at[0])?;
+                t.raw_set("y", hit.at[1])?;
+                t.raw_set("nx", hit.normal[0])?;
+                t.raw_set("ny", hit.normal[1])?;
+                t.raw_set("dist", hit.dist)?;
+                if let Some((id, name)) = hit.item {
+                    t.raw_set("id", id as f64)?;
+                    t.raw_set("name", name)?;
+                }
+                Ok(Lv::Table(t))
+            },
+        )?,
     )?;
     scene.set_readonly(true);
     lua.globals().raw_set("scene", scene)

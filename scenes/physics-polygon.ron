@@ -43,7 +43,7 @@
 //   repeat: (count: N, step: (dx, dy), rows: M, row_step: (dx, dy), shrink: 1,
 //     colors: [...]) — N копий предмета с шагом (и M рядов; shrink — на сколько каждый
 //     ряд короче: так получается пирамида). Копии зовутся «имя 1», «имя 2»...
-//   spawn: (every: секунд, speed: (vx, vy), spread, life: секунд, max: N, width) —
+//   spawn: (every: секунд, speed: (vx, vy), spread, life: секунд, max: N, width) — (без every — появляется только по скрипту, scene.spawn) —
 //     предмет-образец: раз в every секунд вылетает новое такое же тело.
 (
     format: "reyvec-scene",
