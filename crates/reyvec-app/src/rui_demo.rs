@@ -1110,6 +1110,11 @@ mod tests {
         s.set_text("settings.theme", "Forge");
         s.set_number("settings.audio.volume", 0.4);
         s.set_flag("settings.audio.music", true);
+        // Меню уходит вниз, «Настройки» въезжают справа (И.6д).
+        assert!(s.draw([1920.0, 1080.0]).targets.is_empty());
+        for _ in 0..3 {
+            s.advance(1.0);
+        }
         let draw = s.draw([1920.0, 1080.0]);
         assert!(!draw.quads.is_empty());
         let bound: Vec<&str> = draw
@@ -1236,6 +1241,10 @@ mod tests {
     /// Имена кнопок меню паузы в кадре.
     fn pause_buttons(demo: &mut RuiDemo) -> Vec<(String, [f32; 4])> {
         let s = demo.pause.screen.as_mut().unwrap();
+        // Прежний экран успевает уйти, новый — въехать (И.6д).
+        for _ in 0..3 {
+            s.advance(1.0);
+        }
         s.draw([1920.0, 1080.0])
             .targets
             .iter()

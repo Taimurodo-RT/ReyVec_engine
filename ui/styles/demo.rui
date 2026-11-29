@@ -25,7 +25,10 @@ style Button {
     .radius(var(radius))
     .font(26)
     .transition(0.12)             // наведение и нажатие перетекают плавно (И.4б)
-    .hover    { .background(frame("images/plate_hover.png", slice: 16)).color(var(accent)).glow(var(glow), 14) }
+    .hover    {
+        .background(frame("images/plate_hover.png", slice: 16)).color(var(accent)).glow(var(glow), 14)
+        .animation(Breathe, 1.6, repeat)   // под мышью свечение дышит (И.6д)
+    }
     .pressed  { .background(frame("images/plate_down.png", slice: 16)) }
     .focus    { .border(var(accent), 2) }
     .disabled { .opacity(0.4) }
@@ -57,9 +60,18 @@ style Row { .font(26) }
 style title { .font(56).color(var(accent)) }
 style hint { .font(20).color(var(muted)) }
 
+// Анимации с ключевыми кадрами (И.6д): в каждом кадре — как блок выглядит в этот миг
+// пути, от 0% до 100%. Кадра 0% или 100% нет — там блок такой, как без анимации.
+// В кадрах — только то, что меняется плавно: цвета, прозрачность, тень, свечение и
+// сдвиг .offset. Блок играет анимацию модификатором .animation(Имя, секунды):
+// repeat — по кругу, delay: 0.2 — с задержкой.
+animation Breathe { 50% { .glow(var(glow), 30) } }
+animation Float   { 50% { .offset(y: -6) } }
+
 // Внутри экранов Demo и Settings столбцы шире и просторнее.
 // .enter — как окно появляется, когда экран открыли: меню поднимается снизу,
-// «Настройки» въезжают справа.
+// «Настройки» въезжают справа. Уходит экран тем же путём обратно (И.6д), потом
+// появляется следующий.
 style Demo {
     Column.menu { .width(420).enter(bottom, 0.3) }
 }
