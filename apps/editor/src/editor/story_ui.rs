@@ -1023,6 +1023,7 @@ impl StoryUi {
                         stages: vec![new_stage("nachalo")],
                         rewards: Vec::new(),
                         fail_when: String::new(),
+                        start_on: None,
                     },
                 );
                 s.files
@@ -2085,6 +2086,7 @@ impl StoryUi {
                         id: gid,
                         text: String::new(),
                         count: 1,
+                        on: None,
                     });
                     changed = true;
                 }

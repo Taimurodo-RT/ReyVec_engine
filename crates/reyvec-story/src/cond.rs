@@ -24,6 +24,8 @@ pub struct Conditions {
     lua: Lua,
     /// Имена персонажей: у каждого есть `memory.<имя>` и `relation.<имя>` (Сю.9).
     pub(crate) characters: Vec<String>,
+    /// Имена заданий: у каждого есть `quest.<имя>`, и у не начатого — `state = "none"`.
+    pub(crate) quests: Vec<String>,
     compiled: HashMap<String, Result<Function, String>>,
     left: Arc<AtomicU32>,
 }
@@ -52,6 +54,7 @@ impl Conditions {
         Self {
             lua,
             characters: Vec::new(),
+            quests: Vec::new(),
             compiled: HashMap::new(),
             left,
         }
@@ -117,6 +120,12 @@ impl Conditions {
             }
         }
         let quests = self.lua.create_table()?;
+        for id in &self.quests {
+            let t = self.lua.create_table()?;
+            t.raw_set("state", "none")?;
+            t.raw_set("stage", "")?;
+            quests.raw_set(id.as_str(), t)?;
+        }
         for (id, q) in &state.quests {
             let t = self.lua.create_table()?;
             t.raw_set("state", q.status.name())?;

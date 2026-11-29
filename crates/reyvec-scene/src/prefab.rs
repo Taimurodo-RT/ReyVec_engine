@@ -137,6 +137,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         start,
         counter,
         part: _,
+        story,
     } = inst;
     macro_rules! take {
         ($($f:ident),* $(,)?) => {
@@ -151,7 +152,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         name, at, depth, angle, scale, shadow, opacity, shapes, lights, objects, spin, swing, bob,
         pictures, morphs, solids, tiles, player, strike, dummy, bone, script, touch, body, joints,
         soft, repeat, spawn, layer, zone, button, door, timer, wires, path, checkpoint, start,
-        counter,
+        counter, story,
     );
     out.props.extend(props);
     for t in tags {

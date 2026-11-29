@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 pub use check::Problem;
-pub use format::{Character, Dialog, LineSettings, Node, Quest, Value, VarsFile, View};
+pub use format::{Character, Dialog, LineSettings, Node, Quest, SceneEvent, Value, VarsFile, View};
 pub use play::{Generated, Shown, ShownChoice, Step, Talk};
 pub use quest::{QuestState, Status};
 
@@ -66,6 +66,10 @@ pub const EXAMPLE: &[(&str, &str)] = &[
     (
         "quests/mech.ron",
         include_str!("../../../story/quests/mech.ron"),
+    ),
+    (
+        "quests/dver.ron",
+        include_str!("../../../story/quests/dver.ron"),
     ),
     ("lang/en.ron", include_str!("../../../story/lang/en.ron")),
 ];
@@ -287,6 +291,11 @@ impl Story {
     /// Истинно ли условие Luau при этом состоянии.
     pub fn eval(&mut self, expr: &str, state: &State) -> Result<bool, String> {
         self.conds.eval(expr, state)
+    }
+
+    /// Разбирается ли условие (без проверки имён переменных: они видны только при счёте).
+    pub fn check_cond(&mut self, expr: &str) -> Result<(), String> {
+        self.conds.compile(expr)
     }
 
     /// Текст по ключу на языке состояния; нет перевода — основной текст.

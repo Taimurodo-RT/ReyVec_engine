@@ -56,6 +56,7 @@ impl std::fmt::Display for Problem {
 pub fn check(story: &mut Story) -> Vec<Problem> {
     let mut out = Vec::new();
     story.conds.characters = story.characters.keys().cloned().collect();
+    story.conds.quests = story.quests.keys().cloned().collect();
     check_vars(story, &mut out);
     for c in story.characters.values() {
         for whom in c.relations.keys() {
@@ -592,7 +593,21 @@ fn check_quests(story: &mut Story, out: &mut Vec<Problem>) {
                         format!("у цели «{}» count 0", g.id),
                     ));
                 }
+                if let Some(e) = &g.on
+                    && (e.signal.trim().is_empty() || e.from.trim().is_empty())
+                {
+                    out.push(Problem::error(
+                        file,
+                        &s.id,
+                        format!("у цели «{}» в on пустой signal или from", g.id),
+                    ));
+                }
             }
+        }
+        if let Some(e) = &q.start_on
+            && (e.signal.trim().is_empty() || e.from.trim().is_empty())
+        {
+            out.push(Problem::error(file, "start_on", "пустой signal или from"));
         }
     }
 }

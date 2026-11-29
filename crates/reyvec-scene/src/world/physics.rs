@@ -163,12 +163,17 @@ fn hands(
             continue;
         }
         // «Взять» — только у управляемого героя (9.13б).
-        if let Some(down) = grab.filter(|_| p.controlled)
-            && let Some(HandsEvent::Threw { vel, .. }) = hands.press(&mut phys.physics, &who, down)
-        {
-            let at = [p.body.pos[0] as f32, p.body.pos[1] as f32];
-            let dir = vel[0].signum() as f32;
-            events.list.push_back((step, GameEvent::Swing { at, dir }));
+        if let Some(down) = grab.filter(|_| p.controlled) {
+            match hands.press(&mut phys.physics, &who, down) {
+                Some(HandsEvent::Threw { vel, .. }) => {
+                    let at = [p.body.pos[0] as f32, p.body.pos[1] as f32];
+                    let dir = vel[0].signum() as f32;
+                    events.list.push_back((step, GameEvent::Swing { at, dir }));
+                }
+                // Поднял или взялся тянуть: сигнал `Taken` на следующем шаге (9.14).
+                Some(HandsEvent::Took { body, .. }) => phys.taken.push(body),
+                _ => {}
+            }
         }
         hands.step(&mut phys.physics, &who, dt);
     }

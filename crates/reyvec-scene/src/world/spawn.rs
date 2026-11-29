@@ -343,8 +343,22 @@ impl Spawner<'_> {
                 left: t.every,
             });
         }
-        if !n.wires.is_empty() {
-            self.world.entity_mut(me).insert(Sender::of(n));
+        // Сюжет слушает предмет (9.14): нужны те же перемены, что и проводам.
+        let heard = !n.name.is_empty() && self.world.resource::<StoryEars>().0.contains(&n.name);
+        if !n.wires.is_empty() || heard {
+            self.world.entity_mut(me).insert(Sender::of(n, heard));
+        }
+        if !n.story.is_empty() {
+            self.world.entity_mut(me).insert(StoryLinks::of(&n.story));
+            let shows = |a: crate::WireAction| {
+                matches!(a, crate::WireAction::Hide | crate::WireAction::Show)
+            };
+            if n.story
+                .iter()
+                .any(|l| shows(l.action) || l.otherwise.is_some_and(shows))
+            {
+                self.world.entity_mut(me).insert(Dynamic);
+            }
         }
         if n.props.get("hidden").and_then(crate::Prop::flag) == Some(true) {
             self.world.entity_mut(me).insert((Hidden, Dynamic));

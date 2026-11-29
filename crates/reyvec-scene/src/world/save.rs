@@ -401,6 +401,10 @@ impl SceneWorld {
         let soft = res.physics.soft_surfaces(SOFT_IDS);
         res.surfaces.extend(soft);
         w.resource_mut::<Logic>().clear_delayed();
+        let mut q = w.query::<&mut StoryLinks>();
+        for mut l in q.iter_mut(w) {
+            l.forget();
+        }
         Ok(())
     }
 }
