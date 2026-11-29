@@ -762,6 +762,9 @@ pub(crate) struct Demo {
     /// Картинки экранов интерфейса в мире (И.7): имя экрана и номер картинки в общем
     /// списке текстур. Их получают материалы экранов сцены вместо заглушки.
     world_screens: Vec<(String, u32)>,
+    /// Момент, в котором сцена «3D» нарисована в последний раз (для мыши по экранам в
+    /// мире, И.7б). `None` — последний кадр был не сценой из файла «3D».
+    space_time: Option<f32>,
     /// Кирпичи поля моделей сцены «3D» (8.15): кирпич сцены и его картинка (None — не
     /// загрузилась, модель без тени).
     space_bricks: Vec<(reyvec_sdf::brick3d::BrickRef, Option<TextureId>)>,
@@ -1232,6 +1235,7 @@ impl Demo {
             space_mesh_color: [vk::Pipeline::null(); 3],
             space_textures: Vec::new(),
             world_screens: Vec::new(),
+            space_time: None,
             space_bricks: Vec::new(),
             space_plane_shadows: false,
             mesh_counts,
@@ -2019,6 +2023,21 @@ impl Demo {
             .iter()
             .map(|s| (s.ui.clone(), s.pixels))
             .collect()
+    }
+
+    /// Экран интерфейса в мире под точкой картинки сцены `screen` (x, y от −1 до 1,
+    /// y вверх; И.7б): имя экрана и точка на его картинке в пикселях. `aspect` —
+    /// ширина картинки сцены, делённая на высоту.
+    pub fn space_screen_at(&self, screen: [f32; 2], aspect: f32) -> Option<(String, [f32; 2])> {
+        let time = self.space_time?;
+        let (origin, dir) = self.space_camera.ray(screen, aspect);
+        let hit = self.space.screen_at(time, origin, dir)?;
+        let s = &self.space.screens[hit.screen];
+        let px = [
+            hit.uv[0] * s.pixels[0] as f32,
+            hit.uv[1] * s.pixels[1] as f32,
+        ];
+        Some((s.ui.clone(), px))
     }
 
     /// Сколько предметов в сцене «3D».
@@ -4205,6 +4224,7 @@ impl Demo {
                 if let Some(edit) = self.level_edit {
                     edit(&mut self.file_scene);
                 }
+                self.space_time = None;
                 let (made, inline) = self.level_frame(ctx, res);
                 baked_inline = inline;
                 let mut frame = made.frame;
@@ -4219,6 +4239,7 @@ impl Demo {
                 self.space.plane_shadows = self.space_plane_shadows;
                 // Пока копит эталон 3D, сцена стоит: иначе сумма сбрасывалась бы каждый кадр.
                 let time = self.path_ref.time(time);
+                self.space_time = Some(time);
                 (self.space.frame(time), None)
             };
             if level {

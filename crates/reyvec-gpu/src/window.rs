@@ -663,6 +663,27 @@ impl WindowRenderer {
             .map_or_else(Vec::new, Demo::space_screens)
     }
 
+    /// Экран интерфейса в мире под мышью (И.7б): `cursor` — точка окна в пикселях.
+    /// Имя экрана (`ui` у `Screen`) и точка на его картинке в пикселях, если мышь над
+    /// экраном сцены «3D» и его ничто не заслоняет.
+    pub fn world_screen_at(&self, cursor: [f32; 2]) -> Option<(String, [f32; 2])> {
+        if self.scene != DemoScene::Space {
+            return None;
+        }
+        let rect = self
+            .view_rect()
+            .unwrap_or([0, 0, self.extent.width, self.extent.height]);
+        let (w, h) = (rect[2].max(1) as f32, rect[3].max(1) as f32);
+        let x = (cursor[0] - rect[0] as f32) / w;
+        let y = (cursor[1] - rect[1] as f32) / h;
+        if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            return None;
+        }
+        self.demo
+            .as_ref()?
+            .space_screen_at([x * 2.0 - 1.0, 1.0 - y * 2.0], w / h)
+    }
+
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
         self.demo.as_ref().map_or(0, Demo::space_objects)

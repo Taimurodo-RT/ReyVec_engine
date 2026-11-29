@@ -9,7 +9,8 @@ head {
     theme("themes/base")
 }
 
-style Phone {
+// Фон всех экранов телефона.
+style phone {
     .padding(36, 32)
     .background(gradient(#24304C, #0B0F1A))
     .color(var(text))
@@ -50,10 +51,48 @@ screen Phone {
             Rect().class(app)
         }
         Rect().height(24)
-        // Кнопки нажимаются мышью прямо по экрану в мире — это следующий шаг (И.7б).
-        Button("Позвонить кузнецу")
-        Button("Карта кузницы")
+        // Кнопки нажимаются мышью прямо по экрану в мире (И.7б): навести и щёлкнуть
+        // левой кнопкой. После щелчка Tab выбирает кнопку, Enter нажимает, Esc отпускает.
+        Button("Позвонить кузнецу") { open(Call) }
+        Button("Карта кузницы") { open(Map) }
         Rect().height(20)
     }
     .size(100%, 100%)
+    .class(phone)
+}
+
+// Звонок: открывается кнопкой «Позвонить кузнецу», back() возвращает назад.
+screen Call {
+    Column(spacing: 18, align: stretch) {
+        Rect().height(120)
+        Text("Звоним…").font(30).color(var(muted)).align(center)
+        Text("Кузнец Борис").font(64).align(center)
+        Spacer()
+        Button("Положить трубку") { back() }.background(#B3362C)
+        Rect().height(20)
+    }
+    .size(100%, 100%)
+    .class(phone)
+}
+
+// Карта: пока просто клетки цехов.
+screen Map {
+    Column(spacing: 18, align: stretch) {
+        Text("Карта кузницы").font(40)
+        Row(spacing: 12, justify: center) {
+            Rect().class(app)
+            Rect().class(app)
+            Rect().class(app)
+        }
+        Row(spacing: 12, justify: center) {
+            Rect().class(app)
+            Rect().class(app)
+            Rect().class(app)
+        }
+        Spacer()
+        Button("Назад") { back() }
+        Rect().height(20)
+    }
+    .size(100%, 100%)
+    .class(phone)
 }

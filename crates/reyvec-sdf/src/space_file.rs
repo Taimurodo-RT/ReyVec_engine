@@ -226,7 +226,25 @@ pub struct WorldScreen {
     pub ui: String,
     pub pixels: [u32; 2],
     pub texture: u32,
+    /// Номер модели экрана в сцене: где он стоит и как повёрнут (для мыши, И.7б).
+    mesh: usize,
+    /// Ширина и высота экрана, м.
+    size: [f32; 2],
 }
+
+/// Куда в экран интерфейса в мире смотрит луч (И.7б).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenHit {
+    /// Номер экрана в [`SpaceScene::screens`].
+    pub screen: usize,
+    /// Точка на картинке экрана: (0, 0) — левый верхний угол, (1, 1) — правый нижний.
+    pub uv: [f32; 2],
+    /// Расстояние от начала луча, м.
+    pub distance: f32,
+}
+
+/// Дальше луч мыши экраны в мире не ищет, м.
+const SCREEN_REACH: f32 = 200.0;
 
 /// Больше точек по стороне у картинки экрана в мире не бывает.
 pub const MAX_SCREEN_PIXELS: u32 = 2048;
@@ -509,6 +527,8 @@ impl SpaceScene {
                         ui: ui.clone(),
                         pixels,
                         texture,
+                        mesh: meshes.len(),
+                        size: *size,
                     });
                     materials.push(Material3 {
                         color: [1.0; 3],
@@ -766,6 +786,116 @@ impl SpaceScene {
     }
 }
 
+impl SpaceScene {
+    /// Экран интерфейса в мире, в который первым упирается луч из `origin` по `dir`
+    /// (длины 1) в момент `time` (И.7б: мышь по экрану). Экран виден только спереди
+    /// (со стороны +z модели). Если раньше экрана луч упирается в другой предмет или
+    /// модель, попадания нет: через стену кнопки не нажимаются.
+    pub fn screen_at(&self, time: f32, origin: Vec3, dir: Vec3) -> Option<ScreenHit> {
+        if self.screens.is_empty() {
+            return None;
+        }
+        let mut best: Option<ScreenHit> = None;
+        for (i, s) in self.screens.iter().enumerate() {
+            let Some(m) = self.meshes.get(s.mesh) else {
+                continue;
+            };
+            let e = &m.entry;
+            let at = Vec3::from(e.at) + motion_offset(&e.bob, &e.circle, time);
+            let r = rotation([0, 1, 2].map(|k| e.turn[k] + e.spin[k] * time));
+            // Луч в координатах экрана: экран лежит в z = 0 и смотрит в +z.
+            let o = r.transpose() * (origin - at);
+            let d = r.transpose() * dir;
+            if d.z >= -1e-6 || o.z <= 0.0 {
+                continue;
+            }
+            let t = -o.z / d.z;
+            if t > SCREEN_REACH || best.is_some_and(|b| b.distance <= t) {
+                continue;
+            }
+            let p = o + d * t;
+            let (w, h) = (s.size[0], s.size[1]);
+            let uv = [(p.x + w * 0.5) / w, (h * 0.5 - p.y) / h];
+            if (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]) {
+                best = Some(ScreenHit {
+                    screen: i,
+                    uv,
+                    distance: t,
+                });
+            }
+        }
+        let hit = best?;
+        let own = self.screens[hit.screen].mesh;
+        (!self.blocked(time, origin, dir, hit.distance, own)).then_some(hit)
+    }
+
+    /// Упирается ли луч во что-нибудь, кроме модели `skip`, ближе `reach` (чуть ближе:
+    /// корпус за экраном не в счёт).
+    fn blocked(&self, time: f32, origin: Vec3, dir: Vec3, reach: f32, skip: usize) -> bool {
+        let reach = reach - 0.002;
+        let frame = self.frame(time);
+        // Модели: честное пересечение с треугольниками (экраны — тоже модели).
+        let mut part = 0;
+        for (n, mesh) in self.meshes.iter().enumerate() {
+            let parts = &frame.meshes[part..part + mesh.parts.len()];
+            part += mesh.parts.len();
+            if n == skip {
+                continue;
+            }
+            let hit = parts
+                .iter()
+                .flat_map(|p| &p.triangles)
+                .any(|t| ray_triangle(origin, dir, t).is_some_and(|d| d > 0.0 && d < reach));
+            if hit {
+                return true;
+            }
+        }
+        // Формы SDF: шаги по расстоянию до ближайшей формы.
+        if frame.shapes.is_empty() {
+            return false;
+        }
+        let mut t = 0.0;
+        for _ in 0..256 {
+            if t >= reach {
+                return false;
+            }
+            let p = origin + dir * t;
+            let d = frame
+                .shapes
+                .iter()
+                .map(|s| s.distance(p))
+                .fold(f32::INFINITY, f32::min);
+            if d < 0.001 {
+                return true;
+            }
+            t += d;
+        }
+        false
+    }
+}
+
+/// Пересечение луча с треугольником (Мёллер — Трумбор): расстояние вдоль луча.
+fn ray_triangle(origin: Vec3, dir: Vec3, t: &[Vec3; 3]) -> Option<f32> {
+    let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = origin - t[0];
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = dir.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    Some(e2.dot(q) * inv)
+}
+
 impl SpaceFrame {
     /// Формы с `hide[i] == true` глаз больше не видит (8.20б): их рисуют сетки, а тени и
     /// затенение в углах по-прежнему считаются по формам — они переходят в заменители
@@ -899,6 +1029,54 @@ mod tests {
                 .unwrap_err()
                 .contains("свой материал")
         );
+    }
+
+    /// Луч мыши находит точку на экране в мире (И.7б), а сквозь стену — нет.
+    #[test]
+    fn ray_finds_the_point_on_a_screen() {
+        let text = r#"(
+            format: "reyvec-space",
+            version: 1,
+            materials: [(name: "камень", color: (0.5, 0.5, 0.5))],
+            lamps: [],
+            objects: [],
+            meshes: [
+                (name: "табло", at: (0.0, 1.0, 0.0), mesh: Screen(ui: "board", size: (2.0, 1.0))),
+            ],
+        )"#;
+        let scene = SpaceScene::parse(text).unwrap();
+        let eye = Vec3::new(0.0, 1.0, 3.0);
+        // В середину.
+        let hit = scene.screen_at(0.0, eye, Vec3::NEG_Z).unwrap();
+        assert_eq!(hit.screen, 0);
+        assert!((hit.uv[0] - 0.5).abs() < 1e-4 && (hit.uv[1] - 0.5).abs() < 1e-4);
+        assert!((hit.distance - 3.0).abs() < 1e-4);
+        // В левый верхний угол: x −0.9, y +0.4 от середины.
+        let to = Vec3::new(-0.9, 1.4, 0.0);
+        let hit = scene.screen_at(0.0, eye, (to - eye).normalize()).unwrap();
+        assert!((hit.uv[0] - 0.05).abs() < 1e-3 && (hit.uv[1] - 0.1).abs() < 1e-3);
+        // Мимо и сзади.
+        assert!(scene.screen_at(0.0, eye, Vec3::Z).is_none());
+        let to = Vec3::new(1.5, 1.0, 0.0);
+        assert!(scene.screen_at(0.0, eye, (to - eye).normalize()).is_none());
+        let back = Vec3::new(0.0, 1.0, -3.0);
+        assert!(
+            scene.screen_at(0.0, back, Vec3::Z).is_none(),
+            "сзади экран не нажимается"
+        );
+        // Стена из формы SDF и стена-модель между глазом и экраном.
+        for wall in [
+            r#"objects: [(name: "стена", material: "камень", at: (0.0, 1.0, 1.5), shape: Box(size: (3.0, 3.0, 0.1)))],"#,
+            r#"objects: [], meshes: [(name: "стена", material: "камень", at: (0.0, 1.0, 1.5), mesh: Block(size: (3.0, 3.0, 0.1))),"#,
+        ] {
+            let walled = if wall.contains("meshes") {
+                text.replace("objects: [],\n            meshes: [", wall)
+            } else {
+                text.replace("objects: [],", wall)
+            };
+            let scene = SpaceScene::parse(&walled).unwrap();
+            assert!(scene.screen_at(0.0, eye, Vec3::NEG_Z).is_none(), "{wall}");
+        }
     }
 
     /// Пример экранов в мире (И.7а, `scenes/3d/screens.ron`): телефон и табло.

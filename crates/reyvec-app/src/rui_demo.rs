@@ -395,6 +395,12 @@ pub(crate) struct RuiDemo {
     /// Экраны интерфейса в мире (И.7): имя (`ui` у `Screen` сцены), размер картинки и
     /// экран `ui/<имя>.rui`.
     world: Vec<(String, [u32; 2], Page)>,
+    /// Мышь по экранам в мире (И.7б): где она в окне, над каким экраном, на каком
+    /// нажата кнопка мыши и какой экран получает Tab и Enter (по нему щёлкнули).
+    cursor: Option<[f32; 2]>,
+    world_hover: Option<String>,
+    world_pressed: Option<String>,
+    world_focus: Option<String>,
 }
 
 impl RuiDemo {
@@ -416,6 +422,10 @@ impl RuiDemo {
             scripts_checked: Instant::now(),
             requests: Vec::new(),
             world: Vec::new(),
+            cursor: None,
+            world_hover: None,
+            world_pressed: None,
+            world_focus: None,
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -456,8 +466,9 @@ impl RuiDemo {
     }
 
     /// Действия нажатой кнопки по порядку: команды движка — здесь, остальное — функции
-    /// Luau. `open` и `back` экран уже сделал сам.
-    fn run(&mut self, actions: &[UiAction]) {
+    /// Luau. `open` и `back` экран уже сделал сам. `world` — кнопка на экране в мире с
+    /// этим номером (И.7б), `None` — в меню F3.
+    fn run(&mut self, actions: &[UiAction], world: Option<usize>) {
         for a in actions {
             if a.is_command() {
                 if !matches!(a.name.as_str(), "open" | "back") {
@@ -473,15 +484,25 @@ impl RuiDemo {
                 } else {
                     format!(" Есть: {}.", known.join(", "))
                 };
-                self.demo
-                    .show_text(&format!("demo.rui, {}: {e}.{hint}", a.pos));
+                let page = self.page_mut(world);
+                let text = format!("{}, {}: {e}.{hint}", page.file, a.pos);
+                page.show_text(&text);
             }
-            self.drain();
+            self.drain(world);
         }
     }
 
-    /// Команды, которые функции Luau сложили в `sink`.
-    fn drain(&mut self) {
+    /// Экран, чья кнопка нажата: в мире с номером `world` или меню F3.
+    fn page_mut(&mut self, world: Option<usize>) -> &mut Page {
+        match world.and_then(|i| self.world.get_mut(i)) {
+            Some((_, _, page)) => page,
+            None => &mut self.demo,
+        }
+    }
+
+    /// Команды, которые функции Luau сложили в `sink`. `ui.open` и `ui.back` листают
+    /// экран, чья кнопка нажата (`world`, как у [`Self::run`]).
+    fn drain(&mut self, world: Option<usize>) {
         let got = match self.sink.lock() {
             Ok(mut q) => std::mem::take(&mut *q),
             Err(_) => return,
@@ -490,7 +511,8 @@ impl RuiDemo {
             match name.split_once('.') {
                 Some(("ui", n)) => {
                     let n = n.to_owned();
-                    if let ("open" | "back", Some(screen)) = (n.as_str(), self.demo.screen.as_mut())
+                    if let ("open" | "back", Some(screen)) =
+                        (n.as_str(), self.page_mut(world).screen.as_mut())
                     {
                         let ok = if n == "open" {
                             match args.first() {
@@ -763,7 +785,17 @@ impl RuiDemo {
         shift: bool,
         pause: bool,
     ) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some([position.x as f32, position.y as f32]);
+            }
+            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            _ => {}
+        }
         if self.demo_event(event, offset, shift) {
+            return true;
+        }
+        if self.world_event(event, shift) {
             return true;
         }
         pause && self.pause_open && self.pause.ready() && self.pause_event(event, offset)
@@ -827,7 +859,7 @@ impl RuiDemo {
         };
         let UiEvent::Click { name, actions } = event;
         tracing::info!("интерфейс: нажата кнопка «{name}»");
-        self.run(&actions);
+        self.run(&actions, None);
         true
     }
 
@@ -933,6 +965,136 @@ impl RuiDemo {
                     .map(|layer| (name.as_str(), *pixels, layer))
             })
             .collect()
+    }
+}
+
+impl RuiDemo {
+    /// Где мышь в окне (пиксели), если она над окном. По ней игра ищет экран в мире под
+    /// мышью ([`Self::world_pointer`]).
+    pub(crate) fn cursor(&self) -> Option<[f32; 2]> {
+        // Над меню F3 мышь принадлежит меню, а не экранам за ним.
+        let over_menu = self.shown
+            && self
+                .demo
+                .screen
+                .as_ref()
+                .is_some_and(UiScreen::pointer_over);
+        if over_menu { None } else { self.cursor }
+    }
+
+    /// Мышь над экраном в мире `hit` (имя и точка на его картинке в пикселях) или ни над
+    /// каким (И.7б). Звать каждый кадр: экран мог уехать из-под неподвижной мыши.
+    pub(crate) fn world_pointer(&mut self, hit: Option<(String, [f32; 2])>) {
+        let name = hit.as_ref().map(|(n, _)| n.as_str());
+        for (n, _, page) in &mut self.world {
+            let Some(screen) = page.screen.as_mut() else {
+                continue;
+            };
+            match &hit {
+                Some((to, p)) if to == n => {
+                    screen.pointer_move(*p);
+                }
+                // Ползунок тянется и когда мышь сошла с экрана.
+                _ if self.world_pressed.as_deref() == Some(n.as_str()) => {}
+                _ if self.world_hover.as_deref() == Some(n.as_str()) => screen.pointer_leave(),
+                _ => {}
+            }
+        }
+        self.world_hover = name.map(ToOwned::to_owned);
+    }
+
+    /// Кнопки мыши и клавиши для экранов в мире (И.7б). Левая кнопка над экраном —
+    /// его (камера в этот раз не смотрит вокруг), и экран получает Tab, Shift+Tab и
+    /// Enter, пока не щёлкнут мимо или не нажмут Esc. Стрелки остаются полёту.
+    fn world_event(&mut self, event: &WindowEvent, shift: bool) -> bool {
+        match event {
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => self.world_button(*state == ElementState::Pressed),
+            WindowEvent::KeyboardInput { event: key, .. }
+                if key.state == ElementState::Pressed && self.world_focus.is_some() =>
+            {
+                match &key.logical_key {
+                    Key::Named(NamedKey::Escape) => {
+                        self.world_focus = None;
+                        true
+                    }
+                    Key::Named(NamedKey::Tab) if shift => self.world_key(UiKey::Prev),
+                    Key::Named(NamedKey::Tab) => self.world_key(UiKey::Next),
+                    Key::Named(NamedKey::Enter) => self.world_key(UiKey::Activate),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Левая кнопка мыши нажата (`down`) или отпущена. `true` — это нажатие экрана в
+    /// мире, не камеры.
+    fn world_button(&mut self, down: bool) -> bool {
+        if down {
+            self.world_focus = None;
+            let Some(name) = self.world_hover.clone() else {
+                return false;
+            };
+            let Some(screen) = self.world_screen(&name) else {
+                return false;
+            };
+            screen.pointer_down();
+            self.world_focus = Some(name.clone());
+            self.world_pressed = Some(name);
+            return true;
+        }
+        let Some(name) = self.world_pressed.take() else {
+            return false;
+        };
+        let hover = self.world_hover.as_deref() == Some(name.as_str());
+        let Some(screen) = self.world_screen(&name) else {
+            return true;
+        };
+        let e = screen.pointer_up();
+        if !hover {
+            screen.pointer_leave();
+        }
+        self.world_click(&name, e);
+        true
+    }
+
+    /// Клавиша экрану в мире, по которому щёлкнули последним.
+    fn world_key(&mut self, key: UiKey) -> bool {
+        let Some(name) = self.world_focus.clone() else {
+            return false;
+        };
+        let Some(screen) = self.world_screen(&name) else {
+            return false;
+        };
+        let e = screen.key(key);
+        self.world_click(&name, e);
+        true
+    }
+
+    /// Действия нажатой на экране в мире кнопки.
+    fn world_click(&mut self, name: &str, event: Option<UiEvent>) {
+        let Some(UiEvent::Click {
+            name: button,
+            actions,
+        }) = event
+        else {
+            return;
+        };
+        tracing::info!("интерфейс: на экране «{name}» в мире нажата кнопка «{button}»");
+        let at = self.world.iter().position(|(n, _, _)| n == name);
+        self.run(&actions, at);
+    }
+
+    /// Экран в мире по имени, если он прочитан без ошибок.
+    fn world_screen(&mut self, name: &str) -> Option<&mut UiScreen> {
+        self.world
+            .iter_mut()
+            .find(|(n, _, page)| n == name && page.ready())
+            .and_then(|(_, _, page)| page.screen.as_mut())
     }
 }
 
@@ -1159,6 +1321,63 @@ mod tests {
         assert_eq!(s.current(), "Phone");
     }
 
+    /// Мышь по экрану телефона в мире (И.7б): кнопка открывает звонок, «Положить
+    /// трубку» возвращает; Tab и Enter — после щелчка по экрану.
+    #[test]
+    fn world_screen_buttons_press_with_the_mouse() {
+        let wanted = vec![("phone".to_owned(), [540, 1170])];
+        let mut demo = RuiDemo::new();
+        let button = |demo: &mut RuiDemo, label: &str| {
+            for _ in 0..3 {
+                demo.world_frame(&wanted);
+                demo.world[0].2.screen.as_mut().unwrap().advance(1.0);
+            }
+            let world = demo.world_frame(&wanted);
+            let (_, _, (draw, _, _)) = &world[0];
+            let t = draw.targets.iter().find(|t| t.name == label).unwrap();
+            [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5]
+        };
+        let current = |demo: &RuiDemo| {
+            demo.world[0]
+                .2
+                .screen
+                .as_ref()
+                .unwrap()
+                .current()
+                .to_owned()
+        };
+        let at = button(&mut demo, "Позвонить кузнецу");
+        // Мимо экрана нажатие — камере.
+        demo.world_pointer(None);
+        assert!(!demo.world_button(true));
+        assert!(!demo.world_button(false));
+        demo.world_pointer(Some(("phone".to_owned(), at)));
+        assert!(demo.world_button(true));
+        assert!(demo.world_button(false));
+        assert_eq!(current(&demo), "Call");
+        let at = button(&mut demo, "Положить трубку");
+        demo.world_pointer(Some(("phone".to_owned(), at)));
+        assert!(demo.world_button(true));
+        // Мышь съехала с кнопки, пока зажата: не нажатие.
+        demo.world_pointer(Some(("phone".to_owned(), [5.0, 5.0])));
+        assert!(demo.world_button(false));
+        assert_eq!(current(&demo), "Call");
+        demo.world_pointer(Some(("phone".to_owned(), at)));
+        demo.world_button(true);
+        demo.world_button(false);
+        assert_eq!(current(&demo), "Phone");
+        // Клавиши: экран получил фокус щелчком.
+        button(&mut demo, "Карта кузницы");
+        demo.world_pointer(None);
+        assert!(demo.world_key(UiKey::Next));
+        assert!(demo.world_key(UiKey::Next));
+        assert!(demo.world_key(UiKey::Activate));
+        assert_eq!(current(&demo), "Map");
+        // Щелчок мимо отпускает фокус.
+        assert!(!demo.world_button(true));
+        assert!(!demo.world_key(UiKey::Next));
+    }
+
     #[test]
     fn built_in_settings_open_and_go_back() {
         let mut s = built_in("demo.rui");
@@ -1228,13 +1447,13 @@ mod tests {
             args,
             pos: Default::default(),
         };
-        demo.run(&[action("new_game", Vec::new())]);
+        demo.run(&[action("new_game", Vec::new())], None);
         assert_eq!(
             demo.take_requests(),
             vec![Request::World(DebugCommand::Respawn)]
         );
         assert!(!demo.shown, "меню закрылось");
-        demo.run(&[action("quit", Vec::new())]);
+        demo.run(&[action("quit", Vec::new())], None);
         assert_eq!(demo.take_requests(), vec![Request::Quit]);
     }
 
