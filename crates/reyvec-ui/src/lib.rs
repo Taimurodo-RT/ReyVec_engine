@@ -89,7 +89,13 @@ pub enum QuadKind {
         border: f32,
         /// Цвет обводки: линейный, прозрачность не умножена.
         border_color: [f32; 4],
+        /// Градиент (И.6а): цвет на другом конце и угол в радианах (0 — сверху вниз,
+        /// π/2 — слева направо); `None` — заливка одним цветом.
+        gradient: Option<([f32; 4], f32)>,
     },
+    /// Мягкая тень или свечение (И.6а): скруглённый прямоугольник `rect`, размытый на
+    /// `blur` пикселей окна наружу и внутрь края. Рисуется шире `rect` на `blur`.
+    Shadow { radius: f32, blur: f32 },
     Glyph {
         /// Прямоугольник буквы в пикселях атласа: левый, верхний, правый, нижний.
         uv: [f32; 4],
@@ -1203,10 +1209,32 @@ impl UiScreen {
         let border = look.border.map_or((0.0, [0.0; 4]), |(c, width)| {
             (width * scale, faded(c, opacity))
         });
+        // Свечение и тень (И.6а) — под блоком, в его форме.
+        if w > 0.0 && h > 0.0 {
+            let glow = look.glow.map(|(c, size)| (c, size, [0.0, 0.0]));
+            let shadow = look.shadow.map(|s| (s.color, s.blur, s.offset));
+            for (c, blur, [ox, oy]) in glow.into_iter().chain(shadow) {
+                if c.a <= 0.0 || opacity <= 0.0 {
+                    continue;
+                }
+                out.quads.push(UiQuad {
+                    rect: [x + ox, y + oy, x + ox + w, y + oy + h].map(|v| v * scale),
+                    color: faded(c, opacity),
+                    kind: QuadKind::Shadow {
+                        radius: look.radius * scale,
+                        blur: blur * scale,
+                    },
+                });
+            }
+        }
         if (background.is_some() || border.0 > 0.0) && w > 0.0 && h > 0.0 {
             if opacity > 0.0 {
                 out.solid.push(rect);
             }
+            let gradient = match (look.gradient, background) {
+                (Some((end, angle)), Some(_)) => Some((faded(end, opacity), angle.to_radians())),
+                _ => None,
+            };
             out.quads.push(UiQuad {
                 rect,
                 color: background.map_or([0.0; 4], |c| faded(c, opacity)),
@@ -1214,6 +1242,7 @@ impl UiScreen {
                     radius: look.radius * scale,
                     border: border.0,
                     border_color: border.1,
+                    gradient,
                 },
             });
         }
@@ -1230,6 +1259,7 @@ impl UiScreen {
                     radius: look.radius.min(w * look.value * 0.5) * scale,
                     border: 0.0,
                     border_color: [0.0; 4],
+                    gradient: None,
                 },
             });
         }
@@ -1256,6 +1286,7 @@ impl UiScreen {
                     radius: d * 0.5 * scale,
                     border: 0.0,
                     border_color: [0.0; 4],
+                    gradient: None,
                 },
             });
         }
@@ -2424,5 +2455,63 @@ mod tests {
         assert!(bad.contains("в скобках кнопки"), "{bad}");
         let bad = e("screen M { Button(\"a\") { close(1) } }");
         assert!(bad.contains("close: спрятать"), "{bad}");
+    }
+
+    /// Оформление (И.6а): градиент — у самого блока, тень и свечение — отдельными
+    /// прямоугольниками под ним; ошибки — понятные.
+    #[test]
+    fn gradient_shadow_and_glow_become_quads() {
+        let mut ui = UiScreen::parse(
+            "screen A { Rect().size(400, 200).radius(10)
+                .background(gradient(#FFFFFF, #000000, 90))
+                .shadow(#00000080, 20, y: 8).glow(#FF000080, 6) }",
+        )
+        .unwrap();
+        let draw = ui.draw([960.0, 540.0]);
+        let kinds: Vec<_> = draw.quads.iter().map(|q| q.kind).collect();
+        let [
+            QuadKind::Shadow {
+                radius: r1,
+                blur: glow,
+            },
+            QuadKind::Shadow { blur: shadow, .. },
+            QuadKind::Block {
+                gradient: Some((end, angle)),
+                ..
+            },
+        ] = kinds[..]
+        else {
+            panic!("{kinds:?}");
+        };
+        // Окно вдвое меньше: и размеры вдвое меньше.
+        assert_eq!((r1, glow, shadow), (5.0, 3.0, 10.0));
+        assert_eq!(end, [0.0, 0.0, 0.0, 1.0]);
+        assert!((angle - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        // Тень сдвинута вниз на 8 пикселей экрана 1920×1080, свечение — нет.
+        assert_eq!(draw.quads[0].rect, draw.quads[2].rect);
+        assert_eq!(draw.quads[1].rect[1], draw.quads[2].rect[1] + 4.0);
+
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        let bad = e("screen A { Rect().background(gradient(#FFFFFF)) }");
+        assert!(bad.contains("gradient(#верх, #низ)"), "{bad}");
+        let bad = e("screen A { Rect().shadow(16) }");
+        assert!(bad.contains(".shadow(#000000AA"), "{bad}");
+        let bad = e("screen A { Rect().glow(#FFFFFF, 4, 5) }");
+        assert!(bad.contains(".glow(#F5A54A, 12)"), "{bad}");
+    }
+
+    /// Простой фон после градиента (например, в `.hover`) — снова один цвет.
+    #[test]
+    fn plain_background_after_gradient_is_one_color() {
+        let mut ui = UiScreen::parse(
+            "screen A { Rect().size(10, 10).background(gradient(#FFFFFF, #000000)).background(#FF0000) }",
+        )
+        .unwrap();
+        assert!(el(&ui, &[0]).look.gradient.is_none());
+        let draw = ui.draw([1920.0, 1080.0]);
+        assert!(matches!(
+            draw.quads[0].kind,
+            QuadKind::Block { gradient: None, .. }
+        ));
     }
 }

@@ -103,6 +103,21 @@ pub struct Look {
     pub transition_mask: u8,
     /// `.enter(right, 0.3)`: как блок появляется, когда его экран открыли.
     pub enter: Option<(Enter, f32)>,
+    /// `.background(gradient(#верх, #низ, 90))` (И.6а): фон перетекает от `background`
+    /// к этому цвету; число — угол в градусах (0 — сверху вниз, 90 — слева направо).
+    pub gradient: Option<(Color, f32)>,
+    /// `.shadow(#000000AA, 16, y: 6)`: мягкая тень под блоком.
+    pub shadow: Option<Shadow>,
+    /// `.glow(#F5A54A, 12)`: свечение вокруг блока — тень без сдвига, цветная.
+    pub glow: Option<(Color, f32)>,
+}
+
+/// Тень блока: цвет, размытие в пикселях экрана 1920×1080 и сдвиг.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub color: Color,
+    pub blur: f32,
+    pub offset: [f32; 2],
 }
 
 /// Свойства, которые умеют плавно меняться: номер в списке — бит в `transition_mask`.
@@ -114,6 +129,7 @@ pub const ANIMATED: &[&str] = &[
     "value",
     "knob",
     "color",
+    "shadow",
 ];
 
 /// Откуда блок въезжает, когда открылся экран; `Fade` — только проявляется.
@@ -173,6 +189,9 @@ impl Default for Look {
             transition: 0.0,
             transition_mask: 0,
             enter: None,
+            gradient: None,
+            shadow: None,
+            glow: None,
         }
     }
 }
@@ -326,6 +345,8 @@ const MODIFIERS: &[&str] = &[
     "value",
     "fill",
     "knob",
+    "shadow",
+    "glow",
     "transition",
     "enter",
     "font",
@@ -584,7 +605,63 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         }
         "background" => {
             count(1..=1)?;
-            el.look.background = Some(color(&m.args[0], &what)?);
+            let a = &m.args[0];
+            if let Value::Call(f, args) = &a.value
+                && f == "gradient"
+            {
+                let help = "gradient(#верх, #низ) или gradient(#верх, #низ, 90): угол в градусах";
+                if !(2..=3).contains(&args.len()) {
+                    return Err(meaning(a.pos, help));
+                }
+                el.look.background = Some(color(&args[0], help)?);
+                let angle = args.get(2).map_or(Ok(0.0), |a| number(a, help))?;
+                el.look.gradient = Some((color(&args[1], help)?, angle));
+            } else {
+                el.look.background = Some(color(a, &what)?);
+                el.look.gradient = None;
+            }
+        }
+        "shadow" | "glow" => {
+            let help = if name == "shadow" {
+                ".shadow(#000000AA, 16, x: 0, y: 6): цвет, размытие, сдвиг"
+            } else {
+                ".glow(#F5A54A, 12): цвет и размер свечения"
+            };
+            let Some(first) = m.args.first() else {
+                return Err(meaning(m.pos, help));
+            };
+            let c = color(first, help)?;
+            let mut blur = 12.0;
+            let mut offset = [0.0, if name == "shadow" { 4.0 } else { 0.0 }];
+            let mut at = 0;
+            for a in &m.args[1..] {
+                let v = number(a, help)?;
+                match (a.name.as_deref(), name) {
+                    (Some("blur" | "size"), _) => blur = v,
+                    (Some("x"), "shadow") => offset[0] = v,
+                    (Some("y"), "shadow") => offset[1] = v,
+                    (None, _) => {
+                        match (at, name) {
+                            (0, _) => blur = v,
+                            (1, "shadow") => offset[0] = v,
+                            (2, "shadow") => offset[1] = v,
+                            _ => return Err(meaning(a.pos, help)),
+                        }
+                        at += 1;
+                    }
+                    _ => return Err(meaning(a.pos, help)),
+                }
+            }
+            let blur = blur.max(0.0);
+            if name == "shadow" {
+                el.look.shadow = Some(Shadow {
+                    color: c,
+                    blur,
+                    offset,
+                });
+            } else {
+                el.look.glow = Some((c, blur));
+            }
         }
         "radius" => {
             count(1..=1)?;
@@ -1771,6 +1848,17 @@ impl Anim {
         let mut now = b;
         if on(0) {
             now.background = mix_opt(a.background, b.background, k);
+            // Конец градиента: у простого фона — тот же цвет, что начало.
+            let end = |l: &Look| l.gradient.or(l.background.map(|c| (c, 0.0)));
+            now.gradient = match (a.gradient, b.gradient) {
+                (None, None) => None,
+                _ => match (end(&a), end(&b)) {
+                    (Some((ca, ga)), Some((cb, gb))) => {
+                        Some((mix_color(ca, cb, k), mix(ga, gb, k)))
+                    }
+                    (_, g) => g,
+                },
+            };
         }
         if on(1) {
             now.border = match (a.border, b.border) {
@@ -1791,6 +1879,33 @@ impl Anim {
         }
         if on(5) {
             now.knob = mix_opt(a.knob, b.knob, k);
+        }
+        if on(7) {
+            now.shadow = match (a.shadow, b.shadow) {
+                (Some(x), Some(y)) => Some(Shadow {
+                    color: mix_color(x.color, y.color, k),
+                    blur: mix(x.blur, y.blur, k),
+                    offset: [
+                        mix(x.offset[0], y.offset[0], k),
+                        mix(x.offset[1], y.offset[1], k),
+                    ],
+                }),
+                (Some(x), None) => Some(Shadow {
+                    color: mix_color(x.color, x.color.with_alpha(0.0), k),
+                    ..x
+                }),
+                (None, Some(y)) => Some(Shadow {
+                    color: mix_color(y.color.with_alpha(0.0), y.color, k),
+                    ..y
+                }),
+                (None, None) => None,
+            };
+            now.glow = match (a.glow, b.glow) {
+                (Some((ca, sa)), Some((cb, sb))) => Some((mix_color(ca, cb, k), mix(sa, sb, k))),
+                (Some((c, s)), None) => Some((mix_color(c, c.with_alpha(0.0), k), s)),
+                (None, Some((c, s))) => Some((mix_color(c.with_alpha(0.0), c, k), s)),
+                (None, None) => None,
+            };
         }
         self.now = now;
         self.now_color = if on(6) {

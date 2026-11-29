@@ -4661,6 +4661,53 @@ pub(crate) mod tests {
         );
     }
 
+    /// Оформление интерфейса (И.6а): градиент слева направо и цветная тень под блоком.
+    /// Окно 480×270 — четверть экрана 1920×1080.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn game_ui_draws_gradient_and_shadow() {
+        const SRC: &str = r#"
+            screen Test {
+                Rect().size(400, 120).background(gradient(#FF0000, #0000FF, 90))
+                    .shadow(#00FF00, 16, y: 40).anchor(top_left, margin: 40)
+            }
+        "#;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let plain = render_triangle_headless(&options, 480, 270).expect("кадр без интерфейса");
+        tests::GAME_UI.set(Some(SRC));
+        let img = render_triangle_headless(&options, 480, 270);
+        tests::GAME_UI.set(None);
+        let img = img.expect("кадр с интерфейсом");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+
+        // Блок: окно 10..110 × 10..40. Слева красный, справа синий, в середине поровну.
+        let (left, mid, right) = (img.pixel(12, 25), img.pixel(60, 25), img.pixel(108, 25));
+        assert!(left[0] > 240 && left[2] < 60, "левый край {left:?}");
+        assert!(right[2] > 240 && right[0] < 60, "правый край {right:?}");
+        assert!(
+            mid[0] > 100 && mid[2] > 100 && mid[0].abs_diff(mid[2]) < 30,
+            "середина {mid:?}"
+        );
+        // Тень: прямоугольник 10..110 × 20..50 с краем, размытым на 4 пикселя. Ниже блока
+        // она зеленит кадр, сильнее у блока; дальше края размытия кадра не трогает.
+        let near = img.pixel(60, 43);
+        let soft = img.pixel(60, 51);
+        let (pn, ps) = (plain.pixel(60, 43), plain.pixel(60, 51));
+        assert!(
+            near[1] > pn[1].saturating_add(80),
+            "тень у блока {near:?}, было {pn:?}"
+        );
+        assert!(
+            soft[1] > ps[1] && soft[1] < near[1],
+            "мягкий край тени {soft:?}, было {ps:?}"
+        );
+        assert_eq!(img.pixel(60, 58), plain.pixel(60, 58), "за тенью");
+    }
+
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
     fn triangle_is_drawn() {

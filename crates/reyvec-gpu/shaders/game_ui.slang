@@ -4,6 +4,7 @@
 // шесть вершин на каждый. Скругления, обводку и край без ступенек считает этот шейдер по
 // расстоянию до скруглённого прямоугольника, поэтому их не нужно резать на треугольники и
 // они ровные в любом размере. Буквы — из атласа MSDF, как в `vector_text.slang`.
+// Градиент фона, мягкие тени и свечение (И.6а) — тоже по этому расстоянию.
 //
 // Цвет выходит с умноженной прозрачностью (смешивание Premultiplied).
 
@@ -12,7 +13,9 @@ struct Quad
     float4 rect;   // пиксели окна: левый, верхний, правый, нижний
     float4 color;  // линейный, прозрачность не умножена
     float4 extra;  // блок: цвет обводки; буква: прямоугольник в долях атласа
-    float4 params; // x: скругление, y: толщина обводки (пиксели), z: 0 — блок, 1 — буква
+    float4 params; // x: скругление, y: обводка (блок) или размытие (тень), пиксели;
+                   // z: 0 — блок, 1 — буква, 2 — тень или свечение; w: угол градиента
+    float4 grad;   // блок: цвет на другом конце градиента (без градиента — как color)
 };
 
 struct Push
@@ -36,6 +39,7 @@ struct VertexOut
     nointerpolation float4 extra : EXTRA;
     nointerpolation float4 params : PARAMS; // x, y как у Quad; z — вид; w — не нужно
     nointerpolation float2 half_size : HALF;
+    nointerpolation float4 grad : GRAD;
 };
 
 static const float2 CORNERS[6] = {
@@ -48,13 +52,15 @@ VertexOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInst
 {
     Quad q = pc.quads[instance];
     float2 c = CORNERS[vertex % 6];
-    bool glyph = q.params.z > 0.5;
+    bool glyph = q.params.z > 0.5 && q.params.z < 1.5;
+    bool shadow = q.params.z > 1.5;
     float2 lo = q.rect.xy;
     float2 hi = q.rect.zw;
     float2 center = 0.5 * (lo + hi);
     float2 half_size = 0.5 * (hi - lo);
-    // Блок растёт на пиксель с каждой стороны: там его сглаженный край.
-    float grow = glyph ? 0.0 : 1.0;
+    // Блок растёт на пиксель с каждой стороны: там его сглаженный край. Тень — на своё
+    // размытие.
+    float grow = glyph ? 0.0 : (shadow ? q.params.y + 1.0 : 1.0);
     float2 p = lerp(lo - grow, hi + grow, c);
 
     VertexOut o;
@@ -64,6 +70,7 @@ VertexOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInst
     o.extra = q.extra;
     o.params = q.params;
     o.half_size = half_size;
+    o.grad = q.grad;
     return o;
 }
 
@@ -84,6 +91,15 @@ float median(float a, float b, float c)
 [shader("fragment")]
 float4 fs_main(VertexOut input) : SV_Target
 {
+    if (input.params.z > 1.5)
+    {
+        // Тень и свечение: край размыт на `blur` пикселей в обе стороны, плавно.
+        float d = rounded_box(input.local, input.half_size, input.params.x);
+        float blur = max(input.params.y, 0.5);
+        float t = saturate(0.5 - d / (2.0 * blur));
+        float a = input.color.a * t * t * (3.0 - 2.0 * t);
+        return float4(input.color.rgb * a, a);
+    }
     if (input.params.z > 0.5)
     {
         // Буква: как в vector_text.slang.
@@ -100,7 +116,12 @@ float4 fs_main(VertexOut input) : SV_Target
     float outer = saturate(0.5 - d);
     float border = input.params.y;
     float inner = border > 0.0 ? saturate(0.5 - (d + border)) : outer;
-    float fill_a = input.color.a * inner;
+    // Градиент: доля пути вдоль направления угла, от края до края блока.
+    float2 dir = float2(sin(input.params.w), cos(input.params.w));
+    float reach = max(abs(input.half_size.x * dir.x) + abs(input.half_size.y * dir.y), 1e-3);
+    float g = saturate(0.5 + 0.5 * dot(input.local, dir) / reach);
+    float4 fill = lerp(input.color, input.grad, g);
+    float fill_a = fill.a * inner;
     float border_a = input.extra.a * (outer - inner);
-    return float4(input.color.rgb * fill_a + input.extra.rgb * border_a, fill_a + border_a);
+    return float4(fill.rgb * fill_a + input.extra.rgb * border_a, fill_a + border_a);
 }
