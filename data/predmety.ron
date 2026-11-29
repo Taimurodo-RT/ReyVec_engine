@@ -9,11 +9,12 @@
         (id: "cena", title: "Цена", kind: Int(min: 0)),
         (id: "ves", title: "Вес, кг", kind: Float(min: 0)),
         (id: "vid", title: "Вид", kind: Choice(["instrument", "material", "oruzhie"])),
+        (id: "master", title: "Кто делает", kind: Story(Character), note: "Персонаж из «Сюжета»"),
     ],
     rows: [
         (id: "nozh", values: {"name": "Нож", "cena": 5, "ves": 0.3, "vid": "instrument"}),
         (id: "ruda", values: {"name": "Кусок руды", "cena": 2, "ves": 1.5, "vid": "material"}),
         (id: "muka", values: {"name": "Мука", "cena": 1, "ves": 1.0, "vid": "material"}),
-        (id: "mech", values: {"name": "Меч кузнеца", "cena": 40, "ves": 2.2, "vid": "oruzhie"}),
+        (id: "mech", values: {"name": "Меч кузнеца", "cena": 40, "ves": 2.2, "vid": "oruzhie", "master": "kuznec"}),
     ],
 )

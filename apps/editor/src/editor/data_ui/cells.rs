@@ -7,7 +7,7 @@ use egui::{Color32, DragValue, Id, RichText, TextEdit, Ui};
 use reyvec_data::{Column, Data, Kind, Row, StoryKind, Table, Value};
 
 use super::super::theme::*;
-use super::{caption, card_frame};
+use super::{StoryNames, caption, card_frame};
 
 /// Что случилось в листе или карточке.
 #[derive(Default)]
@@ -17,6 +17,8 @@ pub(super) struct Out {
     pub renames: Vec<(String, String)>,
     /// Открыть карточку строки `row`.
     pub select_card: bool,
+    /// Перейти к карточке строки другой таблицы: (таблица, строка).
+    pub goto: Option<(String, String)>,
 }
 
 /// Ширина поля ячейки в листе по виду столбца.
@@ -35,6 +37,7 @@ pub(super) fn sheet(
     ui: &mut Ui,
     id: &str,
     data: &mut Data,
+    story: &StoryNames,
     column: &mut Option<usize>,
     row: &mut usize,
 ) -> Out {
@@ -112,6 +115,7 @@ pub(super) fn sheet(
                             out.changed |= value_cell(
                                 ui,
                                 data,
+                                story,
                                 c,
                                 &mut r.values,
                                 salt.with(&c.id),
@@ -152,7 +156,13 @@ pub(super) fn sheet(
 }
 
 /// Карточка одной строки: все поля по порядку, вложенные списки — табличками.
-pub(super) fn card(ui: &mut Ui, id: &str, data: &mut Data, row: &mut usize) -> Out {
+pub(super) fn card(
+    ui: &mut Ui,
+    id: &str,
+    data: &mut Data,
+    story: &StoryNames,
+    row: &mut usize,
+) -> Out {
     let mut out = Out::default();
     let Some(mut t) = data.tables.get(id).cloned() else {
         return out;
@@ -215,8 +225,15 @@ pub(super) fn card(ui: &mut Ui, id: &str, data: &mut Data, row: &mut usize) -> O
                                 continue;
                             }
                             field_label(ui, c);
-                            out.changed |=
-                                value_cell(ui, data, c, &mut r.values, salt.with(&c.id), 260.0);
+                            out.changed |= value_cell(
+                                ui,
+                                data,
+                                story,
+                                c,
+                                &mut r.values,
+                                salt.with(&c.id),
+                                260.0,
+                            );
                             ui.end_row();
                         }
                     });
@@ -225,8 +242,15 @@ pub(super) fn card(ui: &mut Ui, id: &str, data: &mut Data, row: &mut usize) -> O
                 if let Kind::List(inner) = &c.kind {
                     ui.add_space(GAP_XL);
                     caption(ui, if c.title.is_empty() { &c.id } else { &c.title });
-                    out.changed |=
-                        list_editor(ui, data, inner, &mut r.values, &c.id, salt.with(&c.id));
+                    out.changed |= list_editor(
+                        ui,
+                        data,
+                        story,
+                        inner,
+                        &mut r.values,
+                        &c.id,
+                        salt.with(&c.id),
+                    );
                 }
             }
             let refs = data.refs_to(id, &r.id);
@@ -234,12 +258,17 @@ pub(super) fn card(ui: &mut Ui, id: &str, data: &mut Data, row: &mut usize) -> O
                 ui.add_space(GAP_XL);
                 caption(ui, "Где используется");
                 for (table, place, col) in refs {
-                    ui.label(
-                        RichText::new(format!("data.{table}.{place} · {col}"))
-                            .monospace()
-                            .color(TEXT_DIM)
-                            .size(FONT_SMALL),
-                    );
+                    let link = ui
+                        .link(
+                            RichText::new(format!("data.{table}.{place} · {col}"))
+                                .monospace()
+                                .size(FONT_SMALL),
+                        )
+                        .on_hover_text("Открыть эту строку");
+                    if link.clicked() {
+                        let row = place.split('.').next().unwrap_or_default().to_string();
+                        out.goto = Some((table, row));
+                    }
                 }
             }
         });
@@ -284,6 +313,7 @@ fn field_label(ui: &mut Ui, c: &Column) {
 fn list_editor(
     ui: &mut Ui,
     data: &Data,
+    story: &StoryNames,
     inner: &[Column],
     values: &mut BTreeMap<String, Value>,
     key: &str,
@@ -320,6 +350,7 @@ fn list_editor(
                             changed |= value_cell(
                                 ui,
                                 data,
+                                story,
                                 c,
                                 item,
                                 salt.with((i, &c.id)),
@@ -358,6 +389,7 @@ fn list_editor(
 pub(super) fn value_cell(
     ui: &mut Ui,
     data: &Data,
+    story: &StoryNames,
     c: &Column,
     values: &mut BTreeMap<String, Value>,
     salt: Id,
@@ -365,7 +397,16 @@ pub(super) fn value_cell(
 ) -> bool {
     let v = values.get(&c.id).cloned().unwrap_or_else(|| c.kind.empty());
     let mut new = None;
-    let problem = data.value_problem(&c.kind, &v);
+    let problem = data
+        .value_problem(&c.kind, &v)
+        .or_else(|| match (&c.kind, &v) {
+            (Kind::Story(k), Value::Text(t))
+                if !t.is_empty() && !story.get(*k).is_empty() && !story.get(*k).contains(t) =>
+            {
+                Some(format!("в сюжете нет имени «{t}»"))
+            }
+            _ => None,
+        });
     let text = match &v {
         Value::Text(s) => s.clone(),
         Value::Number(n) => n.to_string(),
@@ -469,6 +510,25 @@ pub(super) fn value_cell(
                     new = Some(Value::Text(s));
                 }
             });
+        }
+        Kind::Story(k) if !story.get(*k).is_empty() => {
+            let mut cur = text.clone();
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(if cur.is_empty() {
+                    "—".to_string()
+                } else {
+                    cur.clone()
+                })
+                .width(w)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut cur, String::new(), "—");
+                    for name in story.get(*k) {
+                        ui.selectable_value(&mut cur, name.clone(), name);
+                    }
+                });
+            if cur != text {
+                new = Some(Value::Text(cur));
+            }
         }
         Kind::List(_) => {}
         kind => {

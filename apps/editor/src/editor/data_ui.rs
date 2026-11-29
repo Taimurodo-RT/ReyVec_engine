@@ -16,7 +16,7 @@ use egui::{
     Align, Color32, Frame, Id, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui,
     UiBuilder, vec2,
 };
-use reyvec_data::{Data, Kind, Problem, Row, Table, Value, valid_id, write_table};
+use reyvec_data::{Data, Kind, Problem, Row, StoryKind, Table, Value, valid_id, write_table};
 
 use super::theme::*;
 
@@ -66,6 +66,99 @@ pub(crate) struct DataUi {
     edit_focus: Option<Id>,
     /// Окно «Удалить таблицу?».
     deleting: Option<String>,
+    /// Имена из сюжета для полей «из сюжета» (Д.2) и когда их читали.
+    story: StoryNames,
+    story_at: f64,
+}
+
+/// Имена сюжета проекта: персонажи, диалоги, задания, переменные.
+#[derive(Default)]
+pub(super) struct StoryNames {
+    pub characters: Vec<String>,
+    pub dialogs: Vec<String>,
+    pub quests: Vec<String>,
+    pub vars: Vec<String>,
+}
+
+impl StoryNames {
+    fn load(project: Option<&Path>) -> Self {
+        let Some(dir) = project.map(|p| p.join("story")).filter(|d| d.is_dir()) else {
+            return Self::default();
+        };
+        let (story, _) = reyvec_story::Story::load_dir(&dir);
+        Self {
+            characters: story.characters.keys().cloned().collect(),
+            dialogs: story.dialogs.keys().cloned().collect(),
+            quests: story.quests.keys().cloned().collect(),
+            vars: story.vars.keys().cloned().collect(),
+        }
+    }
+
+    pub fn get(&self, k: StoryKind) -> &[String] {
+        match k {
+            StoryKind::Character => &self.characters,
+            StoryKind::Dialog => &self.dialogs,
+            StoryKind::Quest => &self.quests,
+            StoryKind::Var => &self.vars,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.characters.is_empty()
+            && self.dialogs.is_empty()
+            && self.quests.is_empty()
+            && self.vars.is_empty()
+    }
+}
+
+/// Значения «из сюжета», которых в сюжете нет (Д.2). Пустой сюжет не проверяется.
+fn story_problems(data: &Data, names: &StoryNames) -> Vec<Problem> {
+    fn walk(
+        file: &str,
+        at: &str,
+        cols: &[reyvec_data::Column],
+        values: &BTreeMap<String, Value>,
+        names: &StoryNames,
+        out: &mut Vec<Problem>,
+    ) {
+        for c in cols {
+            match (&c.kind, values.get(&c.id)) {
+                (Kind::Story(k), Some(Value::Text(t)))
+                    if !t.is_empty() && !names.get(*k).contains(t) =>
+                {
+                    out.push(Problem::error(
+                        file,
+                        &format!("{at}.{}", c.id),
+                        format!("в сюжете нет имени «{t}»"),
+                    ));
+                }
+                (Kind::List(inner), Some(Value::List(items))) => {
+                    for (i, item) in items.iter().enumerate() {
+                        walk(
+                            file,
+                            &format!("{at}.{}.{}", c.id, i + 1),
+                            inner,
+                            item,
+                            names,
+                            out,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if names.is_empty() {
+        return out;
+    }
+    for (id, t) in &data.tables {
+        let file = data.file(id);
+        for r in &t.rows {
+            walk(&file, &r.id, &t.columns, &r.values, names, &mut out);
+        }
+    }
+    out
 }
 
 impl Default for DataUi {
@@ -88,6 +181,8 @@ impl Default for DataUi {
             shadow: None,
             edit_focus: None,
             deleting: None,
+            story: StoryNames::default(),
+            story_at: f64::NEG_INFINITY,
         }
     }
 }
@@ -111,8 +206,10 @@ impl DataUi {
             self.problems.clear();
             return;
         };
-        let (data, problems) = Data::load_dir(&dir);
+        let (data, mut problems) = Data::load_dir(&dir);
         self.data = data;
+        self.story = StoryNames::load(self.loaded_for.as_deref());
+        problems.extend(story_problems(&self.data, &self.story));
         self.problems = problems;
         self.dirty.clear();
         self.shadow = None;
@@ -182,7 +279,14 @@ impl DataUi {
                     .push(DataOut::Log(BAD, format!("Данные: не записать {rel}: {e}")));
             }
         }
+        self.recheck();
+    }
+
+    /// Проверить таблицы заново: свои ошибки и имена из сюжета.
+    fn recheck(&mut self) {
         self.problems = self.data.check();
+        self.problems
+            .extend(story_problems(&self.data, &self.story));
     }
 
     /// Новая таблица с именем, которого ещё нет.
@@ -226,7 +330,7 @@ impl DataUi {
         if self.open.as_deref() == Some(id) {
             self.open = self.data.tables.keys().next().cloned();
         }
-        self.problems = self.data.check();
+        self.recheck();
         self.out.push(DataOut::Log(
             GOOD,
             format!("Удалено: data/{rel} (в корзине проекта)"),
@@ -268,6 +372,56 @@ impl DataUi {
                 self.dirty.insert(id);
             }
         }
+        Ok(())
+    }
+
+    /// Переименовать таблицу: файл переезжает, ссылки `Ref` во всех таблицах правятся.
+    pub(crate) fn rename_table(&mut self, old: &str, new: &str) -> Result<(), String> {
+        if old == new {
+            return Ok(());
+        }
+        if !valid_id(new) {
+            return Err(format!("«{new}»: только латиница, цифры и _"));
+        }
+        if self.data.tables.contains_key(new) {
+            return Err(format!("таблица «{new}» уже есть"));
+        }
+        self.save_dirty();
+        let dir = self.dir.clone().ok_or("нет проекта")?;
+        let old_rel = self.data.file(old);
+        let new_rel = match old_rel.rsplit_once('/') {
+            Some((folder, _)) => format!("{folder}/{new}.ron"),
+            None => format!("{new}.ron"),
+        };
+        if dir.join(&new_rel).exists() {
+            return Err(format!("файл data/{new_rel} уже есть"));
+        }
+        let t = self.data.tables.remove(old).ok_or("нет таблицы")?;
+        if dir.join(&old_rel).exists() {
+            std::fs::rename(dir.join(&old_rel), dir.join(&new_rel))
+                .map_err(|e| format!("не переименовать файл data/{old_rel}: {e}"))?;
+        }
+        self.data.tables.insert(new.to_string(), t);
+        self.data.files.remove(old);
+        self.data.files.insert(new.to_string(), new_rel.clone());
+        for (id, t) in &mut self.data.tables {
+            if retarget(&mut t.columns, old, new) {
+                self.dirty.insert(id.clone());
+            }
+        }
+        // История отмены относится к прежнему имени.
+        self.undo.remove(old);
+        self.redo.remove(old);
+        self.shadow = None;
+        if self.open.as_deref() == Some(old) {
+            self.open = Some(new.to_string());
+        }
+        self.save_dirty();
+        self.recheck();
+        self.out.push(DataOut::Log(
+            GOOD,
+            format!("Таблица data/{old_rel} → data/{new_rel}"),
+        ));
         Ok(())
     }
 
@@ -345,6 +499,14 @@ impl DataUi {
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<DataOut> {
         let now = ui.input(|i| i.time);
         self.keys(ui, now);
+        // Сюжет правят в соседней вкладке: имена перечитываются раз в 3 с.
+        if now - self.story_at > 3.0 {
+            self.story_at = now;
+            self.story = StoryNames::load(self.loaded_for.as_deref());
+            if self.dirty.is_empty() {
+                self.recheck();
+            }
+        }
         if !self.dirty.is_empty() {
             if now - self.last_edit > AUTOSAVE_S {
                 self.save_dirty();
@@ -591,6 +753,7 @@ impl DataUi {
             return false;
         };
         let mut changed = false;
+        let mut rename_to = None;
         let file = self.data.file(&id);
         let Some(t) = self.data.tables.get_mut(&id) else {
             return false;
@@ -605,12 +768,17 @@ impl DataUi {
                         .desired_width(360.0),
                 )
                 .changed();
+            ui.label(RichText::new("data.").monospace().color(MUTED));
+            if let Some(new) = cells::id_field(ui, Id::unique(("data-table-id", &id)), &id, 140.0) {
+                rename_to = Some(new);
+            }
             ui.label(
-                RichText::new(format!("data.{id}  ·  data/{file}"))
+                RichText::new(format!("data/{file}"))
                     .monospace()
                     .color(MUTED)
                     .size(FONT_SMALL),
-            );
+            )
+            .on_hover_text("Имя в коде таблицы — это имя её файла");
         });
         changed |= ui
             .add(
@@ -655,16 +823,44 @@ impl DataUi {
         ui.add_space(GAP_M);
         let mut renames = Vec::new();
         let out = match self.view {
-            View::Sheet => cells::sheet(ui, &id, &mut self.data, &mut self.column, &mut self.row),
-            View::Card => cells::card(ui, &id, &mut self.data, &mut self.row),
+            View::Sheet => cells::sheet(
+                ui,
+                &id,
+                &mut self.data,
+                &self.story,
+                &mut self.column,
+                &mut self.row,
+            ),
+            View::Card => cells::card(ui, &id, &mut self.data, &self.story, &mut self.row),
         };
         changed |= out.changed;
         renames.extend(out.renames);
         if out.select_card {
             self.view = View::Card;
         }
+        let goto = out.goto;
         if ui.ctx().will_discard() {
             renames.clear();
+            rename_to = None;
+        }
+        if let Some((table, row)) = goto.filter(|_| !ui.ctx().will_discard()) {
+            self.show(&table);
+            self.view = View::Card;
+            self.row = self
+                .data
+                .tables
+                .get(&table)
+                .and_then(|t| t.rows.iter().position(|r| r.id == row))
+                .unwrap_or(0);
+            return changed;
+        }
+        if let Some(new) = rename_to {
+            match self.rename_table(&id, &new) {
+                Ok(()) => return false,
+                Err(e) => self
+                    .out
+                    .push(DataOut::Log(BAD, format!("Не переименовать: {e}"))),
+            }
         }
         for (old, new) in renames {
             match self.rename_row(&id, &old, &new) {
@@ -750,6 +946,22 @@ fn fix_refs(
     n
 }
 
+/// Ссылки на таблицу `old` в столбцах (и во вложенных списках) — на `new`.
+fn retarget(cols: &mut [reyvec_data::Column], old: &str, new: &str) -> bool {
+    let mut any = false;
+    for c in cols {
+        match &mut c.kind {
+            Kind::Ref(t) if t == old => {
+                *t = new.to_string();
+                any = true;
+            }
+            Kind::List(inner) => any |= retarget(inner, old, new),
+            _ => {}
+        }
+    }
+    any
+}
+
 fn free_row_id(t: &Table) -> String {
     (1..)
         .map(|n| format!("stroka_{n}"))
@@ -815,7 +1027,9 @@ mod tests {
     use super::*;
 
     fn project() -> PathBuf {
-        let tmp = std::env::temp_dir().join(format!("reyvec-data-ui-{}", std::process::id()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!("reyvec-data-ui-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         for (rel, text) in reyvec_data::EXAMPLE {
             let p = tmp.join("data").join(rel);
@@ -839,6 +1053,51 @@ mod tests {
         assert!(eda.contains("muka_pshenichnaya"), "{eda}");
         assert!(d.rename_row("predmety", "nozh", "Нож").is_err());
         assert!(d.rename_row("predmety", "nozh", "ruda").is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rename_table_moves_file_and_refs() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        d.rename_table("predmety", "veshchi").unwrap();
+        assert!(tmp.join("data/veshchi.ron").exists());
+        assert!(!tmp.join("data/predmety.ron").exists());
+        assert!(d.problems.is_empty(), "{:?}", d.problems);
+        let eda = std::fs::read_to_string(tmp.join("data/eda.ron")).unwrap();
+        assert!(eda.contains("Ref(\"veshchi\")"), "{eda}");
+        assert!(d.rename_table("veshchi", "eda").is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn story_names_are_checked() {
+        let tmp = project();
+        for (rel, text) in reyvec_story::EXAMPLE {
+            let p = tmp.join("story").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        assert!(!d.story.characters.is_empty());
+        let t = d.data.tables.get_mut("eda").unwrap();
+        t.columns.push(reyvec_data::Column {
+            id: "kto".into(),
+            title: "Кто продаёт".into(),
+            kind: Kind::Story(StoryKind::Character),
+            required: false,
+            note: String::new(),
+        });
+        let who = d.story.characters[0].clone();
+        t.rows[0].values.insert("kto".into(), Value::Text(who));
+        t.rows[1]
+            .values
+            .insert("kto".into(), Value::Text("nikto".into()));
+        d.recheck();
+        assert_eq!(d.problems.len(), 1, "{:?}", d.problems);
+        assert!(d.problems[0].text.contains("nikto"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
