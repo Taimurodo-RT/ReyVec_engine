@@ -123,6 +123,23 @@ pub struct UiQuad {
     /// Цвет заливки или буквы: линейный, прозрачность не умножена.
     pub color: [f32; 4],
     pub kind: QuadKind,
+    /// Что из прямоугольника видно (И.8б): часть внутри `clip`, пиксели окна. У блоков
+    /// вне прокрутки — [`NO_CLIP`].
+    pub clip: [f32; 4],
+}
+
+/// «Видно всё»: `clip` блоков вне прокрутки.
+pub const NO_CLIP: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
+
+/// Прокрутка на экране (И.8б): где она, пиксели окна, и на сколько её можно прокрутить
+/// (пиксели экрана 1920×1080).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiScroll {
+    pub path: Vec<usize>,
+    pub rect: [f32; 4],
+    pub max: f32,
+    /// На сколько она была прокручена, когда раскладывали этот список.
+    pub at: f32,
 }
 
 /// Нажимаемый блок на экране: где он и как называется.
@@ -210,6 +227,8 @@ pub struct UiDraw {
     pub images: Vec<std::sync::Arc<image::UiImage>>,
     /// Живые фоны, на которые ссылаются [`QuadKind::Effect`] (И.6г).
     pub effects: Vec<std::sync::Arc<image::UiEffect>>,
+    /// Прокрутки, внешние раньше вложенных (И.8б).
+    pub scrolls: Vec<UiScroll>,
 }
 
 /// Видимый блок экрана: путь в дереве и где он, пиксели окна.
@@ -249,6 +268,14 @@ pub struct UiScreen {
     /// Поменялось число элементов списка у `for` или значение в условии `if` (И.8а):
     /// экраны собираются заново перед следующим рисованием.
     reshape: bool,
+    /// Блоки сдвинулись (пересборка, прокрутка): после раскладки найти кнопку под мышью
+    /// заново.
+    rehit: bool,
+    /// Мышь за окном (или ещё не входила).
+    pointer_out: bool,
+    /// На сколько прокручена каждая прокрутка (И.8б): номер экрана и путь блока →
+    /// пиксели экрана 1920×1080 от верха.
+    scroll: std::collections::HashMap<(usize, Vec<usize>), f32>,
     /// Окно, язык, способ ввода и данные игры для `.when(…)` и живых значений.
     env: model::Env,
     /// Ошибка последнего пересчёта по данным игры (нет такого пути, формула не
@@ -525,6 +552,9 @@ impl UiScreen {
             focus: None,
             restyle: false,
             reshape: false,
+            rehit: false,
+            pointer_out: true,
+            scroll: std::collections::HashMap::new(),
             env: model::Env::default(),
             problem: None,
             history: Vec::new(),
@@ -643,6 +673,7 @@ impl UiScreen {
     pub fn pointer_move(&mut self, p: [f32; 2]) -> bool {
         self.set_input("mouse");
         self.pointer = p;
+        self.pointer_out = false;
         if let Some(path) = self.drag.clone() {
             self.slide_to(&path, p[0]);
             return true;
@@ -677,6 +708,7 @@ impl UiScreen {
 
     /// Мышь ушла из окна.
     pub fn pointer_leave(&mut self) {
+        self.pointer_out = true;
         self.drag = None;
         if self.hover.take().is_some() || self.pressed.take().is_some() {
             self.restyle = true;
@@ -807,6 +839,7 @@ impl UiScreen {
             UiKey::Next | UiKey::Prev | UiKey::Left | UiKey::Right => {
                 let i = step(matches!(key, UiKey::Next | UiKey::Right));
                 self.focus = Some(order[i].path.clone());
+                self.reveal(&order[i].path.clone());
                 // Подсветка одна: выбранная клавиатурой, а не та, где осталась мышь.
                 self.hover = None;
                 self.restyle = true;
@@ -817,6 +850,86 @@ impl UiScreen {
                 let i = self.draw.targets.iter().position(|t| t.path == path)?;
                 self.click(i)
             }
+        }
+    }
+
+    /// Колесо мыши (И.8б): прокрутить прокрутку под мышью на `lines` щелчков колеса,
+    /// больше нуля — дальше вниз. `true` — прокрутка под мышью есть: колесо её, не камеры.
+    pub fn wheel(&mut self, lines: f32) -> bool {
+        let p = self.pointer;
+        let inside = |r: &[f32; 4]| p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3];
+        // Самая вложенная под мышью, которую ещё можно крутить в эту сторону; иначе —
+        // внешняя.
+        let shown = self.current;
+        let mut found = false;
+        for s in self.draw.scrolls.iter().rev().filter(|s| inside(&s.rect)) {
+            found = true;
+            let key = (shown, s.path.clone());
+            let at = self.scroll.get(&key).copied().unwrap_or(0.0).min(s.max);
+            let to = (at + lines * WHEEL_STEP).clamp(0.0, s.max);
+            if to != at {
+                self.scroll.insert(key, to);
+                self.fresh = false;
+                self.rehit = true;
+                break;
+            }
+        }
+        found
+    }
+
+    /// Выбранная клавишами кнопка `path` за краем прокрутки — прокрутить так, чтобы она
+    /// стала видна целиком (насколько влезает).
+    fn reveal(&mut self, path: &[usize]) {
+        let Some(block) = self.draw.blocks.iter().find(|b| b.path == path) else {
+            return;
+        };
+        let mut rect = block.rect;
+        let scale = self.draw.viewport[1] / DESIGN_HEIGHT;
+        if scale <= 0.0 {
+            return;
+        }
+        // Раскладка могла быть до прошлой прокрутки (две клавиши за кадр): место блока —
+        // с поправкой на то, что прокрутили с тех пор.
+        let current = self.current;
+        let now = |s: &UiScroll| {
+            self.scroll
+                .get(&(current, s.path.clone()))
+                .copied()
+                .unwrap_or(0.0)
+                .min(s.max)
+        };
+        let inside: Vec<&UiScroll> = self
+            .draw
+            .scrolls
+            .iter()
+            .filter(|s| path.starts_with(&s.path) && s.path.len() < path.len())
+            .collect();
+        let late: f32 = inside.iter().map(|s| now(s) - s.at).sum();
+        rect[1] -= late * scale;
+        rect[3] -= late * scale;
+        let mut set = Vec::new();
+        // Изнутри наружу: сперва ближняя прокрутка, потом те, что вокруг неё.
+        for s in inside.into_iter().rev() {
+            let key = (current, s.path.clone());
+            let at = now(s);
+            let dy = if rect[1] < s.rect[1] {
+                rect[1] - s.rect[1]
+            } else if rect[3] > s.rect[3] {
+                (rect[3] - s.rect[3]).min(rect[1] - s.rect[1])
+            } else {
+                0.0
+            };
+            let to = (at + dy / scale).clamp(0.0, s.max);
+            if to != at {
+                set.push((key, to));
+                let moved = (to - at) * scale;
+                rect[1] -= moved;
+                rect[3] -= moved;
+            }
+        }
+        if !set.is_empty() {
+            self.scroll.extend(set);
+            self.fresh = false;
         }
     }
 
@@ -1217,6 +1330,8 @@ impl UiScreen {
         };
         self.current = i;
         self.fresh = false;
+        // Открытый заново экран — прокручен к началу.
+        self.scroll.retain(|(screen, _), _| *screen != i);
         if self.leaving.is_none() {
             model::restart_enter(&mut self.screens[i].root);
         }
@@ -1244,9 +1359,9 @@ impl UiScreen {
             self.env.height = viewport[1];
             self.restyle = true;
         }
-        let reshaped = self.reshape;
         if self.reshape {
             self.reshape = false;
+            self.rehit = true;
             // Ошибка сборки (например, `for` по не тому пути) — плашкой, как ошибка
             // пересчёта; экраны остаются прежними.
             if let Err(e) = self.rebuild_keep_theme() {
@@ -1271,18 +1386,17 @@ impl UiScreen {
             self.draw = self.lay_out(viewport);
             self.fresh = true;
         }
-        if reshaped {
+        if self.rehit {
+            self.rehit = false;
             self.recheck_pointer();
         }
         &self.draw
     }
 
-    /// Набор блоков поменялся (`for`, `if`): номера блоков сдвинулись. Наведение — заново
+    /// Блоки сдвинулись (набор поменялся у `for` и `if`, прокрутили): наведение — заново
     /// по мыши, нажатие сбрасывается, выбор остаётся, только если там всё ещё кнопка.
     fn recheck_pointer(&mut self) {
-        let hover = self
-            .hover
-            .is_some()
+        let hover = (self.env.input == "mouse" && !self.pointer_out)
             .then(|| self.hit(self.pointer))
             .flatten();
         let focus_ok = self
@@ -1318,6 +1432,7 @@ impl UiScreen {
             blocks: Vec::new(),
             images: Vec::new(),
             effects: Vec::new(),
+            scrolls: Vec::new(),
         };
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
@@ -1473,6 +1588,7 @@ impl UiScreen {
                     continue;
                 }
                 out.quads.push(UiQuad {
+                    clip: NO_CLIP,
                     rect: [x + ox, y + oy, x + ox + w, y + oy + h].map(|v| v * scale),
                     color: faded(c, opacity),
                     kind: QuadKind::Shadow {
@@ -1515,6 +1631,7 @@ impl UiScreen {
             if use_.slice > 0.0 {
                 for (r, uv) in image::nine_parts(rect, use_.slice * scale, use_.slice, img.size) {
                     out.quads.push(UiQuad {
+                        clip: NO_CLIP,
                         rect: r,
                         color,
                         kind: QuadKind::Image {
@@ -1526,6 +1643,7 @@ impl UiScreen {
                 }
             } else {
                 out.quads.push(UiQuad {
+                    clip: NO_CLIP,
                     rect,
                     color,
                     kind: QuadKind::Image {
@@ -1552,6 +1670,7 @@ impl UiScreen {
                 }
             } as u32;
             out.quads.push(UiQuad {
+                clip: NO_CLIP,
                 rect,
                 color: [1.0, 1.0, 1.0, opacity],
                 kind: QuadKind::Effect {
@@ -1569,6 +1688,7 @@ impl UiScreen {
                 _ => None,
             };
             out.quads.push(UiQuad {
+                clip: NO_CLIP,
                 rect,
                 color: background.map_or([0.0; 4], |c| faded(c, opacity)),
                 kind: QuadKind::Block {
@@ -1586,6 +1706,7 @@ impl UiScreen {
         {
             let r = [x, y, x + w * look.value, y + h];
             out.quads.push(UiQuad {
+                clip: NO_CLIP,
                 rect: r.map(|v| v * scale),
                 color: faded(fill, opacity),
                 kind: QuadKind::Block {
@@ -1613,6 +1734,7 @@ impl UiScreen {
             let cy = y + h * 0.5;
             let knob = look.knob.unwrap_or(Color::WHITE);
             out.quads.push(UiQuad {
+                clip: NO_CLIP,
                 rect: [cx - d * 0.5, cy - d * 0.5, cx + d * 0.5, cy + d * 0.5].map(|v| v * scale),
                 color: faded(knob, opacity),
                 kind: QuadKind::Block {
@@ -1634,6 +1756,7 @@ impl UiScreen {
                     let [l, t, r, b] = g.rect;
                     // Буквы разложены с y вверх от верха блока: на экране y вниз.
                     out.quads.push(UiQuad {
+                        clip: NO_CLIP,
                         rect: [
                             (left + l) * scale,
                             (top - t) * scale,
@@ -1649,22 +1772,90 @@ impl UiScreen {
         let Ok(children) = tree.children(node) else {
             return;
         };
+        // Прокрутка (И.8б): дети сдвинуты вверх на прокрученное и видны только внутри.
+        let scrolled = if matches!(el.kind, Kind::Scroll) {
+            let bottom = children
+                .iter()
+                .filter_map(|c| tree.layout(*c).ok())
+                .map(|l| l.location.y + l.size.height)
+                .fold(0.0_f32, f32::max)
+                + layout.padding.bottom;
+            let max = (bottom - h).max(0.0);
+            let shown = self.leaving.unwrap_or(self.current);
+            let at = self
+                .scroll
+                .get(&(shown, path.clone()))
+                .copied()
+                .unwrap_or(0.0)
+                .min(max);
+            out.scrolls.push(UiScroll {
+                path: path.clone(),
+                rect,
+                max,
+                at,
+            });
+            Some((at, out.quads.len(), out.targets.len(), out.solid.len()))
+        } else {
+            None
+        };
+        let inner = [x, y - scrolled.map_or(0.0, |s| s.0)];
         for (i, (child, el)) in children.into_iter().zip(&el.children).enumerate() {
             path.push(i);
-            self.paint(
-                tree,
-                child,
-                el,
-                [x, y],
-                opacity,
-                scale,
-                next_text,
-                path,
-                out,
-            );
+            self.paint(tree, child, el, inner, opacity, scale, next_text, path, out);
             path.pop();
         }
+        if let Some((_, q0, t0, s0)) = scrolled {
+            clip_since(out, q0, t0, s0, rect);
+        }
     }
+}
+
+/// Сколько пикселей экрана 1920×1080 прокручивает один щелчок колеса.
+const WHEEL_STEP: f32 = 60.0;
+
+/// Общая часть двух прямоугольников (может выйти пустой: левый край правее правого).
+fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// Всё нарисованное начиная с `q0`, `t0`, `s0` видно только внутри `clip`: что целиком
+/// снаружи, не рисуется вовсе (длинный список рисует только видимые ячейки), кнопки
+/// ловят мышь только видимой частью.
+fn clip_since(out: &mut UiDraw, q0: usize, t0: usize, s0: usize, clip: [f32; 4]) {
+    let tail = out.quads.split_off(q0);
+    out.quads.extend(tail.into_iter().filter_map(|mut q| {
+        q.clip = intersect(q.clip, clip);
+        let grow = match q.kind {
+            QuadKind::Shadow { blur, .. } => blur + 1.0,
+            QuadKind::Block { .. } => 1.0,
+            _ => 0.0,
+        };
+        let bounds = [
+            q.rect[0] - grow,
+            q.rect[1] - grow,
+            q.rect[2] + grow,
+            q.rect[3] + grow,
+        ];
+        overlaps(bounds, q.clip).then_some(q)
+    }));
+    for t in &mut out.targets[t0..] {
+        t.rect = intersect(t.rect, clip);
+    }
+    let tail = out.solid.split_off(s0);
+    out.solid.extend(
+        tail.into_iter()
+            .map(|r| intersect(r, clip))
+            .filter(|r| r[0] < r[2] && r[1] < r[3]),
+    );
 }
 
 fn clear_dynamic(el: &mut Element) {
@@ -1825,6 +2016,8 @@ fn self_align(edge: Edge) -> AlignSelf {
 #[derive(Clone, Copy)]
 enum Parent {
     Column,
+    /// В прокрутке дети не сжимаются под её высоту: лишнее прокручивается.
+    Scroll,
     Row,
     Stack,
     Grid,
@@ -1862,6 +2055,10 @@ fn build(
     let (h, v) = p.align;
     match parent {
         Some(Parent::Column) => style.align_self = h.map(self_align),
+        Some(Parent::Scroll) => {
+            style.align_self = h.map(self_align);
+            style.flex_shrink = 0.0;
+        }
         Some(Parent::Row) => style.align_self = v.map(self_align),
         // В клетке сетки: `.align` ставит блок внутри клетки.
         Some(Parent::Grid) => {
@@ -1884,9 +2081,9 @@ fn build(
         None => {}
     }
     let me = match &el.kind {
-        Kind::Column | Kind::Row => {
+        Kind::Column | Kind::Row | Kind::Scroll => {
             style.display = Display::Flex;
-            style.flex_direction = if matches!(el.kind, Kind::Column) {
+            style.flex_direction = if matches!(el.kind, Kind::Column | Kind::Scroll) {
                 FlexDirection::Column
             } else {
                 FlexDirection::Row
@@ -1908,8 +2105,18 @@ fn build(
                 Justify::Between => JustifyContent::SPACE_BETWEEN,
                 Justify::Around => JustifyContent::SPACE_AROUND,
             };
+            if matches!(el.kind, Kind::Scroll) {
+                // Высота — своя (`.height`), а не по детям: лишнее прокручивается.
+                style.overflow = taffy::Point {
+                    x: taffy::Overflow::Visible,
+                    y: taffy::Overflow::Scroll,
+                };
+                style.scrollbar_width = 0.0;
+            }
             Some(if matches!(el.kind, Kind::Column) {
                 Parent::Column
+            } else if matches!(el.kind, Kind::Scroll) {
+                Parent::Scroll
             } else {
                 Parent::Row
             })
@@ -2100,6 +2307,88 @@ mod tests {
         assert!(blocks(ui.draw([1920.0, 1080.0])).is_empty());
         ui.set_number("game.hero.hp", 10.0);
         assert_eq!(blocks(ui.draw([1920.0, 1080.0])).len(), 1);
+    }
+
+    #[test]
+    fn scroll_wheel_moves_content_and_hides_what_is_outside() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Scroll(spacing: 10) {
+                    for item in game.list {
+                        Button("\(item.index)").size(200, 90)
+                    }
+                }
+                .size(200, 300)
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        ui.set_count("game.list", 100);
+        let view = [1920.0, 1080.0];
+        let draw = ui.draw(view).clone();
+        // Сто кнопок по 100 пикселей с промежутком: видно четыре (последняя — частью),
+        // остальные не рисуются.
+        assert_eq!(draw.scrolls.len(), 1);
+        assert_eq!(draw.scrolls[0].max, 100.0 * 90.0 + 99.0 * 10.0 - 300.0);
+        let glyph_rows: Vec<f32> = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .map(|q| q.rect[1])
+            .collect();
+        assert!(
+            !glyph_rows.is_empty() && glyph_rows.len() < 10,
+            "{glyph_rows:?}"
+        );
+        assert!(draw.quads.iter().all(|q| q.clip[3] <= 300.0));
+        // Кнопка за краем есть (Tab до неё дойдёт), но мышь её не ловит.
+        assert_eq!(draw.targets.len(), 100);
+        assert!(draw.targets[50].rect[1] >= draw.targets[50].rect[3]);
+        // Колесо над прокруткой крутит её, мимо — нет.
+        ui.pointer_move([100.0, 150.0]);
+        assert!(ui.wheel(2.0));
+        let draw = ui.draw(view).clone();
+        assert_eq!(draw.targets[0].rect[3], 90.0 - 2.0 * WHEEL_STEP);
+        // Мышь осталась на месте, а под ней другая кнопка: подсвечена она.
+        assert_eq!(ui.hover, ui.hit([100.0, 150.0]));
+        ui.pointer_move([900.0, 900.0]);
+        assert!(!ui.wheel(2.0));
+        // Дальше конца не крутится.
+        ui.pointer_move([100.0, 150.0]);
+        ui.wheel(10_000.0);
+        let draw = ui.draw(view).clone();
+        assert_eq!(draw.targets[99].rect[3], 300.0);
+        assert!(ui.wheel(-10_000.0));
+        assert_eq!(ui.draw(view).targets[0].rect[1], 0.0);
+    }
+
+    #[test]
+    fn keyboard_choice_scrolls_into_view() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Scroll {
+                    for item in game.list { Button("\(item.index)").size(200, 100) }
+                }
+                .size(200, 300)
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        ui.set_count("game.list", 10);
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        for _ in 0..5 {
+            ui.key(UiKey::Next);
+        }
+        // Пятая кнопка (400..500) въехала: её низ — у нижнего края окна.
+        let draw = ui.draw(view).clone();
+        assert_eq!(draw.targets[4].rect, [0.0, 200.0, 200.0, 300.0]);
+        ui.key(UiKey::Prev);
+        ui.key(UiKey::Prev);
+        ui.key(UiKey::Prev);
+        ui.key(UiKey::Prev);
+        let draw = ui.draw(view).clone();
+        assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
     }
 
     #[test]

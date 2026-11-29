@@ -4725,6 +4725,46 @@ pub(crate) mod tests {
         );
     }
 
+    /// Прокрутка (И.8б): высокий блок внутри `Scroll` виден только в её окне, буквы и
+    /// блок обрезаны ровно по краю.
+    /// Окно 480×270 — четверть экрана 1920×1080.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn game_ui_scroll_clips_its_content() {
+        const SRC: &str = r#"
+            screen Test {
+                Scroll {
+                    Rect().size(400, 800).background(#FF0000).radius(40)
+                }
+                .size(400, 200).anchor(top_left, margin: 40)
+            }
+        "#;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let plain = render_triangle_headless(&options, 480, 270).expect("кадр без интерфейса");
+        tests::GAME_UI.set(Some(SRC));
+        let img = render_triangle_headless(&options, 480, 270);
+        tests::GAME_UI.set(None);
+        let img = img.expect("кадр с интерфейсом");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        // Окно прокрутки 10..110 × 10..60: внутри красно, у нижнего края тоже (блок
+        // идёт дальше, а не скругляется), ниже — кадр как без интерфейса.
+        for (x, y) in [(60, 35), (60, 58), (12, 58)] {
+            let p = img.pixel(x, y);
+            assert!(p[0] > 250 && p[1] < 5 && p[2] < 5, "({x}, {y}) {p:?}");
+        }
+        for (x, y) in [(60, 62), (60, 120), (60, 200)] {
+            assert_eq!(
+                img.pixel(x, y),
+                plain.pixel(x, y),
+                "под прокруткой ({x}, {y})"
+            );
+        }
+    }
+
     /// Оформление интерфейса (И.6а): градиент слева направо и цветная тень под блоком;
     /// картинка (И.6б).
     /// Окно 480×270 — четверть экрана 1920×1080.

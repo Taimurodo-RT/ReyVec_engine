@@ -277,6 +277,9 @@ pub enum Kind {
     Grid {
         columns: u16,
     },
+    /// Прокрутка (И.8б): дети столбцом, как у `Column`; что не влезло в высоту блока,
+    /// прокручивается колесом мыши, а выбранная клавишами кнопка сама въезжает в окно.
+    Scroll,
 }
 
 /// Элемент экрана.
@@ -388,7 +391,8 @@ pub struct Screen {
 }
 
 const KINDS: &[&str] = &[
-    "Column", "Row", "Grid", "Stack", "Rect", "Text", "Spacer", "Button", "Bar", "Slider", "Toggle",
+    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "Text", "Spacer", "Button", "Bar",
+    "Slider", "Toggle",
 ];
 const MODIFIERS: &[&str] = &[
     "class",
@@ -622,10 +626,13 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     let p = &mut el.placement;
     match name {
         "spacing" => {
-            if !matches!(el.kind, Kind::Column | Kind::Row | Kind::Grid { .. }) {
+            if !matches!(
+                el.kind,
+                Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
+            ) {
                 return Err(meaning(
                     m.pos,
-                    format!("{what} бывает только у Column, Row и Grid"),
+                    format!("{what} бывает только у Column, Row, Grid и Scroll"),
                 ));
             }
             count(1..=1)?;
@@ -1804,6 +1811,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 Kind::Row
             }
         }
+        "Scroll" => Kind::Scroll,
         "Grid" => {
             let columns = node
                 .args
@@ -2006,7 +2014,11 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         el.script
             .push(Step::Mod(vars.resolve_modifier(m)?, from.clone()));
     }
-    if matches!(el.kind, Kind::Column | Kind::Row | Kind::Grid { .. }) && !node.args.is_empty() {
+    if matches!(
+        el.kind,
+        Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
+    ) && !node.args.is_empty()
+    {
         el.script.push(Step::Args(
             vars.resolve_args(&node.args)?,
             format!("у блока (строка {})", node.pos.line),
@@ -2494,7 +2506,7 @@ mod tests {
         let e = first("screen A { Rect().spacing(20) }")
             .unwrap_err()
             .to_string();
-        assert!(e.contains("только у Column, Row и Grid"), "{e}");
+        assert!(e.contains("только у Column, Row, Grid и Scroll"), "{e}");
         let e = first("screen A { Rect().background(theme.panel) }")
             .unwrap_err()
             .to_string();
