@@ -41,6 +41,34 @@ pub(crate) fn install(lua: &Lua, data: &Data) -> mlua::Result<()> {
     Ok(())
 }
 
+/// Блок персонажа (Бл.1): по полям вида блока, если он известен, иначе как записан.
+pub(crate) fn block_table(
+    lua: &Lua,
+    columns: Option<&[Column]>,
+    values: &BTreeMap<String, Value>,
+    place: &str,
+) -> mlua::Result<Table> {
+    match columns {
+        Some(cols) => row_table(lua, cols, values, place, None),
+        None => {
+            let guess: Vec<Column> = values
+                .iter()
+                .map(|(id, v)| Column {
+                    id: id.clone(),
+                    title: String::new(),
+                    kind: match v {
+                        Value::List(_) => Kind::List(Vec::new()),
+                        _ => Kind::Text,
+                    },
+                    required: false,
+                    note: String::new(),
+                })
+                .collect();
+            row_table(lua, &guess, values, place, None)
+        }
+    }
+}
+
 /// Строка таблицы: поле → значение; вложенный список — массив таких же строк.
 fn row_table(
     lua: &Lua,
@@ -60,7 +88,12 @@ fn row_table(
                 let list = lua.create_table()?;
                 for (i, item) in items.iter().enumerate() {
                     let at = format!("{place}.{}[{}]", c.id, i + 1);
-                    list.raw_set(i + 1, row_table(lua, inner, item, &at, None)?)?;
+                    let t = if inner.is_empty() {
+                        block_table(lua, None, item, &at)?
+                    } else {
+                        row_table(lua, inner, item, &at, None)?
+                    };
+                    list.raw_set(i + 1, t)?;
                 }
                 list.set_readonly(true);
                 Lv::Table(list)
@@ -139,6 +172,45 @@ mod tests {
             end"#,
         );
         assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    /// Бл.1: блоки персонажа по видам из `data/bloki`; пустые поля — по виду.
+    #[test]
+    fn character_blocks() {
+        let mut s = Scripts::new();
+        let (story, _) = reyvec_story::Story::from_texts(reyvec_story::EXAMPLE);
+        s.set_story(story);
+        let (mut data, _) = reyvec_data::Data::from_texts(reyvec_data::EXAMPLE);
+        s.set_data(&data);
+        run(
+            &mut s,
+            "bloki.luau",
+            r#"function update(me)
+                local h = npc.block("kuznec", "harakteristiki")
+                assert(h.sila == 8 and h.zdorovie == 120)
+                local t = npc.block("kuznec", "torgovlya")
+                assert(t.tovar[2].chto == "mech" and t.tovar[2].cena == 45)
+                assert(data.predmety[t.tovar[1].chto].name == "Нож")
+                assert(npc.block("uchenik", "harakteristiki") == nil)
+                assert(npc.block("kuznec", "boi") == nil)
+            end"#,
+        );
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        // Вида «Торговля» нет в данных — игра этот блок не загружает.
+        data.tables.remove("torgovlya");
+        let mut s2 = Scripts::new();
+        let (story, _) = reyvec_story::Story::from_texts(reyvec_story::EXAMPLE);
+        s2.set_data(&data);
+        s2.set_story(story);
+        run(
+            &mut s2,
+            "bez.luau",
+            r#"function update(me)
+                assert(npc.block("kuznec", "torgovlya") == nil)
+                assert(npc.block("kuznec", "harakteristiki").udacha == 3)
+            end"#,
+        );
+        assert!(s2.errors().is_empty(), "{:?}", s2.errors());
     }
 
     #[test]

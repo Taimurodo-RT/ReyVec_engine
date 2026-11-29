@@ -3561,6 +3561,7 @@ name = "reyvec-story"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "reyvec-data",
  "ron",
  "serde",
  "tracing",

@@ -1962,7 +1962,9 @@ fn script_reads_game_data_tables() {
     std::fs::create_dir_all(dir.join("scripts")).unwrap();
     std::fs::create_dir_all(root.join("data")).unwrap();
     for (rel, text) in reyvec_data::EXAMPLE {
-        std::fs::write(root.join("data").join(rel), text).unwrap();
+        let p = root.join("data").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
     }
     std::fs::write(
         dir.join("scripts/yabloko.luau"),

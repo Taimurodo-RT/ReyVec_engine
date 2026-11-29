@@ -288,6 +288,8 @@ pub struct Scripts {
     pub reloads: u32,
     /// Сюжет игры для `story.*` и `quest.*` (Сю.5).
     story: Option<SharedStory>,
+    /// Виды блоков персонажей из данных (Бл.1), если данные есть.
+    block_kinds: Option<std::collections::BTreeMap<String, Vec<reyvec_data::Column>>>,
     /// Сцена для `scene.*` (9.10).
     view: SharedView,
     sleepers: Vec<Sleeper>,
@@ -350,6 +352,7 @@ impl Scripts {
             epoch,
             reloads: 0,
             story: None,
+            block_kinds: None,
             view,
             sleepers: Vec::new(),
             next_actor: 1,
@@ -385,7 +388,9 @@ impl Scripts {
     /// игра (разговор, сохранение). Вызывать до загрузки скриптов не обязательно: таблицы
     /// видны всем скриптам сразу.
     pub fn set_story(&mut self, story: reyvec_story::Story) -> SharedStory {
-        let host = Arc::new(std::sync::Mutex::new(StoryHost::new(story)));
+        let mut h = StoryHost::new(story);
+        h.block_kinds = self.block_kinds.clone();
+        let host = Arc::new(std::sync::Mutex::new(h));
         if let Err(e) = story::install(&self.lua, &host) {
             tracing::warn!("сюжет для скриптов: {e}");
         }
@@ -397,6 +402,17 @@ impl Scripts {
     pub fn set_data(&mut self, data: &reyvec_data::Data) {
         if let Err(e) = data::install(&self.lua, data) {
             tracing::warn!("данные для скриптов: {e}");
+        }
+        // Виды блоков персонажей (Бл.1) — таблицы из папки `data/bloki`.
+        let kinds = data
+            .tables
+            .iter()
+            .filter(|(id, _)| data.file(id).starts_with("bloki/"))
+            .map(|(id, t)| (id.clone(), t.columns.clone()))
+            .collect();
+        self.block_kinds = Some(kinds);
+        if let Some(host) = &self.story {
+            story::lock(host).block_kinds = self.block_kinds.clone();
         }
     }
 
