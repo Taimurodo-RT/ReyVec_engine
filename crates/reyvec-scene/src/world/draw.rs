@@ -30,6 +30,7 @@ pub(super) fn collect(
     settings: Res<Settings>,
     time: Res<SceneTime>,
     players: Query<&Player>,
+    targets: Query<&Target>,
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
@@ -163,6 +164,19 @@ pub(super) fn collect(
                 size: [p.tuning.size[0] as f32, p.tuning.size[1] as f32],
                 god: p.god,
             }),
+        targets: targets
+            .iter()
+            .map(|t| {
+                let d = &t.dummy;
+                crate::TargetView {
+                    at: [d.body.pos[0] as f32, d.body.pos[1] as f32],
+                    size: [d.tuning.size[0] as f32, d.tuning.size[1] as f32],
+                    hp: d.hp,
+                    max_hp: d.max_hp,
+                    alive: d.alive(),
+                }
+            })
+            .collect(),
         input_stamp: press.0,
         shake: if combat.shake_time > 0.0 {
             (combat.shake * combat.shake_left / combat.shake_time) as f32

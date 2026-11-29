@@ -4,6 +4,9 @@
 //   game.hero.hp_max   — сколько его всего
 //   game.hero.coins    — сколько монет подобрано
 //   game.hero.hurt     — герой только что ранен и пока неуязвим (true или false)
+//   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
+//                        game.targets.0.hp и .hp_max — здоровье первой; где она на
+//                        экране, игра говорит сама: плашка с .follow(target) висит над ней
 // Поменялось значение — полоска и надписи меняются сами, ничего писать «каждый кадр»
 // не нужно. Правка этого файла сразу видна в окне.
 
@@ -32,4 +35,18 @@ layer Hud {
     }
     .class(hud)
     .anchor(top, margin: 16)
+
+    // Плашки над целями и врагами (И.9): по одной на каждую. .follow(target) вешает блок
+    // над целью — серединой нижнего края на её макушку; цель за краем экрана или
+    // разбита — плашки нет. Раскладываются плашки один раз, а за целями ездят каждый
+    // кадр и место среди соседей не занимают.
+    for target in game.targets {
+        Column(spacing: 2, align: center) {
+            Text("\(target.hp) / \(target.hp_max)").class(plate_text)
+            Bar(target.hp / target.hp_max).class(plate)
+                .when(target.hp <= 1) { .fill(var(danger)) }
+        }
+        .follow(target)
+        .offset(0, -8)
+    }
 }

@@ -983,6 +983,28 @@ impl App {
             volume: stats.volume,
             music: stats.music,
         };
+        // Плашки над целями и врагами (И.9): точка над макушкой каждой — на картинке
+        // сцены, как её показывает нынешний вид (плоский или 2.5D).
+        let picture = [ui_size[0] as f32, ui_size[1] as f32];
+        let plates: Vec<crate::rui_demo::Plate> = if in_game {
+            let aspect = picture[0] / picture[1].max(1.0);
+            renderer
+                .file_targets()
+                .iter()
+                .map(|t| crate::rui_demo::Plate {
+                    at: t
+                        .alive
+                        .then(|| renderer.level_point([t.at[0], t.at[1] + t.size[1] * 0.5], aspect))
+                        .flatten()
+                        .and_then(|p| plate_point(p, picture)),
+                    hp: t.hp,
+                    hp_max: t.max_hp,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.rui_demo.set_plates(&plates);
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
             hero,
@@ -1097,6 +1119,18 @@ const ZOOM_STEP: f64 = 1.2;
 
 /// Точка окна (пиксели, y вниз) в координатах экрана сцены: y вверх от -1 до 1, x от
 /// `-aspect` до `aspect`. Возвращается вектором от центра окна.
+/// Точка экрана `ndc` (x, y от -1 до 1, y вверх) в пикселях картинки размера `size`
+/// (y вниз) для плашек над целями (И.9). Далеко за краем картинки — `None`.
+pub(crate) fn plate_point(ndc: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
+    let p = [
+        (ndc[0] + 1.0) * 0.5 * size[0],
+        (1.0 - ndc[1]) * 0.5 * size[1],
+    ];
+    let margin = 200.0;
+    (p[0] > -margin && p[0] < size[0] + margin && p[1] > -margin && p[1] < size[1] + margin)
+        .then_some(p)
+}
+
 pub fn to_screen(p: PhysicalPosition<f64>, size: PhysicalSize<u32>) -> Vec2 {
     let h = f64::from(size.height.max(1));
     let w = f64::from(size.width);
@@ -2166,6 +2200,16 @@ fn space_file_name(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plate_points_go_from_screen_to_pixels() {
+        assert_eq!(
+            plate_point([0.0, 0.0], [800.0, 600.0]),
+            Some([400.0, 300.0])
+        );
+        assert_eq!(plate_point([-1.0, 1.0], [800.0, 600.0]), Some([0.0, 0.0]));
+        assert_eq!(plate_point([3.0, 0.0], [800.0, 600.0]), None);
+    }
 
     #[test]
     fn title_shows_fps_and_frame_time() {
