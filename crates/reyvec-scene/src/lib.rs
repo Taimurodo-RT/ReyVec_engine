@@ -347,6 +347,11 @@ pub struct NodeDesc {
     /// одному, набралось `need` — сигнал `Unlocked`, стало меньше — `Locked`.
     #[serde(default)]
     pub counter: Option<CounterDesc>,
+    /// Готовая деталь (9.11б): путь к файлу предмета от папки сцены
+    /// (`"parts/door.ron"`). Поля этого предмета, отличные от значений по умолчанию,
+    /// заменяют поля детали; `props`, `tags` и `children` дописываются.
+    #[serde(default)]
+    pub part: Option<String>,
 }
 
 /// Платформа по пути: точки — сдвиги от места предмета (первая обычно `(0, 0)`),
@@ -1265,6 +1270,7 @@ impl NodeDesc {
             checkpoint: None,
             start: false,
             counter: None,
+            part: None,
         }
     }
 
@@ -2314,13 +2320,24 @@ impl SceneFile {
     /// Как [`Self::parse`], но для файла из папки `dir`: от неё считаются пути к
     /// рисункам (5.5).
     pub fn parse_in(text: &str, dir: Option<&Path>) -> Result<Self, SceneError> {
-        let mut file = Self::parse(text)?;
+        let mut file = Self::read(text)?;
         file.dir = dir.map(Path::to_path_buf);
+        prefab::expand_all(&mut file.nodes, dir)?;
+        file.check()?;
         Ok(file)
     }
 
-    /// Читает и проверяет текст файла сцены.
+    /// Читает и проверяет текст файла сцены. Готовые детали (`part`) здесь не читаются:
+    /// для них нужна папка сцены ([`SceneFile::parse_in`]).
     pub fn parse(text: &str) -> Result<Self, SceneError> {
+        let mut file = Self::read(text)?;
+        prefab::expand_all(&mut file.nodes, None)?;
+        file.check()?;
+        Ok(file)
+    }
+
+    /// Только читает текст, без деталей и проверки.
+    fn read(text: &str) -> Result<Self, SceneError> {
         // Блокнот Windows может записать в начало файла отметку UTF-8 (BOM).
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let options = ron::Options::default()
@@ -2330,7 +2347,6 @@ impl SceneFile {
             col: Some(e.span.start.col),
             message: russian(&e.code),
         })?;
-        file.check()?;
         Ok(file)
     }
 
@@ -3053,20 +3069,23 @@ impl SceneWatcher {
                             .and_then(|n| n.to_str())
                             .is_some_and(|n| n.to_lowercase().ends_with(".shape.ron")))
                 };
+                // Готовые детали (9.11б) из папки `parts` рядом со сценой.
+                let part = |p: &Path| {
+                    p.extension().is_some_and(|e| e == "ron")
+                        && p.parent()
+                            .and_then(Path::file_name)
+                            .is_some_and(|d| d == "parts")
+                };
                 if event
                     .paths
                     .iter()
-                    .any(|p| p.file_name().map(ToOwned::to_owned) == name || model(p))
+                    .any(|p| p.file_name().map(ToOwned::to_owned) == name || model(p) || part(p))
                 {
                     let _ = tx.send(());
                 }
             })?;
-        let mode = if models {
-            notify::RecursiveMode::Recursive
-        } else {
-            notify::RecursiveMode::NonRecursive
-        };
-        watcher.watch(&dir, mode)?;
+        // Вложенные папки — для моделей и для папки деталей `parts`.
+        watcher.watch(&dir, notify::RecursiveMode::Recursive)?;
         tracing::info!(
             "Слежу за файлом сцены {}: после сохранения сцена обновится сама",
             path.display()
@@ -3106,6 +3125,7 @@ mod assets;
 mod loader;
 mod logic;
 mod physics_desc;
+mod prefab;
 pub use assets::{MorphDesc, MorphTrack, PictureDesc};
 pub use physics_desc::{
     JointKindDesc, JointOn, JointSpec, JointTo, LineDesc, MotorDesc, PinDesc, RepeatDesc,

@@ -839,3 +839,103 @@ fn puzzle_room_can_be_solved() {
     }
     assert!((top - 0.57).abs() < 1e-6, "{top}");
 }
+
+/// Спрятан ли вложенный предмет `child` у предмета `parent`.
+fn inner_hidden(w: &mut SceneWorld, parent: &str, child: &str) -> bool {
+    use bevy_ecs::hierarchy::Children;
+    use bevy_ecs::name::Name;
+    let p = w.find(parent).unwrap();
+    let world = w.world_mut();
+    let c = world
+        .get::<Children>(p)
+        .unwrap()
+        .iter()
+        .find(|c| world.get::<Name>(**c).is_some_and(|n| n.as_str() == child))
+        .copied()
+        .unwrap();
+    world.get::<Hidden>(c).is_some()
+}
+
+#[test]
+fn parts_are_inserted_by_one_line_and_overridden() {
+    let dir = std::env::temp_dir().join(format!("reyvec-9-11b-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    std::fs::write(
+        dir.join("parts/box.ron"),
+        r##"(name: "коробка", depth: 2, props: {"вес": 1, "цвет": "#ffffff"}, tags: ["вещь"],
+            body: (size: (0.1, 0.1)),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: "#c08a50")])"##,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("parts/big.ron"),
+        r##"(part: "parts/box.ron", name: "большая", scale: 2.0, props: {"вес": 4})"##,
+    )
+    .unwrap();
+    let text = r##"(format: "reyvec-scene", version: 1, nodes: [
+        (part: "parts/box.ron", at: (1.0, 0.5), props: {"вес": 3}, tags: ["своё"]),
+        (part: "parts/big.ron", name: "сундук", at: (-1.0, 0.5)),
+    ])"##;
+    let file = SceneFile::parse_in(text, Some(&dir)).unwrap();
+    let (a, b) = (&file.nodes[0], &file.nodes[1]);
+    assert_eq!(a.name, "коробка", "имя не задано — берётся у детали");
+    assert_eq!(a.at, (1.0, 0.5));
+    assert_eq!(a.depth, 2.0);
+    assert!(a.body.is_some() && a.shapes.len() == 1);
+    assert_eq!(a.props.get("вес"), Some(&Prop::Number(3.0)));
+    assert_eq!(a.props.get("цвет"), Some(&Prop::Text("#ffffff".into())));
+    assert_eq!(a.tags, ["вещь", "своё"]);
+    assert_eq!(a.part, None);
+    // Деталь из детали.
+    assert_eq!(b.name, "сундук");
+    assert_eq!(b.scale, 2.0);
+    assert_eq!(b.props.get("вес"), Some(&Prop::Number(4.0)));
+    assert!(b.body.is_some());
+
+    // Ошибки называют деталь.
+    for (nodes, want) in [
+        (
+            r##"(part: "parts/нет.ron")"##,
+            "деталь «parts/нет.ron»: не прочитать",
+        ),
+        (r##"(part: "parts/loop.ron")"##, "нет ли круга"),
+        (
+            r##"(part: "parts/bad.ron")"##,
+            "деталь «parts/bad.ron», строка 1",
+        ),
+    ] {
+        std::fs::write(dir.join("parts/loop.ron"), r##"(part: "parts/loop.ron")"##).unwrap();
+        std::fs::write(dir.join("parts/bad.ron"), r##"(колесо: 1)"##).unwrap();
+        let text = format!(r##"(format: "reyvec-scene", version: 1, nodes: [{nodes}])"##);
+        let e = SceneFile::parse_in(&text, Some(&dir))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(want), "{e}");
+    }
+    let e = SceneFile::parse(
+        r##"(format: "reyvec-scene", version: 1, nodes: [(part: "parts/box.ron")])"##,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("папки сцены"), "{e}");
+}
+
+#[test]
+fn each_copy_of_a_part_lights_its_own_flag() {
+    let mut w = puzzle();
+    let mut t = run(&mut w, 0.0, 0.3);
+    assert!(inner_hidden(&mut w, "флажок 1", "огонь"));
+    assert!(inner_hidden(&mut w, "флажок 2", "огонь"));
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.2);
+    assert!(
+        !inner_hidden(&mut w, "флажок 1", "огонь"),
+        "свой огонь зажёгся"
+    );
+    assert!(inner_hidden(&mut w, "флажок 2", "огонь"), "чужой — нет");
+    // Финиш: свой вложенный огонь.
+    assert!(inner_hidden(&mut w, "финиш", "огни"));
+    w.set_player_body(reyvec_game::Body::new([5.3, 0.74]));
+    run(&mut w, t, 0.3);
+    assert!(!inner_hidden(&mut w, "финиш", "огни"));
+}

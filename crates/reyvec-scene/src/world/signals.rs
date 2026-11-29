@@ -269,6 +269,12 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
             let here =
                 |m: String| SceneError::new(format!("предмет «{name}», провод {}: {m}", i + 1));
             let found: Vec<Entity> = match (&w.to, &w.tag) {
+                // «./имя» — свой вложенный предмет (9.11б): у каждой копии детали свой.
+                (Some(to), _) if to.starts_with("./") => {
+                    let mut out = Vec::new();
+                    inner(world, e, &to[2..], &mut out);
+                    out
+                }
                 (Some(to), _) => names.get(to).cloned().unwrap_or_default(),
                 (None, Some(tag)) => tags
                     .get(tag)
@@ -318,6 +324,19 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
         }
     }
     Ok(())
+}
+
+/// Вложенные предметы `e` (на любой глубине) с именем `name`.
+fn inner(world: &World, e: Entity, name: &str, out: &mut Vec<Entity>) {
+    let Some(children) = world.get::<Children>(e) else {
+        return;
+    };
+    for &c in children {
+        if world.get::<Name>(c).is_some_and(|n| n.as_str() == name) {
+            out.push(c);
+        }
+        inner(world, c, name, out);
+    }
 }
 
 /// Сигналы шага и их действия; двери едут.

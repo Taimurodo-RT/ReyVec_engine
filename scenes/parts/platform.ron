@@ -1,0 +1,10 @@
+// Готовая деталь (9.11б): деревянная платформа, которая ездит по точкам туда и обратно.
+// В сцене: (part: "parts/platform.ron", name: "плот", at: (x, y),
+// path: (points: [(0.0, 0.0), (1.0, 0.0)], speed: 0.5, wait: 0.6, run: false)).
+// Провода do: Start и do: Stop запускают и останавливают её.
+(
+    name: "платформа",
+    depth: 2,
+    path: (points: [(0.0, 0.0), (1.0, 0.0)], speed: 0.5, wait: 0.6),
+    shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.06), corner: 0.01, color: "#7a6048", solid: true)],
+)
