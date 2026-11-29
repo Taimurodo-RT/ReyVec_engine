@@ -26,6 +26,8 @@ kurbo.workspace = true
 # Проверка скриптов в редакторе кода: тот же Luau, что у движка (reyvec-script).
 mlua = { version = "0.12", features = ["luau", "send"] }
 reyvec-app.workspace = true
+# Таблицы данных игры (Д.1): папка data/ проекта.
+reyvec-data.workspace = true
 reyvec-gpu.workspace = true
 reyvec-scene.workspace = true
 reyvec-script.workspace = true

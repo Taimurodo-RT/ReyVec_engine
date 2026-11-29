@@ -3443,6 +3443,7 @@ dependencies = [
  "nanomp3",
  "png",
  "reyvec-app",
+ "reyvec-data",
  "reyvec-gpu",
  "reyvec-scene",
  "reyvec-script",

@@ -23,8 +23,8 @@ use super::doc::{Change, Edit};
 use super::explorer::{self, Explorer};
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES,
-    Workspace,
+    ASSETS_WORKSPACE, DATA_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE,
+    WORKSPACES, Workspace,
 };
 use super::model_params;
 use super::outline::{self, Kind};
@@ -412,6 +412,8 @@ pub(crate) struct EditorUi {
     clay: clay::ClayUi,
     /// Пространство «Сюжет» (Сю.2).
     story: super::story_ui::StoryUi,
+    /// Вкладка «Данные» (Д.1).
+    data: super::data_ui::DataUi,
     /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
     screens: super::ui_screens::UiScreens,
 }
@@ -491,6 +493,7 @@ impl EditorUi {
             space: space::SceneUi::default(),
             clay: clay::ClayUi::default(),
             story: super::story_ui::StoryUi::default(),
+            data: super::data_ui::DataUi::default(),
             screens: super::ui_screens::UiScreens::default(),
         }
     }
@@ -701,6 +704,33 @@ impl EditorUi {
             return;
         }
         self.story.save_dirty();
+        if ws.name == DATA_WORKSPACE {
+            // «Данные» (Д.1) — тоже своё окно на всё место: таблицы, без сцены и панелей.
+            self.files_shown = true;
+            self.viewport = None;
+            self.viewport_hovered = false;
+            let project = self.explorer.project().map(Path::to_path_buf);
+            self.data.sync(project.as_deref());
+            let mut logs = Vec::new();
+            egui::CentralPanel::no_frame().show(ui, |ui| {
+                for out in self.data.draw(ui) {
+                    match out {
+                        super::data_ui::DataOut::Log(c, t) => logs.push((c, t)),
+                    }
+                }
+            });
+            self.push_log(logs);
+            if info.frameless && !info.maximized {
+                self.window_edges(&ctx);
+            }
+            if self.asking_close {
+                self.close_dialog(&ctx, info);
+            }
+            self.projects_dialog(&ctx, info);
+            self.open_dialog(&ctx, info);
+            return;
+        }
+        self.data.save_dirty();
         if info.play == PlayState::Edit && self.in_assets() != info.shape_in_assets {
             // Вкладку только что переключили между «Ассетами» и остальными: модель «Ассетов»
             // и уровень «Мира» поменяются местами к следующему кадру. Этот кадр пустой,
@@ -829,6 +859,12 @@ impl EditorUi {
                     self.open_workspace("Мир");
                 }
                 explorer::Out::OpenScript(p) => self.open_code(&p),
+                explorer::Out::OpenTable(p) => {
+                    let project = self.explorer.project().map(Path::to_path_buf);
+                    self.data.sync(project.as_deref());
+                    self.data.open_path(&p);
+                    self.open_workspace(DATA_WORKSPACE);
+                }
                 explorer::Out::OpenFile(p) => self.actions.push(Action::OpenFile(p)),
                 explorer::Out::Reveal(p) => self.actions.push(Action::ShowInFolder(p)),
                 explorer::Out::Log(c, t) => self.push_log([(c, t)]),
@@ -963,6 +999,10 @@ impl EditorUi {
             if ctx.input(|i| i.key_pressed(Key::F8)) {
                 self.actions.push(Action::Eject);
             }
+            return;
+        }
+        // В «Данных» Ctrl+S, Ctrl+Z и прочее — про таблицы (`data_ui.rs`), не про сцену.
+        if WORKSPACES[self.workspace].name == DATA_WORKSPACE {
             return;
         }
         let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
@@ -6240,7 +6280,10 @@ mod tests {
                 frame(&ctx, &mut ui, &info(Some(&file), play), Vec::new());
                 frame(&ctx, &mut ui, &info(None, play), Vec::new());
             }
-            if space.name == ASSETS_WORKSPACE || space.name == STORY_WORKSPACE {
+            if space.name == ASSETS_WORKSPACE
+                || space.name == STORY_WORKSPACE
+                || space.name == DATA_WORKSPACE
+            {
                 // Во «Ассетах» без открытого ассета — проводник вместо сцены, в «Сюжете» —
                 // заметки сюжета (Сю.2).
                 assert!(ui.viewport().is_none() && ui.scene_hidden());
