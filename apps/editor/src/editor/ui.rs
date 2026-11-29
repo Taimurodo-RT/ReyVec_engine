@@ -661,6 +661,7 @@ impl EditorUi {
             self.story.sync(project.as_deref());
             let mut logs = Vec::new();
             let mut open_script = None;
+            let mut open_level = None;
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 for out in self.story.draw(ui) {
                     match out {
@@ -671,10 +672,16 @@ impl EditorUi {
                         super::story_ui::StoryOut::Reveal(path) => {
                             super::open_in_system(&path, true);
                         }
+                        super::story_ui::StoryOut::OpenLevel(path) => open_level = Some(path),
                     }
                 }
             });
             self.push_log(logs);
+            // Уровень со схемы сюжета — в «Мире».
+            if let Some(path) = open_level {
+                self.actions.push(Action::OpenScene(path));
+                self.open_workspace("Мир");
+            }
             // Ссылка «в скриптах» (Сю.8): скрипт в редакторе кода «Ассетов», на строке.
             if let Some((path, line)) = open_script {
                 self.open_code(&path);
