@@ -1,0 +1,242 @@
+//! Нижняя панель «Сюжета», как терминал в редакторе кода (пожелание Романа): по умолчанию
+//! свёрнута в полоску с вкладками «Тест» и «Проверка». «Тест» проигрывает открытую вкладку
+//! диалога (кнопка «▶ Тест» справа в строке вкладок или Ctrl+J), «Проверка» — ошибки и
+//! предупреждения сюжета. Высота меняется перетаскиванием верхнего края.
+
+use egui::{Align, CursorIcon, Id, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, vec2};
+use reyvec_story::Problem;
+
+use super::{Glyph, Item, StoryUi, glyph_button, item_of_file};
+use crate::editor::theme::*;
+
+/// Высота свёрнутой панели: только строка вкладок.
+pub(super) const STRIP: f32 = 30.0;
+/// Высота развёрнутой панели по умолчанию.
+pub(super) const OPEN_H: f32 = 300.0;
+/// Ширина колонки «Мир» во вкладке «Тест».
+const WORLD_W: f32 = 340.0;
+
+/// Вкладка нижней панели.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Bottom {
+    Test,
+    Problems,
+}
+
+impl StoryUi {
+    /// Высота нижней панели с учётом места: над ней должно остаться хотя бы 160 точек.
+    pub(super) fn bottom_height(&self, total: f32) -> f32 {
+        if self.bottom_open {
+            self.bottom_h.clamp(120.0, (total - 160.0).max(120.0))
+        } else {
+            STRIP
+        }
+    }
+
+    /// Открыть «Тест» и проиграть диалог `id` с начала.
+    pub(super) fn test_dialog(&mut self, id: &str) {
+        self.bottom = Bottom::Test;
+        self.bottom_open = true;
+        self.player.start(&mut self.story, id);
+    }
+
+    pub(super) fn bottom_panel(&mut self, ui: &mut Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 0, PANEL);
+        ui.painter()
+            .hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(LINE, BORDER));
+        // Верхний край тянется мышью, как у терминала.
+        if self.bottom_open {
+            let edge =
+                Rect::from_min_max(rect.min - vec2(0.0, 3.0), rect.right_top() + vec2(0.0, 3.0));
+            let r = ui.interact(edge, Id::unique("story-bottom-edge"), Sense::drag());
+            if r.hovered() || r.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+            }
+            if r.dragged() {
+                self.bottom_h = rect.height() - r.drag_delta().y;
+            }
+        }
+        let head = Rect::from_min_size(rect.min, vec2(rect.width(), STRIP));
+        let dialog = match self.current() {
+            Some(Item::Dialog(id)) => Some(id),
+            _ => None,
+        };
+        let mut h = ui.new_child(
+            UiBuilder::new()
+                .max_rect(head.shrink2(vec2(GAP_L, 0.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        self.bottom_head(&mut h, dialog.as_deref());
+        if !self.bottom_open {
+            return;
+        }
+        let body = Rect::from_min_max(rect.min + vec2(0.0, STRIP), rect.max);
+        ui.painter()
+            .hline(body.x_range(), body.min.y + 0.5, Stroke::new(LINE, BORDER));
+        match self.bottom {
+            Bottom::Test => {
+                let world = Rect::from_min_max(
+                    body.right_top() - vec2(WORLD_W.min(body.width() * 0.45), 0.0),
+                    body.max,
+                );
+                let talk = Rect::from_min_max(body.min, world.left_bottom());
+                ui.painter()
+                    .vline(world.min.x, world.y_range(), Stroke::new(LINE, BORDER));
+                let mut t = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(talk.shrink2(vec2(GAP_XXL, GAP_L)))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("story-test-talk")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(&mut t, |ui| {
+                        self.player.talk(ui, &mut self.story, dialog.as_deref());
+                    });
+                let mut w = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(world.shrink2(vec2(GAP_XL, GAP_L)))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("story-test-world")
+                    .auto_shrink([false, false])
+                    .show(&mut w, |ui| self.player.world(ui, &self.story));
+            }
+            Bottom::Problems => {
+                let mut p = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(body.shrink2(vec2(GAP_XXL, GAP_L)))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("story-problems")
+                    .auto_shrink([false, false])
+                    .show(&mut p, |ui| self.problems_list(ui));
+            }
+        }
+    }
+
+    /// Строка вкладок панели; справа — кнопки проигрывателя и «свернуть».
+    fn bottom_head(&mut self, ui: &mut Ui, dialog: Option<&str>) {
+        let errors = self.problems.iter().filter(|p| !p.warning).count();
+        for (tab, name) in [
+            (Bottom::Test, "ТЕСТ".to_string()),
+            (
+                Bottom::Problems,
+                if self.problems.is_empty() {
+                    "ПРОВЕРКА".to_string()
+                } else {
+                    format!("ПРОВЕРКА  {}", self.problems.len())
+                },
+            ),
+        ] {
+            let on = self.bottom_open && self.bottom == tab;
+            let color = if on {
+                TEXT
+            } else if tab == Bottom::Problems && errors > 0 {
+                BAD
+            } else {
+                MUTED
+            };
+            let (r, resp) = ui.allocate_exact_size(
+                vec2(
+                    ui.painter()
+                        .layout_no_wrap(name.clone(), egui::FontId::proportional(FONT_SMALL), color)
+                        .size()
+                        .x
+                        + 2.0 * GAP_L,
+                    STRIP,
+                ),
+                Sense::click(),
+            );
+            if resp.hovered() && !on {
+                ui.painter()
+                    .rect_filled(r.shrink2(vec2(0.0, 4.0)), RADIUS_S, HOVER);
+            }
+            ui.painter().text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                &name,
+                egui::FontId::proportional(FONT_SMALL),
+                color,
+            );
+            if on {
+                ui.painter().hline(
+                    r.shrink2(vec2(GAP_S, 0.0)).x_range(),
+                    r.max.y - 1.0,
+                    Stroke::new(LINE_FOCUS, ACCENT),
+                );
+            }
+            if resp.clicked() {
+                if on {
+                    self.bottom_open = false;
+                } else {
+                    self.bottom = tab;
+                    self.bottom_open = true;
+                }
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let hint = if self.bottom_open {
+                "Свернуть панель (Ctrl+J)"
+            } else {
+                "Развернуть панель (Ctrl+J)"
+            };
+            if glyph_button(ui, Glyph::Chevron(!self.bottom_open), hint, false).clicked() {
+                self.bottom_open = !self.bottom_open;
+            }
+            if self.bottom_open && self.bottom == Bottom::Test {
+                ui.add_space(GAP_L);
+                // Справа налево: «Начать» с краю, язык левее.
+                self.player.controls(ui, &mut self.story, dialog);
+            }
+        });
+    }
+
+    /// Ошибки и предупреждения: сначала открытой заметки. Щелчок — открыть место.
+    fn problems_list(&mut self, ui: &mut Ui) {
+        if self.problems.is_empty() {
+            ui.label(RichText::new("✓ Сюжет без ошибок").color(GOOD));
+            return;
+        }
+        let mine = self.current().map(|i| super::file_of(&self.story, &i));
+        let mut sorted: Vec<&Problem> = self.problems.iter().collect();
+        sorted.sort_by_key(|p| (Some(&p.file) != mine.as_ref(), p.warning));
+        let mut open = None;
+        ui.spacing_mut().item_spacing.y = GAP_XS;
+        for p in sorted {
+            let place = if p.place.is_empty() {
+                p.file.clone()
+            } else {
+                format!("{} #{}", p.file, p.place)
+            };
+            let (mark, color) = if p.warning {
+                ("▲", ACCENT)
+            } else {
+                ("●", BAD)
+            };
+            let r = ui
+                .horizontal(|ui| {
+                    ui.label(RichText::new(mark).color(color).size(FONT_SMALL));
+                    ui.label(RichText::new(&p.text).color(TEXT));
+                    ui.label(RichText::new(place).color(MUTED).size(FONT_SMALL));
+                })
+                .response
+                .interact(Sense::click());
+            if r.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() {
+                open = item_of_file(&self.story, &p.file).map(|i| (i, p.place.clone()));
+            }
+        }
+        if let Some((it, place)) = open {
+            self.open(it, false);
+            if !place.is_empty() {
+                self.scroll_to = Some(place);
+            }
+        }
+    }
+}

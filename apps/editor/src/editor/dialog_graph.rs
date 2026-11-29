@@ -49,6 +49,9 @@ const LINE_W: f32 = 300.0;
 const NODE_W: f32 = 230.0;
 const HEADER_H: f32 = 30.0;
 const PORT_R: f32 = 6.0;
+/// Размер мини-карты схемы.
+const MINI_W: f32 = 220.0;
+const MINI_H: f32 = 140.0;
 /// Сколько шагов отмены помнить на диалог.
 const UNDO_LIMIT: usize = 100;
 
@@ -279,6 +282,9 @@ impl Kind {
 pub(crate) struct DialogGraph {
     /// Видимая часть схемы для каждого диалога (координаты схемы).
     views: HashMap<String, Rect>,
+    /// Размер места под схему, для которого запомнены виды: место поменялось (открыли
+    /// нижнюю панель) — вид растягивается так, чтобы приближение осталось прежним.
+    views_for: Vec2,
     /// Прямоугольники карточек (координаты схемы), прошлый кадр.
     rects: HashMap<String, Rect>,
     /// Входы карточек, прошлый кадр.
@@ -417,6 +423,16 @@ impl DialogGraph {
         }
         let outer = ui.available_rect_before_wrap();
         ui.painter().rect_filled(outer, 0, BG);
+        if self.views_for != outer.size() {
+            let (old, new) = (self.views_for, outer.size());
+            if old.x > 0.0 && old.y > 0.0 {
+                for v in self.views.values_mut() {
+                    let scale = v.width() / old.x;
+                    *v = Rect::from_min_size(v.min, new * scale);
+                }
+            }
+            self.views_for = new;
+        }
         let mut view = self
             .views
             .get(&d.id)
@@ -599,8 +615,71 @@ impl DialogGraph {
             // Первый кадр: стрелкам ещё некуда вести — нарисовать ещё раз.
             ui.ctx().request_repaint();
         }
+        self.minimap(ui, d, outer, &mut view);
         self.views.insert(d.id.clone(), view);
         changed
+    }
+
+    /// Мини-карта в правом нижнем углу (пожелание Романа): вся схема мелко, рамка — что
+    /// видно сейчас. Щелчок или перетаскивание по ней двигает вид.
+    fn minimap(&mut self, ui: &mut Ui, d: &Dialog, outer: Rect, view: &mut Rect) {
+        if self.rects.is_empty() || outer.height() < 260.0 || outer.width() < 420.0 {
+            return;
+        }
+        let world = self
+            .rects
+            .values()
+            .fold(*view, |a, r| a.union(*r))
+            .expand(40.0);
+        let frame = Rect::from_min_max(
+            outer.max - vec2(MINI_W + GAP_XL, MINI_H + GAP_XL),
+            outer.max - vec2(GAP_XL, GAP_XL),
+        );
+        let inner = frame.shrink(6.0);
+        let scale = (inner.width() / world.width()).min(inner.height() / world.height());
+        let to_map = |p: Pos2| inner.center() + (p - world.center()) * scale;
+        // Отдельный слой над схемой: схема рисуется в своём слое и закрыла бы карту.
+        let area = egui::Area::new(Id::unique(("dialog-minimap", &d.id)))
+            .order(egui::Order::Middle)
+            .fixed_pos(frame.min)
+            .constrain(false)
+            .fade_in(false)
+            .show(ui.ctx(), |m| {
+                let (_, r) = m.allocate_exact_size(frame.size(), Sense::click_and_drag());
+                r
+            });
+        let m = ui.ctx();
+        let p = egui::Painter::new(m.clone(), area.response.layer_id, frame);
+        p.rect(
+            frame,
+            RADIUS_M,
+            BAR,
+            Stroke::new(LINE, BORDER_STRONG),
+            egui::StrokeKind::Inside,
+        );
+        for n in &d.nodes {
+            if let Some(r) = self.rects.get(n.id()) {
+                let r = Rect::from_min_max(to_map(r.min), to_map(r.max));
+                p.rect_filled(r, 2, Kind::of(n).color().gamma_multiply(0.85));
+            }
+        }
+        let v = Rect::from_min_max(to_map(view.min), to_map(view.max)).intersect(inner);
+        p.rect(
+            v,
+            2,
+            Color32::from_white_alpha(10),
+            Stroke::new(1.5, TEXT_DIM),
+            egui::StrokeKind::Inside,
+        );
+        let r = area
+            .inner
+            .on_hover_text("Мини-карта: щелчок или перетаскивание — показать это место");
+        if (r.clicked() || r.dragged())
+            && let Some(at) = r.interact_pointer_pos()
+        {
+            let target = world.center() + (at - inner.center()) / scale;
+            *view = view.translate(target - view.center());
+        }
     }
 }
 
