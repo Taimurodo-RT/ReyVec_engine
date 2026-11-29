@@ -14,7 +14,7 @@ use crate::GpuError;
 use crate::bindless::Bindless;
 use crate::context::GpuContext;
 use crate::graph::{Access, ImageHandle, ImageState, RenderGraph};
-use crate::pipeline::{Blend, graphics_pipeline};
+use crate::pipeline::{Blend, graphics_pipeline, image_barrier};
 use crate::resources::{BufferId, BufferMemory, GpuResources, TextureId};
 use crate::shaders::ShaderLibrary;
 
@@ -59,6 +59,10 @@ struct World {
     dirty: bool,
     /// Картинка уже нарисована хоть раз (лежит в раскладке чтения).
     rendered: bool,
+    /// Картинка с уменьшенными копиями (И.7д) и число уровней: её читает 3D, а в
+    /// `texture` только рисуется. `None` — видеокарта не умеет уменьшать картинки этого
+    /// формата, 3D читает `texture`.
+    mips: Option<(TextureId, u32)>,
 }
 
 /// Перерисовка экрана в мире в этом кадре.
@@ -68,6 +72,9 @@ struct WorldData {
     extent: vk::Extent2D,
     initial: ImageState,
     layer: LayerData,
+    /// Картинка с уменьшенными копиями, число уровней и лежит ли она уже в раскладке
+    /// чтения.
+    mips: Option<(vk::Image, u32, bool)>,
 }
 
 struct LayerData {
@@ -319,6 +326,9 @@ impl GameUiRenderer {
                     .any(|s| s.name == w.name && s.pixels == w.pixels);
             if !keep {
                 res.destroy_texture(w.texture);
+                if let Some((m, _)) = w.mips {
+                    res.destroy_texture(m);
+                }
                 if let Some(a) = &w.atlas {
                     res.destroy_texture(a.id);
                 }
@@ -330,14 +340,48 @@ impl GameUiRenderer {
                 Some(at) => at,
                 None => {
                     let [w, h] = s.pixels.map(|p| p.max(1));
+                    // Уменьшенные копии (И.7д): издалека и под углом мелкий текст не
+                    // рябит. Рисуется в одну картинку, 3D читает вторую, с уровнями.
+                    let levels = mip_levels([w, h]);
+                    let mipped = levels > 1 && can_blit(ctx, self.format);
+                    // SAMPLED и у первой: каждая текстура общего списка лежит в нём
+                    // как картинка для чтения, без этого проверка Vulkan ругается.
+                    let usage = if mipped {
+                        vk::ImageUsageFlags::COLOR_ATTACHMENT
+                            | vk::ImageUsageFlags::SAMPLED
+                            | vk::ImageUsageFlags::TRANSFER_SRC
+                    } else {
+                        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED
+                    };
                     let texture = res.create_texture_format(
                         ctx,
                         w,
                         h,
                         self.format,
-                        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                        usage,
                         &format!("экран в мире «{}»", s.name),
                     )?;
+                    let mips = if mipped {
+                        let made = res.create_texture_format_levels(
+                            ctx,
+                            [w, h],
+                            self.format,
+                            vk::ImageUsageFlags::SAMPLED
+                                | vk::ImageUsageFlags::TRANSFER_SRC
+                                | vk::ImageUsageFlags::TRANSFER_DST,
+                            levels,
+                            &format!("экран в мире «{}»: копии", s.name),
+                        );
+                        match made {
+                            Ok(m) => Some((m, levels)),
+                            Err(e) => {
+                                res.destroy_texture(texture);
+                                return Err(e);
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     self.world.push(World {
                         name: s.name.to_owned(),
                         format: self.format,
@@ -350,6 +394,7 @@ impl GameUiRenderer {
                         live: false,
                         dirty: true,
                         rendered: false,
+                        mips,
                     });
                     self.world.len() - 1
                 }
@@ -378,7 +423,7 @@ impl GameUiRenderer {
         self.world
             .iter()
             .filter(|w| (w.rendered || w.dirty) && w.format == self.format)
-            .map(|w| (w.name.clone(), w.texture.0))
+            .map(|w| (w.name.clone(), w.mips.map_or(w.texture, |(m, _)| m).0))
             .collect()
     }
 
@@ -442,10 +487,11 @@ impl GameUiRenderer {
                     width: w.pixels[0],
                     height: w.pixels[1],
                 },
-                initial: if w.rendered {
-                    Access::Sampled.state()
-                } else {
-                    ImageState::UNDEFINED
+                // С копиями картинка, в которую рисуют, после кадра лежит для копирования.
+                initial: match (w.rendered, w.mips) {
+                    (false, _) => ImageState::UNDEFINED,
+                    (true, None) => Access::Sampled.state(),
+                    (true, Some(_)) => Access::TransferSrc.state(),
                 },
                 layer: LayerData {
                     address: base + offset as vk::DeviceAddress,
@@ -453,7 +499,12 @@ impl GameUiRenderer {
                     atlas_size,
                     runs: w.runs.clone(),
                 },
+                mips: None,
             });
+            let mips = w
+                .mips
+                .and_then(|(m, levels)| Some((res.texture_image(m)?, levels, w.rendered)));
+            world.last_mut().expect("только что положен").mips = mips;
             offset += w.bytes.len();
             w.dirty = w.live;
             w.rendered = true;
@@ -501,9 +552,12 @@ impl GameUiRenderer {
                 w.initial,
                 None,
             );
-            handles.push((target, Access::Sampled));
+            if w.mips.is_none() {
+                handles.push((target, Access::Sampled));
+            }
             let (pipeline, layout, time) = (self.pipeline, bindless.pipeline_layout, data.time);
             let screen = [w.extent.width as f32, w.extent.height as f32];
+            let (mips, extent) = (w.mips, w.extent);
             graph.add_pass(
                 "экран в мире",
                 &[(target, Access::ColorAttachment)],
@@ -524,6 +578,28 @@ impl GameUiRenderer {
                     }
                 },
             );
+            if let Some((image, levels, ready)) = mips {
+                graph.add_pass(
+                    "экран в мире: копии",
+                    &[(target, Access::TransferSrc)],
+                    move |p| {
+                        // SAFETY: граф перевёл нарисованную картинку в раскладку копирования;
+                        // картинка с копиями живёт до конца кадра (удаление отложенное), и
+                        // её раскладку ведёт только этот проход.
+                        unsafe {
+                            record_mips(
+                                p.device,
+                                p.cmd,
+                                p.image(target),
+                                image,
+                                extent,
+                                levels,
+                                ready,
+                            );
+                        }
+                    },
+                );
+            }
         }
         if !handles.is_empty() {
             // Пустой проход: перед ним граф переводит картинки в раскладку чтения.
@@ -578,6 +654,162 @@ impl GameUiRenderer {
             }
         }
     }
+}
+
+/// Сколько уровней уменьшения у картинки `size`: до 1×1.
+fn mip_levels(size: [u32; 2]) -> u32 {
+    32 - size[0].max(size[1]).max(1).leading_zeros()
+}
+
+/// Умеет ли видеокарта копировать и уменьшать картинки формата `format` с фильтром.
+fn can_blit(ctx: &GpuContext, format: vk::Format) -> bool {
+    // SAFETY: physical получен из этого экземпляра.
+    let features = unsafe {
+        ctx.instance()
+            .get_physical_device_format_properties(ctx.physical, format)
+    }
+    .optimal_tiling_features;
+    features.contains(
+        vk::FormatFeatureFlags::BLIT_SRC
+            | vk::FormatFeatureFlags::BLIT_DST
+            | vk::FormatFeatureFlags::TRANSFER_SRC
+            | vk::FormatFeatureFlags::TRANSFER_DST
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR,
+    )
+}
+
+/// Копирует нарисованную картинку экрана `src` (в раскладке копирования) в уровень 0
+/// картинки `dst` и уменьшает её по уровням до 1×1; в конце все уровни `dst` — в
+/// раскладке чтения для шейдеров. `ready` — `dst` уже лежит в раскладке чтения (её
+/// читал прошлый кадр).
+///
+/// # Safety
+///
+/// `src` и `dst` — живые картинки размера `extent` (у `dst` — `levels` уровней), `cmd`
+/// записывается.
+#[allow(clippy::too_many_arguments)]
+unsafe fn record_mips(
+    d: &ash::Device,
+    cmd: vk::CommandBuffer,
+    src: vk::Image,
+    dst: vk::Image,
+    extent: vk::Extent2D,
+    levels: u32,
+    ready: bool,
+) {
+    use vk::{AccessFlags2 as A, ImageLayout as L, PipelineStageFlags2 as S};
+    let range = |base: u32, count: u32| {
+        vk::ImageSubresourceRange::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .base_mip_level(base)
+            .level_count(count)
+            .layer_count(1)
+    };
+    let layer = |level: u32| {
+        vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .mip_level(level)
+            .layer_count(1)
+    };
+    let size = |level: u32| {
+        [
+            (extent.width >> level).max(1) as i32,
+            (extent.height >> level).max(1) as i32,
+        ]
+    };
+    let readers = S::FRAGMENT_SHADER | S::COMPUTE_SHADER;
+    let barrier = |b: vk::ImageMemoryBarrier2<'static>| {
+        let list = [b];
+        let dep = vk::DependencyInfo::default().image_memory_barriers(&list);
+        // SAFETY: буфер команд записывается (условие функции).
+        unsafe { d.cmd_pipeline_barrier2(cmd, &dep) };
+    };
+    // Все уровни — под запись; прошлый кадр мог их читать.
+    barrier(
+        image_barrier(
+            dst,
+            if ready {
+                L::SHADER_READ_ONLY_OPTIMAL
+            } else {
+                L::UNDEFINED
+            },
+            L::TRANSFER_DST_OPTIMAL,
+            readers,
+            A::NONE,
+            S::COPY | S::BLIT,
+            A::TRANSFER_WRITE,
+        )
+        .subresource_range(range(0, levels)),
+    );
+    let full = vk::Extent3D {
+        width: extent.width,
+        height: extent.height,
+        depth: 1,
+    };
+    let copy = vk::ImageCopy::default()
+        .src_subresource(layer(0))
+        .dst_subresource(layer(0))
+        .extent(full);
+    // SAFETY: обе картинки в нужных раскладках (граф и барьер выше).
+    unsafe {
+        d.cmd_copy_image(
+            cmd,
+            src,
+            L::TRANSFER_SRC_OPTIMAL,
+            dst,
+            L::TRANSFER_DST_OPTIMAL,
+            &[copy],
+        );
+    }
+    for level in 0..levels {
+        if level > 0 {
+            let [sw, sh] = size(level - 1);
+            let [w, h] = size(level);
+            let blit = vk::ImageBlit::default()
+                .src_subresource(layer(level - 1))
+                .src_offsets([vk::Offset3D::default(), vk::Offset3D { x: sw, y: sh, z: 1 }])
+                .dst_subresource(layer(level))
+                .dst_offsets([vk::Offset3D::default(), vk::Offset3D { x: w, y: h, z: 1 }]);
+            // SAFETY: уровень `level - 1` уже под чтение, `level` — под запись.
+            unsafe {
+                d.cmd_blit_image(
+                    cmd,
+                    dst,
+                    L::TRANSFER_SRC_OPTIMAL,
+                    dst,
+                    L::TRANSFER_DST_OPTIMAL,
+                    &[blit],
+                    vk::Filter::LINEAR,
+                );
+            }
+        }
+        // Готовый уровень — источник для следующего.
+        barrier(
+            image_barrier(
+                dst,
+                L::TRANSFER_DST_OPTIMAL,
+                L::TRANSFER_SRC_OPTIMAL,
+                S::COPY | S::BLIT,
+                A::TRANSFER_WRITE,
+                S::BLIT,
+                A::TRANSFER_READ,
+            )
+            .subresource_range(range(level, 1)),
+        );
+    }
+    barrier(
+        image_barrier(
+            dst,
+            L::TRANSFER_SRC_OPTIMAL,
+            L::SHADER_READ_ONLY_OPTIMAL,
+            S::BLIT,
+            A::NONE,
+            readers,
+            A::SHADER_SAMPLED_READ,
+        )
+        .subresource_range(range(0, levels)),
+    );
 }
 
 /// Рисует слои `layers` в `target`. `clear` — сначала залить цветом, `None` — рисовать
@@ -811,6 +1043,17 @@ fn build(
 mod tests {
     use super::*;
     use reyvec_ui::UiQuad;
+
+    /// Уровни уменьшения экрана в мире (И.7д): до 1×1 по длинной стороне.
+    #[test]
+    fn mip_levels_go_down_to_one_pixel() {
+        assert_eq!(mip_levels([1, 1]), 1);
+        assert_eq!(mip_levels([2, 1]), 2);
+        assert_eq!(mip_levels([540, 1170]), 11);
+        assert_eq!(mip_levels([1280, 740]), 11);
+        assert_eq!(mip_levels([1024, 1024]), 11);
+        assert_eq!(mip_levels([2048, 16]), 12);
+    }
 
     #[test]
     fn quads_pack_like_the_shader() {
