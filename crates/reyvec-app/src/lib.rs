@@ -4,6 +4,7 @@
 //! Потом здесь появятся время с фиксированным шагом логики и ввод.
 
 mod app;
+mod close_up;
 mod console;
 mod controls;
 mod field_bench;

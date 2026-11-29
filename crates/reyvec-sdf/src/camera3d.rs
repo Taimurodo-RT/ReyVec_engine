@@ -69,6 +69,20 @@ impl Camera3D {
         }
     }
 
+    /// Перспективная камера прямо перед экраном в мире (И.7в, «поднести к лицу»): экран
+    /// с серединой `center`, лицом в `normal` и размером `size` (м) занимает почти весь
+    /// кадр с соотношением сторон `aspect`. Наклон камеры не больше [`MAX_PITCH`], крена у
+    /// неё нет: экран, лежащий плашмя или наискосок, виден чуть повёрнутым.
+    pub fn facing(center: Vec3, normal: Vec3, size: [f32; 2], aspect: f32) -> Self {
+        // Сколько метров должно уместиться по вертикали: экран и поля по 6 %.
+        let tall = size[1].max(size[0] / aspect.max(1e-3)) / 0.88;
+        let distance = tall * 0.5 / (DEFAULT_FOV_Y * 0.5).tan();
+        let normal = normal.normalize_or(Vec3::Z);
+        let mut camera = Self::looking_at(center + normal * distance, center);
+        camera.near = (distance * 0.2).min(0.05);
+        camera
+    }
+
     /// Плоская камера, которая видит плоскость z = 0 как 2D-камера с серединой экрана в
     /// `center` и приближением `zoom` (по вертикали видно 2 / zoom метров).
     pub fn from_2d(center: [f64; 2], zoom: f64) -> Self {
@@ -346,5 +360,23 @@ mod tests {
         assert!((size(&c) - before).abs() < 1e-4);
         c.toggle_projection(10.0);
         assert_eq!(c.projection_label(), "перспектива");
+    }
+
+    /// «Поднести к лицу» (И.7в): экран посередине кадра и почти во весь кадр.
+    #[test]
+    fn facing_camera_fills_the_view_with_the_screen() {
+        let center = Vec3::new(1.0, 1.5, -2.0);
+        let normal = Vec3::new(1.0, 0.0, 1.0).normalize();
+        for (size, aspect) in [([0.6, 1.3], 16.0 / 9.0), ([1.28, 0.74], 0.5)] {
+            let c = Camera3D::facing(center, normal, size, aspect);
+            let mid = c.project(center, aspect).unwrap();
+            assert!(mid.x.abs() < 1e-4 && mid.y.abs() < 1e-4);
+            // Края экрана — у краёв кадра, но внутри.
+            let side = normal.cross(Vec3::Y).normalize();
+            let top = c.project(center + Vec3::Y * size[1] * 0.5, aspect).unwrap();
+            let edge = c.project(center + side * size[0] * 0.5, aspect).unwrap();
+            let fill = top.y.abs().max(edge.x.abs());
+            assert!((0.85..0.9).contains(&fill), "{fill}");
+        }
     }
 }

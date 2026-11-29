@@ -243,6 +243,19 @@ pub struct ScreenHit {
     pub distance: f32,
 }
 
+/// Где стоит экран в мире и куда смотрит (И.7в).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenFace {
+    /// Середина экрана.
+    pub center: Vec3,
+    /// Куда смотрит лицо экрана (длина 1).
+    pub normal: Vec3,
+    /// Верх экрана (длина 1).
+    pub up: Vec3,
+    /// Ширина и высота, м.
+    pub size: [f32; 2],
+}
+
 /// Дальше луч мыши экраны в мире не ищет, м.
 const SCREEN_REACH: f32 = 200.0;
 
@@ -797,12 +810,9 @@ impl SpaceScene {
         }
         let mut best: Option<ScreenHit> = None;
         for (i, s) in self.screens.iter().enumerate() {
-            let Some(m) = self.meshes.get(s.mesh) else {
+            let Some((at, r)) = self.screen_place(i, time) else {
                 continue;
             };
-            let e = &m.entry;
-            let at = Vec3::from(e.at) + motion_offset(&e.bob, &e.circle, time);
-            let r = rotation([0, 1, 2].map(|k| e.turn[k] + e.spin[k] * time));
             // Луч в координатах экрана: экран лежит в z = 0 и смотрит в +z.
             let o = r.transpose() * (origin - at);
             let d = r.transpose() * dir;
@@ -827,6 +837,25 @@ impl SpaceScene {
         let hit = best?;
         let own = self.screens[hit.screen].mesh;
         (!self.blocked(time, origin, dir, hit.distance, own)).then_some(hit)
+    }
+
+    /// Середина экрана `screen` и его поворот в момент `time`.
+    fn screen_place(&self, screen: usize, time: f32) -> Option<(Vec3, glam::Mat3)> {
+        let e = &self.meshes.get(self.screens.get(screen)?.mesh)?.entry;
+        let at = Vec3::from(e.at) + motion_offset(&e.bob, &e.circle, time);
+        let r = rotation([0, 1, 2].map(|k| e.turn[k] + e.spin[k] * time));
+        Some((at, r))
+    }
+
+    /// Где экран `screen` в момент `time` (И.7в, «поднести к лицу»).
+    pub fn screen_face(&self, screen: usize, time: f32) -> Option<ScreenFace> {
+        let (center, r) = self.screen_place(screen, time)?;
+        Some(ScreenFace {
+            center,
+            normal: r * Vec3::Z,
+            up: r * Vec3::Y,
+            size: self.screens[screen].size,
+        })
     }
 
     /// Упирается ли луч во что-нибудь, кроме модели `skip`, ближе `reach` (чуть ближе:

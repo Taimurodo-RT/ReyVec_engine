@@ -3390,6 +3390,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "gilrs",
+ "glam 0.30.10",
  "png",
  "resvg",
  "reyvec-audio",
