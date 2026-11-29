@@ -664,6 +664,9 @@ impl EditorUi {
                         super::story_ui::StoryOut::OpenScript(path, line) => {
                             open_script = Some((path, line));
                         }
+                        super::story_ui::StoryOut::Reveal(path) => {
+                            super::open_in_system(&path, true);
+                        }
                     }
                 }
             });

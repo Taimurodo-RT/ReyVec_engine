@@ -25,6 +25,7 @@ pub mod play;
 pub mod quest;
 pub mod rename;
 pub mod text;
+pub mod translate;
 pub mod writer;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -25,6 +25,7 @@ use super::theme::*;
 
 mod bottom;
 mod character;
+mod lang;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
@@ -125,6 +126,8 @@ pub(crate) enum StoryOut {
     Log(Color32, String),
     /// Открыть скрипт на строке (из «Ссылок» и поиска, Сю.8).
     OpenScript(PathBuf, usize),
+    /// Показать файл в проводнике (таблица для переводчика).
+    Reveal(PathBuf),
 }
 
 /// Заметка: что можно открыть во вкладке.
@@ -214,6 +217,8 @@ pub(crate) struct StoryUi {
     scripts_at: f64,
     /// Открытое окно переименования.
     renaming: Option<Rename>,
+    /// Заметка перевода: исходный язык, фильтр, итог загрузки таблицы.
+    lang: lang::LangView,
     /// Вкладка нижней панели «Тест / Проверка».
     bottom: Bottom,
     /// Нижняя панель развёрнута (по умолчанию — свёрнута в строку вкладок).
@@ -255,6 +260,7 @@ impl Default for StoryUi {
             scripts: Vec::new(),
             scripts_at: f64::NEG_INFINITY,
             renaming: None,
+            lang: lang::LangView::default(),
             bottom: Bottom::Test,
             bottom_open: false,
             bottom_h: bottom::OPEN_H,
@@ -715,7 +721,7 @@ impl StoryUi {
                 let plus = glyph_button(
                     ui,
                     Glyph::Plus,
-                    "Создать: персонажа, диалог, задание",
+                    "Создать: персонажа, диалог, задание, язык перевода",
                     false,
                 );
                 egui::Popup::menu(&plus).show(|ui| {
@@ -729,6 +735,21 @@ impl StoryUi {
                     if ui.button("Новое задание").clicked() {
                         self.create(Folder::Quests);
                     }
+                    ui.menu_button("Новый язык перевода", |ui| {
+                        let free: Vec<&str> = lang::LANGS
+                            .iter()
+                            .copied()
+                            .filter(|l| !self.story.lang.contains_key(*l))
+                            .collect();
+                        if free.is_empty() {
+                            muted(ui, "Все языки из списка уже есть");
+                        }
+                        for l in free {
+                            if ui.button(lang_name(l)).clicked() {
+                                self.add_lang(l);
+                            }
+                        }
+                    });
                 });
             });
         });
@@ -852,6 +873,15 @@ impl StoryUi {
                     .size(FONT_SMALL),
             );
         });
+    }
+
+    /// Новый язык перевода: пустой файл `lang/<код>.ron`.
+    fn add_lang(&mut self, code: &str) {
+        self.story.lang.entry(code.to_string()).or_default();
+        let item = Item::Lang(code.to_string());
+        self.edited(&item, 0.0);
+        self.save_dirty();
+        self.open(item, false);
     }
 
     /// Новая заметка с именем, которого ещё нет.
@@ -2036,52 +2066,6 @@ impl StoryUi {
         changed
     }
 
-    fn lang_view(&mut self, ui: &mut Ui, code: &str) -> bool {
-        let mut changed = false;
-        inline_title_static(ui, &lang_name(code));
-        ui.label(
-            RichText::new(
-                "Слева — основной текст, справа — перевод. Пустой перевод — в игре звучит \
-                 основной текст.",
-            )
-            .color(TEXT_DIM)
-            .size(FONT_NOTE),
-        );
-        let rows: Vec<(String, Vec<(String, String)>)> = self
-            .story
-            .dialogs
-            .values()
-            .map(|d| (title_or_id(&d.title, &d.id), dialog_keys(d)))
-            .collect();
-        let words = self.story.lang.entry(code.to_string()).or_default();
-        for (title, keys) in rows {
-            ui.add_space(GAP_M);
-            h2(ui, &title);
-            for (key, main) in keys {
-                ui.label(
-                    RichText::new(&key)
-                        .monospace()
-                        .size(FONT_SMALL)
-                        .color(MUTED),
-                );
-                ui.columns(2, |cols| {
-                    cols[0].label(RichText::new(&main).color(TEXT_DIM).size(FONT_NOTE));
-                    let t = words.entry(key.clone()).or_default();
-                    changed |= cols[1]
-                        .add(
-                            TextEdit::multiline(t)
-                                .font(FontId::proportional(FONT_NOTE))
-                                .desired_rows(1)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("перевод"),
-                        )
-                        .changed();
-                });
-            }
-        }
-        changed
-    }
-
     // ---- Правая панель.
 
     fn rightbar(&mut self, ui: &mut Ui) {
@@ -2526,47 +2510,6 @@ fn node_conditions(n: &Node) -> Vec<&str> {
 }
 
 /// Ключи перевода диалога с основным текстом.
-fn dialog_keys(d: &Dialog) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for n in &d.nodes {
-        if let Node::Line {
-            id,
-            text,
-            choices,
-            key,
-            ..
-        } = n
-        {
-            let k = if key.is_empty() {
-                format!("{}.{id}", d.id)
-            } else {
-                key.clone()
-            };
-            for (i, c) in choices.iter().enumerate() {
-                let ck = if c.key.is_empty() {
-                    format!("{k}.{}", i + 1)
-                } else {
-                    c.key.clone()
-                };
-                out.push((ck, c.text.clone()));
-            }
-            out.insert(out.len() - choices.len(), (k, text.clone()));
-        }
-        if let Node::Generate {
-            id, fallback, key, ..
-        } = n
-        {
-            let k = if key.is_empty() {
-                format!("{}.{id}", d.id)
-            } else {
-                key.clone()
-            };
-            out.push((k, fallback.clone()));
-        }
-    }
-    out
-}
-
 fn node_kind(n: &Node) -> &'static str {
     match n {
         Node::Line { .. } => "реплика",
@@ -2598,8 +2541,16 @@ pub(super) fn lang_name(code: &str) -> String {
         "de" => "Немецкий".into(),
         "fr" => "Французский".into(),
         "es" => "Испанский".into(),
+        "it" => "Итальянский".into(),
+        "pt" => "Португальский".into(),
+        "pl" => "Польский".into(),
+        "uk" => "Украинский".into(),
+        "be" => "Белорусский".into(),
+        "kk" => "Казахский".into(),
+        "tr" => "Турецкий".into(),
         "zh" => "Китайский".into(),
         "ja" => "Японский".into(),
+        "ko" => "Корейский".into(),
         other => format!("Язык {}", other.to_uppercase()),
     }
 }
@@ -3338,22 +3289,60 @@ mod tests {
     #[test]
     fn translation_keys_match_player() {
         let (s, _) = Story::from_texts(reyvec_story::EXAMPLE);
-        let keys = dialog_keys(&s.dialogs["kuznec.privet"]);
-        let names: Vec<&str> = keys.iter().map(|(k, _)| k.as_str()).collect();
+        let keys = reyvec_story::translate::dialog_entries(&s.dialogs["kuznec.privet"]);
+        let names: Vec<&str> = keys.iter().map(|e| e.key.as_str()).collect();
         let at = names
             .iter()
             .position(|k| *k == "kuznec.privet.vopros")
             .unwrap();
         assert_eq!(names[at + 1], "kuznec.privet.vopros.1");
-        // Все ключи английского примера есть среди ключей диалогов.
-        let all: BTreeSet<String> = s
-            .dialogs
-            .values()
-            .flat_map(|d| dialog_keys(d).into_iter().map(|(k, _)| k))
-            .collect();
-        for k in s.lang["en"].keys() {
-            assert!(all.contains(k), "{k}");
+    }
+
+    #[test]
+    fn new_language_table_out_and_back() {
+        let tmp = std::env::temp_dir().join(format!("reyvec-story-lang-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        for (rel, text) in reyvec_story::EXAMPLE {
+            let p = tmp.join("story").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
         }
+        let mut ui = StoryUi::default();
+        ui.sync(Some(&tmp));
+        ui.add_lang("de");
+        assert_eq!(ui.current(), Some(Item::Lang("de".into())));
+        assert!(tmp.join("story/lang/de.ron").exists());
+        // Немецкий переводят с английского: в таблице исходный текст английский.
+        ui.lang.src = "en".into();
+        ui.export_table("de", false);
+        let table = tmp.join("story/perevod/de.csv");
+        let text = std::fs::read_to_string(&table).unwrap();
+        assert!(text.contains("What do you need?"), "{text}");
+        // Переводчик заполнил одну строку — загрузили, сохранили, перечитали.
+        let filled = text.replace(
+            "kuznec.privet.vopros;Кузнец Борис;What do you need?;",
+            "kuznec.privet.vopros;Кузнец Борис;What do you need?;Was brauchst du?",
+        );
+        assert_ne!(filled, text);
+        std::fs::write(&table, filled).unwrap();
+        ui.import_table("de");
+        let (_, report) = ui.lang.report.clone().unwrap();
+        assert_eq!(report.unwrap().updated, 1);
+        ui.save_dirty();
+        let mut again = StoryUi::default();
+        again.sync(Some(&tmp));
+        assert!(again.problems.is_empty(), "{:?}", again.problems);
+        assert_eq!(
+            again.story.lang["de"]["kuznec.privet.vopros"],
+            "Was brauchst du?"
+        );
+        // Заметка перевода рисуется.
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |u| {
+            again.draw(u);
+        });
+        out.textures_delta.clear();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
