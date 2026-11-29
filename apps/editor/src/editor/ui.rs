@@ -23,7 +23,8 @@ use super::doc::{Change, Edit};
 use super::explorer::{self, Explorer};
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab, WORKSPACES, Workspace,
+    ASSETS_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES,
+    Workspace,
 };
 use super::model_params;
 use super::outline::{self, Kind};
@@ -407,6 +408,8 @@ pub(crate) struct EditorUi {
     clay: clay::ClayUi,
     /// Пространство «Сюжет» (Сю.2).
     story: super::story_ui::StoryUi,
+    /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
+    screens: super::ui_screens::UiScreens,
 }
 
 /// Фильтр консоли.
@@ -484,6 +487,7 @@ impl EditorUi {
             space: space::SceneUi::default(),
             clay: clay::ClayUi::default(),
             story: super::story_ui::StoryUi::default(),
+            screens: super::ui_screens::UiScreens::default(),
         }
     }
 
@@ -508,6 +512,16 @@ impl EditorUi {
     /// Спросить, сохранить ли правки сцены перед тем, как открыть уровень `path`.
     pub(crate) fn ask_open(&mut self, path: PathBuf) {
         self.asking_open = Some(path);
+    }
+
+    /// Открыто пространство «Интерфейс»: движок рисует экран игры в окне просмотра.
+    pub(crate) fn in_ui_screens(&self) -> bool {
+        WORKSPACES[self.workspace].name == UI_WORKSPACE && !self.files_shown
+    }
+
+    /// Экран игры для окна просмотра «Интерфейса», разложенный под `size` пикселей.
+    pub(crate) fn ui_layer(&mut self, size: [f32; 2]) -> Option<super::ui_screens::Layer<'_>> {
+        self.screens.layer(size)
     }
 
     /// Вместо сцены сейчас проводник «Ассетов»: движку незачем рисовать сцену крупно.
@@ -2953,6 +2967,8 @@ impl EditorUi {
                     Tab::Inspector => self.inspector(ui, info),
                     Tab::Console => console(ui, &self.log, self.log_filter),
                     Tab::Assets | Tab::Profiler => {}
+                    Tab::UiScreens => self.screens.list(ui),
+                    Tab::UiProps => self.screens.props(ui),
                     Tab::Soon { title, text } => soon(ui, title, text),
                 });
         });
@@ -3448,6 +3464,17 @@ impl EditorUi {
     fn scene_view(&mut self, ui: &mut Ui, info: &Info) {
         if let Some(shape) = &info.shape {
             return self.shape_view(ui, shape);
+        }
+        if WORKSPACES[self.workspace].name == UI_WORKSPACE {
+            // Экран игры поверх сцены (И.5а): щелчок выбирает блок, камера стоит.
+            let rect = ui.max_rect();
+            self.viewport = Some(rect);
+            self.viewport_hovered = false;
+            let project = self.explorer.project().map(Path::to_path_buf);
+            self.screens.sync(project.as_deref());
+            let ppp = ui.ctx().pixels_per_point();
+            self.screens.view(ui, rect, ppp);
+            return;
         }
         let full = ui.max_rect();
         let editing = info.play == PlayState::Edit;
