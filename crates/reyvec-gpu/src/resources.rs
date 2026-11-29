@@ -517,12 +517,32 @@ impl GpuResources {
         usage: vk::ImageUsageFlags,
         name: &str,
     ) -> Result<TextureId, GpuError> {
-        let texture = create_texture(
+        self.create_texture_format_levels(ctx, [width, height], format, usage, 1, name)
+    }
+
+    /// То же, что [`Self::create_texture_format`], но с `levels` уровнями уменьшения
+    /// (И.7д: картинка экрана в мире, уровни считает видеокарта). Вид в общем списке
+    /// видит все уровни.
+    pub fn create_texture_format_levels(
+        &mut self,
+        ctx: &GpuContext,
+        [width, height]: [u32; 2],
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        levels: u32,
+        name: &str,
+    ) -> Result<TextureId, GpuError> {
+        let texture = create_image(
             ctx,
-            vk::Extent2D { width, height },
+            vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            },
             format,
             usage,
             vk::SampleCountFlags::TYPE_1,
+            levels.max(1),
             name,
         )?;
         let view = texture.view;
