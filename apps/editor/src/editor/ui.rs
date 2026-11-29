@@ -23,8 +23,8 @@ use super::doc::{Change, Edit};
 use super::explorer::{self, Explorer};
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, DATA_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE,
-    WORKSPACES, Workspace,
+    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab,
+    UI_WORKSPACE, WORKSPACES, Workspace,
 };
 use super::model_params;
 use super::outline::{self, Kind};
@@ -3518,6 +3518,7 @@ impl EditorUi {
                 path,
                 node,
                 editing,
+                WORKSPACES[self.workspace].name == LOGIC_WORKSPACE,
                 &mut self.name_edit,
                 &mut self.actions,
             ),
@@ -4107,6 +4108,7 @@ fn node_inspector(
     path: &[usize],
     node: &NodeDesc,
     editing: bool,
+    logic: bool,
     name_edit: &mut Option<(Vec<usize>, String)>,
     actions: &mut Vec<Action>,
 ) {
@@ -4175,6 +4177,10 @@ fn node_inspector(
             }
         });
     });
+    if logic {
+        // «Логика» (Л.1): поведение предмета выше его вида.
+        super::logic_ui::logic_cards(ui, path, node, editing, actions);
+    }
     card(ui, "Положение", |ui| {
         egui::Grid::new("node-place")
             .num_columns(3)
