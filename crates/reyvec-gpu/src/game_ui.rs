@@ -344,8 +344,12 @@ impl GameUiRenderer {
                     // рябит. Рисуется в одну картинку, 3D читает вторую, с уровнями.
                     let levels = mip_levels([w, h]);
                     let mipped = levels > 1 && can_blit(ctx, self.format);
+                    // SAMPLED и у первой: каждая текстура общего списка лежит в нём
+                    // как картинка для чтения, без этого проверка Vulkan ругается.
                     let usage = if mipped {
-                        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC
+                        vk::ImageUsageFlags::COLOR_ATTACHMENT
+                            | vk::ImageUsageFlags::SAMPLED
+                            | vk::ImageUsageFlags::TRANSFER_SRC
                     } else {
                         vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED
                     };
