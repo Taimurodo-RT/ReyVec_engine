@@ -5,8 +5,12 @@
 //! экран, нарисованный движком поверх сцены, как в игре (тот же проход «интерфейс», те же
 //! буквы). Щелчок по экрану выбирает блок под мышью, выбранный обведён. Справа — свойства
 //! выбранного блока и откуда взялось каждое (стиль с файлом и строкой или сам блок).
-//! Файлы перечитываются, когда меняются: правка в VS Code сразу видна здесь. Правка мышью
-//! с записью в файл — шаг И.5б.
+//! Файлы перечитываются, когда меняются: правка в VS Code сразу видна здесь.
+//!
+//! Правка мышью (И.5б): в «Свойствах элемента» текст, цвета, шрифт, отступ, скругление,
+//! размер и прозрачность блока. Меняется свой модификатор блока в файле
+//! ([`reyvec_ui::edit`]) — одна строка, остальное как было; «✕» убирает своё значение, и
+//! снова видно значение из стиля. «Отменить» возвращает файл, каким он был до правки.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -23,6 +27,25 @@ use super::theme::*;
 const POLL: Duration = Duration::from_millis(250);
 /// Главный язык: его слова видны, если в другом языке ключа нет.
 const MAIN_LANG: &str = "ru";
+
+/// Сколько ждать после последнего движения ползунка, прежде чем записать файл.
+const SETTLE: Duration = Duration::from_millis(150);
+/// Сколько правок помнит «Отменить».
+const UNDO: usize = 100;
+
+/// Правка выбранного блока.
+#[derive(Clone, Debug, PartialEq)]
+enum Edit {
+    /// Свой модификатор `.name(args)`.
+    Set(&'static str, String),
+    /// Убрать свой модификатор.
+    Remove(&'static str),
+    /// Строка в скобках `Text("…")`.
+    Text(String),
+}
+
+/// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
+type Edits = Vec<(Edit, bool)>;
 
 /// Слой для видеокарты: список рисования, атлас букв, ключ атласа.
 pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
@@ -41,6 +64,16 @@ struct Open {
     /// Свёрнутые ветки дерева.
     closed: HashSet<Vec<usize>>,
     drawn: Option<Instant>,
+    /// Правка, которая ждёт, пока ползунок перестанут тянуть.
+    pending: Option<(Edit, reyvec_ui::Pos, Instant)>,
+    /// Текст файла до каждой правки, для «Отменить».
+    undo: Vec<String>,
+    /// Поле текста блока, пока его набирают: для какого блока и что набрано.
+    typing: Option<(Vec<usize>, String)>,
+    /// Текст файла экрана, каким его прочитали в последний раз.
+    src: String,
+    /// Что не вышло с последней правкой.
+    note: Option<String>,
 }
 
 #[derive(Default)]
@@ -61,6 +94,15 @@ impl UiScreens {
             self.dir = dir;
             self.open = None;
             self.checked = None;
+        }
+        if let Some(open) = self.open.as_mut()
+            && open
+                .pending
+                .as_ref()
+                .is_some_and(|(.., t)| t.elapsed() >= SETTLE)
+            && let Some((edit, pos, _)) = open.pending.take()
+        {
+            self.apply(&edit, pos);
         }
         if self.checked.is_some_and(|t| t.elapsed() < POLL) {
             return;
@@ -93,6 +135,11 @@ impl UiScreens {
             hovered: None,
             closed: HashSet::new(),
             drawn: None,
+            pending: None,
+            undo: Vec::new(),
+            typing: None,
+            src: String::new(),
+            note: None,
         });
         self.reload(file);
     }
@@ -104,6 +151,7 @@ impl UiScreens {
         };
         open.key = open.key.wrapping_add(1);
         let main = dir.join(file);
+        open.src = std::fs::read_to_string(&main).unwrap_or_default();
         match load(&dir, file) {
             Ok((mut screen, langs)) => {
                 if let Some(old) = &open.screen {
@@ -282,19 +330,27 @@ impl UiScreens {
 
     /// Правая вкладка «Свойства элемента».
     pub(crate) fn props(&mut self, ui: &mut Ui) {
+        if self.about(ui) {
+            self.edit_card(ui);
+            self.origins(ui);
+        }
+    }
+
+    /// Что за блок: имя, файл, место, классы. `false` — блок не выбран.
+    fn about(&self, ui: &mut Ui) -> bool {
         let Some(open) = self.open.as_ref() else {
             ui.label(RichText::new("Файл экрана не открыт").color(MUTED));
-            return;
+            return false;
         };
         let Some(screen) = open.screen.as_ref() else {
-            return;
+            return false;
         };
         let Some(path) = &open.selected else {
             ui.label(RichText::new("Щёлкните блок на экране или в дереве слева.").color(TEXT_DIM));
-            return;
+            return false;
         };
         let Some(el) = screen.element(path) else {
-            return;
+            return false;
         };
         ui.label(
             RichText::new(title(el, screen, path))
@@ -352,8 +408,21 @@ impl UiScreens {
         if let Some(b) = &el.bind {
             row(ui, "Связь:", format!("${}", b.path));
         }
+        true
+    }
+
+    /// «Откуда взялось»: каждое свойство и его источник, перебитые зачёркнуты.
+    fn origins(&self, ui: &mut Ui) {
+        let Some(el) = self
+            .open
+            .as_ref()
+            .and_then(|o| o.screen.as_ref()?.element(o.selected.as_ref()?))
+        else {
+            return;
+        };
         ui.add_space(GAP_L);
         heading(ui, "ОТКУДА ВЗЯЛОСЬ");
+        ui.ctx().request_repaint_after(SETTLE);
         if el.origins.is_empty() {
             ui.label(RichText::new("Свойств нет: всё как у блока по умолчанию.").color(MUTED));
         }
@@ -371,12 +440,279 @@ impl UiScreens {
                 ui.label(RichText::new(from).small().color(MUTED));
             });
         }
-        ui.add_space(GAP_L);
-        ui.label(
-            RichText::new("Правка свойств мышью с записью в файл — следующий шаг (И.5б).")
-                .small()
-                .color(MUTED),
+    }
+
+    /// Записать правку выбранного блока в файл и сразу перечитать его.
+    fn apply(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
+        let (Some(dir), Some(open)) = (self.dir.clone(), self.open.as_mut()) else {
+            return;
+        };
+        if pos.file != 0 {
+            open.note = Some("Блок из другого файла: его правят там".into());
+            return;
+        }
+        let path = dir.join(&open.file);
+        let src = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                open.note = Some(format!("Не прочитать {}: {e}", path.display()));
+                return;
+            }
+        };
+        let done = match edit {
+            Edit::Set(name, args) => {
+                reyvec_ui::edit::set_modifier(&src, pos.line, pos.column, name, args)
+            }
+            Edit::Remove(name) => {
+                reyvec_ui::edit::remove_modifier(&src, pos.line, pos.column, name)
+            }
+            Edit::Text(t) => reyvec_ui::edit::set_text(&src, pos.line, pos.column, t),
+        };
+        match done {
+            Ok(out) if out == src => {}
+            Ok(out) => match std::fs::write(&path, &out) {
+                Ok(()) => {
+                    open.undo.push(src);
+                    if open.undo.len() > UNDO {
+                        open.undo.remove(0);
+                    }
+                    open.note = None;
+                    let file = open.file.clone();
+                    self.reload(&file);
+                }
+                Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
+            },
+            Err(e) => open.note = Some(e),
+        }
+    }
+
+    /// «Отменить»: файл, каким он был до последней правки отсюда.
+    fn undo(&mut self) {
+        let (Some(dir), Some(open)) = (self.dir.clone(), self.open.as_mut()) else {
+            return;
+        };
+        let Some(old) = open.undo.pop() else {
+            return;
+        };
+        let path = dir.join(&open.file);
+        match std::fs::write(&path, old) {
+            Ok(()) => {
+                let file = open.file.clone();
+                self.reload(&file);
+            }
+            Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
+        }
+    }
+
+    /// Карточка «Своё у блока»: что можно поменять мышью. Правка ползунком ждёт
+    /// [`SETTLE`], остальные пишутся в файл сразу.
+    fn edit_card(&mut self, ui: &mut Ui) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let (Some(screen), Some(path)) = (open.screen.as_ref(), open.selected.clone()) else {
+            return;
+        };
+        let Some(el) = screen.element(&path) else {
+            return;
+        };
+        let src = open.src.clone();
+        let block = reyvec_ui::edit::block_at(&src, el.pos.line, el.pos.column);
+        let own: HashSet<String> = block
+            .as_ref()
+            .map(|b| {
+                b.mods
+                    .iter()
+                    .filter(|m| !m.inner)
+                    .map(|m| m.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut edits: Edits = Vec::new();
+        ui.horizontal(|ui| {
+            heading(ui, "СВОЁ У БЛОКА");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!open.undo.is_empty(), egui::Button::new("↶ Отменить"))
+                    .on_hover_text("Вернуть файл, каким он был до последней правки отсюда")
+                    .clicked()
+                {
+                    edits.push((Edit::Remove("__undo__"), true));
+                }
+            });
+        });
+        // Текст: только строка в кавычках, ключи языка правят в файле.
+        let literal = block
+            .as_ref()
+            .and_then(|b| b.args.clone())
+            .is_some_and(|r| src[r].trim_start().starts_with('"'));
+        if matches!(el.kind, Kind::Text(_)) || el.type_name == "Button" {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Текст").color(MUTED));
+                if literal {
+                    let now = screen.text_inside(&path).unwrap_or_default();
+                    // Набранное для другого блока не переносится на этот.
+                    if open.typing.as_ref().is_some_and(|(p, _)| *p != path) {
+                        open.typing = None;
+                    }
+                    let (_, text) = open
+                        .typing
+                        .get_or_insert_with(|| (path.clone(), now.clone()));
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                    if r.lost_focus() {
+                        let (_, t) = open.typing.take().unwrap_or_default();
+                        if t != now {
+                            edits.push((Edit::Text(t), true));
+                        }
+                    } else if !r.has_focus() {
+                        open.typing = None;
+                    }
+                } else {
+                    ui.label(
+                        RichText::new("ключ языка или данные игры — правится в файле")
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+            });
+        }
+        let mut chip = |ui: &mut Ui, name: &'static str, edits: &mut Edits| {
+            if own.contains(name) {
+                if ui
+                    .small_button("✕")
+                    .on_hover_text("Убрать своё значение: будет как в стиле")
+                    .clicked()
+                {
+                    edits.push((Edit::Remove(name), true));
+                }
+            } else {
+                ui.label(RichText::new("из стиля").small().color(MUTED));
+            }
+        };
+        let color_row =
+            |ui: &mut Ui,
+             label: &str,
+             name: &'static str,
+             now: Option<reyvec_vector::Color>,
+             edits: &mut Edits,
+             chip: &mut dyn FnMut(&mut Ui, &'static str, &mut Edits)| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).color(MUTED));
+                    let rgba = now.map_or([0, 0, 0, 0], |c| {
+                        c.to_srgb_array()
+                            .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+                    });
+                    let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    if egui::color_picker::color_edit_button_srgba(
+                        ui,
+                        &mut c,
+                        egui::color_picker::Alpha::OnlyBlend,
+                    )
+                    .changed()
+                    {
+                        let hex = reyvec_ui::edit::hex(c.to_srgba_unmultiplied());
+                        edits.push((Edit::Set(name, hex), false));
+                    }
+                    chip(ui, name, edits);
+                });
+            };
+        color_row(
+            ui,
+            "Фон",
+            "background",
+            el.look.background,
+            &mut edits,
+            &mut chip,
         );
+        color_row(
+            ui,
+            "Цвет текста",
+            "color",
+            Some(el.color),
+            &mut edits,
+            &mut chip,
+        );
+        let number_row = |ui: &mut Ui,
+                          label: &str,
+                          name: &'static str,
+                          now: f32,
+                          range: std::ops::RangeInclusive<f32>,
+                          edits: &mut Edits| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).color(MUTED));
+                let mut v = now;
+                let speed = if *range.end() <= 1.0 { 0.01 } else { 0.5 };
+                let r = ui.add(egui::DragValue::new(&mut v).range(range).speed(speed));
+                if r.changed() {
+                    edits.push((Edit::Set(name, reyvec_ui::edit::number(v)), !r.dragged()));
+                }
+                chip(ui, name, edits);
+            });
+        };
+        number_row(ui, "Шрифт", "font", el.font, 4.0..=200.0, &mut edits);
+        number_row(
+            ui,
+            "Отступ",
+            "padding",
+            el.placement.padding[0],
+            0.0..=400.0,
+            &mut edits,
+        );
+        number_row(
+            ui,
+            "Скругление",
+            "radius",
+            el.look.radius,
+            0.0..=400.0,
+            &mut edits,
+        );
+        number_row(
+            ui,
+            "Прозрачность",
+            "opacity",
+            el.look.opacity,
+            0.0..=1.0,
+            &mut edits,
+        );
+        let px = |l: reyvec_ui::model::Len| match l {
+            reyvec_ui::model::Len::Px(v) => Some(v),
+            _ => None,
+        };
+        let size = screen.block_rect(&path).map(|r| {
+            let scale = 1080.0 / screen_height(screen);
+            [(r[2] - r[0]) * scale, (r[3] - r[1]) * scale]
+        });
+        for (label, name, len, i) in [
+            ("Ширина", "width", el.placement.width, 0),
+            ("Высота", "height", el.placement.height, 1),
+        ] {
+            let now = px(len).or(size.map(|s| s[i])).unwrap_or(0.0);
+            number_row(ui, label, name, now, 0.0..=4000.0, &mut edits);
+        }
+        if let Some(n) = &open.note {
+            ui.label(RichText::new(n.as_str()).small().color(BAD));
+        }
+        if block.is_none() && !src.is_empty() {
+            ui.label(
+                RichText::new("Блок не нашёлся в тексте файла: файл поменяли, он перечитается.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        ui.add_space(GAP_L);
+        let pos = el.pos;
+        for (edit, now) in edits {
+            if edit == Edit::Remove("__undo__") {
+                self.undo();
+            } else if now {
+                if let Some(o) = self.open.as_mut() {
+                    o.pending = None;
+                }
+                self.apply(&edit, pos);
+            } else if let Some(o) = self.open.as_mut() {
+                o.pending = Some((edit, pos, Instant::now()));
+            }
+        }
     }
 
     /// Окно просмотра: экран рисует движок, здесь — выбор щелчком и обводка. `ppp` —
@@ -591,6 +927,70 @@ mod tests {
 
     fn project() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn edits_go_into_the_file_line_by_line_and_undo() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-edit-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        let src = "// мой экран\nscreen Main {\n    Column {\n        Text(\"Привет\")   // заголовок\n        Rect().size(10, 10)\n    }\n}\n";
+        std::fs::write(ui_dir.join("main.rui"), src).unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        assert!(s.open.as_ref().unwrap().error.is_none());
+        s.open.as_mut().unwrap().selected = Some(vec![0, 0]);
+        let pos = s
+            .open
+            .as_ref()
+            .unwrap()
+            .screen
+            .as_ref()
+            .unwrap()
+            .element(&[0, 0])
+            .unwrap()
+            .pos;
+        s.apply(&Edit::Set("font", "30".into()), pos);
+        s.apply(&Edit::Text("Здравствуй".into()), pos);
+        let file = std::fs::read_to_string(ui_dir.join("main.rui")).unwrap();
+        assert!(
+            file.contains("Text(\"Здравствуй\").font(30)   // заголовок"),
+            "{file}"
+        );
+        assert!(file.starts_with("// мой экран\n"), "комментарии на месте");
+        // Экран перечитан сразу: шрифт уже новый.
+        let open = s.open.as_ref().unwrap();
+        assert_eq!(
+            open.screen.as_ref().unwrap().element(&[0, 0]).unwrap().font,
+            30.0
+        );
+        assert_eq!(open.undo.len(), 2);
+        s.undo();
+        s.undo();
+        assert_eq!(
+            std::fs::read_to_string(ui_dir.join("main.rui")).unwrap(),
+            src
+        );
+        // Ключ языка так не правится: понятная строка вместо порчи файла.
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            src.replace("\"Привет\"", "tr(\"a.b\")"),
+        )
+        .unwrap();
+        s.reload("main.rui");
+        let pos = s
+            .open
+            .as_ref()
+            .unwrap()
+            .screen
+            .as_ref()
+            .unwrap()
+            .element(&[0, 0])
+            .unwrap()
+            .pos;
+        s.apply(&Edit::Text("x".into()), pos);
+        assert!(s.open.as_ref().unwrap().note.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

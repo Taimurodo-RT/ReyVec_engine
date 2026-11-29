@@ -191,7 +191,10 @@ pub fn set_text(src: &str, line: u32, column: u32, text: &str) -> Result<String,
     let inner = src[args.clone()].trim_start();
     let start = args.start + (src[args.clone()].len() - inner.len());
     if !inner.starts_with('"') {
-        return Err("текст задан не строкой в кавычках (ключ языка или данные игры): его правят в файле".into());
+        return Err(
+            "текст задан не строкой в кавычках (ключ языка или данные игры): его правят в файле"
+                .into(),
+        );
     }
     let s = Scan { src };
     let end = s.string_end(start).ok_or("строка не закрыта")?;
@@ -365,7 +368,11 @@ mod tests {
         assert_eq!(names, ["padding", "hover"]);
         assert!(b.mods[1].inner);
         let col = block_at(SRC, 3, 5).unwrap();
-        assert_eq!(col.mods.len(), 1, "модификатор после фигурных скобок столбца");
+        assert_eq!(
+            col.mods.len(),
+            1,
+            "модификатор после фигурных скобок столбца"
+        );
         assert!(block_at(SRC, 2, 5).is_none(), "комментарий — не блок");
     }
 
@@ -387,7 +394,10 @@ mod tests {
         );
         // Блок без модификаторов: дописывается на ту же строку.
         let out = set_modifier(SRC, 8, 9, "background", "#202020").unwrap();
-        assert!(out.contains("Rect().size(10).background(#202020)\n"), "{out}");
+        assert!(
+            out.contains("Rect().size(10).background(#202020)\n"),
+            "{out}"
+        );
         let out = set_modifier(SRC, 4, 9, "color", "#FFFFFF").unwrap();
         assert!(out.contains("Text(\"Привет\").font(20).color(#FFFFFF)   // заголовок"));
     }
