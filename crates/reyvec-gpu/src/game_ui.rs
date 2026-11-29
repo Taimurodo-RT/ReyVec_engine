@@ -24,24 +24,40 @@ pub(crate) const QUAD_BYTES: usize = 80;
 /// Что проходу нужно в этом кадре. Готовится в [`GameUiRenderer::prepare`].
 pub(crate) struct GameUiData {
     screen: [f32; 2],
+    /// Секунды с запуска: для живых фонов (И.6г).
+    time: f32,
     /// Слои снизу вверх: где их прямоугольники в буфере кадра, сколько их и атлас.
     layers: Vec<LayerData>,
 }
 
-#[derive(Clone, Copy)]
 struct LayerData {
     address: vk::DeviceAddress,
-    count: u32,
     atlas: u32,
     atlas_size: [f32; 2],
+    runs: Vec<Run>,
 }
 
-/// Слой этого кадра: с какого байта его прямоугольники и сколько их.
+/// Подряд идущие прямоугольники слоя с одной программой: `pipeline` — живой фон (И.6г),
+/// `None` — общая программа интерфейса. Начало — номер прямоугольника в слое.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Run {
+    first: u32,
+    count: u32,
+    pipeline: Option<vk::Pipeline>,
+}
+
+/// Слой этого кадра: с какого байта его прямоугольники и какими командами рисовать.
 struct Layer {
     offset: usize,
-    count: u32,
+    runs: Vec<Run>,
     /// Номер атласа в `atlases` (пустые слои пропускаются, номера не сдвигаются).
     atlas: usize,
+}
+
+/// Живой фон (И.6г): собранная программа или ошибка (тогда блок пустой).
+struct Effect {
+    shaders: Option<(Vec<u8>, Vec<u8>)>,
+    pipeline: Option<vk::Pipeline>,
 }
 
 struct Atlas {
@@ -62,6 +78,10 @@ pub(crate) struct GameUiRenderer {
     quads: Vec<u8>,
     /// Картинки интерфейса (И.6б) по [`reyvec_ui::image::UiImage::key`].
     images: std::collections::HashMap<u64, TextureId>,
+    /// Живые фоны (И.6г) по [`reyvec_ui::image::UiEffect::key`]. Программы не удаляются до
+    /// [`Self::destroy`]: кадр в работе может их рисовать, а правка файла фона добавляет
+    /// одну маленькую программу.
+    effects: std::collections::HashMap<u64, Effect>,
 }
 
 impl GameUiRenderer {
@@ -80,6 +100,7 @@ impl GameUiRenderer {
             frames: (0..frames_in_flight).map(|_| None).collect(),
             quads: Vec::new(),
             images: std::collections::HashMap::new(),
+            effects: std::collections::HashMap::new(),
         })
     }
 
@@ -99,6 +120,15 @@ impl GameUiRenderer {
         unsafe { ctx.device.destroy_pipeline(self.pipeline, None) };
         self.pipeline = new;
         self.format = format;
+        for fx in self.effects.values_mut() {
+            if let Some(old) = fx.pipeline.take() {
+                // SAFETY: условие функции.
+                unsafe { ctx.device.destroy_pipeline(old, None) };
+            }
+            if let Some((vs, fs)) = &fx.shaders {
+                fx.pipeline = Some(effect_pipeline(ctx, res, vs, fs, format)?);
+            }
+        }
         Ok(())
     }
 
@@ -184,13 +214,38 @@ impl GameUiRenderer {
             let size = slot
                 .as_ref()
                 .map_or([1.0, 1.0], |a| [a.size[0] as f32, a.size[1] as f32]);
+            // Живые фоны слоя: новые собираются (ждёт slangc — только при правке файла).
+            let mut programs = Vec::with_capacity(draw.effects.len());
+            for fx in &draw.effects {
+                if !self.effects.contains_key(&fx.key) {
+                    let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.source) {
+                        Ok(s) => Some(s),
+                        Err(e) => {
+                            tracing::warn!("интерфейс: живой фон {} не собран: {e}", fx.path);
+                            None
+                        }
+                    };
+                    let pipeline = match &shaders {
+                        Some((vs, fs)) => match effect_pipeline(ctx, res, vs, fs, self.format) {
+                            Ok(p) => Some(p),
+                            Err(e) => {
+                                tracing::warn!("интерфейс: живой фон {}: {e}", fx.path);
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    self.effects.insert(fx.key, Effect { shaders, pipeline });
+                }
+                programs.push(self.effects.get(&fx.key).and_then(|e| e.pipeline));
+            }
             let bytes = quad_bytes(draw, size, &textures);
             if bytes.is_empty() {
                 continue;
             }
             self.layers.push(Layer {
                 offset: self.quads.len(),
-                count: (bytes.len() / QUAD_BYTES) as u32,
+                runs: runs(draw, &programs),
                 atlas: i,
             });
             self.quads.extend_from_slice(&bytes);
@@ -214,6 +269,7 @@ impl GameUiRenderer {
         res: &mut GpuResources,
         slot: usize,
         extent: vk::Extent2D,
+        time: f32,
     ) -> Result<Option<GameUiData>, GpuError> {
         if self.quads.is_empty() {
             return Ok(None);
@@ -249,14 +305,15 @@ impl GameUiRenderer {
                     });
                 LayerData {
                     address: base + l.offset as vk::DeviceAddress,
-                    count: l.count,
                     atlas,
                     atlas_size,
+                    runs: l.runs.clone(),
                 }
             })
             .collect();
         Ok(Some(GameUiData {
             screen: [extent.width as f32, extent.height as f32],
+            time,
             layers,
         }))
     }
@@ -301,11 +358,20 @@ impl GameUiRenderer {
                     d.cmd_set_scissor(cmd, 0, &[vk::Rect2D::default().extent(extent)]);
                     bindless.bind(d, cmd);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                    // Слой — своя команда: свой кусок буфера и свой атлас букв.
+                    // Слой — свои команды: свой кусок буфера и свой атлас букв. Живой фон
+                    // рисует своя программа, поэтому слой делится на куски по программам.
+                    let mut bound = pipeline;
                     for l in &data.layers {
-                        let push = push_constants(l, data.screen);
+                        let push = push_constants(l, data.screen, data.time);
                         d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
-                        d.cmd_draw(cmd, 6, l.count, 0, 0);
+                        for r in &l.runs {
+                            let want = r.pipeline.unwrap_or(pipeline);
+                            if want != bound {
+                                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, want);
+                                bound = want;
+                            }
+                            d.cmd_draw(cmd, 6, r.count, 0, r.first);
+                        }
                     }
                     d.cmd_end_rendering(cmd);
                 }
@@ -317,6 +383,12 @@ impl GameUiRenderer {
     pub fn destroy(self, ctx: &GpuContext) {
         // SAFETY: вызывается, когда видеокарта простаивает.
         unsafe { ctx.device.destroy_pipeline(self.pipeline, None) };
+        for fx in self.effects.values() {
+            if let Some(p) = fx.pipeline {
+                // SAFETY: то же.
+                unsafe { ctx.device.destroy_pipeline(p, None) };
+            }
+        }
     }
 }
 
@@ -338,6 +410,10 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                 (border_color, [radius, border, 0.0, angle], end)
             }
             QuadKind::Shadow { radius, blur } => ([0.0; 4], [radius, blur, 2.0, 0.0], [0.0; 4]),
+            // Живой фон: место в блоке 0…1 — в `extra`, как у картинки.
+            QuadKind::Effect { radius, .. } => {
+                ([0.0, 0.0, 1.0, 1.0], [radius, 0.0, 4.0, 0.0], [0.0; 4])
+            }
             QuadKind::Image { image, uv, radius } => {
                 // Номер текстуры — целым числом в битах `w` (шейдер читает `asuint`).
                 let Some(&tex) = textures.get(image as usize) else {
@@ -370,9 +446,51 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
     out
 }
 
-/// Push-константы, как `Push` в `game_ui.slang`.
-fn push_constants(data: &LayerData, screen: [f32; 2]) -> [u8; 32] {
-    let mut out = [0u8; 32];
+/// Куски слоя по программам: подряд идущие прямоугольники общей программы — один кусок,
+/// живой фон со своей собранной программой — свой (`programs` — по номерам
+/// [`UiDraw::effects`]). Живой фон без программы остаётся в общем куске: там он пустой.
+fn runs(draw: &UiDraw, programs: &[Option<vk::Pipeline>]) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    for (i, q) in draw.quads.iter().enumerate() {
+        let pipeline = match q.kind {
+            QuadKind::Effect { effect, .. } => programs.get(effect as usize).copied().flatten(),
+            _ => None,
+        };
+        match out.last_mut() {
+            Some(r) if r.pipeline == pipeline => r.count += 1,
+            _ => out.push(Run {
+                first: i as u32,
+                count: 1,
+                pipeline,
+            }),
+        }
+    }
+    out
+}
+
+/// Программа живого фона: общий вершинный шейдер и свой пиксельный, смешивание как у
+/// интерфейса.
+fn effect_pipeline(
+    ctx: &GpuContext,
+    res: &GpuResources,
+    vs: &[u8],
+    fs: &[u8],
+    format: vk::Format,
+) -> Result<vk::Pipeline, GpuError> {
+    graphics_pipeline(
+        &ctx.device,
+        res.bindless.pipeline_layout,
+        vs,
+        fs,
+        format,
+        Blend::Premultiplied,
+        vk::SampleCountFlags::TYPE_1,
+    )
+}
+
+/// Push-константы, как `Push` в `include/game_ui_common.slang`.
+fn push_constants(data: &LayerData, screen: [f32; 2], time: f32) -> [u8; 36] {
+    let mut out = [0u8; 36];
     out[0..8].copy_from_slice(&data.address.to_ne_bytes());
     out[8..12].copy_from_slice(&screen[0].to_ne_bytes());
     out[12..16].copy_from_slice(&screen[1].to_ne_bytes());
@@ -380,6 +498,7 @@ fn push_constants(data: &LayerData, screen: [f32; 2]) -> [u8; 32] {
     out[20..24].copy_from_slice(&reyvec_text::RANGE.to_ne_bytes());
     out[24..28].copy_from_slice(&data.atlas_size[0].to_ne_bytes());
     out[28..32].copy_from_slice(&data.atlas_size[1].to_ne_bytes());
+    out[32..36].copy_from_slice(&time.to_ne_bytes());
     out
 }
 
@@ -441,6 +560,7 @@ mod tests {
             viewport: [10.0, 10.0],
             blocks: Vec::new(),
             images: Vec::new(),
+            effects: Vec::new(),
         };
         let bytes = quad_bytes(&draw, [256.0, 128.0], &[]);
         assert_eq!(bytes.len(), 3 * QUAD_BYTES);
@@ -490,5 +610,47 @@ mod tests {
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!((f(9), f(11), f(12), f(14)), (0.25, 1.0, 2.0, 3.0));
         assert_eq!(f(15).to_bits(), 7);
+    }
+
+    /// Живой фон со своей программой — свой кусок слоя; без программы (не собрался) —
+    /// в общем куске, где общая программа рисует его пустым.
+    #[test]
+    fn effects_split_the_layer_into_runs() {
+        use vk::Handle;
+        let quad = |kind| UiQuad {
+            rect: [0.0; 4],
+            color: [1.0; 4],
+            kind,
+        };
+        let block = QuadKind::Shadow {
+            radius: 0.0,
+            blur: 1.0,
+        };
+        let fx = |effect| QuadKind::Effect {
+            effect,
+            radius: 0.0,
+        };
+        let draw = UiDraw {
+            quads: vec![
+                quad(block),
+                quad(fx(0)),
+                quad(fx(0)),
+                quad(fx(1)),
+                quad(block),
+            ],
+            ..UiDraw::default()
+        };
+        let p = vk::Pipeline::from_raw(7);
+        let got = runs(&draw, &[Some(p), None]);
+        let run = |first, count, pipeline| Run {
+            first,
+            count,
+            pipeline,
+        };
+        assert_eq!(got, [run(0, 1, None), run(1, 2, Some(p)), run(3, 2, None)]);
+        // Живой фон пакуется с местом 0…1 и видом 4.
+        let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
+        let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!((f(20 + 10), f(20 + 11), f(20 + 14)), (1.0, 1.0, 4.0));
     }
 }

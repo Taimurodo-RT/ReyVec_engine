@@ -570,6 +570,17 @@ fn render(
                 1,
             )?;
             let mut screen = reyvec_ui::UiScreen::parse(src).expect("экран разбирается");
+            // Живые фоны для проверок (И.6г): простой (слева красный, справа синий),
+            // настоящий фон меню песочницы и сломанный.
+            screen.set_effect(
+                "test_fx.slang",
+                "float4 effect(float2 uv, float2 size, float time) { return float4(1.0 - uv.x, 0.0, uv.x, 1.0); }",
+            );
+            screen.set_effect(
+                "fx/sparks.slang",
+                include_str!("../../../ui/fx/sparks.slang"),
+            );
+            screen.set_effect("bad.slang", "float4 effect(");
             // Картинка для проверок (И.6б): слева красная, справа синяя.
             screen.set_image(
                 "test.png",
@@ -739,7 +750,7 @@ fn render(
         }
         let particles = demo.particle_stats();
         let game_ui_data = match r.game_ui.as_mut() {
-            Some(ui) => ui.prepare(ctx, gpu, 0, extent)?,
+            Some(ui) => ui.prepare(ctx, gpu, 0, extent, scene.time)?,
             None => None,
         };
         let gpu = &*gpu;
@@ -4733,6 +4744,46 @@ pub(crate) mod tests {
             plain.pixel(70, 245),
             "справа от картинки"
         );
+    }
+
+    /// Живые фоны (И.6г): программа из файла игры собирается на лету и рисует блок;
+    /// фон меню песочницы собирается и греет низ; сломанная программа не роняет кадр.
+    /// Окно 480×270 — четверть экрана 1920×1080.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn game_ui_draws_live_backgrounds() {
+        const SRC: &str = r#"
+            screen Test {
+                Rect().size(200, 120).background(shader("test_fx.slang"))
+                    .anchor(top_left, margin: 40)
+                Rect().size(400, 200).background(shader("fx/sparks.slang"))
+                    .anchor(bottom_right, margin: 40)
+                Rect().size(200, 120).background(shader("bad.slang"))
+                    .anchor(bottom_left, margin: 40)
+            }
+        "#;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let plain = render_triangle_headless(&options, 480, 270).expect("кадр без интерфейса");
+        tests::GAME_UI.set(Some(SRC));
+        let img = render_triangle_headless(&options, 480, 270);
+        tests::GAME_UI.set(None);
+        let img = img.expect("кадр с интерфейсом");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+
+        // Простой фон: окно 10..60 × 10..40, слева красный, справа синий.
+        let (l, r) = (img.pixel(12, 25), img.pixel(58, 25));
+        assert!(l[0] > 230 && l[2] < 100, "левый край фона {l:?}");
+        assert!(r[2] > 230 && r[0] < 100, "правый край фона {r:?}");
+        // Фон меню: окно 370..470 × 210..260, внизу жар — красного больше синего.
+        let warm = img.pixel(420, 258);
+        assert_ne!(warm, plain.pixel(420, 258), "фон меню нарисован");
+        assert!(warm[0] > warm[2] + 20, "жар внизу {warm:?}");
+        // Сломанная программа: блок пустой, кадр как без интерфейса.
+        assert_eq!(img.pixel(35, 245), plain.pixel(35, 245), "сломанный фон");
     }
 
     #[test]

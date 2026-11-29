@@ -1379,7 +1379,7 @@ impl WindowRenderer {
                     _ => None,
                 };
                 let game_ui_data = match self.game_ui.as_mut() {
-                    Some(r) => r.prepare(&self.ctx, res, self.frame_index, scene_extent)?,
+                    Some(r) => r.prepare(&self.ctx, res, self.frame_index, scene_extent, time)?,
                     None => None,
                 };
                 let snapshot = if self.snapshot_requested

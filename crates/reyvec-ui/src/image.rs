@@ -131,6 +131,28 @@ pub fn nine_parts(
     out
 }
 
+/// Живой фон (И.6г): текст программы из файла игры. Собирает её видеокарта
+/// (`reyvec-gpu`), здесь только прочитанный файл.
+#[derive(Debug, PartialEq)]
+pub struct UiEffect {
+    /// Растёт с каждым чтением: видеокарта по нему понимает, что программу пора собрать
+    /// заново.
+    pub key: u64,
+    /// Путь от папки `ui/`, как в файле экрана: для сообщений об ошибках.
+    pub path: String,
+    pub source: String,
+}
+
+impl UiEffect {
+    pub fn new(path: &str, source: String) -> Arc<Self> {
+        Arc::new(Self {
+            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            path: path.to_owned(),
+            source,
+        })
+    }
+}
+
 /// Векторный рисунок SVG, разобранный один раз.
 pub struct UiVector {
     tree: resvg::usvg::Tree,

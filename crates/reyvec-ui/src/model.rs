@@ -113,6 +113,9 @@ pub struct Look {
     /// `.background(image("images/icon.png"))` или рамка `frame(…, slice: 12)` (И.6б):
     /// картинка вместо цвета фона.
     pub image: Option<crate::image::ImageUse>,
+    /// `.background(shader("fx/sparks.slang"))` (И.6г): живой фон — своя программа
+    /// видеокарты из файла игры. Номер — из того же списка путей, что у картинок.
+    pub effect: Option<crate::image::ImageId>,
 }
 
 /// Тень блока: цвет, размытие в пикселях экрана 1920×1080 и сдвиг.
@@ -196,6 +199,7 @@ impl Default for Look {
             shadow: None,
             glow: None,
             image: None,
+            effect: None,
         }
     }
 }
@@ -611,7 +615,26 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             count(1..=1)?;
             let a = &m.args[0];
             el.look.image = None;
+            el.look.effect = None;
             if let Value::Call(f, args) = &a.value
+                && f == "shader"
+            {
+                let help = "shader(\"fx/sparks.slang\"): файл с функцией effect(uv, size, time) от папки ui/";
+                match &args[..] {
+                    [
+                        Arg {
+                            value: Value::Text(p),
+                            name: None,
+                            ..
+                        },
+                    ] if p.to_ascii_lowercase().ends_with(".slang") => {
+                        el.look.effect = Some(crate::image::intern(p));
+                        el.look.background = None;
+                        el.look.gradient = None;
+                    }
+                    _ => return Err(meaning(a.pos, help)),
+                }
+            } else if let Value::Call(f, args) = &a.value
                 && (f == "image" || f == "frame" || f == "shape")
             {
                 let help = if f == "image" {
