@@ -245,10 +245,13 @@ mod tests {
             view: space,
             camera: reyvec_sdf::Camera3D::default(),
         };
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.set_fonts(crate::panel::fonts());
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             draw(ui.ctx(), &flat, None);
             draw(ui.ctx(), &space, Some([10, 10, 300, 200]));
             draw(ui.ctx(), &DebugFrame::Note("нет".into()), None);
         });
+        out.textures_delta.clear();
+        assert!(!out.shapes.is_empty(), "что-то нарисовано");
     }
 }
