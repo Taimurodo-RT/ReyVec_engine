@@ -31,6 +31,7 @@ pub(crate) mod files;
 mod geom;
 mod labels;
 mod layout;
+mod logic_ui;
 mod luau_text;
 mod model_params;
 mod outline;

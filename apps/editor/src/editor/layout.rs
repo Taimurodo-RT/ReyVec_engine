@@ -131,7 +131,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
         bottom: &[Tab::Assets, Tab::Console, Tab::Profiler],
     },
     Workspace {
-        name: "Логика",
+        name: LOGIC_WORKSPACE,
         hint: "Поведение: скрипты, физика, управление",
         left: &[
             Tab::Hierarchy,
@@ -181,14 +181,17 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
     },
 ];
 
-/// Пространство с проводником файлов проекта.
 /// Имя пространства «Сюжет».
 pub(crate) const STORY_WORKSPACE: &str = "Сюжет";
 
 /// Имя пространства «Данные».
 pub(crate) const DATA_WORKSPACE: &str = "Данные";
 
+/// Пространство с проводником файлов проекта.
 pub(crate) const ASSETS_WORKSPACE: &str = "Ассеты";
+
+/// Пространство поведения: свойства, детали, провода, скрипты (Л.1).
+pub(crate) const LOGIC_WORKSPACE: &str = "Логика";
 
 /// Пространство с экранами интерфейса игры (И.5а).
 pub(crate) const UI_WORKSPACE: &str = "Интерфейс";
