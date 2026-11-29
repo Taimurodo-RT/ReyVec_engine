@@ -96,29 +96,36 @@ screen Settings {
 // Сумка (И.8а): ячейки сеткой по 6 в ряд, по одной на каждый предмет. Предметы даёт
 // песочница: game.inventory.items.count — сколько их, game.inventory.items.0.name,
 // game.inventory.items.0.count — имя и число первого, дальше .1, .2… Кнопки «Взять»
-// и «Выбросить» (take_item(), drop_item()) — пример песочницы, в игре это делает игра.
+// и «Выбросить» (take_item(), drop_item()) — пример песочницы, в игре это делает игра;
+// «+100» (fill_bag()) кладёт сто предметов, чтобы было что прокручивать.
+// Сетка — в прокрутке (И.8б): что не влезло в 420 пикселей, крутится колесом мыши, а
+// кнопка, выбранная Tab, сама въезжает в окно. Рисуются только видимые ячейки.
 screen Inventory {
     Column(align: stretch) {
         Text(tr("inventory.title")).class(title)
-        Grid(columns: 6, spacing: 10) {
-            for item in game.inventory.items {
-                Column(spacing: 4, align: center) {
-                    Text("\(item.name)").font(18)
-                    Text("×\(item.count)").font(22).color(var(accent))
+        Scroll {
+            Grid(columns: 6, spacing: 10) {
+                for item in game.inventory.items {
+                    Column(spacing: 4, align: center) {
+                        Text("\(item.name)").font(18)
+                        Text("×\(item.count)").font(22).color(var(accent))
+                    }
+                    .size(120, 96)
+                    .background(#00000060)
+                    .radius(var(radius))
+                    .border(var(line), 1)
                 }
-                .size(120, 96)
-                .background(#00000060)
-                .radius(var(radius))
-                .border(var(line), 1)
+            }
+            // Пока сумка пуста — подсказка вместо ячеек.
+            if game.inventory.items.count == 0 {
+                Text(tr("inventory.empty")).class(hint)
             }
         }
-        // Пока сумка пуста — подсказка вместо ячеек.
-        if game.inventory.items.count == 0 {
-            Text(tr("inventory.empty")).class(hint)
-        }
+        .height(420)
         Row(spacing: 12, align: center) {
             Button(tr("inventory.take")) { take_item() }
             Button(tr("inventory.drop")) { drop_item() }
+            Button("+100") { fill_bag() }
             Spacer()
             Button(tr("settings.back")) { back() }
         }

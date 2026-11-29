@@ -515,7 +515,8 @@ impl RuiDemo {
     }
 
     /// Кнопки сумки (И.8а): `take_item()` кладёт следующий предмет (такой уже есть —
-    /// одним больше), `drop_item()` выбрасывает последний. `false` — не они.
+    /// одним больше), `drop_item()` выбрасывает последний, `fill_bag()` кладёт сто.
+    /// `false` — не они.
     fn bag_action(&mut self, name: &str) -> bool {
         match name {
             "take_item" => {
@@ -528,6 +529,13 @@ impl RuiDemo {
             }
             "drop_item" => {
                 self.bag.pop();
+            }
+            // Сто предметов отдельными ячейками: проверить прокрутку и длинный список.
+            "fill_bag" => {
+                let from = self.bag.len();
+                self.bag.extend(
+                    (from..from + 100).map(|i| (LOOT[i % LOOT.len()], (i * 7 % 30 + 1) as u32)),
+                );
             }
             _ => return false,
         }
@@ -660,7 +668,10 @@ impl RuiDemo {
                 screen.pointer_leave();
                 return false;
             }
-            WindowEvent::MouseWheel { .. } => return screen.pointer_over(),
+            // Колесо крутит прокрутку под мышью (И.8б).
+            WindowEvent::MouseWheel { delta, .. } => {
+                return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
@@ -856,7 +867,10 @@ impl RuiDemo {
                 return false;
             }
             // Колесо над окном меню не крутит камеру за ним.
-            WindowEvent::MouseWheel { .. } => return screen.pointer_over(),
+            // Колесо крутит прокрутку под мышью (И.8б).
+            WindowEvent::MouseWheel { delta, .. } => {
+                return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
+            }
             WindowEvent::CursorLeft { .. } => {
                 screen.pointer_leave();
                 return false;
@@ -1211,6 +1225,15 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
     built_in_texts()
 }
 
+/// Щелчки колеса мыши, больше нуля — к концу списка (колесо на себя).
+fn wheel_lines(delta: winit::event::MouseScrollDelta) -> f32 {
+    match delta {
+        winit::event::MouseScrollDelta::LineDelta(_, y) => -y,
+        // Сенсорная панель: пиксели, примерно 40 на щелчок.
+        winit::event::MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
+    }
+}
+
 /// Сумка в данные экрана: число предметов и имя с числом каждого.
 fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
     s.set_count("game.inventory.items", bag.len());
@@ -1460,6 +1483,12 @@ mod tests {
         // Пустая сумка: ячеек нет, есть подсказка.
         assert!(cells(&mut s, &demo.bag) < three);
         assert!(!demo.bag_action("new_game"));
+        // Сто предметов: прокрутка, рисуются не все ячейки.
+        demo.bag_action("fill_bag");
+        assert_eq!(demo.bag.len(), 100);
+        let many = cells(&mut s, &demo.bag);
+        assert!(many > 6 && many < 60, "ячеек нарисовано {many}");
+        assert_eq!(s.draw([1920.0, 1080.0]).scrolls.len(), 1);
     }
 
     #[test]

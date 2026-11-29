@@ -14,6 +14,7 @@ struct Quad
                    // 4 — живой фон (своя программа, И.6г);
                    // w: угол градиента или номер текстуры картинки (биты uint)
     float4 grad;   // блок: цвет на другом конце градиента (без градиента — как color)
+    float4 clip;   // что видно (прокрутка, И.8б): пиксели окна, как rect
 };
 
 struct Push
@@ -63,7 +64,12 @@ VertexOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInst
     // размытие.
     // Картинка не растёт: её место в долях — ровно по прямоугольнику.
     float grow = (glyph || picture) ? 0.0 : (shadow ? q.params.y + 1.0 : 1.0);
-    float2 p = lerp(lo - grow, hi + grow, c);
+    float2 from = lo - grow;
+    float2 to = hi + grow;
+    // Прокрутка (И.8б): углы прижаты к видимой части, а место в картинке, букве и
+    // расстояние до края считаются от прижатого угла — обрезано ровно, без сжатия.
+    float2 p = clamp(lerp(from, to, c), q.clip.xy, max(q.clip.zw, q.clip.xy));
+    c = (p - from) / max(to - from, float2(1e-6, 1e-6));
 
     VertexOut o;
     o.position = float4(p / pc.screen * 2.0 - 1.0, 0.0, 1.0);
