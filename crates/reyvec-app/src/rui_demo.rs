@@ -75,8 +75,17 @@ const BUILT_IN_VECTORS: &[(&str, &[u8])] = &[(
     include_bytes!("../../../ui/images/divider.svg"),
 )];
 
+/// Живые фоны примера (И.6г).
+const BUILT_IN_EFFECTS: &[(&str, &str)] = &[(
+    "fx/sparks.slang",
+    include_str!("../../../ui/fx/sparks.slang"),
+)];
+
 /// Даёт экрану, разобранному из вшитого текста, вшитые картинки.
 fn add_built_in_images(screen: &mut UiScreen) {
+    for (path, source) in BUILT_IN_EFFECTS {
+        screen.set_effect(path, source);
+    }
     for (path, bytes) in BUILT_IN_VECTORS {
         match reyvec_ui::image::UiVector::parse(bytes) {
             Ok(v) => screen.set_vector(path, v),
@@ -1038,6 +1047,16 @@ mod tests {
             .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
             .count();
         assert!(parts > 9 * 5 + 1, "частей картинок {parts}"); // значок, разделитель и пять пластин
+        // Живой фон на весь экран — первым, под меню.
+        let draw = s.draw([1920.0, 1080.0]);
+        assert_eq!(draw.effects.len(), 1);
+        let fx = draw
+            .quads
+            .iter()
+            .position(|q| matches!(q.kind, reyvec_ui::QuadKind::Effect { .. }))
+            .expect("живой фон");
+        assert_eq!(fx, 0);
+        assert_eq!(draw.quads[0].rect, [0.0, 0.0, 1920.0, 1080.0]);
         assert!(s.themes().len() >= 2);
         s.set_lang("en").expect("английский");
         assert!(!s.draw([1920.0, 1080.0]).quads.is_empty());

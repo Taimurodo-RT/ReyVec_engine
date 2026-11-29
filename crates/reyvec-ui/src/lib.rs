@@ -97,6 +97,9 @@ pub enum QuadKind {
     /// Мягкая тень или свечение (И.6а): скруглённый прямоугольник `rect`, размытый на
     /// `blur` пикселей окна наружу и внутрь края. Рисуется шире `rect` на `blur`.
     Shadow { radius: f32, blur: f32 },
+    /// Живой фон (И.6г): `effect` — номер в [`UiDraw::effects`]; рисует его своя
+    /// программа видеокарты. `color` — белый с прозрачностью блока.
+    Effect { effect: u32, radius: f32 },
     /// Картинка (И.6б): `image` — номер в [`UiDraw::images`], `uv` — её часть в долях
     /// (у рамки из девяти частей — своя часть на каждый прямоугольник), `radius` —
     /// скругление углов (у частей рамки 0). `color` — множитель (белый с прозрачностью).
@@ -204,6 +207,8 @@ pub struct UiDraw {
     pub blocks: Vec<UiBlock>,
     /// Картинки, на которые ссылаются [`QuadKind::Image`] (И.6б).
     pub images: Vec<std::sync::Arc<image::UiImage>>,
+    /// Живые фоны, на которые ссылаются [`QuadKind::Effect`] (И.6г).
+    pub effects: Vec<std::sync::Arc<image::UiEffect>>,
 }
 
 /// Видимый блок экрана: путь в дереве и где он, пиксели окна.
@@ -256,6 +261,8 @@ pub struct UiScreen {
     images_checked: Option<u64>,
     /// Векторные рисунки (И.6в) и их картинки под размер блока на экране (пиксели).
     vectors: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiVector>>,
+    /// Живые фоны (И.6г): прочитанные файлы программ.
+    effects: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiEffect>>,
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
@@ -313,6 +320,15 @@ impl UiScreen {
         self.fresh = false;
     }
 
+    /// То же для живого фона (`shader("…")`): текст программы.
+    pub fn set_effect(&mut self, path: &str, source: &str) {
+        self.effects.insert(
+            image::intern(path),
+            image::UiEffect::new(path, source.to_owned()),
+        );
+        self.fresh = false;
+    }
+
     /// То же для векторного рисунка SVG (`shape("…")`).
     pub fn set_vector(&mut self, path: &str, vector: std::sync::Arc<image::UiVector>) {
         let id = image::intern(path);
@@ -334,13 +350,23 @@ impl UiScreen {
         }
         for (path, pos) in found {
             let id = image::intern(&path);
-            let vector = path.to_ascii_lowercase().ends_with(".svg");
-            if self.images.contains_key(&id) || self.vectors.contains_key(&id) {
+            let lower = path.to_ascii_lowercase();
+            let vector = lower.ends_with(".svg");
+            if self.images.contains_key(&id)
+                || self.vectors.contains_key(&id)
+                || self.effects.contains_key(&id)
+            {
                 continue;
             }
             let file = dir.join(&path);
             let bytes = std::fs::read(&file).map_err(|e| e.to_string());
-            let read = if vector {
+            let read = if lower.ends_with(".slang") {
+                bytes.and_then(|b| {
+                    let text = String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned())?;
+                    self.effects.insert(id, image::UiEffect::new(&path, text));
+                    Ok(())
+                })
+            } else if vector {
                 bytes.and_then(|b| image::UiVector::parse(&b)).map(|v| {
                     self.vectors.insert(id, v);
                 })
@@ -497,6 +523,7 @@ impl UiScreen {
             images: std::collections::HashMap::new(),
             images_checked: None,
             vectors: std::collections::HashMap::new(),
+            effects: std::collections::HashMap::new(),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             pointer: [0.0; 2],
             drag: None,
@@ -1181,6 +1208,7 @@ impl UiScreen {
             viewport,
             blocks: Vec::new(),
             images: Vec::new(),
+            effects: Vec::new(),
         };
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
@@ -1391,6 +1419,30 @@ impl UiScreen {
                 });
             }
         }
+        if let Some(id) = look.effect
+            && let Some(fx) = self.effects.get(&id)
+            && w > 0.0
+            && h > 0.0
+        {
+            if opacity > 0.0 {
+                out.solid.push(rect);
+            }
+            let index = match out.effects.iter().position(|e| e.key == fx.key) {
+                Some(i) => i,
+                None => {
+                    out.effects.push(fx.clone());
+                    out.effects.len() - 1
+                }
+            } as u32;
+            out.quads.push(UiQuad {
+                rect,
+                color: [1.0, 1.0, 1.0, opacity],
+                kind: QuadKind::Effect {
+                    effect: index,
+                    radius: look.radius * scale,
+                },
+            });
+        }
         if (background.is_some() || border.0 > 0.0) && w > 0.0 && h > 0.0 {
             if opacity > 0.0 {
                 out.solid.push(rect);
@@ -1516,7 +1568,7 @@ fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
         match v {
             syntax::Value::Call(f, list) => {
                 if let (
-                    "image" | "frame" | "shape",
+                    "image" | "frame" | "shape" | "shader",
                     Some(syntax::Arg {
                         value: syntax::Value::Text(p),
                         ..

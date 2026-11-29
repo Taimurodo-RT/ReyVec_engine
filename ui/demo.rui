@@ -15,6 +15,10 @@ head {
 }
 
 screen Demo {
+    // Живой фон на весь экран: жар горна и искры (И.6г). Программа видеокарты —
+    // в ui/fx/sparks.slang, её правка видна сразу.
+    Rect().size(100%, 100%).background(shader("fx/sparks.slang"))
+
     // Меню в середине экрана.
     Column(align: stretch) {
         // Значок — картинка из ui/images (И.6б).
