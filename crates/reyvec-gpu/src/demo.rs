@@ -2040,6 +2040,19 @@ impl Demo {
         Some((s.ui.clone(), px))
     }
 
+    /// Где экран под точкой картинки сцены `screen` (как у [`Self::space_screen_at`]) в
+    /// последнем кадре: для «поднести к лицу» (И.7в).
+    pub fn space_screen_face_at(
+        &self,
+        screen: [f32; 2],
+        aspect: f32,
+    ) -> Option<reyvec_sdf::ScreenFace> {
+        let time = self.space_time?;
+        let (origin, dir) = self.space_camera.ray(screen, aspect);
+        let hit = self.space.screen_at(time, origin, dir)?;
+        self.space.screen_face(hit.screen, time)
+    }
+
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
         self.space.object_count()

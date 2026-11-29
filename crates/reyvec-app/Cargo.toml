@@ -32,6 +32,7 @@ tracing-subscriber.workspace = true
 winit.workspace = true
 
 [dev-dependencies]
+glam.workspace = true
 resvg.workspace = true
 
 [lints]

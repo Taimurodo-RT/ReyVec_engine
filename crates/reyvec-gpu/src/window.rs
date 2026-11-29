@@ -667,21 +667,52 @@ impl WindowRenderer {
     /// Имя экрана (`ui` у `Screen`) и точка на его картинке в пикселях, если мышь над
     /// экраном сцены «3D» и его ничто не заслоняет.
     pub fn world_screen_at(&self, cursor: [f32; 2]) -> Option<(String, [f32; 2])> {
+        let (at, aspect) = self.space_point(cursor)?;
+        self.demo.as_ref()?.space_screen_at(at, aspect)
+    }
+
+    /// Камера «поднести к лицу» (И.7в): прямо перед экраном в мире под мышью `cursor`
+    /// (точка окна), а если мышь не над экраном или её нет — под серединой кадра.
+    /// `None` — экрана там нет.
+    pub fn close_up_camera(&self, cursor: Option<[f32; 2]>) -> Option<reyvec_sdf::Camera3D> {
+        let demo = self.demo.as_ref()?;
+        let rect = self.space_rect();
+        let middle = [
+            rect[0] as f32 + rect[2] as f32 * 0.5,
+            rect[1] as f32 + rect[3] as f32 * 0.5,
+        ];
+        let (face, aspect) = cursor.into_iter().chain([middle]).find_map(|c| {
+            let (at, aspect) = self.space_point(c)?;
+            Some((demo.space_screen_face_at(at, aspect)?, aspect))
+        })?;
+        Some(reyvec_sdf::Camera3D::facing(
+            face.center,
+            face.normal,
+            face.size,
+            aspect,
+        ))
+    }
+
+    /// Прямоугольник окна, где рисуется сцена: x, y, ширина, высота.
+    fn space_rect(&self) -> [u32; 4] {
+        self.view_rect()
+            .unwrap_or([0, 0, self.extent.width, self.extent.height])
+    }
+
+    /// Точка окна `cursor` (пиксели) как точка картинки сцены «3D» (x, y от −1 до 1, y
+    /// вверх) и соотношение сторон картинки. `None` — не сцена «3D» или мимо картинки.
+    fn space_point(&self, cursor: [f32; 2]) -> Option<([f32; 2], f32)> {
         if self.scene != DemoScene::Space {
             return None;
         }
-        let rect = self
-            .view_rect()
-            .unwrap_or([0, 0, self.extent.width, self.extent.height]);
+        let rect = self.space_rect();
         let (w, h) = (rect[2].max(1) as f32, rect[3].max(1) as f32);
         let x = (cursor[0] - rect[0] as f32) / w;
         let y = (cursor[1] - rect[1] as f32) / h;
         if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
             return None;
         }
-        self.demo
-            .as_ref()?
-            .space_screen_at([x * 2.0 - 1.0, 1.0 - y * 2.0], w / h)
+        Some(([x * 2.0 - 1.0, 1.0 - y * 2.0], w / h))
     }
 
     /// Сколько предметов в сцене «3D».

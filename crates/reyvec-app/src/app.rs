@@ -127,6 +127,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         rui_demo: crate::rui_demo::RuiDemo::new(),
         audio: reyvec_audio::Audio::new(true),
         fly: crate::fly::Fly::default(),
+        close_up: None,
         last_frame: Instant::now(),
         field_bench: None,
         field_bench_report: None,
@@ -206,6 +207,8 @@ struct App {
     audio: reyvec_audio::Audio,
     /// Полёт камерой в сцене «3D» (7.1) и время прошлого кадра для шага полёта.
     fly: crate::fly::Fly,
+    /// «Поднести к лицу» (И.7в): камера сцены «3D» у экрана в мире или в пути.
+    close_up: Option<crate::close_up::CloseUp>,
     last_frame: Instant,
     /// Идущее сравнение поля расстояний (7.10) и отчёт последнего.
     field_bench: Option<crate::field_bench::FieldBench>,
@@ -645,6 +648,7 @@ impl App {
             PanelAction::ResetCamera => {
                 r.set_camera(Camera2D::default());
                 r.set_space_camera(r.space_home_camera());
+                self.close_up = None;
                 r.reset_level_orbit();
                 r.set_follow(true);
                 tracing::info!("Камера в начале");
@@ -681,9 +685,24 @@ impl App {
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
         if renderer.scene() == DemoScene::Space {
-            let mut camera = renderer.space_camera();
-            camera.fly(&self.fly.take(), dt);
-            renderer.set_space_camera(camera);
+            // «Поднести к лицу» (И.7в): пока камера летит к экрану или обратно, ею правит
+            // полёт, а не клавиши и мышь.
+            match self.close_up.as_mut() {
+                Some(c) if c.flying() => {
+                    self.fly.take();
+                    renderer.set_space_camera(c.step(dt));
+                    if !c.flying() && c.leaving() {
+                        self.close_up = None;
+                    }
+                }
+                _ => {
+                    let mut camera = renderer.space_camera();
+                    camera.fly(&self.fly.take(), dt);
+                    renderer.set_space_camera(camera);
+                }
+            }
+        } else {
+            self.close_up = None;
         }
         // Геймпад: в игру, только пока открыта сцена с героем.
         let playing = renderer.scene() == DemoScene::File && !self.game_ui.menu_open();
@@ -1098,6 +1117,22 @@ fn scene_for_key(code: KeyCode) -> Option<DemoScene> {
 
 impl App {
     /// Событие окна в сцене «3D»: `true`, если его забрал полёт камерой.
+    /// C в сцене «3D» (И.7в): поднести к лицу экран под мышью (или посередине кадра), а
+    /// у экрана — вернуть камеру назад.
+    fn toggle_close_up(&mut self) {
+        let Some(r) = self.renderer.as_ref() else {
+            return;
+        };
+        let now = r.space_camera();
+        match self.close_up.as_mut() {
+            Some(c) if !c.leaving() => c.leave(now),
+            _ => match r.close_up_camera(self.rui_demo.cursor()) {
+                Some(to) => self.close_up = Some(crate::close_up::CloseUp::enter(now, to)),
+                None => tracing::info!("Поднести к лицу: экрана под мышью и посередине нет"),
+            },
+        }
+    }
+
     fn space_event(&mut self, event: &WindowEvent, panel_took: bool) -> bool {
         match event {
             WindowEvent::KeyboardInput {
@@ -1111,6 +1146,12 @@ impl App {
                 ..
             } => {
                 let down = *state == ElementState::Pressed;
+                if *code == crate::close_up::CLOSE_UP_KEY {
+                    if down && !*repeat {
+                        self.toggle_close_up();
+                    }
+                    return true;
+                }
                 if *code == crate::fly::TOGGLE_PROJECTION {
                     if down
                         && !*repeat
