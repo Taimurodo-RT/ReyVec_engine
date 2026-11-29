@@ -115,6 +115,90 @@ pub struct ObjectEntry {
     /// столкновения берётся из формы предмета.
     #[serde(default)]
     pub body: Option<BodyEntry>,
+    /// Кнопка (9.17б): `(mode: Push)` — нажать E, глядя на неё; `Switch` — E включает и
+    /// выключает; `Plate` — нажимная плита: нажата, пока на ней стоит человечек или
+    /// лежит тело.
+    #[serde(default)]
+    pub button: Option<Button3Entry>,
+    /// Дверь (9.17б): открытая сдвигается на `by` метров за `time` секунд.
+    #[serde(default)]
+    pub door: Option<Door3Entry>,
+    /// Провода (9.17б), как в 2D: `(on: Pressed, to: "дверь", do: Open, after: 0.5)`.
+    #[serde(default)]
+    pub wires: Vec<Wire3Entry>,
+}
+
+/// Как нажимается кнопка 3D (9.17б).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Button3Mode {
+    /// E — сигнал `Pressed`.
+    #[default]
+    Push,
+    /// E — `Pressed`, ещё раз E — `Released`.
+    Switch,
+    /// Нажимная плита: `Pressed`, когда на неё встали или положили тело, `Released`,
+    /// когда ушли.
+    Plate,
+}
+
+/// Кнопка 3D.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Button3Entry {
+    pub mode: Button3Mode,
+}
+
+/// Дверь 3D: насколько сдвигается открытая, за сколько секунд, открыта ли с начала.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Door3Entry {
+    pub by: [f32; 3],
+    pub time: f32,
+    pub open: bool,
+}
+
+impl Default for Door3Entry {
+    fn default() -> Self {
+        Self {
+            by: [0.0, 2.0, 0.0],
+            time: 0.8,
+            open: false,
+        }
+    }
+}
+
+/// Сигнал предмета 3D (9.17б): имена те же, что в 2D.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+pub enum Signal3 {
+    /// Кнопку нажали.
+    Pressed,
+    /// Кнопку отпустили (переключатель выключили, с плиты ушли).
+    Released,
+    /// Дверь открылась до конца.
+    Opened,
+    /// Дверь закрылась до конца.
+    Closed,
+}
+
+/// Что провод делает с дверью.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum Wire3Action {
+    Open,
+    Close,
+    /// Открыть закрытую, закрыть открытую.
+    Toggle,
+}
+
+/// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wire3Entry {
+    pub on: Signal3,
+    pub to: String,
+    #[serde(rename = "do")]
+    pub action: Wire3Action,
+    #[serde(default)]
+    pub after: f32,
 }
 
 /// Тело физики предмета (9.15): плотность, кг/м³ (вода — 1000, дерево — 300…700),
@@ -135,6 +219,75 @@ impl Default for BodyEntry {
             bounce: 0.1,
         }
     }
+}
+
+/// Кнопки, двери и провода предмета (9.17б): понятные ошибки вместо тихо не работающей
+/// логики.
+fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), String> {
+    let part = o.button.is_some() || o.door.is_some();
+    if part && o.body.is_some() {
+        return Err(format!(
+            "{label}: кнопка или дверь не бывает телом физики (body)"
+        ));
+    }
+    if part && moves(&o.bob, &o.circle, &o.spin) {
+        return Err(format!(
+            "{label}: у кнопки или двери не бывает bob, circle, spin"
+        ));
+    }
+    if part && matches!(o.shape, Shape3::Plane { .. }) {
+        return Err(format!("{label}: плоскость не бывает кнопкой или дверью"));
+    }
+    if o.button.is_some() && o.door.is_some() {
+        return Err(format!("{label}: предмет — либо кнопка, либо дверь"));
+    }
+    if let Some(d) = o.door
+        && !(d.time.is_finite() && d.time > 0.0 && d.by.iter().all(|v| v.is_finite()))
+    {
+        return Err(format!("{label}: door: time больше нуля, by — числа"));
+    }
+    for w in &o.wires {
+        let from_ok = match w.on {
+            Signal3::Pressed | Signal3::Released => o.button.is_some(),
+            Signal3::Opened | Signal3::Closed => o.door.is_some(),
+        };
+        if !from_ok {
+            let need = match w.on {
+                Signal3::Pressed | Signal3::Released => "button",
+                _ => "door",
+            };
+            return Err(format!(
+                "{label}: провод на {:?}, а у предмета нет {need}",
+                w.on
+            ));
+        }
+        let targets: Vec<&ObjectEntry> = all.iter().filter(|t| t.name == w.to).collect();
+        match targets.as_slice() {
+            [] => {
+                return Err(format!(
+                    "{label}: провод к «{}» — такого предмета нет",
+                    w.to
+                ));
+            }
+            [t] if t.door.is_none() => {
+                return Err(format!(
+                    "{label}: провод к «{}» — это не дверь (door)",
+                    w.to
+                ));
+            }
+            [_] => {}
+            _ => {
+                return Err(format!(
+                    "{label}: провод к «{}» — предметов с таким именем несколько",
+                    w.to
+                ));
+            }
+        }
+        if !(w.after.is_finite() && w.after >= 0.0) {
+            return Err(format!("{label}: провод: after не меньше нуля"));
+        }
+    }
+    Ok(())
 }
 
 /// Где предмет с телом сейчас (9.15): номер предмета в файле, место и поворот
@@ -603,6 +756,7 @@ impl SpaceScene {
                     ));
                 }
             }
+            check_logic(o, &label, &file.objects)?;
         }
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
@@ -902,6 +1056,7 @@ impl SpaceScene {
                 moves(&o.bob, &o.circle, &o.spin)
                     || matches!(o.shape, Shape3::Animate { .. })
                     || o.body.is_some()
+                    || o.door.is_some()
             })
             .count()
             + self
@@ -930,9 +1085,11 @@ impl SpaceScene {
         &self.objects
     }
 
-    /// Есть ли в сцене предметы с телом физики (9.15).
+    /// Есть ли в сцене предметы с телом физики (9.15) или кнопки и двери (9.17б).
     pub fn has_bodies(&self) -> bool {
-        self.objects.iter().any(|o| o.body.is_some())
+        self.objects
+            .iter()
+            .any(|o| o.body.is_some() || o.button.is_some() || o.door.is_some())
     }
 
     /// Предметы и лампы в момент `time` (секунды).
@@ -957,7 +1114,8 @@ impl SpaceScene {
             .enumerate()
             .map(|(i, o)| {
                 // Форма, части которой движутся внутри (8.20е), тоже не неподвижна.
-                let body_still = o.body.is_none() || place_of[i].is_some_and(|p| p.still);
+                // Тело без места (физики нет) — движется; дверь без места — стоит.
+                let body_still = place_of[i].map_or(o.body.is_none(), |p| p.still);
                 !moves(&o.bob, &o.circle, &o.spin)
                     && !matches!(o.shape, Shape3::Animate { .. })
                     && !o.shape.morphs()

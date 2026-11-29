@@ -558,6 +558,19 @@ impl WindowRenderer {
         }
     }
 
+    /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
+    pub fn space_press(&mut self) -> Option<String> {
+        self.demo.as_mut().and_then(|d| d.space_press())
+    }
+
+    /// Сигналы кнопок и дверей с прошлого вызова (9.17б).
+    pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
+        self.demo
+            .as_mut()
+            .map(|d| d.space_events())
+            .unwrap_or_default()
+    }
+
     /// Где глаза человечка (9.17); `None` — не ходим.
     pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
         self.demo.as_ref().and_then(|d| d.space_walker_eye())

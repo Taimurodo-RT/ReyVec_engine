@@ -1,0 +1,91 @@
+// Комната с дверями (9.17б): кнопки, нажимная плита и двери в 3D, связанные проводами,
+// как в 2D (кнопка → дверь: открыть), без строчки кода.
+// В песочнице: клавиша I (сцена «3D»), на панели выбрать файл door-room.ron.
+//
+// U — встать человечком и ходить (W A S D, Shift — бегом, пробел — прыжок).
+// E — нажать кнопку, на которую смотришь (не дальше 2,5 м).
+//
+// Головоломка: красная кнопка на стене открывает и закрывает первую дверь. За ней
+// жёлтая плита на полу держит открытой вторую дверь, пока на плите кто-то стоит или
+// что-то лежит. Сам встанешь — дверь откроется, но уйдёшь — закроется. Докати до плиты
+// бочку, и проход останется открытым. За второй дверью — зелёная кнопка-переключатель:
+// она включает дверь в нишу с наградой.
+//
+// Детали:
+//   button: (mode: Push)    — E даёт сигнал Pressed;
+//   button: (mode: Switch)  — E даёт Pressed, ещё раз E — Released;
+//   button: (mode: Plate)   — Pressed, когда на плите стоят или лежит тело, Released — ушли;
+//   door: (by: (x, y, z), time: секунды, open: false) — открытая сдвигается на by;
+//   wires: [(on: Pressed, to: "имя двери", do: Open | Close | Toggle, after: секунды)].
+// У двери тоже есть сигналы: Opened и Closed, когда она доехала.
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 1.62, 2.6), look_at: (0.0, 1.3, 0.0))),
+
+    materials: [
+        (name: "пол", color: (0.30, 0.30, 0.31), grid: true),
+        (name: "стена", color: "#b9b2a6"),
+        (name: "дверь", color: "#5a6f86"),
+        (name: "кнопка", color: "#d23a2f"),
+        (name: "плита", color: "#e0b12a"),
+        (name: "переключатель", color: "#3fa36a"),
+        (name: "бочка", color: "#8a2f2a"),
+        (name: "обруч", color: "#6f7378"),
+        (name: "награда", color: "#ffd75e", glow: 2.0),
+    ],
+
+    lamps: [
+        (at: (0.0, 2.4, 1.5), color: (1.0, 0.95, 0.88), power: 6.0, range: 7.0),
+        (at: (0.0, 2.4, -2.0), color: (1.0, 0.95, 0.88), power: 6.0, range: 7.0),
+        (at: (0.0, 2.4, -6.0), color: (1.0, 0.95, 0.88), power: 6.0, range: 7.0),
+    ],
+
+    objects: [
+        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        // Боковые стены и задняя.
+        (name: "стена слева", material: "стена", at: (-3.1, 1.3, -2.5), shape: Box(size: (0.2, 2.6, 11.0))),
+        (name: "стена справа", material: "стена", at: (3.1, 1.3, -2.5), shape: Box(size: (0.2, 2.6, 11.0))),
+        (name: "стена сзади", material: "стена", at: (0.0, 1.3, -8.1), shape: Box(size: (6.4, 2.6, 0.2))),
+
+        // Первая стена с дверью (z = 0): проём 1,2 × 2,2 м посередине.
+        (name: "стена 1 слева", material: "стена", at: (-1.8, 1.3, 0.0), shape: Box(size: (2.4, 2.6, 0.2))),
+        (name: "стена 1 справа", material: "стена", at: (1.8, 1.3, 0.0), shape: Box(size: (2.4, 2.6, 0.2))),
+        (name: "стена 1 сверху", material: "стена", at: (0.0, 2.4, 0.0), shape: Box(size: (1.2, 0.4, 0.2))),
+        (name: "дверь 1", material: "дверь", at: (0.0, 1.1, 0.0), shape: Box(size: (1.18, 2.18, 0.08), round: 0.01),
+            door: (by: (1.22, 0.0, 0.0), time: 0.8)),
+        (name: "кнопка 1", material: "кнопка", at: (-0.95, 1.2, 0.13), shape: Box(size: (0.16, 0.16, 0.06), round: 0.015),
+            button: (mode: Push),
+            wires: [(on: Pressed, to: "дверь 1", do: Toggle)]),
+
+        // Плита и бочка между стенами.
+        (name: "плита", material: "плита", at: (-1.6, 0.02, -2.2), shape: Box(size: (0.8, 0.04, 0.8), round: 0.01),
+            button: (mode: Plate),
+            wires: [
+                (on: Pressed, to: "дверь 2", do: Open),
+                (on: Released, to: "дверь 2", do: Close, after: 0.5),
+            ]),
+        (name: "бочка", material: "бочка", at: (1.4, 0.22, -2.0), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 7, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 400.0)),
+
+        // Вторая стена с дверью (z = −4).
+        (name: "стена 2 слева", material: "стена", at: (-1.8, 1.3, -4.0), shape: Box(size: (2.4, 2.6, 0.2))),
+        (name: "стена 2 справа", material: "стена", at: (1.8, 1.3, -4.0), shape: Box(size: (2.4, 2.6, 0.2))),
+        (name: "стена 2 сверху", material: "стена", at: (0.0, 2.4, -4.0), shape: Box(size: (1.2, 0.4, 0.2))),
+        (name: "дверь 2", material: "дверь", at: (0.0, 1.1, -4.0), shape: Box(size: (1.18, 2.18, 0.08), round: 0.01),
+            door: (by: (-1.22, 0.0, 0.0), time: 0.6)),
+
+        // Ниша с наградой у задней стены: дверь-заслонка уходит вверх.
+        (name: "ниша", material: "стена", at: (0.0, 1.3, -7.0), shape: Box(size: (1.6, 2.6, 0.2))),
+        (name: "награда", material: "награда", at: (2.3, 0.6, -7.5), shape: Sphere(radius: 0.25)),
+        (name: "заслонка", material: "дверь", at: (2.3, 0.7, -6.95), shape: Box(size: (1.2, 1.4, 0.08), round: 0.01),
+            door: (by: (0.0, 1.45, 0.0), time: 1.2)),
+        (name: "полка ниши", material: "стена", at: (2.3, 0.15, -7.5), shape: Box(size: (1.4, 0.3, 1.0))),
+        (name: "стенка ниши", material: "стена", at: (1.65, 1.3, -7.5), shape: Box(size: (0.1, 2.6, 1.0))),
+        (name: "переключатель", material: "переключатель", at: (0.5, 1.2, -6.87), shape: Box(size: (0.16, 0.16, 0.06), round: 0.015),
+            button: (mode: Switch),
+            wires: [
+                (on: Pressed, to: "заслонка", do: Open),
+                (on: Released, to: "заслонка", do: Close),
+            ]),
+    ],
+)

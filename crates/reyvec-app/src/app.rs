@@ -720,6 +720,10 @@ impl App {
             }
             let (lift, face) = self.hand.step(dt);
             renderer.set_space_hand(lift, face);
+            // Сигналы кнопок и дверей 3D (9.17б) — в журнал.
+            for e in renderer.space_events() {
+                tracing::info!("Логика 3D: «{}» — {:?}", e.name, e.signal);
+            }
         } else {
             self.close_up = None;
         }
@@ -1249,6 +1253,22 @@ impl App {
                 if *code == crate::close_up::CLOSE_UP_KEY {
                     if down && !*repeat {
                         self.toggle_close_up();
+                    }
+                    return true;
+                }
+                // Человечек (9.17б): E — нажать кнопку, на которую смотришь.
+                if *code == crate::fly::USE_KEY
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.space_walker_eye().is_some())
+                {
+                    if down
+                        && !*repeat
+                        && let Some(r) = self.renderer.as_mut()
+                        && let Some(name) = r.space_press()
+                    {
+                        self.game_ui.toast(&format!("Нажата «{name}»"), false);
                     }
                     return true;
                 }
