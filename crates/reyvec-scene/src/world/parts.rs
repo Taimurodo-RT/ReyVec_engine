@@ -250,7 +250,16 @@ pub struct Scripted {
     pub(super) opacity: f32,
     /// Уже подобран: событие «подобрал» один раз, пока скрипт не сбросит `collected`.
     pub(super) collected: bool,
+    /// Касался ли героя и был ли герой в зоне на прошлом шаге (для `on_touch`,
+    /// `on_enter`, `on_leave`, 9.10).
+    pub(super) touching: bool,
+    pub(super) inside: bool,
 }
+
+/// Прямоугольник касания предмета в его координатах (середина и половины сторон): по
+/// нему ранит `damage`, если скрипт включит его на ходу (9.10).
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct TouchArea(pub(super) [f64; 2], pub(super) [f64; 2]);
 
 /// Все скрипты мира и счётчик шагов до проверки файлов на правку.
 #[derive(Resource)]

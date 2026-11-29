@@ -44,6 +44,7 @@ mod places;
 mod play;
 mod props;
 mod ragdoll;
+mod script_api;
 mod scripts;
 mod signals;
 mod spawn;
@@ -61,6 +62,7 @@ use play::*;
 pub use props::Props;
 use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
+use script_api::{script_commands, script_view};
 use scripts::*;
 pub use signals::{Button, Door};
 use signals::{Logic, Sender, Timer, signals};
@@ -210,7 +212,9 @@ impl SceneWorld {
                 hazards,
                 signals,
                 physics_step,
+                script_view,
                 run_scripts,
+                script_commands,
                 drive_story,
                 combat_look,
                 pose_bones,

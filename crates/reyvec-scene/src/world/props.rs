@@ -63,17 +63,26 @@ impl Hazard {
     /// Из свойств предмета с фигурами `shapes` (прямоугольник касания — их описанный
     /// прямоугольник; без фигур — `touch` или 0,1 × 0,1).
     pub(super) fn of(n: &NodeDesc) -> Option<Self> {
-        let damage = n
-            .props
+        let (center, half) = touch_box(n);
+        Self::from_props(&n.props, center, half)
+    }
+
+    /// Из свойств `props` с прямоугольником касания `center` ± `half` (и когда скрипт
+    /// меняет `damage` или `burns` на ходу, 9.10).
+    pub(super) fn from_props(
+        props: &BTreeMap<String, Prop>,
+        center: [f64; 2],
+        half: [f64; 2],
+    ) -> Option<Self> {
+        let damage = props
             .get("damage")
             .and_then(Prop::number)
-            .map_or(0, |d| d.round() as u32);
-        let burns = n.props.get("burns").and_then(Prop::flag) == Some(true);
+            .map_or(0, |d| d.round().clamp(0.0, 100.0) as u32);
+        let burns = props.get("burns").and_then(Prop::flag) == Some(true);
         let damage = if burns { damage.max(1) } else { damage };
         if damage == 0 {
             return None;
         }
-        let (center, half) = touch_box(n);
         Some(Self {
             damage,
             burns,

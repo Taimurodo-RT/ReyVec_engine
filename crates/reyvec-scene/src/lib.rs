@@ -435,6 +435,8 @@ pub enum WireAction {
     Show,
     /// Спрятать предмет: не виден и не твёрдый.
     Hide,
+    /// Сказать скрипту предмета (9.10): его `on_signal(me, сигнал, от кого)`.
+    Signal,
 }
 
 impl WireAction {
@@ -465,6 +467,15 @@ impl Prop {
         match self {
             Self::Flag(b) => Some(*b),
             _ => None,
+        }
+    }
+
+    /// Из скрипта (9.10).
+    pub fn from_script(v: &reyvec_script::PropValue) -> Self {
+        match v {
+            reyvec_script::PropValue::Flag(b) => Self::Flag(*b),
+            reyvec_script::PropValue::Number(n) => Self::Number(*n),
+            reyvec_script::PropValue::Text(t) => Self::Text(t.clone()),
         }
     }
 

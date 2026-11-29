@@ -269,6 +269,8 @@ impl Spawner<'_> {
                 order,
             });
         }
+        let (center, half) = super::props::touch_box(n);
+        self.world.entity_mut(me).insert(TouchArea(center, half));
         if let Some(h) = Hazard::of(n) {
             self.world.entity_mut(me).insert((h, Dynamic));
         }
@@ -385,12 +387,15 @@ impl Spawner<'_> {
                 };
                 res.scripts
                     .set_props(&actor, &props.for_script(), &props.tags);
+                res.scripts.set_actor_name(&actor, &name, me.to_bits());
                 self.world.entity_mut(me).insert((
                     Scripted {
                         actor,
                         touch: [touch.0, touch.1],
                         opacity: n.opacity,
                         collected: false,
+                        touching: false,
+                        inside: false,
                     },
                     Dynamic,
                 ));
