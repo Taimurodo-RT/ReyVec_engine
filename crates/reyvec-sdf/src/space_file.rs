@@ -138,12 +138,14 @@ impl Default for BodyEntry {
 }
 
 /// Где предмет с телом сейчас (9.15): номер предмета в файле, место и поворот
-/// (градусы вокруг X, Y, Z, как `turn`).
+/// (градусы вокруг X, Y, Z, как `turn`). `still` — тело улеглось и спит (9.16): кадр
+/// считает его неподвижным, и оно уходит в готовое (кэши сетки, солнца и теней).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjectPlace {
     pub object: usize,
     pub at: [f32; 3],
     pub turn: [f32; 3],
+    pub still: bool,
 }
 
 /// Файл объёмной сцены как он записан.
@@ -832,17 +834,27 @@ impl SpaceScene {
     }
 
     /// Кадр, в котором предметы с телом стоят там, где их держит физика (`places`, 9.15).
-    /// Предмет с телом всегда считается движущимся.
+    /// Предмет с телом неподвижен, только пока его место говорит `still` (тело спит,
+    /// 9.16); без места — движущийся.
     pub fn frame_with(&self, time: f32, places: &[ObjectPlace]) -> SpaceFrame {
+        // Место каждого предмета одним проходом: тел бывает сотни.
+        let mut place_of: Vec<Option<&ObjectPlace>> = vec![None; self.objects.len()];
+        for p in places {
+            if let Some(slot) = place_of.get_mut(p.object) {
+                *slot = Some(p);
+            }
+        }
         let mut still: Vec<bool> = self
             .objects
             .iter()
-            .map(|o| {
+            .enumerate()
+            .map(|(i, o)| {
                 // Форма, части которой движутся внутри (8.20е), тоже не неподвижна.
+                let body_still = o.body.is_none() || place_of[i].is_some_and(|p| p.still);
                 !moves(&o.bob, &o.circle, &o.spin)
                     && !matches!(o.shape, Shape3::Animate { .. })
                     && !o.shape.morphs()
-                    && o.body.is_none()
+                    && body_still
             })
             .collect();
         let mut shapes: Vec<Shape3> = self
@@ -851,7 +863,7 @@ impl SpaceScene {
             .zip(&self.object_materials)
             .enumerate()
             .map(|(i, (o, &material))| {
-                if let Some(p) = places.iter().find(|p| p.object == i) {
+                if let Some(p) = place_of[i] {
                     return o.shape.at_time(time).placed(p.at, p.turn).paint(material);
                 }
                 let at = Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time);

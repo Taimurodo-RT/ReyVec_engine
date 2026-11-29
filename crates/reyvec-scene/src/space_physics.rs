@@ -34,11 +34,21 @@ const COLLISION_MESH: MeshSettings = MeshSettings {
 /// Сколько вершин сетки берёт выпуклая оболочка тела (остальные прорежены).
 const HULL_POINTS: usize = 256;
 
+/// Раз в столько шагов физики (полсекунды) уснувшие тела уходят в неподвижное (9.16).
+/// Каждый такой уход — пересборка готового у рисования (сетка, кэш солнца, тени), и
+/// после взрыва тела засыпают вразнобой: пачкой выходит одна пересборка вместо
+/// десятка. Проснувшееся тело возвращается в движущиеся сразу — оно уже едет.
+pub const SETTLE_STEPS: u64 = 30;
+
 /// Физика сцены «3D».
 pub struct SpacePhysics {
     world: Physics3D,
     /// Предмет файла → его тело.
     bodies: Vec<(usize, BodyId3)>,
+    /// Тело улеглось: рисование держит его неподвижным (9.16). По номеру в `bodies`.
+    settled: Vec<bool>,
+    /// Сколько раз набор улёгшихся менялся (столько пересборок готового у рисования).
+    changes: u64,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
     fixed: usize,
     meshes: usize,
@@ -174,6 +184,8 @@ impl SpacePhysics {
         let mut out = Self {
             world: Physics3D::new(GRAVITY),
             bodies: Vec::new(),
+            settled: Vec::new(),
+            changes: 0,
             fixed: 0,
             meshes: 0,
         };
@@ -264,20 +276,42 @@ impl SpacePhysics {
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
-        self.world.advance(dt)
+        let before = self.world.steps();
+        let n = self.world.advance(dt);
+        self.settle(before / SETTLE_STEPS != self.world.steps() / SETTLE_STEPS);
+        n
+    }
+
+    /// Проснувшиеся — сразу из улёгшихся; уснувшие — в улёгшиеся, только если `tick`.
+    fn settle(&mut self, tick: bool) {
+        self.settled.resize(self.bodies.len(), false);
+        let mut changed = false;
+        for (k, &(_, id)) in self.bodies.iter().enumerate() {
+            let asleep = self.world.sleeping(id);
+            let now = if asleep {
+                self.settled[k] || tick
+            } else {
+                false
+            };
+            changed |= now != self.settled[k];
+            self.settled[k] = now;
+        }
+        self.changes += u64::from(changed);
     }
 
     /// Где сейчас предметы с телом — для [`SpaceScene::frame_with`].
     pub fn places(&self) -> Vec<ObjectPlace> {
         self.bodies
             .iter()
-            .filter_map(|&(object, id)| {
+            .enumerate()
+            .filter_map(|(k, &(object, id))| {
                 let (at, r) = self.world.place(id)?;
                 let q = Quat::from_xyzw(r[0], r[1], r[2], r[3]);
                 Some(ObjectPlace {
                     object,
                     at,
                     turn: turn_of(q),
+                    still: self.settled.get(k).copied().unwrap_or(false),
                 })
             })
             .collect()
@@ -285,14 +319,19 @@ impl SpacePhysics {
 
     /// Взрыв в `at`: тела ближе `radius` метров разлетаются. Возвращает, сколько задело.
     pub fn blast(&mut self, at: [f32; 3], radius: f32, speed: f32) -> usize {
-        self.world.blast(at, radius, speed)
+        let hit = self.world.blast(at, radius, speed);
+        // Задетые проснулись: в этом же кадре они уже движущиеся.
+        self.settle(false);
+        hit
     }
 
-    /// Для панели: тел, не спит, неподвижных частей (из них сеток), мс на шаг.
+    /// Для панели: тел, не спит, улеглось (и сколько раз это менялось), неподвижных частей (из них сеток), мс на шаг.
     pub fn stats(&self) -> SpacePhysicsStats {
         SpacePhysicsStats {
             bodies: self.bodies.len(),
             awake: self.world.awake(),
+            settled: self.settled.iter().filter(|&&s| s).count(),
+            changes: self.changes,
             fixed: self.fixed,
             meshes: self.meshes,
             step_ms: self.world.step_ms(),
@@ -310,6 +349,10 @@ impl SpacePhysics {
 pub struct SpacePhysicsStats {
     pub bodies: usize,
     pub awake: usize,
+    /// Улёгшихся: рисуются как неподвижные (9.16).
+    pub settled: usize,
+    /// Сколько раз набор улёгшихся менялся.
+    pub changes: u64,
     pub fixed: usize,
     pub meshes: usize,
     pub step_ms: f64,
@@ -387,9 +430,15 @@ mod tests {
         let ball = places.iter().find(|q| q.object == 4).unwrap();
         assert!(ball.at[0] < 2.2, "{ball:?}");
         assert!(ball.at[1] < 0.2, "{ball:?}");
-        // Кадр рисует их на новых местах, и они не «неподвижны».
-        let frame = s.frame_with(3.0, &places);
+        // Кадр рисует их на новых местах; пока тело не улеглось, оно движущееся.
+        let mut moving = places.clone();
+        for q in &mut moving {
+            q.still = false;
+        }
+        let frame = s.frame_with(3.0, &moving);
         assert!(!frame.still[2] && !frame.still[4] && frame.still[1]);
+        let frame = s.frame_with(3.0, &places);
+        assert_eq!(frame.shapes[2], s.frame_with(3.0, &moving).shapes[2]);
     }
 
     #[test]
@@ -491,6 +540,65 @@ mod tests {
             .count();
         assert!(fallen >= 8, "со стеллажа упало {fallen}");
         eprintln!("упало {fallen}, шаг {:.3} мс", p.stats().step_ms);
+    }
+
+    /// 9.16: улёгшиеся тела кадр считает неподвижными, задетые взрывом — сразу
+    /// движущимися; засыпают они пачками, и рисованию не приходится пересобирать
+    /// готовое каждый кадр.
+    #[test]
+    fn warehouse_bodies_settle_into_the_still_world_in_batches() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        let body_objects: Vec<usize> = p.bodies.iter().map(|&(o, _)| o).collect();
+        let still_bodies = |p: &SpacePhysics, time: f32| {
+            let frame = s.frame_with(time, &p.places());
+            body_objects.iter().filter(|&&o| frame.still[o]).count()
+        };
+        assert_eq!(still_bodies(&p, 0.0), 0, "в начале все движутся");
+        run(&mut p, 3.0);
+        assert_eq!(p.stats().settled, 33);
+        assert_eq!(still_bodies(&p, 3.0), 33, "улеглись — в неподвижном");
+        let before = p.stats().changes;
+        assert!(before <= 6, "в начале легли за {before} пересборок");
+        let hit = p.blast([-1.1, 1.3, -0.4], 2.0, 8.0);
+        assert_eq!(still_bodies(&p, 3.0), 33 - hit, "задетые — сразу движутся");
+        // Каждый кадр, пока всё летит и укладывается, считаем смены набора неподвижных.
+        let mut frames = 0;
+        let mut last = Vec::new();
+        let mut flips = 0;
+        for k in 0..(10 * 60) {
+            p.advance(1.0 / 60.0);
+            let frame = s.frame_with(3.0 + k as f32 / 60.0, &p.places());
+            if frame.still != last {
+                flips += 1;
+                last = frame.still;
+            }
+            frames += 1;
+        }
+        let st = p.stats();
+        eprintln!(
+            "после взрыва: смен неподвижного {flips} за {frames} кадров, улеглось {} из {}",
+            st.settled, st.bodies
+        );
+        assert!(
+            st.awake <= 3,
+            "за 10 с почти всё уснуло: не спят {}",
+            st.awake
+        );
+        assert_eq!(st.settled, st.bodies - st.awake);
+        // Тело засыпает в одном из мест, раз в полсекунды: смен не больше, чем таких мест
+        // за 10 с, плюс пробуждения от толчков. Каждый кадр было бы 600.
+        assert!(flips <= 40, "смен неподвижного {flips}");
+        // Улёгшееся место не дрожит: те же неподвижные формы — готовое годится (катящиеся
+        // ещё мячи — движущиеся).
+        let a = s.frame_with(20.0, &p.places());
+        p.advance(1.0 / 60.0);
+        let b = s.frame_with(20.0, &p.places());
+        assert_eq!(a.still, b.still);
+        let same = (0..a.shapes.len()).all(|i| !a.still[i] || a.shapes[i] == b.shapes[i]);
+        assert!(same, "неподвижное сдвинулось");
     }
 
     #[test]
