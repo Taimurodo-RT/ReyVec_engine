@@ -1673,6 +1673,7 @@ impl Editor {
                 scene: s.scene,
                 root: &s.root,
             }),
+            shape_in_assets: self.shape_in_assets,
         };
         let input = state.take_egui_input(window);
         let editor_ui = &mut self.ui;

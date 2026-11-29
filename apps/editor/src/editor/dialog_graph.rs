@@ -302,10 +302,17 @@ pub(crate) struct DialogGraph {
     redo: HashMap<String, Vec<Dialog>>,
     /// Снимок до начала переноса карточки.
     moving: Option<Dialog>,
+    /// Диалог, каким он был после прошлой правки: шаг отмены для правок полей.
+    shadow: Option<Dialog>,
+    /// Поле, в котором сейчас печатают: буквы одного поля — один шаг отмены.
+    edit_focus: Option<egui::Id>,
+    /// В этом кадре шаг отмены уже записан (новая карточка, стрелка, Ctrl+Z…).
+    pushed: bool,
 }
 
 impl DialogGraph {
     fn remember(&mut self, d: &Dialog) {
+        self.pushed = true;
         let u = self.undo.entry(d.id.clone()).or_default();
         u.push(d.clone());
         if u.len() > UNDO_LIMIT {
@@ -314,11 +321,52 @@ impl DialogGraph {
         self.redo.remove(&d.id);
     }
 
+    /// Ctrl+Z и Ctrl+Y (Ctrl+Shift+Z), если не печатают в поле: в поле буквы отменяет
+    /// само поле. Работает и на схеме, и в «Сценарии». `true` — диалог поменялся.
+    pub(crate) fn undo_keys(&mut self, ctx: &egui::Context, d: &mut Dialog) -> bool {
+        if ctx.memory(|m| m.focused().is_some()) {
+            return false;
+        }
+        // Сначала с Shift: иначе Ctrl+Shift+Z съела бы проверка простого Ctrl+Z.
+        let (y, z) = ctx.input_mut(|i| {
+            let y = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                || i.consume_key(Modifiers::COMMAND, Key::Y);
+            (y, i.consume_key(Modifiers::COMMAND, Key::Z))
+        });
+        (y && self.redo(d)) | (z && self.undo(d))
+    }
+
+    /// Запомнить правку полей карточек (текст, условие, кто говорит…) для Ctrl+Z.
+    /// Вызывается каждый кадр после того, как диалог нарисован; `changed` — диалог
+    /// поменялся в этом кадре. Новые карточки и стрелки записываются сами.
+    pub(crate) fn track(&mut self, d: &Dialog, focus: Option<egui::Id>, changed: bool) {
+        let pushed = std::mem::take(&mut self.pushed);
+        if self.shadow.as_ref().is_none_or(|s| s.id != d.id) {
+            self.shadow = Some(d.clone());
+            self.edit_focus = None;
+            return;
+        }
+        if changed && !pushed && self.moving.is_none() {
+            let same_field = focus.is_some() && focus == self.edit_focus;
+            if !same_field && let Some(before) = self.shadow.take() {
+                self.remember(&before);
+                self.pushed = false;
+                self.edit_focus = focus;
+            }
+        } else if !changed && focus != self.edit_focus {
+            self.edit_focus = None;
+        }
+        if changed || pushed || self.shadow.is_none() {
+            self.shadow = Some(d.clone());
+        }
+    }
+
     /// Ctrl+Z: вернуть схему на шаг назад. `true` — что-то вернули.
     pub(crate) fn undo(&mut self, d: &mut Dialog) -> bool {
         let Some(prev) = self.undo.get_mut(&d.id).and_then(Vec::pop) else {
             return false;
         };
+        self.pushed = true;
         self.redo
             .entry(d.id.clone())
             .or_default()
@@ -331,6 +379,7 @@ impl DialogGraph {
         let Some(next) = self.redo.get_mut(&d.id).and_then(Vec::pop) else {
             return false;
         };
+        self.pushed = true;
         self.undo
             .entry(d.id.clone())
             .or_default()
@@ -402,20 +451,10 @@ impl DialogGraph {
         let mut changed = false;
         let typing = ui.ctx().memory(|m| m.focused().is_some());
         if !typing {
-            let (z, y, del) = ui.ctx().input_mut(|i| {
-                (
-                    i.consume_key(Modifiers::COMMAND, Key::Z),
-                    i.consume_key(Modifiers::COMMAND, Key::Y)
-                        || i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z),
-                    i.consume_key(Modifiers::NONE, Key::Delete),
-                )
-            });
-            if z {
-                changed |= self.undo(d);
-            }
-            if y {
-                changed |= self.redo(d);
-            }
+            changed |= self.undo_keys(ui.ctx(), d);
+            let del = ui
+                .ctx()
+                .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete));
             if del && let Some(id) = self.selected.clone() {
                 self.remove(d, &id);
                 changed = true;
@@ -1668,6 +1707,42 @@ mod tests {
         assert!(!g.undo(&mut d));
         assert!(g.redo(&mut d));
         assert_eq!(d.nodes.len(), 13);
+    }
+
+    /// Правки полей (текст реплики) отменяются Ctrl+Z: буквы одного поля — один шаг.
+    #[test]
+    fn field_edits_undo_by_field() {
+        let mut g = DialogGraph::default();
+        let mut d = privet();
+        let text_of = |d: &Dialog| match d.node("chuzhak") {
+            Some(Node::Line { text, .. }) => text.clone(),
+            _ => panic!(),
+        };
+        let set = |d: &mut Dialog, t: &str| {
+            if let Some(Node::Line { text, .. }) = d.nodes.iter_mut().find(|n| n.id() == "chuzhak")
+            {
+                *text = t.to_string();
+            }
+        };
+        let orig = text_of(&d);
+        g.track(&d, None, false);
+        let (a, b) = (egui::Id::unique("a"), egui::Id::unique("b"));
+        for t in ["Х", "Хм", "Хм."] {
+            set(&mut d, t);
+            g.track(&d, Some(a), true);
+        }
+        g.track(&d, Some(b), false);
+        set(&mut d, "Другое");
+        g.track(&d, Some(b), true);
+        assert!(g.undo(&mut d));
+        g.track(&d, None, true);
+        assert_eq!(text_of(&d), "Хм.");
+        assert!(g.undo(&mut d));
+        g.track(&d, None, true);
+        assert_eq!(text_of(&d), orig);
+        assert!(!g.undo(&mut d));
+        assert!(g.redo(&mut d));
+        assert_eq!(text_of(&d), "Хм.");
     }
 
     #[test]

@@ -1034,10 +1034,17 @@ impl StoryUi {
                 if let Some(node) = self.scroll_to.take() {
                     self.graph.focus(id, &node);
                 }
-                if self.dialog_schema(ui, id) {
+                let changed = self.dialog_schema(ui, id);
+                self.track_dialog(ui, id, changed);
+                if changed {
                     self.edited(&item, now);
                 }
                 return;
+            }
+            if let Some(d) = self.story.dialogs.get_mut(id)
+                && self.graph.undo_keys(ui.ctx(), d)
+            {
+                self.edited(&item, now);
             }
         }
         let width = ui.available_width();
@@ -1069,11 +1076,22 @@ impl StoryUi {
                             Item::Quest(id) => self.quest_view(ui, id),
                             Item::Lang(code) => self.lang_view(ui, code),
                         };
+                        if let Item::Dialog(id) = &item {
+                            self.track_dialog(ui, id, changed);
+                        }
                         if changed {
                             self.edited(&item, now);
                         }
                     });
             });
+    }
+
+    /// Правки полей диалога — в шаги Ctrl+Z (на схеме и в «Сценарии»).
+    fn track_dialog(&mut self, ui: &Ui, id: &str, changed: bool) {
+        let focus = ui.ctx().memory(|m| m.focused());
+        if let Some(d) = self.story.dialogs.get(id) {
+            self.graph.track(d, focus, changed);
+        }
     }
 
     /// Полоса над диалогом: «Схема / Сценарий» и, на схеме, кнопки новых карточек.
