@@ -99,6 +99,17 @@ pub struct SceneView {
     pub cues: Vec<&'static str>,
     /// Луч: ставит движок перед шагом скриптов.
     pub ray: Option<RayFn>,
+    /// Ввод игрока (9.13в) для `input.*`: какие действия есть (свои действия игры и
+    /// встроенные), какие зажаты и какие нажаты с прошлого шага. Ставит движок.
+    pub input: InputView,
+}
+
+/// Ввод игрока для скриптов (9.13в).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InputView {
+    pub actions: Vec<String>,
+    pub held: Vec<String>,
+    pub pressed: Vec<String>,
 }
 
 impl std::fmt::Debug for SceneView {
@@ -509,5 +520,33 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
         )?,
     )?;
     scene.set_readonly(true);
-    lua.globals().raw_set("scene", scene)
+    lua.globals().raw_set("scene", scene)?;
+    install_input(lua, view)
+}
+
+/// `input.held("фонарь")`, `input.pressed("фонарь")` (9.13в): зажато ли действие
+/// игрока и нажато ли оно с прошлого шага. Имя — из `actions` файла сцены или встроенное
+/// («влево», «прыжок», «удар»…). Чужое имя — ошибка с подсказкой.
+fn install_input(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
+    let input = lua.create_table()?;
+    for (what, pressed) in [("held", false), ("pressed", true)] {
+        let v = Arc::clone(view);
+        input.set(
+            what,
+            lua.create_function(move |_, name: String| {
+                let view = lock(&v);
+                let i = &view.input;
+                if !i.actions.contains(&name) {
+                    return Err(mlua::Error::runtime(format!(
+                        "input.{what}: действия «{name}» нет; есть: {}",
+                        i.actions.join(", ")
+                    )));
+                }
+                let list = if pressed { &i.pressed } else { &i.held };
+                Ok(list.contains(&name))
+            })?,
+        )?;
+    }
+    input.set_readonly(true);
+    lua.globals().raw_set("input", input)
 }

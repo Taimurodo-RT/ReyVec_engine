@@ -161,6 +161,12 @@ impl SceneLogic {
         self.shared.input.set(action, down);
     }
 
+    /// Своё действие игры номер `i` (9.13в, по порядку `actions` файла сцены) нажато
+    /// или отпущено.
+    pub fn set_game_action(&self, i: usize, down: bool) {
+        self.shared.input.set_game(i, down);
+    }
+
     /// Точка прицела: курсор в координатах сцены (`None` — курсор вне окна, 6.12).
     pub fn set_aim(&self, at: Option<[f64; 2]>) {
         self.shared.input.set_aim(at);

@@ -3126,6 +3126,18 @@ impl Demo {
         }
     }
 
+    /// Своё действие игры номер `i` нажато или отпущено (9.13в).
+    pub fn game_custom(&mut self, i: usize, down: bool) {
+        if let Some(logic) = &self.file_logic {
+            logic.set_game_action(i, down);
+        }
+    }
+
+    /// Свои действия игры сцены из файла, которая рисуется сейчас (9.13в).
+    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
+        self.file_scene.actions.clone()
+    }
+
     /// Мышь для физики сцены из файла (6.13): точка в координатах сцены и держат ли
     /// кнопку захвата.
     pub fn physics_pointer(&mut self, at: [f64; 2], held: bool) {

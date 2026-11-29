@@ -167,9 +167,24 @@ pub struct SceneFile {
     /// Объекты из SDF: рисуются под векторными фигурами.
     #[serde(default)]
     pub objects: Vec<ObjectDesc>,
+    /// Свои действия игры (9.13в): имя и клавиши по умолчанию. Скрипты читают их
+    /// `input.held("имя")` и `input.pressed("имя")`, игрок перенастраивает в файле
+    /// настроек управления.
+    #[serde(default)]
+    pub actions: Vec<GameActionDesc>,
     /// Папка файла сцены: от неё считаются пути к рисункам (5.5). В файле не пишется.
     #[serde(skip)]
     pub dir: Option<PathBuf>,
+}
+
+/// Своё действие игры (9.13в): `(name: "фонарь", keys: ["F"])`. Клавиши — как в файле
+/// настроек управления (`"F"`, `"Space"`, `"Mouse4"`…); встроенные действия главнее.
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameActionDesc {
+    pub name: String,
+    #[serde(default)]
+    pub keys: Vec<String>,
 }
 
 fn default_ambient() -> Hex {
@@ -1867,6 +1882,8 @@ pub struct Scene {
     pub entities: usize,
     /// Персонаж игрока, если он есть в сцене (6.1): за ним идёт камера.
     pub player: Option<PlayerView>,
+    /// Свои действия игры из файла сцены (9.13в): окно назначает им клавиши.
+    pub actions: Arc<Vec<GameActionDesc>>,
     /// Последнее нажатие, которое логика уже взяла в шаг (отметка времени ввода, 0 —
     /// не было): кадр с этим снимком — первый, где видно ответ на нажатие (6.3).
     pub input_stamp: u64,
@@ -2236,6 +2253,47 @@ impl PreparedScene {
 }
 
 impl SceneFile {
+    fn check_actions(&self) -> Result<(), String> {
+        let n = reyvec_game::GAME_ACTIONS;
+        if self.actions.len() > n {
+            return Err(format!(
+                "actions: своих действий {}, а можно до {n}",
+                self.actions.len()
+            ));
+        }
+        for (i, a) in self.actions.iter().enumerate() {
+            let name = a.name.trim();
+            if name.is_empty() || name.chars().count() > 32 || name != a.name {
+                return Err(format!(
+                    "actions, действие {}: имя «{}» — нужно от 1 до 32 знаков без пробелов по краям",
+                    i + 1,
+                    a.name
+                ));
+            }
+            if reyvec_game::Action::parse(name).is_some() {
+                return Err(format!(
+                    "actions: «{name}» — уже встроенное действие, своё назови иначе"
+                ));
+            }
+            if self.actions[..i].iter().any(|b| b.name == a.name) {
+                return Err(format!("actions: действие «{name}» повторяется"));
+            }
+            if a.keys.len() > 4 {
+                return Err(format!("actions, «{name}»: клавиш можно до 4"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Имена действий для скриптов: свои действия игры, потом встроенные.
+    pub fn action_names(&self) -> Vec<String> {
+        self.actions
+            .iter()
+            .map(|a| a.name.clone())
+            .chain(reyvec_game::Action::ALL.iter().map(|a| a.key().to_owned()))
+            .collect()
+    }
+
     /// Тяжёлая часть загрузки, которой не нужен набор фигур: разбор текста, проверка и
     /// нарезка форм, которых нет среди `known` ([`ShapeCache::keys`]). Годится для
     /// фонового потока; потом [`PreparedScene::finish`] в потоке кадра.
@@ -2351,6 +2409,7 @@ impl SceneFile {
     }
 
     fn check(&self) -> Result<(), SceneError> {
+        self.check_actions().map_err(SceneError::new)?;
         if self.format != FORMAT {
             return Err(SceneError::new(format!(
                 "format: «{}», а нужно \"{FORMAT}\"",

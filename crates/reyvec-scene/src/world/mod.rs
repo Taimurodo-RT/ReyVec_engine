@@ -95,6 +95,8 @@ impl SceneWorld {
         world.insert_resource(Settings {
             background: file.background,
             ambient: [a.r, a.g, a.b],
+            actions: Arc::new(file.actions.clone()),
+            action_names: file.action_names(),
         });
         world.init_resource::<Snapshot>();
         world.init_resource::<Solids>();

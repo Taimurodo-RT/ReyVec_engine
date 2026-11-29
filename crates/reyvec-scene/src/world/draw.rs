@@ -187,6 +187,7 @@ pub(super) fn collect(
             memory: scripts.scripts.memory(),
         },
         physics: phys.extra.stats,
+        actions: settings.actions.clone(),
     };
 }
 

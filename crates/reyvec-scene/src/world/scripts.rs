@@ -29,6 +29,7 @@ type Actors<'w, 's> = Query<
 
 /// Скрипты (6.9): на каждом шаге логики каждый предмет со скриптом решает, что делать.
 /// Раз в [`SCRIPT_CHECK_STEPS`] шагов изменённые файлы перечитываются.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_scripts(
     time: Res<SceneTime>,
     combat: Res<Combat>,
@@ -37,6 +38,8 @@ pub(super) fn run_scripts(
     mut logic: ResMut<Logic>,
     players: Query<&Player>,
     mut actors: Actors,
+    input: Res<GameInput>,
+    settings: Res<Settings>,
 ) {
     if actors.is_empty() {
         return;
@@ -50,6 +53,34 @@ pub(super) fn run_scripts(
     if combat.hit_stop > 0.0 {
         // Стоп-кадр: скрипты тоже ждут.
         return;
+    }
+    // Ввод игрока для `input.*` (9.13в): свои действия по номеру, встроенные по имени.
+    {
+        let frame = input.0;
+        let own = settings.actions.len();
+        let names = &settings.action_names;
+        let pick = |game: &dyn Fn(usize) -> bool, built: &dyn Fn(Action) -> bool| {
+            names
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    if *i < own {
+                        game(*i)
+                    } else {
+                        built(Action::ALL[*i - own])
+                    }
+                })
+                .map(|(_, n)| n.clone())
+                .collect::<Vec<_>>()
+        };
+        let held = pick(&|i| frame.game_held(i), &|a| frame.held(a));
+        let pressed = pick(&|i| frame.game_pressed(i), &|a| frame.pressed(a));
+        let mut view = res.scripts.view().lock().unwrap_or_else(|e| e.into_inner());
+        view.input = reyvec_script::InputView {
+            actions: names.clone(),
+            held,
+            pressed,
+        };
     }
     // Скрипты видят управляемого героя (9.13б).
     let (hero, hero_box) = match players.iter().max_by_key(|p| p.controlled) {
