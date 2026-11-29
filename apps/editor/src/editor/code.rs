@@ -69,6 +69,8 @@ pub(crate) struct CodeEditor {
     warnings: Vec<Warning>,
     /// Имена диалогов, заданий и переменных сюжета проекта (Сю.5).
     story: luau_text::StoryNames,
+    /// Таблицы данных проекта для `data.*` (Д.3).
+    data: luau_text::DataNames,
     find: Option<Find>,
     /// Окошко «Перейти к строке» (Ctrl+G) и что в нём набрано.
     goto_input: Option<String>,
@@ -100,6 +102,9 @@ impl CodeEditor {
             warnings: Vec::new(),
             story: project
                 .map(luau_text::StoryNames::of_project)
+                .unwrap_or_default(),
+            data: project
+                .map(luau_text::DataNames::of_project)
                 .unwrap_or_default(),
             find: None,
             goto_input: None,
@@ -185,6 +190,8 @@ impl CodeEditor {
         self.warnings = luau_text::warnings(&self.text);
         self.warnings
             .extend(luau_text::story_warnings(&self.text, &self.story));
+        self.warnings
+            .extend(luau_text::data_warnings(&self.text, &self.data));
         self.warnings.sort_by_key(|w| w.range.start);
         self.checked = Some(self.text.clone());
     }
@@ -377,6 +384,25 @@ impl CodeEditor {
                     .small()
                     .color(MUTED),
             );
+        }
+        if !self.data.tables.is_empty() {
+            ui.add_space(GAP_L);
+            ui.label(RichText::new("data — данные игры").color(TEXT));
+            ui.label(
+                RichText::new(
+                    "data.таблица.строка.поле, только читать. После «data.» появится список.",
+                )
+                .small()
+                .color(TEXT_DIM),
+            );
+            for (t, (rows, _)) in &self.data.tables {
+                ui.label(
+                    RichText::new(format!("data.{t}  ({} строк)", rows.len()))
+                        .monospace()
+                        .small()
+                        .color(MUTED),
+                );
+            }
         }
         ui.add_space(GAP_XL);
         ui.label(RichText::new("Где используется").color(TEXT).strong());
@@ -803,7 +829,8 @@ impl CodeEditor {
             let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
             self.at = (line, col);
             if edited {
-                self.popup = luau_text::complete(&self.text, at)
+                self.popup = luau_text::data_complete(&self.text, at, &self.data)
+                    .or_else(|| luau_text::complete(&self.text, at))
                     .or_else(|| luau_text::story_complete(&self.text, at, &self.story))
                     .map(|(at, _, items)| Popup { at, items, pick: 0 });
             } else if range.primary.index.0 != range.secondary.index.0 {
