@@ -284,6 +284,12 @@ pub struct UiScreen {
     screens: Vec<model::Screen>,
     current: usize,
     text: TextLibrary,
+    /// Запасные шрифты (И.10б): из них берутся буквы, которых нет в шрифте текста.
+    /// Библиотека текста новая при каждой сборке, шрифты добавляются в неё заново.
+    fallback_fonts: Vec<std::sync::Arc<Vec<u8>>>,
+    /// Перенесённые тексты (И.10б): ширина переноса и ширина текста в одну строку,
+    /// пиксели экрана 1920×1080.
+    wraps: std::collections::HashMap<TextId, (f32, f32)>,
     /// Блоки текста элементов `Text` в порядке обхода дерева.
     text_ids: Vec<TextId>,
     draw: UiDraw,
@@ -321,6 +327,9 @@ pub struct UiScreen {
     /// Где в последней раскладке нашёлся тащимый блок: его узел, начало родителя и номер
     /// первого текста — чтобы нарисовать его ещё раз под мышью.
     ghost_at: std::cell::Cell<Option<(NodeId, [f32; 2], usize)>>,
+    /// Тексты последней раскладки, которые не влезли в своё место (И.10б): перевод
+    /// длиннее, чем блок для него.
+    overflow: std::cell::RefCell<Vec<String>>,
     /// На сколько прокручена каждая прокрутка (И.8б): номер экрана и путь блока →
     /// пиксели экрана 1920×1080 от верха.
     scroll: std::collections::HashMap<(usize, Vec<usize>), f32>,
@@ -596,6 +605,8 @@ impl UiScreen {
             screens: Vec::new(),
             current: 0,
             text: TextLibrary::new(),
+            fallback_fonts: Vec::new(),
+            wraps: std::collections::HashMap::new(),
             text_ids: Vec::new(),
             draw: UiDraw::default(),
             fresh: false,
@@ -613,6 +624,7 @@ impl UiScreen {
             following: std::cell::Cell::new(0),
             carry: None,
             ghost_at: std::cell::Cell::new(None),
+            overflow: std::cell::RefCell::new(Vec::new()),
             scroll: std::collections::HashMap::new(),
             env: model::Env::default(),
             problem: None,
@@ -656,12 +668,17 @@ impl UiScreen {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut text = TextLibrary::new();
+        for f in &self.fallback_fonts {
+            // Файл проверен в add_fallback_font.
+            let _ = text.add_fallback_font(f.clone());
+        }
         let mut text_ids = Vec::new();
         for s in &screens {
             collect_text(&s.root, &mut text, &mut text_ids);
         }
         self.screens = screens;
         self.text = text;
+        self.wraps.clear();
         self.text_ids = text_ids;
         self.theme = theme;
         self.fresh = false;
@@ -1346,6 +1363,7 @@ impl UiScreen {
             &self.screens[self.current].root,
             &mut self.text,
             &self.text_ids,
+            &mut self.wraps,
             &mut next,
         );
         self.fresh = false;
@@ -1425,6 +1443,30 @@ impl UiScreen {
         {
             self.reshape = true;
         }
+    }
+
+    /// Тексты, которые в последней раскладке не влезли в своё место (И.10б): длинный
+    /// перевод в узкой кнопке. Пусто — всё влезает.
+    pub fn overflowing(&self) -> Vec<String> {
+        self.overflow.borrow().clone()
+    }
+
+    /// Запасной шрифт (И.10б, файл TTF или OTF): буквы, которых нет в основном шрифте
+    /// (японские, китайские, арабские), берутся из него. Шрифты проверяются в порядке
+    /// добавления. Экраны собираются заново. Возвращает имена семейств шрифта.
+    pub fn add_fallback_font(
+        &mut self,
+        data: std::sync::Arc<Vec<u8>>,
+    ) -> Result<Vec<String>, UiError> {
+        let names = TextLibrary::new()
+            .add_font_shared(data.clone())
+            .map_err(|e| UiError::Meaning {
+                pos: Pos::default(),
+                message: format!("запасной шрифт не читается: {e}"),
+            })?;
+        self.fallback_fonts.push(data);
+        self.rebuild_keep_theme()?;
+        Ok(names)
     }
 
     /// Масштаб интерфейса (И.10а, ползунок в настройках игры): 1 — как задумано, 1.25 —
@@ -1697,7 +1739,7 @@ impl UiScreen {
         (&self.draw, self.text.atlas())
     }
 
-    fn lay_out(&self, viewport: [f32; 2]) -> UiDraw {
+    fn lay_out(&mut self, viewport: [f32; 2]) -> UiDraw {
         let mut out = UiDraw {
             quads: Vec::new(),
             targets: Vec::new(),
@@ -1713,6 +1755,7 @@ impl UiScreen {
             return out;
         }
         let scale = self.scale_for(viewport);
+        self.overflow.borrow_mut().clear();
         // Пока прежний экран уходит, виден он.
         let shown = self.leaving.unwrap_or(self.current);
         // Тексты экранов до показанного: номера их блоков идут раньше.
@@ -1720,39 +1763,46 @@ impl UiScreen {
         for s in &self.screens[..shown] {
             first_text += count_text(&s.root);
         }
-        let root = &self.screens[shown].root;
-        let mut tree: TaffyTree<usize> = TaffyTree::new();
-        let mut next_text = first_text;
-        let Ok(node) = build(&mut tree, root, None, &mut next_text) else {
-            return out;
-        };
-        let sizes: Vec<(f32, f32)> = self
-            .text_ids
-            .iter()
-            .map(|id| self.text.get(*id).map_or((0.0, 0.0), |t| t.size()))
-            .collect();
-        let available = Size {
-            width: AvailableSpace::Definite(viewport[0] / scale),
-            height: AvailableSpace::Definite(viewport[1] / scale),
-        };
-        let measured =
-            tree.compute_layout_with_measure(node, available, |inputs, _, context, style| {
-                taffy::compute_leaf_layout(
-                    inputs,
-                    style,
-                    |_, _| 0.0,
-                    |known, _| {
-                        let (w, h) = context.map_or((0.0, 0.0), |i| sizes[*i]);
-                        Size {
-                            width: known.width.unwrap_or(w),
-                            height: known.height.unwrap_or(h),
-                        }
-                    },
-                )
-            });
-        if measured.is_err() {
-            return out;
+        // Длинные тексты переносятся по ширине своего места (И.10б): раскладка, перенос
+        // тех, что не влезли, и раскладка заново (не больше трёх раз).
+        let mut laid = None;
+        for _ in 0..WRAP_PASSES {
+            let Some((tree, node)) = self.compute_tree(shown, first_text, viewport, scale) else {
+                return out;
+            };
+            let mut changes = Vec::new();
+            let mut next = first_text;
+            let mut wide = Vec::new();
+            self.wrap_changes(
+                &tree,
+                node,
+                &self.screens[shown].root,
+                &mut next,
+                viewport[0] / scale,
+                (&mut changes, &mut wide),
+            );
+            *self.overflow.borrow_mut() = wide;
+            laid = Some((tree, node));
+            if changes.is_empty() {
+                break;
+            }
+            for (id, wrap) in changes {
+                let Some(block) = self.text.block(id).cloned() else {
+                    continue;
+                };
+                let mut block = block;
+                block.max_width = wrap.map(|(w, _)| w);
+                self.text.set(id, block);
+                match wrap {
+                    Some(w) => self.wraps.insert(id, w),
+                    None => self.wraps.remove(&id),
+                };
+            }
         }
+        let Some((tree, node)) = laid else {
+            return out;
+        };
+        let root = &self.screens[shown].root;
         let mut next_text = first_text;
         self.paint(
             &tree,
@@ -1858,6 +1908,99 @@ impl UiScreen {
                 r[3] - el.look.offset[1] * scale,
             ],
         });
+    }
+
+    /// Дерево раскладки экрана `shown` под окно `viewport`.
+    fn compute_tree(
+        &self,
+        shown: usize,
+        first_text: usize,
+        viewport: [f32; 2],
+        scale: f32,
+    ) -> Option<(TaffyTree<usize>, NodeId)> {
+        let root = &self.screens[shown].root;
+        let mut tree: TaffyTree<usize> = TaffyTree::new();
+        let mut next_text = first_text;
+        let node = build(&mut tree, root, None, &mut next_text).ok()?;
+        let sizes: Vec<(f32, f32)> = self
+            .text_ids
+            .iter()
+            .map(|id| self.text.get(*id).map_or((0.0, 0.0), |t| t.size()))
+            .collect();
+        let available = Size {
+            width: AvailableSpace::Definite(viewport[0] / scale),
+            height: AvailableSpace::Definite(viewport[1] / scale),
+        };
+        tree.compute_layout_with_measure(node, available, |inputs, _, context, style| {
+            taffy::compute_leaf_layout(
+                inputs,
+                style,
+                |_, _| 0.0,
+                |known, _| {
+                    let (w, h) = context.map_or((0.0, 0.0), |i| sizes[*i]);
+                    Size {
+                        width: known.width.unwrap_or(w),
+                        height: known.height.unwrap_or(h),
+                    }
+                },
+            )
+        })
+        .ok()?;
+        Some((tree, node))
+    }
+
+    /// Какие тексты перенести по-новому (И.10б): шире своего места — перенести по его
+    /// ширине (место — блок текста, но не шире родителя); место выросло так, что текст
+    /// влезает в одну строку, — снять перенос. `room` — ширина места внутри родителя.
+    #[allow(clippy::type_complexity)]
+    fn wrap_changes(
+        &self,
+        tree: &TaffyTree<usize>,
+        node: NodeId,
+        el: &Element,
+        next_text: &mut usize,
+        room: f32,
+        (out, wide): (&mut Vec<(TextId, Option<(f32, f32)>)>, &mut Vec<String>),
+    ) {
+        if !el.placement.visible {
+            *next_text += count_text(el);
+            return;
+        }
+        let Ok(layout) = tree.layout(node) else {
+            *next_text += count_text(el);
+            return;
+        };
+        let inner = layout.size.width - layout.padding.left - layout.padding.right;
+        if let Kind::Text(spec) = &el.kind {
+            let id = self.text_ids[*next_text];
+            *next_text += 1;
+            let room = inner.min(room).max(WRAP_MIN);
+            let Some(laid) = self.text.get(id) else {
+                return;
+            };
+            match self.wraps.get(&id) {
+                None if laid.size().0 > room + 1.0 => out.push((id, Some((room, laid.size().0)))),
+                Some(&(_, natural)) if natural <= room + 1.0 => out.push((id, None)),
+                Some(&(w, natural)) if (w - room).abs() > 1.0 => {
+                    out.push((id, Some((room, natural))));
+                }
+                // Перенесён по этому месту, а всё равно шире: слово длиннее места.
+                Some(_) if laid.size().0 > room + 1.0 => wide.push(format!(
+                    "«{}» не влезает: шире своего места на {} пикс.",
+                    spec.text,
+                    (laid.size().0 - room).ceil()
+                )),
+                _ => {}
+            }
+            return;
+        }
+        let Ok(children) = tree.children(node) else {
+            *next_text += el.children.iter().map(count_text).sum::<usize>();
+            return;
+        };
+        for (child, c) in children.iter().zip(&el.children) {
+            self.wrap_changes(tree, *child, c, next_text, inner, (&mut *out, &mut *wide));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2192,6 +2335,11 @@ impl UiScreen {
 const EDGE_BAND: f32 = 60.0;
 const EDGE_SPEED: f32 = 900.0;
 
+/// Сколько раз раскладка пробует перенести длинные тексты (И.10б) и уже какой ширины
+/// текст не переносится (пиксели экрана 1920×1080).
+const WRAP_PASSES: usize = 3;
+const WRAP_MIN: f32 = 24.0;
+
 /// Прозрачность следа тащимого блока на его месте и самого блока под мышью (И.8в).
 const CARRY_TRACE: f32 = 0.35;
 const CARRY_GHOST: f32 = 0.9;
@@ -2431,15 +2579,34 @@ fn collect_text(el: &Element, text: &mut TextLibrary, ids: &mut Vec<TextId>) {
 }
 
 /// Отдаёт библиотеке поменявшиеся тексты (`TextLibrary::set` сам пропускает прежние).
-fn sync_text(el: &Element, text: &mut TextLibrary, ids: &[TextId], next: &mut usize) {
+fn sync_text(
+    el: &Element,
+    text: &mut TextLibrary,
+    ids: &[TextId],
+    wraps: &mut std::collections::HashMap<TextId, (f32, f32)>,
+    next: &mut usize,
+) {
     if let Kind::Text(spec) = &el.kind {
         if let Some(id) = ids.get(*next) {
-            text.set(*id, TextBlock::new(spec.text.clone(), spec.size));
+            let same = text
+                .block(*id)
+                .is_some_and(|b| b.text == spec.text && b.size == spec.size);
+            // Перенос (И.10б) остаётся, пока текст тот же; новый текст — снова в одну
+            // строку, раскладка перенесёт его заново, если не влезет.
+            let block = TextBlock::new(spec.text.clone(), spec.size);
+            let block = match wraps.get(id) {
+                Some((w, _)) if same => block.width(*w),
+                _ => {
+                    wraps.remove(id);
+                    block
+                }
+            };
+            text.set(*id, block);
         }
         *next += 1;
     }
     for c in &el.children {
-        sync_text(c, text, ids, next);
+        sync_text(c, text, ids, wraps, next);
     }
 }
 
@@ -3706,6 +3873,45 @@ mod tests {
         let mut ui = UiScreen::parse(r#"screen S { Text(tr("c", n: 2)) }"#).unwrap();
         let e = ui.set_texts(bad).unwrap_err().to_string();
         assert!(e.contains("2 формы") && e.contains("{n|coin|coins}"), "{e}");
+    }
+
+    #[test]
+    fn long_text_wraps_to_its_place_and_too_long_word_is_reported() {
+        let mut ui = UiScreen::parse(
+            r#"screen S { Column(align: start) { Row { Text("Очень длинная надпись кнопки") }.width(120) Text("Ниже") }.anchor(top_left) }"#,
+        )
+        .unwrap();
+        let draw = ui.draw([1920.0, 1080.0]).clone();
+        let glyphs: Vec<[f32; 4]> = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .map(|q| q.rect)
+            .collect();
+        // Надпись перенесена: не правее своих 120 пикселей и в несколько строк.
+        let long = &glyphs[..glyphs.len() - 4];
+        assert!(long.iter().all(|r| r[2] <= 122.0), "{long:?}");
+        let rows = long
+            .iter()
+            .map(|r| r[1] as i32)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(rows.len() >= 3, "{rows:?}");
+        // «Ниже» стоит под всеми строками надписи.
+        let below = &glyphs[glyphs.len() - 4..];
+        let bottom = long.iter().map(|r| r[3]).fold(0.0, f32::max);
+        assert!(
+            below.iter().all(|r| r[1] >= bottom - 2.0),
+            "{bottom} {below:?}"
+        );
+        assert!(ui.overflowing().is_empty(), "{:?}", ui.overflowing());
+        // Слово длиннее места не переносится — об этом сказано.
+        let mut ui =
+            UiScreen::parse(r#"screen S { Row { Text("Длиннющеесловобезпробелов") }.width(60) }"#)
+                .unwrap();
+        ui.draw([1920.0, 1080.0]);
+        let o = ui.overflowing();
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert!(o[0].contains("Длиннющее"), "{o:?}");
     }
 
     #[test]
