@@ -113,6 +113,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         cursor: None,
         dragging: false,
         grabbing: false,
+        save_reply: None,
         scene_watcher: None,
         scene_file_label: None,
         space_watcher: None,
@@ -181,6 +182,8 @@ struct App {
     dragging: bool,
     /// Q зажата в сцене из файла: мышь тащит тело (6.13).
     grabbing: bool,
+    /// Ждём ответа потока логики на F5 или F9 (9.12).
+    save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     scene_file_label: Option<String>,
@@ -757,6 +760,28 @@ impl App {
         // Консоль разработчика (6.11): команды набранного в прошлом кадре — потоку
         // логики, его ответы — в журнал.
         run_console(&mut self.game_ui.console, renderer.scene_logic());
+        // Ответ на F5 / F9 (9.12) — надписью поверх игры и в журнал консоли.
+        if let Some(rx) = &self.save_reply
+            && let Ok(reply) = rx.try_recv()
+        {
+            self.save_reply = None;
+            match &reply {
+                Ok(text) => {
+                    let short = if text.starts_with("загружено") {
+                        "Загружено"
+                    } else {
+                        "Сохранено"
+                    };
+                    self.game_ui.toast(short, false);
+                    tracing::info!("{text}");
+                }
+                Err(text) => {
+                    self.game_ui.toast(text, true);
+                    tracing::warn!("{text}");
+                }
+            }
+            self.game_ui.console.reply(reply);
+        }
         // Точка прицела (6.12): курсор в координатах сцены, пока идёт игра.
         if let Some(logic) = renderer.scene_logic() {
             let aim = self.cursor.filter(|_| playing).map(|c| {
@@ -1122,6 +1147,29 @@ impl App {
         r.physics_blast([p.x, p.y]);
     }
 
+    /// F5 — сохранить мир сцены из файла, F9 — загрузить (9.12). Слот один на сцену:
+    /// `settings/saves/<имя сцены>.ron` рядом с программой.
+    fn save_or_load(&mut self, save: bool) {
+        let Some(scene) = self.scene_watcher.as_ref().map(|w| w.path().to_path_buf()) else {
+            self.game_ui
+                .toast("Сохранение работает в сцене из файла (N)", true);
+            return;
+        };
+        let Some(logic) = self.renderer.as_ref().and_then(|r| r.scene_logic()) else {
+            return;
+        };
+        let name = scene
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let path = save_path(&scene);
+        self.save_reply = Some(if save {
+            logic.save(&path, &name)
+        } else {
+            logic.load(&path, &name)
+        });
+    }
+
     /// Следующий файл сцены (`*.ron`) из папки текущего, по алфавиту и по кругу (6.13):
     /// за ним теперь и следим.
     fn next_scene_file(&mut self) {
@@ -1154,6 +1202,17 @@ impl App {
 }
 
 /// Файл сцены после `current` в его папке: `*.ron` по алфавиту, после последнего — первый.
+/// Файл сохранения сцены `scene` (9.12): `settings/saves/<имя без .ron>.ron`.
+fn save_path(scene: &std::path::Path) -> std::path::PathBuf {
+    let stem = scene
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "сцена".into());
+    crate::controls::controls_path()
+        .with_file_name("saves")
+        .join(format!("{stem}.ron"))
+}
+
 fn next_scene_path(current: &std::path::Path) -> Option<std::path::PathBuf> {
     let dir = current.parent()?;
     let mut all: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
@@ -1355,6 +1414,16 @@ impl ApplicationHandler for App {
                 // Уже в сцене из файла: N берёт следующий файл сцены из той же папки.
                 self.next_scene_file();
             }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(code @ (KeyCode::F5 | KeyCode::F9)),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } if in_game => self.save_or_load(code == KeyCode::F5),
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {

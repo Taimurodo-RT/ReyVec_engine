@@ -243,7 +243,7 @@ fn command(world: &mut World, c: SceneCommand) {
 }
 
 /// Свойство на ходу: в `Props`, а встроенные — туда, где они действуют.
-fn set_prop(world: &mut World, e: Entity, key: &str, value: Option<Prop>) {
+pub(super) fn set_prop(world: &mut World, e: Entity, key: &str, value: Option<Prop>) {
     {
         let mut ent = world.entity_mut(e);
         if ent.get::<Props>().is_none() {
