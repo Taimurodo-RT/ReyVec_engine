@@ -42,6 +42,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("demo.rui", include_str!("../../../ui/demo.rui")),
     ("hud.rui", include_str!("../../../ui/hud.rui")),
     ("pause.rui", include_str!("../../../ui/pause.rui")),
+    ("phone.rui", include_str!("../../../ui/phone.rui")),
 ];
 const BUILT_IN_FILES: &[(&str, &str)] = &[
     ("themes/base", include_str!("../../../ui/themes/base.rui")),
@@ -133,7 +134,7 @@ pub(crate) struct SoundSettings {
 /// Один экран из файла со слежкой за правкой.
 struct Page {
     /// Файл экрана в папке `ui/`.
-    file: &'static str,
+    file: String,
     /// Номер экрана для ключа атласа: у каждого экрана свой атлас.
     slot: u64,
     screen: Option<UiScreen>,
@@ -152,9 +153,9 @@ struct Page {
 }
 
 impl Page {
-    fn new(file: &'static str, slot: u64) -> Self {
+    fn new(file: &str, slot: u64) -> Self {
         Self {
-            file,
+            file: file.to_owned(),
             slot,
             screen: None,
             error: None,
@@ -182,16 +183,16 @@ impl Page {
 
     fn load(&mut self, dir: &Path, choice: &Choice) {
         self.key = self.key.wrapping_add(1);
-        let main = dir.join(self.file);
+        let main = dir.join(&self.file);
         let loaded = if main.exists() {
-            UiScreen::load(dir, self.file)
+            UiScreen::load(dir, &self.file)
         } else {
             // Папки нет: пример, вшитый в программу.
             let src = BUILT_IN
                 .iter()
-                .find(|(f, _)| *f == self.file)
+                .find(|(f, _)| *f == self.file.as_str())
                 .map_or("", |(_, t)| t);
-            UiScreen::parse_with(src, self.file, &mut |path| {
+            UiScreen::parse_with(src, &self.file, &mut |path| {
                 BUILT_IN_FILES
                     .iter()
                     .find(|(p, _)| *p == path)
@@ -391,6 +392,9 @@ pub(crate) struct RuiDemo {
     sink: CommandSink,
     scripts_checked: Instant,
     requests: Vec<Request>,
+    /// Экраны интерфейса в мире (И.7): имя (`ui` у `Screen` сцены), размер картинки и
+    /// экран `ui/<имя>.rui`.
+    world: Vec<(String, [u32; 2], Page)>,
 }
 
 impl RuiDemo {
@@ -411,6 +415,7 @@ impl RuiDemo {
             sink: CommandSink::default(),
             scripts_checked: Instant::now(),
             requests: Vec::new(),
+            world: Vec::new(),
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -903,6 +908,37 @@ impl RuiDemo {
     }
 }
 
+impl RuiDemo {
+    /// Экраны интерфейса в мире (И.7), которые просит сцена: имя и размер картинки.
+    /// Каждый — файл `ui/<имя>.rui` со слежкой за правкой; рисуется под размер своей
+    /// картинки. Экраны, которых сцена больше не просит, забываются.
+    pub(crate) fn world_frame(&mut self, wanted: &[(String, [u32; 2])]) -> Vec<WorldLayer<'_>> {
+        self.world
+            .retain(|(name, px, _)| wanted.iter().any(|(n, p)| n == name && p == px));
+        for (name, pixels) in wanted {
+            if !self.world.iter().any(|(n, _, _)| n == name) {
+                // Свой номер атласа у каждого экрана: после меню, полоски и паузы.
+                let slot = 4 + self.world.len() as u64;
+                let mut page = Page::new(&format!("{name}.rui"), slot);
+                page.load(&self.dir, &self.choice);
+                self.world.push((name.clone(), *pixels, page));
+            }
+        }
+        let (dir, choice) = (&self.dir, &self.choice);
+        self.world
+            .iter_mut()
+            .filter_map(|(name, pixels, page)| {
+                let viewport = [pixels[0] as f32, pixels[1] as f32];
+                page.frame(dir, viewport, choice)
+                    .map(|layer| (name.as_str(), *pixels, layer))
+            })
+            .collect()
+    }
+}
+
+/// Экран в мире для видеокарты: имя, размер картинки и слой.
+pub(crate) type WorldLayer<'a> = (&'a str, [u32; 2], Layer<'a>);
+
 /// Меню паузы показывает то, что знает игра: экран, клавиши, настройки, строки
 /// под ними. `opened` — меню только что открыли: с первого экрана и с въездом.
 fn show_pause(s: &mut UiScreen, p: &PauseData, opened: bool) {
@@ -1099,6 +1135,28 @@ mod tests {
         {
             s.set_theme(&t).expect("тема подходит полоске");
         }
+    }
+
+    /// Экраны в мире (И.7а): телефон читается из файла и рисуется под размер своей
+    /// картинки; экран, которого сцена больше не просит, забывается.
+    #[test]
+    fn world_screens_draw_into_their_pictures() {
+        let mut demo = RuiDemo::new();
+        let wanted = vec![("phone".to_owned(), [540, 1170])];
+        let world = demo.world_frame(&wanted);
+        assert_eq!(world.len(), 1);
+        let (name, pixels, (draw, _, _)) = &world[0];
+        assert_eq!((*name, *pixels), ("phone", [540, 1170]));
+        assert_eq!(draw.viewport, [540.0, 1170.0]);
+        assert!(!draw.quads.is_empty());
+        assert_eq!(draw.targets.len(), 2, "две кнопки телефона");
+        let (_, _, page) = &demo.world[0];
+        assert!(page.ready(), "ui/phone.rui без ошибок");
+        assert!(demo.world_frame(&[]).is_empty());
+        assert!(demo.world.is_empty());
+        // Встроенная копия тоже разбирается.
+        let s = built_in("phone.rui");
+        assert_eq!(s.current(), "Phone");
     }
 
     #[test]

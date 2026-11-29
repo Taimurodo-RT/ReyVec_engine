@@ -607,6 +607,37 @@ fn render(
             ui.set(ctx, gpu, &[(draw, atlas, 1), (top_draw, top_atlas, 2)])?;
             r.game_ui = Some(ui);
         }
+        // Экран интерфейса в мире (И.7): рисуется в свою картинку, 3D кладёт её на экран.
+        #[cfg(test)]
+        if let Some((name, src, pixels)) = tests::WORLD_UI.get() {
+            let gpu = r.gpu.as_mut().expect("ресурсы созданы выше");
+            if r.game_ui.is_none() {
+                r.game_ui = Some(crate::game_ui::GameUiRenderer::new(
+                    ctx,
+                    gpu,
+                    &ShaderLibrary::new(false),
+                    FORMAT,
+                    1,
+                )?);
+            }
+            let ui = r.game_ui.as_mut().expect("только что создан");
+            let mut screen = reyvec_ui::UiScreen::parse(src).expect("экран в мире разбирается");
+            let (draw, atlas) = screen.draw_with_atlas([pixels[0] as f32, pixels[1] as f32]);
+            ui.set_world(
+                ctx,
+                gpu,
+                &[crate::WorldUi {
+                    name,
+                    draw,
+                    atlas,
+                    key: 1,
+                    pixels,
+                }],
+            )?;
+            if let Some(demo) = r.demo.as_mut() {
+                demo.set_world_screens(ui.world_textures());
+            }
+        }
         // Проверка на чтение незаполненной памяти (8.0).
         #[cfg(test)]
         r.transients
@@ -749,7 +780,7 @@ fn render(
             );
         }
         let particles = demo.particle_stats();
-        let game_ui_data = match r.game_ui.as_mut() {
+        let mut game_ui_data = match r.game_ui.as_mut() {
             Some(ui) => ui.prepare(ctx, gpu, 0, extent, scene.time)?,
             None => None,
         };
@@ -764,6 +795,9 @@ fn render(
             ImageState::UNDEFINED,
             None,
         );
+        if let (Some(d), Some(ui)) = (game_ui_data.as_mut(), r.game_ui.as_ref()) {
+            ui.add_world_passes(&mut graph, &gpu.bindless, d);
+        }
         demo.add_passes(&mut graph, &gpu.bindless, data, target);
         if let (Some(d), Some(ui)) = (game_ui_data, r.game_ui.as_ref()) {
             ui.add_pass(&mut graph, &gpu.bindless, d, target);
@@ -956,6 +990,10 @@ pub(crate) mod tests {
         /// Кадр без запечённого поля (для сравнения с кадром с полем).
         /// Экран интерфейса игры (.rui) поверх кадра (И.1).
         pub(super) static GAME_UI: std::cell::Cell<Option<&'static str>> =
+            const { std::cell::Cell::new(None) };
+        /// Экран интерфейса в мире (И.7): имя (`ui` у `Screen` сцены), текст .rui и размер
+        /// картинки.
+        pub(super) static WORLD_UI: std::cell::Cell<Option<(&'static str, &'static str, [u32; 2])>> =
             const { std::cell::Cell::new(None) };
         pub(super) static FIELD_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кадр с «углами из поля» (7.10г).
@@ -4784,6 +4822,65 @@ pub(crate) mod tests {
         assert!(warm[0] > warm[2] + 20, "жар внизу {warm:?}");
         // Сломанная программа: блок пустой, кадр как без интерфейса.
         assert_eq!(img.pixel(35, 245), plain.pixel(35, 245), "сломанный фон");
+    }
+
+    /// Экран интерфейса в мире (И.7): экран .rui рисуется в свою картинку, и сцена «3D»
+    /// кладёт её на `Screen`: верх красный, низ синий — картинка не перевёрнута. Без
+    /// экрана интерфейса там тёмная заглушка.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn world_screen_shows_its_ui() {
+        const SCENE: &str = r#"(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 1.0, 3.0), look_at: (0.0, 1.0, 0.0))),
+    materials: [(name: "пол", color: (0.18, 0.19, 0.21), grid: true)],
+    lamps: [(at: (1.5, 2.5, 2.0), color: (1.0, 1.0, 1.0), power: 6.0, range: 8.0)],
+    objects: [(name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0))],
+    meshes: [(name: "табло", mesh: Screen(ui: "board", size: (2.0, 1.0), pixels: (256, 128)),
+        at: (0.0, 1.0, 0.0))],
+)"#;
+        const UI: &str = r#"screen Board {
+            Column {
+                Rect().size(100%, 50%).background(#FF0000)
+                Rect().size(100%, 50%).background(#0000FF)
+            }.size(100%, 100%)
+        }"#;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scene = HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::Off,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(SCENE.into()),
+                ..Default::default()
+            },
+        };
+        let dark = render_headless(&options, &scene).expect("кадр с заглушкой");
+        tests::WORLD_UI.set(Some(("board", UI, [256, 128])));
+        let lit = render_headless(&options, &scene);
+        tests::WORLD_UI.set(None);
+        let lit = lit.expect("кадр с экраном");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        // Табло 2×1 м в 3 м от камеры — середина кадра. Верх и низ табло.
+        let (top, bottom) = (lit.pixel(160, 100), lit.pixel(160, 140));
+        let (dt, db) = (dark.pixel(160, 100), dark.pixel(160, 140));
+        assert!(top[0] > top[2] + 80, "верх красный {top:?}");
+        assert!(bottom[2] > bottom[0] + 80, "низ синий {bottom:?}");
+        assert!(
+            top[0] > dt[0].saturating_add(80) && bottom[2] > db[2].saturating_add(80),
+            "с экраном ярче заглушки: {top:?} {bottom:?}, было {dt:?} {db:?}"
+        );
     }
 
     #[test]

@@ -39,6 +39,7 @@ mod demo_load;
 mod demo_vector;
 mod field;
 mod game_ui;
+pub use game_ui::WorldUi;
 mod game_ui_fx;
 mod graph;
 mod headless;

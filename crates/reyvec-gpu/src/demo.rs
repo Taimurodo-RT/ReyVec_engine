@@ -759,6 +759,9 @@ pub(crate) struct Demo {
         std::sync::Arc<reyvec_sdf::model3d::ModelTexture>,
         Option<TextureId>,
     )>,
+    /// Картинки экранов интерфейса в мире (И.7): имя экрана и номер картинки в общем
+    /// списке текстур. Их получают материалы экранов сцены вместо заглушки.
+    world_screens: Vec<(String, u32)>,
     /// Кирпичи поля моделей сцены «3D» (8.15): кирпич сцены и его картинка (None — не
     /// загрузилась, модель без тени).
     space_bricks: Vec<(reyvec_sdf::brick3d::BrickRef, Option<TextureId>)>,
@@ -1228,6 +1231,7 @@ impl Demo {
             space_mesh_ms: [vk::Pipeline::null(); 2],
             space_mesh_color: [vk::Pipeline::null(); 3],
             space_textures: Vec::new(),
+            world_screens: Vec::new(),
             space_bricks: Vec::new(),
             space_plane_shadows: false,
             mesh_counts,
@@ -2008,6 +2012,15 @@ impl Demo {
         self.space_error.as_deref()
     }
 
+    /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
+    pub fn space_screens(&self) -> Vec<(String, [u32; 2])> {
+        self.space
+            .screens
+            .iter()
+            .map(|s| (s.ui.clone(), s.pixels))
+            .collect()
+    }
+
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
         self.space.object_count()
@@ -2524,6 +2537,12 @@ impl Demo {
     /// Замер «краёв 3D» по частям (8.1).
     pub fn edge_probe(&self) -> EdgeProbe {
         self.edge_probe
+    }
+
+    /// Картинки экранов интерфейса в мире (И.7) для следующих кадров: имя экрана (`ui`
+    /// у `Screen` в файле сцены) и номер картинки в общем списке текстур.
+    pub fn set_world_screens(&mut self, screens: Vec<(String, u32)>) {
+        self.world_screens = screens;
     }
 
     /// Выбирает, что проход «края 3D» пропускает для замера (со следующего кадра).
@@ -4442,7 +4461,16 @@ impl Demo {
             }
             // Текстуры моделей (8.14б2): номера их картинок — в записи материалов.
             if !level {
-                let slots = self.sync_space_textures(ctx, res);
+                let mut slots = self.sync_space_textures(ctx, res);
+                // Экраны в мире (И.7): вместо заглушки — картинка экрана, если она есть.
+                for screen in &self.space.screens {
+                    if let Some((_, slot)) =
+                        self.world_screens.iter().find(|(n, _)| *n == screen.ui)
+                        && let Some(at) = slots.get_mut(screen.texture as usize - 1)
+                    {
+                        *at = Some(*slot);
+                    }
+                }
                 crate::space::set_texture_slots(&mut packed.words, &slots);
                 space_textured = space_vertices > 0
                     && crate::space::has_textures(&packed.words)

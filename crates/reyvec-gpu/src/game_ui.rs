@@ -13,7 +13,7 @@ use reyvec_ui::{QuadKind, UiDraw};
 use crate::GpuError;
 use crate::bindless::Bindless;
 use crate::context::GpuContext;
-use crate::graph::{Access, ImageHandle, RenderGraph};
+use crate::graph::{Access, ImageHandle, ImageState, RenderGraph};
 use crate::pipeline::{Blend, graphics_pipeline};
 use crate::resources::{BufferId, BufferMemory, GpuResources, TextureId};
 use crate::shaders::ShaderLibrary;
@@ -28,6 +28,46 @@ pub(crate) struct GameUiData {
     time: f32,
     /// Слои снизу вверх: где их прямоугольники в буфере кадра, сколько их и атлас.
     layers: Vec<LayerData>,
+    /// Экраны в мире, которые перерисовать (И.7).
+    world: Vec<WorldData>,
+}
+
+/// Экран интерфейса в мире (И.7) для [`GameUiRenderer::set_world`]: имя (как `ui` у
+/// экрана в файле сцены), список рисования под размер `pixels`, атлас букв и его ключ.
+pub struct WorldUi<'a> {
+    pub name: &'a str,
+    pub draw: &'a UiDraw,
+    pub atlas: &'a GlyphAtlas,
+    pub key: u64,
+    pub pixels: [u32; 2],
+}
+
+/// Экран в мире у видеокарты: своя картинка, атлас, прямоугольники.
+struct World {
+    name: String,
+    format: vk::Format,
+    pixels: [u32; 2],
+    texture: TextureId,
+    atlas: Option<Atlas>,
+    /// Ключи картинок интерфейса, которые экран использует.
+    images: Vec<u64>,
+    bytes: Vec<u8>,
+    runs: Vec<Run>,
+    /// На экране живой фон: картинка перерисовывается каждый кадр.
+    live: bool,
+    /// Картинку пора перерисовать.
+    dirty: bool,
+    /// Картинка уже нарисована хоть раз (лежит в раскладке чтения).
+    rendered: bool,
+}
+
+/// Перерисовка экрана в мире в этом кадре.
+struct WorldData {
+    image: vk::Image,
+    view: vk::ImageView,
+    extent: vk::Extent2D,
+    initial: ImageState,
+    layer: LayerData,
 }
 
 struct LayerData {
@@ -82,6 +122,8 @@ pub(crate) struct GameUiRenderer {
     /// [`Self::destroy`]: кадр в работе может их рисовать, а правка файла фона добавляет
     /// одну маленькую программу.
     effects: std::collections::HashMap<u64, Effect>,
+    /// Экраны в мире (И.7).
+    world: Vec<World>,
 }
 
 impl GameUiRenderer {
@@ -101,6 +143,7 @@ impl GameUiRenderer {
             quads: Vec::new(),
             images: std::collections::HashMap::new(),
             effects: std::collections::HashMap::new(),
+            world: Vec::new(),
         })
     }
 
@@ -120,6 +163,8 @@ impl GameUiRenderer {
         unsafe { ctx.device.destroy_pipeline(self.pipeline, None) };
         self.pipeline = new;
         self.format = format;
+        // Картинки экранов в мире — в формате окна: прежние создаются заново в
+        // следующем `set_world`, до того не рисуются.
         for fx in self.effects.values_mut() {
             if let Some(old) = fx.pipeline.take() {
                 // SAFETY: условие функции.
@@ -169,76 +214,8 @@ impl GameUiRenderer {
         }
         let mut used = std::collections::HashSet::new();
         for (i, (draw, atlas, key)) in layers.iter().enumerate() {
-            // Картинки слоя: новые загружаются, прежние берутся готовыми.
-            let mut textures = Vec::with_capacity(draw.images.len());
-            for img in &draw.images {
-                used.insert(img.key);
-                let id = match self.images.get(&img.key) {
-                    Some(id) => *id,
-                    None => {
-                        let [w, h] = img.size;
-                        let id = res.create_texture_rgba8(
-                            ctx,
-                            w,
-                            h,
-                            &img.pixels,
-                            true,
-                            "картинка интерфейса",
-                        )?;
-                        self.images.insert(img.key, id);
-                        id
-                    }
-                };
-                textures.push(id.0);
-            }
-            let (aw, ah) = atlas.size();
-            let slot = &mut self.atlases[i];
-            if slot.as_ref().is_none_or(|a| a.key != *key) && aw > 0 && ah > 0 {
-                let id = res.create_texture_rgba8(
-                    ctx,
-                    aw,
-                    ah,
-                    atlas.pixels(),
-                    false,
-                    "атлас букв интерфейса",
-                )?;
-                // Старый атлас может читать кадр в работе: удаление отложенное.
-                if let Some(old) = slot.replace(Atlas {
-                    id,
-                    size: [aw, ah],
-                    key: *key,
-                }) {
-                    res.destroy_texture(old.id);
-                }
-            }
-            let size = slot
-                .as_ref()
-                .map_or([1.0, 1.0], |a| [a.size[0] as f32, a.size[1] as f32]);
-            // Живые фоны слоя: новые собираются (ждёт slangc — только при правке файла).
-            let mut programs = Vec::with_capacity(draw.effects.len());
-            for fx in &draw.effects {
-                if !self.effects.contains_key(&fx.key) {
-                    let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.source) {
-                        Ok(s) => Some(s),
-                        Err(e) => {
-                            tracing::warn!("интерфейс: живой фон {} не собран: {e}", fx.path);
-                            None
-                        }
-                    };
-                    let pipeline = match &shaders {
-                        Some((vs, fs)) => match effect_pipeline(ctx, res, vs, fs, self.format) {
-                            Ok(p) => Some(p),
-                            Err(e) => {
-                                tracing::warn!("интерфейс: живой фон {}: {e}", fx.path);
-                                None
-                            }
-                        },
-                        None => None,
-                    };
-                    self.effects.insert(fx.key, Effect { shaders, pipeline });
-                }
-                programs.push(self.effects.get(&fx.key).and_then(|e| e.pipeline));
-            }
+            let (textures, programs) = self.layer_parts(ctx, res, draw, &mut used)?;
+            let size = sync_atlas(ctx, res, &mut self.atlases[i], atlas, *key)?;
             let bytes = quad_bytes(draw, size, &textures);
             if bytes.is_empty() {
                 continue;
@@ -249,6 +226,10 @@ impl GameUiRenderer {
                 atlas: i,
             });
             self.quads.extend_from_slice(&bytes);
+        }
+        // Картинки экранов в мире тоже нужны.
+        for w in &self.world {
+            used.extend(w.images.iter().copied());
         }
         // Картинки, которых больше нет ни в одном слое: удаление отложенное, кадр в работе
         // ещё может их читать.
@@ -262,6 +243,145 @@ impl GameUiRenderer {
         Ok(())
     }
 
+    /// Картинки и живые фоны списка `draw`: новые загружаются и собираются, прежние
+    /// берутся готовыми. Номера текстур картинок и программы фонов по порядку списка;
+    /// ключи картинок — в `used`.
+    fn layer_parts(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        draw: &UiDraw,
+        used: &mut std::collections::HashSet<u64>,
+    ) -> Result<(Vec<u32>, Vec<Option<vk::Pipeline>>), GpuError> {
+        let mut textures = Vec::with_capacity(draw.images.len());
+        for img in &draw.images {
+            used.insert(img.key);
+            let id = match self.images.get(&img.key) {
+                Some(id) => *id,
+                None => {
+                    let [w, h] = img.size;
+                    let id = res.create_texture_rgba8(
+                        ctx,
+                        w,
+                        h,
+                        &img.pixels,
+                        true,
+                        "картинка интерфейса",
+                    )?;
+                    self.images.insert(img.key, id);
+                    id
+                }
+            };
+            textures.push(id.0);
+        }
+        // Живые фоны: новые собираются (ждёт slangc — только при правке файла).
+        let mut programs = Vec::with_capacity(draw.effects.len());
+        for fx in &draw.effects {
+            if !self.effects.contains_key(&fx.key) {
+                let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.source) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        tracing::warn!("интерфейс: живой фон {} не собран: {e}", fx.path);
+                        None
+                    }
+                };
+                let pipeline = match &shaders {
+                    Some((vs, fs)) => match effect_pipeline(ctx, res, vs, fs, self.format) {
+                        Ok(p) => Some(p),
+                        Err(e) => {
+                            tracing::warn!("интерфейс: живой фон {}: {e}", fx.path);
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                self.effects.insert(fx.key, Effect { shaders, pipeline });
+            }
+            programs.push(self.effects.get(&fx.key).and_then(|e| e.pipeline));
+        }
+        Ok((textures, programs))
+    }
+
+    /// Экраны интерфейса в мире (И.7): каждый рисуется в свою картинку `pixels`, которую
+    /// 3D кладёт на экран в сцене. Картинка перерисовывается, только когда список
+    /// поменялся (или на нём живой фон). Экранов, которых нет в списке, больше нет.
+    pub fn set_world(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        screens: &[WorldUi<'_>],
+    ) -> Result<(), GpuError> {
+        // Ушедшие экраны: картинку может читать кадр в работе, удаление отложенное.
+        self.world.retain(|w| {
+            let keep = w.format == self.format
+                && screens
+                    .iter()
+                    .any(|s| s.name == w.name && s.pixels == w.pixels);
+            if !keep {
+                res.destroy_texture(w.texture);
+                if let Some(a) = &w.atlas {
+                    res.destroy_texture(a.id);
+                }
+            }
+            keep
+        });
+        for s in screens {
+            let at = match self.world.iter().position(|w| w.name == s.name) {
+                Some(at) => at,
+                None => {
+                    let [w, h] = s.pixels.map(|p| p.max(1));
+                    let texture = res.create_texture_format(
+                        ctx,
+                        w,
+                        h,
+                        self.format,
+                        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                        &format!("экран в мире «{}»", s.name),
+                    )?;
+                    self.world.push(World {
+                        name: s.name.to_owned(),
+                        format: self.format,
+                        pixels: [w, h],
+                        texture,
+                        atlas: None,
+                        images: Vec::new(),
+                        bytes: Vec::new(),
+                        runs: Vec::new(),
+                        live: false,
+                        dirty: true,
+                        rendered: false,
+                    });
+                    self.world.len() - 1
+                }
+            };
+            let mut used = std::collections::HashSet::new();
+            let (textures, programs) = self.layer_parts(ctx, res, s.draw, &mut used)?;
+            let w = &mut self.world[at];
+            let size = sync_atlas(ctx, res, &mut w.atlas, s.atlas, s.key)?;
+            let bytes = quad_bytes(s.draw, size, &textures);
+            w.images = used.into_iter().collect();
+            w.live = !s.draw.effects.is_empty();
+            if bytes != w.bytes || w.live {
+                w.bytes = bytes;
+                w.runs = runs(s.draw, &programs);
+                w.dirty = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Номера картинок экранов в мире в общем списке текстур по именам экранов: их 3D
+    /// ставит в материалы экранов сцены.
+    /// Нарисованные или те, что нарисуются в следующем кадре до сцены
+    /// ([`Self::add_world_passes`]).
+    pub fn world_textures(&self) -> Vec<(String, u32)> {
+        self.world
+            .iter()
+            .filter(|w| (w.rendered || w.dirty) && w.format == self.format)
+            .map(|w| (w.name.clone(), w.texture.0))
+            .collect()
+    }
+
     /// Пишет прямоугольники в буфер кадра `slot`. `None`, если рисовать нечего.
     pub fn prepare(
         &mut self,
@@ -271,10 +391,17 @@ impl GameUiRenderer {
         extent: vk::Extent2D,
         time: f32,
     ) -> Result<Option<GameUiData>, GpuError> {
-        if self.quads.is_empty() {
+        let redraw: Vec<usize> = (0..self.world.len())
+            .filter(|&i| {
+                let w = &self.world[i];
+                w.dirty && w.format == self.format
+            })
+            .collect();
+        if self.quads.is_empty() && redraw.is_empty() {
             return Ok(None);
         }
-        let bytes = self.quads.len();
+        let world_bytes: usize = redraw.iter().map(|&i| self.world[i].bytes.len()).sum();
+        let bytes = self.quads.len() + world_bytes;
         let buffer = match self.frames[slot] {
             Some((id, capacity)) if capacity >= bytes => id,
             _ => {
@@ -295,6 +422,42 @@ impl GameUiRenderer {
         };
         res.write_buffer(buffer, 0, &self.quads);
         let base = res.buffer_address(buffer);
+        let mut offset = self.quads.len();
+        let mut world = Vec::with_capacity(redraw.len());
+        for i in redraw {
+            let w = &mut self.world[i];
+            res.write_buffer(buffer, offset, &w.bytes);
+            let (atlas, atlas_size) = w.atlas.as_ref().map_or((0, [1.0, 1.0]), |a| {
+                (a.id.0, [a.size[0] as f32, a.size[1] as f32])
+            });
+            let (Some(image), Some(view)) =
+                (res.texture_image(w.texture), res.texture_view(w.texture))
+            else {
+                continue;
+            };
+            world.push(WorldData {
+                image,
+                view,
+                extent: vk::Extent2D {
+                    width: w.pixels[0],
+                    height: w.pixels[1],
+                },
+                initial: if w.rendered {
+                    Access::Sampled.state()
+                } else {
+                    ImageState::UNDEFINED
+                },
+                layer: LayerData {
+                    address: base + offset as vk::DeviceAddress,
+                    atlas,
+                    atlas_size,
+                    runs: w.runs.clone(),
+                },
+            });
+            offset += w.bytes.len();
+            w.dirty = w.live;
+            w.rendered = true;
+        }
         let layers = self
             .layers
             .iter()
@@ -315,7 +478,57 @@ impl GameUiRenderer {
             screen: [extent.width as f32, extent.height as f32],
             time,
             layers,
+            world,
         }))
+    }
+
+    /// Добавляет проходы «экран в мире» (И.7): каждый перерисованный экран — в свою
+    /// картинку, потом все они готовятся к чтению шейдерами 3D. Звать до проходов сцены.
+    pub fn add_world_passes<'a>(
+        &'a self,
+        graph: &mut RenderGraph<'a>,
+        bindless: &'a Bindless,
+        data: &mut GameUiData,
+    ) {
+        let mut handles = Vec::new();
+        for w in std::mem::take(&mut data.world) {
+            let target = graph.import(
+                "экран в мире",
+                w.image,
+                w.view,
+                w.extent,
+                self.format,
+                w.initial,
+                None,
+            );
+            handles.push((target, Access::Sampled));
+            let (pipeline, layout, time) = (self.pipeline, bindless.pipeline_layout, data.time);
+            let screen = [w.extent.width as f32, w.extent.height as f32];
+            graph.add_pass(
+                "экран в мире",
+                &[(target, Access::ColorAttachment)],
+                move |p| {
+                    // SAFETY: как у прохода «интерфейс».
+                    unsafe {
+                        record_layers(
+                            p,
+                            target,
+                            bindless,
+                            pipeline,
+                            layout,
+                            std::slice::from_ref(&w.layer),
+                            screen,
+                            time,
+                            Some([0.0, 0.0, 0.0, 1.0]),
+                        );
+                    }
+                },
+            );
+        }
+        if !handles.is_empty() {
+            // Пустой проход: перед ним граф переводит картинки в раскладку чтения.
+            graph.add_pass("экраны в мире: к чтению", &handles, |_| {});
+        }
     }
 
     /// Добавляет проход «интерфейс»: рисует поверх `target` (содержимое сохраняется).
@@ -326,54 +539,29 @@ impl GameUiRenderer {
         data: GameUiData,
         target: ImageHandle,
     ) {
+        if data.layers.is_empty() {
+            return;
+        }
         let layout = bindless.pipeline_layout;
         let pipeline = self.pipeline;
         graph.add_pass(
             "интерфейс",
             &[(target, Access::ColorAttachment)],
             move |p| {
-                let (d, cmd) = (p.device, p.cmd);
-                let extent = p.extent(target);
                 // SAFETY: буфер кадра удаляется только после окончания кадра; граф перевёл
                 // цель в раскладку рисования; конвейер жив, пока кадр рисуется.
                 unsafe {
-                    let attachments = [vk::RenderingAttachmentInfo::default()
-                        .image_view(p.view(target))
-                        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                        .load_op(vk::AttachmentLoadOp::LOAD)
-                        .store_op(vk::AttachmentStoreOp::STORE)];
-                    let rendering = vk::RenderingInfo::default()
-                        .render_area(vk::Rect2D::default().extent(extent))
-                        .layer_count(1)
-                        .color_attachments(&attachments);
-                    d.cmd_begin_rendering(cmd, &rendering);
-                    d.cmd_set_viewport(
-                        cmd,
-                        0,
-                        &[vk::Viewport::default()
-                            .width(extent.width as f32)
-                            .height(extent.height as f32)
-                            .max_depth(1.0)],
+                    record_layers(
+                        p,
+                        target,
+                        bindless,
+                        pipeline,
+                        layout,
+                        &data.layers,
+                        data.screen,
+                        data.time,
+                        None,
                     );
-                    d.cmd_set_scissor(cmd, 0, &[vk::Rect2D::default().extent(extent)]);
-                    bindless.bind(d, cmd);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                    // Слой — свои команды: свой кусок буфера и свой атлас букв. Живой фон
-                    // рисует своя программа, поэтому слой делится на куски по программам.
-                    let mut bound = pipeline;
-                    for l in &data.layers {
-                        let push = push_constants(l, data.screen, data.time);
-                        d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
-                        for r in &l.runs {
-                            let want = r.pipeline.unwrap_or(pipeline);
-                            if want != bound {
-                                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, want);
-                                bound = want;
-                            }
-                            d.cmd_draw(cmd, 6, r.count, 0, r.first);
-                        }
-                    }
-                    d.cmd_end_rendering(cmd);
                 }
             },
         );
@@ -390,6 +578,105 @@ impl GameUiRenderer {
             }
         }
     }
+}
+
+/// Рисует слои `layers` в `target`. `clear` — сначала залить цветом, `None` — рисовать
+/// поверх.
+///
+/// # Safety
+/// Буфер кадра и конвейеры живы, пока кадр рисуется; граф перевёл цель в раскладку
+/// рисования.
+#[allow(clippy::too_many_arguments)]
+unsafe fn record_layers(
+    p: &crate::graph::PassContext,
+    target: ImageHandle,
+    bindless: &Bindless,
+    pipeline: vk::Pipeline,
+    layout: vk::PipelineLayout,
+    layers: &[LayerData],
+    screen: [f32; 2],
+    time: f32,
+    clear: Option<[f32; 4]>,
+) {
+    let (d, cmd) = (p.device, p.cmd);
+    let extent = p.extent(target);
+    // SAFETY: условие функции.
+    unsafe {
+        let (load, value) = match clear {
+            Some(c) => (
+                vk::AttachmentLoadOp::CLEAR,
+                vk::ClearValue {
+                    color: vk::ClearColorValue { float32: c },
+                },
+            ),
+            None => (vk::AttachmentLoadOp::LOAD, vk::ClearValue::default()),
+        };
+        let attachments = [vk::RenderingAttachmentInfo::default()
+            .image_view(p.view(target))
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(load)
+            .clear_value(value)
+            .store_op(vk::AttachmentStoreOp::STORE)];
+        let rendering = vk::RenderingInfo::default()
+            .render_area(vk::Rect2D::default().extent(extent))
+            .layer_count(1)
+            .color_attachments(&attachments);
+        d.cmd_begin_rendering(cmd, &rendering);
+        d.cmd_set_viewport(
+            cmd,
+            0,
+            &[vk::Viewport::default()
+                .width(extent.width as f32)
+                .height(extent.height as f32)
+                .max_depth(1.0)],
+        );
+        d.cmd_set_scissor(cmd, 0, &[vk::Rect2D::default().extent(extent)]);
+        bindless.bind(d, cmd);
+        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+        // Слой — свои команды: свой кусок буфера и свой атлас букв. Живой фон рисует
+        // своя программа, поэтому слой делится на куски по программам.
+        let mut bound = pipeline;
+        for l in layers {
+            let push = push_constants(l, screen, time);
+            d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+            for r in &l.runs {
+                let want = r.pipeline.unwrap_or(pipeline);
+                if want != bound {
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, want);
+                    bound = want;
+                }
+                d.cmd_draw(cmd, 6, r.count, 0, r.first);
+            }
+        }
+        d.cmd_end_rendering(cmd);
+    }
+}
+
+/// Атлас букв слоя: загружает новый, если `key` поменялся. Размер атласа в пикселях
+/// (`[1, 1]`, если его нет).
+fn sync_atlas(
+    ctx: &GpuContext,
+    res: &mut GpuResources,
+    slot: &mut Option<Atlas>,
+    atlas: &GlyphAtlas,
+    key: u64,
+) -> Result<[f32; 2], GpuError> {
+    let (aw, ah) = atlas.size();
+    if slot.as_ref().is_none_or(|a| a.key != key) && aw > 0 && ah > 0 {
+        let id =
+            res.create_texture_rgba8(ctx, aw, ah, atlas.pixels(), false, "атлас букв интерфейса")?;
+        // Старый атлас может читать кадр в работе: удаление отложенное.
+        if let Some(old) = slot.replace(Atlas {
+            id,
+            size: [aw, ah],
+            key,
+        }) {
+            res.destroy_texture(old.id);
+        }
+    }
+    Ok(slot
+        .as_ref()
+        .map_or([1.0, 1.0], |a| [a.size[0] as f32, a.size[1] as f32]))
 }
 
 /// Прямоугольники в байтах `Quad` из `game_ui.slang`. `atlas`: размер атласа в пикселях

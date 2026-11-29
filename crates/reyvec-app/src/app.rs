@@ -952,6 +952,22 @@ impl App {
         if let Err(e) = renderer.set_game_ui(&rui) {
             tracing::warn!("интерфейс игры не загрузился на видеокарту: {e}");
         }
+        // Экраны интерфейса в мире (И.7): их просит сцена «3D» (`Screen` в файле сцены).
+        let wanted = renderer.space_screens();
+        let world = self.rui_demo.world_frame(&wanted);
+        let list: Vec<reyvec_gpu::WorldUi<'_>> = world
+            .iter()
+            .map(|(name, pixels, (draw, atlas, key))| reyvec_gpu::WorldUi {
+                name,
+                draw,
+                atlas,
+                key: *key,
+                pixels: *pixels,
+            })
+            .collect();
+        if let Err(e) = renderer.set_world_ui(&list) {
+            tracing::warn!("экраны в мире не загрузились на видеокарту: {e}");
+        }
         match renderer.render([size.width, size.height], time, ui) {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
@@ -2021,6 +2037,7 @@ fn space_file_name(path: &std::path::Path) -> String {
         "effects" => "эффекты",
         "world" => "большой мир",
         "showroom" => "выставка",
+        "screens" => "экраны в мире",
         _ => return stem,
     };
     known.to_owned()

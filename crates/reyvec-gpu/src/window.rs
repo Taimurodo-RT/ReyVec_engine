@@ -655,6 +655,14 @@ impl WindowRenderer {
             .and_then(|d| d.space_error().map(ToOwned::to_owned))
     }
 
+    /// Экраны интерфейса в мире сцены «3D» (И.7): имя (`ui` у `Screen`) и размер картинки.
+    /// Их интерфейс игра отдаёт в [`Self::set_world_ui`].
+    pub fn space_screens(&self) -> Vec<(String, [u32; 2])> {
+        self.demo
+            .as_ref()
+            .map_or_else(Vec::new, Demo::space_screens)
+    }
+
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
         self.demo.as_ref().map_or(0, Demo::space_objects)
@@ -1192,6 +1200,19 @@ impl WindowRenderer {
         }
     }
 
+    /// Экраны интерфейса в мире (И.7) для следующих кадров: каждый рисуется в свою
+    /// картинку, а 3D кладёт её на `Screen` с тем же `ui` в файле сцены. Пусто — экранов
+    /// в мире нет (на экранах сцены заглушка).
+    pub fn set_world_ui(&mut self, screens: &[crate::WorldUi<'_>]) -> Result<(), GpuError> {
+        if let (Some(r), Some(res)) = (self.game_ui.as_mut(), self.resources.as_mut()) {
+            r.set_world(&self.ctx, res, screens)?;
+            if let Some(demo) = self.demo.as_mut() {
+                demo.set_world_screens(r.world_textures());
+            }
+        }
+        Ok(())
+    }
+
     /// Рисует один кадр. `size`: текущий размер окна в пикселях, `time`: секунды с запуска,
     /// `ui`: панель egui поверх кадра (если есть).
     pub fn render(
@@ -1378,7 +1399,7 @@ impl WindowRenderer {
                     }
                     _ => None,
                 };
-                let game_ui_data = match self.game_ui.as_mut() {
+                let mut game_ui_data = match self.game_ui.as_mut() {
                     Some(r) => r.prepare(&self.ctx, res, self.frame_index, scene_extent, time)?,
                     None => None,
                 };
@@ -1425,6 +1446,10 @@ impl WindowRenderer {
                     },
                     Some(Access::Present),
                 );
+                // Экраны в мире (И.7) — до сцены: 3D читает их картинки.
+                if let (Some(d), Some(r)) = (game_ui_data.as_mut(), self.game_ui.as_ref()) {
+                    r.add_world_passes(&mut graph, &res.bindless, d);
+                }
                 match view_rect {
                     Some(rect) => {
                         let scene =

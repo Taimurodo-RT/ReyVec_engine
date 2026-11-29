@@ -44,6 +44,18 @@ pub enum Mesh3 {
         #[serde(default = "one")]
         scale: f32,
     },
+    /// Экран интерфейса в мире (И.7): плоский прямоугольник `size` (ширина, высота в
+    /// метрах), лицом к +Z. На нём рисуется экран `ui/<ui>.rui` в картинку `pixels`
+    /// (ширина, высота в точках; (0, 0) — по размеру, 1024 по длинной стороне). `glow` —
+    /// сколько экран светится сам (0 — только отражает свет, как бумага).
+    Screen {
+        ui: String,
+        size: [f32; 2],
+        #[serde(default)]
+        pixels: [u32; 2],
+        #[serde(default = "one")]
+        glow: f32,
+    },
 }
 
 fn one() -> f32 {
@@ -56,6 +68,19 @@ pub const MAX_TRIANGLES: usize = 16384;
 const MAX_PROXY_PLANES: usize = 32;
 
 impl Mesh3 {
+    /// Точки картинки у вершин [`Self::triangles`] экрана (И.7): (0, 0) — левый верхний
+    /// угол, как у картинки интерфейса. У других видов пусто.
+    pub fn screen_uvs(&self) -> Vec<[glam::Vec2; 3]> {
+        if !matches!(self, Self::Screen { .. }) {
+            return Vec::new();
+        }
+        let uv = glam::Vec2::new;
+        vec![
+            [uv(0.0, 1.0), uv(1.0, 1.0), uv(1.0, 0.0)],
+            [uv(0.0, 1.0), uv(1.0, 0.0), uv(0.0, 0.0)],
+        ]
+    }
+
     /// Треугольники модели в её координатах (обход против часовой стрелки снаружи).
     pub fn triangles(&self) -> Vec<[Vec3; 3]> {
         match *self {
@@ -67,6 +92,14 @@ impl Mesh3 {
                 sides,
             } => crystal(radius, height * 0.5, sides.clamp(3, 24)),
             Self::Model { .. } => Vec::new(),
+            Self::Screen { size, .. } => {
+                let (w, h) = (size[0] * 0.5, size[1] * 0.5);
+                let p = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+                vec![
+                    [p(-w, -h), p(w, -h), p(w, h)],
+                    [p(-w, -h), p(w, h), p(-w, h)],
+                ]
+            }
         }
     }
 
@@ -75,6 +108,9 @@ impl Mesh3 {
     /// заменителе и модель не затеняла сама себя. Пока плоскостей граней немного —
     /// пересечение полупространств (точная выпуклая форма), иначе шар внутри.
     pub fn shadow_proxy(&self) -> Shape3 {
+        if matches!(self, Self::Screen { .. }) {
+            return Shape3::Sphere { radius: 0.0 };
+        }
         convex_proxy(&self.triangles()).unwrap_or(Shape3::Sphere { radius: 0.0 })
     }
 }
