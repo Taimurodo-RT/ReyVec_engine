@@ -1,0 +1,59 @@
+// Экран телефона в мире (шаг И.7а). Он рисуется не на мониторе, а в картинку
+// 540×1170 точек, и сцена «3D» кладёт её на экран телефона: см. scenes/3d/screens.ron,
+// строку Screen(ui: "phone", …). Свет сцены и блики ложатся на него сами.
+// Язык тот же, что у меню: блоки, стили, темы, тексты. Правка файла видна сразу.
+// Размеры — как везде, в пикселях экрана высотой 1080: картинка 540×1170 — это
+// примерно 500×1080 таких пикселей.
+
+head {
+    theme("themes/base")
+}
+
+style Phone {
+    .padding(36, 32)
+    .background(gradient(#24304C, #0B0F1A))
+    .color(var(text))
+}
+
+// Плитка приложения: квадрат с подписью.
+style app {
+    .size(96, 96)
+    .radius(24)
+    .background(gradient(var(accent), #8A4A1C))
+    .glow(var(glow), 10)
+}
+
+style Button {
+    .padding(18, 24)
+    .radius(var(radius) * 2)
+    .background(var(button))
+    .border(var(line), 1)
+    .font(30)
+    .hover { .background(var(button_hover)).color(var(accent)) }
+}
+
+screen Phone {
+    Column(spacing: 18, align: stretch) {
+        Row(spacing: 8) {
+            Text("ReyVec Mobile").font(22).color(var(muted))
+            Spacer()
+            Text("87 %").font(22).color(var(muted))
+        }
+        Rect().height(40)
+        Text("12:30").font(150).align(center)
+        Text("воскресенье, 29 ноября").font(28).color(var(muted)).align(center)
+        Spacer()
+        Row(spacing: 24, justify: center) {
+            Rect().class(app)
+            Rect().class(app)
+            Rect().class(app)
+            Rect().class(app)
+        }
+        Rect().height(24)
+        // Кнопки нажимаются мышью прямо по экрану в мире — это следующий шаг (И.7б).
+        Button("Позвонить кузнецу")
+        Button("Карта кузницы")
+        Rect().height(20)
+    }
+    .size(100%, 100%)
+}

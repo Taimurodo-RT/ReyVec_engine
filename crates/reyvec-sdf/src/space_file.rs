@@ -218,6 +218,19 @@ struct SceneMesh {
     brick: Option<Shape3>,
 }
 
+/// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
+/// какая текстура сцены (номер в [`SpaceScene::textures`] плюс 1, как
+/// `Material3::texture`) его показывает.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldScreen {
+    pub ui: String,
+    pub pixels: [u32; 2],
+    pub texture: u32,
+}
+
+/// Больше точек по стороне у картинки экрана в мире не бывает.
+pub const MAX_SCREEN_PIXELS: u32 = 2048;
+
 /// Сцена, готовая к кадрам: материалы по номерам, лампы и предметы с номерами материалов.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpaceScene {
@@ -234,6 +247,9 @@ pub struct SpaceScene {
     pub notes: Vec<String>,
     /// Текстуры цвета моделей (8.14б2): на них ссылаются материалы (`Material3::texture`).
     pub textures: Vec<std::sync::Arc<crate::model3d::ModelTexture>>,
+    /// Экраны интерфейса в мире (И.7): у каждого своя текстура в [`Self::textures`] —
+    /// заглушка, вместо которой видеокарта ставит картинку экрана.
+    pub screens: Vec<WorldScreen>,
     /// Кирпичи поля моделей (8.15): видеокарта загружает их картинки и ставит номера
     /// ([`crate::brick3d::Brick::set_texture`]). Одна модель одного размера — один кирпич.
     pub bricks: Vec<BrickRef>,
@@ -357,6 +373,7 @@ impl SpaceScene {
         let mut notes = Vec::new();
         let mut textures = Vec::new();
         let mut texture_keys: Vec<(std::path::PathBuf, usize)> = Vec::new();
+        let mut screens: Vec<WorldScreen> = Vec::new();
         let mut brick_keys: Vec<String> = Vec::new();
         // Кирпичи моделей — после кирпичей глины: номер ключа + `clay_bricks`.
         let clay_bricks = bricks.len();
@@ -455,6 +472,63 @@ impl SpaceScene {
                     }
                     (parts, proxies)
                 }
+                Mesh3::Screen {
+                    ui,
+                    size,
+                    pixels,
+                    glow,
+                } => {
+                    if material.is_some() {
+                        return Err(format!(
+                            "{label}: у экрана свой материал — картинка экрана, material не пишется"
+                        ));
+                    }
+                    if ui.is_empty() || !(size[0] > 0.0 && size[1] > 0.0) {
+                        return Err(format!(
+                            "{label}: экран — Screen(ui: \"phone\", size: (ширина, высота))"
+                        ));
+                    }
+                    let pixels = if *pixels == [0, 0] {
+                        let k = 1024.0 / size[0].max(size[1]);
+                        [
+                            (size[0] * k).round().max(1.0) as u32,
+                            (size[1] * k).round().max(1.0) as u32,
+                        ]
+                    } else {
+                        pixels.map(|p| p.clamp(1, MAX_SCREEN_PIXELS))
+                    };
+                    // Заглушка: тёмный экран, пока картинки нет.
+                    textures.push(std::sync::Arc::new(crate::model3d::ModelTexture {
+                        image: usize::MAX - screens.len(),
+                        width: 1,
+                        height: 1,
+                        levels: vec![vec![6, 7, 9, 255]],
+                    }));
+                    let texture = textures.len() as u32;
+                    screens.push(WorldScreen {
+                        ui: ui.clone(),
+                        pixels,
+                        texture,
+                    });
+                    materials.push(Material3 {
+                        color: [1.0; 3],
+                        glow: glow.max(0.0),
+                        grid: false,
+                        texture,
+                        shine: 0.0,
+                        rough: 0.0,
+                        bulb: false,
+                    });
+                    (
+                        vec![MeshFrame {
+                            triangles: m.mesh.triangles(),
+                            material: materials.len() as u32 - 1,
+                            normals: Vec::new(),
+                            uvs: m.mesh.screen_uvs(),
+                        }],
+                        Vec::new(),
+                    )
+                }
                 mesh => {
                     let Some(index) = material else {
                         return Err(format!("{label}: нужен материал (material: \"…\")"));
@@ -480,7 +554,8 @@ impl SpaceScene {
                     "{label}: {count} граней, больше {MAX_TRIANGLES} не бывает"
                 ));
             }
-            let brick = if m.shadow {
+            // Экран плоский: тени у него нет (у плоского нет «внутри»).
+            let brick = if m.shadow && !matches!(m.mesh, Mesh3::Screen { .. }) {
                 let made = match brick_keys.iter().position(|k| *k == brick_key) {
                     Some(at) => Some(bricks[clay_bricks + at].clone()),
                     None => {
@@ -550,6 +625,7 @@ impl SpaceScene {
             meshes,
             notes,
             textures,
+            screens,
             bricks,
             plane_shadows: false,
             camera: file.camera,
@@ -784,6 +860,55 @@ mod tests {
         for s in &b.shapes {
             assert!(compile(s).is_ok());
         }
+    }
+
+    /// Экран в мире (И.7): плоский прямоугольник со своей текстурой-заглушкой,
+    /// светящимся материалом и точками картинки у вершин; без тени.
+    #[test]
+    fn screen_mesh_gets_its_own_texture() {
+        let text = r#"(
+            format: "reyvec-space",
+            version: 1,
+            materials: [(name: "пол", color: (0.2, 0.2, 0.2))],
+            lamps: [],
+            objects: [],
+            meshes: [
+                (name: "телефон", mesh: Screen(ui: "phone", size: (0.07, 0.15)), at: (0.0, 1.0, 0.0)),
+                (name: "табло", mesh: Screen(ui: "board", size: (2.0, 1.0), pixels: (640, 320), glow: 0.5)),
+            ],
+        )"#;
+        let scene = SpaceScene::parse(text).unwrap();
+        assert_eq!(scene.screens.len(), 2);
+        assert_eq!(scene.screens[0].ui, "phone");
+        // Без pixels — 1024 по длинной стороне.
+        assert_eq!(scene.screens[0].pixels, [478, 1024]);
+        assert_eq!(scene.screens[1].pixels, [640, 320]);
+        assert_eq!(scene.textures.len(), 2);
+        let m = scene.materials[scene.materials.len() - 1];
+        assert_eq!((m.texture, m.glow), (2, 0.5));
+        let frame = scene.frame(0.0);
+        assert_eq!(frame.meshes[0].triangles.len(), 2);
+        assert_eq!(frame.meshes[0].uvs.len(), 2);
+        assert!(scene.bricks.is_empty(), "у плоского экрана нет тени");
+        let bad = text.replace(
+            "mesh: Screen(ui: \"board\"",
+            "material: \"пол\", mesh: Screen(ui: \"board\"",
+        );
+        assert!(
+            SpaceScene::parse(&bad)
+                .unwrap_err()
+                .contains("свой материал")
+        );
+    }
+
+    /// Пример экранов в мире (И.7а, `scenes/3d/screens.ron`): телефон и табло.
+    #[test]
+    fn screens_example_reads() {
+        let text = include_str!("../../../scenes/3d/screens.ron");
+        let scene = SpaceScene::parse(text).unwrap();
+        let names: Vec<&str> = scene.screens.iter().map(|s| s.ui.as_str()).collect();
+        assert_eq!(names, ["phone", "demo"]);
+        assert_eq!(scene.screens[0].pixels, [540, 1170]);
     }
 
     /// Опечатка в имени настройки — ошибка с её именем, а не тихий пропуск (так
