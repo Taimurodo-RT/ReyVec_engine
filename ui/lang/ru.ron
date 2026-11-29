@@ -22,6 +22,8 @@
         "settings.theme": "Тема: {name}",
         "settings.volume": "Громкость: {n}%",
         "settings.music": "Музыка",
+        "settings.name": "Имя",
+        "settings.name_hint": "Как вас зовут?",
         "settings.ui_scale": "Размер интерфейса: {n}%",
         "settings.back": "Назад",
         "menu.quit": "Выход",

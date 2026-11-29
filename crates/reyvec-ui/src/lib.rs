@@ -128,6 +128,11 @@ pub struct UiQuad {
     pub clip: [f32; 4],
 }
 
+/// Ширина курсора поля ввода, пиксели экрана 1920×1080.
+const CARET_WIDTH: f32 = 2.0;
+/// Подсказка в пустом поле бледнее текста.
+const FIELD_HINT: f32 = 0.45;
+
 /// «Видно всё»: `clip` блоков вне прокрутки.
 pub const NO_CLIP: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
 
@@ -208,9 +213,34 @@ pub enum UiKey {
     /// Стрелки влево и вправо: у ползунка — значение на шаг, иначе как `Prev` и `Next`.
     Left,
     Right,
-    /// Enter или пробел: нажать выбранную.
+    /// Enter или пробел: нажать выбранную. В поле ввода — Enter: ввод закончен.
     Activate,
+    /// В поле ввода (И.10в): стереть букву перед курсором и после него, курсор в начало
+    /// и в конец.
+    Backspace,
+    Delete,
+    Home,
+    End,
 }
+
+/// Поле ввода, в которое сейчас пишут (И.10в).
+#[derive(Clone, Debug, PartialEq)]
+struct Typing {
+    /// Экран и путь поля в его дереве.
+    screen: usize,
+    path: Vec<usize>,
+    /// Курсор: байт в тексте поля.
+    caret: usize,
+    /// Набираемое через IME (японский, китайский): ещё не текст поля, видно под
+    /// курсором с чертой снизу. Курсор внутри набираемого — байт в нём.
+    preedit: String,
+    preedit_caret: Option<usize>,
+    /// Сколько секунд курсор мигает с последнего нажатия.
+    blink: f32,
+}
+
+/// Курсор мигает: столько секунд виден, столько же нет.
+const CARET_BLINK: f32 = 0.53;
 
 /// Список рисования экрана: в порядке «снизу вверх».
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -235,6 +265,20 @@ pub struct UiDraw {
     /// Блоки над предметами мира (И.9), как они разложены: в [`UiScreen::draw`] они уже
     /// стоят над своими точками.
     pub follows: Vec<UiFollow>,
+    /// Поля ввода (И.10в): где начало их текста, чтобы щелчок ставил курсор к букве.
+    pub fields: Vec<UiFieldAt>,
+    /// Курсор поля, в которое пишут, пиксели окна: туда игра ставит окно подсказок IME.
+    pub caret: Option<[f32; 4]>,
+}
+
+/// Поле ввода на экране: путь, левый край текста (с учётом сдвига длинного текста) и
+/// масштаб, пиксели окна.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiFieldAt {
+    pub path: Vec<usize>,
+    pub left: f32,
+    pub scale: f32,
+    pub text: TextId,
 }
 
 /// Блок над предметом мира (`.follow`, И.9): какие прямоугольники, кнопки, блоки и окна
@@ -367,6 +411,8 @@ pub struct UiScreen {
     drag: Option<Vec<usize>>,
     /// Что ползунки и переключатели поменяли с прошлого [`Self::take_changes`].
     changes: Vec<UiChange>,
+    /// Поле ввода, в которое пишут (И.10в).
+    typing: Option<Typing>,
 }
 
 impl UiScreen {
@@ -642,6 +688,7 @@ impl UiScreen {
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
+            typing: None,
         };
         let first = (!ui.styles.themes.is_empty()).then_some(0);
         ui.rebuild(first)?;
@@ -774,8 +821,9 @@ impl UiScreen {
         }
         let hit = self.hit(p);
         if hit != self.hover {
-            // Как в меню игр: наведённая мышью кнопка становится и выбранной.
-            if hit.is_some() {
+            // Как в меню игр: наведённая мышью кнопка становится и выбранной. Пока пишут
+            // в поле, выбранным остаётся оно.
+            if hit.is_some() && self.typing.is_none() {
                 self.focus.clone_from(&hit);
             }
             self.hover = hit;
@@ -831,6 +879,14 @@ impl UiScreen {
 
     /// Кнопка мыши нажата. `true` — над кнопкой интерфейса: нажатие его, не игры.
     pub fn pointer_down(&mut self) -> bool {
+        if let Some(t) = &self.typing {
+            if self.hover.as_ref() == Some(&t.path) {
+                let path = t.path.clone();
+                self.start_typing(&path, Some(self.pointer[0]));
+            } else {
+                self.stop_typing();
+            }
+        }
         if self.hover.is_none() {
             // Мимо кнопок, но по окну: нажатие всё равно интерфейса.
             return self.covers(self.pointer);
@@ -921,6 +977,15 @@ impl UiScreen {
 
     fn click(&mut self, i: usize) -> Option<UiEvent> {
         let t = self.draw.targets.get(i)?;
+        if t.bind
+            .as_ref()
+            .is_some_and(|b| b.control == model::Control::Field)
+        {
+            let path = t.path.clone();
+            let at = (self.env.input == "mouse").then_some(self.pointer[0]);
+            self.start_typing(&path, at);
+            return None;
+        }
         if let Some(b) = &t.bind {
             // Переключатель нажатием меняется на обратный; ползунок нажатием не меняется.
             if b.control == model::Control::Toggle {
@@ -931,6 +996,13 @@ impl UiScreen {
             }
             return None;
         }
+        self.actions_of(i)
+    }
+
+    /// Действия блока `i` из `draw.targets` со значениями по данным игры; `open` и `back`
+    /// выполняются здесь же.
+    fn actions_of(&mut self, i: usize) -> Option<UiEvent> {
+        let t = self.draw.targets.get(i)?;
         let name = t.name.clone();
         let mut actions = Vec::new();
         for a in &t.actions {
@@ -967,6 +1039,38 @@ impl UiScreen {
     /// Клавиша. `None` — ничего не нажато (фокус мог сдвинуться).
     pub fn key(&mut self, key: UiKey) -> Option<UiEvent> {
         self.set_input("keyboard");
+        if self.typing_field().is_some() {
+            match key {
+                UiKey::Left | UiKey::Right | UiKey::Home | UiKey::End => {
+                    self.move_caret(key);
+                    return None;
+                }
+                UiKey::Backspace | UiKey::Delete => {
+                    self.erase(key == UiKey::Delete);
+                    return None;
+                }
+                // Enter: ввод закончен — действия поля из { }, выбранным оно остаётся.
+                UiKey::Activate => {
+                    let path = self.typing.take()?.path;
+                    self.restyle = true;
+                    let i = self.draw.targets.iter().position(|t| t.path == path)?;
+                    let t = &self.draw.targets[i];
+                    if t.actions.is_empty() {
+                        return None;
+                    }
+                    let event = self.actions_of(i);
+                    return event;
+                }
+                UiKey::Next | UiKey::Prev => {
+                    self.stop_typing();
+                }
+            }
+        } else if matches!(
+            key,
+            UiKey::Backspace | UiKey::Delete | UiKey::Home | UiKey::End
+        ) {
+            return None;
+        }
         // Блоки, которые только тащат и на которые только бросают (ячейки сумки), Tab
         // пропускает: клавишами их не перетащить.
         let order: Vec<&UiTarget> = self
@@ -1020,11 +1124,20 @@ impl UiScreen {
         match key {
             UiKey::Next | UiKey::Prev | UiKey::Left | UiKey::Right => {
                 let i = step(matches!(key, UiKey::Next | UiKey::Right));
-                self.focus = Some(order[i].path.clone());
-                self.reveal(&order[i].path.clone());
+                let path = order[i].path.clone();
+                // Пришли в поле ввода — можно сразу писать.
+                let field = order[i]
+                    .bind
+                    .as_ref()
+                    .is_some_and(|b| b.control == model::Control::Field);
+                self.focus = Some(path.clone());
+                self.reveal(&path);
                 // Подсветка одна: выбранная клавиатурой, а не та, где осталась мышь.
                 self.hover = None;
                 self.restyle = true;
+                if field {
+                    self.start_typing(&path, None);
+                }
                 None
             }
             UiKey::Activate => {
@@ -1032,7 +1145,174 @@ impl UiScreen {
                 let i = self.draw.targets.iter().position(|t| t.path == path)?;
                 self.click(i)
             }
+            UiKey::Backspace | UiKey::Delete | UiKey::Home | UiKey::End => None,
         }
+    }
+
+    /// Пишут ли сейчас в поле ввода (И.10в): тогда клавиши с буквами — его, а не игры.
+    pub fn typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    /// Закончить ввод (Esc, щелчок мимо). `true` — в поле писали.
+    pub fn stop_typing(&mut self) -> bool {
+        if self.typing.take().is_none() {
+            return false;
+        }
+        self.restyle = true;
+        true
+    }
+
+    /// Буквы с клавиатуры или готовое слово IME: в поле на место курсора. Знаки
+    /// управления (Enter, Tab) пропускаются, лишнее за пределом `max:` — тоже. `true` —
+    /// в поле писали (буквы его, даже если не влезли).
+    pub fn type_text(&mut self, text: &str) -> bool {
+        let Some((path, max)) = self.typing_field() else {
+            return false;
+        };
+        let Some(t) = &mut self.typing else {
+            return false;
+        };
+        t.preedit.clear();
+        t.preedit_caret = None;
+        t.blink = 0.0;
+        let mut value = model::field_value(&self.env.data, &path);
+        let caret = clamp_caret(&value, t.caret);
+        let room = max.saturating_sub(value.chars().count());
+        let add: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(room)
+            .collect();
+        value.insert_str(caret, &add);
+        t.caret = caret + add.len();
+        self.restyle = true;
+        if !add.is_empty() {
+            self.set_bound(&path, syntax::Value::Text(value));
+        }
+        true
+    }
+
+    /// Набираемое через IME (И.10в): ещё не текст поля, видно на месте курсора с чертой
+    /// снизу; `cursor` — байт в нём, где курсор набора. Пустое — набор кончился.
+    pub fn set_preedit(&mut self, text: &str, cursor: Option<usize>) {
+        if self.typing_field().is_none() {
+            return;
+        }
+        let Some(t) = &mut self.typing else {
+            return;
+        };
+        if t.preedit == text && t.preedit_caret == cursor {
+            return;
+        }
+        text.clone_into(&mut t.preedit);
+        t.preedit_caret = cursor.map(|c| clamp_caret(text, c));
+        t.blink = 0.0;
+        self.restyle = true;
+    }
+
+    /// Курсор поля, в которое пишут, пиксели окна (по последнему рисунку): рядом с ним
+    /// игра показывает окно IME.
+    pub fn caret_rect(&self) -> Option<[f32; 4]> {
+        self.typing.as_ref().and(self.draw.caret)
+    }
+
+    /// Начать ввод в поле по пути: курсор в конец, а щелчком (`x` мыши) — к ближней букве.
+    fn start_typing(&mut self, path: &[usize], x: Option<f32>) {
+        let Some(bind) = self.bind_at(path).map(|b| b.path.clone()) else {
+            return;
+        };
+        let value = model::field_value(&self.env.data, &bind);
+        let caret = x
+            .and_then(|x| self.caret_at(path, x, &value))
+            .unwrap_or(value.len());
+        self.focus = Some(path.to_vec());
+        self.typing = Some(Typing {
+            screen: self.current,
+            path: path.to_vec(),
+            caret,
+            preedit: String::new(),
+            preedit_caret: None,
+            blink: 0.0,
+        });
+        self.restyle = true;
+    }
+
+    /// Место курсора у точки `x` окна в поле `path` (по последнему рисунку).
+    fn caret_at(&self, path: &[usize], x: f32, value: &str) -> Option<usize> {
+        let f = self.draw.fields.iter().find(|f| f.path == path)?;
+        let laid = self.text.get(f.text)?;
+        let local = (x - f.left) / f.scale;
+        laid.carets
+            .iter()
+            .filter(|c| c.index <= value.len())
+            .min_by(|a, b| (a.x - local).abs().total_cmp(&(b.x - local).abs()))
+            .map(|c| c.index)
+    }
+
+    /// Путь в данных и предел длины поля, в которое пишут. Поля больше нет (другой
+    /// экран, блок пропал) — ввод закончен.
+    fn typing_field(&mut self) -> Option<(String, usize)> {
+        let t = self.typing.as_ref()?;
+        let found = (t.screen == self.current)
+            .then(|| {
+                let bind = self.bind_at(&t.path)?;
+                (bind.control == model::Control::Field).then(|| bind.path.clone())
+            })
+            .flatten()
+            .and_then(|bind| {
+                let el = element_at(&self.screens.get(self.current)?.root, &t.path)?;
+                Some((bind, el.field.as_ref()?.max))
+            });
+        if found.is_none() {
+            self.stop_typing();
+        }
+        found
+    }
+
+    /// Стрелки, Home и End в поле ввода.
+    fn move_caret(&mut self, key: UiKey) {
+        let Some((path, _)) = self.typing_field() else {
+            return;
+        };
+        let value = model::field_value(&self.env.data, &path);
+        let Some(t) = &mut self.typing else {
+            return;
+        };
+        let at = clamp_caret(&value, t.caret);
+        t.caret = match key {
+            UiKey::Left => value[..at].char_indices().last().map_or(0, |(i, _)| i),
+            UiKey::Right => value[at..].chars().next().map_or(at, |c| at + c.len_utf8()),
+            UiKey::Home => 0,
+            _ => value.len(),
+        };
+        t.blink = 0.0;
+        self.restyle = true;
+    }
+
+    /// Backspace (`forward` — нет) и Delete в поле ввода.
+    fn erase(&mut self, forward: bool) {
+        let Some((path, _)) = self.typing_field() else {
+            return;
+        };
+        let mut value = model::field_value(&self.env.data, &path);
+        let Some(t) = &mut self.typing else {
+            return;
+        };
+        let at = clamp_caret(&value, t.caret);
+        let range = if forward {
+            value[at..].chars().next().map(|c| at..at + c.len_utf8())
+        } else {
+            value[..at].char_indices().last().map(|(i, _)| i..at)
+        };
+        t.blink = 0.0;
+        self.restyle = true;
+        let Some(range) = range else {
+            return;
+        };
+        t.caret = range.start;
+        value.replace_range(range, "");
+        self.set_bound(&path, syntax::Value::Text(value));
     }
 
     /// Колесо мыши (И.8б): прокрутить прокрутку под мышью на `lines` щелчков колеса,
@@ -1148,6 +1428,15 @@ impl UiScreen {
             return true;
         }
         let edge = self.edge_scroll(dt);
+        // Курсор поля мигает: рисунок новый, когда он появился или пропал.
+        let blinked = self.typing.as_mut().is_some_and(|t| {
+            let was = (t.blink / CARET_BLINK) as u32;
+            t.blink += dt;
+            (t.blink / CARET_BLINK) as u32 != was
+        });
+        if blinked {
+            self.fresh = false;
+        }
         let Some(s) = self.screens.get_mut(self.current) else {
             return false;
         };
@@ -1157,7 +1446,7 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving || edge
+        moving || edge || self.typing.is_some()
     }
 
     /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
@@ -1218,7 +1507,7 @@ impl UiScreen {
     fn slider(&self, path: &[usize]) -> Option<(f32, f32, f32)> {
         match self.bind_at(path)?.control {
             model::Control::Slider { from, to, step } => Some((from, to, step)),
-            model::Control::Toggle => None,
+            model::Control::Toggle | model::Control::Field => None,
         }
     }
 
@@ -1247,6 +1536,7 @@ impl UiScreen {
         let changed = match &value {
             syntax::Value::Number(n) => self.env.data.set_number(path, f64::from(*n)),
             syntax::Value::Name(n) => self.env.data.set_flag(path, n == "true"),
+            syntax::Value::Text(t) => self.env.data.set_text(path, t),
             _ => false,
         };
         if changed {
@@ -1321,10 +1611,16 @@ impl UiScreen {
         };
         model::prime(&mut screen.root);
         clear_dynamic(&mut screen.root);
+        let typing = self
+            .typing
+            .as_ref()
+            .filter(|t| t.screen == self.current)
+            .map(|t| t.path.clone());
         for (path, bit) in [
             (&self.hover, model::HOVER),
             (&self.pressed, model::PRESSED),
             (&self.focus, model::FOCUS),
+            (&typing, model::FOCUS),
         ] {
             if let Some(path) = path {
                 let mut el = &mut screen.root;
@@ -1352,6 +1648,20 @@ impl UiScreen {
             &self.env,
         );
         self.problem = done.err();
+        // В поле пишут: в нём текст с набираемым через IME на месте курсора.
+        if let Some(t) = &mut self.typing
+            && t.screen == self.current
+            && let Some(el) = element_at_mut(&mut self.screens[self.current].root, &t.path)
+            && let (Some(f), Some(b), Kind::Text(spec)) = (&mut el.field, &el.bind, &mut el.kind)
+        {
+            let mut value = model::field_value(&self.env.data, &b.path);
+            t.caret = clamp_caret(&value, t.caret);
+            if !t.preedit.is_empty() {
+                value.insert_str(t.caret, &t.preedit);
+                f.hinted = false;
+                spec.text = value;
+            }
+        }
         model::begin_transitions(&mut self.screens[self.current].root);
         // Живые тексты: раскладываются заново только поменявшиеся.
         let first: usize = self.screens[..self.current]
@@ -1628,6 +1938,7 @@ impl UiScreen {
             model::restart_enter(&mut self.screens[i].root);
         }
         // Пути наведения и фокуса вели в дерево прежнего экрана.
+        self.typing = None;
         self.hover = None;
         self.pressed = None;
         self.focus = None;
@@ -1720,7 +2031,7 @@ impl UiScreen {
             .as_ref()
             .is_some_and(|f| self.draw.targets.iter().any(|t| &t.path == f));
         if hover != self.hover || self.pressed.is_some() || !focus_ok {
-            if hover.is_some() {
+            if hover.is_some() && self.typing.is_none() {
                 self.focus.clone_from(&hover);
             } else if !focus_ok {
                 self.focus = None;
@@ -1750,6 +2061,8 @@ impl UiScreen {
             effects: Vec::new(),
             scrolls: Vec::new(),
             follows: Vec::new(),
+            fields: Vec::new(),
+            caret: None,
         };
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return out;
@@ -1974,6 +2287,21 @@ impl UiScreen {
         if let Kind::Text(spec) = &el.kind {
             let id = self.text_ids[*next_text];
             *next_text += 1;
+            // Поле ввода не переносит строки: длинный текст едет за курсором. Подсказка
+            // же должна влезать целиком.
+            if let Some(f) = &el.field {
+                if f.hinted
+                    && let Some(laid) = self.text.get(id)
+                    && laid.size().0 > inner + 1.0
+                {
+                    wide.push(format!(
+                        "подсказка поля «{}» шире поля на {} пикс.",
+                        spec.text,
+                        (laid.size().0 - inner).ceil()
+                    ));
+                }
+                return;
+            }
             let room = inner.min(room).max(WRAP_MIN);
             let Some(laid) = self.text.get(id) else {
                 return;
@@ -2001,6 +2329,71 @@ impl UiScreen {
         for (child, c) in children.iter().zip(&el.children) {
             self.wrap_changes(tree, *child, c, next_text, inner, (&mut *out, &mut *wide));
         }
+    }
+
+    /// Курсор и черта под набираемым через IME, если в поле `path` пишут (И.10в).
+    /// Возвращает, на сколько сдвинуть текст влево, чтобы курсор был виден в поле
+    /// шириной `[left, _, right]`.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_caret(
+        &self,
+        laid: &reyvec_text::LaidOutText,
+        path: &[usize],
+        [left, top, right]: [f32; 3],
+        color: Color,
+        opacity: f32,
+        scale: f32,
+        out: &mut UiDraw,
+    ) -> f32 {
+        let shown = self.leaving.unwrap_or(self.current);
+        let Some(t) = self
+            .typing
+            .as_ref()
+            .filter(|t| t.screen == shown && t.path == path)
+        else {
+            return 0.0;
+        };
+        let stop = |i: usize| {
+            laid.carets
+                .iter()
+                .find(|c| c.index >= i)
+                .or(laid.carets.last())
+                .copied()
+        };
+        // С набором IME курсор — внутри набора, без него — на своём месте.
+        let at = t.caret + t.preedit_caret.unwrap_or(t.preedit.len());
+        let Some(c) = stop(at) else {
+            return 0.0;
+        };
+        let room = (right - left - CARET_WIDTH).max(0.0);
+        let shift = (c.x - room).max(0.0);
+        let x = left - shift + c.x;
+        let rect = [x, top + c.top, x + CARET_WIDTH, top + c.bottom].map(|v| v * scale);
+        let clip = [left, top + c.top, right, top + c.bottom + 4.0].map(|v| v * scale);
+        out.caret = Some(rect);
+        let block = |rect: [f32; 4]| UiQuad {
+            clip,
+            rect,
+            color: faded(color, opacity),
+            kind: QuadKind::Block {
+                radius: 0.0,
+                border: 0.0,
+                border_color: [0.0; 4],
+                gradient: None,
+            },
+        };
+        if !t.preedit.is_empty()
+            && let (Some(a), Some(b)) = (stop(t.caret), stop(t.caret + t.preedit.len()))
+        {
+            let y = top + a.bottom;
+            out.quads.push(block(
+                [left - shift + a.x, y, left - shift + b.x, y + 2.0].map(|v| v * scale),
+            ));
+        }
+        if ((t.blink / CARET_BLINK) as u32).is_multiple_of(2) {
+            out.quads.push(block(rect));
+        }
+        shift
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2235,7 +2628,7 @@ impl UiScreen {
                 },
             });
         }
-        if let Some(control) = bound
+        if let Some(control) = bound.filter(|c| *c != model::Control::Field)
             && w > 0.0
             && h > 0.0
         {
@@ -2243,7 +2636,7 @@ impl UiScreen {
             // Кружок переключателя — внутри дорожки, ползунка — больше её, на конце
             // заполнения.
             let (d, cx) = match control {
-                model::Control::Toggle => {
+                model::Control::Toggle | model::Control::Field => {
                     let d = (h - 6.0).max(2.0);
                     (d, x + 3.0 + d * 0.5 + v * (w - 6.0 - d).max(0.0))
                 }
@@ -2267,14 +2660,37 @@ impl UiScreen {
             let id = self.text_ids[*next_text];
             *next_text += 1;
             if let Some(laid) = self.text.get(id) {
-                let color = faded(text_color, opacity);
-                let left = x + layout.padding.left;
+                let mut color = faded(text_color, opacity);
+                let mut left = x + layout.padding.left;
                 let top = y + layout.padding.top;
+                let mut clip = NO_CLIP;
+                if let Some(f) = &el.field {
+                    let right = x + w - layout.padding.right;
+                    clip = [left, y, right, y + h].map(|v| v * scale);
+                    if f.hinted {
+                        color[3] *= FIELD_HINT;
+                    }
+                    left -= self.paint_caret(
+                        laid,
+                        path,
+                        [left, top, right],
+                        text_color,
+                        opacity,
+                        scale,
+                        out,
+                    );
+                    out.fields.push(UiFieldAt {
+                        path: path.clone(),
+                        left: left * scale,
+                        scale,
+                        text: id,
+                    });
+                }
                 for g in &laid.glyphs {
                     let [l, t, r, b] = g.rect;
                     // Буквы разложены с y вверх от верха блока: на экране y вниз.
                     out.quads.push(UiQuad {
-                        clip: NO_CLIP,
+                        clip,
                         rect: [
                             (left + l) * scale,
                             (top - t) * scale,
@@ -2571,7 +2987,7 @@ fn faded(c: Color, opacity: f32) -> [f32; 4] {
 // цвета при наведении не раскладывает текст заново.
 fn collect_text(el: &Element, text: &mut TextLibrary, ids: &mut Vec<TextId>) {
     if let Kind::Text(spec) = &el.kind {
-        ids.push(text.add(TextBlock::new(spec.text.clone(), spec.size)));
+        ids.push(text.add(text_block(el, spec)));
     }
     for c in &el.children {
         collect_text(c, text, ids);
@@ -2593,7 +3009,7 @@ fn sync_text(
                 .is_some_and(|b| b.text == spec.text && b.size == spec.size);
             // Перенос (И.10б) остаётся, пока текст тот же; новый текст — снова в одну
             // строку, раскладка перенесёт его заново, если не влезет.
-            let block = TextBlock::new(spec.text.clone(), spec.size);
+            let block = text_block(el, spec);
             let block = match wraps.get(id) {
                 Some((w, _)) if same => block.width(*w),
                 _ => {
@@ -2608,6 +3024,29 @@ fn sync_text(
     for c in &el.children {
         sync_text(c, text, ids, wraps, next);
     }
+}
+
+/// Блок текста для библиотеки: у поля ввода — с местами курсора.
+fn text_block(el: &Element, spec: &model::TextSpec) -> TextBlock {
+    let block = TextBlock::new(spec.text.clone(), spec.size);
+    if el.field.is_some() {
+        block.with_carets()
+    } else {
+        block
+    }
+}
+
+/// Курсор не дальше конца текста и на границе буквы.
+fn clamp_caret(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn element_at_mut<'a>(root: &'a mut Element, path: &[usize]) -> Option<&'a mut Element> {
+    path.iter().try_fold(root, |el, i| el.children.get_mut(*i))
 }
 
 fn count_text(el: &Element) -> usize {
@@ -4163,6 +4602,103 @@ mod tests {
         assert!(!ui.pointer_move([900.0, 900.0]));
         assert!(!ui.pointer_over());
         assert!(!ui.pointer_down());
+    }
+
+    #[test]
+    fn text_field_types_erases_and_finishes_on_enter() {
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Column(spacing: 20) {
+                    TextField($settings.player.name, hint: "Имя", max: 5) { done() }
+                        .padding(8).width(200)
+                    Button("Ок") { log("ok") }
+                }.align(top_left).padding(0)
+            }"#,
+        )
+        .unwrap();
+        let shown = |ui: &mut UiScreen| {
+            ui.draw([1920.0, 1080.0]);
+            ui.text_inside(&[0, 0])
+        };
+        let field = ui.draw([1920.0, 1080.0]).targets[0].rect;
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        // Пустое поле — с бледной подсказкой.
+        assert_eq!(shown(&mut ui).as_deref(), Some("Имя"));
+        assert!(!ui.typing());
+        assert!(!ui.type_text("a"), "пока в поле не пишут, буквы — игре");
+        // Tab в поле — можно писать; лишнее за max: 5 не влезает.
+        ui.key(UiKey::Next);
+        assert!(ui.typing());
+        assert!(ui.type_text("Ромаs1\n"));
+        assert_eq!(shown(&mut ui).as_deref(), Some("Ромаs"));
+        let last = ui.take_changes().pop().unwrap();
+        assert_eq!(last.path, "settings.player.name");
+        assert_eq!(last.value, syntax::Value::Text("Ромаs".into()));
+        // Стрелки и стирание: курсор по буквам, не по байтам.
+        ui.key(UiKey::Left);
+        ui.key(UiKey::Left);
+        ui.key(UiKey::Backspace);
+        ui.key(UiKey::Delete);
+        assert_eq!(shown(&mut ui).as_deref(), Some("Роs"));
+        ui.key(UiKey::Home);
+        ui.type_text("X");
+        assert_eq!(shown(&mut ui).as_deref(), Some("XРоs"));
+        // Курсор виден внутри поля, после «X».
+        ui.draw([1920.0, 1080.0]);
+        let caret = ui.caret_rect().unwrap();
+        assert!(
+            caret[0] > field[0] + 8.0 && caret[2] < field[2],
+            "{caret:?} {field:?}"
+        );
+        // Набор IME виден на месте курсора, но в данные не пишется, пока не готов.
+        ui.take_changes();
+        ui.set_preedit("にほ", Some(6));
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(shown(&mut ui).as_deref(), Some("XにほРоs"));
+        assert!(ui.take_changes().is_empty());
+        let with_ime = ui.caret_rect().unwrap();
+        assert!(with_ime[0] > caret[0] + 10.0, "курсор после набора");
+        ui.set_preedit("", None);
+        ui.type_text("日");
+        assert_eq!(shown(&mut ui).as_deref(), Some("X日Роs"));
+        // Enter — ввод закончен: действия поля, поле остаётся выбранным.
+        match ui.key(UiKey::Activate) {
+            Some(UiEvent::Click { actions, .. }) => assert_eq!(actions[0].name, "done"),
+            e => panic!("{e:?}"),
+        }
+        assert!(!ui.typing());
+        // Щелчок у левого края поля — курсор в начало; щелчок мимо — ввод закончен.
+        let mid = (field[1] + field[3]) / 2.0;
+        ui.pointer_move([field[0] + 9.0, mid]);
+        ui.pointer_down();
+        ui.pointer_up();
+        assert!(ui.typing());
+        // Поле полно (max: 5): буква не влезает, пока одну не сотрут.
+        ui.type_text("Z");
+        assert_eq!(shown(&mut ui).as_deref(), Some("X日Роs"));
+        ui.key(UiKey::Delete);
+        ui.type_text("Z");
+        assert_eq!(shown(&mut ui).as_deref(), Some("Z日Роs"));
+        ui.pointer_move([1500.0, 900.0]);
+        ui.pointer_down();
+        assert!(!ui.typing());
+        // Пустое поле снова с подсказкой; Esc (stop_typing) заканчивает ввод.
+        ui.set_text("settings.player.name", "");
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(shown(&mut ui).as_deref(), Some("Имя"));
+        ui.key(UiKey::Next);
+        ui.key(UiKey::Prev);
+        assert!(ui.typing());
+        assert!(ui.stop_typing());
+        assert!(!ui.typing());
+    }
+
+    #[test]
+    fn text_field_mistakes_are_explained() {
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        assert!(e("screen M { TextField(settings.player.name) }").contains("TextField:"));
+        assert!(e("screen M { TextField($settings.n, max: 0) }").contains("max:"));
+        assert!(e("screen M { TextField($settings.n, size: 3) }").contains("TextField:"));
     }
 
     #[test]

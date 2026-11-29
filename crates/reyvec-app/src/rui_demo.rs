@@ -32,7 +32,7 @@ use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::syntax::Value;
 use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiScreen};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::controls::MenuAction;
@@ -486,6 +486,8 @@ pub(crate) struct RuiDemo {
     started: Instant,
     /// Размер интерфейса из «Настроек» (И.10а): 1 — как задумано.
     ui_scale: f32,
+    /// Имя игрока из поля «Имя» в «Настройках» (И.10в).
+    player_name: String,
 }
 
 /// Что кладёт в сумку кнопка «Взять» (по кругу).
@@ -531,6 +533,7 @@ impl RuiDemo {
             machines: None,
             started: Instant::now(),
             ui_scale: 1.0,
+            player_name: String::new(),
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -564,6 +567,8 @@ impl RuiDemo {
                     }
                     // Размер интерфейса (И.10а): у всех экранов со следующего кадра.
                     ("settings.ui.scale", Value::Number(v)) => self.ui_scale = *v,
+                    // Имя игрока из поля ввода (И.10в): по букве, в консоль — по Enter.
+                    ("settings.player.name", Value::Text(t)) => t.clone_into(&mut self.player_name),
                     (path, v) => {
                         tracing::info!("интерфейс: {path} = {}", reyvec_ui::data::show(v));
                     }
@@ -730,6 +735,11 @@ impl RuiDemo {
     /// F3: показать или спрятать.
     pub(crate) fn toggle(&mut self) {
         self.shown = !self.shown;
+        if !self.shown
+            && let Some(s) = self.demo.screen.as_mut()
+        {
+            s.stop_typing();
+        }
         if self.shown {
             // Файлы могли поменять, пока экран был спрятан.
             self.demo.poll(&self.dir, true, &self.choice);
@@ -1007,6 +1017,72 @@ impl RuiDemo {
                     None => return false,
                 },
             },
+            // Набор через IME (И.10в): японский, китайский — слово видно в поле, пока
+            // его набирают, а готовое пишется в поле.
+            WindowEvent::Ime(ime) => {
+                match ime {
+                    Ime::Preedit(text, cursor) => {
+                        screen.set_preedit(text, cursor.map(|c| c.0));
+                    }
+                    Ime::Commit(text) => {
+                        screen.type_text(text);
+                    }
+                    Ime::Disabled => screen.set_preedit("", None),
+                    Ime::Enabled => {}
+                }
+                return screen.typing();
+            }
+            // Пишут в поле: клавиши — его, игре и камере ничего (И.10в).
+            WindowEvent::KeyboardInput { event: key, .. } if screen.typing() => {
+                if key.state != ElementState::Pressed {
+                    return true;
+                }
+                let k = match &key.logical_key {
+                    // Esc — ввод закончен, экран остаётся.
+                    Key::Named(NamedKey::Escape) => {
+                        screen.stop_typing();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
+                    Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,
+                    Key::Named(NamedKey::ArrowUp) => UiKey::Prev,
+                    Key::Named(NamedKey::ArrowLeft) => UiKey::Left,
+                    Key::Named(NamedKey::ArrowRight) => UiKey::Right,
+                    Key::Named(NamedKey::Enter) => UiKey::Activate,
+                    Key::Named(NamedKey::Backspace) => UiKey::Backspace,
+                    Key::Named(NamedKey::Delete) => UiKey::Delete,
+                    Key::Named(NamedKey::Home) => UiKey::Home,
+                    Key::Named(NamedKey::End) => UiKey::End,
+                    // F1–F12 — песочнице (F3 прячет меню), ввод закончен.
+                    Key::Named(
+                        NamedKey::F1
+                        | NamedKey::F2
+                        | NamedKey::F3
+                        | NamedKey::F4
+                        | NamedKey::F5
+                        | NamedKey::F6
+                        | NamedKey::F7
+                        | NamedKey::F8
+                        | NamedKey::F9
+                        | NamedKey::F10
+                        | NamedKey::F11
+                        | NamedKey::F12,
+                    ) => {
+                        screen.stop_typing();
+                        return false;
+                    }
+                    _ => {
+                        if let Some(text) = &key.text {
+                            screen.type_text(text);
+                        }
+                        return true;
+                    }
+                };
+                match screen.key(k) {
+                    Some(e) => e,
+                    None => return true,
+                }
+            }
             // Esc снимает верхний экран стопки: из «Настроек» — в меню, из меню — в игру.
             WindowEvent::KeyboardInput { event: key, .. }
                 if key.state == ElementState::Pressed
@@ -1098,6 +1174,7 @@ impl RuiDemo {
             s.set_number("settings.audio.volume", f64::from(sound.volume));
             s.set_flag("settings.audio.music", sound.music);
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
+            s.set_text("settings.player.name", &self.player_name);
             show_bag(s, &self.bag);
         }
         for page in [
@@ -1177,6 +1254,15 @@ impl RuiDemo {
 }
 
 impl RuiDemo {
+    /// Пишут ли в поле ввода меню F3 и где его курсор, пиксели картинки (И.10в): игра
+    /// включает IME и ставит окно подсказок IME рядом с курсором.
+    pub(crate) fn ime(&self) -> (bool, Option<[f32; 4]>) {
+        match self.demo.screen.as_ref() {
+            Some(s) if self.shown && s.typing() => (true, s.caret_rect()),
+            _ => (false, None),
+        }
+    }
+
     /// Где мышь в окне (пиксели), если она над окном. По ней игра ищет экран в мире под
     /// мышью ([`Self::world_pointer`]).
     pub(crate) fn cursor(&self) -> Option<[f32; 2]> {
@@ -1830,6 +1916,7 @@ mod tests {
             [
                 "settings.audio.volume",
                 "settings.ui.scale",
+                "settings.player.name",
                 "settings.audio.music"
             ]
         );

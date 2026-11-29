@@ -22,8 +22,8 @@ mod atlas;
 
 use parley::fontique::Blob;
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, FontFamilyName, Layout, LayoutContext,
-    LineHeight, PositionedLayoutItem, StyleProperty,
+    Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontFamilyName, Layout,
+    LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
 use reyvec_vector::{Color, TextId};
 use std::sync::Arc;
@@ -86,6 +86,8 @@ pub struct TextBlock {
     pub color: Color,
     /// Шрифт по имени семейства. `None` — Inter.
     pub family: Option<String>,
+    /// Посчитать места курсора между буквами ([`LaidOutText::carets`]): для поля ввода.
+    pub carets: bool,
 }
 
 impl TextBlock {
@@ -99,7 +101,15 @@ impl TextBlock {
             line_height: 1.25,
             color: Color::WHITE,
             family: None,
+            carets: false,
         }
+    }
+
+    /// Посчитать места курсора (для поля ввода текста).
+    #[must_use]
+    pub fn with_carets(mut self) -> Self {
+        self.carets = true;
+        self
     }
 
     #[must_use]
@@ -153,6 +163,21 @@ pub struct LaidOutText {
     /// Сколько получилось строк.
     pub lines: usize,
     pub color: Color,
+    /// Места курсора, если их просили ([`TextBlock::with_carets`]): по одному на каждую
+    /// границу букв по порядку, первый — перед текстом, последний — после.
+    pub carets: Vec<Caret>,
+}
+
+/// Место курсора в тексте.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+    /// Байт текста, перед которым стоит курсор.
+    pub index: usize,
+    /// Где рисовать черту: по горизонтали от левого края блока, сверху и снизу — вниз
+    /// от верха блока (в единицах сцены, как размер шрифта).
+    pub x: f32,
+    pub top: f32,
+    pub bottom: f32,
 }
 
 impl LaidOutText {
@@ -361,9 +386,38 @@ impl TextLibrary {
                 }
             }
         }
+        let mut carets = Vec::new();
+        if block.carets {
+            // Границы букв: курсор не встаёт внутрь буквы из нескольких байт.
+            let stops = block
+                .text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(block.text.len()));
+            for index in stops {
+                let affinity = if index == block.text.len() {
+                    Affinity::Upstream
+                } else {
+                    Affinity::Downstream
+                };
+                let at = Cursor::from_byte_index(&layout, index, affinity);
+                // Кластер из нескольких букв (ё из двух знаков): курсор только на его начале.
+                if at.index() != index && index != block.text.len() {
+                    continue;
+                }
+                let r = at.geometry(&layout, 0.0);
+                carets.push(Caret {
+                    index,
+                    x: r.x0 as f32 * scale,
+                    top: r.y0 as f32 * scale,
+                    bottom: r.y1 as f32 * scale,
+                });
+            }
+        }
         // Атлас мог вырасти: блокам нужна новая загрузка, даже если этот пуст.
         self.revision += 1;
         LaidOutText {
+            carets,
             glyphs,
             // Слово длиннее ширины блока не переносится: блок шире, чтобы это было видно.
             bounds: [
@@ -404,6 +458,26 @@ mod tests {
         }
         // Заглавная «П» выше строчной «р»: верх буквы ближе к верху блока.
         assert!(laid.glyphs[0].rect[1] > laid.glyphs[1].rect[1]);
+    }
+
+    #[test]
+    fn carets_stand_between_letters() {
+        let mut lib = TextLibrary::new();
+        let id = lib.add(TextBlock::new("Ёж ok", 0.1).with_carets());
+        let c = &lib.get(id).unwrap().carets;
+        // «Ё» и «ж» по два байта: курсор перед каждой буквой и после последней.
+        let at: Vec<usize> = c.iter().map(|c| c.index).collect();
+        assert_eq!(at, vec![0, 2, 4, 5, 6, 7]);
+        for pair in c.windows(2) {
+            assert!(pair[0].x < pair[1].x, "{c:?}");
+        }
+        assert!(c[0].x.abs() < 1e-3);
+        assert!(c[0].bottom > c[0].top && c[0].bottom <= 0.13);
+        // Без просьбы мест курсора нет, а пустой текст даёт одно.
+        let plain = lib.add(TextBlock::new("ok", 0.1));
+        assert!(lib.get(plain).unwrap().carets.is_empty());
+        let empty = lib.add(TextBlock::new("", 0.1).with_carets());
+        assert_eq!(lib.get(empty).unwrap().carets.len(), 1);
     }
 
     #[test]

@@ -18,6 +18,8 @@
         "settings.theme": "Theme: {name}",
         "settings.volume": "Volume: {n}%",
         "settings.music": "Music",
+        "settings.name": "Name",
+        "settings.name_hint": "Your name",
         "settings.ui_scale": "Interface size: {n}%",
         "settings.back": "Back",
         "menu.quit": "Quit",
