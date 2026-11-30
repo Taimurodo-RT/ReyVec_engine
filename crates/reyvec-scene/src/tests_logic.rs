@@ -1626,3 +1626,30 @@ fn debug_view_shows_hero_plate_wires_and_states() {
     let v = w.debug_view();
     assert!(v.labels.iter().any(|(_, s)| s == "дверь: открыта"));
 }
+
+/// Л.7: в показе логики видно счётчик «1 из 2», таймер, платформу и ошибку скрипта у
+/// предмета — почему дверь не открылась.
+#[test]
+fn debug_view_tells_counters_timers_paths_and_script_errors() {
+    let dir = std::env::temp_dir().join(format!("reyvec-l7-{}", std::process::id()));
+    let mut w = scene_in(
+        &dir,
+        r##"(name: "замок", counter: (need: 2, count: 1)),
+            (name: "часы", timer: (every: 2.0)),
+            (name: "лифт", at: (1.0, -0.5), solids: [(at: (0.0, 0.0), size: (0.3, 0.05))],
+                path: (points: [(0.0, 0.0), (0.0, 0.5)], speed: 0.2)),
+            (name: "сломанный", script: "bad.luau")"##,
+        &[(
+            "bad.luau",
+            "function update(me, hero, dt)\n  nothing_here()\nend\n",
+        )],
+    );
+    run(&mut w, 0.0, 0.5);
+    let v = w.debug_view();
+    let has = |want: &str| v.labels.iter().any(|(_, s)| s.contains(want));
+    assert!(has("замок: 1 из 2"), "{:?}", v.labels);
+    assert!(has("часы: через 1."), "{:?}", v.labels);
+    assert!(has("лифт: едет") || has("лифт: стоит"), "{:?}", v.labels);
+    assert!(has("сломанный: ошибка скрипта"), "{:?}", v.labels);
+    std::fs::remove_dir_all(&dir).ok();
+}

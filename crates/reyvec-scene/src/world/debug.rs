@@ -95,6 +95,62 @@ impl SceneWorld {
             }
         }
 
+        // Таймер, счётчик, платформа, контрольная точка и ошибка скрипта (Л.7): видно,
+        // почему дверь не открылась.
+        let mut q = self
+            .world
+            .query::<(&super::signals::Timer, &GlobalPlacement, Option<&Name>)>();
+        for (t, g, name) in q.iter(&self.world) {
+            let who = name.map_or("таймер", Name::as_str);
+            labels.push((center(g), format!("{who}: через {:.1} с", t.left.max(0.0))));
+        }
+        let mut q = self
+            .world
+            .query::<(&super::signals::Counter, &GlobalPlacement, Option<&Name>)>();
+        for (c, g, name) in q.iter(&self.world) {
+            let who = name.map_or("счётчик", Name::as_str);
+            let state = if c.count >= c.need {
+                ", открыт"
+            } else {
+                ""
+            };
+            labels.push((
+                center(g),
+                format!("{who}: {} из {}{state}", c.count, c.need),
+            ));
+        }
+        let mut q = self
+            .world
+            .query::<(&super::signals::Mover, &GlobalPlacement, Option<&Name>)>();
+        for (m, g, name) in q.iter(&self.world) {
+            let who = name.map_or("платформа", Name::as_str);
+            let state = if m.run { "едет" } else { "стоит" };
+            labels.push((center(g), format!("{who}: {state}")));
+        }
+        let mut q = self
+            .world
+            .query::<(&super::signals::Checkpoint, &GlobalPlacement, Option<&Name>)>();
+        for (c, g, name) in q.iter(&self.world) {
+            if c.current {
+                let who = name.map_or("точка", Name::as_str);
+                labels.push((center(g), format!("{who}: текущая")));
+            }
+        }
+        let errors: Vec<([f32; 2], String)> = {
+            let mut q = self
+                .world
+                .query::<(&Scripted, &GlobalPlacement, Option<&Name>)>();
+            let scripts = &self.world.resource::<ScriptRes>().scripts;
+            q.iter(&self.world)
+                .filter_map(|(s, g, name)| {
+                    let e = scripts.error_of(&s.actor)?;
+                    let who = name.map_or("скрипт", Name::as_str);
+                    Some((center(g), format!("{who}: ошибка скрипта — {e}")))
+                })
+                .collect()
+        };
+        labels.extend(errors);
+
         // Провода: от предмета к каждой цели; сработавший недавно — светится.
         let step = self.world.resource::<Events>().step;
         let recent: Vec<(Entity, Signal)> = self

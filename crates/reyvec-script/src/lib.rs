@@ -965,6 +965,11 @@ impl Scripts {
     }
 
     /// Ошибки скриптов (по одной на файл).
+    /// Ошибка скрипта предмета `actor` (Л.7: подпись у предмета в редакторе).
+    pub fn error_of(&self, actor: &Actor) -> Option<&str> {
+        self.files.get(actor.script.0)?.error.as_deref()
+    }
+
     pub fn errors(&self) -> Vec<String> {
         self.files.iter().filter_map(|f| f.error.clone()).collect()
     }
