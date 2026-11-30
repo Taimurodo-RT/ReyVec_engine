@@ -26,6 +26,8 @@ pub(crate) enum Tab {
     Scripts,
     /// Текст открытого скрипта: редактор кода Luau (Л.5).
     ScriptText,
+    /// Свои действия сцены и клавиши встроенных (Л.6).
+    Controls,
     /// Инструмент, который ещё не сделан: название и что в нём будет.
     Soon {
         title: &'static str,
@@ -46,6 +48,7 @@ impl Tab {
             Tab::UiProps => "Свойства элемента",
             Tab::Scripts => "Скрипты",
             Tab::ScriptText => "Текст скрипта",
+            Tab::Controls => "Управление",
             Tab::Soon { title, .. } => title,
         }
     }
@@ -147,14 +150,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
                 "Тело, коллайдер и сочленения выбранного предмета (Rapier).",
             ),
         ],
-        bottom: &[
-            soon(
-                "Управление",
-                "Схемы (Консоль, Меню, Игра), действия героя, их кнопки и поведение.",
-            ),
-            Tab::ScriptText,
-            Tab::Console,
-        ],
+        bottom: &[Tab::Controls, Tab::ScriptText, Tab::Console],
     },
     Workspace {
         name: "Интерфейс",

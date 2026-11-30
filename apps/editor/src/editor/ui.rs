@@ -329,6 +329,8 @@ pub(crate) struct Info<'a> {
     /// «Мира». Вкладку переключили, а модели ещё не поменялись местами — один кадр
     /// `shape` от другой вкладки.
     pub shape_in_assets: bool,
+    /// Клавиши героя из настроек игрока: «Управление» «Логики» (Л.6).
+    pub controls: Option<&'a reyvec_app::for_editor::Controls>,
 }
 
 /// Состояние интерфейса между кадрами.
@@ -3100,6 +3102,13 @@ impl EditorUi {
                         }
                     }
                     Tab::ScriptText => {}
+                    Tab::Controls => super::logic_ui::controls::controls_tab(
+                        ui,
+                        info.scene,
+                        info.controls,
+                        info.play == PlayState::Edit,
+                        &mut self.actions,
+                    ),
                     Tab::Soon { title, text } => soon(ui, title, text),
                 });
         });
@@ -6324,6 +6333,7 @@ mod tests {
             simulating: false,
             shape: None,
             shape_in_assets: false,
+            controls: None,
         }
     }
 

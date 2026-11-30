@@ -10,3 +10,60 @@ pub use crate::controls::{Controls, Input, MouseKey, Wheel, controls_path};
 /// `reyvec_scene::SceneWorld::debug_view` и `reyvec_scene::space_physics::SpacePhysics::debug_view`.
 pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug_view};
 pub use crate::panel::fonts;
+
+/// Клавиши и кнопки мыши, которые можно назначить своему действию сцены (Л.6), — их
+/// имена для поля `keys` в файле сцены (как в меню управления: «F», «Пробел»).
+pub fn scene_key_names() -> Vec<&'static str> {
+    crate::controls::KEYS
+        .iter()
+        .map(|(_, n)| *n)
+        .chain(MouseKey::ALL.iter().map(|m| m.label()))
+        .collect()
+}
+
+/// Встроенные действия героя и их клавиши в настройках игрока (Л.6): название действия
+/// и имена клавиш.
+pub fn builtin_keys(c: &Controls) -> Vec<(&'static str, Vec<&'static str>)> {
+    reyvec_scene::game::Action::ALL
+        .iter()
+        .map(|a| {
+            (
+                a.label(),
+                c.inputs(*a).iter().filter_map(|i| i.label()).collect(),
+            )
+        })
+        .collect()
+}
+
+/// Какое встроенное действие уже держит клавишу `name` из файла сцены (Л.6): её своему
+/// действию не дадут. `None` — свободна (или такой клавиши нет).
+pub fn key_taken_by(c: &Controls, name: &str) -> Option<&'static str> {
+    let input = crate::controls::parse_scene_key(name)?;
+    c.action_of(input).map(reyvec_scene::game::Action::label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_sees_scene_keys_and_who_holds_them() {
+        let c = Controls::default();
+        let names = scene_key_names();
+        assert!(names.contains(&"F") && names.contains(&"Пробел"));
+        assert!(names.contains(&"Левая кнопка мыши"));
+        assert_eq!(key_taken_by(&c, "Пробел"), Some("Прыжок"));
+        assert_eq!(key_taken_by(&c, "F"), None);
+        assert_eq!(key_taken_by(&c, "нет такой"), None);
+        // Каждое имя из списка понимает разбор клавиш сцены.
+        for n in names {
+            assert!(crate::controls::parse_scene_key(n).is_some(), "{n}");
+        }
+        let built = builtin_keys(&c);
+        assert!(
+            built
+                .iter()
+                .any(|(a, keys)| *a == "Прыжок" && keys == &["Пробел"])
+        );
+    }
+}

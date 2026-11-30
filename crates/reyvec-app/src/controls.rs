@@ -74,7 +74,7 @@ impl MouseKey {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Left => "Левая кнопка мыши",
             Self::Right => "Правая кнопка мыши",
@@ -658,7 +658,7 @@ pub fn controls_path() -> PathBuf {
 }
 
 /// Клавиши, которые можно назначить, и их имена в меню. Esc, F1 и F12 служебные.
-const KEYS: &[(KeyCode, &str)] = {
+pub(crate) const KEYS: &[(KeyCode, &str)] = {
     use KeyCode as K;
     &[
         (K::ArrowLeft, "←"),
@@ -746,13 +746,20 @@ fn parse_key(name: &str) -> Option<KeyCode> {
 }
 
 /// Клавиша по имени из файла сцены (9.13в): как в файле настроек (`"KeyF"`) или как
-/// в меню (`"F"`, `"Пробел"`, без разницы в регистре букв).
-fn parse_scene_key(name: &str) -> Option<Input> {
+/// в меню (`"F"`, `"Пробел"`, «Левая кнопка мыши», без разницы в регистре букв).
+pub(crate) fn parse_scene_key(name: &str) -> Option<Input> {
     Input::parse(name).or_else(|| {
         let low = name.to_lowercase();
         KEYS.iter()
             .find(|(_, label)| label.to_lowercase() == low)
             .map(|(k, _)| Input::Key(*k))
+            .or_else(|| {
+                // Кнопка мыши тоже как в меню: «Левая кнопка мыши».
+                MouseKey::ALL
+                    .into_iter()
+                    .find(|m| m.label().to_lowercase() == low)
+                    .map(Input::Mouse)
+            })
     })
 }
 
