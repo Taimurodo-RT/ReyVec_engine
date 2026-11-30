@@ -310,6 +310,7 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                     "door" => world.get::<Door>(t).is_some(),
                     "script" => world.get::<Scripted>(t).is_some(),
                     "path" => world.get::<Mover>(t).is_some(),
+                    "talk" => world.get::<Talker>(t).is_some(),
                     _ => world.get::<Counter>(t).is_some(),
                 };
                 if let Some(t) = found.iter().find(|t| !has(**t)) {
@@ -318,6 +319,7 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                         "door" => "двери",
                         "script" => "предмета со скриптом",
                         "path" => "платформы по пути",
+                        "talk" => "предмета с разговором",
                         _ => "счётчика-замка",
                     };
                     return Err(here(format!(
@@ -721,6 +723,74 @@ pub(super) fn check_story_links(world: &mut World) -> Result<(), SceneError> {
     Ok(())
 }
 
+/// Разговор предмета (Л.4): имя диалога из поля `talk`.
+#[derive(Component, Clone)]
+pub(super) struct Talker(pub(super) String);
+
+/// Начать диалог, если сейчас не идёт другой. Ошибка — в проблемы сюжета.
+fn start_talk(world: &World, dialog: &str) {
+    let Some(host) = world.resource::<ScriptRes>().scripts.story().cloned() else {
+        return;
+    };
+    let mut h = lock_story(&host);
+    if let Err(e) = h.talk(dialog) {
+        h.problem(format!("разговор «{dialog}»: {e}"));
+    }
+}
+
+/// Разговоры предметов (Л.4) — на диалоги, которые есть в сюжете.
+pub(super) fn check_talkers(world: &mut World) -> Result<(), SceneError> {
+    let mut q = world.query::<(Option<&Name>, &Talker)>();
+    let talkers: Vec<(String, String)> = q
+        .iter(world)
+        .map(|(n, t)| (n.map_or("?", |n| n.as_str()).to_owned(), t.0.clone()))
+        .collect();
+    if talkers.is_empty() {
+        return Ok(());
+    }
+    let Some(host) = world.resource::<ScriptRes>().scripts.story().cloned() else {
+        return Err(SceneError::new(format!(
+            "предмет «{}»: talk есть, а сюжета нет (нужна папка story/ рядом со сценой или выше)",
+            talkers[0].0
+        )));
+    };
+    let h = lock_story(&host);
+    for (name, dialog) in talkers {
+        if !h.story.dialogs.contains_key(&dialog) {
+            return Err(SceneError::new(format!(
+                "предмет «{name}»: talk «{dialog}» — такого диалога нет в сюжете"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Разговор по кнопке (Л.4): управляемый герой касается предмета с `talk` и нажал
+/// «Взять» — начинается его диалог, а «Взять» в этом шаге больше ничего не делает
+/// (разговор идёт — шаг героя ввод не получает).
+pub(super) fn talk_by_key(world: &mut World) {
+    if !world.resource::<GameInput>().0.pressed(Action::Grab) {
+        return;
+    }
+    let mut heroes = world.query::<&Player>();
+    let Some(hero) = heroes
+        .iter(world)
+        .find(|p| p.controlled)
+        .map(|p| p.body.bounds(&p.tuning))
+    else {
+        return;
+    };
+    let mut q = world.query_filtered::<(&Talker, &TouchArea, &GlobalPlacement), Without<Hidden>>();
+    let Some(dialog) = q
+        .iter(world)
+        .find(|(_, a, g)| area_in(g, a.0, a.1).overlaps(&hero))
+        .map(|(t, _, _)| t.0.clone())
+    else {
+        return;
+    };
+    start_talk(world, &dialog);
+}
+
 /// Условия связей с сюжетом (9.14): перемена ответа — действие с предметом.
 pub(super) fn story_links(world: &mut World) {
     let Some(host) = world.resource::<ScriptRes>().scripts.story().cloned() else {
@@ -798,6 +868,12 @@ pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
             if let Some(mut m) = e.get_mut::<Mover>() {
                 m.run = a == WireAction::Start;
             }
+        }
+        WireAction::Talk => {
+            let Some(dialog) = e.get::<Talker>().map(|t| t.0.clone()) else {
+                return;
+            };
+            start_talk(world, &dialog);
         }
         WireAction::Count | WireAction::Uncount | WireAction::Reset => {
             if let Some(mut c) = e.get_mut::<Counter>() {

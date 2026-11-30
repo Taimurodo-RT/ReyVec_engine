@@ -11,7 +11,7 @@ use reyvec_scene::{
 };
 
 use crate::editor::doc::{Change, Edit};
-use crate::editor::ron_edit::{num, pair};
+use crate::editor::ron_edit::{num, pair, string};
 use crate::editor::theme::*;
 use crate::editor::ui::{Action, FieldEdit, card, num_field, prop};
 
@@ -26,10 +26,11 @@ pub(crate) enum Piece {
     Start,
     Counter,
     Zone,
+    Talk,
 }
 
 impl Piece {
-    pub(crate) const ALL: [Piece; 8] = [
+    pub(crate) const ALL: [Piece; 9] = [
         Piece::Button,
         Piece::Door,
         Piece::Timer,
@@ -38,6 +39,7 @@ impl Piece {
         Piece::Start,
         Piece::Counter,
         Piece::Zone,
+        Piece::Talk,
     ];
 
     /// Поле в файле сцены.
@@ -51,6 +53,7 @@ impl Piece {
             Self::Start => "start",
             Self::Counter => "counter",
             Self::Zone => "zone",
+            Self::Talk => "talk",
         }
     }
 
@@ -64,6 +67,7 @@ impl Piece {
             Self::Start => "Точка появления",
             Self::Counter => "Счётчик-замок",
             Self::Zone => "Зона",
+            Self::Talk => "Разговор",
         }
     }
 
@@ -87,6 +91,9 @@ impl Piece {
             Self::Zone => {
                 "Невидимый прямоугольник: сигналы «вошёл» и «вышел», ветер, другая тяжесть, магнит"
             }
+            Self::Talk => {
+                "Герой рядом нажал E — начинается диалог из «Сюжета». Провод «заговорить» начинает его сам: вошёл в зону — NPC заговорил"
+            }
         }
     }
 
@@ -101,6 +108,7 @@ impl Piece {
             Self::Start => n.start,
             Self::Counter => n.counter.is_some(),
             Self::Zone => n.zone.is_some(),
+            Self::Talk => n.talk.is_some(),
         }
     }
 
@@ -143,6 +151,8 @@ impl Piece {
             Self::Start => "true".into(),
             Self::Counter => counter_text(&CounterDesc { need: 2, count: 0 }),
             Self::Zone => zone_text(&ZoneDesc::default()),
+            // Имя диалога подставляет «+ Деталь» (первый диалог сюжета).
+            Self::Talk => string(""),
         }
     }
 }
@@ -201,6 +211,8 @@ pub(crate) fn zone_text(z: &ZoneDesc) -> String {
 /// Строит правки полей одной детали.
 struct Form<'a> {
     editing: bool,
+    /// Диалоги сюжета проекта (для «Разговора»).
+    dialogs: &'a [String],
     actions: &'a mut Vec<Action>,
     /// Новый текст поля и готова ли правка.
     out: Option<(String, bool)>,
@@ -261,6 +273,7 @@ pub(crate) fn pieces_cards(
     path: &[usize],
     node: &NodeDesc,
     editing: bool,
+    dialogs: &[String],
     actions: &mut Vec<Action>,
 ) {
     let field = |field: &'static str, value: Option<String>, commit: bool| Action::Edit {
@@ -274,6 +287,7 @@ pub(crate) fn pieces_cards(
     for piece in Piece::ALL.into_iter().filter(|p| p.on(node)) {
         let mut f = Form {
             editing,
+            dialogs,
             actions: &mut *actions,
             out: None,
         };
@@ -315,7 +329,11 @@ pub(crate) fn pieces_cards(
     ui.add_enabled_ui(editing, |ui| {
         ui.menu_button("+ Деталь", |ui| {
             for p in &free {
-                let why = p.blocked(node);
+                let why = p.blocked(node).or_else(|| {
+                    (*p == Piece::Talk && dialogs.is_empty()).then_some(
+                        "В проекте нет диалогов: их пишут во вкладке «Сюжет» (папка story/)",
+                    )
+                });
                 let r = ui.add_enabled(why.is_none(), egui::Button::new(p.title()));
                 let r = match why {
                     Some(w) => r.on_disabled_hover_text(w),
@@ -330,7 +348,11 @@ pub(crate) fn pieces_cards(
     if let Some(p) = add
         && !ui.ctx().will_discard()
     {
-        actions.push(field(p.field(), Some(p.fresh()), true));
+        let text = match (p, dialogs.first()) {
+            (Piece::Talk, Some(d)) => string(d),
+            _ => p.fresh(),
+        };
+        actions.push(field(p.field(), Some(text), true));
     }
 }
 
@@ -491,6 +513,32 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 f.set(counter_text(&CounterDesc { count, ..cn }), c);
             }
             ui.end_row();
+        }
+        Piece::Talk => {
+            let Some(t) = &node.talk else { return };
+            prop(ui, "Диалог");
+            ui.add_enabled_ui(f.editing, |ui| {
+                egui::ComboBox::from_id_salt("logic-talk")
+                    .selected_text(t.as_str())
+                    .width(170.0)
+                    .show_ui(ui, |ui| {
+                        for d in f.dialogs {
+                            if ui.selectable_label(d == t, d).clicked() && d != t {
+                                f.set(string(d), true);
+                            }
+                        }
+                    });
+            });
+            ui.end_row();
+            if !f.dialogs.contains(t) {
+                prop(ui, "");
+                ui.label(
+                    RichText::new(format!("Диалога «{t}» нет в сюжете: игра не примет сцену"))
+                        .small()
+                        .color(BAD),
+                );
+                ui.end_row();
+            }
         }
         Piece::Zone => {
             let Some(z) = node.zone else { return };

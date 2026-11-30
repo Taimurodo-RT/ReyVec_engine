@@ -71,7 +71,7 @@ fn own_signals(n: &NodeDesc) -> Vec<Signal> {
     out
 }
 
-pub(crate) const ACTIONS: [WireAction; 11] = [
+pub(crate) const ACTIONS: [WireAction; 12] = [
     WireAction::Open,
     WireAction::Close,
     WireAction::Toggle,
@@ -83,6 +83,7 @@ pub(crate) const ACTIONS: [WireAction; 11] = [
     WireAction::Count,
     WireAction::Uncount,
     WireAction::Reset,
+    WireAction::Talk,
 ];
 
 pub(crate) fn action_title(a: WireAction) -> &'static str {
@@ -98,6 +99,7 @@ pub(crate) fn action_title(a: WireAction) -> &'static str {
         WireAction::Count => "плюс один",
         WireAction::Uncount => "минус один",
         WireAction::Reset => "сбросить",
+        WireAction::Talk => "заговорить",
     }
 }
 
@@ -114,6 +116,7 @@ fn action_name(a: WireAction) -> &'static str {
         WireAction::Count => "Count",
         WireAction::Uncount => "Uncount",
         WireAction::Reset => "Reset",
+        WireAction::Talk => "Talk",
     }
 }
 
@@ -123,6 +126,7 @@ fn can(n: &NodeDesc, a: WireAction) -> bool {
         Some("door") => n.door.is_some(),
         Some("script") => n.script.is_some(),
         Some("path") => n.path.is_some(),
+        Some("talk") => n.talk.is_some(),
         Some(_) => n.counter.is_some(),
         None => true,
     }
@@ -134,6 +138,7 @@ fn need_title(a: WireAction) -> &'static str {
         Some("door") => "дверью",
         Some("script") => "предметом со скриптом",
         Some("path") => "платформой по пути",
+        Some("talk") => "предметом с разговором",
         Some(_) => "счётчиком-замком",
         None => "",
     }
@@ -643,7 +648,9 @@ pub(crate) fn wires_card(
 
 /// Самое вероятное действие для цели: дверь — открыть, платформа — поехать…
 fn guess_action(n: &NodeDesc) -> WireAction {
-    if n.door.is_some() {
+    if n.talk.is_some() {
+        WireAction::Talk
+    } else if n.door.is_some() {
         WireAction::Open
     } else if n.counter.is_some() {
         WireAction::Count

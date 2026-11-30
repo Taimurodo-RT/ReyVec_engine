@@ -13,8 +13,9 @@ use super::{Item, StoryOut, StoryUi, muted};
 use crate::editor::theme::*;
 
 /// Группы карты по порядку столбцов (имя группы — как у карточки схемы).
-const GROUPS: [(&str, &str); 6] = [
+const GROUPS: [(&str, &str); 7] = [
     ("уровень", "Уровни"),
+    ("предмет", "Предметы"),
     ("скрипт", "Скрипты"),
     ("персонаж", "Персонажи"),
     ("диалог", "Диалоги"),
@@ -91,7 +92,7 @@ pub(super) fn visible(
 impl StoryUi {
     /// Карта сюжета посередине.
     pub(super) fn map_view(&mut self, ui: &mut Ui) {
-        let all = edges(&self.story, &self.scripts, &self.levels);
+        let all = edges(&self.story, &self.scripts, &self.levels, &self.talkers);
         let nodes = all_nodes(self, &all);
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -362,7 +363,7 @@ impl StoryUi {
                 SNode::Note(it) => self.open(it, false),
                 SNode::Var(_) => self.open(Item::Vars, false),
                 SNode::Script(p) => self.out.push(StoryOut::OpenScript(p, 1)),
-                SNode::Level(p) => self.out.push(StoryOut::OpenLevel(p)),
+                SNode::Level(p) | SNode::Npc(p, _) => self.out.push(StoryOut::OpenLevel(p)),
             }
         }
     }
@@ -372,6 +373,7 @@ fn kind_of_group(g: &str) -> Color32 {
     match g {
         "уровень" => KIND_PLAYER,
         "скрипт" => KIND_SCRIPT,
+        "предмет" => FILE_SHAPE,
         "персонаж" => ACCENT,
         "диалог" => Color32::from_rgb(201, 74, 74),
         "задание" => Color32::from_rgb(63, 166, 107),
@@ -389,7 +391,7 @@ mod tests {
         let (s, _) = Story::from_texts(reyvec_story::EXAMPLE);
         let mut ui = StoryUi::default();
         ui.story = s;
-        let all = edges(&ui.story, &[], &BTreeMap::new());
+        let all = edges(&ui.story, &[], &BTreeMap::new(), &[]);
         let nodes = all_nodes(&ui, &all);
         for k in ui.story.dialogs.keys() {
             assert!(nodes.contains(&SNode::Note(Item::Dialog(k.clone()))), "{k}");

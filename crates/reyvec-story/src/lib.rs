@@ -64,6 +64,10 @@ pub const EXAMPLE: &[(&str, &str)] = &[
         include_str!("../../../story/dialogs/kuznec.uchenik.ron"),
     ),
     (
+        "dialogs/uchenik.privet.ron",
+        include_str!("../../../story/dialogs/uchenik.privet.ron"),
+    ),
+    (
         "quests/mech.ron",
         include_str!("../../../story/quests/mech.ron"),
     ),

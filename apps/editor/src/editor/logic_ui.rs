@@ -214,6 +214,38 @@ fn commit_field(ui: &mut Ui, salt: Id, current: &str, width: f32, enabled: bool)
     (r.lost_focus() && !esc && buf != current).then_some(buf)
 }
 
+/// Диалоги сюжета проекта: папка `story/` рядом со сценой или выше (как ищет движок).
+/// Перечитываются не чаще раза в 3 секунды.
+fn dialogs(ui: &Ui, scene_dir: Option<&std::path::Path>) -> Vec<String> {
+    let id = Id::unique("logic-dialogs");
+    let now = ui.input(|i| i.time);
+    let key = scene_dir.map(std::path::Path::to_path_buf);
+    type Cached = (Option<std::path::PathBuf>, f64, Vec<String>);
+    if let Some((k, at, list)) = ui.data(|d| d.get_temp::<Cached>(id))
+        && k == key
+        && now - at < 3.0
+    {
+        return list;
+    }
+    let list: Vec<String> = scene_dir
+        .and_then(|d| {
+            d.ancestors()
+                .take(4)
+                .map(|a| a.join("story"))
+                .find(|s| s.join("vars.ron").is_file() || s.join("dialogs").is_dir())
+        })
+        .map(|dir| {
+            reyvec_story::Story::load_dir(&dir)
+                .0
+                .dialogs
+                .into_keys()
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.data_mut(|d| d.insert_temp::<Cached>(id, (key, now, list.clone())));
+    list
+}
+
 /// Карточки «Свойства» и «Метки» выбранного предмета.
 pub(crate) fn logic_cards(
     ui: &mut Ui,
@@ -230,7 +262,8 @@ pub(crate) fn logic_cards(
         },
         commit,
     };
-    pieces::pieces_cards(ui, path, node, editing, actions);
+    let dialogs = dialogs(ui, file.dir.as_deref());
+    pieces::pieces_cards(ui, path, node, editing, &dialogs, actions);
     wires::wires_card(ui, path, node, file, editing, actions);
     let salt = Id::unique(("logic-props", path));
     card(ui, "Свойства", |ui| {
