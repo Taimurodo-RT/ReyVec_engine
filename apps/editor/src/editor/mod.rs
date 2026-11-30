@@ -172,6 +172,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         time_scale: 1.0,
         watcher: None,
         controls: Controls::load(&controls_path()),
+        own_actions: std::sync::Arc::default(),
         start: Instant::now(),
         anim: AnimClock::default(),
         frames: 0,
@@ -285,6 +286,8 @@ struct Editor {
     watcher: Option<reyvec_scene::SceneWatcher>,
     /// Клавиши героя из настроек игрока (`controls.ron`), как в песочнице.
     controls: Controls,
+    /// Свои действия игры открытой сцены, которым уже назначены клавиши (9.13в, Л.6).
+    own_actions: std::sync::Arc<Vec<reyvec_scene::GameActionDesc>>,
     start: Instant,
     /// Время анимации сцены: идёт только в игре и симуляции.
     anim: AnimClock,
@@ -1596,6 +1599,18 @@ impl Editor {
         else {
             return;
         };
+        // Свои действия игры (9.13в): поменялись в сцене — клавиши назначаются заново.
+        let own = renderer.file_actions();
+        if !std::sync::Arc::ptr_eq(&own, &self.own_actions) && *own != *self.own_actions {
+            let list: Vec<(String, Vec<String>)> = own
+                .iter()
+                .map(|a| (a.name.clone(), a.keys.clone()))
+                .collect();
+            for w in self.controls.set_own_actions(&list) {
+                tracing::warn!("Свои действия игры: {w}");
+            }
+            self.own_actions = own;
+        }
         if self.play == PlayState::Playing
             && let Some(logic) = renderer.scene_logic()
         {
@@ -1678,6 +1693,7 @@ impl Editor {
                 root: &s.root,
             }),
             shape_in_assets: self.shape_in_assets,
+            controls: Some(&self.controls),
         };
         let input = state.take_egui_input(window);
         let editor_ui = &mut self.ui;
@@ -1839,6 +1855,14 @@ impl Editor {
             _ => {}
         }
         let Some(action) = self.controls.action_of(input) else {
+            // Своё действие сцены (9.13в, Л.6): «фара» на F.
+            if let (Some(i), Some(r)) = (self.controls.own_action_of(input), self.renderer.as_mut())
+            {
+                r.game_custom(i, down);
+                if matches!(input, Input::Wheel(_)) {
+                    r.game_custom(i, false);
+                }
+            }
             return;
         };
         let Some(r) = self.renderer.as_mut() else {

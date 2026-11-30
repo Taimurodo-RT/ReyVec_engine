@@ -7,6 +7,7 @@
 //! которым предмет узнают скрипты (`me.tags`) и провода (`tag:`). Всё пишется в текст
 //! файла сцены одной правкой поля, как остальной инспектор.
 
+pub(crate) mod controls;
 mod pieces;
 pub(crate) mod scripts;
 pub(crate) mod wires;
