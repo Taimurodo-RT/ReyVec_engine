@@ -605,6 +605,13 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             if let Some(stats) = &info.space_stats {
                 space_stats_lines(ui, stats);
             }
+            // Физика 3D (9.15): в сцене «3D», а не в разделе уровня 2D.
+            if let Some(p) = &info.space_physics {
+                ui.label(mono(format!(
+                    "Физика 3D: тел {} (не спят {}, улеглись в неподвижное {}, смен {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв, U — ходить",
+                    p.bodies, p.awake, p.settled, p.changes, p.fixed, p.meshes, p.step_ms
+                )));
+            }
         });
         if let Some(stats) = &info.space_stats {
             ray_count_section(ui, stats, info.space_counters.0);
@@ -629,12 +636,6 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             }
             if let Some(p) = &info.physics {
                 ui.label(mono(physics_text(p)));
-            }
-            if let Some(p) = &info.space_physics {
-                ui.label(mono(format!(
-                    "Физика 3D: тел {} (не спят {}, улеглись в неподвижное {}, смен {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв, U — ходить",
-                    p.bodies, p.awake, p.settled, p.changes, p.fixed, p.meshes, p.step_ms
-                )));
             }
             if let Some(s) = &info.scripts {
                 ui.label(mono(scripts_text(s)));
