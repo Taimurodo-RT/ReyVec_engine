@@ -208,6 +208,28 @@ impl Bot {
         self.click_at(w.rect.center());
     }
 
+    /// Тащит мышью из `from` в `to` и отпускает.
+    pub fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        for k in 1..=8 {
+            let t = k as f32 / 8.0;
+            self.frame(vec![Event::PointerMoved(from + (to - from) * t)]);
+        }
+        self.frame(vec![Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.settle();
+    }
+
     /// Печатает `text` в поле, где стоит курсор (старое содержимое — выделено и заменено).
     pub fn type_text(&mut self, text: &str) {
         self.frame(vec![Event::Key {
@@ -338,6 +360,17 @@ impl Bot {
         self.pick(to);
     }
 
+    /// Выбирает блок экрана щелчком по строке дерева «БЛОКИ».
+    pub fn select_ui(&mut self, title: &str) {
+        let w = self
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::Button && w.label == title)
+            .unwrap_or_else(|| panic!("в дереве нет «{title}»"))
+            .clone();
+        self.click_at(w.rect.center());
+    }
+
     /// Новый пустой предмет из «+» с именем `name`.
     pub fn new_empty(&mut self, name: &str) {
         self.click("+");
@@ -404,6 +437,95 @@ mod tests {
 
     fn stand(w: &mut SceneWorld, x: f64) {
         w.set_player_body(reyvec_scene::game::Body::new([x, -0.64]));
+    }
+
+    /// Виды блоков экрана по порядку, вложенные — в скобках (надпись кнопки не в счёт).
+    fn shape(el: &reyvec_ui::model::Element) -> String {
+        let kids: Vec<String> = el.children.iter().map(shape).collect();
+        if kids.is_empty() || el.type_name == "Button" {
+            el.type_name.clone()
+        } else {
+            format!("{}({})", el.type_name, kids.join(" "))
+        }
+    }
+
+    /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
+    /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
+    #[test]
+    fn game_screen_is_built_with_the_mouse_from_scratch() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("+ Файл");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let s = reyvec_ui::UiScreen::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+            (shape(s.root().unwrap()), src)
+        };
+        assert_eq!(read().0, "Main");
+
+        // Готовое меню, внутрь него — текст, он едет вверх и получает свои слова.
+        bot.pick("Меню");
+        assert_eq!(read().0, "Main(Column(Text Button Button Button))");
+        bot.pick("Текст");
+        assert_eq!(read().0, "Main(Column(Text Button Button Button Text))");
+        bot.click("Выше");
+        assert_eq!(read().0, "Main(Column(Text Button Button Text Button))");
+        let field = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.value == "Текст")
+            .expect("поле текста блока")
+            .clone();
+        bot.click_at(field.rect.center());
+        bot.type_text("Привет");
+        assert!(read().1.contains("Text(\"Привет\")"), "{}", read().1);
+
+        // Полоску тащат из библиотеки на верх строки «Играть» — встаёт перед ней.
+        let bar = bot.find("Полоска").rect.center();
+        let row = bot.find("Button «Играть»").rect;
+        bot.drag(bar, pos2(row.center().x, row.top() + 2.0));
+        assert_eq!(read().0, "Main(Column(Text Bar Button Button Text Button))");
+        // Строку «Выйти» тащат на низ заголовка «Меню» — она переезжает за него.
+        let quit = bot.find("Button «Выйти»").rect.center();
+        let title = bot.find("Text «Меню»").rect;
+        bot.drag(quit, pos2(title.center().x, title.bottom() - 2.0));
+        assert_eq!(read().0, "Main(Column(Text Button Bar Button Button Text))");
+
+        // Копия и «Убрать».
+        bot.select_ui("Text «Привет»");
+        bot.click("Копия");
+        assert_eq!(
+            read().0,
+            "Main(Column(Text Button Bar Button Button Text Text))"
+        );
+        bot.click("Убрать");
+        assert_eq!(read().0, "Main(Column(Text Button Bar Button Button Text))");
+        bot.click("Отменить");
+        assert_eq!(
+            read().0,
+            "Main(Column(Text Button Bar Button Button Text Text))"
+        );
+
+        // Второй экран — пустой, в него ставится готовое окно.
+        bot.click("+ Экран");
+        assert!(read().1.contains("screen Screen2 {"), "{}", read().1);
+        bot.pick("Окно");
+        let src = read().1;
+        let mut s = reyvec_ui::UiScreen::parse(&src).unwrap();
+        s.show("Screen2");
+        assert_eq!(
+            shape(s.root().unwrap()),
+            "Screen2(Column(Text Text Button))"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Л.8: вся логика комнаты-головоломки (точка появления, счётчик-замок, провода плит
