@@ -353,6 +353,9 @@ impl UserFiles {
     }
 }
 
+/// Отладочный показ 3D берёт тела не дальше стольких метров от камеры (9.19).
+const SPACE_DEBUG_RADIUS: f32 = 25.0;
+
 impl DemoScene {
     /// Название для панели и лога.
     pub fn title(self) -> &'static str {
@@ -2089,12 +2092,23 @@ impl Demo {
             p.stop_walk();
             return Ok(false);
         }
+        self.ensure_space_physics()?;
+        let eye = self.space_camera.eye.to_array();
+        if let Some(p) = self.space_physics.as_mut() {
+            p.start_walk(eye);
+        }
+        Ok(true)
+    }
+
+    /// Физика сцены «3D» есть; сцене без тел она строится тут же (неподвижный мир из
+    /// форм) — для ходьбы и отладочного показа.
+    fn ensure_space_physics(&mut self) -> Result<(), String> {
         if self.space_physics.is_none() {
             let started = std::time::Instant::now();
             let p = reyvec_scene::space_physics::SpacePhysics::build(&self.space)?;
             let st = p.stats();
             tracing::info!(
-                "Физика 3D для ходьбы: неподвижных частей {} (сеток {}), {:.0} мс",
+                "Физика 3D по запросу: неподвижных частей {} (сеток {}), {:.0} мс",
                 st.fixed,
                 st.meshes,
                 started.elapsed().as_secs_f64() * 1000.0
@@ -2102,11 +2116,16 @@ impl Demo {
             self.space_physics = Some(p);
             self.space_physics_time = None;
         }
+        Ok(())
+    }
+
+    /// Отладочный показ сцены «3D» (9.19, F6): формы физики ближе 25 м к камере,
+    /// касания, провода и подписи. Сцене без тел физика строится при первом вызове.
+    pub fn space_debug(&mut self) -> Result<reyvec_scene::space_physics::SpaceDebug, String> {
+        self.ensure_space_physics()?;
         let eye = self.space_camera.eye.to_array();
-        if let Some(p) = self.space_physics.as_mut() {
-            p.start_walk(eye);
-        }
-        Ok(true)
+        let p = self.space_physics.as_ref().ok_or("нет физики")?;
+        Ok(p.debug_view(eye, SPACE_DEBUG_RADIUS))
     }
 
     /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).

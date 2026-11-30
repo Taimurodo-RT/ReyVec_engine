@@ -45,6 +45,8 @@ pub(crate) enum Command {
     Slow(f64),
     /// Показ столкновений.
     Colliders(Option<bool>),
+    /// Отладочный показ физики и логики (9.19, как F6).
+    Physics(Option<bool>),
     /// События игры в журнал.
     Events(Option<bool>),
 }
@@ -84,6 +86,11 @@ const HELP: &[(&str, &str)] = &[
         "столкновения [вкл|выкл]",
         "рамки твёрдого и героя (colliders)",
     ),
+    (
+        "физика [вкл|выкл]",
+        "формы тел, касания, провода и сигналы, как F6 (physics)",
+    ),
+    ("сигналы", "последние сигналы предметов (signals)"),
     ("события [вкл|выкл]", "события игры в журнал (events)"),
     ("очистить", "очистить журнал (clear)"),
 ];
@@ -160,6 +167,8 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         },
         "столкновения" | "colliders" => Ok(Command::Colliders(toggle(&args)?)),
         "события" | "events" => Ok(Command::Events(toggle(&args)?)),
+        "физика" | "physics" => Ok(Command::Physics(toggle(&args)?)),
+        "сигналы" | "signals" => none(&args, Command::World(DebugCommand::Signals)),
         _ => Err(format!("нет команды «{name}». Список — «помощь»")),
     }
 }
@@ -269,6 +278,8 @@ pub(crate) struct Console {
     colliders: bool,
     events: bool,
     orders: Vec<Order>,
+    /// «физика»: включить, выключить или переключить показ (забирает окно).
+    physics: Option<Option<bool>>,
 }
 
 /// Что консоли нужно в кадре: камера, герой и твёрдое для рамок.
@@ -291,6 +302,7 @@ impl Console {
             colliders: false,
             events: false,
             orders: Vec::new(),
+            physics: None,
         };
         c.print(
             Kind::Info,
@@ -315,6 +327,11 @@ impl Console {
         self.colliders
     }
 
+    /// «физика» с прошлого вызова: `Some(None)` — переключить.
+    pub(crate) fn take_physics(&mut self) -> Option<Option<bool>> {
+        self.physics.take()
+    }
+
     /// Команды для логики сцены, набранные с прошлого вызова.
     pub(crate) fn take_orders(&mut self) -> Vec<Order> {
         std::mem::take(&mut self.orders)
@@ -322,9 +339,12 @@ impl Console {
 
     /// Ответ логики на команду.
     pub(crate) fn reply(&mut self, reply: Result<String, String>) {
-        match reply {
-            Ok(text) => self.print(Kind::Reply, &text),
-            Err(text) => self.print(Kind::Error, &text),
+        let (kind, text) = match reply {
+            Ok(text) => (Kind::Reply, text),
+            Err(text) => (Kind::Error, text),
+        };
+        for line in text.lines() {
+            self.print(kind, line);
         }
     }
 
@@ -390,6 +410,7 @@ impl Console {
                 };
                 self.say(text);
             }
+            Command::Physics(on) => self.physics = Some(on),
             Command::Events(on) => {
                 self.events = on.unwrap_or(!self.events);
                 let text = if self.events {
@@ -576,6 +597,8 @@ mod tests {
         assert_eq!(parse("медленно"), Ok(Command::Slow(0.25)));
         assert_eq!(parse("медленно 1"), Ok(Command::Slow(1.0)));
         assert_eq!(parse("столкновения"), Ok(Command::Colliders(None)));
+        assert_eq!(parse("физика вкл"), Ok(Command::Physics(Some(true))));
+        assert_eq!(parse("сигналы"), Ok(Command::World(DebugCommand::Signals)));
         assert_eq!(parse("вначало"), Ok(Command::World(DebugCommand::Respawn)));
         assert_eq!(parse("где"), Ok(Command::World(DebugCommand::Where)));
     }

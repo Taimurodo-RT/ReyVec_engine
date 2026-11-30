@@ -17,6 +17,8 @@ use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
 use rapier3d::parry::shape::{Capsule, Cuboid};
 use rapier3d::prelude::*;
 
+mod debug;
+
 /// Ровный шаг физики, секунды.
 pub const STEP: f32 = 1.0 / 60.0;
 /// Больше стольких шагов за кадр не делаем: физика отстанет, но кадр не развалится.
@@ -951,5 +953,33 @@ mod tests {
         let d = ((at[0]).powi(2) + (at[1] - 2.0).powi(2)).sqrt();
         assert!((d - 0.5).abs() < 0.03, "держится на оси: {at:?}");
         assert!(at[2].abs() < 0.01);
+    }
+
+    #[test]
+    fn debug_view_shows_shapes_contacts_and_skips_far_bodies() {
+        use crate::debug_view::DebugKind;
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let shape = Body3D::new(Shape3D::Cuboid { half: [0.2; 3] });
+        let near = w.add_body(&shape, [0.0, 0.2, 0.0], NO_TURN).unwrap();
+        w.add_body(&shape, [50.0, 0.2, 0.0], NO_TURN).unwrap();
+        w.add_walker([2.0, 0.0, 0.0], WalkerSize::default());
+        for _ in 0..5 {
+            w.advance(STEP);
+        }
+        let view = w.debug_lines([0.0, 1.5, 3.0], 20.0);
+        // Коробка — 12 рёбер, движется (ещё не уснула), касается пола.
+        assert_eq!(view.count(DebugKind::Moving), 12, "{view:?}");
+        assert!(view.count(DebugKind::Contact) > 0);
+        assert!(view.count(DebugKind::Fixed) > 0, "пол виден");
+        assert!(view.count(DebugKind::Walker) > 0, "человечек виден");
+        assert_eq!(view.dropped, 1, "дальняя коробка не показана");
+        // Коробка уснула — тот же вид «уснуло».
+        for _ in 0..300 {
+            w.advance(STEP);
+        }
+        assert!(w.sleeping(near));
+        let view = w.debug_lines([0.0, 1.5, 3.0], 20.0);
+        assert_eq!(view.count(DebugKind::Asleep), 12);
     }
 }

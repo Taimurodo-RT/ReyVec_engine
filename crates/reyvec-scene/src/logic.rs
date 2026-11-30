@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use reyvec_game::{Action, InputReader, InputShared};
 use reyvec_vector::{Affine, SceneItem};
 
-use crate::{DebugCommand, Pointer, Scene, SceneWorld};
+use crate::{DebugCommand, Pointer, Scene, SceneDebug, SceneWorld};
 
 /// Шаг логики: 60 раз в секунду (решение 0004).
 pub const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -74,6 +74,9 @@ struct Shared {
     pointer: Mutex<Pointer>,
     /// Сюжет текущего мира (Сю.7): окно диалога читает реплику и пишет ответ.
     story: Mutex<Option<reyvec_script::SharedStory>>,
+    /// Отладочный показ включён (9.19, F6): после каждого шага поток кладёт его сюда.
+    debug_on: AtomicBool,
+    debug_view: Mutex<Option<SceneDebug>>,
 }
 
 /// Поток логики сцены.
@@ -107,6 +110,8 @@ impl SceneLogic {
             input_us: AtomicU64::new(0),
             pointer: Mutex::new(Pointer::default()),
             story: Mutex::new(world.story()),
+            debug_on: AtomicBool::new(false),
+            debug_view: Mutex::new(None),
         });
         let (tx, rx) = channel();
         let (reply_tx, reply_rx) = channel();
@@ -285,6 +290,32 @@ impl SceneLogic {
         self.shared.story.lock().expect("сюжет").clone()
     }
 
+    /// Включить или выключить отладочный показ (9.19): формы физики, касания, провода.
+    /// Пока включён, поток логики после каждого шага собирает его и пишет сигналы
+    /// предметов в журнал.
+    pub fn set_debug_view(&self, on: bool) {
+        self.shared.debug_on.store(on, Ordering::Relaxed);
+        if !on {
+            *self.shared.debug_view.lock().expect("отладочный показ") = None;
+        }
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+    }
+
+    pub fn debug_view_on(&self) -> bool {
+        self.shared.debug_on.load(Ordering::Relaxed)
+    }
+
+    /// Последний отладочный показ (`None` — выключен или ещё не собран).
+    pub fn debug_view(&self) -> Option<SceneDebug> {
+        self.shared
+            .debug_view
+            .lock()
+            .expect("отладочный показ")
+            .clone()
+    }
+
     /// Сколько шагов логики сделано.
     pub fn steps(&self) -> u64 {
         self.shared.steps.load(Ordering::Relaxed)
@@ -318,6 +349,8 @@ fn run(
     let mut next = Instant::now() + STEP;
     let mut average_us = 0.0f64;
     let mut input = InputReader::default();
+    // Последний шаг, сигналы которого уже в журнале (отладочный показ).
+    let mut logged = 0u64;
     while !shared.stop.load(Ordering::Relaxed) {
         // Скорость времени: реже или чаще шаги, сам шаг тот же.
         let scale = f64::from_bits(shared.time_scale.load(Ordering::Relaxed));
@@ -359,6 +392,16 @@ fn run(
             let mut frames = shared.frames.lock().expect("снимки логики");
             frames.prev = snapshot.clone();
             frames.cur = snapshot;
+        }
+        if shared.debug_on.load(Ordering::Relaxed)
+            && (changed
+                || shared
+                    .debug_view
+                    .lock()
+                    .expect("отладочный показ")
+                    .is_none())
+        {
+            publish_debug(&mut world, shared, &mut logged);
         }
         if now < next {
             std::thread::park_timeout(next - now);
@@ -412,10 +455,36 @@ fn run(
             frames.prev = std::mem::replace(&mut frames.cur, snapshot);
             frames.cur_at = Instant::now();
         }
+        if shared.debug_on.load(Ordering::Relaxed) {
+            publish_debug(&mut world, shared, &mut logged);
+        }
         shared.steps.store(step_index, Ordering::Relaxed);
         shared.step_us.store(average_us as u64, Ordering::Relaxed);
         next += interval;
     }
+}
+
+/// Отладочный показ (9.19): собрать и положить для окна, новые сигналы — в журнал.
+fn publish_debug(world: &mut SceneWorld, shared: &Shared, logged: &mut u64) {
+    let view = world.debug_view();
+    *shared.debug_view.lock().expect("отладочный показ") = Some(view);
+    let recent = world.recent_signals();
+    let last = recent.last().map_or(0, |r| r.0);
+    if last < *logged {
+        // Новый мир (файл сохранили): шаги считаются заново.
+        *logged = 0;
+    }
+    for (step, name, signal) in recent {
+        if step > *logged {
+            let who = if name.is_empty() {
+                "без имени"
+            } else {
+                &name
+            };
+            tracing::info!("Сигнал: «{who}» — {}", signal.name());
+        }
+    }
+    *logged = (*logged).max(last);
 }
 
 fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
