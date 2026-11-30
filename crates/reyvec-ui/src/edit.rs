@@ -10,6 +10,11 @@
 //!   перебивали его;
 //! - [`remove_modifier`] убирает свой модификатор: снова видно значение из стиля;
 //! - [`set_text`] меняет строку в кавычках у `Text("…")` и `Button("…")`.
+//!
+//! Строение экрана (И.11б): [`insert_block`] ставит новый блок перед блоком, после него
+//! или внутрь (последним), [`remove_block`] убирает блок со всеми его строками,
+//! [`move_block`] переносит, [`duplicate_block`] ставит копию следом. Отступы
+//! подстраиваются под новое место, комментарий в конце строки блока едет с ним.
 
 use std::ops::Range;
 
@@ -36,6 +41,8 @@ pub struct BlockSource {
     pub args: Option<Range<usize>>,
     /// Конец имени, скобок и фигурных скобок блока (без модификаторов).
     pub head_end: usize,
+    /// Что внутри фигурных скобок блока (дети или действия кнопки); `None` — скобок нет.
+    pub body: Option<Range<usize>>,
     pub head_line: usize,
     pub mods: Vec<ModSource>,
     /// Отступ строки, на которой начинается блок.
@@ -50,6 +57,11 @@ pub fn block_at(src: &str, line: u32, column: u32) -> Option<BlockSource> {
     let name_end = s.ident(start)?;
     let kind = src[start..name_end].to_owned();
     let mut at = name_end;
+    // `screen Main { … }`: после слова — имя экрана, потом дети.
+    if kind == "screen" || kind == "layer" {
+        let p = s.skip_space(at);
+        at = s.ident(p)?;
+    }
     let mut args = None;
     let p = s.skip_space(at);
     if s.at(p) == Some('(') {
@@ -58,8 +70,11 @@ pub fn block_at(src: &str, line: u32, column: u32) -> Option<BlockSource> {
         at = close + 1;
     }
     let p = s.skip_space(at);
+    let mut body = None;
     if s.at(p) == Some('{') {
-        at = s.matching(p, '{', '}')? + 1;
+        let close = s.matching(p, '{', '}')?;
+        body = Some(p + 1..close);
+        at = close + 1;
     }
     let head_end = at;
     let mut mods = Vec::new();
@@ -104,6 +119,7 @@ pub fn block_at(src: &str, line: u32, column: u32) -> Option<BlockSource> {
         kind,
         args,
         head_end,
+        body,
         head_line: line_of(src, start),
         mods,
         indent,
@@ -204,6 +220,198 @@ pub fn set_text(src: &str, line: u32, column: u32, text: &str) -> Result<String,
     let mut out = src.to_owned();
     out.replace_range(start..end, &quote(text));
     Ok(out)
+}
+
+/// Куда поставить блок: перед блоком, после него или внутрь последним. Блок задан местом
+/// его имени (строка и столбец, как в [`crate::Pos`]); корень экрана — место слова
+/// `screen`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Before(u32, u32),
+    After(u32, u32),
+    Inside(u32, u32),
+}
+
+/// Сколько отступа у детей блока сверх его собственного.
+const STEP: &str = "    ";
+
+fn end_of(b: &BlockSource) -> usize {
+    b.mods.last().map_or(b.head_end, |m| m.span.end)
+}
+
+fn line_start(src: &str, at: usize) -> usize {
+    src[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
+fn line_end(src: &str, at: usize) -> usize {
+    src[at..].find('\n').map_or(src.len(), |i| at + i)
+}
+
+/// Блок целиком: если он стоит на своих строках — эти строки с переводом строки и
+/// комментарием в конце; иначе — от имени до конца модификаторов.
+pub fn block_range(src: &str, line: u32, column: u32) -> Option<Range<usize>> {
+    let start = offset(src, line, column)?;
+    let b = block_at(src, line, column)?;
+    let end = end_of(&b);
+    let ls = line_start(src, start);
+    let le = line_end(src, end);
+    let tail = src[end..le].trim();
+    if src[ls..start].trim().is_empty() && (tail.is_empty() || tail.starts_with("//")) {
+        Some(ls..(le + 1).min(src.len()))
+    } else {
+        Some(start..end)
+    }
+}
+
+/// Текст блока без отступа его строки (вложенные строки — с отступом относительно блока),
+/// без перевода строки в конце.
+pub fn block_text(src: &str, line: u32, column: u32) -> Result<String, String> {
+    let start = offset(src, line, column).ok_or_else(not_found)?;
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let r = block_range(src, line, column).ok_or_else(not_found)?;
+    let end = if r.start < start { r.end } else { end_of(&b) };
+    let text = src[start..end].trim_end();
+    let lines: Vec<&str> = text
+        .split('\n')
+        .enumerate()
+        .map(|(i, l)| {
+            if i == 0 {
+                l
+            } else {
+                l.strip_prefix(b.indent.as_str()).unwrap_or(l.trim_start())
+            }
+        })
+        .collect();
+    Ok(lines.join("\n"))
+}
+
+/// Текст с отступом `indent` у всех строк, кроме первой (пустые строки — пустые).
+fn reindent(text: &str, indent: &str) -> String {
+    text.split('\n')
+        .enumerate()
+        .map(|(i, l)| {
+            if i == 0 || l.trim().is_empty() {
+                l.trim_end().to_owned()
+            } else {
+                format!("{indent}{}", l.trim_end())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Где и что вставить, чтобы блок `text` встал на место `place`.
+fn insertion(src: &str, place: Place, text: &str) -> Result<(usize, String), String> {
+    match place {
+        Place::Before(line, column) => {
+            let start = offset(src, line, column).ok_or_else(not_found)?;
+            let b = block_at(src, line, column).ok_or_else(not_found)?;
+            let ls = line_start(src, start);
+            let body = reindent(text, &b.indent);
+            if src[ls..start].trim().is_empty() {
+                Ok((ls, format!("{}{body}\n", b.indent)))
+            } else {
+                Ok((start, format!("{body} ")))
+            }
+        }
+        Place::After(line, column) => {
+            let start = offset(src, line, column).ok_or_else(not_found)?;
+            let b = block_at(src, line, column).ok_or_else(not_found)?;
+            let r = block_range(src, line, column).ok_or_else(not_found)?;
+            let body = reindent(text, &b.indent);
+            if r.start < start {
+                let lead = if src[..r.end].ends_with('\n') {
+                    ""
+                } else {
+                    "\n"
+                };
+                Ok((r.end, format!("{lead}{}{body}\n", b.indent)))
+            } else {
+                Ok((end_of(&b), format!(" {body}")))
+            }
+        }
+        Place::Inside(line, column) => {
+            let b = block_at(src, line, column).ok_or_else(not_found)?;
+            let child = format!("{}{STEP}", b.indent);
+            let body = reindent(text, &child);
+            match b.body {
+                Some(r) => {
+                    let close = r.end;
+                    let ls = line_start(src, close);
+                    if ls > r.start && src[ls..close].trim().is_empty() {
+                        Ok((ls, format!("{child}{body}\n")))
+                    } else {
+                        Ok((close, format!("\n{child}{body}\n{}", b.indent)))
+                    }
+                }
+                None => Ok((b.head_end, format!(" {{\n{child}{body}\n{}}}", b.indent))),
+            }
+        }
+    }
+}
+
+/// Новый текст файла и где теперь стоит поставленный блок (место его имени).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub text: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+impl Placed {
+    fn at(text: String, name: usize) -> Self {
+        let ls = line_start(&text, name);
+        let line = text[..name].matches('\n').count() as u32 + 1;
+        let column = text[ls..name].chars().count() as u32 + 1;
+        Self { text, line, column }
+    }
+}
+
+/// Сколько байт в начале вставки до имени блока (пробелы, переводы строк, `{`).
+fn lead(piece: &str) -> usize {
+    piece.len() - piece.trim_start_matches([' ', '\t', '\n', '\r', '{']).len()
+}
+
+/// Ставит блок `text` (например `Text("Привет")`) на место `place`.
+pub fn insert_block(src: &str, place: Place, text: &str) -> Result<Placed, String> {
+    let (at, piece) = insertion(src, place, text)?;
+    let mut out = src.to_owned();
+    out.insert_str(at, &piece);
+    Ok(Placed::at(out, at + lead(&piece)))
+}
+
+/// Убирает блок со всеми вложенными и его модификаторами.
+pub fn remove_block(src: &str, line: u32, column: u32) -> Result<String, String> {
+    let r = block_range(src, line, column).ok_or_else(not_found)?;
+    let mut out = src.to_owned();
+    out.replace_range(r, "");
+    Ok(out)
+}
+
+/// Переносит блок на место `place`. Внутрь самого себя нельзя.
+pub fn move_block(src: &str, line: u32, column: u32, place: Place) -> Result<Placed, String> {
+    let r = block_range(src, line, column).ok_or_else(not_found)?;
+    let text = block_text(src, line, column)?;
+    let (at, piece) = insertion(src, place, &text)?;
+    if at > r.start && at < r.end {
+        return Err("блок нельзя положить внутрь самого себя".into());
+    }
+    let mut out = src.to_owned();
+    if at >= r.end {
+        out.insert_str(at, &piece);
+        out.replace_range(r.clone(), "");
+        Ok(Placed::at(out, at - r.len() + lead(&piece)))
+    } else {
+        out.replace_range(r, "");
+        out.insert_str(at, &piece);
+        Ok(Placed::at(out, at + lead(&piece)))
+    }
+}
+
+/// Копия блока сразу после него.
+pub fn duplicate_block(src: &str, line: u32, column: u32) -> Result<Placed, String> {
+    let text = block_text(src, line, column)?;
+    insert_block(src, Place::After(line, column), &text)
 }
 
 /// Строка в кавычках для файла.
@@ -448,5 +656,101 @@ mod tests {
         assert_eq!(number(0.333), "0.33");
         assert_eq!(hex([255, 165, 74, 255]), "#FFA54A");
         assert_eq!(hex([0, 0, 0, 128]), "#00000080");
+    }
+
+    /// Виды блоков экрана по порядку, со вложенными в скобках.
+    fn shape(src: &str) -> String {
+        fn walk(el: &crate::model::Element) -> String {
+            let kids: Vec<String> = el.children.iter().map(walk).collect();
+            // Надпись кнопки — её внутренний текст, не блок файла.
+            if kids.is_empty() || el.type_name == "Button" {
+                el.type_name.clone()
+            } else {
+                format!("{}({})", el.type_name, kids.join(" "))
+            }
+        }
+        let screen = crate::UiScreen::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        walk(screen.root().unwrap())
+    }
+
+    #[test]
+    fn blocks_are_inserted_removed_moved_and_copied() {
+        assert_eq!(shape(SRC), "Main(Column(Text Button Rect))");
+        // Внутрь корня экрана и внутрь столбца — последним, с отступом.
+        let out = insert_block(SRC, Place::Inside(1, 1), "Text(\"Низ\")")
+            .unwrap()
+            .text;
+        assert!(
+            out.contains("    .class(menu)\n    Text(\"Низ\")\n}"),
+            "{out}"
+        );
+        assert_eq!(shape(&out), "Main(Column(Text Button Rect) Text)");
+        let out = insert_block(SRC, Place::Inside(3, 5), "Row {\n    Text(\"a\")\n}")
+            .unwrap()
+            .text;
+        assert!(
+            out.contains(
+                "        Rect().size(10)\n        Row {\n            Text(\"a\")\n        }\n    }"
+            ),
+            "{out}"
+        );
+        assert_eq!(shape(&out), "Main(Column(Text Button Rect Row(Text)))");
+        // Внутрь блока без скобок: скобки появляются.
+        let out = insert_block(SRC, Place::Inside(8, 9), "Text(\"в\")")
+            .unwrap()
+            .text;
+        assert_eq!(shape(&out), "Main(Column(Text Button Rect(Text)))");
+        // Перед и после.
+        let out = insert_block(SRC, Place::Before(5, 9), "Spacer()")
+            .unwrap()
+            .text;
+        assert_eq!(shape(&out), "Main(Column(Text Spacer Button Rect))");
+        let out = insert_block(SRC, Place::After(5, 9), "Spacer()")
+            .unwrap()
+            .text;
+        assert!(
+            out.contains(".hover { .background(#FF0000) }\n        Spacer()\n"),
+            "{out}"
+        );
+        assert_eq!(shape(&out), "Main(Column(Text Button Spacer Rect))");
+        // Убрать кнопку — уходят и её строки модификаторов.
+        let out = remove_block(SRC, 5, 9).unwrap();
+        assert_eq!(shape(&out), "Main(Column(Text Rect))");
+        assert!(!out.contains("padding") && !out.contains("hover"), "{out}");
+        assert_eq!(out.lines().count(), SRC.lines().count() - 3);
+        // Перенести кнопку в начало и наружу, копия текста — с комментарием.
+        let out = move_block(SRC, 5, 9, Place::Before(4, 9)).unwrap().text;
+        assert_eq!(shape(&out), "Main(Column(Button Text Rect))");
+        let out = move_block(SRC, 8, 9, Place::Inside(1, 1)).unwrap().text;
+        assert_eq!(shape(&out), "Main(Column(Text Button) Rect)");
+        assert!(out.contains("\n    Rect().size(10)\n}"), "{out}");
+        let out = move_block(SRC, 4, 9, Place::After(8, 9)).unwrap().text;
+        assert_eq!(shape(&out), "Main(Column(Button Rect Text))");
+        assert!(out.contains("Text(\"Привет\").font(20)   // заголовок"));
+        assert!(move_block(SRC, 3, 5, Place::Inside(3, 5)).is_err());
+        let out = duplicate_block(SRC, 5, 9).unwrap().text;
+        // Где встал поставленный блок: место его имени.
+        let p = insert_block(SRC, Place::Inside(1, 1), "Text(\"Низ\")").unwrap();
+        assert_eq!((p.line, p.column), (11, 5));
+        let p = move_block(SRC, 4, 9, Place::After(8, 9)).unwrap();
+        assert_eq!(block_at(&p.text, p.line, p.column).unwrap().kind, "Text");
+        let p = move_block(SRC, 8, 9, Place::Before(4, 9)).unwrap();
+        assert_eq!((p.line, p.column), (4, 9));
+        assert_eq!(block_at(&p.text, p.line, p.column).unwrap().kind, "Rect");
+        let p = insert_block(SRC, Place::Inside(8, 9), "Text(\"в\")").unwrap();
+        assert_eq!(block_at(&p.text, p.line, p.column).unwrap().kind, "Text");
+        assert_eq!(shape(&out), "Main(Column(Text Button Button Rect))");
+        // Блок в одной строке с другими.
+        let row = "screen A {\n    Row { Text(\"a\") Text(\"b\") }\n}\n";
+        let out = remove_block(row, 2, 11).unwrap();
+        assert_eq!(shape(&out), "A(Row(Text))");
+        let out = insert_block(row, Place::After(2, 11), "Spacer()")
+            .unwrap()
+            .text;
+        assert_eq!(shape(&out), "A(Row(Text Spacer Text))");
+        let out = insert_block(row, Place::Inside(2, 5), "Spacer()")
+            .unwrap()
+            .text;
+        assert_eq!(shape(&out), "A(Row(Text Text Spacer))");
     }
 }
