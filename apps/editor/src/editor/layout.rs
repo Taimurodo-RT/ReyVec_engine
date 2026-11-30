@@ -22,6 +22,10 @@ pub(crate) enum Tab {
     UiScreens,
     /// Свойства выбранного блока экрана и откуда они взялись (И.5а).
     UiProps,
+    /// Скрипты папки сцены и у каких предметов они стоят (Л.5).
+    Scripts,
+    /// Текст открытого скрипта: редактор кода Luau (Л.5).
+    ScriptText,
     /// Инструмент, который ещё не сделан: название и что в нём будет.
     Soon {
         title: &'static str,
@@ -40,6 +44,8 @@ impl Tab {
             Tab::Profiler => "Профайлер",
             Tab::UiScreens => "Экраны",
             Tab::UiProps => "Свойства элемента",
+            Tab::Scripts => "Скрипты",
+            Tab::ScriptText => "Текст скрипта",
             Tab::Soon { title, .. } => title,
         }
     }
@@ -133,13 +139,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
     Workspace {
         name: LOGIC_WORKSPACE,
         hint: "Поведение: скрипты, физика, управление",
-        left: &[
-            Tab::Hierarchy,
-            soon(
-                "Скрипты",
-                "Скрипты Luau проекта и к каким предметам они привязаны.",
-            ),
-        ],
+        left: &[Tab::Hierarchy, Tab::Scripts],
         right: &[
             Tab::Inspector,
             soon(
@@ -152,7 +152,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
                 "Управление",
                 "Схемы (Консоль, Меню, Игра), действия героя, их кнопки и поведение.",
             ),
-            soon("Текст скрипта", "Редактор скрипта с подсветкой и ошибками."),
+            Tab::ScriptText,
             Tab::Console,
         ],
     },

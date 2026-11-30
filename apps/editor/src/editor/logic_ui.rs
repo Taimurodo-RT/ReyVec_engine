@@ -1,5 +1,5 @@
 //! Карточки «Логики» в инспекторе: готовые детали (Л.2, [`pieces`]), провода (Л.3,
-//! [`wires`]), свойства и метки предмета (Л.1).
+//! [`wires`]), скрипт (Л.5, [`scripts`]), свойства и метки предмета (Л.1).
 //!
 //! Свойства (`props`) — имя → да/нет, число, текст или цвет. Встроенные (`damage`,
 //! `burns`, `grab`, `glow`, `hidden`) исполняет сам движок, остальные читают скрипты:
@@ -8,6 +8,7 @@
 //! файла сцены одной правкой поля, как остальной инспектор.
 
 mod pieces;
+pub(crate) mod scripts;
 pub(crate) mod wires;
 
 use std::collections::BTreeMap;
@@ -265,6 +266,7 @@ pub(crate) fn logic_cards(
     let dialogs = dialogs(ui, file.dir.as_deref());
     pieces::pieces_cards(ui, path, node, editing, &dialogs, actions);
     wires::wires_card(ui, path, node, file, editing, actions);
+    scripts::script_card(ui, path, node, file, editing, actions);
     let salt = Id::unique(("logic-props", path));
     card(ui, "Свойства", |ui| {
         // Новые свойства из этого кадра: одна правка на всё поле.

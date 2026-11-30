@@ -1028,6 +1028,8 @@ impl Editor {
             }
             Action::OpenShape(path) => self.open_shape(path),
             Action::OpenFile(path) => open_in_system(&path, false),
+            Action::OpenScript(path) => self.ui.show_script(&path),
+            Action::Log(text) => self.ui.push_log([(theme::BAD, text)]),
             Action::ShowInFolder(path) => open_in_system(&path, true),
             Action::CloseShape => {
                 // Уровень «Мира» не закрывают: вместо него открывают другой.
