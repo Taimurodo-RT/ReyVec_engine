@@ -1727,6 +1727,13 @@ impl Editor {
             HIDDEN_SCENE_PX,
         ]));
         renderer.set_view_rect(view_rect);
+        // В «Интерфейсе» экран на ровном фоне, без уровня позади (если не попросили уровень).
+        renderer.set_scene_backdrop(
+            self.ui
+                .in_ui_screens()
+                .then(|| self.ui.ui_backdrop())
+                .flatten(),
+        );
         let screen = view_rect
             .filter(|_| self.ui.in_ui_screens() && renderer.view_rect_supported())
             .and_then(|r| self.ui.ui_layer([r[2] as f32, r[3] as f32]));
@@ -1816,8 +1823,9 @@ impl Editor {
         if repeat {
             return;
         }
-        if self.shape.is_some() {
-            // Во «Формах» мышь и клавиши — камере подставки, не герою.
+        if self.shape.is_some() || self.ui.in_ui_screens() {
+            // Во «Формах» мышь и клавиши — камере подставки, в «Интерфейсе» — экрану,
+            // не герою и не уровню.
             return;
         }
         let over_scene = self.ui.viewport_hovered();

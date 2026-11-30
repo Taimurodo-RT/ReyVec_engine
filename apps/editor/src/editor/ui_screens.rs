@@ -7,6 +7,9 @@
 //! выбранного блока и откуда взялось каждое (стиль с файлом и строкой или сам блок).
 //! Файлы перечитываются, когда меняются: правка в VS Code сразу видна здесь.
 //!
+//! Экран показан отдельно от уровня: на ровном фоне, в рамке выбранного размера окна
+//! (16:9, 4:3, телефон…). Галочка «Уровень позади» возвращает уровень под экран.
+//!
 //! Правка мышью (И.5б): в «Свойствах элемента» текст, цвета, шрифт, отступ, скругление,
 //! размер и прозрачность блока. Меняется свой модификатор блока в файле
 //! ([`reyvec_ui::edit`]) — одна строка, остальное как было; «✕» убирает своё значение, и
@@ -47,6 +50,23 @@ enum Edit {
 /// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
 type Edits = Vec<(Edit, bool)>;
 
+/// Размеры окна игры для просмотра экрана: название и стороны (ширина, высота).
+/// `None` — по окну просмотра редактора.
+const FRAMES: [(&str, Option<[f32; 2]>); 7] = [
+    ("По окну редактора", None),
+    ("16:9 — 1920×1080", Some([1920.0, 1080.0])),
+    ("16:10 — 1920×1200", Some([1920.0, 1200.0])),
+    ("4:3 — 1024×768", Some([1024.0, 768.0])),
+    ("21:9 — 2560×1080", Some([2560.0, 1080.0])),
+    ("Телефон лёжа — 2340×1080", Some([2340.0, 1080.0])),
+    ("Телефон стоя — 1080×2340", Some([1080.0, 2340.0])),
+];
+
+/// Ровный фон под экраном (линейный цвет): тёмно-серый, как пустое окно игры.
+const BACKDROP: [f32; 4] = [0.018, 0.02, 0.025, 1.0];
+/// Полоса над экраном: размер окна и фон.
+const BAR_HEIGHT: f32 = 36.0;
+
 /// Слой для видеокарты: список рисования, атлас букв, ключ атласа.
 pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
 
@@ -84,6 +104,10 @@ pub(crate) struct UiScreens {
     files: Vec<String>,
     open: Option<Open>,
     checked: Option<Instant>,
+    /// Выбранный размер окна игры (номер в [`FRAMES`]).
+    frame: usize,
+    /// Рисовать уровень позади экрана (как в игре), а не ровный фон.
+    level_behind: bool,
 }
 
 impl UiScreens {
@@ -193,6 +217,62 @@ impl UiScreens {
                 open.error = Some(e);
             }
         }
+    }
+
+    /// Фон окна просмотра для видеокарты: ровный цвет или `None` — уровень позади.
+    pub(crate) fn backdrop(&self) -> Option<[f32; 4]> {
+        (!self.level_behind).then_some(BACKDROP)
+    }
+
+    /// Полоса над экраном (размер окна, фон) и рамка экрана в `full`: возвращает
+    /// прямоугольник, где движок рисует экран. Поля вокруг рамки закрашены.
+    pub(crate) fn frame_rect(&mut self, ui: &mut Ui, full: Rect) -> Rect {
+        let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_HEIGHT));
+        let area = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+        let rect = fit(area.shrink(GAP_L), FRAMES[self.frame].1).unwrap_or(area);
+        let painter = ui.painter();
+        painter.rect_filled(bar, 0, PANEL);
+        painter.hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(LINE, BORDER));
+        // Поля вокруг рамки: движок рисует только в рамке, остальное — фон редактора.
+        for side in margins(area, rect) {
+            painter.rect_filled(side, 0, BG);
+        }
+        if rect != area {
+            painter.rect_stroke(
+                rect,
+                0,
+                Stroke::new(LINE, BORDER_STRONG),
+                StrokeKind::Outside,
+            );
+        }
+        let (frame, level) = (&mut self.frame, &mut self.level_behind);
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(GAP_L, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.label(RichText::new("Окно игры").size(FONT_SMALL).color(MUTED));
+                egui::ComboBox::from_id_salt("ui_frame")
+                    .selected_text(FRAMES[*frame].0)
+                    .width(220.0)
+                    .height(400.0)
+                    .show_ui(ui, |ui| {
+                        for (i, (name, _)) in FRAMES.iter().enumerate() {
+                            ui.selectable_value(frame, i, *name);
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
+                    );
+                ui.add_space(GAP_L);
+                ui.checkbox(level, "Уровень позади").on_hover_text(
+                    "Показать экран поверх открытого уровня, как в игре. Без галочки — \
+                     ровный фон",
+                );
+            },
+        );
+        rect
     }
 
     /// Слой для видеокарты: экран, разложенный под окно просмотра `size` (пиксели).
@@ -859,6 +939,30 @@ fn title(el: &Element, s: &UiScreen, path: &[usize]) -> String {
     t
 }
 
+/// Самая большая рамка со сторонами `size`, которая влезает в `area`, по центру.
+/// `None` — без рамки (по окну).
+fn fit(area: Rect, size: Option<[f32; 2]>) -> Option<Rect> {
+    let [w, h] = size?;
+    let k = (area.width() / w).min(area.height() / h).max(0.0);
+    Some(Rect::from_center_size(area.center(), vec2(w * k, h * k)))
+}
+
+/// Части `area` вокруг `inner`: сверху, снизу, слева, справа.
+fn margins(area: Rect, inner: Rect) -> [Rect; 4] {
+    [
+        Rect::from_min_max(area.min, pos2(area.right(), inner.top())),
+        Rect::from_min_max(pos2(area.left(), inner.bottom()), area.max),
+        Rect::from_min_max(
+            pos2(area.left(), inner.top()),
+            pos2(inner.left(), inner.bottom()),
+        ),
+        Rect::from_min_max(
+            pos2(inner.right(), inner.top()),
+            pos2(area.right(), inner.bottom()),
+        ),
+    ]
+}
+
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).
 fn screen_height(s: &UiScreen) -> f32 {
     s.root()
@@ -927,6 +1031,22 @@ mod tests {
 
     fn project() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn frame_fits_in_the_view_and_keeps_its_sides() {
+        let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(1000.0, 500.0));
+        assert_eq!(fit(area, None), None);
+        let r = fit(area, Some([1920.0, 1080.0])).unwrap();
+        assert!(
+            (r.height() - 500.0).abs() < 0.01 && (r.width() / r.height() - 16.0 / 9.0).abs() < 0.01
+        );
+        assert_eq!(r.center(), area.center());
+        let r = fit(area, Some([1080.0, 2340.0])).unwrap();
+        assert!(area.contains_rect(r) && r.width() < r.height());
+        // Поля вокруг рамки вместе с ней покрывают всё окно.
+        let sum: f32 = margins(area, r).iter().map(|m| m.area()).sum::<f32>() + r.area();
+        assert!((sum - area.area()).abs() < 1.0);
     }
 
     #[test]
