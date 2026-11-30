@@ -271,6 +271,8 @@ pub(super) struct TouchArea(pub(super) [f64; 2], pub(super) [f64; 2]);
 pub(super) struct ScriptRes {
     pub(super) scripts: reyvec_script::Scripts,
     pub(super) until_check: u32,
+    /// Время скриптов за шаг, мс (сглаженное, 9.20).
+    pub(super) step_ms: f64,
 }
 
 /// Как часто проверять файлы скриптов на правку: раз в столько шагов логики (0,25 с).

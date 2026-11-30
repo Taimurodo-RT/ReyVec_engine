@@ -276,6 +276,9 @@ struct ScriptFile {
 pub type CommandSink = Arc<std::sync::Mutex<Vec<(String, Vec<Value>)>>>;
 
 /// Все скрипты мира.
+/// Сколько закончивших потоков держать про запас.
+const SPARE_THREADS: usize = 16;
+
 pub struct Scripts {
     lua: Lua,
     files: Vec<ScriptFile>,
@@ -295,6 +298,11 @@ pub struct Scripts {
     sleepers: Vec<Sleeper>,
     next_actor: u64,
     names: std::collections::HashMap<u64, String>,
+    /// Закончившие потоки для повторного вызова `update` (9.20): новый поток на каждый
+    /// вызов стоил заметную долю шага.
+    spare: Vec<mlua::Thread>,
+    /// Таблица `hero` для `update`, одна на шаг (9.20), с теми данными, из которых собрана.
+    hero_cache: Option<(HeroIn, Table)>,
 }
 
 impl Default for Scripts {
@@ -357,6 +365,8 @@ impl Scripts {
             sleepers: Vec::new(),
             next_actor: 1,
             names: std::collections::HashMap::new(),
+            spare: Vec::new(),
+            hero_cache: None,
         }
     }
 
@@ -824,8 +834,14 @@ impl Scripts {
                 .any(|s| s.actor == actor.key && s.update);
             let update = self.files[i].update.clone();
             if !asleep && let Some(update) = update {
-                let h = self.hero_table(hero)?;
-                let thread = self.lua.create_thread(update)?;
+                let h = self.step_hero(hero)?;
+                let thread = match self.spare.pop() {
+                    Some(t) => {
+                        t.reset(update)?;
+                        t
+                    }
+                    None => self.lua.create_thread(update)?,
+                };
                 self.resume(actor, i, thread, (me.clone(), h, dt), input.time, true)?;
             } else if update.is_none() && !asleep {
                 return Ok(None);
@@ -886,6 +902,21 @@ impl Scripts {
         }
     }
 
+    /// Таблица `hero` для `update`: одна на всех, пока герой тот же (обычно весь шаг).
+    /// Если скрипт поменял в ней x или y, следующий получит свежую копию.
+    fn step_hero(&mut self, hero: &HeroIn) -> mlua::Result<Table> {
+        if let Some((was, t)) = &self.hero_cache
+            && was == hero
+            && t.raw_get::<f64>("x")? == hero.x
+            && t.raw_get::<f64>("y")? == hero.y
+        {
+            return Ok(t.clone());
+        }
+        let t = self.hero_table(hero)?;
+        self.hero_cache = Some((*hero, t.clone()));
+        Ok(t)
+    }
+
     fn hero_table(&self, hero: &HeroIn) -> mlua::Result<Table> {
         let h = self.lua.create_table()?;
         h.raw_set("x", hero.x)?;
@@ -913,6 +944,12 @@ impl Scripts {
         let got = thread.resume::<Option<f64>>(args);
         self.disarm();
         let secs = got?;
+        if thread.status() == mlua::thread::ThreadStatus::Finished {
+            if self.spare.len() < SPARE_THREADS {
+                self.spare.push(thread);
+            }
+            return Ok(());
+        }
         if thread.status() == mlua::thread::ThreadStatus::Resumable {
             if self.sleepers.len() >= MAX_SLEEPERS {
                 return Err(mlua::Error::runtime(format!(

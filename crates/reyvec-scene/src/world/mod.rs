@@ -168,6 +168,7 @@ impl SceneWorld {
         world.insert_resource(ScriptRes {
             scripts,
             until_check: SCRIPT_CHECK_STEPS,
+            step_ms: 0.0,
         });
         let mut spawner = Spawner {
             world: &mut world,

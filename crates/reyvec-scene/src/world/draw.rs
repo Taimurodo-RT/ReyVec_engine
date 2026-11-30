@@ -199,6 +199,7 @@ pub(super) fn collect(
             reloads: scripts.scripts.reloads,
             errors: scripts.scripts.errors(),
             memory: scripts.scripts.memory(),
+            step_ms: scripts.step_ms,
         },
         physics: phys.extra.stats,
         actions: settings.actions.clone(),

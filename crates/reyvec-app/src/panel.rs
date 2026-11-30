@@ -1513,9 +1513,10 @@ fn physics_text(p: &reyvec_scene::game::physics::PhysicsStats) -> String {
 /// Строка «Скрипты»: файлы, предметы, правки на лету.
 fn scripts_text(s: &reyvec_scene::ScriptInfo) -> String {
     format!(
-        "Скрипты Luau: файлов {}, предметов {}, перечитано после правки {}, память {:.1} МБ",
+        "Скрипты Luau: файлов {}, предметов {}, шаг {:.2} мс, перечитано после правки {}, память {:.1} МБ",
         s.files,
         s.actors,
+        s.step_ms,
         s.reloads,
         s.memory as f64 / (1024.0 * 1024.0)
     )
@@ -2310,6 +2311,7 @@ mod tests {
                 reloads: 1,
                 errors: vec!["жук.luau:3: ожидалось end".into()],
                 memory: 300_000,
+                step_ms: 0.12,
             }),
             physics: Some(reyvec_scene::game::physics::PhysicsStats {
                 bodies: 320,
