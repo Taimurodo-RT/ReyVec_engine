@@ -526,6 +526,11 @@ impl EditorUi {
         WORKSPACES[self.workspace].name == UI_WORKSPACE && !self.files_shown
     }
 
+    /// Фон под экраном «Интерфейса»: ровный цвет или `None` — уровень позади.
+    pub(crate) fn ui_backdrop(&self) -> Option<[f32; 4]> {
+        self.screens.backdrop()
+    }
+
     /// Экран игры для окна просмотра «Интерфейса», разложенный под `size` пикселей.
     pub(crate) fn ui_layer(&mut self, size: [f32; 2]) -> Option<super::ui_screens::Layer<'_>> {
         self.screens.layer(size)
@@ -3539,8 +3544,10 @@ impl EditorUi {
             return self.shape_view(ui, shape);
         }
         if WORKSPACES[self.workspace].name == UI_WORKSPACE {
-            // Экран игры поверх сцены (И.5а): щелчок выбирает блок, камера стоит.
-            let rect = ui.max_rect();
+            // Экран игры отдельно от уровня (на ровном фоне, в рамке размера окна) или
+            // поверх него: щелчок выбирает блок, камера стоит.
+            let full = ui.max_rect();
+            let rect = self.screens.frame_rect(ui, full);
             self.viewport = Some(rect);
             self.viewport_hovered = false;
             let project = self.explorer.project().map(Path::to_path_buf);

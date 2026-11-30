@@ -180,6 +180,9 @@ pub struct WindowRenderer {
     /// Окно просмотра: кадр сцены рисуется только в этом прямоугольнике окна (x, y,
     /// ширина, высота в пикселях), остальное окно — фон под панели.
     view_rect: Option<[u32; 4]>,
+    /// Ровный фон окна просмотра вместо кадра сцены (линейный цвет), см.
+    /// [`Self::set_scene_backdrop`].
+    backdrop: Option<[f32; 4]>,
     snapshot_requested: bool,
     snapshot_pending: Option<PendingSnapshot>,
     snapshot_ready: Option<FrameImage>,
@@ -262,6 +265,7 @@ impl WindowRenderer {
             snapshot_supported: false,
             copy_to_window: false,
             view_rect: None,
+            backdrop: None,
             snapshot_requested: false,
             snapshot_pending: None,
             snapshot_ready: None,
@@ -1316,6 +1320,13 @@ impl WindowRenderer {
         self.view_rect = rect;
     }
 
+    /// Ровный фон в окне просмотра вместо сцены (цвет линейный, RGBA): интерфейс игры
+    /// рисуется на нём, без уровня позади (редактор экранов). `None` — снова сцена.
+    /// Работает только вместе с [`Self::set_view_rect`].
+    pub fn set_scene_backdrop(&mut self, color: Option<[f32; 4]>) {
+        self.backdrop = color;
+    }
+
     /// Умеет ли видеокарта рисовать сцену только в окне просмотра.
     pub fn view_rect_supported(&self) -> bool {
         self.copy_to_window
@@ -1613,6 +1624,9 @@ impl WindowRenderer {
                         let scene =
                             graph.create("окно просмотра", scene_extent, self.format.format);
                         demo.add_passes(&mut graph, &res.bindless, data, scene);
+                        if let Some(color) = self.backdrop {
+                            add_backdrop_pass(&mut graph, scene, color);
+                        }
                         if let (Some(d), Some(r)) = (game_ui_data, self.game_ui.as_ref()) {
                             r.add_pass(&mut graph, &res.bindless, d, scene);
                         }
@@ -2036,6 +2050,31 @@ fn view_rect_in(rect: [u32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
     let w = w.min(size[0] - x);
     let h = h.min(size[1] - y);
     (w > 0 && h > 0).then_some([x, y, w, h])
+}
+
+/// Проход «фон вместо сцены»: кадр сцены заливается ровным цветом `color` (редактор
+/// экранов интерфейса рисует экран без уровня позади).
+fn add_backdrop_pass(graph: &mut RenderGraph<'_>, scene: ImageHandle, color: [f32; 4]) {
+    graph.add_pass(
+        "фон вместо сцены",
+        &[(scene, Access::TransferDst)],
+        move |p| {
+            let range = vk::ImageSubresourceRange::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .level_count(1)
+                .layer_count(1);
+            // SAFETY: граф перевёл кадр сцены в раскладку записи копии.
+            unsafe {
+                p.device.cmd_clear_color_image(
+                    p.cmd,
+                    p.image(scene),
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &vk::ClearColorValue { float32: color },
+                    &[range],
+                );
+            }
+        },
+    );
 }
 
 /// Проход «в окно просмотра»: окно заливается фоном, кадр сцены `scene` копируется в
