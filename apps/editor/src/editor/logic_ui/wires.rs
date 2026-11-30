@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, vec2};
+use egui::{Align2, Color32, FontId, Id, Pos2, Rect, RichText, Shape, Stroke, Ui, vec2};
 use reyvec_scene::{NodeDesc, SceneFile, Signal, WireAction, WireDesc};
 
 use crate::editor::doc::{Change, Edit};
@@ -448,6 +448,7 @@ pub(crate) fn wires_card(
                             egui::ComboBox::from_id_salt(("wire-on", path, i))
                                 .selected_text(signal_title(w.on))
                                 .width(120.0)
+                                .height(520.0)
                                 .show_ui(ui, |ui| {
                                     let rest =
                                         Signal::ALL.into_iter().filter(|s| !signals.contains(s));
@@ -539,6 +540,7 @@ pub(crate) fn wires_card(
                             egui::ComboBox::from_id_salt(("wire-do", path, i))
                                 .selected_text(action_title(w.action))
                                 .width(110.0)
+                                .height(440.0)
                                 .show_ui(ui, |ui| {
                                     for a in ACTIONS {
                                         let ok = fits(a);
@@ -593,11 +595,25 @@ pub(crate) fn wires_card(
         ui.add_enabled_ui(editing, |ui| {
             ui.menu_button("+ Провод", |ui| {
                 ui.label(RichText::new("Кому:").small().color(MUTED));
+                // Поиск по имени: в большой сцене предметов много, список длинный.
+                let find = Id::unique(("wire-find", path));
+                let mut query: String = ui.data(|d| d.get_temp(find)).unwrap_or_default();
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text("найти")
+                        .desired_width(180.0),
+                );
+                if !r.has_focus() && query.is_empty() {
+                    r.request_focus();
+                }
+                ui.data_mut(|d| d.insert_temp(find, query.clone()));
+                let query = query.to_lowercase();
                 egui::ScrollArea::vertical()
                     .max_height(260.0)
                     .show(ui, |ui| {
-                        for n in &names {
+                        for n in names.iter().filter(|n| n.to_lowercase().contains(&query)) {
                             if ui.button(n).clicked() {
+                                ui.data_mut(|d| d.remove_temp::<String>(find));
                                 let target = targets(
                                     file,
                                     path,
