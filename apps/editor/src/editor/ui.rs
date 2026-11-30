@@ -3199,6 +3199,10 @@ impl EditorUi {
             };
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
+            // Имя строки для чтения с экрана (и для теста Л.8, который щёлкает по именам).
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &row.name)
+            });
             let painter = ui.painter().clone();
             if selected {
                 painter.rect(

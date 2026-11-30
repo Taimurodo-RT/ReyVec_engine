@@ -1,0 +1,496 @@
+//! Проверка Л.8: комнату-головоломку собирают мышкой в настоящем интерфейсе редактора.
+//!
+//! Тест рисует редактор без окна (egui), находит кнопки и поля по их надписям (как
+//! программа чтения с экрана — через дерево доступности egui) и щёлкает по ним мышью,
+//! печатает числа с клавиатуры. Правки ложатся в файл сцены тем же путём, что в
+//! редакторе ([`super::apply_to_doc`]). Потом собранная сцена играется в движке.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use egui::accesskit::{Node, Role};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use reyvec_scene::SceneFile;
+
+use super::doc::SceneDoc;
+use super::ui::{EditorUi, Info, PlayState};
+use super::viewport::View;
+
+const W: f32 = 1600.0;
+const H: f32 = 2400.0;
+
+static NO_HIDDEN: std::sync::LazyLock<HashSet<Vec<usize>>> = std::sync::LazyLock::new(HashSet::new);
+
+/// Что нашлось на экране: роль, надпись, значение, место.
+#[derive(Clone, Debug)]
+pub(super) struct Widget {
+    pub role: Role,
+    pub label: String,
+    pub value: String,
+    pub rect: Rect,
+    pub disabled: bool,
+}
+
+fn widget(n: &Node) -> Option<Widget> {
+    let b = n.bounds()?;
+    Some(Widget {
+        role: n.role(),
+        label: n.label().unwrap_or_default().to_owned(),
+        value: n.value().unwrap_or_default().to_owned(),
+        rect: Rect::from_min_max(
+            pos2(b.x0 as f32, b.y0 as f32),
+            pos2(b.x1 as f32, b.y1 as f32),
+        ),
+        disabled: n.is_disabled(),
+    })
+}
+
+/// Редактор без окна, которым управляют мышью и клавишами.
+pub(super) struct Bot {
+    ctx: egui::Context,
+    pub ui: EditorUi,
+    pub doc: SceneDoc,
+    pub view: View,
+    pub widgets: Vec<Widget>,
+    clipboard: Option<String>,
+}
+
+impl Bot {
+    pub fn new(root: &Path, scene: PathBuf, text: String) -> Self {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        super::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let doc = SceneDoc::new(Some(scene), text);
+        let mut ui = EditorUi::new(Some(root));
+        ui.scene_changed(doc.file());
+        let mut bot = Self {
+            ctx,
+            ui,
+            doc,
+            view: View {
+                center: [0.0, 0.0],
+                zoom: 0.25,
+                size: [f64::from(W), f64::from(H)],
+            },
+            widgets: Vec::new(),
+            clipboard: None,
+        };
+        bot.frame(Vec::new());
+        bot.frame(Vec::new());
+        bot
+    }
+
+    pub fn file(&self) -> &SceneFile {
+        self.doc.file().expect("сцена читается")
+    }
+
+    /// Один кадр редактора с событиями `events`; действия интерфейса применяются к сцене.
+    pub fn frame(&mut self, events: Vec<Event>) {
+        let file = self.doc.file().cloned();
+        let info = Info {
+            play: PlayState::Edit,
+            maximized: false,
+            frameless: true,
+            fps: 60.0,
+            frame_ms: 16.0,
+            gpu_ms: None,
+            adapter: "",
+            scene: file.as_ref(),
+            scene_name: "puzzle.ron",
+            error: self.doc.error(),
+            view: Some(self.view),
+            dirty: self.doc.dirty(),
+            can_undo: self.doc.can_undo(),
+            can_redo: self.doc.can_redo(),
+            can_save: false,
+            hidden: &NO_HIDDEN,
+            can_paste: self.clipboard.is_some(),
+            scenes: &[],
+            level: None,
+            can_restore: false,
+            scene_path: None,
+            ejected: false,
+            time_scale: 1.0,
+            simulating: false,
+            shape: None,
+            shape_in_assets: false,
+            controls: None,
+            debug: None,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(W, H))),
+            events,
+            ..Default::default()
+        };
+        let ui = &mut self.ui;
+        let mut out = self.ctx.run_ui(input, |root| ui.draw(root, &info));
+        out.textures_delta.clear();
+        self.widgets = out
+            .platform_output
+            .accesskit_update
+            .map(|u| u.nodes.iter().filter_map(|(_, n)| widget(n)).collect())
+            .unwrap_or_default();
+        for action in self.ui.take_actions() {
+            let before = self.doc.file().map(super::shape);
+            let Some(done) = super::apply_to_doc(&mut self.doc, action, self.clipboard.as_deref())
+            else {
+                continue;
+            };
+            if let Some(t) = done.copied {
+                self.clipboard = Some(t);
+            }
+            if !done.changed {
+                continue;
+            }
+            if self.doc.file().map(super::shape) != before {
+                self.ui.structure_changed();
+                self.ui.select(done.select);
+            }
+            self.ui.scene_changed(self.doc.file());
+        }
+    }
+
+    /// Несколько пустых кадров: интерфейс успокоился.
+    pub fn settle(&mut self) {
+        for _ in 0..3 {
+            self.frame(Vec::new());
+        }
+    }
+
+    /// Все виджеты с надписью или значением `text`.
+    pub fn all(&self, text: &str) -> Vec<Widget> {
+        self.widgets
+            .iter()
+            .filter(|w| w.label == text || w.value == text)
+            .cloned()
+            .collect()
+    }
+
+    /// Единственный (или первый сверху) виджет с надписью `text`.
+    pub fn find(&self, text: &str) -> Widget {
+        let mut all = self.all(text);
+        all.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        all.into_iter().next().unwrap_or_else(|| {
+            let mut seen: Vec<_> = self
+                .widgets
+                .iter()
+                .map(|w| format!("{:?} «{}» «{}»", w.role, w.label, w.value))
+                .collect();
+            seen.sort();
+            seen.dedup();
+            panic!("на экране нет «{text}». Есть:\n{}", seen.join("\n"))
+        })
+    }
+
+    /// Щелчок левой кнопкой в точке `at`.
+    pub fn click_at(&mut self, at: Pos2) {
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.frame(vec![Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.settle();
+    }
+
+    /// Щелчок по виджету с надписью `text`.
+    pub fn click(&mut self, text: &str) {
+        let w = self.find(text);
+        assert!(!w.disabled, "«{text}» недоступна");
+        self.click_at(w.rect.center());
+    }
+
+    /// Печатает `text` в поле, где стоит курсор (старое содержимое — выделено и заменено).
+    pub fn type_text(&mut self, text: &str) {
+        self.frame(vec![Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        self.frame(vec![Event::Text(text.to_owned())]);
+        self.frame(vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.settle();
+    }
+
+    /// Поля чисел в строке с подписью `label` (слева направо).
+    pub fn numbers_right_of(&self, label: &str, nth: usize) -> Vec<Widget> {
+        let mut labels = self.all(label);
+        labels.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let l = labels
+            .get(nth)
+            .unwrap_or_else(|| panic!("нет подписи «{label}» №{nth}"))
+            .clone();
+        let mut out: Vec<Widget> = self
+            .widgets
+            .iter()
+            .filter(|w| w.role == Role::SpinButton)
+            .filter(|w| w.rect.left() > l.rect.left())
+            .filter(|w| (w.rect.center().y - l.rect.center().y).abs() < l.rect.height())
+            .cloned()
+            .collect();
+        out.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+        out
+    }
+
+    /// Вписывает число в поле: щелчок, текст, Enter.
+    pub fn set_number(&mut self, field: &Widget, value: f64) {
+        self.click_at(field.rect.center());
+        self.type_text(&value.to_string());
+    }
+
+    /// Щелчок по пункту открытого меню или списка `text` (не по строке иерархии и не по
+    /// самому списку с таким значением).
+    pub fn pick(&mut self, text: &str) {
+        let mut all: Vec<Widget> = self
+            .widgets
+            .iter()
+            .filter(|w| w.label == text)
+            .filter(|w| !matches!(w.role, Role::ComboBox | Role::ListItem | Role::Label))
+            .cloned()
+            .collect();
+        all.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        if all.is_empty() {
+            let mut seen: Vec<_> = self
+                .widgets
+                .iter()
+                .filter(|w| !matches!(w.role, Role::TextRun | Role::Label))
+                .map(|w| format!("{:?} «{}» «{}» {:?}", w.role, w.label, w.value, w.rect))
+                .collect();
+            seen.sort();
+            panic!("нет пункта «{text}». Есть:\n{}", seen.join("\n"));
+        }
+        let w = all.into_iter().next().unwrap();
+        assert!(!w.disabled, "пункт «{text}» недоступен");
+        self.click_at(w.rect.center());
+    }
+
+    /// Выбирает предмет щелчком по его строке в иерархии.
+    pub fn select(&mut self, name: &str) {
+        let w = self
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::ListItem && w.label == name)
+            .unwrap_or_else(|| panic!("в иерархии нет «{name}»"))
+            .clone();
+        self.click_at(w.rect.center());
+    }
+
+    /// В самом нижнем выпадающем списке со значением `now` выбирает `to` (у нового
+    /// провода его списки — последние в карточке).
+    pub fn choose(&mut self, now: &str, to: &str) {
+        let w = self
+            .widgets
+            .iter()
+            .filter(|w| w.role == Role::ComboBox && w.value == now)
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .unwrap_or_else(|| {
+                let lists: Vec<String> = self
+                    .widgets
+                    .iter()
+                    .filter(|w| w.role == Role::ComboBox)
+                    .map(|w| format!("«{}» {:?}", w.value, w.rect))
+                    .collect();
+                panic!(
+                    "нет списка со значением «{now}». Есть: {}",
+                    lists.join(", ")
+                )
+            })
+            .clone();
+        self.click_at(w.rect.center());
+        self.pick(to);
+    }
+
+    /// Вписывает числа в поля строки с подписью `label`.
+    pub fn numbers(&mut self, label: &str, values: &[Option<f64>]) {
+        for (k, v) in values.iter().enumerate() {
+            let Some(v) = v else { continue };
+            let field = self.numbers_right_of(label, 0)[k].clone();
+            self.set_number(&field, *v);
+        }
+    }
+
+    /// Печатает текст без Enter (в поле, где курсор).
+    pub fn type_only(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.to_owned())]);
+        self.settle();
+    }
+
+    /// «+ Провод» к предмету `to`: имя ищется в поиске меню.
+    pub fn wire(&mut self, to: &str) {
+        self.click("+ Провод");
+        self.type_only(to);
+        self.pick(to);
+    }
+
+    /// Новый пустой предмет из «+» с именем `name`.
+    pub fn new_empty(&mut self, name: &str) {
+        self.click("+");
+        self.pick("Пустой предмет");
+        let field = self
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.value == "предмет")
+            .expect("поле имени нового предмета")
+            .clone();
+        self.click_at(field.rect.center());
+        self.type_text(name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ron_edit;
+    use super::*;
+    use reyvec_scene::{NodeDesc, SceneWorld, ShapeCache};
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn index(file: &SceneFile, name: &str) -> usize {
+        file.nodes
+            .iter()
+            .position(|n| n.name == name)
+            .unwrap_or_else(|| panic!("нет «{name}»"))
+    }
+
+    /// Комната-головоломка без логики: только стены, герой и готовые детали на местах
+    /// (у платформ остаётся путь самой детали).
+    fn without_logic(text: &str, dir: &Path) -> String {
+        let file = SceneFile::parse_in(text, Some(dir)).unwrap();
+        let mut t = text.to_owned();
+        for (name, field) in [
+            ("дальняя плита", "wires"),
+            ("плита у двери", "wires"),
+            ("рычаг", "wires"),
+            ("плот", "path"),
+            ("лифт", "path"),
+            ("шипы", "props"),
+        ] {
+            t = ron_edit::remove_field(&t, &[index(&file, name)], field).unwrap();
+        }
+        let mut gone = [index(&file, "замок"), index(&file, "начало")];
+        gone.sort_unstable();
+        for i in gone.into_iter().rev() {
+            t = ron_edit::remove_node(&t, &[i]).unwrap();
+        }
+        t
+    }
+
+    fn run(w: &mut SceneWorld, from: f64, seconds: f64) -> f64 {
+        let mut t = from;
+        for _ in 0..(seconds * 60.0).round() as usize {
+            t += 1.0 / 60.0;
+            w.update_at(t);
+        }
+        t
+    }
+
+    fn stand(w: &mut SceneWorld, x: f64) {
+        w.set_player_body(reyvec_scene::game::Body::new([x, -0.64]));
+    }
+
+    /// Л.8: вся логика комнаты-головоломки (точка появления, счётчик-замок, провода плит
+    /// и рычага, урон шипов, пути плота и лифта) собрана щелчками и цифрами в «Логике». Сцена
+    /// совпадает с написанной руками и проходится.
+    #[test]
+    fn puzzle_room_logic_is_built_with_the_mouse() {
+        let dir = root().join("scenes");
+        let scene = dir.join("puzzle-room.ron");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let goal = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        let mut bot = Bot::new(&root(), scene, without_logic(&text, &dir));
+        bot.click("Логика");
+
+        // Точка появления — пустой предмет с деталью.
+        bot.new_empty("начало");
+        bot.click("+ Деталь");
+        bot.pick("Точка появления");
+        bot.numbers("Место", &[Some(-5.2), Some(-0.78)]);
+
+        // Счётчик-замок: открылся — дверь открывается.
+        bot.new_empty("замок");
+        bot.numbers("Место", &[Some(-1.4), Some(0.0)]);
+        bot.click("+ Деталь");
+        bot.pick("Счётчик-замок");
+        bot.wire("дверь");
+
+        // Плиты: нажата — плюс один и огонёк, отпущена — минус один и огонёк гаснет.
+        for (plate, lamp) in [("дальняя плита", "огонёк 1"), ("плита у двери", "огонёк 2")]
+        {
+            bot.select(plate);
+            bot.wire("замок");
+            bot.wire("замок");
+            bot.choose("нажата", "отпущена");
+            bot.choose("плюс один", "минус один");
+            bot.wire(lamp);
+            bot.wire(lamp);
+            bot.choose("нажата", "отпущена");
+            bot.choose("показать", "спрятать");
+        }
+
+        // Шипы ранят на 5.
+        bot.select("шипы");
+        bot.click("+ Свойство");
+        bot.pick("Урон");
+        bot.numbers("Урон", &[Some(5.0)]);
+
+        // Плот и лифт — готовая деталь «платформа», путь у неё уже есть: плот ждёт
+        // рычага и едет на 0,8 м вправо, лифт ездит сам на 1,38 м вверх.
+        bot.select("плот");
+        bot.numbers("Точка 2", &[Some(0.8)]);
+        bot.click("едет с начала");
+        bot.select("рычаг");
+        bot.wire("плот");
+        bot.wire("плот");
+        bot.choose("нажата", "отпущена");
+        bot.choose("поехать", "встать");
+        bot.select("лифт");
+        bot.numbers("Точка 2", &[Some(0.0), Some(1.38)]);
+        bot.numbers("Стоит", &[Some(1.2)]);
+
+        // Сцена та же, что написана руками (порядок предметов не важен).
+        let built = bot.file().clone();
+        assert_eq!(built.nodes.len(), goal.nodes.len());
+        for want in &goal.nodes {
+            let got: &NodeDesc = &built.nodes[index(&built, &want.name)];
+            assert_eq!(got, want, "предмет «{}»", want.name);
+        }
+
+        // И проходится: ящик на плиту, герой на дальнюю — дверь открыта; флажок ловит
+        // после шипов.
+        let mut lib = reyvec_vector::ShapeLibrary::new(0.001);
+        let mut w = SceneWorld::new(&built, &mut lib, &mut ShapeCache::new()).unwrap();
+        let mut t = run(&mut w, 0.0, 0.5);
+        assert!((w.player_body().unwrap().pos[0] + 5.2).abs() < 0.01);
+        assert!(w.move_body("ящик", [-1.85, -0.65]));
+        stand(&mut w, -3.2);
+        t = run(&mut w, t, 1.5);
+        assert_eq!(w.counter("замок").unwrap().count, 2);
+        assert_eq!(w.is_hidden("огонёк 1"), Some(false));
+        assert_eq!(w.door("дверь").unwrap().open, 1.0);
+        stand(&mut w, -0.6);
+        t = run(&mut w, t, 0.3);
+        assert_eq!(w.checkpoint("флажок 1"), Some(true));
+        w.set_player_body(reyvec_scene::game::Body::new([1.5, -1.3]));
+        run(&mut w, t, 0.5);
+        let x = w.player_body().unwrap().pos[0];
+        assert!((x + 0.6).abs() < 0.05, "не появился у флажка: {x}");
+    }
+}

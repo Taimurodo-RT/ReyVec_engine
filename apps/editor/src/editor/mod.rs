@@ -34,6 +34,8 @@ mod layout;
 mod logic_ui;
 mod luau_text;
 mod model_params;
+#[cfg(test)]
+mod mouse_build;
 mod outline;
 mod overlay;
 mod parts;
@@ -1343,186 +1345,37 @@ impl Editor {
         let Some(doc) = self.doc.as_mut() else {
             return;
         };
+        if let Action::Save = action {
+            match doc.save() {
+                Ok(()) => {
+                    if let Some(p) = &self.config.scene_file {
+                        files::drop_autosave(p);
+                    }
+                    self.restore = None;
+                    tracing::info!("Сцена сохранена: {}", self.scene_name());
+                }
+                Err(e) => tracing::warn!("Сцена не сохранена: {e}"),
+            }
+            return;
+        }
         let shape_before = doc.file().map(shape);
-        let mut select = None;
-        let structural = |r: Result<Vec<usize>, ron_edit::EditError>,
-                          select: &mut Option<Vec<usize>>| match r {
-            Ok(p) => {
-                *select = Some(p);
-                true
-            }
-            Err(e) => {
-                tracing::warn!("Не вышло: {e}");
-                false
-            }
+        let Some(done) = apply_to_doc(doc, action, self.clipboard.as_deref()) else {
+            return;
         };
-        let now = match action {
-            Action::Copy { path, cut } => {
-                match doc.node_text(&path) {
-                    Ok(t) => {
-                        self.egui_ctx.copy_text(t.clone());
-                        self.clipboard = Some(t);
-                    }
-                    Err(e) => {
-                        tracing::warn!("Не скопировать: {e}");
-                        return;
-                    }
-                }
-                if !cut || !structural(doc.delete(&path).map(|()| Vec::new()), &mut select) {
-                    return;
-                }
-                select = None;
-                true
-            }
-            Action::Paste { after, text } => {
-                let Some(item) = text.or_else(|| self.clipboard.clone()) else {
-                    return;
-                };
-                let (parent, index) = match after.as_deref().and_then(<[usize]>::split_last) {
-                    Some((i, p)) => (p.to_vec(), i + 1),
-                    None => (Vec::new(), usize::MAX),
-                };
-                if !structural(doc.paste(&item, &parent, index), &mut select) {
-                    return;
-                }
-                true
-            }
-            Action::MoveMany(moves) => {
-                if let Err(e) = doc.move_many(&moves) {
-                    tracing::warn!("Не выровнять: {e}");
-                    return;
-                }
-                true
-            }
-            Action::Group(paths) => {
-                if !structural(doc.group(&paths), &mut select) {
-                    return;
-                }
-                true
-            }
-            Action::Ungroup(path) => {
-                if !structural(doc.ungroup(&path), &mut select) {
-                    return;
-                }
-                true
-            }
-            Action::DropAsset { file, at, after } => {
-                let prefab = file
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("ron"));
-                let item = if prefab {
-                    let made = std::fs::read_to_string(&file)
-                        .map_err(|e| ron_edit::EditError(e.to_string()))
-                        .and_then(|t| parts::prefab_item(&t, at));
-                    match made {
-                        Ok(t) => t,
-                        Err(e) => {
-                            tracing::warn!("Заготовка «{}» не читается: {e}", file.display());
-                            return;
-                        }
-                    }
-                } else {
-                    let dir = doc.dir().unwrap_or(std::path::Path::new(".")).to_owned();
-                    parts::picture_item(&dir, &file, at)
-                };
-                let (parent, index) = (Vec::new(), after.map_or(usize::MAX, |p| p[0] + 1));
-                if !structural(doc.paste(&item, &parent, index), &mut select) {
-                    return;
-                }
-                true
-            }
-            Action::Duplicate(path) => {
-                if !structural(doc.duplicate(&path), &mut select) {
-                    return;
-                }
-                true
-            }
-            Action::Delete(path) => {
-                if let Err(e) = doc.delete(&path) {
-                    tracing::warn!("Не удалить: {e}");
-                    return;
-                }
-                true
-            }
-            Action::Move {
-                from,
-                parent,
-                index,
-            } => {
-                if !structural(doc.move_node(&from, &parent, index), &mut select) {
-                    return;
-                }
-                true
-            }
-            Action::AddPart { path, field, item } => {
-                let r = doc.change(|t| ron_edit::insert_item(t, &path, field, usize::MAX, &item));
-                if let Err(e) = r {
-                    tracing::warn!("Часть не добавилась: {e}");
-                    return;
-                }
-                true
-            }
-            Action::RemovePart { path, field, index } => {
-                if let Err(e) = doc.change(|t| ron_edit::remove_item(t, &path, field, index)) {
-                    tracing::warn!("Часть не убралась: {e}");
-                    return;
-                }
-                true
-            }
-            Action::Edit { edit, commit } => {
-                let done = if commit {
-                    doc.commit(&edit)
-                } else {
-                    doc.preview(&edit)
-                };
-                if let Err(e) = done {
-                    tracing::warn!("Правка не легла в файл сцены: {e}");
-                    return;
-                }
-                commit
-            }
-            Action::CancelEdit => {
-                doc.cancel_preview();
-                true
-            }
-            Action::EndEdit => {
-                doc.finish_preview();
-                true
-            }
-            Action::Undo => {
-                if !doc.undo() {
-                    return;
-                }
-                true
-            }
-            Action::Redo => {
-                if !doc.redo() {
-                    return;
-                }
-                true
-            }
-            Action::Save => {
-                match doc.save() {
-                    Ok(()) => {
-                        if let Some(p) = &self.config.scene_file {
-                            files::drop_autosave(p);
-                        }
-                        self.restore = None;
-                        tracing::info!("Сцена сохранена: {}", self.scene_name());
-                    }
-                    Err(e) => tracing::warn!("Сцена не сохранена: {e}"),
-                }
-                return;
-            }
-            _ => return,
-        };
+        if let Some(t) = done.copied {
+            self.egui_ctx.copy_text(t.clone());
+            self.clipboard = Some(t);
+        }
+        if !done.changed {
+            return;
+        }
         if doc.file().map(shape) != shape_before {
             // Номера предметов сдвинулись: скрытые, закреплённые и раскрытые — заново.
             self.hidden.clear();
             self.ui.structure_changed();
-            self.ui.select(select);
+            self.ui.select(done.select);
         }
-        self.doc_changed(now);
+        self.doc_changed(done.now);
     }
 
     /// Файл сцены поменялся на диске: сохранили в блокноте или это наше же сохранение.
@@ -2077,6 +1930,195 @@ fn engine_text(text: &str, hidden: &HashSet<Vec<usize>>) -> String {
         }
     }
     out
+}
+
+/// Что сделала правка сцены: `changed` — файл поменялся, `now` — записать сразу (не
+/// предпросмотр), `select` — что выбрать, `copied` — текст в буфер обмена.
+pub(crate) struct DocDone {
+    pub changed: bool,
+    pub now: bool,
+    pub select: Option<Vec<usize>>,
+    pub copied: Option<String>,
+}
+
+/// Правка сцены из интерфейса (кроме сохранения): то же, что сделает мышка в редакторе.
+/// `None` — ничего не вышло (причина в журнале).
+pub(crate) fn apply_to_doc(
+    doc: &mut SceneDoc,
+    action: Action,
+    clipboard: Option<&str>,
+) -> Option<DocDone> {
+    let mut select = None;
+    let mut copied = None;
+    let structural = |r: Result<Vec<usize>, ron_edit::EditError>,
+                      select: &mut Option<Vec<usize>>| match r {
+        Ok(p) => {
+            *select = Some(p);
+            true
+        }
+        Err(e) => {
+            tracing::warn!("Не вышло: {e}");
+            false
+        }
+    };
+    let now = match action {
+        Action::Copy { path, cut } => {
+            match doc.node_text(&path) {
+                Ok(t) => {
+                    copied = Some(t);
+                }
+                Err(e) => {
+                    tracing::warn!("Не скопировать: {e}");
+                    return None;
+                }
+            }
+            if !cut {
+                return Some(DocDone {
+                    changed: false,
+                    now: false,
+                    select: None,
+                    copied,
+                });
+            }
+            if !structural(doc.delete(&path).map(|()| Vec::new()), &mut select) {
+                return None;
+            }
+            select = None;
+            true
+        }
+        Action::Paste { after, text } => {
+            let item = text.or_else(|| clipboard.map(str::to_owned))?;
+            let (parent, index) = match after.as_deref().and_then(<[usize]>::split_last) {
+                Some((i, p)) => (p.to_vec(), i + 1),
+                None => (Vec::new(), usize::MAX),
+            };
+            if !structural(doc.paste(&item, &parent, index), &mut select) {
+                return None;
+            }
+            true
+        }
+        Action::MoveMany(moves) => {
+            if let Err(e) = doc.move_many(&moves) {
+                tracing::warn!("Не выровнять: {e}");
+                return None;
+            }
+            true
+        }
+        Action::Group(paths) => {
+            if !structural(doc.group(&paths), &mut select) {
+                return None;
+            }
+            true
+        }
+        Action::Ungroup(path) => {
+            if !structural(doc.ungroup(&path), &mut select) {
+                return None;
+            }
+            true
+        }
+        Action::DropAsset { file, at, after } => {
+            let prefab = file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ron"));
+            let item = if prefab {
+                let made = std::fs::read_to_string(&file)
+                    .map_err(|e| ron_edit::EditError(e.to_string()))
+                    .and_then(|t| parts::prefab_item(&t, at));
+                match made {
+                    Ok(t) => t,
+                    Err(e) => {
+                        tracing::warn!("Заготовка «{}» не читается: {e}", file.display());
+                        return None;
+                    }
+                }
+            } else {
+                let dir = doc.dir().unwrap_or(std::path::Path::new(".")).to_owned();
+                parts::picture_item(&dir, &file, at)
+            };
+            let (parent, index) = (Vec::new(), after.map_or(usize::MAX, |p| p[0] + 1));
+            if !structural(doc.paste(&item, &parent, index), &mut select) {
+                return None;
+            }
+            true
+        }
+        Action::Duplicate(path) => {
+            if !structural(doc.duplicate(&path), &mut select) {
+                return None;
+            }
+            true
+        }
+        Action::Delete(path) => {
+            if let Err(e) = doc.delete(&path) {
+                tracing::warn!("Не удалить: {e}");
+                return None;
+            }
+            true
+        }
+        Action::Move {
+            from,
+            parent,
+            index,
+        } => {
+            if !structural(doc.move_node(&from, &parent, index), &mut select) {
+                return None;
+            }
+            true
+        }
+        Action::AddPart { path, field, item } => {
+            let r = doc.change(|t| ron_edit::insert_item(t, &path, field, usize::MAX, &item));
+            if let Err(e) = r {
+                tracing::warn!("Часть не добавилась: {e}");
+                return None;
+            }
+            true
+        }
+        Action::RemovePart { path, field, index } => {
+            if let Err(e) = doc.change(|t| ron_edit::remove_item(t, &path, field, index)) {
+                tracing::warn!("Часть не убралась: {e}");
+                return None;
+            }
+            true
+        }
+        Action::Edit { edit, commit } => {
+            let done = if commit {
+                doc.commit(&edit)
+            } else {
+                doc.preview(&edit)
+            };
+            if let Err(e) = done {
+                tracing::warn!("Правка не легла в файл сцены: {e}");
+                return None;
+            }
+            commit
+        }
+        Action::CancelEdit => {
+            doc.cancel_preview();
+            true
+        }
+        Action::EndEdit => {
+            doc.finish_preview();
+            true
+        }
+        Action::Undo => {
+            if !doc.undo() {
+                return None;
+            }
+            true
+        }
+        Action::Redo => {
+            if !doc.redo() {
+                return None;
+            }
+            true
+        }
+        _ => return None,
+    };
+    Some(DocDone {
+        changed: true,
+        now,
+        select,
+        copied,
+    })
 }
 
 /// Часы анимации сцены (покачивания, круги, вращения): идут, только пока играют или
