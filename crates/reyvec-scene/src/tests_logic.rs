@@ -1596,3 +1596,33 @@ fn talk_names_mistakes() {
         built(r##"(name: "плита", button: (), wires: [(on: Pressed, to: "плита", do: Talk)])"##);
     assert!(e.contains("предмета с разговором"), "{e}");
 }
+
+#[test]
+fn debug_view_shows_hero_plate_wires_and_states() {
+    use reyvec_game::debug_view::DebugKind;
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    let v = w.debug_view();
+    assert_eq!(v.lines.count(DebugKind::Walker), 4, "герой — прямоугольник");
+    assert!(v.lines.count(DebugKind::Sensor) >= 4, "плита");
+    assert!(v.lines.count(DebugKind::Fixed) > 0, "пол уровня");
+    assert!(v.lines.count(DebugKind::Wire) > 0);
+    assert_eq!(v.lines.count(DebugKind::WireLive), 0, "{:?}", v.labels);
+    assert!(v.labels.iter().any(|(_, s)| s == "плита: отпущена"));
+    assert!(v.labels.iter().any(|(_, s)| s == "дверь: закрыта"));
+    // Встал на плиту: провод плиты светится, дверь открывается.
+    stand(&mut w, 2.3, 1.0);
+    t = run(&mut w, t, 0.2);
+    let v = w.debug_view();
+    assert!(v.lines.count(DebugKind::WireLive) > 0);
+    assert!(v.labels.iter().any(|(_, s)| s == "плита: нажата"));
+    assert!(
+        v.labels.iter().any(|(_, s)| s == "дверь: открывается"),
+        "{:?}",
+        v.labels
+    );
+    // Через секунду провод гаснет, дверь открыта.
+    run(&mut w, t, 1.2);
+    let v = w.debug_view();
+    assert!(v.labels.iter().any(|(_, s)| s == "дверь: открыта"));
+}

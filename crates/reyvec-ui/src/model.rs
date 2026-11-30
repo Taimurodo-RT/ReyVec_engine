@@ -329,6 +329,8 @@ pub struct Element {
     /// экране по этому пути ([`crate::UiScreen::set_point`]), блок встаёт над ней серединой
     /// нижнего края. Раскладывается один раз, а точка двигает его каждый кадр.
     pub follow: Option<Follow>,
+    /// У `TextField` (И.10в): подсказка и предел длины.
+    pub field: Option<Field>,
     /// Плавные перемены вида и появление (И.4б).
     pub anim: Anim,
     /// Анимации, которые упомянуты в модификаторах блока (И.6д).
@@ -370,7 +372,23 @@ pub enum Control {
     Slider { from: f32, to: f32, step: f32 },
     /// Переключатель: да или нет.
     Toggle,
+    /// Поле ввода текста (И.10в): строка.
+    Field,
 }
+
+/// Поле ввода `TextField($settings.player.name, hint: tr("…"), max: 16)` (И.10в).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    /// Бледная подсказка, пока поле пустое.
+    pub hint: String,
+    /// Сколько букв можно ввести.
+    pub max: usize,
+    /// Сейчас видна подсказка, а не текст (поле пустое).
+    pub hinted: bool,
+}
+
+/// Букв в поле ввода, если `max:` не написан.
+pub const FIELD_MAX: usize = 64;
 
 /// Действие кнопки: команда движка (`open(Settings)`, `close()`) или функция Luau
 /// рядом с экраном (`new_game()`). Значения посчитаются в момент нажатия: в них могут
@@ -420,8 +438,19 @@ pub struct Screen {
 }
 
 const KINDS: &[&str] = &[
-    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "Text", "Spacer", "Button", "Bar",
-    "Slider", "Toggle",
+    "Column",
+    "Row",
+    "Grid",
+    "Scroll",
+    "Stack",
+    "Rect",
+    "Text",
+    "Spacer",
+    "Button",
+    "Bar",
+    "Slider",
+    "Toggle",
+    "TextField",
 ];
 const MODIFIERS: &[&str] = &[
     "class",
@@ -1363,6 +1392,19 @@ fn replay(el: &mut Element, font: f32, color: Color, states: u8, env: &Env) -> R
         if let Some(parts) = &spec.parts {
             spec.text = joined(parts, &env.data)?;
         }
+        // Поле ввода: что по связи, а пустое — подсказка (или пробел, чтобы у строки
+        // была высота).
+        if let (Some(f), Some(b)) = (&mut el.field, &el.bind) {
+            let value = field_value(&env.data, &b.path);
+            f.hinted = value.is_empty() && !f.hint.is_empty();
+            spec.text = if !value.is_empty() {
+                value
+            } else if f.hinted {
+                f.hint.clone()
+            } else {
+                " ".into()
+            };
+        }
     }
     Ok(())
 }
@@ -1399,6 +1441,16 @@ fn keyframe_looks(el: &mut Element, states: u8, env: &Env) -> Result<(), UiError
     }
     el.frames = frames;
     Ok(())
+}
+
+/// Что сейчас в поле ввода по пути `path`: строка из данных (число — как число), пусто,
+/// если игра ничего не дала.
+pub fn field_value(data: &UiData, path: &str) -> String {
+    match data.get(path) {
+        Some(Value::Text(t)) => t.clone(),
+        Some(Value::Number(n)) => show(&Value::Number(*n)),
+        _ => String::new(),
+    }
 }
 
 /// Текст из кусков и значений по данным игры.
@@ -1878,6 +1930,68 @@ fn control(node: &Node, ctx: &Ctx<'_>) -> Result<Bind, UiError> {
     })
 }
 
+/// `TextField($settings.player.name, hint: tr("settings.name_hint"), max: 16)`: связь,
+/// подсказка и предел длины.
+fn text_field(node: &Node, ctx: &Ctx<'_>) -> Result<(Bind, Field), UiError> {
+    let help = "TextField: связь с данными, подсказка и предел длины, TextField($settings.player.name, hint: tr(\"settings.name_hint\"), max: 16)";
+    let args = ctx.vars.resolve_args(&node.args)?;
+    let Some(Arg {
+        name: None,
+        value: Value::Bind(path),
+        pos,
+    }) = args.first()
+    else {
+        return Err(meaning(node.pos, help));
+    };
+    if !crate::data::is_path(path) {
+        return Err(meaning(
+            *pos,
+            format!("${path}: связь — это путь в данных игры, $settings.… или $game.…"),
+        ));
+    }
+    let mut f = Field {
+        hint: String::new(),
+        max: FIELD_MAX,
+        hinted: false,
+    };
+    for a in &node.args[1..] {
+        match a.name.as_deref() {
+            Some("hint") => {
+                let plain = Arg {
+                    name: None,
+                    ..a.clone()
+                };
+                if !is_words(&plain) {
+                    return Err(meaning(a.pos, help));
+                }
+                let parts = words(&plain, ctx)?;
+                if parts.iter().any(|p| is_live(&p.value)) {
+                    return Err(meaning(
+                        a.pos,
+                        "подсказка поля — без данных игры: hint: tr(\"settings.name_hint\")",
+                    ));
+                }
+                f.hint = joined(&parts, &UiData::default())?;
+            }
+            Some("max") => {
+                let n = number(a, help)?;
+                if !(1.0..=10_000.0).contains(&n) || n.fract() != 0.0 {
+                    return Err(meaning(a.pos, "max: целое число букв от 1, max: 16"));
+                }
+                f.max = n as usize;
+            }
+            _ => return Err(meaning(a.pos, help)),
+        }
+    }
+    Ok((
+        Bind {
+            path: path.clone(),
+            control: Control::Field,
+        },
+        f,
+    ))
+}
+
 /// Анимации, которые упомянуты в модификаторах блока (и в его состояниях): кадры с
 /// переменными блока. Проверяет, что в кадрах только то, что умеет плавно меняться.
 fn motions(script: &[Step], styles: &StyleSet, vars: &Vars) -> Result<Vec<Motion>, UiError> {
@@ -1970,6 +2084,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
     let mut initial = Placement::default();
     let mut patched: Option<Node> = None;
     let mut bind: Option<Bind> = None;
+    let mut field: Option<Field> = None;
     // В фигурных скобках блоки пишутся с большой буквы, действия кнопки — с маленькой:
     // `Button("Настройки") { open(Settings) }`.
     let (mut kids, calls) = match &node.children {
@@ -1985,6 +2100,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
     };
     if let Some(c) = calls.first()
         && kind_name != "Button"
+        && kind_name != "TextField"
     {
         return Err(meaning(
             c.pos,
@@ -2129,7 +2245,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                     '/',
                     Box::new(Value::Number(to - from)),
                 ),
-                Control::Toggle => Value::If(
+                // TextField собирается своей веткой.
+                Control::Toggle | Control::Field => Value::If(
                     path,
                     Box::new(Value::Number(1.0)),
                     Box::new(Value::Number(0.0)),
@@ -2162,6 +2279,32 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             }
             bind = Some(b);
             Kind::Bar
+        }
+        // Поле ввода — текст по связи с рамкой: что в нём, пишет игрок (И.10в).
+        "TextField" => {
+            if kids.is_some() {
+                return Err(meaning(
+                    node.pos,
+                    "у TextField нет вложенных блоков; в { } — что сделать по Enter: TextField($settings.player.name) { save_name() }",
+                ));
+            }
+            let (b, f) = text_field(node, ctx)?;
+            bind = Some(b);
+            field = Some(f);
+            initial.width = Len::Px(320.0);
+            patched = Some(Node {
+                kind: node.kind.clone(),
+                args: Vec::new(),
+                children: None,
+                modifiers: node.modifiers.clone(),
+                pos: node.pos,
+            });
+            Kind::Text(TextSpec {
+                text: " ".into(),
+                parts: None,
+                size: ctx.font,
+                color: ctx.color,
+            })
         }
         _ => unreachable!("имя проверено выше"),
     };
@@ -2200,6 +2343,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         drag: None,
         drop: None,
         follow: None,
+        field,
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),
@@ -2323,6 +2467,7 @@ pub fn screen(
         drag: None,
         drop: None,
         follow: None,
+        field: None,
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),

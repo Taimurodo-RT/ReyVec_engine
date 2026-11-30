@@ -100,6 +100,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         window: None,
         renderer: None,
         panel: None,
+        ime: (false, None),
         last_snapshot: None,
         saving: Vec::new(),
         error: None,
@@ -113,6 +114,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         cursor: None,
         dragging: false,
         grabbing: false,
+        debug_on: false,
         save_reply: None,
         own_actions: std::sync::Arc::default(),
         scene_watcher: None,
@@ -163,6 +165,8 @@ struct App {
     renderer: Option<WindowRenderer>,
     panel: Option<Panel>,
     window: Option<Arc<Window>>,
+    /// IME окна включён для поля ввода интерфейса (И.10в) и где его курсор.
+    ime: (bool, Option<[f32; 4]>),
     /// Имя файла последнего снимка кадра (для панели).
     last_snapshot: Option<String>,
     /// Потоки, которые пишут снимки: перед выходом ждём их, иначе файл оборвётся.
@@ -185,6 +189,8 @@ struct App {
     dragging: bool,
     /// Q зажата в сцене из файла: мышь тащит тело (6.13).
     grabbing: bool,
+    /// Отладочный показ физики и логики (9.19, F6, «физика» в консоли).
+    debug_on: bool,
     /// Ждём ответа потока логики на F5 или F9 (9.12).
     save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Свои действия игры, клавиши которых уже назначены (9.13в): меняются со сценой.
@@ -727,14 +733,47 @@ impl App {
         } else {
             self.close_up = None;
         }
-        // Геймпад: в игру, только пока открыта сцена с героем.
-        let playing = renderer.scene() == DemoScene::File && !self.game_ui.menu_open();
-        renderer.set_game_paused(renderer.scene() == DemoScene::File && self.game_ui.menu_open());
-        self.gamepads.poll(|action, down| {
-            if playing {
-                renderer.game_action(action, down);
+        // Геймпад: в игру, только пока открыта сцена с героем и не открыто меню.
+        let in_file = renderer.scene() == DemoScene::File;
+        let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
+        renderer.set_game_paused(in_file && self.game_ui.menu_open());
+        let mut pad_menu = Vec::new();
+        self.gamepads.poll(
+            |action, down| {
+                if playing {
+                    renderer.game_action(action, down);
+                }
+            },
+            &mut pad_menu,
+            Instant::now(),
+        );
+        // Меню с геймпада (И.12): Start открывает и закрывает, стик выбирает, A — нажать,
+        // B — назад. Меню F3 — раньше паузы: оно поверх.
+        for key in pad_menu {
+            use crate::gamepad::PadMenu;
+            if self.game_ui.capturing() {
+                continue;
             }
-        });
+            if key == PadMenu::Start {
+                if in_file && !self.rui_demo.shown() {
+                    self.game_ui.escape();
+                } else {
+                    self.rui_demo.toggle();
+                }
+                renderer.release_game_input();
+            } else if self.rui_demo.shown() {
+                self.rui_demo.pad(key);
+            } else if in_file && self.game_ui.menu_open() {
+                match key {
+                    PadMenu::Back => self.game_ui.escape(),
+                    _ if self.game_ui.file_menu => self.rui_demo.pause_pad(key),
+                    PadMenu::Up => self.game_ui.menu_key(MenuAction::Up),
+                    PadMenu::Down => self.game_ui.menu_key(MenuAction::Down),
+                    PadMenu::Confirm => self.game_ui.menu_key(MenuAction::Select),
+                    _ => {}
+                }
+            }
+        }
         // Мышь для физики: каждый кадр, потому что камера может ехать за героем.
         if renderer.scene() == DemoScene::File {
             // Меню или консоль забирают клавиши: отпускание Q до нас не дойдёт.
@@ -814,6 +853,9 @@ impl App {
         // Консоль разработчика (6.11): команды набранного в прошлом кадре — потоку
         // логики, его ответы — в журнал.
         run_console(&mut self.game_ui.console, renderer.scene_logic());
+        if let Some(on) = self.game_ui.console.take_physics() {
+            toggle_debug(&mut self.debug_on, &mut self.game_ui, on);
+        }
         // Ответ на F5 / F9 (9.12) — надписью поверх игры и в журнал консоли.
         if let Some(rx) = &self.save_reply
             && let Ok(reply) = rx.try_recv()
@@ -844,6 +886,16 @@ impl App {
             });
             logic.set_aim(aim);
         }
+        // Отладочный показ (9.19): поток логики 2D собирает его, только пока включён и
+        // открыта сцена из файла.
+        if let Some(l) = renderer.scene_logic() {
+            let want = self.debug_on && renderer.scene() == DemoScene::File;
+            if l.debug_view_on() != want {
+                l.set_debug_view(want);
+            }
+        }
+        let debug_frame = self.debug_on.then(|| debug_frame(renderer));
+        let debug_rect = renderer.view_rect();
         let game_view = crate::game_ui::GameView {
             player: renderer.player_stats().map(|p| p.view),
             center: [camera.center.x, camera.center.y],
@@ -953,7 +1005,12 @@ impl App {
                 glow: renderer.glow(),
                 dither: renderer.dither(),
             };
-            panel.frame(window, &info, in_game.then_some((game_ui, &game_view)))
+            panel.frame(
+                window,
+                &info,
+                in_game.then_some((game_ui, &game_view)),
+                debug_frame.as_ref().map(|d| (d, debug_rect)),
+            )
         });
         if self.game_ui.take_quit() {
             return self.close(event_loop);
@@ -1046,6 +1103,33 @@ impl App {
         if let Err(e) = renderer.set_game_ui(&rui) {
             tracing::warn!("интерфейс игры не загрузился на видеокарту: {e}");
         }
+        // Поле ввода (И.10в): IME включён, только пока в него пишут (иначе клавиши игры
+        // ушли бы в набор), и его окно подсказок — у курсора поля.
+        let (typing, caret) = self.rui_demo.ime();
+        let offset = renderer
+            .view_rect()
+            .map_or([0.0, 0.0], |r| [r[0] as f32, r[1] as f32]);
+        let caret = caret.map(|c| {
+            [
+                c[0] + offset[0],
+                c[1] + offset[1],
+                c[2] + offset[0],
+                c[3] + offset[1],
+            ]
+        });
+        if typing != self.ime.0 {
+            window.set_ime_allowed(typing);
+        }
+        if typing
+            && caret != self.ime.1
+            && let Some(c) = caret
+        {
+            window.set_ime_cursor_area(
+                PhysicalPosition::new(f64::from(c[0]), f64::from(c[1])),
+                PhysicalSize::new(f64::from((c[2] - c[0]).max(1.0)), f64::from(c[3] - c[1])),
+            );
+        }
+        self.ime = (typing, caret);
         // Экраны интерфейса в мире (И.7): их просит сцена «3D» (`Screen` в файле сцены).
         let wanted = renderer.space_screens();
         // Мышь по экранам в мире (И.7б): луч из-под мыши каждый кадр — экран мог
@@ -1319,6 +1403,11 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// F6 или «физика» в консоли (9.19): отладочный показ физики и логики.
+    fn toggle_debug_view(&mut self, on: Option<bool>) {
+        toggle_debug(&mut self.debug_on, &mut self.game_ui, on);
     }
 
     /// Взрыв под мышью в сцене из файла (6.13).
@@ -1782,6 +1871,16 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
+                        logical_key: Key::Named(NamedKey::F6),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } => self.toggle_debug_view(None),
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
                         logical_key: Key::Named(NamedKey::F4),
                         state: ElementState::Pressed,
                         repeat: false,
@@ -2171,6 +2270,47 @@ pub fn input_of(event: &WindowEvent) -> Option<(Input, bool, bool)> {
             }
         }
         _ => None,
+    }
+}
+
+/// Включает, выключает (`None` — переключает) отладочный показ и говорит об этом.
+fn toggle_debug(debug_on: &mut bool, ui: &mut crate::game_ui::GameUi, on: Option<bool>) {
+    *debug_on = on.unwrap_or(!*debug_on);
+    let text = if *debug_on {
+        "Показ физики и логики: формы, касания, провода (F6 — спрятать)"
+    } else {
+        "Показ физики и логики спрятан"
+    };
+    ui.toast(text, false);
+    ui.console.say(text);
+}
+
+/// Что показать отладочным показом (9.19) в этом кадре.
+fn debug_frame(renderer: &mut WindowRenderer) -> crate::debug_view::DebugFrame {
+    use crate::debug_view::DebugFrame;
+    match renderer.scene() {
+        DemoScene::File if renderer.level_view() => {
+            DebugFrame::Note("только в плоском виде уровня (F2)".into())
+        }
+        DemoScene::File => match renderer.scene_logic().and_then(|l| l.debug_view()) {
+            Some(view) => {
+                let c = renderer.camera();
+                DebugFrame::Flat {
+                    view,
+                    center: [c.center.x, c.center.y],
+                    zoom: c.zoom,
+                }
+            }
+            None => DebugFrame::Note("собирается…".into()),
+        },
+        DemoScene::Space => match renderer.space_debug() {
+            Ok(view) => DebugFrame::Space {
+                view,
+                camera: renderer.space_camera(),
+            },
+            Err(e) => DebugFrame::Note(format!("мир столкновений не построился: {e}")),
+        },
+        _ => DebugFrame::Note("работает в сцене из файла (N) и в сцене «3D» (I)".into()),
     }
 }
 

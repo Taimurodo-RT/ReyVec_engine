@@ -13,13 +13,17 @@
 //! Шрифт по умолчанию — Inter (лицензия OFL, тот же, что у панели отладки): латиница и
 //! кириллица. Свои шрифты добавляются через [`TextLibrary::add_font`]. Системные шрифты
 //! не читаются: игра должна выглядеть одинаково на любом компьютере.
+//!
+//! Запасные шрифты (И.10б, [`TextLibrary::add_fallback_font`]): буквы, которых нет в
+//! шрифте блока (японские, китайские, арабские), берутся из первого запасного шрифта,
+//! где они есть. Так японский язык игры работает без правки экранов.
 
 mod atlas;
 
 use parley::fontique::Blob;
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, Layout, LayoutContext, LineHeight,
-    PositionedLayoutItem, StyleProperty,
+    Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontFamilyName, Layout,
+    LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
 use reyvec_vector::{Color, TextId};
 use std::sync::Arc;
@@ -82,6 +86,8 @@ pub struct TextBlock {
     pub color: Color,
     /// Шрифт по имени семейства. `None` — Inter.
     pub family: Option<String>,
+    /// Посчитать места курсора между буквами ([`LaidOutText::carets`]): для поля ввода.
+    pub carets: bool,
 }
 
 impl TextBlock {
@@ -95,7 +101,15 @@ impl TextBlock {
             line_height: 1.25,
             color: Color::WHITE,
             family: None,
+            carets: false,
         }
+    }
+
+    /// Посчитать места курсора (для поля ввода текста).
+    #[must_use]
+    pub fn with_carets(mut self) -> Self {
+        self.carets = true;
+        self
     }
 
     #[must_use]
@@ -149,6 +163,21 @@ pub struct LaidOutText {
     /// Сколько получилось строк.
     pub lines: usize,
     pub color: Color,
+    /// Места курсора, если их просили ([`TextBlock::with_carets`]): по одному на каждую
+    /// границу букв по порядку, первый — перед текстом, последний — после.
+    pub carets: Vec<Caret>,
+}
+
+/// Место курсора в тексте.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+    /// Байт текста, перед которым стоит курсор.
+    pub index: usize,
+    /// Где рисовать черту: по горизонтали от левого края блока, сверху и снизу — вниз
+    /// от верха блока (в единицах сцены, как размер шрифта).
+    pub x: f32,
+    pub top: f32,
+    pub bottom: f32,
 }
 
 impl LaidOutText {
@@ -168,6 +197,8 @@ pub struct TextLibrary {
     atlas: GlyphAtlas,
     blocks: Vec<(TextBlock, LaidOutText)>,
     revision: u64,
+    /// Семейства запасных шрифтов по порядку (И.10б).
+    fallbacks: Vec<String>,
 }
 
 impl Default for TextLibrary {
@@ -185,6 +216,7 @@ impl TextLibrary {
             atlas: GlyphAtlas::new(),
             blocks: Vec::new(),
             revision: 0,
+            fallbacks: Vec::new(),
         };
         lib.add_font(INTER.to_vec())
             .expect("встроенный шрифт Inter читается");
@@ -194,16 +226,32 @@ impl TextLibrary {
     /// Добавляет шрифт из файла (OTF, TTF или коллекция). Возвращает имена его семейств
     /// для [`TextBlock::family`].
     pub fn add_font(&mut self, data: Vec<u8>) -> Result<Vec<String>, TextError> {
-        let families = self
-            .fonts
-            .collection
-            .register_fonts(Blob::new(Arc::new(data)), None);
+        self.add_font_shared(Arc::new(data))
+    }
+
+    /// То же, что [`Self::add_font`], без копии данных: один файл шрифта можно отдать
+    /// многим библиотекам (у экрана интерфейса библиотека новая при каждой сборке).
+    pub fn add_font_shared(&mut self, data: Arc<Vec<u8>>) -> Result<Vec<String>, TextError> {
+        let families = self.fonts.collection.register_fonts(Blob::new(data), None);
         let names: Vec<String> = families
             .iter()
             .filter_map(|(id, _)| self.fonts.collection.family_name(*id).map(str::to_owned))
             .collect();
         if names.is_empty() {
             return Err(TextError::BadFont);
+        }
+        Ok(names)
+    }
+
+    /// Добавляет запасной шрифт (И.10б): из него берутся буквы, которых нет в шрифте
+    /// блока и в запасных шрифтах, добавленных раньше. Блоки, разложенные до этого, не
+    /// меняются. Возвращает имена семейств шрифта.
+    pub fn add_fallback_font(&mut self, data: Arc<Vec<u8>>) -> Result<Vec<String>, TextError> {
+        let names = self.add_font_shared(data)?;
+        for n in &names {
+            if !self.fallbacks.contains(n) {
+                self.fallbacks.push(n.clone());
+            }
         }
         Ok(names)
     }
@@ -276,7 +324,17 @@ impl TextLibrary {
             .layouts
             .ranged_builder(&mut self.fonts, &block.text, 1.0, false);
         builder.push_default(StyleProperty::FontSize(LAYOUT_SIZE));
-        builder.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
+        // Шрифт блока, за ним запасные (И.10б): буква берётся из первого, где она есть.
+        let stack: Vec<FontFamilyName<'_>> = std::iter::once(family)
+            .chain(
+                self.fallbacks
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|f| *f != family),
+            )
+            .map(FontFamilyName::named)
+            .collect();
+        builder.push_default(StyleProperty::FontFamily(FontFamily::List(stack.into())));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             block.line_height,
         )));
@@ -328,11 +386,46 @@ impl TextLibrary {
                 }
             }
         }
+        let mut carets = Vec::new();
+        if block.carets {
+            // Границы букв: курсор не встаёт внутрь буквы из нескольких байт.
+            let stops = block
+                .text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(block.text.len()));
+            for index in stops {
+                let affinity = if index == block.text.len() {
+                    Affinity::Upstream
+                } else {
+                    Affinity::Downstream
+                };
+                let at = Cursor::from_byte_index(&layout, index, affinity);
+                // Кластер из нескольких букв (ё из двух знаков): курсор только на его начале.
+                if at.index() != index && index != block.text.len() {
+                    continue;
+                }
+                let r = at.geometry(&layout, 0.0);
+                carets.push(Caret {
+                    index,
+                    x: r.x0 as f32 * scale,
+                    top: r.y0 as f32 * scale,
+                    bottom: r.y1 as f32 * scale,
+                });
+            }
+        }
         // Атлас мог вырасти: блокам нужна новая загрузка, даже если этот пуст.
         self.revision += 1;
         LaidOutText {
+            carets,
             glyphs,
-            bounds: [0.0, -layout.height() * scale, width * scale, 0.0],
+            // Слово длиннее ширины блока не переносится: блок шире, чтобы это было видно.
+            bounds: [
+                0.0,
+                -layout.height() * scale,
+                width.max(layout.width()) * scale,
+                0.0,
+            ],
             lines: layout.len(),
             color: block.color,
         }
@@ -365,6 +458,44 @@ mod tests {
         }
         // Заглавная «П» выше строчной «р»: верх буквы ближе к верху блока.
         assert!(laid.glyphs[0].rect[1] > laid.glyphs[1].rect[1]);
+    }
+
+    #[test]
+    fn carets_stand_between_letters() {
+        let mut lib = TextLibrary::new();
+        let id = lib.add(TextBlock::new("Ёж ok", 0.1).with_carets());
+        let c = &lib.get(id).unwrap().carets;
+        // «Ё» и «ж» по два байта: курсор перед каждой буквой и после последней.
+        let at: Vec<usize> = c.iter().map(|c| c.index).collect();
+        assert_eq!(at, vec![0, 2, 4, 5, 6, 7]);
+        for pair in c.windows(2) {
+            assert!(pair[0].x < pair[1].x, "{c:?}");
+        }
+        assert!(c[0].x.abs() < 1e-3);
+        assert!(c[0].bottom > c[0].top && c[0].bottom <= 0.13);
+        // Без просьбы мест курсора нет, а пустой текст даёт одно.
+        let plain = lib.add(TextBlock::new("ok", 0.1));
+        assert!(lib.get(plain).unwrap().carets.is_empty());
+        let empty = lib.add(TextBlock::new("", 0.1).with_carets());
+        assert_eq!(lib.get(empty).unwrap().carets.len(), 1);
+    }
+
+    #[test]
+    fn missing_letters_come_from_the_fallback_font() {
+        let jp = Arc::new(include_bytes!("../../../ui/fonts/NotoSansJP-ui.ttf").to_vec());
+        let mut lib = TextLibrary::new();
+        // В Inter японских букв нет: без запасного шрифта оба иероглифа — один и тот же
+        // пустой квадрат («нет буквы»).
+        let before = lib.add(TextBlock::new("設定 OK", 0.1));
+        let g = &lib.get(before).unwrap().glyphs;
+        assert_eq!(g[0].uv, g[1].uv);
+        let names = lib.add_fallback_font(jp).unwrap();
+        assert!(!names.is_empty());
+        let after = lib.add(TextBlock::new("設定 OK", 0.1));
+        let g = &lib.get(after).unwrap().glyphs;
+        // Теперь у иероглифов свои буквы из запасного шрифта, «O» и «K» — из Inter.
+        assert_eq!(g.len(), 4, "{names:?}");
+        assert_ne!(g[0].uv, g[1].uv);
     }
 
     #[test]

@@ -683,3 +683,20 @@ fn ccd_rules_fast_ball_and_thin_walls() {
         "правило поменялось — обнови описание"
     );
 }
+
+#[test]
+fn debug_view_shows_box_floor_and_touch() {
+    use crate::debug_view::DebugKind;
+    let mut w = Physics::new(9.3);
+    w.add([0.0, -0.7], 0.0, [0.0, 0.0], &BodyDesc::default());
+    for _ in 0..10 {
+        w.set_solids([floor()]);
+        w.step(DT);
+    }
+    let view = w.debug_lines(0.05);
+    // Ящик — 4 стороны, пол — 4 стороны, плюс касание.
+    assert_eq!(view.count(DebugKind::Moving), 4, "{view:?}");
+    assert_eq!(view.count(DebugKind::Fixed), 4, "{view:?}");
+    assert!(view.count(DebugKind::Contact) > 0);
+    assert_eq!(view.dropped, 0);
+}

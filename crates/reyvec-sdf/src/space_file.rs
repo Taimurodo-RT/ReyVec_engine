@@ -126,6 +126,71 @@ pub struct ObjectEntry {
     /// Провода (9.17б), как в 2D: `(on: Pressed, to: "дверь", do: Open, after: 0.5)`.
     #[serde(default)]
     pub wires: Vec<Wire3Entry>,
+    /// Лента конвейера (9.18): то, что лежит сверху, едет со скоростью `speed` м/с по
+    /// направлению `dir` (в мире, вдоль земли). Провода `Start`, `Stop`, `Toggle`.
+    #[serde(default)]
+    pub belt: Option<Belt3Entry>,
+    /// Мотор (9.18): предмет крутится на `spin` градусов в секунду вокруг X, Y, Z и
+    /// толкает тела. Провода `Start`, `Stop`, `Toggle`.
+    #[serde(default)]
+    pub motor: Option<Motor3Entry>,
+    /// Шарнир (9.18) у тела: висит на оси `axis` через точку `at` (сдвиг от места
+    /// предмета) — калитка, маятник, заслонка.
+    #[serde(default)]
+    pub hinge: Option<Hinge3Entry>,
+}
+
+/// Лента конвейера 3D.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Belt3Entry {
+    pub speed: f32,
+    pub dir: [f32; 3],
+    pub on: bool,
+}
+
+impl Default for Belt3Entry {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            dir: [1.0, 0.0, 0.0],
+            on: true,
+        }
+    }
+}
+
+/// Мотор 3D: градусы в секунду вокруг X, Y, Z и включён ли с начала.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Motor3Entry {
+    pub spin: [f32; 3],
+    pub on: bool,
+}
+
+impl Default for Motor3Entry {
+    fn default() -> Self {
+        Self {
+            spin: [0.0, 90.0, 0.0],
+            on: true,
+        }
+    }
+}
+
+/// Шарнир тела 3D: точка оси (сдвиг от места предмета, в мире) и направление оси.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Hinge3Entry {
+    pub at: [f32; 3],
+    pub axis: [f32; 3],
+}
+
+impl Default for Hinge3Entry {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+        }
+    }
 }
 
 /// Как нажимается кнопка 3D (9.17б).
@@ -180,13 +245,18 @@ pub enum Signal3 {
     Closed,
 }
 
-/// Что провод делает с дверью.
+/// Что провод делает с дверью, лентой или мотором.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Wire3Action {
     Open,
     Close,
-    /// Открыть закрытую, закрыть открытую.
+    /// Открыть закрытую дверь, закрыть открытую; включить стоящую ленту или мотор,
+    /// выключить работающие.
     Toggle,
+    /// Включить ленту или мотор (9.18).
+    Start,
+    /// Выключить ленту или мотор (9.18).
+    Stop,
 }
 
 /// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
@@ -224,22 +294,56 @@ impl Default for BodyEntry {
 /// Кнопки, двери и провода предмета (9.17б): понятные ошибки вместо тихо не работающей
 /// логики.
 fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), String> {
-    let part = o.button.is_some() || o.door.is_some();
+    let kinds = [
+        o.button.is_some(),
+        o.door.is_some(),
+        o.belt.is_some(),
+        o.motor.is_some(),
+    ];
+    let part = kinds.iter().any(|&k| k);
+    if kinds.iter().filter(|&&k| k).count() > 1 {
+        return Err(format!(
+            "{label}: предмет — что-то одно: кнопка, дверь, лента или мотор"
+        ));
+    }
+    if let Some(h) = o.hinge {
+        if o.body.is_none() {
+            return Err(format!(
+                "{label}: шарнир (hinge) бывает только у тела (body)"
+            ));
+        }
+        if !h.at.iter().chain(&h.axis).all(|v| v.is_finite()) || h.axis.iter().all(|v| *v == 0.0) {
+            return Err(format!("{label}: hinge: at и axis — числа, ось не нулевая"));
+        }
+    }
+    if let Some(b) = o.belt
+        && (!b.speed.is_finite()
+            || b.dir.iter().any(|v| !v.is_finite())
+            || b.dir[0] == 0.0 && b.dir[2] == 0.0)
+    {
+        return Err(format!(
+            "{label}: belt: speed — число, dir — направление вдоль земли (x или z не ноль)"
+        ));
+    }
+    if let Some(m) = o.motor
+        && m.spin.iter().any(|v| !v.is_finite())
+    {
+        return Err(format!("{label}: motor: spin — числа"));
+    }
     if part && o.body.is_some() {
         return Err(format!(
-            "{label}: кнопка или дверь не бывает телом физики (body)"
+            "{label}: кнопка, дверь, лента или мотор не бывает телом физики (body)"
         ));
     }
     if part && moves(&o.bob, &o.circle, &o.spin) {
         return Err(format!(
-            "{label}: у кнопки или двери не бывает bob, circle, spin"
+            "{label}: у кнопки, двери, ленты и мотора не бывает bob, circle, spin"
         ));
     }
     if part && matches!(o.shape, Shape3::Plane { .. }) {
-        return Err(format!("{label}: плоскость не бывает кнопкой или дверью"));
-    }
-    if o.button.is_some() && o.door.is_some() {
-        return Err(format!("{label}: предмет — либо кнопка, либо дверь"));
+        return Err(format!(
+            "{label}: плоскость не бывает кнопкой, дверью, лентой или мотором"
+        ));
     }
     if let Some(d) = o.door
         && !(d.time.is_finite() && d.time > 0.0 && d.by.iter().all(|v| v.is_finite()))
@@ -269,9 +373,25 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                     w.to
                 ));
             }
-            [t] if t.door.is_none() => {
+            [t] if t.door.is_none() && t.belt.is_none() && t.motor.is_none() => {
                 return Err(format!(
-                    "{label}: провод к «{}» — это не дверь (door)",
+                    "{label}: провод к «{}» — это не дверь, не лента и не мотор",
+                    w.to
+                ));
+            }
+            [t] if t.door.is_some()
+                && matches!(w.action, Wire3Action::Start | Wire3Action::Stop) =>
+            {
+                return Err(format!(
+                    "{label}: провод к двери «{}» — Open, Close или Toggle",
+                    w.to
+                ));
+            }
+            [t] if t.door.is_none()
+                && matches!(w.action, Wire3Action::Open | Wire3Action::Close) =>
+            {
+                return Err(format!(
+                    "{label}: провод к «{}» — у ленты и мотора Start, Stop или Toggle",
                     w.to
                 ));
             }
@@ -1057,6 +1177,7 @@ impl SpaceScene {
                     || matches!(o.shape, Shape3::Animate { .. })
                     || o.body.is_some()
                     || o.door.is_some()
+                    || o.motor.is_some()
             })
             .count()
             + self
@@ -1087,9 +1208,13 @@ impl SpaceScene {
 
     /// Есть ли в сцене предметы с телом физики (9.15) или кнопки и двери (9.17б).
     pub fn has_bodies(&self) -> bool {
-        self.objects
-            .iter()
-            .any(|o| o.body.is_some() || o.button.is_some() || o.door.is_some())
+        self.objects.iter().any(|o| {
+            o.body.is_some()
+                || o.button.is_some()
+                || o.door.is_some()
+                || o.belt.is_some()
+                || o.motor.is_some()
+        })
     }
 
     /// Предметы и лампы в момент `time` (секунды).

@@ -15,6 +15,7 @@
 //! модели (glTF) телам пока не мешают — они для физики пустое место.
 
 use glam::{EulerRot, Mat3, Quat, Vec3};
+use reyvec_game::debug_view::{DebugKind, DebugLines, Line3};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::shape_mesh::{MeshSettings, mesh_program};
 use reyvec_sdf::space_file::ObjectEntry;
@@ -61,6 +62,8 @@ pub struct SpacePhysics {
     /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
     pending: Vec<(f32, usize, Wire3Action)>,
     events: Vec<Event3>,
+    /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
+    flash: Vec<f32>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
     fixed: usize,
     meshes: usize,
@@ -226,6 +229,18 @@ enum PartKind {
         /// Куда едет: открываться или закрываться.
         opening: bool,
     },
+    /// Лента (9.18): скорость груза, когда включена.
+    Belt {
+        velocity: Vec3,
+        on: bool,
+    },
+    /// Мотор (9.18): где стоит, градусы в секунду и нынешний поворот.
+    Motor {
+        home: Vec3,
+        spin: Vec3,
+        turn: Vec3,
+        on: bool,
+    },
 }
 
 /// Предмет-деталь логики: номер предмета, тело, что это.
@@ -239,12 +254,30 @@ struct Part {
 }
 
 impl Part {
-    fn door_at(&self) -> Option<Vec3> {
+    /// Место и поворот для кадра — у тех, кто двигается (дверь, мотор).
+    fn place(&self) -> Option<(Vec3, [f32; 3])> {
         match self.kind {
             PartKind::Door {
                 home, by, amount, ..
-            } => Some(home + by * amount),
-            PartKind::Button { .. } => None,
+            } => Some((home + by * amount, self.turn)),
+            PartKind::Motor { home, turn, .. } => Some((home, turn.to_array())),
+            PartKind::Button { .. } | PartKind::Belt { .. } => None,
+        }
+    }
+
+    /// Состояние для подписи отладочного показа.
+    fn state(&self) -> &'static str {
+        match self.kind {
+            PartKind::Button { pressed: true, .. } => "нажата",
+            PartKind::Button { .. } => "отпущена",
+            PartKind::Door { amount, .. } if amount >= 1.0 => "открыта",
+            PartKind::Door { amount, .. } if amount <= 0.0 => "закрыта",
+            PartKind::Door { opening: true, .. } => "открывается",
+            PartKind::Door { .. } => "закрывается",
+            PartKind::Belt { on: true, .. } => "едет",
+            PartKind::Belt { .. } => "стоит",
+            PartKind::Motor { on: true, .. } => "крутится",
+            PartKind::Motor { .. } => "стоит",
         }
     }
 
@@ -253,7 +286,8 @@ impl Part {
             PartKind::Door {
                 amount, opening, ..
             } => (opening && amount < 1.0) || (!opening && amount > 0.0),
-            PartKind::Button { .. } => false,
+            PartKind::Motor { spin, on, .. } => on && spin != Vec3::ZERO,
+            PartKind::Button { .. } | PartKind::Belt { .. } => false,
         }
     }
 }
@@ -263,6 +297,17 @@ impl Part {
 pub struct Event3 {
     pub name: String,
     pub signal: Signal3,
+}
+
+/// Сколько секунд провод светится после сигнала в отладочном показе (9.19).
+pub const WIRE_FLASH: f32 = 1.0;
+
+/// Отладочный показ сцены «3D» (9.19): отрезки физики и проводов, подписи деталей.
+#[derive(Clone, Debug, Default)]
+pub struct SpaceDebug {
+    pub lines: DebugLines<Line3>,
+    /// Над деталью логики: где (м) и что написать — имя и состояние.
+    pub labels: Vec<([f32; 3], String)>,
 }
 
 /// Как далеко дотягивается E (9.17б), м от глаз.
@@ -288,6 +333,7 @@ impl SpacePhysics {
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
+            flash: Vec::new(),
             events: Vec::new(),
             fixed: 0,
             meshes: 0,
@@ -309,10 +355,15 @@ impl SpacePhysics {
                     .world
                     .add_body(&d, at.to_array(), xyzw(rot))
                     .map_err(here)?;
+                if let Some(h) = o.hinge {
+                    out.world
+                        .add_hinge(id, (at + Vec3::from(h.at)).to_array(), h.axis)
+                        .map_err(here)?;
+                }
                 out.bodies.push((i, id));
                 continue;
             }
-            if o.button.is_some() || o.door.is_some() {
+            if o.button.is_some() || o.door.is_some() || o.belt.is_some() || o.motor.is_some() {
                 let (shape, local_at, local_rot) = body_shape(&o.shape).map_err(here)?;
                 let door = o.door.map(|d| (d, Vec3::from(d.by)));
                 let start = match door {
@@ -326,22 +377,38 @@ impl SpacePhysics {
                         (local_at.to_array(), xyzw(local_rot)),
                         start.to_array(),
                         xyzw(rot),
-                        door.is_some(),
+                        door.is_some() || o.motor.is_some(),
                     )
                     .map_err(here)?;
-                let kind = match (o.button, door) {
-                    (Some(b), _) => PartKind::Button {
+                let kind = if let Some(b) = o.button {
+                    PartKind::Button {
                         mode: b.mode,
                         pressed: false,
-                    },
-                    (None, Some((d, by))) => PartKind::Door {
+                    }
+                } else if let Some((d, by)) = door {
+                    PartKind::Door {
                         home: at,
                         by,
                         time: d.time,
                         amount: if d.open { 1.0 } else { 0.0 },
                         opening: d.open,
-                    },
-                    (None, None) => unreachable!(),
+                    }
+                } else if let Some(b) = o.belt {
+                    let dir = Vec3::new(b.dir[0], 0.0, b.dir[2]).normalize_or_zero();
+                    let velocity = dir * b.speed;
+                    if b.on {
+                        out.world.set_belt(id, velocity.to_array());
+                    }
+                    PartKind::Belt { velocity, on: b.on }
+                } else if let Some(m) = o.motor {
+                    PartKind::Motor {
+                        home: at,
+                        spin: Vec3::from(m.spin),
+                        turn: Vec3::from(o.turn),
+                        on: m.on,
+                    }
+                } else {
+                    unreachable!()
                 };
                 out.parts.push(Part {
                     object: i,
@@ -410,6 +477,9 @@ impl SpacePhysics {
 
     /// Логика кадра (9.17б): плиты, отложенные провода, двери.
     fn logic(&mut self, dt: f32) {
+        for f in &mut self.flash {
+            *f = (*f - dt).max(0.0);
+        }
         for k in 0..self.parts.len() {
             if let PartKind::Button {
                 mode: Button3Mode::Plate,
@@ -446,6 +516,22 @@ impl SpacePhysics {
         for (target, action) in due {
             self.act(target, action);
         }
+        for part in &mut self.parts {
+            if let PartKind::Motor {
+                home,
+                spin,
+                turn,
+                on: true,
+            } = &mut part.kind
+                && *spin != Vec3::ZERO
+            {
+                // Градусы держим в пределах круга: за долгую игру не растут.
+                *turn = (*turn + *spin * dt).map(|a| a.rem_euclid(360.0));
+                let (at, t) = (*home, *turn);
+                self.world
+                    .move_kinematic_turned(part.id, at.to_array(), xyzw(quat(t.to_array())));
+            }
+        }
         for k in 0..self.parts.len() {
             let part = &mut self.parts[k];
             let PartKind::Door {
@@ -472,7 +558,7 @@ impl SpacePhysics {
                 (false, a) if a <= 0.0 => Some(Signal3::Closed),
                 _ => None,
             };
-            if let Some(at) = part.door_at() {
+            if let Some((at, _)) = part.place() {
                 let id = part.id;
                 self.world.move_kinematic(id, at.to_array());
             }
@@ -488,13 +574,16 @@ impl SpacePhysics {
             name: self.parts[k].name.clone(),
             signal,
         });
+        self.flash.resize(self.wires.len(), 0.0);
         let wires: Vec<_> = self
             .wires
             .iter()
-            .filter(|w| w.0 == k && w.1 == signal)
-            .map(|w| (w.2, w.3, w.4))
+            .enumerate()
+            .filter(|(_, w)| w.0 == k && w.1 == signal)
+            .map(|(n, w)| (n, w.2, w.3, w.4))
             .collect();
-        for (target, action, after) in wires {
+        for (n, target, action, after) in wires {
+            self.flash[n] = WIRE_FLASH;
             if after > 0.0 {
                 self.pending.push((after, target, action));
             } else {
@@ -503,14 +592,23 @@ impl SpacePhysics {
         }
     }
 
-    /// Провод делает `action` с дверью `target`.
+    /// Провод делает `action` с дверью, лентой или мотором `target`.
     fn act(&mut self, target: usize, action: Wire3Action) {
-        if let PartKind::Door { opening, .. } = &mut self.parts[target].kind {
-            *opening = match action {
-                Wire3Action::Open => true,
-                Wire3Action::Close => false,
-                Wire3Action::Toggle => !*opening,
-            };
+        let id = self.parts[target].id;
+        let switch = |on: bool| match action {
+            Wire3Action::Open | Wire3Action::Start => true,
+            Wire3Action::Close | Wire3Action::Stop => false,
+            Wire3Action::Toggle => !on,
+        };
+        match &mut self.parts[target].kind {
+            PartKind::Door { opening, .. } => *opening = switch(*opening),
+            PartKind::Belt { velocity, on } => {
+                *on = switch(*on);
+                let v = if *on { *velocity } else { Vec3::ZERO };
+                self.world.set_belt(id, v.to_array());
+            }
+            PartKind::Motor { on, .. } => *on = switch(*on),
+            PartKind::Button { .. } => {}
         }
     }
 
@@ -536,6 +634,45 @@ impl SpacePhysics {
         }
         self.signal(k, signal);
         Some(self.parts[k].name.clone())
+    }
+
+    /// Отладочный показ (9.19): формы тел ближе `radius` к `eye`, касания, человечек,
+    /// провода логики (только что сработавший светится [`WIRE_FLASH`] секунд) и
+    /// подписи деталей с их состоянием.
+    pub fn debug_view(&self, eye: [f32; 3], radius: f32) -> SpaceDebug {
+        let mut lines = self.world.debug_lines(eye, radius);
+        let at = |k: usize| self.world.place(self.parts[k].id).map(|(p, _)| p);
+        for (n, w) in self.wires.iter().enumerate() {
+            let (Some(a), Some(b)) = (at(w.0), at(w.2)) else {
+                continue;
+            };
+            let live = self.flash.get(n).is_some_and(|&f| f > 0.0);
+            lines.lines.push(Line3 {
+                a,
+                b,
+                kind: if live {
+                    DebugKind::WireLive
+                } else {
+                    DebugKind::Wire
+                },
+            });
+        }
+        let labels = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(k, p)| {
+                let a = at(k)?;
+                let near = Vec3::from_array(a).distance(Vec3::from_array(eye)) <= radius;
+                near.then(|| {
+                    (
+                        [a[0], a[1] + 0.25, a[2]],
+                        format!("{}: {}", p.name, p.state()),
+                    )
+                })
+            })
+            .collect();
+        SpaceDebug { lines, labels }
     }
 
     /// Сигналы деталей с прошлого вызова.
@@ -618,10 +755,11 @@ impl SpacePhysics {
                 })
             })
             .chain(self.parts.iter().filter_map(|p| {
+                let (at, turn) = p.place()?;
                 Some(ObjectPlace {
                     object: p.object,
-                    at: p.door_at()?.to_array(),
-                    turn: p.turn,
+                    at: at.to_array(),
+                    turn,
                     still: !p.moving(),
                 })
             }))
@@ -1098,6 +1236,77 @@ mod tests {
         assert_eq!(p.press([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), None);
     }
 
+    /// 9.18: лента роняет коробки в ящик, кнопка её останавливает, мотор крутит
+    /// мешалку, калитка поворачивается на петлях.
+    #[test]
+    fn conveyor_drops_boxes_into_the_crate() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("conveyor.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        let boxes: Vec<usize> = (1..=8)
+            .map(|k| {
+                s.objects()
+                    .iter()
+                    .position(|o| o.name == format!("коробка {k}"))
+                    .unwrap()
+            })
+            .collect();
+        let in_crate = |p: &SpacePhysics| {
+            boxes
+                .iter()
+                .filter(|&&o| {
+                    let at = p.places().iter().find(|q| q.object == o).unwrap().at;
+                    (2.05..3.8).contains(&at[0]) && at[2].abs() < 0.55 && at[1] < 0.7
+                })
+                .count()
+        };
+        // Кнопка: стоп. За 2 с коробки не сдвигаются.
+        run(&mut p, 1.0);
+        let before = place_of(&p, &s, "коробка 8").at[0];
+        assert_eq!(
+            p.press([-3.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+            Some("кнопка ленты")
+        );
+        run(&mut p, 2.0);
+        let stopped = place_of(&p, &s, "коробка 8").at[0];
+        assert!(
+            (stopped - before).abs() < 0.15,
+            "лента стоит (доезжает по инерции): {before} → {stopped}"
+        );
+        // Ещё раз — поехала: за 10 с все коробки в ящике.
+        p.press([-3.0, 1.0, 2.0], [0.0, 0.0, -1.0]);
+        let turn0 = place_of(&p, &s, "мешалка").turn;
+        run(&mut p, 10.0);
+        let n = in_crate(&p);
+        assert!(n >= 7, "в ящике {n} из 8");
+        // Мешалка крутится (движущаяся), мячи разлетелись.
+        let mixer = place_of(&p, &s, "мешалка");
+        assert!(!mixer.still);
+        assert!(
+            (mixer.turn[1] - turn0[1]).abs() > 1.0,
+            "{turn0:?} → {mixer:?}"
+        );
+        // Калитка: толкнули сбоку — повернулась, но петли на месте.
+        let gate = s
+            .objects()
+            .iter()
+            .position(|o| o.name == "калитка")
+            .unwrap();
+        let k = p.bodies.iter().position(|&(o, _)| o == gate).unwrap();
+        let id = p.bodies[k].1;
+        p.blast([-1.8, 0.6, -1.0], 1.5, 4.0);
+        run(&mut p, 1.5);
+        let at = p.world.place(id).unwrap().0;
+        let hinge = Vec3::new(-2.4, 0.56, -1.6);
+        let d = Vec3::new(at[0], 0.56, at[2]).distance(hinge);
+        assert!((d - 0.4).abs() < 0.05, "держится на петлях: {at:?}");
+        assert!(
+            Vec3::from(at).distance(Vec3::new(-2.0, 0.56, -1.6)) > 0.1,
+            "повернулась: {at:?}"
+        );
+    }
+
     #[test]
     fn wire_mistakes_are_named() {
         let head = r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: ["#;
@@ -1109,7 +1318,7 @@ mod tests {
         let e = bad(
             r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Open)])"#,
         );
-        assert!(e.contains("не дверь"), "{e}");
+        assert!(e.contains("это не дверь"), "{e}");
         let e = bad(
             r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), wires: [(on: Pressed, to: "к", do: Open)])"#,
         );
@@ -1152,5 +1361,44 @@ mod tests {
         ))
         .unwrap_err();
         assert!(e.contains("density"), "{e}");
+    }
+
+    #[test]
+    fn debug_view_lights_the_wire_and_names_states() {
+        let s = scene(
+            r#"(name: "свет", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
+                   button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Open)]),
+               (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
+               (name: "ящик", material: "м", at: (1.0, 0.5, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ())"#,
+        );
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        run(&mut p, 0.1);
+        let eye = [0.0, 1.0, 2.0];
+        let v = p.debug_view(eye, 20.0);
+        assert_eq!(v.lines.count(DebugKind::Wire), 1, "провод молчит");
+        assert_eq!(v.lines.count(DebugKind::WireLive), 0);
+        assert!(v.lines.count(DebugKind::Moving) + v.lines.count(DebugKind::Asleep) >= 12);
+        assert!(v.lines.count(DebugKind::Kinematic) >= 12, "дверь");
+        assert!(
+            v.labels.iter().any(|(_, t)| t == "дверь: закрыта"),
+            "{:?}",
+            v.labels
+        );
+        assert!(v.labels.iter().any(|(_, t)| t == "свет: отпущена"));
+        assert_eq!(p.press(eye, [0.0, 0.0, -1.0]).as_deref(), Some("свет"));
+        run(&mut p, 0.1);
+        let v = p.debug_view(eye, 20.0);
+        assert_eq!(v.lines.count(DebugKind::WireLive), 1, "сигнал прошёл");
+        assert!(
+            v.labels.iter().any(|(_, t)| t == "дверь: открывается"),
+            "{:?}",
+            v.labels
+        );
+        assert!(v.labels.iter().any(|(_, t)| t == "свет: нажата"));
+        // Через секунду провод гаснет.
+        run(&mut p, 1.2);
+        let v = p.debug_view(eye, 20.0);
+        assert_eq!(v.lines.count(DebugKind::WireLive), 0);
+        assert!(v.labels.iter().any(|(_, t)| t == "дверь: открыта"));
     }
 }

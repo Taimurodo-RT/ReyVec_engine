@@ -218,6 +218,8 @@ pub enum DebugCommand {
     Respawn,
     /// Где герой и с какой скоростью.
     Where,
+    /// Последние сигналы предметов (9.19).
+    Signals,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]

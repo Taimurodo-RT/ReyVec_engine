@@ -37,6 +37,7 @@ use crate::assets::{self, MorphTrack};
 
 mod phys;
 
+mod debug;
 mod draw;
 mod parts;
 mod physics;
@@ -54,6 +55,7 @@ use crate::{
     Background, GameEvent, LightKind, NodeDesc, PlayerView, Scene, SceneError, SceneFile,
     SceneLight, SceneObject, ShapeCache, ShapeDesc,
 };
+pub use debug::SceneDebug;
 use draw::*;
 pub use parts::*;
 pub use phys::Pointer;
@@ -438,6 +440,9 @@ impl SceneWorld {
 
     /// Команда консоли разработчика (6.11): что сделано или почему нельзя.
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
+        if *command == DebugCommand::Signals {
+            return Ok(self.signals_text());
+        }
         let mut q = self.world.query::<(&mut Player, &mut Placement)>();
         let Some((mut p, mut place)) = q.iter_mut(&mut self.world).find(|(p, _)| p.controlled)
         else {
@@ -468,6 +473,7 @@ impl SceneWorld {
                 p.health.restore();
                 "герой в начале уровня".into()
             }
+            DebugCommand::Signals => unreachable!("ответ выше"),
             DebugCommand::Where => format!(
                 "герой в ({:.2}, {:.2}), скорость ({:.2}, {:.2}), начало в ({:.2}, {:.2})",
                 p.body.pos[0], p.body.pos[1], p.body.vel[0], p.body.vel[1], p.spawn[0], p.spawn[1]
@@ -551,6 +557,29 @@ impl SceneWorld {
                 (step, name, sig)
             })
             .collect()
+    }
+
+    /// Последние сигналы для консоли (9.19): до 12 строк, свежие внизу.
+    fn signals_text(&mut self) -> String {
+        let list = self.recent_signals();
+        if list.is_empty() {
+            return "сигналов ещё не было".into();
+        }
+        let now = self.world.resource::<Events>().step;
+        let start = list.len().saturating_sub(12);
+        let lines: Vec<String> = list[start..]
+            .iter()
+            .map(|(step, name, sig)| {
+                let ago = now.saturating_sub(*step) as f64 / 60.0;
+                let who = if name.is_empty() {
+                    "без имени"
+                } else {
+                    name
+                };
+                format!("{ago:.1} с назад: «{who}» — {}", sig.name())
+            })
+            .collect();
+        lines.join("\n")
     }
 
     /// Дверь `name` (9.9): насколько открыта (0…1) и открывается ли.

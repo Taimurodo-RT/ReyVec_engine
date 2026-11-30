@@ -31,10 +31,21 @@ screen Demo {
         // Разделитель с завитками — векторный рисунок SVG (И.6в): чёткий в любом окне.
         Rect().height(28).background(shape("images/divider.svg"))
         Text(tr("demo.hint")).class(hint)
-        // Подсказка видна, только когда игрок на клавиатуре.
-        Text(tr("demo.keys")).class(hint)
+        // Подсказки клавиш (видна, только когда игрок на клавиатуре) и кнопок геймпада
+        // (И.12: видна, когда играют геймпадом). Обе в одном месте, друг на друге.
+        Stack {
+            Text(tr("demo.keys")).class(hint)
+                .opacity(0)
+                .when(input: keyboard) { .opacity(1) }
+            Row(spacing: 8, align: center) {
+                Text("A").class(pad, pad_a)
+                Text(tr("pad.select")).class(hint)
+                Text("B").class(pad, pad_b)
+                Text(tr("pad.back")).class(hint)
+            }
             .opacity(0)
-            .when(input: keyboard) { .opacity(1) }
+            .when(input: gamepad) { .opacity(1) }
+        }
 
         Rect().height(8)
 
@@ -87,6 +98,16 @@ screen Settings {
             Text(tr("settings.ui_scale", n: settings.ui.scale * 100))
             Spacer()
             Slider($settings.ui.scale, from: 0.75, to: 1.5, step: 0.05).width(160)
+        }
+        // Поле ввода (И.10в): щёлкните или дойдите Tab и пишите. Японский и китайский —
+        // через IME Windows, слово видно в поле, пока его набирают. Enter — готово.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.name"))
+            Spacer()
+            TextField($settings.player.name, hint: tr("settings.name_hint"), max: 16) {
+                log(settings.player.name)
+            }
+            .width(240)
         }
         // Музыку можно включить и клавишей O: переключатель сдвинется сам.
         Row(spacing: 16, align: center) {

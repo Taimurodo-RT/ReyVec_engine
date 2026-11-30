@@ -571,6 +571,14 @@ impl WindowRenderer {
             .unwrap_or_default()
     }
 
+    /// Отладочный показ сцены «3D» (9.19); ошибка — мир столкновений не построился.
+    pub fn space_debug(&mut self) -> Result<reyvec_scene::space_physics::SpaceDebug, String> {
+        self.demo
+            .as_mut()
+            .ok_or_else(|| "сцена не готова".to_string())?
+            .space_debug()
+    }
+
     /// Где глаза человечка (9.17); `None` — не ходим.
     pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
         self.demo.as_ref().and_then(|d| d.space_walker_eye())

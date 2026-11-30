@@ -31,11 +31,23 @@ use reyvec_script::{CommandSink, Scripts};
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::syntax::Value;
-use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiScreen};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
+use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::controls::MenuAction;
+use crate::gamepad::PadMenu;
+
+/// Стрелка или A геймпада — для экрана интерфейса.
+fn ui_pad(key: PadMenu) -> UiPad {
+    match key {
+        PadMenu::Left => UiPad::Left,
+        PadMenu::Right => UiPad::Right,
+        PadMenu::Up => UiPad::Up,
+        PadMenu::Down => UiPad::Down,
+        PadMenu::Confirm | PadMenu::Back | PadMenu::Start => UiPad::Confirm,
+    }
+}
 use crate::game_ui::{PauseCommand, PauseData};
 
 /// Экраны и подключённые файлы, если папки репозитория нет рядом (собранная программа
@@ -108,7 +120,44 @@ const BUILT_IN_SCRIPT: &str = include_str!("../../../ui/demo.luau");
 const BUILT_IN_LANGS: &[(&str, &str)] = &[
     ("ru", include_str!("../../../ui/lang/ru.ron")),
     ("en", include_str!("../../../ui/lang/en.ron")),
+    ("ja", include_str!("../../../ui/lang/ja.ron")),
 ];
+
+/// Запасной шрифт примера, если папки `ui/fonts` рядом нет (И.10б).
+const BUILT_IN_FONTS: &[&[u8]] = &[include_bytes!("../../../ui/fonts/NotoSansJP-ui.ttf")];
+
+/// Запасные шрифты интерфейса (И.10б): все `*.ttf` и `*.otf` из `ui/fonts` по имени
+/// файла, без папки — вшитые. Читаются один раз за запуск.
+fn fallback_fonts(dir: &Path) -> &'static [std::sync::Arc<Vec<u8>>] {
+    static FONTS: std::sync::OnceLock<Vec<std::sync::Arc<Vec<u8>>>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let folder = dir.join("fonts");
+        let Ok(list) = std::fs::read_dir(&folder) else {
+            return BUILT_IN_FONTS
+                .iter()
+                .map(|f| std::sync::Arc::new(f.to_vec()))
+                .collect();
+        };
+        let mut files: Vec<PathBuf> = list
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("ttf") || x.eq_ignore_ascii_case("otf"))
+            })
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .filter_map(|p| match std::fs::read(&p) {
+                Ok(data) => Some(std::sync::Arc::new(data)),
+                Err(e) => {
+                    tracing::warn!("интерфейс: шрифт {} не прочитать: {e}", p.display());
+                    None
+                }
+            })
+            .collect()
+    })
+}
 
 /// Главный язык: его слова видны, если в другом языке ключа нет.
 const MAIN_LANG: &str = "ru";
@@ -236,6 +285,11 @@ impl Page {
         };
         match loaded {
             Ok(mut screen) => {
+                for font in fallback_fonts(dir) {
+                    if let Err(e) = screen.add_fallback_font(font.clone()) {
+                        tracing::warn!("интерфейс: {e}");
+                    }
+                }
                 let texts = texts(dir);
                 let files: Vec<PathBuf> = match &texts {
                     Ok(t) => t.files().to_vec(),
@@ -444,6 +498,8 @@ pub(crate) struct RuiDemo {
     started: Instant,
     /// Размер интерфейса из «Настроек» (И.10а): 1 — как задумано.
     ui_scale: f32,
+    /// Имя игрока из поля «Имя» в «Настройках» (И.10в).
+    player_name: String,
 }
 
 /// Что кладёт в сумку кнопка «Взять» (по кругу).
@@ -489,6 +545,7 @@ impl RuiDemo {
             machines: None,
             started: Instant::now(),
             ui_scale: 1.0,
+            player_name: String::new(),
         };
         demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
         demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
@@ -522,6 +579,8 @@ impl RuiDemo {
                     }
                     // Размер интерфейса (И.10а): у всех экранов со следующего кадра.
                     ("settings.ui.scale", Value::Number(v)) => self.ui_scale = *v,
+                    // Имя игрока из поля ввода (И.10в): по букве, в консоль — по Enter.
+                    ("settings.player.name", Value::Text(t)) => t.clone_into(&mut self.player_name),
                     (path, v) => {
                         tracing::info!("интерфейс: {path} = {}", reyvec_ui::data::show(v));
                     }
@@ -688,6 +747,11 @@ impl RuiDemo {
     /// F3: показать или спрятать.
     pub(crate) fn toggle(&mut self) {
         self.shown = !self.shown;
+        if !self.shown
+            && let Some(s) = self.demo.screen.as_mut()
+        {
+            s.stop_typing();
+        }
         if self.shown {
             // Файлы могли поменять, пока экран был спрятан.
             self.demo.poll(&self.dir, true, &self.choice);
@@ -724,6 +788,53 @@ impl RuiDemo {
             MenuAction::Back => return,
         };
         if let Some(UiEvent::Click { actions, .. }) = screen.key(k) {
+            self.run_pause(&actions);
+        }
+    }
+
+    /// Меню F3 показано (тогда геймпад — его, а не героя).
+    pub(crate) fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Кнопка геймпада для меню F3 (И.12): стик выбирает, A нажимает, B — назад (из
+    /// главного экрана — спрятать меню).
+    pub(crate) fn pad(&mut self, key: PadMenu) {
+        if !self.shown || self.demo.error.is_some() {
+            return;
+        }
+        let Some(screen) = self.demo.screen.as_mut() else {
+            return;
+        };
+        let event = match key {
+            PadMenu::Back => {
+                screen.set_input("gamepad");
+                if !screen.stop_typing() && !screen.back() {
+                    self.shown = false;
+                }
+                return;
+            }
+            PadMenu::Start => return,
+            k => screen.pad(ui_pad(k)),
+        };
+        if let Some(UiEvent::Click { name, actions }) = event {
+            tracing::info!("интерфейс: нажата кнопка «{name}» (геймпад)");
+            self.run(&actions, None);
+        }
+    }
+
+    /// То же для меню паузы из `ui/pause.rui`; «назад» по нему делает игра сама.
+    pub(crate) fn pause_pad(&mut self, key: PadMenu) {
+        if !self.pause_open || !self.pause.ready() {
+            return;
+        }
+        let Some(screen) = self.pause.screen.as_mut() else {
+            return;
+        };
+        if matches!(key, PadMenu::Back | PadMenu::Start) {
+            return;
+        }
+        if let Some(UiEvent::Click { actions, .. }) = screen.pad(ui_pad(key)) {
             self.run_pause(&actions);
         }
     }
@@ -965,6 +1076,72 @@ impl RuiDemo {
                     None => return false,
                 },
             },
+            // Набор через IME (И.10в): японский, китайский — слово видно в поле, пока
+            // его набирают, а готовое пишется в поле.
+            WindowEvent::Ime(ime) => {
+                match ime {
+                    Ime::Preedit(text, cursor) => {
+                        screen.set_preedit(text, cursor.map(|c| c.0));
+                    }
+                    Ime::Commit(text) => {
+                        screen.type_text(text);
+                    }
+                    Ime::Disabled => screen.set_preedit("", None),
+                    Ime::Enabled => {}
+                }
+                return screen.typing();
+            }
+            // Пишут в поле: клавиши — его, игре и камере ничего (И.10в).
+            WindowEvent::KeyboardInput { event: key, .. } if screen.typing() => {
+                if key.state != ElementState::Pressed {
+                    return true;
+                }
+                let k = match &key.logical_key {
+                    // Esc — ввод закончен, экран остаётся.
+                    Key::Named(NamedKey::Escape) => {
+                        screen.stop_typing();
+                        return true;
+                    }
+                    Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
+                    Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,
+                    Key::Named(NamedKey::ArrowUp) => UiKey::Prev,
+                    Key::Named(NamedKey::ArrowLeft) => UiKey::Left,
+                    Key::Named(NamedKey::ArrowRight) => UiKey::Right,
+                    Key::Named(NamedKey::Enter) => UiKey::Activate,
+                    Key::Named(NamedKey::Backspace) => UiKey::Backspace,
+                    Key::Named(NamedKey::Delete) => UiKey::Delete,
+                    Key::Named(NamedKey::Home) => UiKey::Home,
+                    Key::Named(NamedKey::End) => UiKey::End,
+                    // F1–F12 — песочнице (F3 прячет меню), ввод закончен.
+                    Key::Named(
+                        NamedKey::F1
+                        | NamedKey::F2
+                        | NamedKey::F3
+                        | NamedKey::F4
+                        | NamedKey::F5
+                        | NamedKey::F6
+                        | NamedKey::F7
+                        | NamedKey::F8
+                        | NamedKey::F9
+                        | NamedKey::F10
+                        | NamedKey::F11
+                        | NamedKey::F12,
+                    ) => {
+                        screen.stop_typing();
+                        return false;
+                    }
+                    _ => {
+                        if let Some(text) = &key.text {
+                            screen.type_text(text);
+                        }
+                        return true;
+                    }
+                };
+                match screen.key(k) {
+                    Some(e) => e,
+                    None => return true,
+                }
+            }
             // Esc снимает верхний экран стопки: из «Настроек» — в меню, из меню — в игру.
             WindowEvent::KeyboardInput { event: key, .. }
                 if key.state == ElementState::Pressed
@@ -1056,6 +1233,7 @@ impl RuiDemo {
             s.set_number("settings.audio.volume", f64::from(sound.volume));
             s.set_flag("settings.audio.music", sound.music);
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
+            s.set_text("settings.player.name", &self.player_name);
             show_bag(s, &self.bag);
         }
         for page in [
@@ -1135,6 +1313,15 @@ impl RuiDemo {
 }
 
 impl RuiDemo {
+    /// Пишут ли в поле ввода меню F3 и где его курсор, пиксели картинки (И.10в): игра
+    /// включает IME и ставит окно подсказок IME рядом с курсором.
+    pub(crate) fn ime(&self) -> (bool, Option<[f32; 4]>) {
+        match self.demo.screen.as_ref() {
+            Some(s) if self.shown && s.typing() => (true, s.caret_rect()),
+            _ => (false, None),
+        }
+    }
+
     /// Где мышь в окне (пиксели), если она над окном. По ней игра ищет экран в мире под
     /// мышью ([`Self::world_pointer`]).
     pub(crate) fn cursor(&self) -> Option<[f32; 2]> {
@@ -1523,6 +1710,35 @@ mod tests {
     }
 
     #[test]
+    fn built_in_screens_fit_in_every_language() {
+        // Длинные переводы (И.10б): на каждом экране примера и на каждом языке тексты
+        // влезают в свои места. Японский — из запасного шрифта.
+        let mut problems = Vec::new();
+        for file in ["demo.rui", "hud.rui", "pause.rui", "space.rui", "phone.rui"] {
+            for lang in ["ru", "en", "ja"] {
+                let mut s = built_in(file);
+                for f in BUILT_IN_FONTS {
+                    s.add_fallback_font(std::sync::Arc::new(f.to_vec()))
+                        .unwrap();
+                }
+                s.set_lang(lang).unwrap();
+                let names: Vec<String> = s.names().map(str::to_owned).collect();
+                for name in names {
+                    s.show(&name);
+                    s.advance(10.0);
+                    s.draw([1920.0, 1080.0]);
+                    s.advance(10.0);
+                    s.draw([1920.0, 1080.0]);
+                    for o in s.overflowing() {
+                        problems.push(format!("{file} {name} {lang}: {o}"));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    #[test]
     fn built_in_space_hangs_icons_over_machines_and_hides_walled() {
         let mut s = built_in("space.rui");
         let blocks = |s: &mut UiScreen| -> Vec<[f32; 4]> {
@@ -1759,6 +1975,7 @@ mod tests {
             [
                 "settings.audio.volume",
                 "settings.ui.scale",
+                "settings.player.name",
                 "settings.audio.music"
             ]
         );

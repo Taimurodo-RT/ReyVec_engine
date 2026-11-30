@@ -43,3 +43,8 @@ style Pause {
 style Controls {
     Column.menu { .width(760).enter(right, 0.25) }
 }
+
+// Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
+style pad { .font(16).padding(2, 8).radius(12).color(#FFFFFF) }
+style pad_a { .background(#3E9B4F) }
+style pad_b { .background(#C2453A) }

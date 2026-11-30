@@ -26,6 +26,7 @@ use rapier2d::prelude::*;
 use crate::space::Surface;
 use crate::{Aabb, Collider};
 
+mod debug;
 mod hands;
 mod joints;
 mod soft;

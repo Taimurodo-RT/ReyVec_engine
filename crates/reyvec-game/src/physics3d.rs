@@ -17,6 +17,8 @@ use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
 use rapier3d::parry::shape::{Capsule, Cuboid};
 use rapier3d::prelude::*;
 
+mod debug;
+
 /// Ровный шаг физики, секунды.
 pub const STEP: f32 = 1.0 / 60.0;
 /// Больше стольких шагов за кадр не делаем: физика отстанет, но кадр не развалится.
@@ -183,6 +185,8 @@ struct Walker {
     /// Прыгнуть в ближайший шаг, если стоит на земле.
     jump: bool,
     grounded: bool,
+    /// Лента под ногами везёт со скоростью (9.18), м/с; на шаг.
+    carried: Vector,
 }
 
 impl Walker {
@@ -209,6 +213,8 @@ pub struct Physics3D {
     /// Подвижные тела по порядку добавления.
     moving: Vec<RigidBodyHandle>,
     walkers: Vec<Option<Walker>>,
+    /// Ленты (9.18): тело и скорость, с которой оно везёт лежащее на нём.
+    belts: Vec<(RigidBodyHandle, Vector)>,
     /// Тел логики (двери, кнопки): с ними мир шагает, даже без подвижных тел.
     kinematic: usize,
     /// Время, ещё не отшагнутое (меньше шага).
@@ -239,6 +245,7 @@ impl Physics3D {
             gravity: Vector::new(0.0, -gravity, 0.0),
             moving: Vec::new(),
             walkers: Vec::new(),
+            belts: Vec::new(),
             kinematic: 0,
             left: 0.0,
             steps: 0,
@@ -353,8 +360,13 @@ impl Physics3D {
     /// Стоит ли что-то подвижное (тело или человечек) на теле `id` (9.17б: нажимная
     /// плита): ищет в тонком слое над верхом его коробки.
     pub fn anything_on(&self, id: BodyId3) -> bool {
-        let Some(body) = self.bodies.get(id.0) else {
-            return false;
+        !self.on_top(id.0).is_empty()
+    }
+
+    /// Подвижные тела и человечки в слое 12 см над верхом коробки тела `h`.
+    fn on_top(&self, h: RigidBodyHandle) -> Vec<RigidBodyHandle> {
+        let Some(body) = self.bodies.get(h) else {
+            return Vec::new();
         };
         let mut aabb: Option<Aabb> = None;
         for &c in body.colliders() {
@@ -364,7 +376,7 @@ impl Physics3D {
             }
         }
         let Some(aabb) = aabb else {
-            return false;
+            return Vec::new();
         };
         let half = Vector::new(
             ((aabb.maxs.x - aabb.mins.x) * 0.5 - 0.02).max(0.01),
@@ -383,15 +395,84 @@ impl Physics3D {
             &self.colliders,
             QueryFilter::default()
                 .exclude_sensors()
-                .exclude_rigid_body(id.0),
+                .exclude_rigid_body(h),
         );
-        queries
+        let mut out: Vec<RigidBodyHandle> = queries
             .intersect_shape(Pose::from_translation(center), &slab)
             .filter_map(|(_, c)| c.parent())
-            .any(|p| {
-                self.bodies.get(p).is_some_and(|b| b.is_dynamic())
-                    || self.walkers.iter().flatten().any(|w| w.body == p)
+            .filter(|p| {
+                self.bodies.get(*p).is_some_and(|b| b.is_dynamic())
+                    || self.walkers.iter().flatten().any(|w| w.body == *p)
             })
+            .collect();
+        out.sort_unstable_by_key(|h| h.into_raw_parts());
+        out.dedup();
+        out
+    }
+
+    /// Поставить тело логики сразу с поворотом (9.18: мотор крутит).
+    pub fn move_kinematic_turned(&mut self, id: BodyId3, at: [f32; 3], rot: [f32; 4]) {
+        if let Some(b) = self.bodies.get_mut(id.0) {
+            b.set_next_kinematic_position(Self::pose(at, rot));
+        }
+    }
+
+    /// Лента (9.18): всё подвижное, что лежит на теле `id`, едет со скоростью `velocity`
+    /// (м/с, вдоль земли). Ноль — лента стоит.
+    pub fn set_belt(&mut self, id: BodyId3, velocity: [f32; 3]) {
+        let v = Vector::new(velocity[0], 0.0, velocity[2]);
+        match self.belts.iter_mut().find(|(h, _)| *h == id.0) {
+            Some(b) => b.1 = v,
+            None => self.belts.push((id.0, v)),
+        }
+    }
+
+    /// Шарнир (9.18): подвижное тело `id` висит на оси `axis` через точку мира `point`
+    /// (калитка, маятник, заслонка).
+    pub fn add_hinge(
+        &mut self,
+        id: BodyId3,
+        point: [f32; 3],
+        axis: [f32; 3],
+    ) -> Result<(), String> {
+        let body = self.bodies.get(id.0).ok_or("нет такого тела")?;
+        let p = Vector::new(point[0], point[1], point[2]);
+        let local = body.position().inverse_transform_point(p);
+        let axis_world = Vector::new(axis[0], axis[1], axis[2]).normalize_or(Vector::Y);
+        let local_axis = body.rotation().inverse() * axis_world;
+        // Ось у шарнира одна на оба тела: опору ставим с тем же поворотом, что у тела.
+        let anchor = self.bodies.insert(
+            RigidBodyBuilder::fixed()
+                .pose(Pose::from_parts(p, *body.rotation()))
+                .build(),
+        );
+        let joint = RevoluteJointBuilder::new(local_axis)
+            .local_anchor1(Vector::ZERO)
+            .local_anchor2(local);
+        self.impulse_joints.insert(anchor, id.0, joint, true);
+        Ok(())
+    }
+
+    /// Ленты везут то, что на них лежит: скорость вдоль земли тянется к скорости ленты.
+    fn belts_step(&mut self) {
+        for k in 0..self.belts.len() {
+            let (h, v) = self.belts[k];
+            if v == Vector::ZERO {
+                continue;
+            }
+            for top in self.on_top(h) {
+                if let Some(w) = self.walkers.iter_mut().flatten().find(|w| w.body == top) {
+                    w.carried = v;
+                    continue;
+                }
+                // Скорость вдоль ленты ставится ровно: трение о неподвижное тело ленты
+                // иначе тормозило бы груз (с половиной разницы за шаг — на 20 % медленнее).
+                if let Some(b) = self.bodies.get_mut(top) {
+                    let now = b.linvel();
+                    b.set_linvel(Vector::new(v.x, now.y, v.z), true);
+                }
+            }
+        }
     }
 
     /// Сколько подвижных тел.
@@ -425,6 +506,7 @@ impl Physics3D {
 
     /// Один шаг [`STEP`].
     pub fn step(&mut self) {
+        self.belts_step();
         for k in 0..self.walkers.len() {
             self.walk_step(k);
         }
@@ -519,6 +601,7 @@ impl Physics3D {
             fall: 0.0,
             jump: false,
             grounded: false,
+            carried: Vector::ZERO,
         }));
         WalkerId(self.walkers.len() - 1)
     }
@@ -571,7 +654,8 @@ impl Physics3D {
         }
         w.jump = false;
         w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
-        let desired = w.wish * STEP + Vector::Y * (w.fall * STEP);
+        let desired = (w.wish + w.carried) * STEP + Vector::Y * (w.fall * STEP);
+        w.carried = Vector::ZERO;
         let controller = KinematicCharacterController {
             offset: CharacterLength::Absolute(0.01),
             autostep: Some(CharacterAutostep {
@@ -799,5 +883,103 @@ mod tests {
         assert!(feet[0] > 2.0 && feet[0] < at[0], "идёт за ней: {feet:?}");
         w.remove_walker(id);
         assert!(w.walker_feet(id).is_none());
+    }
+
+    #[test]
+    fn belt_carries_a_box_and_the_walker() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let belt = w
+            .add_part(
+                &Shape3D::Cuboid {
+                    half: [3.0, 0.1, 0.4],
+                },
+                ([0.0; 3], NO_TURN),
+                [0.0, 0.5, 0.0],
+                NO_TURN,
+                false,
+            )
+            .unwrap();
+        let crate_id = w
+            .add_body(
+                &Body3D::new(Shape3D::Cuboid { half: [0.15; 3] }),
+                [-2.0, 0.8, 0.0],
+                NO_TURN,
+            )
+            .unwrap();
+        for _ in 0..60 {
+            w.step();
+        }
+        w.set_belt(belt, [1.0, 0.0, 0.0]);
+        for _ in 0..120 {
+            w.step();
+        }
+        let (at, _) = w.place(crate_id).unwrap();
+        assert!((at[0] - 0.0).abs() < 0.25, "проехал 2 м за 2 с: {at:?}");
+        // Дальше конца ленты (x = 3) — падает на пол.
+        for _ in 0..300 {
+            w.step();
+        }
+        let (at, _) = w.place(crate_id).unwrap();
+        assert!(at[0] > 3.0 && at[1] < 0.3, "съехал с ленты на пол: {at:?}");
+        // Человечек стоит на ленте и едет.
+        let man = w.add_walker([-2.0, 0.65, 0.0], WalkerSize::default());
+        walk_for(&mut w, man, [0.0; 3], 1.0);
+        let (feet, _) = w.walker_feet(man).unwrap();
+        assert!(feet[0] > -1.3, "лента везёт человечка: {feet:?}");
+    }
+
+    #[test]
+    fn hinged_flap_swings_down() {
+        let mut w = Physics3D::new(9.81);
+        // Заслонка 1 × 0,05 × 0,5 вбок от оси Z в (0, 2, 0): падает и висит вниз.
+        let flap = w
+            .add_body(
+                &Body3D::new(Shape3D::Cuboid {
+                    half: [0.5, 0.025, 0.25],
+                }),
+                [0.5, 2.0, 0.0],
+                NO_TURN,
+            )
+            .unwrap();
+        w.add_hinge(flap, [0.0, 2.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+        let mut low = f32::MAX;
+        for _ in 0..240 {
+            w.step();
+            low = low.min(w.place(flap).unwrap().0[1]);
+        }
+        let (at, _) = w.place(flap).unwrap();
+        assert!(low < 1.6, "качнулась вниз: {low}");
+        let d = ((at[0]).powi(2) + (at[1] - 2.0).powi(2)).sqrt();
+        assert!((d - 0.5).abs() < 0.03, "держится на оси: {at:?}");
+        assert!(at[2].abs() < 0.01);
+    }
+
+    #[test]
+    fn debug_view_shows_shapes_contacts_and_skips_far_bodies() {
+        use crate::debug_view::DebugKind;
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let shape = Body3D::new(Shape3D::Cuboid { half: [0.2; 3] });
+        let near = w.add_body(&shape, [0.0, 0.2, 0.0], NO_TURN).unwrap();
+        w.add_body(&shape, [50.0, 0.2, 0.0], NO_TURN).unwrap();
+        w.add_walker([2.0, 0.0, 0.0], WalkerSize::default());
+        for _ in 0..5 {
+            w.advance(STEP);
+        }
+        let view = w.debug_lines([0.0, 1.5, 3.0], 20.0);
+        // Коробка — 12 рёбер, движется (ещё не уснула), касается пола.
+        assert_eq!(view.count(DebugKind::Moving), 12, "{view:?}");
+        assert!(view.count(DebugKind::Contact) > 0);
+        assert!(view.count(DebugKind::Fixed) > 0, "пол виден");
+        assert!(view.count(DebugKind::Walker) > 0, "человечек виден");
+        assert_eq!(view.dropped, 1, "дальняя коробка не показана");
+        // Коробка уснула — тот же вид «уснуло».
+        for _ in 0..300 {
+            w.advance(STEP);
+        }
+        assert!(w.sleeping(near));
+        let view = w.debug_lines([0.0, 1.5, 3.0], 20.0);
+        assert_eq!(view.count(DebugKind::Asleep), 12);
     }
 }

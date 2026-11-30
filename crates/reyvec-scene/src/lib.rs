@@ -3331,8 +3331,8 @@ pub use tiles::TilesDesc;
 pub use world::{
     BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
-    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneTime, SceneWorld, SdfShape, SvgPicture,
-    VectorShape,
+    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneDebug, SceneTime, SceneWorld, SdfShape,
+    SvgPicture, VectorShape,
 };
 
 #[cfg(test)]
