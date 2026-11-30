@@ -1599,6 +1599,49 @@ impl Editor {
         else {
             return;
         };
+        // Показ логики и физики во время игры (Л.7): поток логики собирает его, только
+        // пока он нужен.
+        let (want_logic, want_physics) = self.ui.debug_wanted();
+        let flat = renderer.scene() == DemoScene::File && !renderer.level_view();
+        let want = self.play != PlayState::Edit && flat && (want_logic || want_physics);
+        if let Some(l) = renderer.scene_logic()
+            && l.debug_view_on() != want
+        {
+            l.set_debug_view(want);
+        }
+        let debug = want
+            .then(|| renderer.scene_logic().and_then(|l| l.debug_view()))
+            .flatten()
+            .map(|mut view| {
+                use reyvec_scene::game::debug_view::DebugKind as K;
+                let logic_kind = |k: K| matches!(k, K::Wire | K::WireLive | K::Sensor | K::Walker);
+                view.lines.lines.retain(|l| {
+                    if logic_kind(l.kind) {
+                        want_logic || (want_physics && !matches!(l.kind, K::Wire | K::WireLive))
+                    } else {
+                        want_physics
+                    }
+                });
+                if !want_logic {
+                    view.labels.clear();
+                }
+                // Камера сцены — по всему окну (сцена под панелями), а показ рисуется в
+                // окне просмотра: та же точка сцены на том же месте экрана.
+                let c = renderer.camera();
+                let (mut center, mut zoom) = ([c.center.x, c.center.y], c.zoom);
+                let ppp = f64::from(self.egui_ctx.pixels_per_point());
+                let size = window.inner_size();
+                if let Some(v) = self.ui.viewport() {
+                    let (ww, wh) = (f64::from(size.width) / ppp, f64::from(size.height) / ppp);
+                    let (vx, vy) = (f64::from(v.center().x), f64::from(v.center().y));
+                    let vh = f64::from(v.height()).max(1.0);
+                    let k = zoom * wh * 0.5;
+                    zoom *= wh / vh;
+                    center[0] += (vx - ww * 0.5) / k;
+                    center[1] -= (vy - wh * 0.5) / k;
+                }
+                reyvec_app::for_editor::DebugFrame::Flat { view, center, zoom }
+            });
         // Свои действия игры (9.13в): поменялись в сцене — клавиши назначаются заново.
         let own = renderer.file_actions();
         if !std::sync::Arc::ptr_eq(&own, &self.own_actions) && *own != *self.own_actions {
@@ -1694,6 +1737,7 @@ impl Editor {
             }),
             shape_in_assets: self.shape_in_assets,
             controls: Some(&self.controls),
+            debug: debug.as_ref(),
         };
         let input = state.take_egui_input(window);
         let editor_ui = &mut self.ui;

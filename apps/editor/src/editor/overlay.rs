@@ -64,6 +64,10 @@ pub(crate) struct Show {
     pub stats: bool,
     /// Карта всей сцены в углу: где камера, щелчок — перелететь.
     pub map: bool,
+    /// Во время игры в «Логике»: провода вспыхивают, у деталей состояние (Л.7).
+    pub play_logic: bool,
+    /// Во время игры: формы физики, опоры и касания (как F6 в песочнице).
+    pub play_physics: bool,
 }
 
 impl Default for Show {
@@ -76,13 +80,15 @@ impl Default for Show {
             icons: true,
             stats: false,
             map: true,
+            play_logic: true,
+            play_physics: false,
         }
     }
 }
 
 impl Show {
     /// Пункты меню: название и флажок.
-    pub fn items(&mut self) -> [(&'static str, &mut bool); 7] {
+    pub fn items(&mut self) -> [(&'static str, &mut bool); 9] {
         [
             ("Границы сцены", &mut self.bounds),
             ("Радиусы света", &mut self.lights),
@@ -91,6 +97,11 @@ impl Show {
             ("Значки невидимых предметов", &mut self.icons),
             ("Сводка в углу", &mut self.stats),
             ("Карта сцены", &mut self.map),
+            (
+                "Логика во время игры (во вкладке «Логика»)",
+                &mut self.play_logic,
+            ),
+            ("Формы физики во время игры", &mut self.play_physics),
         ]
     }
 }
