@@ -329,6 +329,8 @@ pub(crate) struct Info<'a> {
     /// «Мира». Вкладку переключили, а модели ещё не поменялись местами — один кадр
     /// `shape` от другой вкладки.
     pub shape_in_assets: bool,
+    /// Показ логики и физики во время игры (Л.7): что нарисовать поверх сцены.
+    pub debug: Option<&'a reyvec_app::for_editor::DebugFrame>,
     /// Клавиши героя из настроек игрока: «Управление» «Логики» (Л.6).
     pub controls: Option<&'a reyvec_app::for_editor::Controls>,
 }
@@ -525,6 +527,13 @@ impl EditorUi {
     /// Спросить, сохранить ли правки сцены перед тем, как открыть уровень `path`.
     pub(crate) fn ask_open(&mut self, path: PathBuf) {
         self.asking_open = Some(path);
+    }
+
+    /// Что показывать поверх сцены во время игры (Л.7): провода и состояния деталей
+    /// (только в «Логике») и формы физики.
+    pub(crate) fn debug_wanted(&self) -> (bool, bool) {
+        let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE && self.ov.show.play_logic;
+        (logic, self.ov.show.play_physics && !self.files_shown)
     }
 
     /// Открыто пространство «Интерфейс»: движок рисует экран игры в окне просмотра.
@@ -3754,9 +3763,22 @@ impl EditorUi {
                 placed: &all,
                 hidden: info.hidden,
             });
+            // Во время игры (Л.7): живые провода, состояния деталей, формы физики — их
+            // считает движок; тогда стрелки файла не рисуются.
+            if let Some(d) = info.debug {
+                let ppp = ui.ctx().pixels_per_point();
+                let px = |v: f32| (v * ppp).round().max(0.0) as u32;
+                let at = [
+                    px(rect.left()),
+                    px(rect.top()),
+                    px(rect.width()),
+                    px(rect.height()),
+                ];
+                reyvec_app::for_editor::draw_debug_view(ui.ctx(), d, Some(at));
+            }
             // Провода (Л.3): в «Логике» все, в остальных — только выбранного предмета.
             let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE;
-            if logic || self.selected.is_some() {
+            if info.debug.is_none() && (logic || self.selected.is_some()) {
                 let only = if logic {
                     None
                 } else {
@@ -6334,6 +6356,7 @@ mod tests {
             shape: None,
             shape_in_assets: false,
             controls: None,
+            debug: None,
         }
     }
 
