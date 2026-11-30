@@ -138,6 +138,10 @@ pub(crate) enum Action {
     DiscardAndOpen(PathBuf),
     /// Закрыть без сохранения.
     ForceClose,
+    /// Открыть скрипт во вкладке «Текст скрипта» (Л.5).
+    OpenScript(PathBuf),
+    /// Строка в консоль (ошибка из карточки).
+    Log(String),
     /// Во время игры: камера перестаёт следить за героем, сцену можно двигать (F8).
     Eject,
     /// На паузе: один шаг игры.
@@ -807,6 +811,28 @@ impl EditorUi {
         match self.code.as_mut() {
             Some(c) if c.dirty() => c.save(),
             _ => Ok(()),
+        }
+    }
+
+    /// Открыть скрипт во вкладке «Текст скрипта» «Логики» (Л.5). Несохранённый другой
+    /// скрипт не закрывается: сначала его сохраняют.
+    pub(crate) fn show_script(&mut self, path: &Path) {
+        if self.code.as_ref().is_some_and(|c| c.path == path) {
+            // Уже открыт.
+        } else if self.code_dirty() {
+            self.push_log([(
+                BAD,
+                "Открытый скрипт не сохранён: Ctrl+S, потом откройте другой".to_owned(),
+            )]);
+        } else {
+            self.open_code(path);
+        }
+        if let Some(i) = WORKSPACES[self.workspace]
+            .tabs(Side::Bottom)
+            .iter()
+            .position(|t| *t == Tab::ScriptText)
+        {
+            self.tabs[self.workspace][Side::Bottom.index()] = i;
         }
     }
 
@@ -3029,6 +3055,19 @@ impl EditorUi {
                     return;
                 }
                 Tab::Profiler => return profiler(ui, info, &self.frames),
+                // Редактор кода прокручивает текст сам.
+                Tab::ScriptText => {
+                    if !self.code_view(ui) {
+                        ui.label(
+                            RichText::new(
+                                "Скрипт не открыт. «Открыть» в карточке «Скрипт» у предмета \
+                                 или щелчок по скрипту во вкладке «Скрипты» слева.",
+                            )
+                            .color(MUTED),
+                        );
+                    }
+                    return;
+                }
                 // Фильтр и «Очистить» над прокруткой: всегда на виду.
                 Tab::Console => console_bar(ui, &mut self.log_filter, &mut self.log),
                 _ => {}
@@ -3046,6 +3085,21 @@ impl EditorUi {
                     Tab::Assets | Tab::Profiler => {}
                     Tab::UiScreens => self.screens.list(ui),
                     Tab::UiProps => self.screens.props(ui),
+                    Tab::Scripts => {
+                        let open = self.code.as_ref().map(|c| c.path.clone());
+                        let mut select = None;
+                        super::logic_ui::scripts::scripts_list(
+                            ui,
+                            info.scene,
+                            open.as_deref(),
+                            &mut self.actions,
+                            &mut select,
+                        );
+                        if select.is_some() {
+                            self.select(select);
+                        }
+                    }
+                    Tab::ScriptText => {}
                     Tab::Soon { title, text } => soon(ui, title, text),
                 });
         });
