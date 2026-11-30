@@ -44,6 +44,7 @@ pub(super) fn run_scripts(
     if actors.is_empty() {
         return;
     }
+    let started = std::time::Instant::now();
     let res = &mut *res;
     res.until_check = res.until_check.saturating_sub(1);
     if res.until_check == 0 {
@@ -183,4 +184,11 @@ pub(super) fn run_scripts(
         }
         s.collected = out.collected;
     }
+    // Сглаженное время скриптов за шаг (9.20): видно на панели.
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    res.step_ms = if res.step_ms == 0.0 {
+        ms
+    } else {
+        res.step_ms * 0.95 + ms * 0.05
+    };
 }

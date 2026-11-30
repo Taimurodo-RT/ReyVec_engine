@@ -532,3 +532,25 @@ fn stress_scene_falls_asleep_and_a_blast_wakes_only_its_corner() {
     assert_eq!(m["кубик"].1, 820, "пирамида спит");
     assert_eq!(m["ящик"].1, 500, "стена спит");
 }
+
+/// Сцена-нагрузка скриптов (9.20): 200 предметов со скриптами собираются и шагают.
+#[test]
+fn scripts_stress_scene_runs_200_scripts() {
+    let path = std::path::Path::new(EXAMPLE_DIR).join("scripts-stress.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    run(&mut w, 0.0, 2.0);
+    let started = std::time::Instant::now();
+    run(&mut w, 2.0, 6.0);
+    let info = w.snapshot().scripts;
+    eprintln!(
+        "скрипты: предметов {}, шаг {:.3} мс; 360 шагов логики по {:.3} мс",
+        info.actors,
+        info.step_ms,
+        started.elapsed().as_secs_f64() * 1000.0 / 360.0
+    );
+    assert_eq!(info.actors, 200);
+    assert!(info.errors.is_empty(), "{:?}", info.errors);
+    assert!(info.step_ms > 0.0);
+}
