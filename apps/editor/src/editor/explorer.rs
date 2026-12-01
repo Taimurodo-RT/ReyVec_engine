@@ -2666,7 +2666,7 @@ fn chevron(p: &egui::Painter, c: Pos2, open: bool) {
 
 /// Значки кнопок проводника (рисуются линиями, без картинок).
 #[derive(Clone, Copy, Debug)]
-enum Glyph {
+pub(crate) enum Glyph {
     Back,
     Forward,
     Up,
@@ -2682,16 +2682,24 @@ enum Glyph {
     Folder,
     Tiles,
     List,
+    /// Новый файл: лист с плюсом.
+    NewFile,
+    /// Перенести сюда: стрелка вниз в лоток.
+    Import,
+    Down,
+    Plus,
+    Close,
 }
 
-fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
+pub(crate) fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
     let s = Stroke::new(1.4, color);
     let v = |x: f32, y: f32| c + vec2(x, y);
     match g {
-        Glyph::Back | Glyph::Forward | Glyph::Up => {
+        Glyph::Back | Glyph::Forward | Glyph::Up | Glyph::Down => {
             let (tip, a, b, tail) = match g {
                 Glyph::Back => (v(-6.0, 0.0), v(-1.0, -5.0), v(-1.0, 5.0), v(6.0, 0.0)),
                 Glyph::Forward => (v(6.0, 0.0), v(1.0, -5.0), v(1.0, 5.0), v(-6.0, 0.0)),
+                Glyph::Down => (v(0.0, 6.0), v(-5.0, 1.0), v(5.0, 1.0), v(0.0, -6.0)),
                 _ => (v(0.0, -6.0), v(-5.0, -1.0), v(5.0, -1.0), v(0.0, 6.0)),
             };
             p.line_segment([tail, tip], s);
@@ -2774,6 +2782,39 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
             p.line(vec![v(6.0, -6.0), v(3.0, -3.5), v(6.5, -1.5)], s);
         }
         Glyph::Folder => paint_folder(p, c, 0.85, color),
+        Glyph::NewFile => {
+            p.line(
+                vec![
+                    v(2.0, -7.0),
+                    v(-5.5, -7.0),
+                    v(-5.5, 7.0),
+                    v(5.5, 7.0),
+                    v(5.5, -3.5),
+                    v(2.0, -7.0),
+                    v(2.0, -3.5),
+                    v(5.5, -3.5),
+                ],
+                s,
+            );
+            p.line_segment([v(-3.0, 2.5), v(3.0, 2.5)], s);
+            p.line_segment([v(0.0, -0.5), v(0.0, 5.5)], s);
+        }
+        Glyph::Import => {
+            p.line_segment([v(0.0, -7.0), v(0.0, 2.5)], s);
+            p.line(vec![v(-3.5, -1.0), v(0.0, 2.5), v(3.5, -1.0)], s);
+            p.line(
+                vec![v(-6.5, 1.5), v(-6.5, 6.5), v(6.5, 6.5), v(6.5, 1.5)],
+                s,
+            );
+        }
+        Glyph::Plus => {
+            p.line_segment([v(-5.5, 0.0), v(5.5, 0.0)], s);
+            p.line_segment([v(0.0, -5.5), v(0.0, 5.5)], s);
+        }
+        Glyph::Close => {
+            p.line_segment([v(-4.0, -4.0), v(4.0, 4.0)], s);
+            p.line_segment([v(-4.0, 4.0), v(4.0, -4.0)], s);
+        }
         Glyph::Tiles => {
             for (x, y) in [(-5.5, -5.5), (0.5, -5.5), (-5.5, 0.5), (0.5, 0.5)] {
                 p.rect_filled(Rect::from_min_size(v(x, y), vec2(5.0, 5.0)), 1, color);
@@ -2812,6 +2853,41 @@ fn icon(ui: &mut Ui, g: Glyph, hint: &str, enabled: bool) -> egui::Response {
     };
     paint_glyph(ui.painter(), rect.center(), g, color);
     r.on_hover_text(hint)
+}
+
+/// Кнопка-значок `size` точек с названием `name` (его видят подсказка и читалка экрана)
+/// и пояснением `hint` под ним.
+pub(crate) fn named_icon(
+    ui: &mut Ui,
+    g: Glyph,
+    size: f32,
+    name: &str,
+    hint: &str,
+    enabled: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(size, size), sense);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    if enabled && r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let color = if !enabled {
+        MUTED.gamma_multiply(0.5)
+    } else if r.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT_DIM
+    };
+    paint_glyph(ui.painter(), rect.center(), g, color);
+    if hint.is_empty() {
+        r.on_hover_text(name)
+    } else {
+        r.on_hover_text(format!("{name}\n{hint}"))
+    }
 }
 
 /// Кнопка-значок, которая бывает включена (вид плиток или списка).

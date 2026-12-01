@@ -230,6 +230,37 @@ impl Bot {
         self.settle();
     }
 
+    /// Тащит мышью от `from` через `over` (там ждёт пару кадров: вкладка открывается) к
+    /// месту, которое `to` находит в новом кадре.
+    pub fn drag_over(&mut self, from: Pos2, over: Pos2, to: impl Fn(&Self) -> Pos2) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        for k in 1..=8 {
+            let t = k as f32 / 8.0;
+            self.frame(vec![Event::PointerMoved(from + (over - from) * t)]);
+        }
+        for _ in 0..3 {
+            self.frame(vec![Event::PointerMoved(over)]);
+        }
+        let end = to(self);
+        for k in 1..=8 {
+            let t = k as f32 / 8.0;
+            self.frame(vec![Event::PointerMoved(over + (end - over) * t)]);
+        }
+        self.frame(vec![Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.settle();
+    }
+
     /// Печатает `text` в поле, где стоит курсор (старое содержимое — выделено и заменено).
     pub fn type_text(&mut self, text: &str) {
         self.frame(vec![Event::Key {
@@ -462,7 +493,9 @@ mod tests {
         std::fs::write(&scene, &text).unwrap();
         let mut bot = Bot::new(&dir, scene, text);
         bot.click("Интерфейс");
-        bot.click("+ Файл");
+        bot.click("Создать");
+        bot.click("Создать файл");
+        bot.click("Библиотека");
         let file = dir.join("ui/new_screen.rui");
         let read = || {
             let src = std::fs::read_to_string(&file).unwrap();
@@ -488,10 +521,14 @@ mod tests {
         bot.type_text("Привет");
         assert!(read().1.contains("Text(\"Привет\")"), "{}", read().1);
 
-        // Полоску тащат из библиотеки на верх строки «Играть» — встаёт перед ней.
+        // Полоску тащат из библиотеки на «Слои» (вкладка открывается сама) и бросают на
+        // верх строки «Играть» — встаёт перед ней.
         let bar = bot.find("Полоска").rect.center();
-        let row = bot.find("Button «Играть»").rect;
-        bot.drag(bar, pos2(row.center().x, row.top() + 2.0));
+        let layers = bot.find("Слои").rect.center();
+        bot.drag_over(bar, layers, |bot| {
+            let row = bot.find("Button «Играть»").rect;
+            pos2(row.center().x, row.top() + 2.0)
+        });
         assert_eq!(read().0, "Main(Column(Text Bar Button Button Text Button))");
         // Строку «Выйти» тащат на низ заголовка «Меню» — она переезжает за него.
         let quit = bot.find("Button «Выйти»").rect.center();
@@ -515,7 +552,8 @@ mod tests {
         );
 
         // Второй экран — пустой, в него ставится готовое окно.
-        bot.click("+ Экран");
+        bot.click("Новый экран");
+        bot.click("Библиотека");
         assert!(read().1.contains("screen Screen2 {"), "{}", read().1);
         bot.pick("Окно");
         let src = read().1;
