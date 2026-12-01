@@ -1237,6 +1237,43 @@ mod tests {
     }
 
     /// 9.18: лента роняет коробки в ящик, кнопка её останавливает, мотор крутит
+    /// Нагрузка 3D (10.3): 300 тел падают в яму, мешалки ворошат кучу — тела не
+    /// засыпают, никто не вылетает сквозь пол и борта.
+    #[test]
+    fn stress_pit_keeps_300_bodies_moving() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("physics-stress.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        assert_eq!(p.stats().bodies, 300);
+        run(&mut p, 10.0);
+        let st = p.stats();
+        assert!(
+            st.awake >= 150,
+            "мешалки держат кучу в движении: не спят {}",
+            st.awake
+        );
+        let bodies: Vec<usize> = s
+            .objects()
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.body.is_some())
+            .map(|(k, _)| k)
+            .collect();
+        for q in p.places().iter().filter(|q| bodies.contains(&q.object)) {
+            assert!(q.at[1] > 0.0, "тело под полом: {:?}", q.at);
+            assert!(
+                q.at[0].abs() < 4.2 && q.at[2].abs() < 4.2,
+                "тело вылетело из ямы: {:?}",
+                q.at
+            );
+        }
+        eprintln!(
+            "нагрузка 3D: не спят {}, шаг {:.2} мс",
+            st.awake, st.step_ms
+        );
+    }
+
     /// мешалку, калитка поворачивается на петлях.
     #[test]
     fn conveyor_drops_boxes_into_the_crate() {
