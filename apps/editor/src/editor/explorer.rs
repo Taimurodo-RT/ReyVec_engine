@@ -2646,7 +2646,7 @@ fn paint_folder(p: &egui::Painter, c: Pos2, s: f32, color: Color32) {
     p.rect_filled(body, (2.0 * s) as u8, color);
 }
 
-fn chevron(p: &egui::Painter, c: Pos2, open: bool) {
+pub(crate) fn chevron(p: &egui::Painter, c: Pos2, open: bool) {
     let s = Stroke::new(1.3, MUTED);
     let pts = if open {
         [

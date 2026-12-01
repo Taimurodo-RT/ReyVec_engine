@@ -3150,7 +3150,14 @@ impl EditorUi {
         let bottom = side == Side::Bottom;
         let closed = &mut self.bottom_closed[self.workspace];
         let fold = bottom.then_some(*closed);
-        if let Some(i) = tab_strip(ui, tabs, active, &badges, fold) {
+        let (picked, strip) = tab_strip(ui, tabs, active, &badges, fold);
+        // «Экран» слева: «Открыть», «Создать», «Импорт» и «Добавить блок» — справа в строке
+        // вкладки, как в Figma.
+        if tabs.get(*active) == Some(&Tab::UiScreens) {
+            self.screens.header(ui, strip);
+        }
+        let active = &mut self.tabs[self.workspace][side.index()];
+        if let Some(i) = picked {
             // Внизу щелчок по открытой вкладке сворачивает область, по любой — разворачивает.
             if bottom {
                 *closed = !*closed && i == *active;
@@ -4249,7 +4256,7 @@ fn paint_search(ui: &mut Ui) {
 }
 
 /// Глаз: открытый — предмет виден, перечёркнутый — скрыт в редакторе.
-fn paint_eye(p: &egui::Painter, c: Pos2, open: bool, color: Color32) {
+pub(crate) fn paint_eye(p: &egui::Painter, c: Pos2, open: bool, color: Color32) {
     let s = Stroke::new(1.3, color);
     let arc = |sign: f32| {
         (0..=12).map(move |i| {
@@ -4266,7 +4273,7 @@ fn paint_eye(p: &egui::Painter, c: Pos2, open: bool, color: Color32) {
 }
 
 /// Замок: закрытый — предмет закреплён, открытый — дужка приподнята.
-fn paint_lock(p: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
+pub(crate) fn paint_lock(p: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
     let s = Stroke::new(1.3, color);
     let body = Rect::from_center_size(c + vec2(0.0, 2.5), vec2(10.0, 7.0));
     p.rect_stroke(body, 1, s, egui::StrokeKind::Middle);
@@ -4278,7 +4285,7 @@ fn paint_lock(p: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
     p.line_segment([pos2(r, top), pos2(r, body.top() - lift)], s);
 }
 
-/// Строка вкладок наверху области; возвращает вкладку, по которой щёлкнули. `badges` —
+/// Строка вкладок наверху области; возвращает вкладку, по которой щёлкнули, и саму строку. `badges` —
 /// число у вкладки (сколько проблем). `fold` — область сворачивается: `Some(свёрнута)`,
 /// справа стрелка.
 fn tab_strip(
@@ -4287,7 +4294,7 @@ fn tab_strip(
     active: &usize,
     badges: &[Option<usize>],
     fold: Option<bool>,
-) -> Option<usize> {
+) -> (Option<usize>, Rect) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
     ui.painter().hline(
         rect.x_range(),
@@ -4364,7 +4371,7 @@ fn tab_strip(
             clicked = Some(*active);
         }
     }
-    clicked
+    (clicked, rect)
 }
 
 fn node_inspector(

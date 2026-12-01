@@ -15,15 +15,18 @@
 //! ([`reyvec_ui::edit`]) — одна строка, остальное как было; «✕» убирает своё значение, и
 //! снова видно значение из стиля. «Отменить» возвращает файл, каким он был до правки.
 //!
-//! Компоновка как в Figma (И.11в): над экраном — вкладки открытых файлов (крестик
-//! закрывает, правки и так уже записаны). Слева — имя проекта и значки «Открыть» (окно со
-//! всеми файлами экранов проекта, стандартная папка `ui/`), «Создать» (имя и папка нового
-//! файла), «Импорт» (файлы экранов из другого проекта вместе с их стилями и темами — в
-//! `ui/`); ниже экраны открытого файла и вкладки «Слои» (дерево блоков) и «Библиотека».
-//! Справа сверху — свойства выбранного блока, снизу — «Настройки просмотра»: размер окна
-//! игры, тема, язык, уровень позади. Кнопки — значки с названием при наведении.
+//! Компоновка как в Figma (И.11в, И.11д): над экраном — вкладки открытых файлов с
+//! видимым экраном («demo.rui · Main»), крестик закрывает (правки и так уже записаны).
+//! Слева панель «Экран»: в строке вкладки справа значки «Открыть» (окно с файлами экранов
+//! проекта и экранами в каждом, стандартная папка `ui/`), «Создать», «Импорт» (файлы
+//! экранов из другого проекта со стилями и темами — в `ui/`) и «Добавить блок»
+//! (библиотека). Ниже — дерево блоков, как дерево папок в «Ассетах»: значок вида, имя,
+//! справа глаз (спрятать в редакторе) и замок (не выбирать щелчком по экрану); правая
+//! кнопка — «Фокус», «Переименовать» (`.id`), «Удалить». Справа сверху — свойства
+//! выбранного блока, снизу — «Настройки просмотра»: размер окна игры, тема, язык, уровень
+//! позади. Кнопки — значки с названием при наведении.
 //!
-//! Строение экрана мышкой (И.11б): «Добавить» слева — библиотека блоков (простые и готовые
+//! Строение экрана мышкой (И.11б): «Добавить блок» — библиотека блоков (простые и готовые
 //! наборы); щелчок ставит блок внутрь выбранного столбца или после выбранного блока, а
 //! можно перетащить его на строку дерева или прямо на экран. Строки дерева и блоки на
 //! экране тоже перетаскиваются: верх строки — перед блоком, низ — после, середина
@@ -40,8 +43,9 @@ use reyvec_ui::edit::Place;
 use reyvec_ui::model::{Element, Kind};
 use reyvec_ui::{Texts, UiDraw, UiScreen};
 
-use super::explorer::{Glyph, named_icon};
+use super::explorer::{Glyph, chevron, named_icon};
 use super::theme::*;
+use super::ui::{paint_eye, paint_lock};
 
 /// Как часто смотреть, не поменялись ли файлы.
 const POLL: Duration = Duration::from_millis(250);
@@ -132,7 +136,7 @@ pub(crate) const READY: [(&str, &str, &str); 4] = [
 ];
 
 /// Новый файл экрана.
-const NEW_FILE: &str = "// Новый экран. Блоки добавляются мышкой: «Интерфейс» → «Библиотека» слева.\n\nscreen Main {\n}\n";
+const NEW_FILE: &str = "// Новый экран. Блоки добавляются мышкой: «Интерфейс» → «Добавить блок» (+) слева.\n\nscreen Main {\n}\n";
 
 /// Что тащат мышью: блок экрана (путь в дереве) или новый блок из библиотеки.
 #[derive(Clone, Debug)]
@@ -148,6 +152,8 @@ enum Op {
     Move(Vec<usize>, Place),
     Remove(Vec<usize>),
     Duplicate(Vec<usize>),
+    /// Имя блока (`.id`); пустое — убрать.
+    Rename(Vec<usize>, String),
     NewScreen,
 }
 
@@ -186,6 +192,8 @@ const ICON: f32 = 30.0;
 const SMALL_ICON: f32 = 20.0;
 /// Высота «Настроек просмотра» внизу правой панели.
 const SETTINGS_HEIGHT: f32 = 190.0;
+/// Сколько мигает блок после «Фокуса».
+const FLASH: Duration = Duration::from_millis(1200);
 /// Стандартная папка файлов экранов в проекте.
 const UI_FOLDER: &str = "ui";
 /// Папки, куда «Открыть» не заглядывает: сборка, корзина, скрытые.
@@ -193,8 +201,12 @@ const SKIP_DIRS: [&str; 3] = ["target", "node_modules", "build"];
 
 /// Окно поверх редактора.
 enum Dialog {
-    /// «Открыть»: поиск и файлы `.rui` проекта (пути от папки проекта).
-    Open { find: String, files: Vec<PathBuf> },
+    /// «Открыть»: поиск и файлы `.rui` проекта (пути от папки проекта) с именами
+    /// экранов в них.
+    Open {
+        find: String,
+        files: Vec<(PathBuf, Vec<String>)>,
+    },
     /// «Создать»: имя файла, папка в проекте, что не так.
     Create {
         name: String,
@@ -246,6 +258,14 @@ struct Open {
     gaps: Vec<String>,
     size: Option<[f32; 2]>,
     settled: bool,
+    /// «Глаз» и «замок» дерева (И.11д): спрятанные в редакторе блоки и те, что не
+    /// выбираются щелчком по экрану. В файл не пишутся.
+    hidden: HashSet<Vec<usize>>,
+    locked: HashSet<Vec<usize>>,
+    /// Строка дерева, которую переименовывают: путь и набранное имя.
+    renaming: Option<(Vec<usize>, String)>,
+    /// «Фокус»: выбранный блок мигает на экране до этого времени.
+    flash: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -260,8 +280,6 @@ pub(crate) struct UiScreens {
     order: Vec<PathBuf>,
     /// Первый файл уже открывался сам: закрытые вкладки сами не возвращаются.
     started: bool,
-    /// Слева видна «Библиотека», а не «Слои».
-    library: bool,
     /// Окно «Открыть», «Создать» или «Импорт».
     dialog: Option<Dialog>,
     /// Файлы `.rui` в ней (без подпапок: темы и стили лежат в `themes/`, `styles/`).
@@ -371,6 +389,10 @@ impl UiScreens {
             gaps: Vec::new(),
             size: None,
             settled: false,
+            hidden: HashSet::new(),
+            locked: HashSet::new(),
+            renaming: None,
+            flash: None,
         });
         self.reload();
     }
@@ -434,6 +456,8 @@ impl UiScreens {
                 {
                     open.selected = None;
                 }
+                open.hidden.retain(|p| screen.element(p).is_some());
+                open.locked.retain(|p| screen.element(p).is_some());
                 open.screen = Some(screen);
                 open.error = None;
             }
@@ -484,6 +508,11 @@ impl UiScreens {
         let now = self.open.as_ref().map(Self::path_of);
         let (mut pick, mut shut) = (None, None);
         let order = &self.order;
+        let current = self
+            .open
+            .as_ref()
+            .and_then(|o| o.screen.as_ref())
+            .map(|s| s.current().to_owned());
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(bar.shrink2(vec2(GAP_L, 0.0)))
@@ -506,6 +535,11 @@ impl UiScreens {
                                     .map(|n| n.to_string_lossy().into_owned())
                                     .unwrap_or_default();
                                 let on = now.as_ref() == Some(path);
+                                // У открытой вкладки — и экран, который в ней виден.
+                                let name = match current.as_deref() {
+                                    Some(c) if on => format!("{name} · {c}"),
+                                    _ => name,
+                                };
                                 let r = ui
                                     .selectable_label(on, name)
                                     .on_hover_text(path.display().to_string());
@@ -554,6 +588,7 @@ impl UiScreens {
         open.drawn = Some(now);
         open.settled = !screen.advance(dt);
         open.size = Some(size);
+        screen.set_editor_hidden(open.hidden.clone());
         let key = (open.key << 40) ^ screen.generation();
         let (draw, atlas) = screen.draw_with_atlas(size);
         Some((draw, atlas, key))
@@ -629,91 +664,165 @@ impl UiScreens {
             });
     }
 
-    /// Левая панель, как в Figma: проект и «Открыть», «Создать», «Импорт»; экраны
-    /// открытого файла; «Слои» (дерево блоков) или «Библиотека» (блоки и готовые наборы).
-    pub(crate) fn list(&mut self, ui: &mut Ui) {
-        self.dialogs(ui.ctx());
+    /// Значки в строке вкладки «Экран», справа: «Открыть» (файлы и экраны проекта),
+    /// «Создать», «Импорт» и «Добавить блок» (библиотека).
+    pub(crate) fn header(&mut self, ui: &mut Ui, strip: Rect) {
         let Some(project) = self.project.clone() else {
-            ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
         };
-        let name = std::fs::canonicalize(&project)
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| project.display().to_string());
-        ui.label(RichText::new(name).size(FONT_TITLE).color(TEXT))
-            .on_hover_text(project.display().to_string());
-        ui.horizontal_wrapped(|ui| {
-            if named_icon(
-                ui,
-                Glyph::Folder,
-                ICON,
-                "Открыть",
-                "Файлы экранов (.rui) этого проекта",
-                true,
-            )
-            .clicked()
-            {
-                self.dialog = Some(Dialog::Open {
-                    find: String::new(),
-                    files: project_rui_files(&project),
-                });
-            }
-            if named_icon(
-                ui,
-                Glyph::NewFile,
-                ICON,
-                "Создать",
-                "Новый файл экрана с пустым экраном Main",
-                true,
-            )
-            .clicked()
-            {
-                self.dialog = Some(Dialog::Create {
-                    name: free_name(&project.join(UI_FOLDER)),
-                    folder: UI_FOLDER.to_owned(),
-                    note: None,
-                });
-            }
-            if named_icon(
-                ui,
-                Glyph::Import,
-                ICON,
-                "Импорт",
-                "Перенести файлы экранов из другого проекта",
-                true,
-            )
-            .clicked()
-            {
-                let at = project
-                    .canonicalize()
-                    .ok()
-                    .and_then(|p| p.parent().map(Path::to_path_buf))
-                    .unwrap_or_else(|| project.clone());
-                self.dialog = Some(Dialog::Import {
-                    typed: at.display().to_string(),
-                    at,
-                    picked: Vec::new(),
-                    note: None,
-                });
-            }
-        });
-        ui.add_space(GAP_L);
+        let mut open_lib = None;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(strip.shrink2(vec2(GAP_S, 0.0)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let add = named_icon(
+                    ui,
+                    Glyph::Plus,
+                    SMALL_ICON + 4.0,
+                    "Добавить блок",
+                    "Библиотека блоков и готовых наборов",
+                    self.open.as_ref().is_some_and(|o| o.screen.is_some()),
+                );
+                open_lib = Some(add);
+                if named_icon(
+                    ui,
+                    Glyph::Import,
+                    SMALL_ICON + 4.0,
+                    "Импорт",
+                    "Перенести файлы экранов из другого проекта",
+                    true,
+                )
+                .clicked()
+                {
+                    let at = project
+                        .canonicalize()
+                        .ok()
+                        .and_then(|p| p.parent().map(Path::to_path_buf))
+                        .unwrap_or_else(|| project.clone());
+                    self.dialog = Some(Dialog::Import {
+                        typed: at.display().to_string(),
+                        at,
+                        picked: Vec::new(),
+                        note: None,
+                    });
+                }
+                if named_icon(
+                    ui,
+                    Glyph::NewFile,
+                    SMALL_ICON + 4.0,
+                    "Создать",
+                    "Новый файл экрана с пустым экраном Main",
+                    true,
+                )
+                .clicked()
+                {
+                    self.dialog = Some(Dialog::Create {
+                        name: free_name(&project.join(UI_FOLDER)),
+                        folder: UI_FOLDER.to_owned(),
+                        note: None,
+                    });
+                }
+                if named_icon(
+                    ui,
+                    Glyph::Folder,
+                    SMALL_ICON + 4.0,
+                    "Открыть",
+                    "Файлы экранов (.rui) этого проекта и экраны в них",
+                    true,
+                )
+                .clicked()
+                {
+                    self.dialog = Some(Dialog::Open {
+                        find: String::new(),
+                        files: project_rui_files(&project)
+                            .into_iter()
+                            .map(|f| {
+                                let names = screen_names(&project.join(&f));
+                                (f, names)
+                            })
+                            .collect(),
+                    });
+                }
+            },
+        );
+        // Библиотека открывается справа от панели, поверх экрана: блок из неё тащат и на
+        // дерево, и прямо на экран.
+        if let Some(add) = open_lib {
+            egui::Popup::from_toggle_button_response(&add)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::RIGHT_START)
+                .width(300.0)
+                .show(|ui| self.library(ui));
+        }
+    }
+
+    /// Библиотека: простые блоки и готовые наборы. Щелчок — внутрь выбранного или после
+    /// него; можно перетащить на дерево или на экран.
+    fn library(&mut self, ui: &mut Ui) {
+        let mut ops = Vec::new();
+        let Some(screen) = self.open.as_ref().and_then(|o| o.screen.as_ref()) else {
+            return;
+        };
+        let selected = self.open.as_ref().and_then(|o| o.selected.clone());
+        let target = default_place(screen, selected.as_deref());
+        ui.label(
+            RichText::new("Щелчок — внутрь выбранного или после него; можно перетащить")
+                .small()
+                .color(MUTED),
+        );
+        for (group, list) in [("Блоки", &LIBRARY[..]), ("Готовые", &READY[..])] {
+            ui.add_space(GAP_M);
+            ui.label(RichText::new(group).small().color(TEXT_DIM));
+            ui.horizontal_wrapped(|ui| {
+                for (name, hint, text) in list {
+                    let r = ui
+                        .add(
+                            egui::Button::new(*name)
+                                .small()
+                                .sense(Sense::click_and_drag()),
+                        )
+                        .on_hover_text(*hint);
+                    r.dnd_set_drag_payload(Dragged::New(text));
+                    if r.clicked()
+                        && let Some(place) = target
+                    {
+                        ops.push(Op::Insert(place, (*text).to_owned()));
+                    }
+                }
+            });
+        }
+        self.run(ops);
+    }
+
+    /// Левая панель «Экран»: дерево блоков открытого экрана, как дерево папок в
+    /// «Ассетах»: значок вида блока, имя, справа глаз и замок. Правая кнопка —
+    /// «Фокус», «Переименовать», «Удалить».
+    pub(crate) fn list(&mut self, ui: &mut Ui) {
+        self.dialogs(ui.ctx());
+        if self.project.is_none() {
+            ui.label(RichText::new("Проект не открыт").color(MUTED));
+            return;
+        }
         let mut ops: Vec<Op> = Vec::new();
-        let library = &mut self.library;
         let Some(Open {
             screen,
             error,
             selected,
             hovered,
             closed,
+            hidden,
+            locked,
+            renaming,
+            flash,
             ..
         }) = self.open.as_mut()
         else {
             ui.label(
                 RichText::new(
-                    "Файл экрана не открыт. «Открыть» — файлы экранов проекта, «Создать» — \
-                     новый файл.",
+                    "Файл экрана не открыт. Значки справа вверху: «Открыть» — файлы экранов \
+                     проекта, «Создать» — новый файл.",
                 )
                 .color(MUTED),
             );
@@ -726,90 +835,29 @@ impl UiScreens {
         let Some(screen) = screen.as_mut() else {
             return;
         };
-        ui.horizontal(|ui| {
-            heading(ui, "ЭКРАНЫ");
-            if named_icon(
-                ui,
-                Glyph::Plus,
-                SMALL_ICON,
-                "Новый экран",
-                "Пустой экран в конце этого файла",
-                true,
-            )
-            .clicked()
-            {
-                ops.push(Op::NewScreen);
-            }
-        });
-        let names: Vec<String> = screen.names().map(str::to_owned).collect();
-        let current = screen.current().to_owned();
-        for n in &names {
-            if ui.selectable_label(*n == current, n.as_str()).clicked() && *n != current {
-                screen.show(n);
-                screen.restart_enter();
-                *selected = None;
-                closed.clear();
-            }
-        }
-        ui.add_space(GAP_L);
-        // «Слои» и «Библиотека» — как вкладки Figma. Блок из библиотеки, который тащат
-        // над «Слоями», открывает их: бросить можно и на строку дерева.
-        ui.horizontal(|ui| {
-            for (lib, title) in [(false, "Слои"), (true, "Библиотека")] {
-                let r = ui.selectable_label(*library == lib, title);
-                if r.clicked() || (!lib && r.dnd_hover_payload::<Dragged>().is_some()) {
-                    *library = lib;
-                }
-            }
-        });
-        ui.separator();
-        if *library {
+        if screen.root().is_some_and(|r| r.children.is_empty()) {
             ui.label(
-                RichText::new(
-                    "Щелчок — внутрь выбранного или после него; можно перетащить на экран",
-                )
-                .small()
-                .color(MUTED),
+                RichText::new("Экран пуст: блоки — значок «+» (Добавить блок) справа вверху")
+                    .color(MUTED),
             );
-            let target = default_place(screen, selected.as_deref());
-            for (group, list) in [("Блоки", &LIBRARY[..]), ("Готовые", &READY[..])] {
-                ui.label(RichText::new(group).small().color(TEXT_DIM));
-                ui.horizontal_wrapped(|ui| {
-                    for (name, hint, text) in list {
-                        let r = ui
-                            .add(
-                                egui::Button::new(*name)
-                                    .small()
-                                    .sense(Sense::click_and_drag()),
-                            )
-                            .on_hover_text(*hint);
-                        r.dnd_set_drag_payload(Dragged::New(text));
-                        if r.clicked()
-                            && let Some(place) = target
-                        {
-                            ops.push(Op::Insert(place, (*text).to_owned()));
-                        }
-                    }
-                });
-                ui.add_space(GAP_M);
-            }
-        } else {
-            if screen.root().is_some_and(|r| r.children.is_empty()) {
-                ui.label(RichText::new("Экран пуст: блоки — во вкладке «Библиотека»").color(MUTED));
-            }
-            if let Some(root) = screen.root() {
-                let mut path = Vec::new();
-                for (i, child) in root.children.iter().enumerate() {
-                    path.push(i);
-                    let view = TreeView {
-                        selected,
-                        hovered,
-                        closed,
-                        ops: &mut ops,
-                    };
-                    tree(ui, child, &mut path, view, screen);
-                    path.pop();
-                }
+        }
+        if let Some(root) = screen.root() {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut path = Vec::new();
+            for (i, child) in root.children.iter().enumerate() {
+                path.push(i);
+                let view = TreeView {
+                    selected,
+                    hovered,
+                    closed,
+                    hidden,
+                    locked,
+                    renaming,
+                    flash,
+                    ops: &mut ops,
+                };
+                tree(ui, child, &mut path, view, screen);
+                path.pop();
             }
         }
         self.run(ops);
@@ -967,45 +1015,51 @@ impl UiScreens {
         }
     }
 
-    /// «Открыть»: все файлы `.rui` проекта по папкам, `ui/` первой.
+    /// «Открыть»: все файлы `.rui` проекта по папкам, `ui/` первой, и экраны в каждом.
+    /// Щелчок по экрану открывает файл и показывает этот экран.
     fn open_dialog(
         &mut self,
         ui: &mut Ui,
         project: &Path,
         find: &mut String,
-        files: &[PathBuf],
+        files: &[(PathBuf, Vec<String>)],
     ) -> bool {
+        ui.label(RichText::new("Открыть экран").size(FONT_TITLE).color(TEXT));
         ui.label(
-            RichText::new("Открыть файл экрана")
-                .size(FONT_TITLE)
-                .color(TEXT),
-        );
-        ui.label(
-            RichText::new("Файлы .rui этого проекта. Стандартная папка — ui/.")
+            RichText::new("Файлы .rui этого проекта и экраны в них. Стандартная папка — ui/.")
                 .small()
                 .color(MUTED),
         );
         ui.add(
             egui::TextEdit::singleline(find)
                 .id(egui::Id::unique("ui-open-find"))
-                .hint_text("найти")
+                .hint_text("найти файл или экран")
                 .desired_width(f32::INFINITY),
         );
         let needle = find.to_lowercase();
+        let now = self.open.as_ref().map(|o| {
+            let screen = o.screen.as_ref().map(|s| s.current().to_owned());
+            (Self::path_of(o), screen)
+        });
         let mut keep = true;
+        let mut chosen: Option<(PathBuf, String, Option<String>)> = None;
+        let mut new_screen = false;
         egui::ScrollArea::vertical()
-            .max_height(360.0)
+            .max_height(420.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let mut folder: Option<&Path> = None;
-                let shown: Vec<&PathBuf> = files
+                let shown: Vec<&(PathBuf, Vec<String>)> = files
                     .iter()
-                    .filter(|f| f.to_string_lossy().to_lowercase().contains(&needle))
+                    .filter(|(f, names)| {
+                        f.to_string_lossy().to_lowercase().contains(&needle)
+                            || names.iter().any(|n| n.to_lowercase().contains(&needle))
+                    })
                     .collect();
                 if shown.is_empty() {
                     ui.label(RichText::new("Файлов .rui не нашлось").color(MUTED));
                 }
-                for rel in shown {
+                for (rel, names) in shown {
                     let parent = rel.parent().unwrap_or(Path::new(""));
                     if folder != Some(parent) {
                         folder = Some(parent);
@@ -1022,23 +1076,91 @@ impl UiScreens {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     let path = project.join(rel);
-                    let is_open = self.order.contains(&path);
-                    let text = if is_open {
+                    let this = now.as_ref().filter(|(p, _)| *p == path);
+                    let text = if self.order.contains(&path) {
                         format!("{file} · открыт")
                     } else {
                         file.clone()
                     };
-                    if ui.selectable_label(false, text).clicked() {
-                        self.open_at(&project.join(parent), &file);
-                        keep = false;
+                    ui.horizontal(|ui| {
+                        paint_file(ui);
+                        if ui
+                            .selectable_label(false, RichText::new(text).color(TEXT))
+                            .on_hover_text(rel.display().to_string())
+                            .clicked()
+                        {
+                            chosen = Some((project.join(parent), file.clone(), None));
+                        }
+                    });
+                    for n in names {
+                        let on = this.is_some_and(|(_, s)| s.as_deref() == Some(n.as_str()));
+                        ui.horizontal(|ui| {
+                            ui.add_space(INDENT + GAP_L);
+                            if ui
+                                .selectable_label(on, n.as_str())
+                                .on_hover_text(format!("Экран {n} из {file}"))
+                                .clicked()
+                            {
+                                chosen =
+                                    Some((project.join(parent), file.clone(), Some(n.clone())));
+                            }
+                        });
+                    }
+                    if this.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(INDENT + GAP_L);
+                            if named_icon(
+                                ui,
+                                Glyph::Plus,
+                                SMALL_ICON,
+                                "Новый экран",
+                                "Пустой экран в конце этого файла",
+                                true,
+                            )
+                            .clicked()
+                            {
+                                new_screen = true;
+                            }
+                        });
                     }
                 }
             });
+        if let Some((dir, file, screen)) = chosen {
+            self.open_at(&dir, &file);
+            if let Some(name) = screen {
+                self.show_screen(&name);
+            }
+            keep = false;
+        }
+        if new_screen {
+            self.run(vec![Op::NewScreen]);
+            keep = false;
+        }
         ui.add_space(GAP_M);
         if ui.button("Закрыть").clicked() {
             keep = false;
         }
         keep
+    }
+
+    /// Показать экран `name` открытого файла: выбор и свёрнутые ветки — с нуля.
+    fn show_screen(&mut self, name: &str) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_mut() else {
+            return;
+        };
+        if screen.current() == name || !screen.names().any(|n| n == name) {
+            return;
+        }
+        screen.show(name);
+        screen.restart_enter();
+        open.selected = None;
+        open.closed.clear();
+        open.hidden.clear();
+        open.locked.clear();
+        open.renaming = None;
     }
 
     /// «Создать»: имя и папка нового файла (стандартная — `ui/`).
@@ -1436,6 +1558,18 @@ impl UiScreens {
                     }),
                     None => Err("блок из другого файла: его правят там".into()),
                 },
+                Op::Rename(path, name) => match pos_of(path) {
+                    Some((l, c)) => self.with_src(|src| {
+                        let name = name.trim();
+                        let t = if name.is_empty() {
+                            reyvec_ui::edit::remove_modifier(src, l, c, "id")
+                        } else {
+                            reyvec_ui::edit::set_modifier(src, l, c, "id", &id_arg(name))
+                        };
+                        t.map(|t| (t, Some((l, c))))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
                 Op::NewScreen => {
                     let name = (2..)
                         .map(|i| format!("Screen{i}"))
@@ -1780,11 +1914,13 @@ impl UiScreens {
             }
             return;
         };
-        open.hovered = response.hover_pos().and_then(|p| screen.block_at(to_px(p)));
+        // Спрятанные и закреплённые блоки щелчок проходит насквозь: выбирается тот, в
+        // ком они лежат.
+        let (hidden, locked) = (&open.hidden, &open.locked);
+        let pick = |p: egui::Pos2| pick_through(screen, to_px(p), hidden, locked);
+        open.hovered = response.hover_pos().and_then(pick);
         if response.clicked() {
-            open.selected = response
-                .interact_pointer_pos()
-                .and_then(|p| screen.block_at(to_px(p)));
+            open.selected = response.interact_pointer_pos().and_then(pick);
             if let Some(p) = &open.selected {
                 // Ветки до выбранного блока раскрыты.
                 for n in 1..p.len() {
@@ -1797,7 +1933,7 @@ impl UiScreens {
         if response.drag_started()
             && let Some(p) = response
                 .interact_pointer_pos()
-                .and_then(|p| screen.block_at(to_px(p)))
+                .and_then(pick)
                 .map(|p| own_block(screen, p))
         {
             response.dnd_set_drag_payload(Dragged::Block(p));
@@ -1841,6 +1977,24 @@ impl UiScreens {
         }
         if let Some(r) = open.selected.as_ref().and_then(|p| screen.block_rect(p)) {
             painter.rect_stroke(to_rect(r), 0, Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+            // «Фокус»: рамка мигает, пока не выйдет время.
+            if let Some(until) = open.flash {
+                let left = until
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f32();
+                if left > 0.0 {
+                    let pulse = (left * 10.0).sin().abs();
+                    painter.rect_stroke(
+                        to_rect(r).expand(3.0 + 3.0 * pulse),
+                        0,
+                        Stroke::new(2.0, SELECT.gamma_multiply(0.4 + 0.6 * pulse)),
+                        StrokeKind::Outside,
+                    );
+                    ui.ctx().request_repaint();
+                } else {
+                    open.flash = None;
+                }
+            }
         }
         if let Some(e) = &open.error {
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 28.0));
@@ -1862,6 +2016,10 @@ struct TreeView<'a> {
     selected: &'a mut Option<Vec<usize>>,
     hovered: &'a Option<Vec<usize>>,
     closed: &'a mut HashSet<Vec<usize>>,
+    hidden: &'a mut HashSet<Vec<usize>>,
+    locked: &'a mut HashSet<Vec<usize>>,
+    renaming: &'a mut Option<(Vec<usize>, String)>,
+    flash: &'a mut Option<Instant>,
     /// Что бросили на строку дерева.
     ops: &'a mut Vec<Op>,
 }
@@ -1925,6 +2083,21 @@ fn inside_button(s: &UiScreen, path: &[usize]) -> bool {
 }
 
 /// Блок файла под мышью: надпись кнопки — это сама кнопка.
+/// Блок под точкой `px`; спрятанные и закреплённые щелчок проходит насквозь — выбирается
+/// тот, в ком они лежат.
+fn pick_through(
+    s: &UiScreen,
+    px: [f32; 2],
+    hidden: &HashSet<Vec<usize>>,
+    locked: &HashSet<Vec<usize>>,
+) -> Option<Vec<usize>> {
+    let path = s.block_at(px)?;
+    let n = (1..=path.len())
+        .find(|&n| hidden.contains(&path[..n]) || locked.contains(&path[..n]))
+        .map_or(path.len(), |n| n - 1);
+    (n > 0).then(|| path[..n].to_vec())
+}
+
 fn own_block(s: &UiScreen, mut path: Vec<usize>) -> Vec<usize> {
     while inside_button(s, &path) {
         path.pop();
@@ -1976,53 +2149,206 @@ fn tree(ui: &mut Ui, el: &Element, path: &mut Vec<usize>, view: TreeView<'_>, s:
     let has_children = !el.children.is_empty();
     let closed = view.closed.contains(path.as_slice());
     let selected = view.selected.as_deref() == Some(path.as_slice());
-    let hovered = view.hovered.as_deref() == Some(path.as_slice());
-    ui.horizontal(|ui| {
-        ui.add_space(depth as f32 * INDENT);
-        let arrow = if !has_children {
-            "  "
-        } else if closed {
-            "▸"
+    let lit = view.hovered.as_deref() == Some(path.as_slice());
+    let hidden = view.hidden.contains(path.as_slice());
+    let locked = view.locked.contains(path.as_slice());
+    let name = title(el, s, path);
+    let (rect, r) = ui.allocate_exact_size(
+        vec2(ui.available_width(), ROW_HEIGHT),
+        Sense::click_and_drag(),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, RADIUS_S, SELECT_BG);
+    } else if r.hovered() || lit {
+        p.rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let x = rect.left() + GAP_S + depth as f32 * INDENT;
+    let arrow = Rect::from_min_size(pos2(x, rect.top()), vec2(INDENT, rect.height()));
+    if has_children {
+        chevron(p, arrow.center(), !closed);
+    }
+    let dim = hidden || !el.placement.visible;
+    let icon_at = pos2(arrow.right() + 8.0, rect.center().y);
+    paint_kind(
+        p,
+        icon_at,
+        el,
+        if selected {
+            ACCENT
+        } else if dim {
+            MUTED.gamma_multiply(0.6)
         } else {
-            "▾"
+            TEXT_DIM
+        },
+    );
+    // Справа глаз и замок: видны всегда, включённые — ярче.
+    let lock_r = Rect::from_center_size(
+        pos2(rect.right() - 12.0, rect.center().y),
+        vec2(18.0, ROW_HEIGHT),
+    );
+    let eye_r = lock_r.translate(vec2(-20.0, 0.0));
+    let text_r = Rect::from_min_max(
+        pos2(icon_at.x + 12.0, rect.top()),
+        pos2(eye_r.left() - GAP_S, rect.bottom()),
+    );
+    let editing = view
+        .renaming
+        .as_ref()
+        .is_some_and(|(p, _)| p.as_slice() == path.as_slice());
+    if editing {
+        let mut done = None;
+        if let Some((_, typed)) = view.renaming.as_mut() {
+            let field = ui.put(
+                text_r.shrink2(vec2(0.0, 2.0)),
+                egui::TextEdit::singleline(typed)
+                    .id(egui::Id::unique(("ui-rename", path.clone())))
+                    .hint_text("имя блока (.id)"),
+            );
+            if !field.has_focus() && !field.lost_focus() {
+                field.request_focus();
+            }
+            if field.lost_focus() {
+                let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                done = Some((!cancel).then(|| typed.clone()));
+            }
+        }
+        if let Some(name) = done {
+            *view.renaming = None;
+            if let Some(name) = name
+                && Some(name.trim()) != el.id.as_deref()
+                && !(name.trim().is_empty() && el.id.is_none())
+            {
+                view.ops.push(Op::Rename(path.clone(), name));
+            }
+        }
+    } else {
+        p.with_clip_rect(text_r).text(
+            pos2(text_r.left(), rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &name,
+            egui::FontId::proportional(FONT_BODY),
+            if selected {
+                Color32::WHITE
+            } else if dim {
+                MUTED
+            } else {
+                TEXT
+            },
+        );
+    }
+    let icon = |ui: &mut Ui, r: Rect, id: &str, on: bool| {
+        let resp = ui.interact(r, ui.scope_id().with((id, path.clone())), Sense::click());
+        let color = if resp.hovered() {
+            Color32::WHITE
+        } else if on {
+            ACCENT
+        } else if ui.rect_contains_pointer(rect) {
+            MUTED
+        } else {
+            MUTED.gamma_multiply(0.35)
         };
-        if ui
-            .add(egui::Label::new(RichText::new(arrow).color(MUTED)).sense(Sense::click()))
-            .clicked()
-            && has_children
-        {
+        (resp, color)
+    };
+    let (resp, color) = icon(ui, lock_r, "lock", locked);
+    resp.widget_info(|| {
+        let what = if locked {
+            "Открепить"
+        } else {
+            "Закрепить"
+        };
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{what}: {name}"))
+    });
+    paint_lock(ui.painter(), lock_r.center(), locked, color);
+    if resp
+        .on_hover_text(if locked {
+            "Закреплён: на экране щелчком не выбирается. Щёлкните, чтобы открепить"
+        } else {
+            "Закрепить: на экране щелчком не выбирать и не тащить"
+        })
+        .clicked()
+        && !view.locked.remove(path.as_slice())
+    {
+        view.locked.insert(path.clone());
+    }
+    let (resp, color) = icon(ui, eye_r, "eye", hidden);
+    resp.widget_info(|| {
+        let what = if hidden {
+            "Показать"
+        } else {
+            "Спрятать"
+        };
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{what}: {name}"))
+    });
+    paint_eye(ui.painter(), eye_r.center(), !hidden, color);
+    if resp
+        .on_hover_text(if hidden {
+            "Спрятан в редакторе (в игре виден). Щёлкните, чтобы показать"
+        } else {
+            "Спрятать в редакторе: в игре блок останется"
+        })
+        .clicked()
+        && !view.hidden.remove(path.as_slice())
+    {
+        view.hidden.insert(path.clone());
+    }
+    if r.clicked() {
+        let on_arrow = r.interact_pointer_pos().is_some_and(|p| arrow.contains(p));
+        if on_arrow && has_children {
             if closed {
                 view.closed.remove(path.as_slice());
             } else {
                 view.closed.insert(path.clone());
             }
-        }
-        let mut text = RichText::new(title(el, s, path));
-        if hovered && !selected {
-            text = text.color(SELECT);
-        }
-        if !el.placement.visible {
-            text = text.color(MUTED);
-        }
-        let r = ui.add(egui::Button::selectable(selected, text).sense(Sense::click_and_drag()));
-        if r.clicked() {
+        } else {
             *view.selected = Some(path.clone());
         }
-        if !inside_button(s, path) {
-            r.dnd_set_drag_payload(Dragged::Block(path.clone()));
-            let pointer = ui.ctx().pointer_latest_pos();
-            if r.dnd_hover_payload::<Dragged>().is_some()
-                && let Some(p) = pointer
-            {
-                let zone = zone(r.rect, p.y, is_container(el));
-                mark(ui.painter(), r.rect, zone);
-            }
-            if let (Some(d), Some(p)) = (r.dnd_release_payload::<Dragged>(), pointer) {
-                let place = zone(r.rect, p.y, is_container(el)).place(el);
-                view.ops.push(op_for(&d, place));
-            }
+    }
+    if r.double_clicked() {
+        *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
+    }
+    if r.secondary_clicked() {
+        *view.selected = Some(path.clone());
+    }
+    let in_button = inside_button(s, path);
+    r.context_menu(|ui| {
+        if ui.button("Фокус").clicked() {
+            *view.selected = Some(path.clone());
+            *view.flash = Some(Instant::now() + FLASH);
+            ui.close();
+        }
+        if ui
+            .button("Переименовать")
+            .on_hover_text("Имя блока (.id): по нему игра узнаёт, какую кнопку нажали")
+            .clicked()
+        {
+            *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
+            ui.close();
+        }
+        if ui
+            .add_enabled(!in_button, egui::Button::new("Удалить"))
+            .on_disabled_hover_text("Надпись кнопки убирается вместе с кнопкой")
+            .clicked()
+        {
+            view.ops.push(Op::Remove(path.clone()));
+            ui.close();
         }
     });
+    if !in_button {
+        r.dnd_set_drag_payload(Dragged::Block(path.clone()));
+        let pointer = ui.ctx().pointer_latest_pos();
+        if r.dnd_hover_payload::<Dragged>().is_some()
+            && let Some(p) = pointer
+        {
+            let zone = zone(r.rect, p.y, is_container(el));
+            mark(ui.painter(), r.rect, zone);
+        }
+        if let (Some(d), Some(p)) = (r.dnd_release_payload::<Dragged>(), pointer) {
+            let place = zone(r.rect, p.y, is_container(el)).place(el);
+            view.ops.push(op_for(&d, place));
+        }
+    }
     if has_children && !closed {
         for (i, child) in el.children.iter().enumerate() {
             path.push(i);
@@ -2034,11 +2360,83 @@ fn tree(ui: &mut Ui, el: &Element, path: &mut Vec<usize>, view: TreeView<'_>, s:
                     selected: view.selected,
                     hovered: view.hovered,
                     closed: view.closed,
+                    hidden: view.hidden,
+                    locked: view.locked,
+                    renaming: view.renaming,
+                    flash: view.flash,
                     ops: view.ops,
                 },
                 s,
             );
             path.pop();
+        }
+    }
+}
+
+/// Значок вида блока в строке дерева: столбец — полоски друг под другом, строка — рядом,
+/// текст — «T», кнопка — плашка, и так далее.
+fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: Color32) {
+    let s = Stroke::new(1.3, color);
+    let v = |x: f32, y: f32| c + vec2(x, y);
+    let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(v(x0, y0), v(x1, y1));
+    if el.type_name == "Button" {
+        p.rect_stroke(r(-7.0, -4.5, 7.0, 4.5), 3, s, StrokeKind::Middle);
+        p.line_segment([v(-3.0, 0.0), v(3.0, 0.0)], s);
+        return;
+    }
+    if el.type_name == "Rect" {
+        p.rect_stroke(r(-6.0, -6.0, 6.0, 6.0), 2, s, StrokeKind::Middle);
+        return;
+    }
+    if el.type_name == "Image" || el.type_name == "Icon" {
+        p.rect_stroke(r(-7.0, -5.5, 7.0, 5.5), 1, s, StrokeKind::Middle);
+        p.line(
+            vec![
+                v(-5.0, 3.5),
+                v(-1.5, -0.5),
+                v(1.0, 2.0),
+                v(3.0, 0.0),
+                v(5.0, 3.5),
+            ],
+            s,
+        );
+        return;
+    }
+    match &el.kind {
+        Kind::Column | Kind::Scroll => {
+            for y in [-4.0, 0.0, 4.0] {
+                p.rect_filled(r(-6.0, y - 1.2, 4.0, y + 1.2), 1, color);
+            }
+            if matches!(el.kind, Kind::Scroll) {
+                p.line_segment([v(6.5, -5.5), v(6.5, 5.5)], s);
+            }
+        }
+        Kind::Row => {
+            for x in [-4.5, 0.0, 4.5] {
+                p.rect_filled(r(x - 1.2, -6.0, x + 1.2, 6.0), 1, color);
+            }
+        }
+        Kind::Stack => {
+            p.rect_stroke(r(-6.5, -6.5, 2.5, 2.5), 1, s, StrokeKind::Middle);
+            p.rect_filled(r(-2.5, -2.5, 6.5, 6.5), 1, color);
+        }
+        Kind::Grid { .. } => {
+            for (x, y) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
+                p.rect_filled(r(x, y, x + 5.0, y + 5.0), 1, color);
+            }
+        }
+        Kind::Text(_) => {
+            p.line_segment([v(-5.5, -5.5), v(5.5, -5.5)], s);
+            p.line_segment([v(0.0, -5.5), v(0.0, 6.0)], s);
+        }
+        Kind::Spacer => {
+            p.line_segment([v(-6.0, 0.0), v(6.0, 0.0)], s);
+            p.line_segment([v(-6.0, -4.0), v(-6.0, 4.0)], s);
+            p.line_segment([v(6.0, -4.0), v(6.0, 4.0)], s);
+        }
+        Kind::Bar => {
+            p.rect_stroke(r(-7.0, -3.0, 7.0, 3.0), 2, s, StrokeKind::Middle);
+            p.rect_filled(r(-7.0, -3.0, 0.0, 3.0), 2, color);
         }
     }
 }
@@ -2361,6 +2759,50 @@ fn import(ui: &Path, files: &[PathBuf]) -> Imported {
 }
 
 /// Файлы `.rui` папки по алфавиту.
+/// Имена экранов и слоёв в файле: строки `screen Имя {` и `layer Имя {`.
+fn screen_names(path: &Path) -> Vec<String> {
+    let src = std::fs::read_to_string(path).unwrap_or_default();
+    src.lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let rest = l
+                .strip_prefix("screen ")
+                .or_else(|| l.strip_prefix("layer "))?;
+            let name: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
+}
+
+/// Значок файла в окне «Открыть».
+fn paint_file(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+    let p = ui.painter();
+    let page = Rect::from_center_size(r.center(), vec2(10.0, 13.0));
+    p.rect_stroke(page, 2, Stroke::new(1.3, TEXT_DIM), StrokeKind::Middle);
+    for y in [-2.0, 1.0, 4.0] {
+        p.line_segment(
+            [page.center() + vec2(-2.5, y), page.center() + vec2(2.5, y)],
+            Stroke::new(1.0, TEXT_DIM),
+        );
+    }
+}
+
+/// Имя блока для `.id(…)`: простое — как есть, с пробелами и знаками — в кавычках.
+fn id_arg(name: &str) -> String {
+    let plain = name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+    if plain {
+        name.to_owned()
+    } else {
+        format!("{:?}", name)
+    }
+}
+
 fn rui_files(dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(dir)
         .map(|d| {
@@ -2497,6 +2939,31 @@ mod tests {
             "{:?}",
             window.origins
         );
+    }
+
+    /// И.11д: щелчок по экрану проходит сквозь спрятанный и закреплённый блок к тому, в
+    /// ком он лежит; имена экранов файла читаются для «Открыть»; имя блока для `.id`.
+    #[test]
+    fn hidden_and_locked_blocks_are_clicked_through() {
+        let src = "screen Main {\n    Column {\n        Rect().size(200, 200)\n    }\n    .padding(20)\n}\nlayer Hud {\n}\n";
+        let mut s = UiScreen::parse(src).unwrap();
+        s.draw([1920.0, 1080.0]);
+        let r = s.block_rect(&[0, 0]).unwrap();
+        let at = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        let none = HashSet::new();
+        assert_eq!(pick_through(&s, at, &none, &none), Some(vec![0, 0]));
+        let inner: HashSet<Vec<usize>> = [vec![0, 0]].into_iter().collect();
+        assert_eq!(pick_through(&s, at, &inner, &none), Some(vec![0]));
+        assert_eq!(pick_through(&s, at, &none, &inner), Some(vec![0]));
+        let outer: HashSet<Vec<usize>> = [vec![0]].into_iter().collect();
+        assert_eq!(pick_through(&s, at, &none, &outer), None);
+        let file = std::env::temp_dir().join(format!("reyvec-names-{}.rui", std::process::id()));
+        std::fs::write(&file, src).unwrap();
+        assert_eq!(screen_names(&file), ["Main", "Hud"]);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(id_arg("play"), "play");
+        assert_eq!(id_arg("новая игра"), "\"новая игра\"");
+        assert_eq!(id_arg("1st"), "\"1st\"");
     }
 
     /// Вкладки: файлы открываются рядом, повторное открытие не плодит вкладку, закрытие
