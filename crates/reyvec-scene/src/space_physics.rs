@@ -1248,7 +1248,11 @@ mod tests {
         assert_eq!(p.stats().bodies, 300);
         run(&mut p, 10.0);
         let st = p.stats();
-        assert!(st.awake >= 150, "мешалки держат кучу в движении: не спят {}", st.awake);
+        assert!(
+            st.awake >= 150,
+            "мешалки держат кучу в движении: не спят {}",
+            st.awake
+        );
         let bodies: Vec<usize> = s
             .objects()
             .iter()
@@ -1264,7 +1268,10 @@ mod tests {
                 q.at
             );
         }
-        eprintln!("нагрузка 3D: не спят {}, шаг {:.2} мс", st.awake, st.step_ms);
+        eprintln!(
+            "нагрузка 3D: не спят {}, шаг {:.2} мс",
+            st.awake, st.step_ms
+        );
     }
 
     /// мешалку, калитка поворачивается на петлях.
