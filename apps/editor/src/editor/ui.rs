@@ -2862,7 +2862,10 @@ impl EditorUi {
         });
         // Вкладки пространств посередине окна; если места мало — сразу за названием.
         let w = self.tabs_width;
-        let x = (full.center().x - w / 2.0).clamp(left + GAP_XL, (right - GAP_XL - w).max(left));
+        // Свёрнутое окно бывает в несколько точек: тогда правая граница левее левой, и
+        // вкладки просто встают за названием.
+        let lo = left + GAP_XL;
+        let x = (full.center().x - w / 2.0).clamp(lo, (right - GAP_XL - w).max(lo));
         let rect = Rect::from_min_size(pos2(x, bar.top()), vec2(w.max(1.0), bar.height()));
         let r = ui.scope_builder(
             egui::UiBuilder::new()
@@ -6458,6 +6461,26 @@ mod tests {
         ctx.set_fonts(reyvec_app::for_editor::fonts());
         apply(&ctx);
         ctx
+    }
+
+    /// Роман (2026-12-01): свёрнутое окно редактора падало — у крошечного окна вкладкам
+    /// пространств негде встать (`clamp` с минимумом больше максимума).
+    #[test]
+    fn tiny_window_does_not_panic() {
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        for size in [vec2(1600.0, 900.0), vec2(200.0, 120.0), vec2(1.0, 1.0)] {
+            for ws in 0..WORKSPACES.len() {
+                ui.workspace = ws;
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let i = info(None, PlayState::Edit);
+                let mut out = ctx.run_ui(input, |u| ui.draw(u, &i));
+                out.textures_delta.clear();
+            }
+        }
     }
 
     /// Все пространства раскладываются без окна, сцена остаётся посередине.
