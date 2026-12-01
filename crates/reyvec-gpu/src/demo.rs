@@ -1088,8 +1088,8 @@ pub(crate) struct Demo {
     space_error: Option<String>,
     /// Физика сцены «3D» (9.15), если в ней есть предметы с телом, и время сцены, до
     /// которого она дошагала.
-    space_physics: Option<reyvec_scene::space_physics::SpacePhysics>,
-    space_physics_time: Option<f32>,
+    /// Физика и логика сцены «3D» в своём потоке (10.2).
+    space_physics: Option<reyvec_scene::space_logic::SpaceLogic>,
     /// Мир сцены из файла (5.3): в окне он шагает в своём потоке логики, без окна
     /// (снимки, тесты) — прямо в кадре в заданный момент, чтобы кадр был повторяемым.
     file_world: Option<reyvec_scene::SceneWorld>,
@@ -1381,7 +1381,6 @@ impl Demo {
             space: reyvec_sdf::SpaceScene::default(),
             space_error: None,
             space_physics: None,
-            space_physics_time: None,
             file_world: None,
             file_logic: None,
             fresh_scene: false,
@@ -1793,8 +1792,7 @@ impl Demo {
                         st.meshes
                     );
                 }
-                self.space_physics = physics;
-                self.space_physics_time = None;
+                self.space_physics = physics.map(reyvec_scene::space_logic::SpaceLogic::start);
                 self.space = space;
                 // Сетки форм — заново, когда понадобятся (режим «треугольники»).
                 self.space_meshes = None;
@@ -2076,7 +2074,7 @@ impl Demo {
     /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Возвращает,
     /// сколько тел задело (`None` — в сцене нет физики).
     pub fn space_blast(&mut self) -> Option<usize> {
-        let physics = self.space_physics.as_mut()?;
+        let physics = self.space_physics.as_ref()?;
         let c = &self.space_camera;
         let at = c.eye + c.forward() * 2.0;
         Some(physics.blast(at.to_array(), 2.0, 8.0))
@@ -2086,7 +2084,7 @@ impl Demo {
     /// полёт. Сцене без тел физика строится тут же (неподвижный мир из форм). Возвращает,
     /// ходим ли теперь; ошибка — мир столкновений не построился.
     pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
-        if let Some(p) = self.space_physics.as_mut()
+        if let Some(p) = self.space_physics.as_ref()
             && p.walking()
         {
             p.stop_walk();
@@ -2094,7 +2092,7 @@ impl Demo {
         }
         self.ensure_space_physics()?;
         let eye = self.space_camera.eye.to_array();
-        if let Some(p) = self.space_physics.as_mut() {
+        if let Some(p) = self.space_physics.as_ref() {
             p.start_walk(eye);
         }
         Ok(true)
@@ -2113,8 +2111,11 @@ impl Demo {
                 st.meshes,
                 started.elapsed().as_secs_f64() * 1000.0
             );
-            self.space_physics = Some(p);
-            self.space_physics_time = None;
+            let logic = reyvec_scene::space_logic::SpaceLogic::start(p);
+            if let Some(time) = self.space_time {
+                logic.set_clock(f64::from(time));
+            }
+            self.space_physics = Some(logic);
         }
         Ok(())
     }
@@ -2128,9 +2129,16 @@ impl Demo {
         Ok(p.debug_view(eye, SPACE_DEBUG_RADIUS))
     }
 
+    /// Отладочный показ сцены «3D» выключен: поток логики перестаёт его собирать.
+    pub fn space_debug_off(&mut self) {
+        if let Some(p) = self.space_physics.as_ref() {
+            p.debug_off();
+        }
+    }
+
     /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
     pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
-        if let Some(p) = self.space_physics.as_mut() {
+        if let Some(p) = self.space_physics.as_ref() {
             p.walk(wish, jump);
         }
     }
@@ -2139,23 +2147,21 @@ impl Demo {
     pub fn space_press(&mut self) -> Option<String> {
         let c = &self.space_camera;
         let (eye, dir) = (c.eye.to_array(), c.forward().to_array());
-        self.space_physics.as_mut()?.press(eye, dir)
+        self.space_physics.as_ref()?.press(eye, dir)
     }
 
     /// Сигналы кнопок и дверей с прошлого вызова (9.17б), для журнала.
     pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
         self.space_physics
-            .as_mut()
+            .as_ref()
             .map(|p| p.take_events())
             .unwrap_or_default()
     }
 
     /// Где глаза человечка (9.17); `None` — не ходим.
     pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
-        self.space_physics
-            .as_ref()?
-            .walker_eye()
-            .map(|(eye, _)| eye)
+        let time = f64::from(self.space_time?);
+        self.space_physics.as_ref()?.walker_eye(time)
     }
 
     /// Числа физики сцены «3D» (9.15), если в ней есть тела.
@@ -4474,13 +4480,13 @@ impl Demo {
                     face: self.space_hand[1],
                     aspect: extent.width as f32 / extent.height.max(1) as f32,
                 });
-                let frame = match &mut self.space_physics {
+                let frame = match &self.space_physics {
                     Some(physics) => {
-                        // Физика шагает по времени сцены: стоп-кадр и замедление — тоже.
-                        let dt = self.space_physics_time.map_or(0.0, |t| time - t);
-                        self.space_physics_time = Some(time);
-                        physics.advance(dt.clamp(0.0, 0.1));
-                        self.space.frame_with(time, &physics.places())
+                        // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр
+                        // и замедление — тоже. Здесь только места между двумя шагами.
+                        physics.set_clock(f64::from(time));
+                        let places = physics.places(f64::from(time));
+                        self.space.frame_with(time, &places)
                     }
                     None => self.space.frame(time),
                 };

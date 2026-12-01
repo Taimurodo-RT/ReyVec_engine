@@ -894,6 +894,10 @@ impl App {
                 l.set_debug_view(want);
             }
         }
+        // Поток логики 3D (10.2) собирает показ после каждого шага, пока его просят.
+        if !(self.debug_on && renderer.scene() == DemoScene::Space) {
+            renderer.space_debug_off();
+        }
         let debug_frame = self.debug_on.then(|| debug_frame(renderer));
         let debug_rect = renderer.view_rect();
         let game_view = crate::game_ui::GameView {
