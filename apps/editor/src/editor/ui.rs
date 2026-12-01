@@ -352,6 +352,8 @@ pub(crate) struct EditorUi {
     workspace: usize,
     /// Открытая вкладка каждой области каждого пространства.
     tabs: Vec<[usize; 3]>,
+    /// Нижняя область пространства свёрнута до строки вкладок (И.11г).
+    bottom_closed: Vec<bool>,
     selected: Option<Vec<usize>>,
     open: HashSet<Vec<usize>>,
     log: VecDeque<(Color32, String)>,
@@ -469,6 +471,7 @@ impl EditorUi {
             projects: None,
             workspace: START_WORKSPACE,
             tabs: vec![[0; 3]; WORKSPACES.len()],
+            bottom_closed: WORKSPACES.iter().map(|w| w.name == UI_WORKSPACE).collect(),
             selected: None,
             open: HashSet::new(),
             log: VecDeque::new(),
@@ -805,12 +808,21 @@ impl EditorUi {
             .size_range(SIDE_RANGE)
             .frame(panel_frame)
             .show(ui, |ui| self.area(ui, ws, Side::Right, info));
-        egui::Panel::bottom("editor-bottom")
-            .resizable(true)
-            .default_size(BOTTOM_HEIGHT)
-            .size_range(BOTTOM_RANGE)
-            .frame(panel_frame)
-            .show(ui, |ui| self.area(ui, ws, Side::Bottom, info));
+        if self.bottom_closed[self.workspace] {
+            // Свёрнутая нижняя область — только строка вкладок; щелчок разворачивает.
+            egui::Panel::bottom("editor-bottom-closed")
+                .resizable(false)
+                .exact_size(TAB_HEIGHT)
+                .frame(panel_frame)
+                .show(ui, |ui| self.area(ui, ws, Side::Bottom, info));
+        } else {
+            egui::Panel::bottom("editor-bottom")
+                .resizable(true)
+                .default_size(BOTTOM_HEIGHT)
+                .size_range(BOTTOM_RANGE)
+                .frame(panel_frame)
+                .show(ui, |ui| self.area(ui, ws, Side::Bottom, info));
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| self.scene_view(ui, info));
         if info.frameless && !info.maximized {
             self.window_edges(&ctx);
@@ -3128,8 +3140,27 @@ impl EditorUi {
         if *active >= tabs.len() {
             *active = 0;
         }
-        tab_strip(ui, tabs, active);
-        let tab = tabs[*active];
+        let badges: Vec<Option<usize>> = tabs
+            .iter()
+            .map(|t| match t {
+                Tab::UiDebug => Some(self.screens.problem_count()),
+                _ => None,
+            })
+            .collect();
+        let bottom = side == Side::Bottom;
+        let closed = &mut self.bottom_closed[self.workspace];
+        let fold = bottom.then_some(*closed);
+        if let Some(i) = tab_strip(ui, tabs, active, &badges, fold) {
+            // Внизу щелчок по открытой вкладке сворачивает область, по любой — разворачивает.
+            if bottom {
+                *closed = !*closed && i == *active;
+            }
+            *active = i;
+        }
+        if bottom && self.bottom_closed[self.workspace] {
+            return;
+        }
+        let tab = tabs[self.tabs[self.workspace][side.index()]];
         Frame::NONE.inner_margin(PAD_PANEL).show(ui, |ui| {
             // Ассеты прокручивают дерево и плитки сами, профайлер раскладывается в колонки
             // по месту и прокрутки не имеет.
@@ -3144,6 +3175,7 @@ impl EditorUi {
                 // Свойства «Интерфейса» прокручиваются сами, настройки просмотра под ними
                 // стоят на месте.
                 Tab::UiProps => return self.screens.props(ui),
+                Tab::UiDebug => return self.screens.debugger(ui),
                 // Редактор кода прокручивает текст сам.
                 Tab::ScriptText => {
                     if !self.code_view(ui) {
@@ -3174,7 +3206,7 @@ impl EditorUi {
                     Tab::Hierarchy => self.hierarchy(ui, info),
                     Tab::Inspector => self.inspector(ui, info),
                     Tab::Console => console(ui, &self.log, self.log_filter),
-                    Tab::Assets | Tab::Profiler | Tab::UiProps => {}
+                    Tab::Assets | Tab::Profiler | Tab::UiProps | Tab::UiDebug => {}
                     Tab::UiScreens => self.screens.list(ui),
                     Tab::Scripts => {
                         let open = self.code.as_ref().map(|c| c.path.clone());
@@ -4246,40 +4278,57 @@ fn paint_lock(p: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
     p.line_segment([pos2(r, top), pos2(r, body.top() - lift)], s);
 }
 
-/// Строка вкладок наверху области.
-fn tab_strip(ui: &mut Ui, tabs: &[Tab], active: &mut usize) {
+/// Строка вкладок наверху области; возвращает вкладку, по которой щёлкнули. `badges` —
+/// число у вкладки (сколько проблем). `fold` — область сворачивается: `Some(свёрнута)`,
+/// справа стрелка.
+fn tab_strip(
+    ui: &mut Ui,
+    tabs: &[Tab],
+    active: &usize,
+    badges: &[Option<usize>],
+    fold: Option<bool>,
+) -> Option<usize> {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
         Stroke::new(1.0, BORDER),
     );
+    let mut clicked = None;
     let mut x = rect.left() + 6.0;
     for (i, tab) in tabs.iter().enumerate() {
         let font = FontId::proportional(FONT_BODY);
+        let badge = badges.get(i).copied().flatten();
+        let text = match badge {
+            Some(n) if n > 0 => format!("{} · {n}", tab.label()),
+            _ => tab.label().to_owned(),
+        };
         let width = ui
             .painter()
-            .layout_no_wrap(tab.label().to_owned(), font.clone(), TEXT)
+            .layout_no_wrap(text.clone(), font.clone(), TEXT)
             .size()
             .x
             + 20.0;
         let r = Rect::from_min_size(pos2(x, rect.top()), vec2(width, TAB_HEIGHT));
         let response = ui.interact(r, ui.scope_id().with(("tab", i)), Sense::click());
-        let on = i == *active;
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, true, tab.label()));
+        let on = i == *active && fold != Some(true);
         if response.clicked() {
-            *active = i;
+            clicked = Some(i);
         }
         if response.hovered() && !on {
             ui.painter()
                 .rect_filled(r.shrink2(vec2(0.0, 4.0)), 6, HOVER);
         }
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            tab.label(),
-            font,
-            if on { Color32::WHITE } else { MUTED },
-        );
+        let color = if on {
+            Color32::WHITE
+        } else if badge.is_some_and(|n| n > 0) {
+            WARN
+        } else {
+            MUTED
+        };
+        ui.painter()
+            .text(r.center(), Align2::CENTER_CENTER, text, font, color);
         if on {
             let line = Rect::from_min_max(
                 pos2(r.left() + 8.0, r.bottom() - 2.0),
@@ -4289,6 +4338,33 @@ fn tab_strip(ui: &mut Ui, tabs: &[Tab], active: &mut usize) {
         }
         x += width + 2.0;
     }
+    if let Some(closed) = fold {
+        let r = Rect::from_min_size(
+            pos2(rect.right() - TAB_HEIGHT - 4.0, rect.top()),
+            vec2(TAB_HEIGHT, TAB_HEIGHT),
+        );
+        let response = ui
+            .interact(r, ui.scope_id().with("fold"), Sense::click())
+            .on_hover_text(if closed {
+                "Развернуть"
+            } else {
+                "Свернуть"
+            });
+        if response.hovered() {
+            ui.painter().rect_filled(r.shrink(4.0), 6, HOVER);
+        }
+        // Стрелка вверх — развернуть, вниз — свернуть.
+        let c = r.center();
+        let d = if closed { -2.0 } else { 2.0 };
+        ui.painter().line(
+            vec![c + vec2(-4.0, -d), c + vec2(0.0, d), c + vec2(4.0, -d)],
+            Stroke::new(1.3, TEXT_DIM),
+        );
+        if response.clicked() {
+            clicked = Some(*active);
+        }
+    }
+    clicked
 }
 
 fn node_inspector(
