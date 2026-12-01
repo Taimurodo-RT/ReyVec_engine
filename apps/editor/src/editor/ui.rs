@@ -275,6 +275,16 @@ pub(crate) struct ShapeInfo<'a> {
     pub root: &'a std::path::Path,
 }
 
+/// Поля логики предмета 3D-уровня в файле (9.17б, 9.18) и как их назвать.
+const LOGIC_3D: &[(&str, &str)] = &[
+    ("button:", "кнопка"),
+    ("door:", "дверь"),
+    ("belt:", "лента"),
+    ("motor:", "мотор"),
+    ("hinge:", "петля"),
+    ("wires:", "провода"),
+];
+
 /// Ручки как в файле (для подставок в тестах и без «Посмотреть»).
 #[cfg(test)]
 static NO_PREVIEW: std::collections::BTreeMap<String, f32> = std::collections::BTreeMap::new();
@@ -1717,6 +1727,68 @@ impl EditorUi {
 
     /// Числа выбранной части модели (М.3) по сворачиваемым карточкам: размеры, место,
     /// цвет, новая деталь. У чисел кнопки «−» и «+», тянуть их можно без края экрана.
+    /// Открыто пространство «Логика».
+    fn in_logic(&self) -> bool {
+        WORKSPACES[self.workspace].name == LOGIC_WORKSPACE
+    }
+
+    /// Инспектор «Логики», когда открыт 3D-уровень или модель: проводов мышью для 3D
+    /// ещё нет, поэтому не материалы и лампы «Мира», а честная подсказка и список
+    /// предметов уровня, у которых в файле есть кнопка, дверь, лента, мотор или провода.
+    fn shape_logic(&mut self, ui: &mut Ui, info: &Info) {
+        let Some(shape) = &info.shape else { return };
+        ui.label(RichText::new("Логика").size(FONT_TITLE).color(TEXT));
+        if !shape.scene {
+            ui.label(
+                RichText::new(
+                    "Открыта модель. У модели нет поведения: логика задаётся у предметов \
+                     уровня или сцены. Модель правится в «Мире» или «Ассетах».",
+                )
+                .color(MUTED),
+            );
+            return;
+        }
+        ui.label(
+            RichText::new(
+                "Это 3D-уровень. Провода и детали мышью пока есть только у 2D-сцен. \
+                 У 3D-уровня кнопки, двери, ленты, моторы и провода пишутся в файле \
+                 уровня; редактор для них появится позже. Вещи уровня (материалы, \
+                 лампы) правятся в «Мире».",
+            )
+            .color(MUTED),
+        );
+        ui.add_space(8.0);
+        let Ok(root) = shape_edit::parse(shape.text) else {
+            ui.label(RichText::new("Уровень не разобрать: правьте файл в блокноте").color(BAD));
+            return;
+        };
+        let mut any = false;
+        for (i, part) in root.children.iter().enumerate() {
+            let body = shape.text.get(part.outer.clone()).unwrap_or("");
+            let kinds: Vec<&str> = LOGIC_3D
+                .iter()
+                .filter(|(field, _)| body.contains(field))
+                .map(|(_, title)| *title)
+                .collect();
+            if kinds.is_empty() {
+                continue;
+            }
+            any = true;
+            let name = part
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("предмет {}", i + 1));
+            let selected = self.shape_selected == [i];
+            let text = format!("{name} · {}", kinds.join(", "));
+            if ui.selectable_label(selected, text).clicked() {
+                self.shape_selected = vec![i];
+            }
+        }
+        if !any {
+            ui.label(RichText::new("У предметов этого уровня логики нет.").color(MUTED));
+        }
+    }
+
     fn shape_inspector(&mut self, ui: &mut Ui, info: &Info) {
         let Some(shape) = &info.shape else { return };
         let text = shape.text;
@@ -3089,6 +3161,9 @@ impl EditorUi {
                 .stick_to_bottom(tab == Tab::Console)
                 .show(ui, |ui| match tab {
                     Tab::Hierarchy if info.shape.is_some() => self.shape_tree(ui, info),
+                    Tab::Inspector if info.shape.is_some() && self.in_logic() => {
+                        self.shape_logic(ui, info)
+                    }
                     Tab::Inspector if info.shape.is_some() => self.shape_inspector(ui, info),
                     Tab::Hierarchy => self.hierarchy(ui, info),
                     Tab::Inspector => self.inspector(ui, info),
@@ -3616,9 +3691,8 @@ impl EditorUi {
     }
 
     fn scene_view(&mut self, ui: &mut Ui, info: &Info) {
-        if let Some(shape) = &info.shape {
-            return self.shape_view(ui, shape);
-        }
+        // «Интерфейс» показывает экран игры, даже когда открыт 3D-уровень или модель:
+        // иначе в окне был уровень, а панели писали «Проект не открыт».
         if WORKSPACES[self.workspace].name == UI_WORKSPACE {
             // Экран игры отдельно от уровня (на ровном фоне, в рамке размера окна) или
             // поверх него: щелчок выбирает блок, камера стоит.
@@ -3631,6 +3705,9 @@ impl EditorUi {
             let ppp = ui.ctx().pixels_per_point();
             self.screens.view(ui, rect, ppp);
             return;
+        }
+        if let Some(shape) = &info.shape {
+            return self.shape_view(ui, shape);
         }
         let full = ui.max_rect();
         let editing = info.play == PlayState::Edit;
@@ -6492,6 +6569,78 @@ mod tests {
         frame(&ctx, &mut ui, &shape_info, vec![f5]);
         assert_eq!(ui.take_actions(), vec![Action::Play]);
         assert!(!ui.in_assets());
+    }
+
+    /// Все подписи кадра (accesskit): по ним видно, что показала панель.
+    fn labels(ctx: &egui::Context, ui_state: &mut EditorUi, info: &Info) -> Vec<String> {
+        ctx.enable_accesskit();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| ui_state.draw(ui, info));
+        out.textures_delta.clear();
+        let update = out
+            .platform_output
+            .accesskit_update
+            .expect("accesskit включён");
+        update
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned))
+            .collect()
+    }
+
+    /// Роман (2026-12-01): с открытым 3D-уровнем «Интерфейс» показывал уровень и писал
+    /// «Проект не открыт», а «Логика» — материалы и лампы «Мира».
+    #[test]
+    fn ui_and_logic_workspaces_with_3d_level() {
+        let ctx = new_ctx();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: "(format: \"reyvec-space\", version: 1, materials: [(name: \"пол\")], objects: [\
+                   (name: \"пол\", shape: Box(size: (4, 0.1, 4))),\
+                   (name: \"дверь 1\", shape: Box(size: (1, 2, 0.1)), door: (by: Slide))])",
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+        });
+        ui.open_workspace(UI_WORKSPACE);
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(ui.in_ui_screens());
+        assert!(
+            !seen.iter().any(|l| l == "Проект не открыт"),
+            "экраны интерфейса знают проект: {seen:?}"
+        );
+        assert!(
+            !seen.iter().any(|l| l.contains("Вокруг")),
+            "в окне нет панели 3D-уровня: {seen:?}"
+        );
+        ui.open_workspace(LOGIC_WORKSPACE);
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter().any(|l| l.starts_with("Это 3D-уровень")),
+            "{seen:?}"
+        );
+        assert!(seen.iter().any(|l| l == "дверь 1 · дверь"), "{seen:?}");
+        assert!(!seen.iter().any(|l| l == "Материалы"), "{seen:?}");
+        assert!(ui.take_actions().is_empty());
     }
 
     /// Переход «Мир» → «Ассеты» с открытым уровнем 3D: в кадр переключения уровень ещё
