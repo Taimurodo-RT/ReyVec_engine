@@ -15,6 +15,14 @@
 //! ([`reyvec_ui::edit`]) — одна строка, остальное как было; «✕» убирает своё значение, и
 //! снова видно значение из стиля. «Отменить» возвращает файл, каким он был до правки.
 //!
+//! Компоновка как в Figma (И.11в): над экраном — вкладки открытых файлов (крестик
+//! закрывает, правки и так уже записаны). Слева — имя проекта и значки «Открыть» (окно со
+//! всеми файлами экранов проекта, стандартная папка `ui/`), «Создать» (имя и папка нового
+//! файла), «Импорт» (файлы экранов из другого проекта вместе с их стилями и темами — в
+//! `ui/`); ниже экраны открытого файла и вкладки «Слои» (дерево блоков) и «Библиотека».
+//! Справа сверху — свойства выбранного блока, снизу — «Настройки просмотра»: размер окна
+//! игры, тема, язык, уровень позади. Кнопки — значки с названием при наведении.
+//!
 //! Строение экрана мышкой (И.11б): «Добавить» слева — библиотека блоков (простые и готовые
 //! наборы); щелчок ставит блок внутрь выбранного столбца или после выбранного блока, а
 //! можно перетащить его на строку дерева или прямо на экран. Строки дерева и блоки на
@@ -32,6 +40,7 @@ use reyvec_ui::edit::Place;
 use reyvec_ui::model::{Element, Kind};
 use reyvec_ui::{Texts, UiDraw, UiScreen};
 
+use super::explorer::{Glyph, named_icon};
 use super::theme::*;
 
 /// Как часто смотреть, не поменялись ли файлы.
@@ -123,7 +132,7 @@ pub(crate) const READY: [(&str, &str, &str); 4] = [
 ];
 
 /// Новый файл экрана.
-const NEW_FILE: &str = "// Новый экран. Блоки добавляются мышкой: «Интерфейс» → «Добавить» слева.\n\nscreen Main {\n}\n";
+const NEW_FILE: &str = "// Новый экран. Блоки добавляются мышкой: «Интерфейс» → «Библиотека» слева.\n\nscreen Main {\n}\n";
 
 /// Что тащат мышью: блок экрана (путь в дереве) или новый блок из библиотеки.
 #[derive(Clone, Debug)]
@@ -170,14 +179,45 @@ const FRAMES: [(&str, Option<[f32; 2]>); 7] = [
 
 /// Ровный фон под экраном (линейный цвет): тёмно-серый, как пустое окно игры.
 const BACKDROP: [f32; 4] = [0.018, 0.02, 0.025, 1.0];
-/// Полоса над экраном: размер окна и фон.
+/// Полоса над экраном: вкладки открытых файлов.
 const BAR_HEIGHT: f32 = 36.0;
+/// Кнопка-значок панели и маленькая (у строк и вкладок).
+const ICON: f32 = 30.0;
+const SMALL_ICON: f32 = 20.0;
+/// Высота «Настроек просмотра» внизу правой панели.
+const SETTINGS_HEIGHT: f32 = 190.0;
+/// Стандартная папка файлов экранов в проекте.
+const UI_FOLDER: &str = "ui";
+/// Папки, куда «Открыть» не заглядывает: сборка, корзина, скрытые.
+const SKIP_DIRS: [&str; 3] = ["target", "node_modules", "build"];
+
+/// Окно поверх редактора.
+enum Dialog {
+    /// «Открыть»: поиск и файлы `.rui` проекта (пути от папки проекта).
+    Open { find: String, files: Vec<PathBuf> },
+    /// «Создать»: имя файла, папка в проекте, что не так.
+    Create {
+        name: String,
+        folder: String,
+        note: Option<String>,
+    },
+    /// «Импорт»: папка, которую смотрят, её путь в поле, отмеченные файлы, итог.
+    Import {
+        at: PathBuf,
+        typed: String,
+        picked: Vec<PathBuf>,
+        note: Option<String>,
+    },
+}
 
 /// Слой для видеокарты: список рисования, атлас букв, ключ атласа.
 pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
 
 /// Открытый файл экрана.
 struct Open {
+    /// Папка файла: от неё ищутся стили, темы и языки экрана.
+    dir: PathBuf,
+    /// Имя файла в папке.
     file: String,
     screen: Option<UiScreen>,
     /// Ошибка разбора: место и текст. Прежний экран (если был) остаётся виден.
@@ -204,8 +244,20 @@ struct Open {
 
 #[derive(Default)]
 pub(crate) struct UiScreens {
-    /// Папка `ui/` проекта.
+    /// Папка проекта.
+    project: Option<PathBuf>,
+    /// Папка `ui/` проекта: стандартная для новых и перенесённых файлов.
     dir: Option<PathBuf>,
+    /// Открытые вкладки, кроме видимой (она в `open`).
+    parked: Vec<Open>,
+    /// Порядок вкладок: полные пути файлов.
+    order: Vec<PathBuf>,
+    /// Первый файл уже открывался сам: закрытые вкладки сами не возвращаются.
+    started: bool,
+    /// Слева видна «Библиотека», а не «Слои».
+    library: bool,
+    /// Окно «Открыть», «Создать» или «Импорт».
+    dialog: Option<Dialog>,
     /// Файлы `.rui` в ней (без подпапок: темы и стили лежат в `themes/`, `styles/`).
     files: Vec<String>,
     open: Option<Open>,
@@ -222,7 +274,12 @@ impl UiScreens {
         let dir = project.map(|p| p.join("ui"));
         if dir != self.dir {
             self.dir = dir;
+            self.project = project.map(Path::to_path_buf);
             self.open = None;
+            self.parked.clear();
+            self.order.clear();
+            self.started = false;
+            self.dialog = None;
             self.checked = None;
         }
         if let Some(open) = self.open.as_mut()
@@ -239,9 +296,11 @@ impl UiScreens {
         }
         self.checked = Some(Instant::now());
         self.files = self.dir.as_deref().map(rui_files).unwrap_or_default();
-        if self.open.is_none()
+        if !self.started
+            && self.open.is_none()
             && let Some(first) = self.files.first().cloned()
         {
+            self.started = true;
             self.open_file(&first);
         }
         let changed = self.open.as_ref().is_some_and(|o| {
@@ -249,13 +308,45 @@ impl UiScreens {
                 .iter()
                 .any(|(p, at)| modified(p).is_some_and(|m| Some(m) != *at))
         });
-        if changed && let Some(file) = self.open.as_ref().map(|o| o.file.clone()) {
-            self.reload(&file);
+        if changed {
+            self.reload();
         }
     }
 
+    /// Открыть файл папки `ui/` во вкладке.
     fn open_file(&mut self, file: &str) {
+        if let Some(dir) = self.dir.clone() {
+            self.open_at(&dir, file);
+        }
+    }
+
+    /// Путь файла вкладки.
+    fn path_of(o: &Open) -> PathBuf {
+        o.dir.join(&o.file)
+    }
+
+    /// Открыть файл `dir/file` во вкладке: уже открытый становится видимым, новый
+    /// встаёт последней вкладкой.
+    fn open_at(&mut self, dir: &Path, file: &str) {
+        let path = dir.join(file);
+        if self.open.as_ref().is_some_and(|o| Self::path_of(o) == path) {
+            return;
+        }
+        self.started = true;
+        if let Some(i) = self.parked.iter().position(|o| Self::path_of(o) == path) {
+            let next = self.parked.remove(i);
+            if let Some(now) = self.open.replace(next) {
+                self.parked.push(now);
+            }
+            self.reload();
+            return;
+        }
+        if let Some(now) = self.open.take() {
+            self.parked.push(now);
+        }
+        self.order.push(path);
         self.open = Some(Open {
+            dir: dir.to_path_buf(),
             file: file.to_owned(),
             screen: None,
             error: None,
@@ -271,14 +362,35 @@ impl UiScreens {
             src: String::new(),
             note: None,
         });
-        self.reload(file);
+        self.reload();
+    }
+
+    /// Закрыть вкладку: видимой становится соседняя.
+    fn close(&mut self, path: &Path) {
+        let Some(i) = self.order.iter().position(|p| p == path) else {
+            return;
+        };
+        self.order.remove(i);
+        if self.open.as_ref().is_some_and(|o| Self::path_of(o) == path) {
+            self.open = None;
+            if let Some(next) = self.order.get(i.min(self.order.len().saturating_sub(1)))
+                && let Some(k) = self.parked.iter().position(|o| Self::path_of(o) == *next)
+            {
+                self.open = Some(self.parked.remove(k));
+                self.reload();
+            }
+        } else {
+            self.parked.retain(|o| Self::path_of(o) != path);
+        }
     }
 
     /// Разобрать файл заново: экран, выбранный в нём, тема и язык сохраняются.
-    fn reload(&mut self, file: &str) {
-        let (Some(dir), Some(open)) = (self.dir.clone(), self.open.as_mut()) else {
+    fn reload(&mut self) {
+        let Some(open) = self.open.as_mut() else {
             return;
         };
+        let (dir, file) = (open.dir.clone(), open.file.clone());
+        let file = file.as_str();
         open.key = open.key.wrapping_add(1);
         let main = dir.join(file);
         open.src = std::fs::read_to_string(&main).unwrap_or_default();
@@ -330,7 +442,7 @@ impl UiScreens {
         (!self.level_behind).then_some(BACKDROP)
     }
 
-    /// Полоса над экраном (размер окна, фон) и рамка экрана в `full`: возвращает
+    /// Вкладки открытых файлов над экраном и рамка экрана в `full`: возвращает
     /// прямоугольник, где движок рисует экран. Поля вокруг рамки закрашены.
     pub(crate) fn frame_rect(&mut self, ui: &mut Ui, full: Rect) -> Rect {
         let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_HEIGHT));
@@ -351,34 +463,72 @@ impl UiScreens {
                 StrokeKind::Outside,
             );
         }
-        let (frame, level) = (&mut self.frame, &mut self.level_behind);
+        self.file_tabs(ui, bar);
+        rect
+    }
+
+    /// Вкладки открытых файлов: щелчок — показать, «×» или средняя кнопка — закрыть.
+    fn file_tabs(&mut self, ui: &mut Ui, bar: Rect) {
+        let now = self.open.as_ref().map(Self::path_of);
+        let (mut pick, mut shut) = (None, None);
+        let order = &self.order;
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(bar.shrink2(vec2(GAP_L, 0.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
-                ui.label(RichText::new("Окно игры").size(FONT_SMALL).color(MUTED));
-                egui::ComboBox::from_id_salt("ui_frame")
-                    .selected_text(FRAMES[*frame].0)
-                    .width(220.0)
-                    .height(400.0)
-                    .show_ui(ui, |ui| {
-                        for (i, (name, _)) in FRAMES.iter().enumerate() {
-                            ui.selectable_value(frame, i, *name);
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
+                if order.is_empty() {
+                    ui.label(
+                        RichText::new("Файл экрана не открыт: «Открыть» или «Создать» слева")
+                            .color(MUTED),
                     );
-                ui.add_space(GAP_L);
-                ui.checkbox(level, "Уровень позади").on_hover_text(
-                    "Показать экран поверх открытого уровня, как в игре. Без галочки — \
-                     ровный фон",
-                );
+                    return;
+                }
+                egui::ScrollArea::horizontal()
+                    .id_salt("ui-file-tabs")
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for path in order {
+                                let name = path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                let on = now.as_ref() == Some(path);
+                                let r = ui
+                                    .selectable_label(on, name)
+                                    .on_hover_text(path.display().to_string());
+                                if r.clicked() {
+                                    pick = Some(path.clone());
+                                }
+                                if r.middle_clicked() {
+                                    shut = Some(path.clone());
+                                }
+                                if named_icon(
+                                    ui,
+                                    Glyph::Close,
+                                    SMALL_ICON,
+                                    "Закрыть вкладку",
+                                    "Файл уже сохранён: правки пишутся сразу",
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    shut = Some(path.clone());
+                                }
+                                ui.add_space(GAP_M);
+                            }
+                        });
+                    });
             },
         );
-        rect
+        if let Some(p) = shut {
+            self.close(&p);
+        } else if let Some(p) = pick
+            && let (Some(dir), Some(file)) = (p.parent(), p.file_name())
+        {
+            let file = file.to_string_lossy().into_owned();
+            self.open_at(dir, &file);
+        }
     }
 
     /// Слой для видеокарты: экран, разложенный под окно просмотра `size` (пиксели).
@@ -396,52 +546,78 @@ impl UiScreens {
         Some((draw, atlas, key))
     }
 
-    /// Левая вкладка «Экраны»: файлы, экраны файла, тема и язык, дерево блоков.
+    /// Левая панель, как в Figma: проект и «Открыть», «Создать», «Импорт»; экраны
+    /// открытого файла; «Слои» (дерево блоков) или «Библиотека» (блоки и готовые наборы).
     pub(crate) fn list(&mut self, ui: &mut Ui) {
-        let Some(dir) = self.dir.clone() else {
+        self.dialogs(ui.ctx());
+        let Some(project) = self.project.clone() else {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
         };
-        if self.files.is_empty() {
-            ui.label(
-                RichText::new(format!(
-                    "В папке {} нет файлов .rui. Пример — ui/demo.rui движка.",
-                    dir.display()
-                ))
-                .color(MUTED),
-            );
-            if ui.button("+ Файл").clicked() {
-                self.new_file();
-            }
-            return;
-        }
-        let mut ops: Vec<Op> = Vec::new();
-        ui.horizontal(|ui| {
-            heading(ui, "ФАЙЛЫ");
-            if ui
-                .small_button("+ Файл")
-                .on_hover_text("Новый файл экрана с пустым экраном Main")
-                .clicked()
+        let name = std::fs::canonicalize(&project)
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| project.display().to_string());
+        ui.label(RichText::new(name).size(FONT_TITLE).color(TEXT))
+            .on_hover_text(project.display().to_string());
+        ui.horizontal_wrapped(|ui| {
+            if named_icon(
+                ui,
+                Glyph::Folder,
+                ICON,
+                "Открыть",
+                "Файлы экранов (.rui) этого проекта",
+                true,
+            )
+            .clicked()
             {
-                self.new_file();
+                self.dialog = Some(Dialog::Open {
+                    find: String::new(),
+                    files: project_rui_files(&project),
+                });
+            }
+            if named_icon(
+                ui,
+                Glyph::NewFile,
+                ICON,
+                "Создать",
+                "Новый файл экрана с пустым экраном Main",
+                true,
+            )
+            .clicked()
+            {
+                self.dialog = Some(Dialog::Create {
+                    name: free_name(&project.join(UI_FOLDER)),
+                    folder: UI_FOLDER.to_owned(),
+                    note: None,
+                });
+            }
+            if named_icon(
+                ui,
+                Glyph::Import,
+                ICON,
+                "Импорт",
+                "Перенести файлы экранов из другого проекта",
+                true,
+            )
+            .clicked()
+            {
+                let at = project
+                    .canonicalize()
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                    .unwrap_or_else(|| project.clone());
+                self.dialog = Some(Dialog::Import {
+                    typed: at.display().to_string(),
+                    at,
+                    picked: Vec::new(),
+                    note: None,
+                });
             }
         });
-        let now = self.open.as_ref().map(|o| o.file.clone());
-        let mut pick = None;
-        for f in &self.files {
-            if ui
-                .selectable_label(now.as_deref() == Some(f), f.as_str())
-                .on_hover_text(dir.join(f).display().to_string())
-                .clicked()
-            {
-                pick = Some(f.clone());
-            }
-        }
-        if let Some(f) = pick
-            && now.as_deref() != Some(f.as_str())
-        {
-            self.open_file(&f);
-        }
+        ui.add_space(GAP_L);
+        let mut ops: Vec<Op> = Vec::new();
+        let library = &mut self.library;
         let Some(Open {
             screen,
             error,
@@ -451,133 +627,146 @@ impl UiScreens {
             ..
         }) = self.open.as_mut()
         else {
+            ui.label(
+                RichText::new(
+                    "Файл экрана не открыт. «Открыть» — файлы экранов проекта, «Создать» — \
+                     новый файл.",
+                )
+                .color(MUTED),
+            );
             return;
         };
         if let Some(e) = error {
-            ui.add_space(GAP_L);
             ui.label(RichText::new(e.as_str()).color(BAD));
+            ui.add_space(GAP_L);
         }
         let Some(screen) = screen.as_mut() else {
             return;
         };
-        ui.add_space(GAP_L);
-        heading(ui, "ЭКРАНЫ ФАЙЛА");
-        let names: Vec<String> = screen.names().map(str::to_owned).collect();
-        let current = screen.current().to_owned();
-        ui.horizontal_wrapped(|ui| {
-            for n in &names {
-                if ui.selectable_label(*n == current, n.as_str()).clicked() && *n != current {
-                    screen.show(n);
-                    screen.restart_enter();
-                    *selected = None;
-                    closed.clear();
-                }
-            }
-            if ui
-                .small_button("+ Экран")
-                .on_hover_text("Пустой экран в конце этого файла")
-                .clicked()
+        ui.horizontal(|ui| {
+            heading(ui, "ЭКРАНЫ");
+            if named_icon(
+                ui,
+                Glyph::Plus,
+                SMALL_ICON,
+                "Новый экран",
+                "Пустой экран в конце этого файла",
+                true,
+            )
+            .clicked()
             {
                 ops.push(Op::NewScreen);
             }
         });
-        // Тема и язык: как экран выглядит в других темах и как помещаются слова.
-        let themes: Vec<String> = screen.themes().iter().map(|t| (*t).to_owned()).collect();
-        let langs: Vec<(String, String)> = screen
-            .languages()
-            .map(|(c, n)| (c.to_owned(), n.to_owned()))
-            .collect();
-        ui.horizontal(|ui| {
-            if !themes.is_empty() {
-                let now = screen.theme().unwrap_or("—").to_owned();
-                egui::ComboBox::from_id_salt("ui-theme")
-                    .selected_text(format!("Тема: {now}"))
-                    .show_ui(ui, |ui| {
-                        for t in &themes {
-                            if ui.selectable_label(*t == now, t.as_str()).clicked() {
-                                let _ = screen.set_theme(t);
-                            }
-                        }
-                    });
+        let names: Vec<String> = screen.names().map(str::to_owned).collect();
+        let current = screen.current().to_owned();
+        for n in &names {
+            if ui.selectable_label(*n == current, n.as_str()).clicked() && *n != current {
+                screen.show(n);
+                screen.restart_enter();
+                *selected = None;
+                closed.clear();
             }
-            if langs.len() > 1 {
-                let now = screen.lang().to_owned();
-                let label = langs
-                    .iter()
-                    .find(|(c, _)| *c == now)
-                    .map_or(now.clone(), |(_, n)| n.clone());
-                egui::ComboBox::from_id_salt("ui-lang")
-                    .selected_text(label)
-                    .show_ui(ui, |ui| {
-                        for (code, name) in &langs {
-                            if ui.selectable_label(*code == now, name.as_str()).clicked() {
-                                let _ = screen.set_lang(code);
-                            }
-                        }
-                    });
+        }
+        ui.add_space(GAP_L);
+        // «Слои» и «Библиотека» — как вкладки Figma. Блок из библиотеки, который тащат
+        // над «Слоями», открывает их: бросить можно и на строку дерева.
+        ui.horizontal(|ui| {
+            for (lib, title) in [(false, "Слои"), (true, "Библиотека")] {
+                let r = ui.selectable_label(*library == lib, title);
+                if r.clicked() || (!lib && r.dnd_hover_payload::<Dragged>().is_some()) {
+                    *library = lib;
+                }
             }
         });
-        ui.add_space(GAP_L);
-        heading(ui, "ДОБАВИТЬ");
-        ui.label(
-            RichText::new("Щелчок — внутрь выбранного или после него; можно перетащить")
+        ui.separator();
+        if *library {
+            ui.label(
+                RichText::new(
+                    "Щелчок — внутрь выбранного или после него; можно перетащить на экран",
+                )
                 .small()
                 .color(MUTED),
-        );
-        let target = default_place(screen, selected.as_deref());
-        for (group, list) in [("", &LIBRARY[..]), ("Готовые", &READY[..])] {
-            if !group.is_empty() {
+            );
+            let target = default_place(screen, selected.as_deref());
+            for (group, list) in [("Блоки", &LIBRARY[..]), ("Готовые", &READY[..])] {
                 ui.label(RichText::new(group).small().color(TEXT_DIM));
-            }
-            ui.horizontal_wrapped(|ui| {
-                for (name, hint, text) in list {
-                    let r = ui
-                        .add(
-                            egui::Button::new(*name)
-                                .small()
-                                .sense(Sense::click_and_drag()),
-                        )
-                        .on_hover_text(*hint);
-                    r.dnd_set_drag_payload(Dragged::New(text));
-                    if r.clicked()
-                        && let Some(place) = target
-                    {
-                        ops.push(Op::Insert(place, (*text).to_owned()));
+                ui.horizontal_wrapped(|ui| {
+                    for (name, hint, text) in list {
+                        let r = ui
+                            .add(
+                                egui::Button::new(*name)
+                                    .small()
+                                    .sense(Sense::click_and_drag()),
+                            )
+                            .on_hover_text(*hint);
+                        r.dnd_set_drag_payload(Dragged::New(text));
+                        if r.clicked()
+                            && let Some(place) = target
+                        {
+                            ops.push(Op::Insert(place, (*text).to_owned()));
+                        }
                     }
+                });
+                ui.add_space(GAP_M);
+            }
+        } else {
+            if screen.root().is_some_and(|r| r.children.is_empty()) {
+                ui.label(RichText::new("Экран пуст: блоки — во вкладке «Библиотека»").color(MUTED));
+            }
+            if let Some(root) = screen.root() {
+                let mut path = Vec::new();
+                for (i, child) in root.children.iter().enumerate() {
+                    path.push(i);
+                    let view = TreeView {
+                        selected,
+                        hovered,
+                        closed,
+                        ops: &mut ops,
+                    };
+                    tree(ui, child, &mut path, view, screen);
+                    path.pop();
                 }
-            });
-        }
-        ui.add_space(GAP_L);
-        heading(ui, "БЛОКИ");
-        if screen.root().is_some_and(|r| r.children.is_empty()) {
-            ui.label(RichText::new("Экран пуст: добавьте блок выше").color(MUTED));
-        }
-        if let Some(root) = screen.root() {
-            let mut path = Vec::new();
-            for (i, child) in root.children.iter().enumerate() {
-                path.push(i);
-                let view = TreeView {
-                    selected,
-                    hovered,
-                    closed,
-                    ops: &mut ops,
-                };
-                tree(ui, child, &mut path, view, screen);
-                path.pop();
             }
         }
         self.run(ops);
     }
 
-    /// Правая вкладка «Свойства элемента».
+    /// Правая панель: сверху свойства выбранного блока, снизу настройки просмотра.
     pub(crate) fn props(&mut self, ui: &mut Ui) {
+        let full = ui.available_rect_before_wrap();
+        let low = SETTINGS_HEIGHT.min(full.height() * 0.5);
+        let top = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - low));
+        let bottom = Rect::from_min_max(pos2(full.left(), top.bottom()), full.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("ui-props")
+                .auto_shrink(false)
+                .show(ui, |ui| self.block_props(ui));
+        });
+        ui.painter()
+            .hline(full.x_range(), bottom.top(), Stroke::new(LINE, BORDER));
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(bottom.shrink2(vec2(0.0, GAP_M))),
+            |ui| self.settings(ui),
+        );
+        ui.advance_cursor_after_rect(full);
+    }
+
+    /// Свойства выбранного блока.
+    fn block_props(&mut self, ui: &mut Ui) {
         // «Отменить» видно и без выбранного блока: после «Убрать» выбора уже нет.
         if let Some(open) = self.open.as_ref() {
             let can = !open.undo.is_empty();
-            if ui
-                .add_enabled(can, egui::Button::new("Отменить"))
-                .on_hover_text("Вернуть файл, каким он был до последней правки отсюда")
-                .clicked()
+            if named_icon(
+                ui,
+                Glyph::Undo,
+                ICON,
+                "Отменить",
+                "Вернуть файл, каким он был до последней правки отсюда",
+                can,
+            )
+            .clicked()
             {
                 self.undo();
             }
@@ -588,6 +777,360 @@ impl UiScreens {
             self.edit_card(ui);
             self.origins(ui);
         }
+    }
+
+    /// «Настройки»: в каком окне, теме и языке смотреть экран и что позади.
+    fn settings(&mut self, ui: &mut Ui) {
+        heading(ui, "НАСТРОЙКИ ПРОСМОТРА");
+        let (frame, level) = (&mut self.frame, &mut self.level_behind);
+        let screen = self.open.as_mut().and_then(|o| o.screen.as_mut());
+        egui::Grid::new("ui-settings")
+            .num_columns(2)
+            .spacing([GAP_L, GAP_M])
+            .show(ui, |ui| {
+                ui.label("Окно игры");
+                egui::ComboBox::from_id_salt("ui_frame")
+                    .selected_text(FRAMES[*frame].0)
+                    .width(200.0)
+                    .height(400.0)
+                    .show_ui(ui, |ui| {
+                        for (i, (name, _)) in FRAMES.iter().enumerate() {
+                            ui.selectable_value(frame, i, *name);
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
+                    );
+                ui.end_row();
+                if let Some(screen) = screen {
+                    // Тема и язык: как экран выглядит в других темах и как помещаются слова.
+                    let themes: Vec<String> =
+                        screen.themes().iter().map(|t| (*t).to_owned()).collect();
+                    if !themes.is_empty() {
+                        let now = screen.theme().unwrap_or("—").to_owned();
+                        ui.label("Тема");
+                        egui::ComboBox::from_id_salt("ui-theme")
+                            .selected_text(now.as_str())
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for t in &themes {
+                                    if ui.selectable_label(*t == now, t.as_str()).clicked() {
+                                        let _ = screen.set_theme(t);
+                                    }
+                                }
+                            });
+                        ui.end_row();
+                    }
+                    let langs: Vec<(String, String)> = screen
+                        .languages()
+                        .map(|(c, n)| (c.to_owned(), n.to_owned()))
+                        .collect();
+                    if langs.len() > 1 {
+                        let now = screen.lang().to_owned();
+                        let label = langs
+                            .iter()
+                            .find(|(c, _)| *c == now)
+                            .map_or(now.clone(), |(_, n)| n.clone());
+                        ui.label("Язык");
+                        egui::ComboBox::from_id_salt("ui-lang")
+                            .selected_text(label)
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for (code, name) in &langs {
+                                    if ui.selectable_label(*code == now, name.as_str()).clicked() {
+                                        let _ = screen.set_lang(code);
+                                    }
+                                }
+                            });
+                        ui.end_row();
+                    }
+                }
+                ui.label("Позади");
+                ui.checkbox(level, "Уровень").on_hover_text(
+                    "Показать экран поверх открытого уровня, как в игре. Без галочки — \
+                     ровный фон",
+                );
+                ui.end_row();
+            });
+    }
+
+    /// Окна «Открыть», «Создать», «Импорт» поверх редактора.
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        let (Some(mut dialog), Some(project)) = (self.dialog.take(), self.project.clone()) else {
+            return;
+        };
+        let mut keep = true;
+        let modal = egui::Modal::new(egui::Id::unique("ui-dialog")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            keep = match &mut dialog {
+                Dialog::Open { find, files } => self.open_dialog(ui, &project, find, files),
+                Dialog::Create { name, folder, note } => {
+                    self.create_dialog(ui, &project, name, folder, note)
+                }
+                Dialog::Import {
+                    at,
+                    typed,
+                    picked,
+                    note,
+                } => self.import_dialog(ui, at, typed, picked, note),
+            };
+        });
+        if modal.should_close() {
+            keep = false;
+        }
+        if keep && self.dialog.is_none() {
+            self.dialog = Some(dialog);
+        }
+    }
+
+    /// «Открыть»: все файлы `.rui` проекта по папкам, `ui/` первой.
+    fn open_dialog(
+        &mut self,
+        ui: &mut Ui,
+        project: &Path,
+        find: &mut String,
+        files: &[PathBuf],
+    ) -> bool {
+        ui.label(
+            RichText::new("Открыть файл экрана")
+                .size(FONT_TITLE)
+                .color(TEXT),
+        );
+        ui.label(
+            RichText::new("Файлы .rui этого проекта. Стандартная папка — ui/.")
+                .small()
+                .color(MUTED),
+        );
+        ui.add(
+            egui::TextEdit::singleline(find)
+                .id(egui::Id::unique("ui-open-find"))
+                .hint_text("найти")
+                .desired_width(f32::INFINITY),
+        );
+        let needle = find.to_lowercase();
+        let mut keep = true;
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let mut folder: Option<&Path> = None;
+                let shown: Vec<&PathBuf> = files
+                    .iter()
+                    .filter(|f| f.to_string_lossy().to_lowercase().contains(&needle))
+                    .collect();
+                if shown.is_empty() {
+                    ui.label(RichText::new("Файлов .rui не нашлось").color(MUTED));
+                }
+                for rel in shown {
+                    let parent = rel.parent().unwrap_or(Path::new(""));
+                    if folder != Some(parent) {
+                        folder = Some(parent);
+                        ui.add_space(GAP_M);
+                        let name = if parent.as_os_str().is_empty() {
+                            "папка проекта".to_owned()
+                        } else {
+                            format!("{}/", parent.to_string_lossy().replace('\\', "/"))
+                        };
+                        ui.label(RichText::new(name).small().color(TEXT_DIM));
+                    }
+                    let file = rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let path = project.join(rel);
+                    let is_open = self.order.contains(&path);
+                    let text = if is_open {
+                        format!("{file} · открыт")
+                    } else {
+                        file.clone()
+                    };
+                    if ui.selectable_label(false, text).clicked() {
+                        self.open_at(&project.join(parent), &file);
+                        keep = false;
+                    }
+                }
+            });
+        ui.add_space(GAP_M);
+        if ui.button("Закрыть").clicked() {
+            keep = false;
+        }
+        keep
+    }
+
+    /// «Создать»: имя и папка нового файла (стандартная — `ui/`).
+    fn create_dialog(
+        &mut self,
+        ui: &mut Ui,
+        project: &Path,
+        name: &mut String,
+        folder: &mut String,
+        note: &mut Option<String>,
+    ) -> bool {
+        ui.label(
+            RichText::new("Новый файл экрана")
+                .size(FONT_TITLE)
+                .color(TEXT),
+        );
+        let mut go = false;
+        egui::Grid::new("ui-create")
+            .num_columns(2)
+            .spacing([GAP_L, GAP_M])
+            .show(ui, |ui| {
+                ui.label("Имя");
+                let r = ui.add(
+                    egui::TextEdit::singleline(name)
+                        .id(egui::Id::unique("ui-create-name"))
+                        .hint_text("menu")
+                        .desired_width(300.0),
+                );
+                go |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.end_row();
+                ui.label("Папка");
+                ui.add(
+                    egui::TextEdit::singleline(folder)
+                        .id(egui::Id::unique("ui-create-folder"))
+                        .desired_width(300.0),
+                )
+                .on_hover_text("Папка в проекте. Стандартная — ui");
+                ui.end_row();
+            });
+        let file = rui_name(name);
+        ui.label(
+            RichText::new(format!(
+                "Будет файл {}/{file}",
+                folder.trim().trim_matches(['/', '\\'])
+            ))
+            .small()
+            .color(MUTED),
+        );
+        if let Some(n) = note {
+            ui.label(RichText::new(n.as_str()).color(BAD));
+        }
+        let mut keep = true;
+        ui.horizontal(|ui| {
+            go |= ui.button("Создать файл").clicked();
+            if ui.button("Отмена").clicked() {
+                keep = false;
+            }
+        });
+        if go {
+            match new_file(project, folder, name) {
+                Ok((dir, file)) => {
+                    if Some(&dir) == self.dir.as_ref() {
+                        self.files = rui_files(&dir);
+                    }
+                    self.open_at(&dir, &file);
+                    keep = false;
+                }
+                Err(e) => *note = Some(e),
+            }
+        }
+        keep
+    }
+
+    /// «Импорт»: выбрать файлы `.rui` в другой папке; они и их стили и темы копируются в
+    /// `ui/` проекта.
+    fn import_dialog(
+        &mut self,
+        ui: &mut Ui,
+        at: &mut PathBuf,
+        typed: &mut String,
+        picked: &mut Vec<PathBuf>,
+        note: &mut Option<String>,
+    ) -> bool {
+        ui.label(
+            RichText::new("Перенести экраны из другого проекта")
+                .size(FONT_TITLE)
+                .color(TEXT),
+        );
+        ui.label(
+            RichText::new(
+                "Отметьте файлы .rui: они вместе со своими стилями и темами скопируются в ui/ \
+                 этого проекта. Что там уже есть, не перезаписывается.",
+            )
+            .small()
+            .color(MUTED),
+        );
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(typed)
+                    .id(egui::Id::unique("ui-import-path"))
+                    .desired_width(400.0),
+            );
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button("Перейти").clicked() || enter) && Path::new(typed.trim()).is_dir()
+            {
+                *at = PathBuf::from(typed.trim());
+            }
+        });
+        let up = at.parent().map(Path::to_path_buf);
+        if ui
+            .add_enabled(up.is_some(), egui::Button::new("Папка выше"))
+            .clicked()
+            && let Some(up) = up
+        {
+            *at = up;
+            *typed = at.display().to_string();
+        }
+        let (dirs, files) = folder_entries(at);
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for d in &dirs {
+                    let name = d
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if ui.selectable_label(false, format!("{name}/")).clicked() {
+                        *at = d.clone();
+                        *typed = at.display().to_string();
+                    }
+                }
+                for f in &files {
+                    let name = f
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let mut on = picked.contains(f);
+                    if ui.checkbox(&mut on, name).changed() {
+                        if on {
+                            picked.push(f.clone());
+                        } else {
+                            picked.retain(|p| p != f);
+                        }
+                    }
+                }
+                if dirs.is_empty() && files.is_empty() {
+                    ui.label(RichText::new("Здесь нет папок и файлов .rui").color(MUTED));
+                }
+            });
+        if let Some(n) = note {
+            ui.label(RichText::new(n.as_str()).color(TEXT_DIM));
+        }
+        let mut keep = true;
+        ui.horizontal(|ui| {
+            let go = ui
+                .add_enabled(
+                    !picked.is_empty() && self.dir.is_some(),
+                    egui::Button::new(format!("Перенести ({})", picked.len())),
+                )
+                .clicked();
+            if go && let Some(dir) = self.dir.clone() {
+                let done = import(&dir, picked);
+                for f in &done.opened {
+                    self.open_at(&dir, f);
+                }
+                self.files = rui_files(&dir);
+                *note = Some(done.report());
+                picked.clear();
+            }
+            if ui.button("Закрыть").clicked() {
+                keep = false;
+            }
+        });
+        keep
     }
 
     /// Что за блок: имя, файл, место, классы. `false` — блок не выбран.
@@ -717,64 +1260,59 @@ impl UiScreens {
         let (up, down) = (sibling(-1), sibling(1));
         let mut ops = Vec::new();
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button("Копия")
-                .on_hover_text("Такой же блок сразу после этого")
-                .clicked()
+            if named_icon(
+                ui,
+                Glyph::Copy,
+                ICON,
+                "Копия",
+                "Такой же блок сразу после этого",
+                true,
+            )
+            .clicked()
             {
                 ops.push(Op::Duplicate(path.clone()));
             }
-            if ui
-                .add_enabled(up.is_some(), egui::Button::new("Выше"))
-                .clicked()
+            if named_icon(
+                ui,
+                Glyph::Up,
+                ICON,
+                "Выше",
+                "Поменять местами с блоком перед ним",
+                up.is_some(),
+            )
+            .clicked()
                 && let Some((l, c)) = up
             {
                 ops.push(Op::Move(path.clone(), Place::Before(l, c)));
             }
-            if ui
-                .add_enabled(down.is_some(), egui::Button::new("Ниже"))
-                .clicked()
+            if named_icon(
+                ui,
+                Glyph::Down,
+                ICON,
+                "Ниже",
+                "Поменять местами с блоком после него",
+                down.is_some(),
+            )
+            .clicked()
                 && let Some((l, c)) = down
             {
                 ops.push(Op::Move(path.clone(), Place::After(l, c)));
             }
-            if ui
-                .button(RichText::new("Убрать").color(BAD))
-                .on_hover_text("Убрать блок со всем, что внутри (можно отменить)")
-                .clicked()
+            if named_icon(
+                ui,
+                Glyph::Trash,
+                ICON,
+                "Убрать",
+                "Убрать блок со всем, что внутри (можно отменить)",
+                true,
+            )
+            .clicked()
             {
                 ops.push(Op::Remove(path.clone()));
             }
         });
         ui.add_space(GAP_M);
         self.run(ops);
-    }
-
-    /// Новый файл `ui/new_screen.rui` (`new_screen2.rui`…) с пустым экраном; он открывается.
-    fn new_file(&mut self) {
-        let Some(dir) = self.dir.clone() else {
-            return;
-        };
-        let name = (1..)
-            .map(|i| match i {
-                1 => "new_screen.rui".to_owned(),
-                i => format!("new_screen{i}.rui"),
-            })
-            .find(|n| !dir.join(n).exists())
-            .unwrap_or_default();
-        let written =
-            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(&name), NEW_FILE));
-        match written {
-            Ok(()) => {
-                self.files = rui_files(&dir);
-                self.open_file(&name);
-            }
-            Err(e) => {
-                if let Some(o) = self.open.as_mut() {
-                    o.note = Some(format!("Файл не создан: {e}"));
-                }
-            }
-        }
     }
 
     /// Правки строения экрана: каждая пишет файл, перечитывает его и выбирает блок.
@@ -854,10 +1392,10 @@ impl UiScreens {
 
     /// Текст файла открытого экрана, пропущенный через правку `f`.
     fn with_src<T>(&self, f: impl FnOnce(&str) -> Result<T, String>) -> Result<T, String> {
-        let (Some(dir), Some(open)) = (self.dir.as_ref(), self.open.as_ref()) else {
+        let Some(open) = self.open.as_ref() else {
             return Err("файл не открыт".into());
         };
-        let path = dir.join(&open.file);
+        let path = Self::path_of(open);
         let src = std::fs::read_to_string(&path)
             .map_err(|e| format!("Не прочитать {}: {e}", path.display()))?;
         f(&src)
@@ -865,10 +1403,10 @@ impl UiScreens {
 
     /// Записать новый текст файла открытого экрана (прежний — в «Отменить») и перечитать.
     fn write(&mut self, text: String) -> Result<(), String> {
-        let (Some(dir), Some(open)) = (self.dir.clone(), self.open.as_mut()) else {
+        let Some(open) = self.open.as_mut() else {
             return Err("файл не открыт".into());
         };
-        let path = dir.join(&open.file);
+        let path = Self::path_of(open);
         let old = std::fs::read_to_string(&path).unwrap_or_default();
         if old == text {
             return Ok(());
@@ -878,21 +1416,20 @@ impl UiScreens {
         if open.undo.len() > UNDO {
             open.undo.remove(0);
         }
-        let file = open.file.clone();
-        self.reload(&file);
+        self.reload();
         Ok(())
     }
 
     /// Записать правку выбранного блока в файл и сразу перечитать его.
     fn apply(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
-        let (Some(dir), Some(open)) = (self.dir.clone(), self.open.as_mut()) else {
+        let Some(open) = self.open.as_mut() else {
             return;
         };
         if pos.file != 0 {
             open.note = Some("Блок из другого файла: его правят там".into());
             return;
         }
-        let path = dir.join(&open.file);
+        let path = Self::path_of(open);
         let src = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
@@ -918,8 +1455,7 @@ impl UiScreens {
                         open.undo.remove(0);
                     }
                     open.note = None;
-                    let file = open.file.clone();
-                    self.reload(&file);
+                    self.reload();
                 }
                 Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
             },
@@ -929,18 +1465,15 @@ impl UiScreens {
 
     /// «Отменить»: файл, каким он был до последней правки отсюда.
     fn undo(&mut self) {
-        let (Some(dir), Some(open)) = (self.dir.clone(), self.open.as_mut()) else {
+        let Some(open) = self.open.as_mut() else {
             return;
         };
         let Some(old) = open.undo.pop() else {
             return;
         };
-        let path = dir.join(&open.file);
+        let path = Self::path_of(open);
         match std::fs::write(&path, old) {
-            Ok(()) => {
-                let file = open.file.clone();
-                self.reload(&file);
-            }
+            Ok(()) => self.reload(),
             Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
         }
     }
@@ -1514,6 +2047,215 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
     }
 }
 
+/// Файлы `.rui` проекта (пути от папки проекта): сначала `ui/`, потом остальные папки
+/// по алфавиту. Скрытые папки и папки сборки пропускаются.
+fn project_rui_files(project: &Path) -> Vec<PathBuf> {
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in read.filter_map(|e| e.ok()) {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if depth < 8 && !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
+                    walk(root, &path, depth + 1, out);
+                }
+            } else if name.ends_with(".rui")
+                && has_screen(&path)
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(project, project, 0, &mut out);
+    out.sort_by_key(|p| {
+        (
+            !p.starts_with(UI_FOLDER),
+            p.parent().map(Path::to_path_buf),
+            p.clone(),
+        )
+    });
+    out
+}
+
+/// В файле есть экран или слой (`screen Имя {`, `layer Имя {`), а не только стили или
+/// тема.
+fn has_screen(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|t| {
+        t.lines().any(|l| {
+            let l = l.trim_start();
+            l.starts_with("screen ") || l.starts_with("layer ")
+        })
+    })
+}
+
+/// Свободное имя нового файла в папке: `new_screen`, `new_screen2`…
+fn free_name(dir: &Path) -> String {
+    (1..)
+        .map(|i| match i {
+            1 => "new_screen".to_owned(),
+            i => format!("new_screen{i}"),
+        })
+        .find(|n| !dir.join(format!("{n}.rui")).exists())
+        .unwrap_or_default()
+}
+
+/// Имя файла экрана из набранного: без пробелов по краям, с `.rui` на конце.
+fn rui_name(name: &str) -> String {
+    let n = name.trim();
+    if n.ends_with(".rui") {
+        n.to_owned()
+    } else {
+        format!("{n}.rui")
+    }
+}
+
+/// Новый файл экрана с пустым экраном Main в папке `folder` проекта: папка и имя файла.
+fn new_file(project: &Path, folder: &str, name: &str) -> Result<(PathBuf, String), String> {
+    let base = name.trim().trim_end_matches(".rui");
+    if base.is_empty() {
+        return Err("Впишите имя файла".into());
+    }
+    if base.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+        return Err("В имени файла не бывает / \\ : * ? \" < > |".into());
+    }
+    let folder = folder.trim().trim_matches(['/', '\\']);
+    let rel = Path::new(folder);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("Папка — внутри проекта, например ui или ui/menu".into());
+    }
+    let dir = project.join(rel);
+    let file = rui_name(base);
+    if dir.join(&file).exists() {
+        return Err(format!("Файл {folder}/{file} уже есть"));
+    }
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join(&file), NEW_FILE))
+        .map_err(|e| format!("Файл не создан: {e}"))?;
+    Ok((dir, file))
+}
+
+/// Папки и файлы `.rui` в папке, по алфавиту, без скрытых.
+fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut dirs, mut files) = (Vec::new(), Vec::new());
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for e in read.filter_map(|e| e.ok()) {
+            let path = e.path();
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "rui") {
+                files.push(path);
+            }
+        }
+    }
+    dirs.sort();
+    files.sort();
+    (dirs, files)
+}
+
+/// Итог «Импорта».
+#[derive(Debug, Default)]
+struct Imported {
+    /// Файлы экранов, как они названы в `ui/` (их открывают во вкладках).
+    opened: Vec<String>,
+    /// Скопированные стили и темы (пути от `ui/`).
+    copied: Vec<String>,
+    /// Что уже было в `ui/` и осталось как было.
+    kept: Vec<String>,
+    /// Что не вышло.
+    failed: Vec<String>,
+}
+
+impl Imported {
+    fn report(&self) -> String {
+        let mut out = Vec::new();
+        if !self.opened.is_empty() {
+            out.push(format!("Перенесены экраны: {}.", self.opened.join(", ")));
+        }
+        if !self.copied.is_empty() {
+            out.push(format!("Стили и темы: {}.", self.copied.join(", ")));
+        }
+        if !self.kept.is_empty() {
+            out.push(format!(
+                "Уже были, оставлены как есть: {}.",
+                self.kept.join(", ")
+            ));
+        }
+        if !self.failed.is_empty() {
+            out.push(format!("Не вышло: {}.", self.failed.join("; ")));
+        }
+        out.join(" ")
+    }
+}
+
+/// Скопировать файлы экранов `files` в папку `ui` вместе с подключёнными стилями и
+/// темами (пути от папки файла сохраняются). Экран с занятым именем получает номер
+/// (`menu2.rui`), занятые стили и темы не перезаписываются.
+fn import(ui: &Path, files: &[PathBuf]) -> Imported {
+    let mut done = Imported::default();
+    for f in files {
+        let (Some(src_dir), Some(name)) = (f.parent(), f.file_name()) else {
+            continue;
+        };
+        let name = name.to_string_lossy().into_owned();
+        let deps = match UiScreen::load(src_dir, &name) {
+            Ok(s) => s.files().to_vec(),
+            Err(_) => Vec::new(),
+        };
+        let stem = name.trim_end_matches(".rui");
+        let target = (1..)
+            .map(|i| match i {
+                1 => name.clone(),
+                i => format!("{stem}{i}.rui"),
+            })
+            .find(|n| !ui.join(n).exists())
+            .unwrap_or_default();
+        let copied = std::fs::create_dir_all(ui).and_then(|()| std::fs::copy(f, ui.join(&target)));
+        match copied {
+            Ok(_) => done.opened.push(target),
+            Err(e) => {
+                done.failed.push(format!("{name}: {e}"));
+                continue;
+            }
+        }
+        for dep in deps {
+            if dep == *f {
+                continue;
+            }
+            let Ok(rel) = dep.strip_prefix(src_dir) else {
+                continue;
+            };
+            let shown = rel.to_string_lossy().replace('\\', "/");
+            let to = ui.join(rel);
+            if to.exists() {
+                if !done.kept.contains(&shown) {
+                    done.kept.push(shown);
+                }
+                continue;
+            }
+            let copied = to
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::copy(&dep, &to));
+            match copied {
+                Ok(_) => done.copied.push(shown),
+                Err(e) => done.failed.push(format!("{shown}: {e}")),
+            }
+        }
+    }
+    done
+}
+
 /// Файлы `.rui` папки по алфавиту.
 fn rui_files(dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(dir)
@@ -1605,7 +2347,7 @@ mod tests {
             src.replace("\"Привет\"", "tr(\"a.b\")"),
         )
         .unwrap();
-        s.reload("main.rui");
+        s.reload();
         let pos = s
             .open
             .as_ref()
@@ -1651,6 +2393,85 @@ mod tests {
             "{:?}",
             window.origins
         );
+    }
+
+    /// Вкладки: файлы открываются рядом, повторное открытие не плодит вкладку, закрытие
+    /// показывает соседнюю; «Создать» и «Импорт» кладут файлы в `ui/`.
+    #[test]
+    fn tabs_create_and_import() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-tabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("menus")).unwrap();
+        std::fs::write(ui_dir.join("a.rui"), "screen A {\n}\n").unwrap();
+        std::fs::write(ui_dir.join("menus/b.rui"), "screen B {\n}\n").unwrap();
+        std::fs::create_dir_all(dir.join("target/x")).unwrap();
+        std::fs::write(dir.join("target/x/skip.rui"), "screen S {\n}\n").unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        assert_eq!(s.order, [ui_dir.join("a.rui")], "первый файл открылся сам");
+        let files = project_rui_files(&dir);
+        assert_eq!(
+            files,
+            [PathBuf::from("ui/a.rui"), PathBuf::from("ui/menus/b.rui")],
+            "сборка пропущена"
+        );
+        s.open_at(&ui_dir.join("menus"), "b.rui");
+        s.open_at(&ui_dir, "a.rui");
+        assert_eq!(s.order.len(), 2);
+        assert_eq!(s.open.as_ref().unwrap().file, "a.rui");
+        s.close(&ui_dir.join("a.rui"));
+        assert_eq!(s.open.as_ref().unwrap().file, "b.rui");
+        assert!(s.open.as_ref().unwrap().screen.is_some());
+        s.close(&ui_dir.join("menus/b.rui"));
+        assert!(s.open.is_none() && s.order.is_empty() && s.parked.is_empty());
+        s.checked = None;
+        s.sync(Some(&dir));
+        assert!(s.open.is_none(), "закрытые вкладки сами не возвращаются");
+
+        // «Создать»: имя проверяется, папка — внутри проекта.
+        assert_eq!(free_name(&ui_dir), "new_screen");
+        assert!(new_file(&dir, "ui", " ").is_err());
+        assert!(new_file(&dir, "../x", "m").is_err());
+        assert!(new_file(&dir, "ui", "a/b").is_err());
+        assert!(new_file(&dir, "ui", "a").is_err(), "a.rui уже есть");
+        let (d, f) = new_file(&dir, "ui/hud", "life.rui").unwrap();
+        assert_eq!((d, f.as_str()), (ui_dir.join("hud"), "life.rui"));
+        assert!(UiScreen::load(&ui_dir.join("hud"), "life.rui").is_ok());
+
+        // «Импорт»: экран со стилем из другого проекта; занятое имя получает номер.
+        let other = dir.join("other");
+        std::fs::create_dir_all(other.join("styles")).unwrap();
+        std::fs::write(
+            other.join("styles/look.rui"),
+            "style big {\n    .font(40)\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("a.rui"),
+            "head {\n    styles(\"styles/look\")\n}\nscreen A {\n    Text(\"x\").class(big)\n}\n",
+        )
+        .unwrap();
+        if let Err(e) = UiScreen::load(&other, "a.rui") {
+            panic!("{e}");
+        }
+        let done = import(&ui_dir, &[other.join("a.rui")]);
+        assert_eq!(done.opened, ["a2.rui"], "{done:?}");
+        assert!(done.failed.is_empty(), "{done:?}");
+        assert_eq!(done.copied, ["styles/look.rui"], "{done:?}");
+        assert!(UiScreen::load(&ui_dir, "a2.rui").is_ok());
+        let again = import(&ui_dir, &[other.join("a.rui")]);
+        assert_eq!(again.kept, ["styles/look.rui"], "{again:?}");
+        // Стили и темы — не экраны: «Открыть» их не показывает.
+        assert!(
+            !project_rui_files(&dir)
+                .iter()
+                .any(|f| f.ends_with("styles/look.rui")),
+            "{:?}",
+            project_rui_files(&dir)
+        );
+        assert!(!done.report().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
