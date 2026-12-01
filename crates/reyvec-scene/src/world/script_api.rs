@@ -105,6 +105,7 @@ pub(super) fn script_view(world: &mut World) {
                     body,
                     scripted,
                     hidden: g.hidden,
+                    z: 0.0,
                 },
             )
         })
@@ -188,7 +189,7 @@ fn command(world: &mut World, c: SceneCommand) {
             world
                 .resource_mut::<PhysicsRes>()
                 .physics
-                .kick(b.id, vel, 0.0);
+                .kick(b.id, [vel[0], vel[1]], 0.0);
         }
         SceneCommand::Spawn { name, at, vel } => {
             world

@@ -92,6 +92,7 @@ pub(super) fn run_scripts(
                 vx: p.body.vel[0],
                 vy: p.body.vel[1],
                 striking: p.fighter.striking(),
+                ..reyvec_script::HeroIn::default()
             },
             Some(p.body.bounds(&p.tuning)),
         ),
@@ -156,6 +157,7 @@ pub(super) fn run_scripts(
             alive,
             touching,
             time: time.0,
+            ..reyvec_script::ActorIn::default()
         };
         let out = res
             .scripts

@@ -57,10 +57,15 @@ pub struct SpacePhysics {
     walker: Option<WalkerId>,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
-    /// Провода: от детали, на сигнал, к детали, что сделать, через сколько секунд.
-    wires: Vec<(usize, Signal3, usize, Wire3Action, f32)>,
+    /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
+    /// секунд.
+    wires: Vec<(usize, Signal3, Target, Wire3Action, f32)>,
     /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
-    pending: Vec<(f32, usize, Wire3Action)>,
+    /// Отложенные провода: сколько осталось секунд, куда, что сделать, от какой детали
+    /// и на какой сигнал (для скрипта).
+    pending: Vec<(f32, Target, Wire3Action, usize, Signal3)>,
+    /// Скрипты Luau предметов (10.4); `None` — в сцене их нет.
+    scripts: Option<scripts::ScriptSys>,
     events: Vec<Event3>,
     /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
     flash: Vec<f32>,
@@ -213,6 +218,17 @@ fn body_shape(shape: &Shape3) -> Result<(Shape3D, Vec3, Quat), String> {
     })
 }
 
+#[path = "space_scripts.rs"]
+mod scripts;
+
+/// Куда идёт провод: к детали (номер в `parts`) или к скрипту предмета (номер в
+/// списке скриптов, 10.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Part(usize),
+    Script(usize),
+}
+
 /// Кнопка или дверь 3D (9.17б).
 #[derive(Clone, Debug)]
 enum PartKind {
@@ -333,6 +349,7 @@ impl SpacePhysics {
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
+            scripts: None,
             flash: Vec::new(),
             events: Vec::new(),
             fixed: 0,
@@ -419,7 +436,12 @@ impl SpacePhysics {
                 });
                 continue;
             }
-            let moving = o.bob.period != 0.0 || o.circle.period != 0.0 || o.spin != [0.0; 3];
+            // Предмет со скриптом (10.4) скрипт может двигать: для физики он, как и
+            // движущиеся по файлу, пустое место.
+            let moving = o.bob.period != 0.0
+                || o.circle.period != 0.0
+                || o.spin != [0.0; 3]
+                || o.script.is_some();
             if moving || o.shape.morphs() || matches!(o.shape, Shape3::Animate { .. }) {
                 continue;
             }
@@ -464,10 +486,22 @@ impl SpacePhysics {
             out.fixed += 1;
             out.meshes += 1;
         }
-        // Провода: от детали к двери (имена проверил файл сцены).
+        out.scripts = scripts::ScriptSys::new(scene, &out);
+        // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
         for (k, part) in out.parts.iter().enumerate() {
             for w in &scene.objects()[part.object].wires {
-                if let Some(t) = out.parts.iter().position(|p| p.name == w.to) {
+                let target = if w.action == Wire3Action::Signal {
+                    out.scripts
+                        .as_ref()
+                        .and_then(|s| s.by_name(&w.to))
+                        .map(Target::Script)
+                } else {
+                    out.parts
+                        .iter()
+                        .position(|p| p.name == w.to)
+                        .map(Target::Part)
+                };
+                if let Some(t) = target {
                     out.wires.push((k, w.on, t, w.action, w.after));
                 }
             }
@@ -504,17 +538,18 @@ impl SpacePhysics {
             }
         }
         let mut due = Vec::new();
-        self.pending.retain_mut(|(left, target, action)| {
-            *left -= dt;
-            if *left <= 0.0 {
-                due.push((*target, *action));
-                false
-            } else {
-                true
-            }
-        });
-        for (target, action) in due {
-            self.act(target, action);
+        self.pending
+            .retain_mut(|(left, target, action, from, signal)| {
+                *left -= dt;
+                if *left <= 0.0 {
+                    due.push((*target, *action, *from, *signal));
+                    false
+                } else {
+                    true
+                }
+            });
+        for (target, action, from, signal) in due {
+            self.act(target, action, from, signal);
         }
         for part in &mut self.parts {
             if let PartKind::Motor {
@@ -566,6 +601,7 @@ impl SpacePhysics {
                 self.signal(k, signal);
             }
         }
+        self.run_scripts(dt);
     }
 
     /// Деталь `k` подала сигнал: провода с него.
@@ -585,20 +621,30 @@ impl SpacePhysics {
         for (n, target, action, after) in wires {
             self.flash[n] = WIRE_FLASH;
             if after > 0.0 {
-                self.pending.push((after, target, action));
+                self.pending.push((after, target, action, k, signal));
             } else {
-                self.act(target, action);
+                self.act(target, action, k, signal);
             }
         }
     }
 
-    /// Провод делает `action` с дверью, лентой или мотором `target`.
-    fn act(&mut self, target: usize, action: Wire3Action) {
+    /// Провод делает `action` с деталью или скриптом `target`.
+    fn act(&mut self, target: Target, action: Wire3Action, from: usize, signal: Signal3) {
+        let target = match target {
+            Target::Part(k) => k,
+            Target::Script(k) => {
+                let from = self.parts[from].name.clone();
+                if let Some(s) = self.scripts.as_mut() {
+                    s.send(k, &format!("{signal:?}"), &from);
+                }
+                return;
+            }
+        };
         let id = self.parts[target].id;
         let switch = |on: bool| match action {
             Wire3Action::Open | Wire3Action::Start => true,
             Wire3Action::Close | Wire3Action::Stop => false,
-            Wire3Action::Toggle => !on,
+            Wire3Action::Toggle | Wire3Action::Signal => !on,
         };
         match &mut self.parts[target].kind {
             PartKind::Door { opening, .. } => *opening = switch(*opening),
@@ -643,7 +689,14 @@ impl SpacePhysics {
         let mut lines = self.world.debug_lines(eye, radius);
         let at = |k: usize| self.world.place(self.parts[k].id).map(|(p, _)| p);
         for (n, w) in self.wires.iter().enumerate() {
-            let (Some(a), Some(b)) = (at(w.0), at(w.2)) else {
+            let to = match w.2 {
+                Target::Part(k) => at(k),
+                Target::Script(k) => self.scripts.as_ref().and_then(|s| {
+                    let object = s.object_of(k)?;
+                    Some(self.object_now(object).0.to_array())
+                }),
+            };
+            let (Some(a), Some(b)) = (at(w.0), to) else {
                 continue;
             };
             let live = self.flash.get(n).is_some_and(|&f| f > 0.0);
@@ -763,6 +816,7 @@ impl SpacePhysics {
                     still: !p.moving(),
                 })
             }))
+            .chain(self.scripts.iter().flat_map(|s| s.places()))
             .collect()
     }
 
@@ -784,7 +838,14 @@ impl SpacePhysics {
             fixed: self.fixed,
             meshes: self.meshes,
             step_ms: self.world.step_ms(),
+            scripts: self.scripts.as_ref().map_or(0, |s| s.stats().0),
+            script_ms: self.scripts.as_ref().map_or(0.0, |s| s.stats().1),
         }
+    }
+
+    /// Ошибки скриптов (10.4), для проверок и панели.
+    pub fn script_errors(&self) -> Vec<String> {
+        self.scripts.as_ref().map_or_else(Vec::new, |s| s.errors())
     }
 
     /// Мир физики (для проверок).
@@ -805,6 +866,9 @@ pub struct SpacePhysicsStats {
     pub fixed: usize,
     pub meshes: usize,
     pub step_ms: f64,
+    /// Предметов со скриптом (10.4) и сглаженное время скриптов за шаг, мс.
+    pub scripts: usize,
+    pub script_ms: f64,
 }
 
 #[cfg(test)]
@@ -1237,6 +1301,57 @@ mod tests {
     }
 
     /// 9.18: лента роняет коробки в ящик, кнопка её останавливает, мотор крутит
+    /// Скрипты 3D (10.4): кнопка шлёт сигнал сторожу проводом `do: Signal`, сторож
+    /// открывает ворота, включает ленту и подбрасывает мячи; метка двигается скриптом;
+    /// плита подбрасывает ящик, когда рядом человечек.
+    #[test]
+    fn scripts_drive_the_3d_room() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("script-room.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        run(&mut p, 0.5);
+        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+        assert_eq!(p.stats().scripts, 3);
+        // Метка плавает: её место — от скрипта.
+        let y0 = place_of(&p, &s, "метка").at[1];
+        run(&mut p, 0.4);
+        let y1 = place_of(&p, &s, "метка").at[1];
+        assert!((y1 - y0).abs() > 1e-3, "метка двигается: {y0} → {y1}");
+        // Кнопка: сигнал сторожу. Ворота открываются, мячи взлетают через секунду.
+        assert_eq!(
+            p.press([3.0, 1.2, -1.0], [1.0, 0.0, 0.0]).as_deref(),
+            Some("кнопка")
+        );
+        let mut top: f32 = 0.0;
+        for _ in 0..120 {
+            run(&mut p, 1.0 / 60.0);
+            top = top.max(place_of(&p, &s, "мяч 1").at[1]);
+        }
+        assert!(
+            place_of(&p, &s, "ворота").at[0] > 1.3,
+            "ворота открыты: {:?}",
+            place_of(&p, &s, "ворота").at
+        );
+        assert!(top > 1.0, "мяч подбросило: выше всего {top}");
+        let m = place_of(&p, &s, "метка").at[1];
+        assert!(m < 1.75, "метка опустилась у открытых ворот: {m}");
+        // Плита: человечек встаёт рядом — ящик взлетает.
+        p.start_walk([-2.2, 1.62, -1.0]);
+        let mut crate_top: f32 = 0.0;
+        for _ in 0..90 {
+            run(&mut p, 1.0 / 60.0);
+            crate_top = crate_top.max(place_of(&p, &s, "ящик").at[1]);
+        }
+        assert!(
+            crate_top > 0.6,
+            "ящик подбросило: выше всего {crate_top}, ошибки {:?}, человечек {:?}",
+            p.script_errors(),
+            p.walker_eye()
+        );
+        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    }
+
     /// Нагрузка 3D (10.3): 300 тел падают в яму, мешалки ворошат кучу — тела не
     /// засыпают, никто не вылетает сквозь пол и борта.
     #[test]
@@ -1363,6 +1478,10 @@ mod tests {
         let e =
             bad(r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), door: (), body: ())"#);
         assert!(e.contains("не бывает телом"), "{e}");
+        let e = bad(
+            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Signal)])"#,
+        );
+        assert!(e.contains("нет скрипта"), "{e}");
     }
 
     #[test]

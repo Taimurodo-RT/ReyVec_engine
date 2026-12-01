@@ -611,6 +611,12 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
                     "Физика 3D: тел {} (не спят {}, улеглись в неподвижное {}, смен {}), неподвижных частей {} (сеток {}), шаг {:.2} мс; Y — взрыв, U — ходить",
                     p.bodies, p.awake, p.settled, p.changes, p.fixed, p.meshes, p.step_ms
                 )));
+                if p.scripts > 0 {
+                    ui.label(mono(format!(
+                        "Скрипты Luau 3D: предметов {}, шаг {:.3} мс (поток «логика 3D»)",
+                        p.scripts, p.script_ms
+                    )));
+                }
             }
         });
         if let Some(stats) = &info.space_stats {
@@ -2330,6 +2336,8 @@ mod tests {
                 fixed: 25,
                 meshes: 0,
                 step_ms: 0.4,
+                scripts: 2,
+                script_ms: 0.05,
             }),
             space: Some("Камера 3D: перспектива".into()),
             gamepad: Some("Xbox Controller"),

@@ -138,6 +138,10 @@ pub struct ObjectEntry {
     /// предмета) — калитка, маятник, заслонка.
     #[serde(default)]
     pub hinge: Option<Hinge3Entry>,
+    /// Скрипт Luau (10.4): путь от папки сцены, как в 2D. `update(me, hero, dt)` каждый
+    /// шаг логики, `on_signal(me, имя, от кого)` — от провода `do: Signal`.
+    #[serde(default)]
+    pub script: Option<String>,
 }
 
 /// Лента конвейера 3D.
@@ -257,6 +261,8 @@ pub enum Wire3Action {
     Start,
     /// Выключить ленту или мотор (9.18).
     Stop,
+    /// Сигнал скрипту предмета (10.4): его `on_signal(me, имя сигнала, от кого)`.
+    Signal,
 }
 
 /// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
@@ -373,9 +379,19 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                     w.to
                 ));
             }
-            [t] if t.door.is_none() && t.belt.is_none() && t.motor.is_none() => {
+            [t] if w.action == Wire3Action::Signal && t.script.is_none() => {
                 return Err(format!(
-                    "{label}: провод к «{}» — это не дверь, не лента и не мотор",
+                    "{label}: провод Signal к «{}» — у него нет скрипта (script)",
+                    w.to
+                ));
+            }
+            [t] if w.action != Wire3Action::Signal
+                && t.door.is_none()
+                && t.belt.is_none()
+                && t.motor.is_none() =>
+            {
+                return Err(format!(
+                    "{label}: провод к «{}» — это не дверь, не лента и не мотор (скрипту — do: Signal)",
                     w.to
                 ));
             }
@@ -619,6 +635,8 @@ pub struct SpaceScene {
     pub material_names: Vec<String>,
     /// Где камера и насколько достано то, что в руке (И.7г).
     hand: Hand,
+    /// Папка файла сцены: от неё пути скриптов (10.4).
+    pub dir: Option<std::path::PathBuf>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -1153,6 +1171,7 @@ impl SpaceScene {
             model_files,
             material_names,
             hand: Hand::default(),
+            dir: dir.map(Path::to_path_buf),
         })
     }
 
@@ -1214,6 +1233,7 @@ impl SpaceScene {
                 || o.door.is_some()
                 || o.belt.is_some()
                 || o.motor.is_some()
+                || o.script.is_some()
         })
     }
 
