@@ -372,6 +372,9 @@ pub struct UiScreen {
     draw: UiDraw,
     /// Разложен ли экран под `draw.viewport` после последней правки.
     fresh: bool,
+    /// Блоки текущего экрана, спрятанные в редакторе («глаз», И.11д): место в раскладке
+    /// за ними остаётся, их просто не видно. Игра этим не пользуется.
+    editor_hidden: std::collections::HashSet<Vec<usize>>,
     /// Растёт при каждой сборке экранов: тогда меняется и атлас букв.
     generation: u64,
     /// Над какой кнопкой мышь, какая нажата и какая выбрана клавиатурой (пути в дереве).
@@ -689,6 +692,7 @@ impl UiScreen {
             text_ids: Vec::new(),
             draw: UiDraw::default(),
             fresh: false,
+            editor_hidden: std::collections::HashSet::new(),
             generation: 0,
             hover: None,
             pressed: None,
@@ -1916,6 +1920,16 @@ impl UiScreen {
         }
     }
 
+    /// Спрятать в редакторе блоки текущего экрана (пути в дереве, И.11д): их не видно
+    /// вместе со всем, что внутри, но раскладка та же — соседи не съезжают. Для
+    /// «глаза» редактора; в игре не нужен.
+    pub fn set_editor_hidden(&mut self, hidden: std::collections::HashSet<Vec<usize>>) {
+        if hidden != self.editor_hidden {
+            self.editor_hidden = hidden;
+            self.fresh = false;
+        }
+    }
+
     /// Число элементов списка для `for item in path` (И.8а): то же, что
     /// `set_number("path.count", n)`. Поля элементов — `path.0.name`, `path.1.name`…
     pub fn set_count(&mut self, path: &str, n: usize) {
@@ -2533,6 +2547,9 @@ impl UiScreen {
         let y = origin[1] + layout.location.y + dy + look.offset[1];
         let (w, h) = (layout.size.width, layout.size.height);
         let mut opacity = opacity * look.opacity * shown;
+        if self.editor_hidden.contains(path.as_slice()) {
+            opacity = 0.0;
+        }
         // Тащимый блок (И.8в): на месте — бледный след, сам он рисуется под мышью.
         if !ghost
             && let Some(c) = &self.carry
@@ -5014,6 +5031,35 @@ mod tests {
             draw.quads[0].kind,
             QuadKind::Block { gradient: None, .. }
         ));
+    }
+
+    /// «Глаз» редактора (И.11д): спрятанный блок не виден вместе с детьми, а место
+    /// в раскладке и рамки блоков те же.
+    #[test]
+    fn editor_hidden_blocks_vanish_but_keep_their_place() {
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Column {
+                    Rect().size(100, 40).background(#FF0000)
+                    Column { Rect().size(50, 50).background(#00FF00) }
+                    Rect().size(100, 40).background(#0000FF)
+                }
+            }"#,
+        )
+        .unwrap();
+        let seen = |d: &UiDraw| d.quads.iter().filter(|q| q.color[3] > 0.0).count();
+        let before = seen(ui.draw([1920.0, 1080.0]));
+        let rect = ui.block_rect(&[0, 2]).unwrap();
+        ui.set_editor_hidden([vec![0, 1]].into_iter().collect());
+        let after = seen(ui.draw([1920.0, 1080.0]));
+        assert_eq!(
+            after,
+            before - 1,
+            "зелёный внутри спрятанного столбца пропал"
+        );
+        assert_eq!(ui.block_rect(&[0, 2]).unwrap(), rect, "синий не съехал");
+        ui.set_editor_hidden(Default::default());
+        assert_eq!(seen(ui.draw([1920.0, 1080.0])), before);
     }
 
     /// Картинки (И.6б): читаются из папки экрана вместе с файлом и попадают в `files()`;

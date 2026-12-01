@@ -201,6 +201,21 @@ impl Bot {
         self.settle();
     }
 
+    /// Щелчок правой кнопкой по виджету с надписью `text` (открывает его меню).
+    pub fn right_click(&mut self, text: &str) {
+        let at = self.find(text).rect.center();
+        self.frame(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        self.settle();
+    }
+
     /// Щелчок по виджету с надписью `text`.
     pub fn click(&mut self, text: &str) {
         let w = self.find(text);
@@ -223,37 +238,6 @@ impl Bot {
         }
         self.frame(vec![Event::PointerButton {
             pos: to,
-            button: PointerButton::Primary,
-            pressed: false,
-            modifiers: Modifiers::NONE,
-        }]);
-        self.settle();
-    }
-
-    /// Тащит мышью от `from` через `over` (там ждёт пару кадров: вкладка открывается) к
-    /// месту, которое `to` находит в новом кадре.
-    pub fn drag_over(&mut self, from: Pos2, over: Pos2, to: impl Fn(&Self) -> Pos2) {
-        self.frame(vec![Event::PointerMoved(from)]);
-        self.frame(vec![Event::PointerButton {
-            pos: from,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        }]);
-        for k in 1..=8 {
-            let t = k as f32 / 8.0;
-            self.frame(vec![Event::PointerMoved(from + (over - from) * t)]);
-        }
-        for _ in 0..3 {
-            self.frame(vec![Event::PointerMoved(over)]);
-        }
-        let end = to(self);
-        for k in 1..=8 {
-            let t = k as f32 / 8.0;
-            self.frame(vec![Event::PointerMoved(over + (end - over) * t)]);
-        }
-        self.frame(vec![Event::PointerButton {
-            pos: end,
             button: PointerButton::Primary,
             pressed: false,
             modifiers: Modifiers::NONE,
@@ -495,7 +479,7 @@ mod tests {
         bot.click("Интерфейс");
         bot.click("Создать");
         bot.click("Создать файл");
-        bot.click("Библиотека");
+        bot.click("Добавить блок");
         let file = dir.join("ui/new_screen.rui");
         let read = || {
             let src = std::fs::read_to_string(&file).unwrap();
@@ -521,14 +505,12 @@ mod tests {
         bot.type_text("Привет");
         assert!(read().1.contains("Text(\"Привет\")"), "{}", read().1);
 
-        // Полоску тащат из библиотеки на «Слои» (вкладка открывается сама) и бросают на
-        // верх строки «Играть» — встаёт перед ней.
+        // Полоску тащат из библиотеки (она открыта справа от дерева) и бросают на верх
+        // строки «Играть» — встаёт перед ней.
+        bot.click("Добавить блок");
         let bar = bot.find("Полоска").rect.center();
-        let layers = bot.find("Слои").rect.center();
-        bot.drag_over(bar, layers, |bot| {
-            let row = bot.find("Button «Играть»").rect;
-            pos2(row.center().x, row.top() + 2.0)
-        });
+        let row = bot.find("Button «Играть»").rect;
+        bot.drag(bar, pos2(row.center().x, row.top() + 2.0));
         assert_eq!(read().0, "Main(Column(Text Bar Button Button Text Button))");
         // Строку «Выйти» тащат на низ заголовка «Меню» — она переезжает за него.
         let quit = bot.find("Button «Выйти»").rect.center();
@@ -551,9 +533,23 @@ mod tests {
             "Main(Column(Text Button Bar Button Button Text Text))"
         );
 
-        // Второй экран — пустой, в него ставится готовое окно.
+        // Имя кнопке — правой кнопкой по строке дерева, «Переименовать».
+        bot.right_click("Button «Играть»");
+        bot.click("Переименовать");
+        bot.type_text("play");
+        assert!(read().1.contains(".id(play)"), "{}", read().1);
+        bot.find("Button #play «Играть»");
+        // Глаз прячет блок только в редакторе: в файле ничего не меняется.
+        let before = read().1;
+        bot.click("Спрятать: Button #play «Играть»");
+        bot.find("Показать: Button #play «Играть»");
+        assert_eq!(read().1, before);
+
+        // Второй экран — пустой («Открыть» → «Новый экран»), в него ставится готовое окно.
+        bot.click("Открыть");
         bot.click("Новый экран");
-        bot.click("Библиотека");
+        bot.find("new_screen.rui · Screen2");
+        bot.click("Добавить блок");
         assert!(read().1.contains("screen Screen2 {"), "{}", read().1);
         bot.pick("Окно");
         let src = read().1;

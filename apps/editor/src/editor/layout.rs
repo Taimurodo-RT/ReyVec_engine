@@ -47,7 +47,7 @@ impl Tab {
             Tab::Assets => "Ассеты",
             Tab::Console => "Консоль",
             Tab::Profiler => "Профайлер",
-            Tab::UiScreens => "Экраны",
+            Tab::UiScreens => "Экран",
             Tab::UiProps => "Свойства элемента",
             Tab::UiDebug => "Отладчик экрана",
             Tab::Scripts => "Скрипты",
