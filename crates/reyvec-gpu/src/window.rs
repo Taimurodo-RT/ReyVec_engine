@@ -583,6 +583,13 @@ impl WindowRenderer {
             .space_debug()
     }
 
+    /// Отладочный показ сцены «3D» выключен (10.2): поток логики 3D его не собирает.
+    pub fn space_debug_off(&mut self) {
+        if let Some(d) = self.demo.as_mut() {
+            d.space_debug_off();
+        }
+    }
+
     /// Где глаза человечка (9.17); `None` — не ходим.
     pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
         self.demo.as_ref().and_then(|d| d.space_walker_eye())
