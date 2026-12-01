@@ -303,6 +303,49 @@ pub struct Scripts {
     spare: Vec<mlua::Thread>,
     /// Таблица `hero` для `update`, одна на шаг (9.20), с теми данными, из которых собрана.
     hero_cache: Option<(HeroIn, Table)>,
+    /// Ключи полей `me` и `hero` строками Luau, созданными один раз (9.20).
+    keys: Option<Keys>,
+}
+
+/// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
+/// Luau из `&str` каждый раз ищется в таблице строк; готовая — нет.
+struct Keys {
+    x: mlua::LuaString,
+    y: mlua::LuaString,
+    vx: mlua::LuaString,
+    vy: mlua::LuaString,
+    on_ground: mlua::LuaString,
+    wall: mlua::LuaString,
+    hp: mlua::LuaString,
+    alive: mlua::LuaString,
+    touching: mlua::LuaString,
+    time: mlua::LuaString,
+    jump: mlua::LuaString,
+    moving: mlua::LuaString,
+    hidden: mlua::LuaString,
+    collected: mlua::LuaString,
+}
+
+impl Keys {
+    fn new(lua: &Lua) -> mlua::Result<Self> {
+        let k = |name: &str| lua.create_string(name);
+        Ok(Self {
+            x: k("x")?,
+            y: k("y")?,
+            vx: k("vx")?,
+            vy: k("vy")?,
+            on_ground: k("on_ground")?,
+            wall: k("wall")?,
+            hp: k("hp")?,
+            alive: k("alive")?,
+            touching: k("touching")?,
+            time: k("time")?,
+            jump: k("jump")?,
+            moving: k("move")?,
+            hidden: k("hidden")?,
+            collected: k("collected")?,
+        })
+    }
 }
 
 impl Default for Scripts {
@@ -327,7 +370,11 @@ impl Scripts {
             if left == 0 {
                 return Ok(VmState::Continue);
             }
-            if left == 1 || epoch.elapsed().as_nanos() as u64 > d.load(Ordering::Relaxed) {
+            // Часы — раз в 256 проверок: спрашивать время на каждой стоило заметно (9.20).
+            if left == 1
+                || (left % 256 == 0
+                    && epoch.elapsed().as_nanos() as u64 > d.load(Ordering::Relaxed))
+            {
                 return Err(mlua::Error::runtime(
                     "скрипт думает слишком долго (вечный цикл?): вызов оборван",
                 ));
@@ -352,6 +399,9 @@ impl Scripts {
         if let Err(e) = wait {
             tracing::warn!("wait для скриптов: {e}");
         }
+        let keys = Keys::new(&lua)
+            .map_err(|e| tracing::warn!("ключи полей скриптов: {e}"))
+            .ok();
         Self {
             lua,
             files: Vec::new(),
@@ -367,6 +417,7 @@ impl Scripts {
             names: std::collections::HashMap::new(),
             spare: Vec::new(),
             hero_cache: None,
+            keys,
         }
     }
 
@@ -816,17 +867,21 @@ impl Scripts {
         let i = actor.script.0;
         let result = (|| -> mlua::Result<Option<ActorOut>> {
             let me: Table = self.lua.registry_value(&actor.me)?;
-            me.raw_set("x", input.x)?;
-            me.raw_set("y", input.y)?;
-            me.raw_set("vx", input.vx)?;
-            me.raw_set("vy", input.vy)?;
-            me.raw_set("on_ground", input.on_ground)?;
-            me.raw_set("wall", input.wall)?;
-            me.raw_set("hp", input.hp)?;
-            me.raw_set("alive", input.alive)?;
-            me.raw_set("touching", input.touching)?;
-            me.raw_set("time", input.time)?;
-            me.raw_set("jump", false)?;
+            let k = self
+                .keys
+                .as_ref()
+                .ok_or_else(|| mlua::Error::runtime("нет ключей полей"))?;
+            me.raw_set(&k.x, input.x)?;
+            me.raw_set(&k.y, input.y)?;
+            me.raw_set(&k.vx, input.vx)?;
+            me.raw_set(&k.vy, input.vy)?;
+            me.raw_set(&k.on_ground, input.on_ground)?;
+            me.raw_set(&k.wall, input.wall)?;
+            me.raw_set(&k.hp, input.hp)?;
+            me.raw_set(&k.alive, input.alive)?;
+            me.raw_set(&k.touching, input.touching)?;
+            me.raw_set(&k.time, input.time)?;
+            me.raw_set(&k.jump, false)?;
             self.wake(actor, input.time);
             let asleep = self
                 .sleepers
@@ -847,15 +902,20 @@ impl Scripts {
                 return Ok(None);
             }
             // Что здесь читается из `me`, описано в ME_FIELDS (подсказки редактора).
-            let num = |k: &str| me.raw_get::<Option<f64>>(k).map(|v| v.unwrap_or(0.0));
-            let flag = |k: &str| me.raw_get::<Option<bool>>(k).map(|v| v.unwrap_or(false));
+            let k = self
+                .keys
+                .as_ref()
+                .ok_or_else(|| mlua::Error::runtime("нет ключей полей"))?;
+            let num = |k: &mlua::LuaString| me.raw_get::<Option<f64>>(k).map(|v| v.unwrap_or(0.0));
+            let flag =
+                |k: &mlua::LuaString| me.raw_get::<Option<bool>>(k).map(|v| v.unwrap_or(false));
             Ok(Some(ActorOut {
-                move_x: num("move")?.clamp(-1.0, 1.0),
-                jump: flag("jump")?,
-                hidden: flag("hidden")?,
-                collected: flag("collected")?,
-                x: me.raw_get("x")?,
-                y: me.raw_get("y")?,
+                move_x: num(&k.moving)?.clamp(-1.0, 1.0),
+                jump: flag(&k.jump)?,
+                hidden: flag(&k.hidden)?,
+                collected: flag(&k.collected)?,
+                x: me.raw_get(&k.x)?,
+                y: me.raw_get(&k.y)?,
             }))
         })();
         match result {
@@ -938,7 +998,11 @@ impl Scripts {
         update: bool,
     ) -> mlua::Result<()> {
         if let Some(name) = self.names.get(&actor.key) {
-            scene::lock(&self.view).current = name.clone();
+            let mut view = scene::lock(&self.view);
+            if view.current != *name {
+                view.current.clear();
+                view.current.push_str(name);
+            }
         }
         self.arm();
         let got = thread.resume::<Option<f64>>(args);
