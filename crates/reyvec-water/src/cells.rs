@@ -1,0 +1,615 @@
+//! Клетки 2D (способ 2): сетка в разрезе (как уровень платформера), в клетке доля воды
+//! от 0 до 1. Вода течёт по «трубам» между соседними клетками, как высотное поле 3D
+//! (Mei и др., 2007), только сетка стоит вертикально: поток в трубе разгоняется разницей
+//! напора и помнит скорость, поэтому прорыв плотины бежит волной, а не расползается.
+//!
+//! Напор клетки — высота, до которой поднялась бы вода в трубке, вставленной в клетку:
+//! `строка + своя вода + вода над ней сплошным столбом`. У всей спокойной воды одного
+//! водоёма напор одинаковый — уровень поверхности, поэтому сообщающиеся сосуды
+//! выравниваются, а вода в узком колене поднимается вверх. Свободное падение выходит
+//! само: под водой пустая клетка с напором ниже на целую клетку.
+//!
+//! Объём сохраняется точно: что ушло через сторону клетки, пришло в соседнюю. Сетка
+//! делится на куски 32 × 32: кусок, где вода полсекунды не двигалась (и вокруг тоже),
+//! спит и не считается. Строка `j = 0` — нижняя.
+
+use crate::save;
+use crate::{Sample, Stats};
+
+const G: f32 = 9.81;
+/// Трение в трубах, доля потока за секунду.
+const FRICTION: f32 = 1.0;
+/// Трение вверх-вниз сильнее: колебания сжатия в столбе — не волны, их надо гасить.
+const FRICTION_UP: f32 = 6.0;
+/// Тоньше — сухо.
+const MIN_MASS: f32 = 1e-4;
+/// Мокрая клетка: вода над ней давит на неё.
+const WET: f32 = 0.01;
+/// Вбок в сухую клетку вода не идёт, пока напор не выше на столько (доля клетки):
+/// иначе тонкая плёнка растекается без конца.
+const FILM: f32 = 0.02;
+/// Жёсткость сжатия: напор лишней воды сверх полной клетки, во столько раз выше.
+const STIFF: f32 = 100.0;
+/// Сторона куска сна, клеток.
+const CHUNK: usize = 32;
+/// Шагов покоя до сна куска.
+const SLEEP_STEPS: u8 = 30;
+/// Изменение доли за шаг меньше этого — покой.
+const STILL_EPS: f32 = 2e-5;
+/// Подшагов за шаг больше этого не бывает (глубокая вода).
+const MAX_SUBSTEPS: u32 = 16;
+
+#[derive(Clone, Debug)]
+pub struct Cells {
+    w: usize,
+    h: usize,
+    cell: f32,
+    origin: [f32; 2],
+    solid: Vec<bool>,
+    mass: Vec<f32>,
+    /// Потоки из клетки влево, вправо, вниз и вверх, клеток воды в секунду (не меньше
+    /// нуля; встречный поток — у соседа).
+    out: Vec<[f32; 4]>,
+    chunks: [usize; 2],
+    /// Сколько ещё шагов кусок не спит.
+    awake: Vec<u8>,
+    sources: Vec<usize>,
+    sinks: Vec<usize>,
+    /// Клеток воды в секунду из каждого родника.
+    source_rate: f32,
+    last_awake: usize,
+    last_substeps: u32,
+}
+
+impl Cells {
+    /// Пустая сетка `w × h` клеток со стороной `cell`, левый нижний угол в `origin`.
+    pub fn new(origin: [f32; 2], cell: f32, w: usize, h: usize) -> Self {
+        let chunks = [w.div_ceil(CHUNK), h.div_ceil(CHUNK)];
+        Cells {
+            w,
+            h,
+            cell,
+            origin,
+            solid: vec![false; w * h],
+            mass: vec![0.0; w * h],
+            out: vec![[0.0; 4]; w * h],
+            chunks,
+            awake: vec![SLEEP_STEPS; chunks[0] * chunks[1]],
+            sources: Vec::new(),
+            sinks: Vec::new(),
+            source_rate: 20.0,
+            last_awake: 0,
+            last_substeps: 0,
+        }
+    }
+
+    /// Сетка по рисунку: `#` стена, `~` вода, `.` пусто, `S` родник, `O` сток. Строки
+    /// сверху вниз, одной длины.
+    pub fn from_picture(at: (f32, f32), cell: f32, rows: &[String]) -> Result<Self, String> {
+        let h = rows.len();
+        let w = rows.first().map_or(0, |r| r.chars().count());
+        if w == 0 || h == 0 {
+            return Err("вода Cells: пустой рисунок".into());
+        }
+        if !cell.is_finite() || cell <= 0.0 {
+            return Err(format!("вода Cells: клетка {cell} — нужна больше нуля"));
+        }
+        let mut c = Cells::new([at.0, at.1], cell, w, h);
+        for (row, line) in rows.iter().enumerate() {
+            if line.chars().count() != w {
+                return Err(format!(
+                    "вода Cells: строка {} длиной {}, а первая {w}",
+                    row + 1,
+                    line.chars().count()
+                ));
+            }
+            let j = h - 1 - row;
+            for (i, ch) in line.chars().enumerate() {
+                match ch {
+                    '#' => c.set_solid(i, j, true),
+                    '~' => c.set_water(i, j, 1.0),
+                    '.' => {}
+                    'S' => c.add_source(i, j),
+                    'O' => c.add_sink(i, j),
+                    other => {
+                        return Err(format!(
+                            "вода Cells: знак «{other}» в строке {} — бывают # ~ . S O",
+                            row + 1
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(c)
+    }
+
+    pub fn size(&self) -> [usize; 2] {
+        [self.w, self.h]
+    }
+
+    fn idx(&self, i: usize, j: usize) -> usize {
+        j * self.w + i
+    }
+
+    fn wake(&mut self, i: usize, j: usize) {
+        let (ci, cj) = (i / CHUNK, j / CHUNK);
+        for b in cj.saturating_sub(1)..=(cj + 1).min(self.chunks[1] - 1) {
+            for a in ci.saturating_sub(1)..=(ci + 1).min(self.chunks[0] - 1) {
+                self.awake[b * self.chunks[0] + a] = SLEEP_STEPS;
+            }
+        }
+    }
+
+    /// Стена в клетке (земля, камень). Вода в ней пропадает.
+    pub fn set_solid(&mut self, i: usize, j: usize, solid: bool) {
+        let k = self.idx(i, j);
+        self.solid[k] = solid;
+        if solid {
+            self.mass[k] = 0.0;
+            self.out[k] = [0.0; 4];
+        }
+        self.wake(i, j);
+    }
+
+    pub fn is_solid(&self, i: usize, j: usize) -> bool {
+        self.solid[self.idx(i, j)]
+    }
+
+    /// Доля воды в клетке (1 — полная; под напором ненадолго бывает больше).
+    pub fn water(&self, i: usize, j: usize) -> f32 {
+        self.mass[self.idx(i, j)]
+    }
+
+    pub fn set_water(&mut self, i: usize, j: usize, amount: f32) {
+        let k = self.idx(i, j);
+        if !self.solid[k] {
+            self.mass[k] = amount.max(0.0);
+            self.wake(i, j);
+        }
+    }
+
+    /// Родник: каждую секунду добавляет воды на `source_rate` клеток.
+    pub fn add_source(&mut self, i: usize, j: usize) {
+        let k = self.idx(i, j);
+        self.sources.push(k);
+        self.wake(i, j);
+    }
+
+    /// Сток: вода в клетке пропадает.
+    pub fn add_sink(&mut self, i: usize, j: usize) {
+        let k = self.idx(i, j);
+        self.sinks.push(k);
+        self.wake(i, j);
+    }
+
+    /// Сколько клеток воды в секунду даёт родник.
+    pub fn set_source_rate(&mut self, rate: f32) {
+        self.source_rate = rate.max(0.0);
+    }
+
+    /// Прямоугольник кусков `[a0, a1) × [b0, b1)` в клетках.
+    fn chunk_cells(&self, c: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let (ci, cj) = (c % self.chunks[0], c / self.chunks[0]);
+        (
+            ci * CHUNK..((ci + 1) * CHUNK).min(self.w),
+            cj * CHUNK..((cj + 1) * CHUNK).min(self.h),
+        )
+    }
+
+    /// Шаг воды на `dt` секунд: подшаги, пока волна сжатия (`√(g·STIFF·клетка)`) и
+    /// самый быстрый поток за подшаг проходят не больше половины клетки.
+    pub fn step(&mut self, dt: f32) {
+        let [cw, ch] = self.chunks;
+        for k in self.sources.clone() {
+            if !self.solid[k] {
+                self.mass[k] += self.source_rate * dt;
+                self.wake(k % self.w, k / self.w);
+            }
+        }
+        let active: Vec<usize> = (0..cw * ch).filter(|&c| self.awake[c] > 0).collect();
+        // Куски, где меняется вода: считающиеся и соседние (вода переходит через край).
+        let mut touched = vec![false; cw * ch];
+        for &c in &active {
+            let (ci, cj) = (c % cw, c / cw);
+            for b in cj.saturating_sub(1)..=(cj + 1).min(ch - 1) {
+                for a in ci.saturating_sub(1)..=(ci + 1).min(cw - 1) {
+                    touched[b * cw + a] = true;
+                }
+            }
+        }
+        let touched: Vec<usize> = (0..cw * ch).filter(|&c| touched[c]).collect();
+        let mut fastest: f32 = 0.0;
+        for &c in &active {
+            let (xs, ys) = self.chunk_cells(c);
+            for j in ys {
+                let row = j * self.w;
+                for f in &self.out[row + xs.start..row + xs.end] {
+                    fastest = fastest.max(f[0].max(f[1]).max(f[2]).max(f[3]));
+                }
+            }
+        }
+        let wave = (G * (STIFF + 1.0) * self.cell).sqrt() / self.cell + fastest;
+        let n = ((wave * dt / 0.5).ceil() as u32).clamp(1, MAX_SUBSTEPS);
+        let sub = dt / n as f32;
+        let mut change = vec![0.0f32; touched.len()];
+        for _ in 0..n {
+            self.substep(sub, &active, &touched, &mut change);
+        }
+        self.last_substeps = n;
+        for &k in &self.sinks {
+            self.mass[k] = 0.0;
+        }
+        // Кто двигался — будит себя и соседей; уснувшим кускам — нулевые потоки.
+        for a in &mut self.awake {
+            *a = a.saturating_sub(1);
+        }
+        self.last_awake = active
+            .iter()
+            .map(|&c| {
+                let (xs, ys) = self.chunk_cells(c);
+                xs.len() * ys.len()
+            })
+            .sum();
+        for (t, &c) in touched.iter().enumerate() {
+            if change[t] > STILL_EPS {
+                let (ci, cj) = (c % cw, c / cw);
+                for b in cj.saturating_sub(1)..=(cj + 1).min(ch - 1) {
+                    for a in ci.saturating_sub(1)..=(ci + 1).min(cw - 1) {
+                        self.awake[b * cw + a] = SLEEP_STEPS;
+                    }
+                }
+            }
+        }
+        for &c in &touched {
+            if self.awake[c] == 0 {
+                let (xs, ys) = self.chunk_cells(c);
+                for j in ys {
+                    let row = j * self.w;
+                    self.out[row + xs.start..row + xs.end].fill([0.0; 4]);
+                }
+            }
+        }
+    }
+
+    /// Напор: высота воды в клетке, а сверх полной — сжатие, тугое (в `STIFF` раз).
+    fn head(m: f32, j: usize) -> f32 {
+        j as f32 + m.min(1.0) + STIFF * (m - 1.0).max(0.0)
+    }
+
+    fn substep(&mut self, dt: f32, active: &[usize], touched: &[usize], change: &mut [f32]) {
+        let w = self.w;
+        let keep = (1.0 - FRICTION * dt).max(0.0);
+        let keep_up = (1.0 - FRICTION_UP * dt).max(0.0);
+        let push = G / self.cell * dt;
+        // Потоки из клетки: разгон разницей напора, трение; не больше, чем в ней есть.
+        for &c in active {
+            let (xs, ys) = self.chunk_cells(c);
+            for j in ys {
+                for i in xs.clone() {
+                    let k = j * w + i;
+                    let m = self.mass[k];
+                    if self.solid[k] || m < MIN_MASS {
+                        self.out[k] = [0.0; 4];
+                        continue;
+                    }
+                    let h = Self::head(m, j);
+                    let mut f = self.out[k];
+                    let side = |n: usize, old: f32| {
+                        if self.solid[n] {
+                            return 0.0;
+                        }
+                        let o = self.mass[n];
+                        let mut dh = h - Self::head(o, j);
+                        // В сухую клетку — только с запасом напора.
+                        if o < WET {
+                            dh -= FILM;
+                        }
+                        let section = (0.5 * (m + o)).min(1.0);
+                        (old * keep + push * section * dh).max(0.0)
+                    };
+                    f[0] = if i > 0 { side(k - 1, f[0]) } else { 0.0 };
+                    f[1] = if i + 1 < w { side(k + 1, f[1]) } else { 0.0 };
+                    f[2] = if j > 0 && !self.solid[k - w] {
+                        let dh = h - Self::head(self.mass[k - w], j - 1);
+                        (f[2] * keep_up + push * dh).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    f[3] = if j + 1 < self.h && !self.solid[k + w] {
+                        let dh = h - Self::head(self.mass[k + w], j + 1);
+                        (f[3] * keep_up + push * dh).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let total = (f[0] + f[1] + f[2] + f[3]) * dt;
+                    if total > m {
+                        let s = m / total;
+                        for v in &mut f {
+                            *v *= s;
+                        }
+                    }
+                    self.out[k] = f;
+                }
+            }
+        }
+        // Вода: пришло минус ушло.
+        for (t, &c) in touched.iter().enumerate() {
+            let (xs, ys) = self.chunk_cells(c);
+            let mut most: f32 = 0.0;
+            for j in ys {
+                for i in xs.clone() {
+                    let k = j * w + i;
+                    if self.solid[k] {
+                        continue;
+                    }
+                    let f = self.out[k];
+                    let mut net = -(f[0] + f[1] + f[2] + f[3]);
+                    if i > 0 {
+                        net += self.out[k - 1][1];
+                    }
+                    if i + 1 < w {
+                        net += self.out[k + 1][0];
+                    }
+                    if j > 0 {
+                        net += self.out[k - w][3];
+                    }
+                    if j + 1 < self.h {
+                        net += self.out[k + w][2];
+                    }
+                    let d = net * dt;
+                    let mut m = (self.mass[k] + d).max(0.0);
+                    if m < MIN_MASS && net <= 0.0 {
+                        m = 0.0;
+                    }
+                    self.mass[k] = m;
+                    most = most.max(d.abs());
+                }
+            }
+            change[t] += most;
+        }
+    }
+
+    pub fn sample(&self, at: [f32; 3]) -> Option<Sample> {
+        let fx = (at[0] - self.origin[0]) / self.cell;
+        let fy = (at[1] - self.origin[1]) / self.cell;
+        if !(fx >= 0.0 && fy >= 0.0) {
+            return None;
+        }
+        let (i, j) = (fx as usize, fy as usize);
+        if i >= self.w || j >= self.h {
+            return None;
+        }
+        let k = self.idx(i, j);
+        let m = self.mass[k].min(1.0);
+        if self.solid[k] || m < 0.01 || fy - j as f32 >= m {
+            return None;
+        }
+        // Поверхность: вверх по полным клеткам столба.
+        let mut top = j;
+        while self.mass[self.idx(i, top)] >= 0.99
+            && top + 1 < self.h
+            && !self.solid[self.idx(i, top + 1)]
+            && self.mass[self.idx(i, top + 1)] >= 0.01
+        {
+            top += 1;
+        }
+        let surface =
+            self.origin[1] + (top as f32 + self.mass[self.idx(i, top)].min(1.0)) * self.cell;
+        // Течение: средний поток через стороны клетки, делённый на воду в ней.
+        let f = self.out[k];
+        let from_l = if i > 0 { self.out[k - 1][1] } else { 0.0 };
+        let from_r = if i + 1 < self.w {
+            self.out[k + 1][0]
+        } else {
+            0.0
+        };
+        let from_d = if j > 0 { self.out[k - self.w][3] } else { 0.0 };
+        let from_u = if j + 1 < self.h {
+            self.out[k + self.w][2]
+        } else {
+            0.0
+        };
+        let speed = self.cell / m.max(0.1);
+        let flow = [
+            0.5 * (from_l - f[0] + f[1] - from_r) * speed,
+            0.5 * (from_d - f[2] + f[3] - from_u) * speed,
+            0.0,
+        ];
+        Some(Sample {
+            surface,
+            depth: surface - at[1],
+            flow,
+        })
+    }
+
+    pub fn stats(&self) -> Stats {
+        Stats {
+            cells: self.w * self.h,
+            awake: self.last_awake,
+            volume: self.mass.iter().map(|&m| f64::from(m)).sum::<f64>()
+                * f64::from(self.cell)
+                * f64::from(self.cell),
+            substeps: self.last_substeps,
+        }
+    }
+
+    /// Сколько кусков не спит сейчас.
+    pub fn awake_chunks(&self) -> usize {
+        self.awake.iter().filter(|&&a| a > 0).count()
+    }
+
+    pub(crate) fn save(&self) -> Vec<u8> {
+        save::write(save::CELLS, &[self.w, self.h], &self.mass)
+    }
+
+    pub(crate) fn load(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let v = save::read(bytes, save::CELLS, [self.w, self.h])?;
+        for (k, m) in v.into_iter().enumerate() {
+            let m = if self.solid[k] { 0.0 } else { m.max(0.0) };
+            self.mass[k] = m;
+        }
+        self.out.fill([0.0; 4]);
+        self.awake.fill(SLEEP_STEPS);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn total(c: &Cells) -> f32 {
+        c.mass.iter().sum()
+    }
+
+    /// Ящик со стенами по краям `w × h`.
+    fn tank(w: usize, h: usize) -> Cells {
+        let mut c = Cells::new([0.0, 0.0], 0.1, w, h);
+        for i in 0..w {
+            c.set_solid(i, 0, true);
+        }
+        for j in 0..h {
+            c.set_solid(0, j, true);
+            c.set_solid(w - 1, j, true);
+        }
+        c
+    }
+
+    #[test]
+    fn dam_break_spreads_flat_and_keeps_the_water() {
+        let (w, h) = (66, 40);
+        let mut c = tank(w, h);
+        for j in 1..21 {
+            for i in 1..11 {
+                c.set_water(i, j, 1.0);
+            }
+        }
+        let start = total(&c);
+        for _ in 0..1200 {
+            c.step(1.0 / 60.0);
+        }
+        // Пропадают только плёнки тоньше 0,0001 клетки: доли процента.
+        assert!((total(&c) - start).abs() < 0.1, "{} → {}", start, total(&c));
+        // 200 клеток воды на 64 клетки дна — чуть больше трёх слоёв. Уровень ровный.
+        let level = |i: usize| (1..h).map(|j| c.water(i, j).min(1.0)).sum::<f32>();
+        let (a, b) = (level(2), level(w - 3));
+        assert!((a - b).abs() < 0.2, "слева {a}, справа {b}");
+        assert!((a - 3.1).abs() < 0.3, "уровень {a}");
+        // Течение в покое почти нулевое, точка у дна в воде.
+        let s = c.sample([3.25, 0.15, 0.0]).expect("у дна вода");
+        assert!(s.depth > 0.2 && s.depth < 0.35, "{s:?}");
+        assert!(s.flow[0].abs() < 0.05, "{s:?}");
+    }
+
+    #[test]
+    fn communicating_vessels_level_out() {
+        // U-трубка: перегородка до верха, снизу проход. Вода налита в левое колено.
+        let (w, h) = (21, 30);
+        let mut c = tank(w, h);
+        for j in 4..h {
+            c.set_solid(10, j, true);
+        }
+        for j in 1..25 {
+            for i in 1..10 {
+                c.set_water(i, j, 1.0);
+            }
+        }
+        let level = |c: &Cells, range: std::ops::Range<usize>| {
+            let n = range.len() as f32;
+            range
+                .map(|i| (1..h).map(|j| c.water(i, j).min(1.0)).sum::<f32>())
+                .sum::<f32>()
+                / n
+        };
+        // За 10 с вода через проход под перегородкой поднимается во втором колене
+        // до того же уровня.
+        for _ in 0..600 {
+            c.step(1.0 / 60.0);
+        }
+        let (l, r) = (level(&c, 1..10), level(&c, 11..20));
+        assert!(r > 10.0 && (l - r).abs() < 0.1, "слева {l}, справа {r}");
+    }
+
+    #[test]
+    fn calm_water_falls_asleep_and_wakes_on_change() {
+        let mut c = tank(100, 64);
+        for j in 1..5 {
+            for i in 1..99 {
+                c.set_water(i, j, 1.0);
+            }
+        }
+        for _ in 0..600 {
+            c.step(1.0 / 60.0);
+        }
+        assert_eq!(c.awake_chunks(), 0, "спокойная вода должна уснуть");
+        assert_eq!(c.stats().awake, 0);
+        let before = c.water(50, 1);
+        c.set_solid(50, 1, false);
+        c.set_water(50, 20, 1.0);
+        assert!(c.awake_chunks() > 0);
+        for _ in 0..120 {
+            c.step(1.0 / 60.0);
+        }
+        assert!(c.water(50, 20) < 0.01, "капля упала");
+        assert!(before > 0.9);
+    }
+
+    #[test]
+    fn source_fills_and_sink_drains() {
+        let mut c = Cells::from_picture(
+            (0.0, 0.0),
+            0.1,
+            &[
+                "#S.......#".into(),
+                "#........#".into(),
+                "#........#".into(),
+                "#........#".into(),
+                "##########".into(),
+            ],
+        )
+        .expect("рисунок");
+        c.set_source_rate(10.0);
+        for _ in 0..120 {
+            c.step(1.0 / 60.0);
+        }
+        let filled = total(&c);
+        assert!(filled > 10.0, "{filled}");
+        let mut d = Cells::from_picture(
+            (0.0, 0.0),
+            0.1,
+            &[
+                "#......#".into(),
+                "#~~~~~~#".into(),
+                "#~~~~~O#".into(),
+                "########".into(),
+            ],
+        )
+        .expect("рисунок");
+        for _ in 0..600 {
+            d.step(1.0 / 60.0);
+        }
+        assert!(total(&d) < 0.5, "сток не выпил воду: {}", total(&d));
+        let e = Cells::from_picture((0.0, 0.0), 0.1, &["#x#".into()]).expect_err("знак");
+        assert!(e.contains("«x»"), "{e}");
+    }
+
+    #[test]
+    fn sample_finds_the_surface_of_a_column() {
+        let mut c = tank(5, 10);
+        for j in 1..4 {
+            c.set_water(2, j, 1.0);
+        }
+        c.set_water(2, 4, 0.5);
+        // Чтобы вода не растекалась, стены рядом.
+        for j in 1..10 {
+            c.set_solid(1, j, true);
+            c.set_solid(3, j, true);
+        }
+        let s = c.sample([0.25, 0.12, 0.0]).expect("в воде");
+        assert!((s.surface - 0.45).abs() < 1e-5, "{s:?}");
+        assert!((s.depth - 0.33).abs() < 1e-5, "{s:?}");
+        assert!(c.sample([0.25, 0.46, 0.0]).is_none(), "над поверхностью");
+        assert!(c.sample([0.15, 0.2, 0.0]).is_none(), "в стене");
+        assert!(c.sample([-1.0, 0.2, 0.0]).is_none(), "вне сетки");
+    }
+}
