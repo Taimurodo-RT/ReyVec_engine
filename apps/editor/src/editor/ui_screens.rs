@@ -240,6 +240,12 @@ struct Open {
     src: String,
     /// Что не вышло с последней правкой.
     note: Option<String>,
+    /// Для отладчика (И.11г): функции скриптов `.luau` рядом с экраном (`None` — скриптов
+    /// нет), пробелы переводов, последний размер раскладки и стоит ли экран на месте.
+    functions: Option<Vec<String>>,
+    gaps: Vec<String>,
+    size: Option<[f32; 2]>,
+    settled: bool,
 }
 
 #[derive(Default)]
@@ -361,6 +367,10 @@ impl UiScreens {
             typing: None,
             src: String::new(),
             note: None,
+            functions: None,
+            gaps: Vec::new(),
+            size: None,
+            settled: false,
         });
         self.reload();
     }
@@ -395,7 +405,9 @@ impl UiScreens {
         let main = dir.join(file);
         open.src = std::fs::read_to_string(&main).unwrap_or_default();
         match load(&dir, file) {
-            Ok((mut screen, langs)) => {
+            Ok((mut screen, langs, gaps)) => {
+                open.gaps = gaps;
+                open.functions = folder_functions(&dir);
                 if let Some(old) = &open.screen {
                     let lang = old.lang().to_owned();
                     let _ = screen.set_lang(&lang);
@@ -540,10 +552,81 @@ impl UiScreens {
             .drawn
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
         open.drawn = Some(now);
-        screen.advance(dt);
+        open.settled = !screen.advance(dt);
+        open.size = Some(size);
         let key = (open.key << 40) ^ screen.generation();
         let (draw, atlas) = screen.draw_with_atlas(size);
         Some((draw, atlas, key))
+    }
+
+    /// Проблемы открытого экрана для «Отладчика экрана».
+    fn problems(&self) -> Vec<super::ui_debug::Problem> {
+        let Some(open) = self.open.as_ref() else {
+            return Vec::new();
+        };
+        let facts = super::ui_debug::Facts {
+            error: open.error.as_deref(),
+            functions: open.functions.as_deref(),
+            gaps: &open.gaps,
+            size: open.size,
+            settled: open.settled,
+        };
+        super::ui_debug::check(open.screen.as_ref(), &facts)
+    }
+
+    /// Сколько проблем у открытого экрана (число на вкладке отладчика).
+    pub(crate) fn problem_count(&self) -> usize {
+        self.problems().len()
+    }
+
+    /// Нижняя вкладка «Отладчик экрана»: проблемы открытого экрана; щелчок по строке
+    /// выбирает блок.
+    pub(crate) fn debugger(&mut self, ui: &mut Ui) {
+        use super::ui_debug::Level;
+        let found = self.problems();
+        let Some(open) = self.open.as_mut() else {
+            ui.label(RichText::new("Файл экрана не открыт").color(MUTED));
+            return;
+        };
+        if found.is_empty() {
+            ui.label(RichText::new("Проблем не нашлось").color(GOOD));
+            ui.label(
+                RichText::new(
+                    "Проверяется: кнопки без действия, переходы на несуществующие экраны, \
+                     функции, которых нет в скриптах .luau рядом, тексты, что не влезли, \
+                     блоки за краем окна игры, пробелы в переводах.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("ui-debug")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for p in &found {
+                    let (mark, color) = match p.level {
+                        Level::Error => ("Ошибка", BAD),
+                        Level::Warn => ("Внимание", WARN),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(mark).small().color(color));
+                        let r = ui.selectable_label(
+                            p.path.is_some() && open.selected == p.path,
+                            p.text.as_str(),
+                        );
+                        if r.clicked()
+                            && let Some(path) = &p.path
+                        {
+                            open.selected = Some(path.clone());
+                            for n in 1..path.len() {
+                                open.closed.remove(&path[..n]);
+                            }
+                        }
+                    });
+                }
+            });
     }
 
     /// Левая панель, как в Figma: проект и «Открыть», «Создать», «Импорт»; экраны
@@ -2026,18 +2109,39 @@ fn hint(ui: &Ui, rect: Rect, text: &str) {
 }
 
 /// Экран с языками из `ui/lang` и файлы языков (за ними тоже следим).
-fn load(dir: &Path, file: &str) -> Result<(UiScreen, Vec<PathBuf>), String> {
+/// Экран, файлы языков и пробелы в переводах.
+type Loaded = (UiScreen, Vec<PathBuf>, Vec<String>);
+
+fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
     let mut screen = UiScreen::load(dir, file).map_err(|e| show(&e, file))?;
     let lang_dir = dir.join("lang");
     let mut langs = Vec::new();
+    let mut gaps = Vec::new();
     if lang_dir.is_dir() {
         let texts = Texts::load(&lang_dir, MAIN_LANG).map_err(|e| show(&e, file))?;
         langs = texts.files().to_vec();
+        gaps = texts.gaps();
         screen.set_texts(texts).map_err(|e| show(&e, file))?;
         // Язык по умолчанию — главный.
         let _ = screen.set_lang(MAIN_LANG);
     }
-    Ok((screen, langs))
+    Ok((screen, langs, gaps))
+}
+
+/// Функции всех скриптов `.luau` папки; `None` — скриптов нет.
+fn folder_functions(dir: &Path) -> Option<Vec<String>> {
+    let mut found = None;
+    for e in std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()) {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "luau")
+            && let Ok(src) = std::fs::read_to_string(&p)
+        {
+            found
+                .get_or_insert_with(Vec::new)
+                .extend(super::ui_debug::luau_functions(&src));
+        }
+    }
+    found
 }
 
 fn show(e: &reyvec_ui::UiError, file: &str) -> String {

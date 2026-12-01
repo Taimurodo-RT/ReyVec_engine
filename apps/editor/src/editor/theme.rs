@@ -39,6 +39,8 @@ pub(crate) const CLOSE_HOVER: Color32 = Color32::from_rgb(196, 43, 28);
 pub(crate) const GOOD: Color32 = Color32::from_rgb(107, 227, 138);
 /// Ошибка.
 pub(crate) const BAD: Color32 = Color32::from_rgb(255, 107, 107);
+/// Предупреждение: не ошибка, но стоит посмотреть.
+pub(crate) const WARN: Color32 = Color32::from_rgb(250, 204, 21);
 
 /// Цвета видов предметов в иерархии.
 pub(crate) const KIND_PLAYER: Color32 = Color32::from_rgb(79, 199, 168);

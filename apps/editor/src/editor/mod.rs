@@ -51,6 +51,7 @@ mod story_ui;
 mod theme;
 mod thumbs;
 mod ui;
+mod ui_debug;
 mod ui_screens;
 mod viewport;
 
