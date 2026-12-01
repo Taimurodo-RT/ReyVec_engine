@@ -554,3 +554,38 @@ fn scripts_stress_scene_runs_200_scripts() {
     assert!(info.errors.is_empty(), "{:?}", info.errors);
     assert!(info.step_ms > 0.0);
 }
+
+#[test]
+fn water_bench_scene_flows_and_draws() {
+    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    // Пруд: уровень -0,45, дно -0,78.
+    let s = w.water_at([2.0, -0.6]).expect("в пруду");
+    assert!((s.surface + 0.45).abs() < 1e-5, "{s:?}");
+    // В правом колене U-трубки сначала сухо.
+    assert!(w.water_at([-0.5, -0.7]).is_none());
+    run(&mut w, 0.0, 15.0);
+    let scene = w.snapshot();
+    let info = scene.water.expect("в сцене есть вода");
+    eprintln!("вода: {info:?}");
+    assert_eq!(info.bodies, 2);
+    assert_eq!(info.cells, 200 * 56);
+    // Колено наполнилось почти до уровня левого.
+    let right = w.water_at([-0.5, -0.7]).expect("правое колено наполнилось");
+    let left = w.water_at([-1.2, -0.7]).expect("левое колено");
+    assert!(
+        (right.surface - left.surface).abs() < 0.05,
+        "{left:?} {right:?}"
+    );
+    // Плотина: вода добежала до правой стенки ящика.
+    assert!(w.water_at([-1.7, -0.77]).is_some(), "волна не дошла");
+    // Вода рисуется: прямоугольники воды — экземпляры одной формы.
+    let drawn = scene
+        .items
+        .iter()
+        .filter(|i| matches!(i, SceneItem::Shape(_)))
+        .count();
+    assert!(drawn > 150, "нарисовано {drawn}");
+}

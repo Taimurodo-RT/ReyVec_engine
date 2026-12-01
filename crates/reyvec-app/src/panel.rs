@@ -163,6 +163,8 @@ pub(crate) struct PanelInfo<'a> {
     pub scripts: Option<reyvec_scene::ScriptInfo>,
     /// Физика сцены (6.13): тела, сочленения, мягкие тела, время шага.
     pub physics: Option<reyvec_scene::game::physics::PhysicsStats>,
+    /// Вода сцены (10.5): водоёмы, клетки, сколько не спит, время шага.
+    pub water: Option<reyvec_scene::WaterInfo>,
     /// Физика сцены «3D» (9.15): тела, сколько не спит, неподвижные части, шаг.
     pub space_physics: Option<reyvec_scene::space_physics::SpacePhysicsStats>,
     /// Камера сцены «3D» (7.1), строкой.
@@ -642,6 +644,9 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             }
             if let Some(p) = &info.physics {
                 ui.label(mono(physics_text(p)));
+            }
+            if let Some(w) = &info.water {
+                ui.label(mono(water_text(w)));
             }
             if let Some(s) = &info.scripts {
                 ui.label(mono(scripts_text(s)));
@@ -1516,6 +1521,14 @@ fn physics_text(p: &reyvec_scene::game::physics::PhysicsStats) -> String {
     )
 }
 
+/// Строка «Вода» (10.5): водоёмы, клетки и сколько из них не спит, время шага.
+fn water_text(w: &reyvec_scene::WaterInfo) -> String {
+    format!(
+        "Вода: водоёмов {}, клеток {} (не спят {}), шаг {:.2} мс",
+        w.bodies, w.cells, w.awake, w.step_ms
+    )
+}
+
 /// Строка «Скрипты»: файлы, предметы, правки на лету.
 fn scripts_text(s: &reyvec_scene::ScriptInfo) -> String {
     format!(
@@ -2327,6 +2340,12 @@ mod tests {
                 soft: 6,
                 particles: 180,
                 step_ms: 1.2,
+            }),
+            water: Some(reyvec_scene::WaterInfo {
+                bodies: 2,
+                cells: 11_200,
+                awake: 3_072,
+                step_ms: 0.8,
             }),
             space_physics: Some(reyvec_scene::space_physics::SpacePhysicsStats {
                 bodies: 33,

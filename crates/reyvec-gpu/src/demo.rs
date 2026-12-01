@@ -3365,6 +3365,11 @@ impl Demo {
         self.file_scene.physics
     }
 
+    /// Вода сцены из файла для панели (10.5), если в сцене есть водоёмы.
+    pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
+        self.file_scene.water
+    }
+
     /// Всё отпущено (окно потеряло фокус).
     pub fn release_game_input(&mut self) {
         if let Some(logic) = &self.file_logic {

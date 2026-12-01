@@ -37,11 +37,12 @@ pub(super) fn collect(
     events: Res<Events>,
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
-    phys: Res<PhysicsRes>,
+    (phys, water): (Res<PhysicsRes>, Res<water::WaterRes>),
     mut snapshot: ResMut<Snapshot>,
 ) {
     let mut free = Vec::new();
     phys.extra.draw(&phys.physics, &mut free);
+    water.draw(phys.extra.unit_rect, &mut free);
     let mut drawn: Vec<(Drawn, &GlobalPlacement)> = shapes
         .iter()
         .map(|(s, g)| (Drawn::Shape(s), g))
@@ -202,6 +203,7 @@ pub(super) fn collect(
             step_ms: scripts.step_ms,
         },
         physics: phys.extra.stats,
+        water: water.info(),
         actions: settings.actions.clone(),
     };
 }

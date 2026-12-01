@@ -934,6 +934,7 @@ impl App {
                 player: renderer.player_stats(),
                 scripts: renderer.script_info(),
                 physics: renderer.physics_stats(),
+                water: renderer.water_stats(),
                 space_physics: renderer.space_physics_stats(),
                 space: (renderer.scene() == DemoScene::Space)
                     .then(|| space_text(&renderer.space_camera(), self.fly.speed)),

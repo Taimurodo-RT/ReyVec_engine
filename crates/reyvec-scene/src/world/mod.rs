@@ -50,6 +50,7 @@ mod script_api;
 mod scripts;
 mod signals;
 mod spawn;
+mod water;
 
 use crate::{
     Background, GameEvent, LightKind, NodeDesc, PlayerView, Scene, SceneError, SceneFile,
@@ -71,6 +72,7 @@ use scripts::*;
 pub use signals::{Button, Checkpoint, Counter, Door, Mover};
 use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_key, travel};
 use spawn::*;
+use water::{WaterRes, water_step};
 
 /// Мир сцены: сущности из файла и расписание систем.
 pub struct SceneWorld {
@@ -233,7 +235,11 @@ impl SceneWorld {
             talk: None,
         };
         spawner.node(&root, None, "сцена")?;
+        if !file.water.is_empty() {
+            spawner.units()?;
+        }
         let entities = spawner.entities;
+        world.insert_resource(WaterRes::new(&file.water)?);
         {
             // Сочленения и мягкие тела — когда все тела уже есть.
             let mut res = world.resource_mut::<PhysicsRes>();
@@ -273,6 +279,7 @@ impl SceneWorld {
                 hazards,
                 signals,
                 physics_step,
+                water_step,
                 script_view,
                 run_scripts,
                 script_commands,

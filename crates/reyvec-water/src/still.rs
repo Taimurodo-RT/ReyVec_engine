@@ -32,6 +32,16 @@ impl Still {
         self.level = level;
     }
 
+    /// Прямоугольник воды `[x0, y0, x1, y1]` для рисования в 2D (у 3D-воды — нет).
+    pub fn rect(&self) -> Option<[f32; 4]> {
+        (self.z.is_none() && self.level > self.bottom).then_some([
+            self.x.0,
+            self.bottom,
+            self.x.1,
+            self.level,
+        ])
+    }
+
     pub fn sample(&self, at: [f32; 3]) -> Option<Sample> {
         let inside = |v: f32, (a, b): (f32, f32)| v >= a && v <= b;
         if !inside(at[0], self.x)
