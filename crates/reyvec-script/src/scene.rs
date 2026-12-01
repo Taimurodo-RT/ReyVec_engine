@@ -27,6 +27,8 @@ pub struct ViewItem {
     pub props: BTreeMap<String, PropValue>,
     /// Где предмет, метры.
     pub at: [f64; 2],
+    /// Третья ось (10.4): в 3D-сцене; в 2D — 0.
+    pub z: f64,
     /// Есть ли у предмета дверь (`door`), тело физики (`body`), скрипт.
     pub door: bool,
     pub body: bool,
@@ -48,8 +50,8 @@ pub enum SceneCommand {
     Door { id: u64, open: Option<bool> },
     /// Показать или спрятать.
     Show { id: u64, shown: bool },
-    /// Толкнуть тело: добавить скорость.
-    Push { id: u64, vel: [f64; 2] },
+    /// Толкнуть тело: добавить скорость (в 2D третья ось не действует).
+    Push { id: u64, vel: [f64; 3] },
     /// Сигнал скрипту предмета: его `on_signal(me, name, from)`.
     Signal { id: u64, name: String, from: String },
     /// Новое тело образца выброса `name` (`spawn` в файле сцены).
@@ -198,7 +200,7 @@ pub const SCENE_FUNCS: &[(&str, &str)] = &[
     ("hide", "scene.hide(предмет): не виден и не твёрдый"),
     (
         "push",
-        "scene.push(тело, vx, vy) — толкнуть: добавить скорость",
+        "scene.push(тело, vx, vy, vz) — толкнуть: добавить скорость (vz — в 3D, можно не писать)",
     ),
     (
         "signal",
@@ -234,6 +236,7 @@ fn item_table(lua: &Lua, it: &ViewItem) -> mlua::Result<Table> {
     t.raw_set("name", it.name.as_str())?;
     t.raw_set("x", it.at[0])?;
     t.raw_set("y", it.at[1])?;
+    t.raw_set("z", it.z)?;
     Ok(t)
 }
 
@@ -389,7 +392,8 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
     let v = Arc::clone(view);
     scene.set(
         "push",
-        lua.create_function(move |lua, (it, vx, vy): (Lv, f64, f64)| {
+        lua.create_function(move |lua, (it, vx, vy, vz): (Lv, f64, f64, Option<f64>)| {
+            let vz = vz.unwrap_or(0.0);
             let mut view = lock(&v);
             let id = target(lua, &view, "push", &it)?;
             let item = view.item(id);
@@ -400,10 +404,13 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
                     format!("scene.push: у «{name}» нет тела физики (body)"),
                 ));
             }
-            if !(vx.is_finite() && vy.is_finite()) {
+            if !(vx.is_finite() && vy.is_finite() && vz.is_finite()) {
                 return Err(err(lua, "scene.push: скорость — числа".into()));
             }
-            view.commands.push(SceneCommand::Push { id, vel: [vx, vy] });
+            view.commands.push(SceneCommand::Push {
+                id,
+                vel: [vx, vy, vz],
+            });
             Ok(())
         })?,
     )?;

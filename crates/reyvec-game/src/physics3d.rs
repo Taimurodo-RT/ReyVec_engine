@@ -555,6 +555,15 @@ impl Physics3D {
             .count()
     }
 
+    /// Толкнуть тело (10.4, `scene.push` скрипта): прибавить скорость `dv` м/с и разбудить.
+    pub fn push(&mut self, id: BodyId3, dv: [f32; 3]) {
+        if let Some(b) = self.bodies.get_mut(id.0)
+            && b.is_dynamic()
+        {
+            b.set_linvel(b.linvel() + Vector::new(dv[0], dv[1], dv[2]), true);
+        }
+    }
+
     /// Взрыв в `at`: тела ближе `radius` получают скорость от середины взрыва и немного
     /// вверх, до `speed` м/с в самой середине и ноль на краю, и закрутку.
     pub fn blast(&mut self, at: [f32; 3], radius: f32, speed: f32) -> usize {

@@ -86,8 +86,13 @@ pub const ME_FIELDS: &[Field] = &[
         "где предмет по X, метры; скрипт предмета может записать новое место",
     ),
     given("y", "где предмет по Y, метры; можно записать новое место"),
+    given(
+        "z",
+        "где предмет по Z, метры (10.4: в 3D-сцене; в 2D всегда 0); в 3D можно записать",
+    ),
     given("vx", "скорость по X, м/с"),
     given("vy", "скорость по Y, м/с"),
+    given("vz", "скорость по Z, м/с (в 3D-сцене)"),
     given("on_ground", "стоит на земле"),
     given("wall", "стена сбоку: -1 слева, 1 справа, 0 нет"),
     given("hp", "здоровье"),
@@ -120,8 +125,13 @@ pub const ME_FIELDS: &[Field] = &[
 pub const HERO_FIELDS: &[Field] = &[
     given("x", "где герой по X, метры"),
     given("y", "где герой по Y, метры"),
+    given(
+        "z",
+        "где герой по Z, метры (в 3D — человечек, ступни; в 2D всегда 0)",
+    ),
     given("vx", "скорость героя по X"),
     given("vy", "скорость героя по Y"),
+    given("vz", "скорость героя по Z (в 3D)"),
     given("striking", "герой бьёт"),
 ];
 
@@ -142,8 +152,11 @@ pub struct ScriptId(usize);
 pub struct ActorIn {
     pub x: f64,
     pub y: f64,
+    /// Третья ось (10.4): в 3D-сцене; в 2D — 0.
+    pub z: f64,
     pub vx: f64,
     pub vy: f64,
+    pub vz: f64,
     pub on_ground: bool,
     /// Стена сбоку: -1 слева, 1 справа, 0 нет.
     pub wall: f64,
@@ -160,8 +173,11 @@ pub struct ActorIn {
 pub struct HeroIn {
     pub x: f64,
     pub y: f64,
+    /// Третья ось (10.4): в 3D-сцене; в 2D — 0.
+    pub z: f64,
     pub vx: f64,
     pub vy: f64,
+    pub vz: f64,
     pub striking: bool,
 }
 
@@ -177,6 +193,7 @@ pub struct ActorOut {
     /// Место после вызова (скрипт предмета может его поменять).
     pub x: Option<f64>,
     pub y: Option<f64>,
+    pub z: Option<f64>,
 }
 
 /// Предмет со скриптом: его таблица `me`.
@@ -312,8 +329,10 @@ pub struct Scripts {
 struct Keys {
     x: mlua::LuaString,
     y: mlua::LuaString,
+    z: mlua::LuaString,
     vx: mlua::LuaString,
     vy: mlua::LuaString,
+    vz: mlua::LuaString,
     on_ground: mlua::LuaString,
     wall: mlua::LuaString,
     hp: mlua::LuaString,
@@ -332,8 +351,10 @@ impl Keys {
         Ok(Self {
             x: k("x")?,
             y: k("y")?,
+            z: k("z")?,
             vx: k("vx")?,
             vy: k("vy")?,
+            vz: k("vz")?,
             on_ground: k("on_ground")?,
             wall: k("wall")?,
             hp: k("hp")?,
@@ -873,8 +894,10 @@ impl Scripts {
                 .ok_or_else(|| mlua::Error::runtime("нет ключей полей"))?;
             me.raw_set(&k.x, input.x)?;
             me.raw_set(&k.y, input.y)?;
+            me.raw_set(&k.z, input.z)?;
             me.raw_set(&k.vx, input.vx)?;
             me.raw_set(&k.vy, input.vy)?;
+            me.raw_set(&k.vz, input.vz)?;
             me.raw_set(&k.on_ground, input.on_ground)?;
             me.raw_set(&k.wall, input.wall)?;
             me.raw_set(&k.hp, input.hp)?;
@@ -916,6 +939,7 @@ impl Scripts {
                 collected: flag(&k.collected)?,
                 x: me.raw_get(&k.x)?,
                 y: me.raw_get(&k.y)?,
+                z: me.raw_get(&k.z)?,
             }))
         })();
         match result {
@@ -969,6 +993,7 @@ impl Scripts {
             && was == hero
             && t.raw_get::<f64>("x")? == hero.x
             && t.raw_get::<f64>("y")? == hero.y
+            && t.raw_get::<f64>("z")? == hero.z
         {
             return Ok(t.clone());
         }
@@ -981,8 +1006,10 @@ impl Scripts {
         let h = self.lua.create_table()?;
         h.raw_set("x", hero.x)?;
         h.raw_set("y", hero.y)?;
+        h.raw_set("z", hero.z)?;
         h.raw_set("vx", hero.vx)?;
         h.raw_set("vy", hero.vy)?;
+        h.raw_set("vz", hero.vz)?;
         h.raw_set("striking", hero.striking)?;
         Ok(h)
     }
@@ -1521,7 +1548,7 @@ mod tests {
                 },
                 SceneCommand::Push {
                     id: 9,
-                    vel: [1.0, 2.0]
+                    vel: [1.0, 2.0, 0.0]
                 },
                 SceneCommand::Signal {
                     id: 7,
