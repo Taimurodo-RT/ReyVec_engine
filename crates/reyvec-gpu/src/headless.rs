@@ -4765,6 +4765,38 @@ pub(crate) mod tests {
         }
     }
 
+    /// Поворот (И.11ж): длинная красная полоса с `.rotate(90)` стоит торчком посередине
+    /// окна, а там, где она лежала бы без поворота, — кадр как без интерфейса.
+    /// Окно 480×270 — четверть экрана 1920×1080.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn game_ui_rotates_blocks() {
+        const SRC: &str = r#"
+            screen Test {
+                Rect().size(800, 40).background(#FF0000).anchor(center).rotate(90)
+            }
+        "#;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let plain = render_triangle_headless(&options, 480, 270).expect("кадр без интерфейса");
+        tests::GAME_UI.set(Some(SRC));
+        let img = render_triangle_headless(&options, 480, 270);
+        tests::GAME_UI.set(None);
+        let img = img.expect("кадр с интерфейсом");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        // Полоса 10×200 пикселей окна: x 235..245, y 35..235.
+        for (x, y) in [(240, 45), (240, 135), (240, 225)] {
+            let p = img.pixel(x, y);
+            assert!(p[0] > 250 && p[1] < 5 && p[2] < 5, "({x}, {y}) {p:?}");
+        }
+        for (x, y) in [(160, 135), (320, 135)] {
+            assert_eq!(img.pixel(x, y), plain.pixel(x, y), "({x}, {y})");
+        }
+    }
+
     /// Оформление интерфейса (И.6а): градиент слева направо и цветная тень под блоком;
     /// картинка (И.6б).
     /// Окно 480×270 — четверть экрана 1920×1080.

@@ -77,6 +77,8 @@ style hint { .font(20).color(var(muted)) }
 // repeat — по кругу, delay: 0.2 — с задержкой.
 animation Breathe { 50% { .glow(var(glow), 30) } }
 animation Float   { 50% { .offset(y: -6) } }
+// Покачивание с наклоном (И.11ж: .rotate — поворот в градусах вокруг середины).
+animation Swing   { 25% { .offset(y: -4) .rotate(-6) } 75% { .offset(y: -2) .rotate(6) } }
 
 // Внутри экранов Demo и Settings столбцы шире и просторнее.
 // .enter — как окно появляется, когда экран открыли: меню поднимается снизу,
