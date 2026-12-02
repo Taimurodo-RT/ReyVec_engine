@@ -54,6 +54,7 @@ mod ui;
 mod ui_actions;
 mod ui_debug;
 mod ui_screens;
+mod ui_text;
 mod viewport;
 
 use std::collections::HashSet;

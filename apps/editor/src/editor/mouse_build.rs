@@ -566,9 +566,17 @@ mod tests {
         bot.find("Показать: Button #play «Играть»");
         assert_eq!(read().1, before);
 
-        // Второй экран — пустой («Открыть» → «Новый экран»), в него ставится готовое окно.
+        // Второй экран — пустой («Создать» → «Новый экран в открытом файле»), в него
+        // ставится готовое окно.
+        bot.click("Создать");
+        bot.click("Новый экран в открытом файле");
+        bot.find("new_screen.rui · Screen2");
+        // «Открыть» → значок у файла: каждый его экран в своей вкладке (И.11н).
         bot.click("Открыть");
-        bot.click("Новый экран");
+        // Окно ещё раз-другой меняет высоту, пока не встанет на место.
+        bot.settle();
+        bot.click("Открыть все экраны во вкладках");
+        bot.find("new_screen.rui · Main");
         bot.find("new_screen.rui · Screen2");
         bot.click("Добавить блок");
         assert!(read().1.contains("screen Screen2 {"), "{}", read().1);
@@ -847,6 +855,75 @@ mod tests {
         );
         key(&mut bot, Key::Z, Modifiers::COMMAND);
         assert_eq!(read(), sized);
+        // Настройки просмотра — под шестерёнкой в строке вкладок (И.11н).
+        assert!(bot.all("Окно игры").is_empty());
+        bot.click("Настройки просмотра");
+        bot.find("Окно игры");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// И.11о: текстовый режим — файл текстом, рядом экран; правильный текст через миг
+    /// записан, с ошибкой — нет, и видно строку ошибки.
+    #[test]
+    fn text_mode_writes_only_text_that_parses() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/styles")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/styles/look.rui"),
+            "style Button { .padding(8) }\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать файл");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Текстовый");
+        // Слева — все файлы .rui, и стили тоже.
+        bot.find("look.rui");
+        let field = bot
+            .widgets
+            .iter()
+            .filter(|w| w.role == Role::MultilineTextInput || w.role == Role::TextInput)
+            .max_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+            .map(|w| w.rect.center())
+            .expect("нет поля текста");
+        bot.click_at(field);
+        let wait = |bot: &mut Bot| {
+            std::thread::sleep(
+                super::super::ui_text::CHECK_AFTER + std::time::Duration::from_millis(80),
+            );
+            bot.settle();
+        };
+        bot.frame(vec![Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        bot.type_only("screen Main {\n    Button(\"Играть\") { back() }\n}\n");
+        wait(&mut bot);
+        assert!(read().contains("Button(\"Играть\")"), "{}", read());
+        // Ошибка: файл прежний, внизу — что не так.
+        let good = read();
+        bot.type_only("Button(");
+        wait(&mut bot);
+        assert_eq!(read(), good);
+        assert!(
+            bot.widgets
+                .iter()
+                .any(|w| w.value.starts_with("Не записано") || w.label.starts_with("Не записано")),
+            "нет строки ошибки"
+        );
+        bot.click("Визуальный");
+        bot.find("Добавить кнопку");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
