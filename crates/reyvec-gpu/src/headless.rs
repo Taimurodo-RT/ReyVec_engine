@@ -1550,6 +1550,67 @@ pub(crate) mod tests {
         assert!(colors.len() > 40, "цветов {}", colors.len());
     }
 
+    /// Холмы (10.14): земля картой высот лучом по пирамиде максимумов. Кадр без ошибок
+    /// Vulkan; низ кадра — земля, верх — небо; по склонам разные материалы и тени холмов.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn hills_terrain_renders() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scene = HeadlessScene {
+            width: 320,
+            height: 180,
+            time: 1.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(include_str!("../../../scenes/3d/hills.ron").into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        let frame = render_headless(&options, &scene).expect("кадр");
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+        let stats = frame.space_stats.as_ref().expect("числа сцены 3D");
+        assert!(stats.overflow.is_none());
+        if let Some(t) = &frame.gpu_timings {
+            eprintln!("холмы: {}", t.describe());
+        }
+        let (w, h) = (frame.image.width as usize, frame.image.height as usize);
+        let px = |x: usize, y: usize| {
+            let k = 4 * (y * w + x);
+            [
+                frame.image.rgba[k],
+                frame.image.rgba[k + 1],
+                frame.image.rgba[k + 2],
+            ]
+        };
+        let sky = px(w / 2, 2);
+        let differs = |c: [u8; 3]| (0..3).map(|i| c[i].abs_diff(sky[i]) as u32).sum::<u32>() > 24;
+        // Нижняя треть — земля (не цвет неба), верхний край — небо.
+        let ground = (2 * h / 3..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| differs(px(x, y)))
+            .count();
+        let bottom = (h - 2 * h / 3) * w;
+        assert!(ground * 10 > bottom * 9, "земли внизу {ground} из {bottom}");
+        assert!((0..w).all(|x| !differs(px(x, 0))), "вверху не небо");
+        let mut colors: Vec<[u8; 3]> = (h / 3..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| px(x, y).map(|c| c / 16))
+            .collect();
+        colors.sort_unstable();
+        colors.dedup();
+        assert!(colors.len() > 30, "цветов земли {}", colors.len());
+    }
+
     /// Сцена завода (8.7): больше 1000 объектов, те, что в кадре, помещаются в предел шейдера
     /// и буфер, кадр рисуется без ошибок проверки Vulkan. Время здесь не меряется
     /// (программная видеокарта) — его меряем на ПК.

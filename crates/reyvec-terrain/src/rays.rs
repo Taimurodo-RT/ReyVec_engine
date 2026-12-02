@@ -1,0 +1,584 @@
+//! Земля для лучей видеокарты (10.14): карта высот одним списком слов — высоты точек,
+//! пирамида максимумов и правила материала — и тот же луч, что в шейдере
+//! (`include/terrain.slang`), на процессоре: по нему проверяется шейдер, и им же можно
+//! спросить «куда попал луч» (мышь, прицел).
+//!
+//! Луч по карте высот с пирамидой максимумов (Tevs, Ihrke, Seidel, «Maximum Mipmaps for
+//! Fast, Accurate, and Scalable Dynamic Height Field Rendering», 2008). Уровень `k`
+//! пирамиды — квадраты по 2^k ячеек сетки, в каждом наибольшая высота его точек. Луч
+//! идёт по квадратам: если на всём отрезке внутри квадрата он выше его максимума, квадрат
+//! пропускается целиком, и следующий берётся уровнем выше; иначе — спуск уровнем ниже. В
+//! ячейке (уровень 0) земля — два треугольника (диагональ (i, j)–(i+1, j+1), как в
+//! [`HeightMap::height`]), высота луча над ними меняется линейно на двух отрезках, и
+//! точка встречи находится точно.
+
+use crate::height::HeightMap;
+
+/// Слов в заголовке раздела земли.
+pub const HEADER: usize = 32;
+/// Больше правил материала шейдер не читает.
+pub const MAX_RULES: usize = 8;
+/// Слов на правило: выше, ниже, наименьший и наибольший y нормали, номер материала, 3
+/// запасных.
+pub const RULE_WORDS: usize = 8;
+/// Больше уровней пирамиды не бывает (карта до 2^15 ячеек по стороне).
+pub const MAX_LEVELS: usize = 15;
+/// Больше шагов луча шейдер не делает (луч, не встретивший землю, — небо).
+pub const MAX_STEPS: u32 = 384;
+
+// Раскладка заголовка (как TERRAIN_* в include/terrain.slang).
+const W: usize = 0;
+const H: usize = 1;
+const OX: usize = 2;
+const OZ: usize = 3;
+const STEP: usize = 4;
+const LEVELS: usize = 5;
+const RULES: usize = 6;
+const MASK: usize = 7;
+const HEIGHTS: usize = 8;
+const LEVEL_AT: usize = 9; // 15 слов: где уровни 1..15
+const YMIN: usize = 24;
+const YMAX: usize = 25;
+
+/// Земля для лучей: слова раздела (как их читает шейдер) и сколько точек карты
+/// пропущено (`stride` — каждая какая точка взята, 1 — все).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerrainRays {
+    pub words: Vec<u32>,
+    pub stride: usize,
+}
+
+/// Попадание луча: расстояние вдоль луча, нормаль и номер материала сцены.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainHit {
+    pub t: f32,
+    pub normal: [f32; 3],
+    pub material: u32,
+}
+
+impl TerrainRays {
+    /// Раздел земли не больше `budget` слов: если все точки не влезают, берётся каждая
+    /// вторая (четвёртая…), шаг растёт. `materials` — номер материала сцены для каждого
+    /// правила карты.
+    pub fn new(map: &HeightMap, materials: &[u32], budget: usize) -> Self {
+        let [pw, ph] = map.points();
+        let mut stride = 1;
+        // Высоты, пирамида (около трети) и маска (четверть слова на точку).
+        while {
+            let (w, h) = (pw.div_ceil(stride), ph.div_ceil(stride));
+            HEADER + MAX_RULES * RULE_WORDS + w * h * 8 / 5 + w * h / 4 > budget
+        } && stride < 64
+        {
+            stride *= 2;
+        }
+        let (w, h) = (pw.div_ceil(stride), ph.div_ceil(stride));
+        let step = map.step() * stride as f32;
+        let at = |i: usize, j: usize| map.point((i * stride) as isize, (j * stride) as isize);
+        let mut words = vec![0u32; HEADER];
+        words[W] = w as u32;
+        words[H] = h as u32;
+        words[OX] = map.origin()[0].to_bits();
+        words[OZ] = map.origin()[1].to_bits();
+        words[STEP] = step.to_bits();
+        let rules = map.rules();
+        let count = rules.len().min(MAX_RULES);
+        words[RULES] = count as u32;
+        for (k, r) in rules.iter().take(count).enumerate() {
+            // Наклон в градусах → y нормали: круче — меньше.
+            let lo_y = r.slope[1].clamp(0.0, 90.0).to_radians().cos();
+            let hi_y = r.slope[0].clamp(0.0, 90.0).to_radians().cos();
+            let material = materials.get(k).copied().unwrap_or(0);
+            words.extend([
+                r.above.max(-1e30).to_bits(),
+                r.below.min(1e30).to_bits(),
+                (lo_y - 1e-4).to_bits(),
+                (hi_y + 1e-4).to_bits(),
+                material,
+                0,
+                0,
+                0,
+            ]);
+        }
+        words.resize(HEADER + MAX_RULES * RULE_WORDS, 0);
+        // Высоты точек.
+        words[HEIGHTS] = words.len() as u32;
+        let [mut lo, mut hi] = [f32::INFINITY, f32::NEG_INFINITY];
+        for j in 0..h {
+            for i in 0..w {
+                let y = at(i, j);
+                lo = lo.min(y);
+                hi = hi.max(y);
+                words.push(y.to_bits());
+            }
+        }
+        words[YMIN] = lo.to_bits();
+        words[YMAX] = hi.to_bits();
+        // Пирамида: уровень 1 — по точкам квадрата 2 × 2 ячейки (3 × 3 точки), дальше —
+        // по четырём квадратам ниже.
+        let (mut cw, mut ch) = (w - 1, h - 1);
+        let mut below: Vec<f32> = Vec::new();
+        let mut level = 0;
+        while (cw > 1 || ch > 1) && level < MAX_LEVELS {
+            level += 1;
+            let (nw, nh) = (cw.div_ceil(2), ch.div_ceil(2));
+            let mut here = Vec::with_capacity(nw * nh);
+            for b in 0..nh {
+                for a in 0..nw {
+                    let mut m = f32::NEG_INFINITY;
+                    if level == 1 {
+                        for j in 2 * b..=(2 * b + 2).min(h - 1) {
+                            for i in 2 * a..=(2 * a + 2).min(w - 1) {
+                                m = m.max(at(i, j));
+                            }
+                        }
+                    } else {
+                        for j in 2 * b..(2 * b + 2).min(ch) {
+                            for i in 2 * a..(2 * a + 2).min(cw) {
+                                m = m.max(below[j * cw + i]);
+                            }
+                        }
+                    }
+                    here.push(m);
+                }
+            }
+            words[LEVEL_AT + level - 1] = words.len() as u32;
+            words.extend(here.iter().map(|y| y.to_bits()));
+            below = here;
+            (cw, ch) = (nw, nh);
+        }
+        words[LEVELS] = level as u32;
+        // Маска кисти: по байту на точку, четыре в слове; нет пятен — нет и маски.
+        let painted = (0..h).any(|j| (0..w).any(|i| map.mask(i * stride, j * stride) != 0));
+        if painted {
+            words[MASK] = words.len() as u32;
+            let mut packed = vec![0u32; (w * h).div_ceil(4)];
+            for j in 0..h {
+                for i in 0..w {
+                    let k = j * w + i;
+                    packed[k / 4] |= u32::from(map.mask(i * stride, j * stride)) << (8 * (k % 4));
+                }
+            }
+            words.extend(packed);
+        }
+        Self { words, stride }
+    }
+
+    fn f(&self, k: usize) -> f32 {
+        f32::from_bits(self.words[k])
+    }
+
+    fn size(&self) -> (i32, i32) {
+        (self.words[W] as i32, self.words[H] as i32)
+    }
+
+    /// Высота точки сетки (за краем — ближняя точка края).
+    fn point(&self, i: i32, j: i32) -> f32 {
+        let (w, h) = self.size();
+        let (i, j) = (i.clamp(0, w - 1), j.clamp(0, h - 1));
+        self.f(self.words[HEIGHTS] as usize + (j * w + i) as usize)
+    }
+
+    /// Высота над (x, z) по треугольникам ячейки — как [`HeightMap::height`].
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let s = self.f(STEP);
+        let fx = (x - self.f(OX)) / s;
+        let fz = (z - self.f(OZ)) / s;
+        let (i, j) = (fx.floor(), fz.floor());
+        let (tx, tz) = (fx - i, fz - j);
+        let (i, j) = (i as i32, j as i32);
+        let a = self.point(i, j);
+        let b = self.point(i + 1, j);
+        let c = self.point(i, j + 1);
+        let d = self.point(i + 1, j + 1);
+        if tx >= tz {
+            a + (b - a) * tx + (d - b) * tz
+        } else {
+            a + (c - a) * tz + (d - c) * tx
+        }
+    }
+
+    /// Нормаль над (x, z): по высотам через шаг в обе стороны.
+    pub fn normal(&self, x: f32, z: f32) -> [f32; 3] {
+        let s = self.f(STEP);
+        let dx = self.height(x + s, z) - self.height(x - s, z);
+        let dz = self.height(x, z + s) - self.height(x, z - s);
+        let n = [-dx, 2.0 * s, -dz];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        n.map(|c| c / l)
+    }
+
+    /// Номер материала сцены над (x, z) с нормалью `n`.
+    pub fn material(&self, x: f32, z: f32, n: [f32; 3]) -> u32 {
+        let count = self.words[RULES] as usize;
+        if count == 0 {
+            return 0;
+        }
+        let rule = |k: usize| HEADER + k * RULE_WORDS;
+        let mask = self.words[MASK] as usize;
+        if mask != 0 {
+            let s = self.f(STEP);
+            let (w, h) = self.size();
+            let i = ((x - self.f(OX)) / s).round() as i32;
+            let j = ((z - self.f(OZ)) / s).round() as i32;
+            if i >= 0 && j >= 0 && i < w && j < h {
+                let k = (j * w + i) as usize;
+                let m = (self.words[mask + k / 4] >> (8 * (k % 4))) & 0xff;
+                if m > 0 && (m as usize) <= count {
+                    return self.words[rule(m as usize - 1) + 4];
+                }
+            }
+        }
+        let y = self.height(x, z);
+        for k in 0..count {
+            let r = rule(k);
+            if y >= self.f(r) && y < self.f(r + 1) && n[1] >= self.f(r + 2) && n[1] <= self.f(r + 3)
+            {
+                return self.words[r + 4];
+            }
+        }
+        self.words[rule(count - 1) + 4]
+    }
+
+    /// Наибольшая высота квадрата (a, b) уровня `level` (0 — ячейка, по её углам).
+    fn level_max(&self, level: u32, a: i32, b: i32) -> f32 {
+        if level == 0 {
+            let p = |di, dj| self.point(a + di, b + dj);
+            return p(0, 0).max(p(1, 0)).max(p(0, 1)).max(p(1, 1));
+        }
+        let (w, h) = self.size();
+        let cw = ((w - 1) + (1 << level) - 1) >> level;
+        let _ = h;
+        self.f(self.words[LEVEL_AT + level as usize - 1] as usize + (b * cw + a) as usize)
+    }
+
+    /// Первая встреча луча с землёй не дальше `limit`: расстояние вдоль луча (`dir` —
+    /// единичный) и сколько шагов ушло. Луч, начавшийся под землёй, встречает её сразу.
+    pub fn ray(&self, from: [f32; 3], dir: [f32; 3], limit: f32) -> (Option<f32>, u32) {
+        let s = self.f(STEP);
+        let (w, h) = self.size();
+        let lo = [self.f(OX), self.f(YMIN) - 0.01, self.f(OZ)];
+        let hi = [
+            lo[0] + (w - 1) as f32 * s,
+            self.f(YMAX) + 0.01,
+            lo[2] + (h - 1) as f32 * s,
+        ];
+        // Луч в коробке земли: от t0 до t1.
+        let inv = dir.map(|d| {
+            if d.abs() < 1e-12 {
+                1e12_f32.copysign(d)
+            } else {
+                1.0 / d
+            }
+        });
+        let (mut t0, mut t1) = (0.0f32, limit);
+        for k in 0..3 {
+            let a = (lo[k] - from[k]) * inv[k];
+            let b = (hi[k] - from[k]) * inv[k];
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+        }
+        if t0 > t1 {
+            return (None, 0);
+        }
+        let top = self.words[LEVELS];
+        let cells = (w - 1, h - 1);
+        let mut level = top;
+        let mut t = t0;
+        let y_at = |t: f32| from[1] + dir[1] * t;
+        let mut steps = 0;
+        while steps < MAX_STEPS {
+            steps += 1;
+            let size = (1i32 << level) as f32;
+            let px = from[0] + dir[0] * t;
+            let pz = from[2] + dir[2] * t;
+            let cw = (cells.0 + (1 << level) - 1) >> level;
+            let ch = (cells.1 + (1 << level) - 1) >> level;
+            let a = (((px - lo[0]) / s / size).floor() as i32).clamp(0, cw - 1);
+            let b = (((pz - lo[2]) / s / size).floor() as i32).clamp(0, ch - 1);
+            // Где луч выходит из квадрата.
+            let x0 = lo[0] + a as f32 * size * s;
+            let z0 = lo[2] + b as f32 * size * s;
+            let ex = if dir[0] > 0.0 {
+                (x0 + size * s - from[0]) * inv[0]
+            } else if dir[0] < 0.0 {
+                (x0 - from[0]) * inv[0]
+            } else {
+                f32::INFINITY
+            };
+            let ez = if dir[2] > 0.0 {
+                (z0 + size * s - from[2]) * inv[2]
+            } else if dir[2] < 0.0 {
+                (z0 - from[2]) * inv[2]
+            } else {
+                f32::INFINITY
+            };
+            let exit = ex.min(ez).min(t1).max(t);
+            let top_here = self.level_max(level, a, b);
+            if y_at(t).min(y_at(exit)) > top_here {
+                // Квадрат целиком под лучом: дальше, уровнем выше.
+                if exit >= t1 {
+                    return (None, steps);
+                }
+                t = exit + 1e-4 * t.max(1.0);
+                level = (level + 1).min(top);
+                continue;
+            }
+            if level > 0 {
+                level -= 1;
+                continue;
+            }
+            // Ячейка: высота луча над землёй линейна на отрезках до и после диагонали.
+            let gap = |t: f32| y_at(t) - self.height(from[0] + dir[0] * t, from[2] + dir[2] * t);
+            let u = |t: f32| (from[0] + dir[0] * t - x0) - (from[2] + dir[2] * t - z0);
+            let (ua, ub) = (u(t), u(exit));
+            let mut cuts = [t, exit, exit];
+            if (ua > 0.0) != (ub > 0.0) && (ua - ub).abs() > 1e-12 {
+                cuts[1] = t + (exit - t) * ua / (ua - ub);
+            }
+            let mut fa = gap(cuts[0]);
+            if fa <= 0.0 {
+                return (Some(cuts[0]), steps);
+            }
+            for k in 1..3 {
+                let fb = gap(cuts[k]);
+                if fb <= 0.0 {
+                    let (ta, tb) = (cuts[k - 1], cuts[k]);
+                    return (Some(ta + (tb - ta) * fa / (fa - fb)), steps);
+                }
+                fa = fb;
+            }
+            if exit >= t1 {
+                return (None, steps);
+            }
+            t = exit + 1e-4 * t.max(1.0);
+            level = 1.min(top);
+        }
+        (None, steps)
+    }
+
+    /// Попадание луча с нормалью и материалом.
+    pub fn hit(&self, from: [f32; 3], dir: [f32; 3], limit: f32) -> Option<TerrainHit> {
+        let t = self.ray(from, dir, limit).0?;
+        let (x, z) = (from[0] + dir[0] * t, from[2] + dir[2] * t);
+        let normal = self.normal(x, z);
+        Some(TerrainHit {
+            t,
+            normal,
+            material: self.material(x, z, normal),
+        })
+    }
+
+    /// Доля света по направлению `dir` от точки `from` (1 — земля не заслоняет, 0 —
+    /// заслоняет): луч до встречи с землёй, полутень — по самому низкому месту луча над
+    /// землёй (`k` — жёсткость края, как у теней форм).
+    pub fn light(&self, from: [f32; 3], dir: [f32; 3], far: f32, k: f32) -> f32 {
+        if self.ray(from, dir, far).0.is_some() {
+            return 0.0;
+        }
+        let s = self.f(STEP);
+        let (w, h) = self.size();
+        let (x1, z1) = (
+            self.f(OX) + (w - 1) as f32 * s,
+            self.f(OZ) + (h - 1) as f32 * s,
+        );
+        let near = 2.0 * s;
+        let mut light = 1.0f32;
+        for i in 0..PENUMBRA_SAMPLES {
+            // Точки чаще у начала: полутень у подножия видна лучше.
+            let f = (i as f32 + 1.0) / PENUMBRA_SAMPLES as f32;
+            let t = near * (far / near).max(1.0).powf(f);
+            let p = [
+                from[0] + dir[0] * t,
+                from[1] + dir[1] * t,
+                from[2] + dir[2] * t,
+            ];
+            if p[1] > self.f(YMAX) {
+                break;
+            }
+            if p[0] < self.f(OX) || p[2] < self.f(OZ) || p[0] > x1 || p[2] > z1 {
+                continue;
+            }
+            light = light.min(k * (p[1] - self.height(p[0], p[2])) / t);
+        }
+        let light = light.clamp(0.0, 1.0);
+        light * light * (3.0 - 2.0 * light)
+    }
+
+    /// Наименьшая высота земли.
+    pub fn lowest(&self) -> f32 {
+        self.f(YMIN)
+    }
+}
+
+/// Точек полутени вдоль луча к свету.
+pub const PENUMBRA_SAMPLES: u32 = 24;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::height::{HeightDesc, LayerRule};
+
+    fn hills(chunks: u32) -> HeightMap {
+        let d: HeightDesc = ron::from_str(&format!(
+            "(chunks: ({chunks}, {chunks}), shape: Noise(seed: 11, base: -4.0, height: 45.0, scale: 70.0))"
+        ))
+        .unwrap();
+        let rules = vec![
+            LayerRule {
+                below: 1.5,
+                ..LayerRule::default()
+            },
+            LayerRule {
+                slope: [32.0, 90.0],
+                ..LayerRule::default()
+            },
+            LayerRule::default(),
+        ];
+        HeightMap::new(&d, rules).unwrap()
+    }
+
+    /// Луч мелкими шагами: первая точка под землёй, уточнённая делением пополам.
+    fn brute(map: &HeightMap, from: [f32; 3], dir: [f32; 3], limit: f32) -> Option<f32> {
+        let [w, h] = map.size();
+        let [ox, oz] = map.origin();
+        let inside = |x: f32, z: f32| {
+            x >= ox && z >= oz && x <= ox + w - map.step() && z <= oz + h - map.step()
+        };
+        let at = |t: f32| {
+            [
+                from[0] + dir[0] * t,
+                from[1] + dir[1] * t,
+                from[2] + dir[2] * t,
+            ]
+        };
+        let under = |t: f32| {
+            let p = at(t);
+            // Земля — между самой низкой точкой карты и поверхностью (боков у неё нет).
+            inside(p[0], p[2]) && p[1] <= map.height(p[0], p[2]) && p[1] >= map.range()[0] - 0.01
+        };
+        let dt = 0.02;
+        let mut t = 0.0;
+        while t < limit {
+            if under(t + dt) {
+                let (mut a, mut b) = (t, t + dt);
+                for _ in 0..30 {
+                    let m = 0.5 * (a + b);
+                    if under(m) { b = m } else { a = m }
+                }
+                return Some(b);
+            }
+            t += dt;
+        }
+        None
+    }
+
+    fn norm(v: [f32; 3]) -> [f32; 3] {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|c| c / l)
+    }
+
+    #[test]
+    fn words_hold_heights_pyramid_and_rules() {
+        let map = hills(2);
+        let rays = TerrainRays::new(&map, &[5, 6, 7], 1 << 21);
+        assert_eq!(rays.stride, 1);
+        assert_eq!(rays.size(), (256, 256));
+        assert_eq!(rays.words[LEVELS], 8, "255 ячеек → 128, 64, …, 1");
+        // Наверху пирамиды — самая высокая точка карты.
+        assert_eq!(rays.level_max(8, 0, 0), map.range()[1]);
+        // Квадрат уровня не ниже любой своей точки.
+        for (level, a, b) in [(1u32, 10, 20), (3, 5, 7), (5, 2, 1)] {
+            let n = 1 << level;
+            for j in b * n..=(b + 1) * n {
+                for i in a * n..=(a + 1) * n {
+                    assert!(rays.level_max(level, a, b) >= rays.point(i, j));
+                }
+            }
+        }
+        for (x, z) in [(3.3, -7.1), (-50.2, 41.9), (60.0, 60.0)] {
+            assert_eq!(rays.height(x, z), map.height(x, z));
+            let n = rays.normal(x, z);
+            let want = map.layer(x, z);
+            assert_eq!(rays.material(x, z, n), [5, 6, 7][want], "({x}, {z})");
+        }
+        // Мало места — каждая вторая точка, шаг вдвое.
+        let small = TerrainRays::new(&map, &[5, 6, 7], 40_000);
+        assert_eq!(small.stride, 2);
+        assert_eq!(small.size(), (128, 128));
+        assert!(small.words.len() <= 40_000);
+    }
+
+    #[test]
+    fn ray_meets_the_ground_where_fine_steps_do() {
+        let map = hills(2);
+        let rays = TerrainRays::new(&map, &[0, 1, 2], 1 << 21);
+        let mut most = 0;
+        let mut hits = 0;
+        // Лучи глаза сверху-сбоку во все стороны, пологие и крутые.
+        for k in 0..200 {
+            let a = k as f32 * 0.731;
+            let pitch = -0.05 - (k % 9) as f32 * 0.09;
+            let from = [
+                -90.0 + (k % 13) as f32 * 7.0,
+                30.0 + (k % 5) as f32 * 4.0,
+                80.0 - (k % 7) as f32 * 9.0,
+            ];
+            let dir = norm([a.cos(), pitch, a.sin()]);
+            let (got, steps) = rays.ray(from, dir, 400.0);
+            most = most.max(steps);
+            let want = brute(&map, from, dir, 400.0);
+            match (got, want) {
+                (Some(g), Some(w)) => {
+                    hits += 1;
+                    assert!((g - w).abs() < 0.03, "луч {k}: {g} против {w}");
+                }
+                (None, None) => {}
+                _ => panic!("луч {k}: {got:?} против {want:?}"),
+            }
+        }
+        assert!(hits > 40, "попаданий {hits}");
+        assert!(most < MAX_STEPS / 2, "шагов до {most}");
+        // Луч вверх и луч мимо карты.
+        assert_eq!(rays.ray([0.0, 30.0, 0.0], [0.0, 1.0, 0.0], 100.0).0, None);
+        assert_eq!(
+            rays.ray([500.0, 10.0, 0.0], [0.0, -1.0, 0.0], 100.0).0,
+            None
+        );
+        // Отвесно вниз — ровно на высоте земли.
+        let t = rays
+            .ray([3.1, 50.0, -4.7], [0.0, -1.0, 0.0], 100.0)
+            .0
+            .unwrap();
+        assert!((50.0 - t - map.height(3.1, -4.7)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn hills_shade_the_valleys_behind_them() {
+        let map = hills(2);
+        let rays = TerrainRays::new(&map, &[0, 1, 2], 1 << 21);
+        let sun = norm([0.5, 0.18, -0.3]);
+        let (mut lit, mut dark) = (0, 0);
+        for j in 0..40 {
+            for i in 0..40 {
+                let (x, z) = (-60.0 + i as f32 * 3.0, -60.0 + j as f32 * 3.0);
+                let y = map.height(x, z);
+                let n = map.normal(x, z);
+                if n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] <= 0.0 {
+                    continue;
+                }
+                let p = [x + n[0] * 0.05, y + n[1] * 0.05, z + n[2] * 0.05];
+                let l = rays.light(p, sun, 300.0, 12.0);
+                // Свет есть — значит, луч к солнцу и правда не встречает землю.
+                if l > 0.0 {
+                    assert!(brute(&map, p, sun, 300.0).is_none(), "({x}, {z})");
+                }
+                if l > 0.99 {
+                    lit += 1
+                } else if l < 0.01 {
+                    dark += 1
+                }
+            }
+        }
+        assert!(lit > 300 && dark > 20, "светло {lit}, темно {dark}");
+    }
+}

@@ -3541,6 +3541,7 @@ dependencies = [
  "reyvec-scene",
  "reyvec-sdf",
  "reyvec-svg",
+ "reyvec-terrain",
  "reyvec-text",
  "reyvec-ui",
  "reyvec-vector",

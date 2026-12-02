@@ -1034,6 +1034,7 @@ impl Level3d {
                 proxies: Vec::new(),
                 glows,
                 still: Vec::new(),
+                terrain: None,
             },
             materials: materials.list,
         }

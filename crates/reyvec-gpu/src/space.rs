@@ -21,6 +21,7 @@ pub(crate) const MAX_WORDS: usize = 2 * 1024 * 1024;
 static WARNED_OBJECTS: AtomicBool = AtomicBool::new(false);
 static WARNED_WORDS: AtomicBool = AtomicBool::new(false);
 static WARNED_MATERIALS: AtomicBool = AtomicBool::new(false);
+static WARNED_TERRAIN: AtomicBool = AtomicBool::new(false);
 
 /// Пишет предупреждение один раз на нарушение предела: `over` — предел нарушен сейчас.
 fn warn_once(flag: &AtomicBool, over: bool, message: impl FnOnce() -> String) {
@@ -684,6 +685,25 @@ pub(crate) fn set_field(
     }
 }
 
+/// Раздел земли картой высот (10.14, `include/terrain.slang`) в конец сцены кадра;
+/// слово 15 заголовка — где он (0 — земли нет). Не влезла в буфер — кадр без земли, с
+/// предупреждением в журнале.
+pub(crate) fn set_terrain(words: &mut Vec<u32>, terrain: Option<&reyvec_terrain::TerrainRays>) {
+    words[15] = 0;
+    let Some(t) = terrain else {
+        return;
+    };
+    let needed = words.len() + t.words.len();
+    warn_once(&WARNED_TERRAIN, needed > MAX_WORDS, || {
+        format!("земля не помещается в буфер сцены ({needed} слов из {MAX_WORDS}), рисую без неё")
+    });
+    if needed > MAX_WORDS {
+        return;
+    }
+    words[15] = words.len() as u32;
+    words.extend_from_slice(&t.words);
+}
+
 /// Буфер сеток из форм (8.20б) для видеокарты: слово 0 — где начинаются вершины, потом
 /// номера вершин всех сеток подряд (по 3 на треугольник, номера общие для буфера), потом
 /// вершины по 4 слова: место и слово материала с нормалью ([`vertex_word`]). Ответ —
@@ -1046,6 +1066,7 @@ pub(crate) fn still_frame(frame: &SpaceFrame) -> SpaceFrame {
         meshes: Vec::new(),
         glows: Vec::new(),
         still: vec![true; count],
+        terrain: None,
     }
 }
 
@@ -1521,6 +1542,7 @@ mod tests {
             proxies: Vec::new(),
             glows: Vec::new(),
             still: vec![true, false, true],
+            terrain: None,
         };
         let still = still_frame(&frame);
         assert_eq!(still.shapes, vec![sphere(-5.0), sphere(7.0)]);

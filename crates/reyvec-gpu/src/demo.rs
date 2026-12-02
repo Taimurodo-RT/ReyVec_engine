@@ -4662,6 +4662,7 @@ impl Demo {
                 space_field.map(|f| (f.field, &self.space_field.window)),
                 self.space_field.ao_from_field,
             );
+            crate::space::set_terrain(&mut packed.words, frame.terrain.as_deref());
             space_vertices = packed.vertices;
             self.shape_draws.clear();
             self.sun_draws.clear();
@@ -4861,7 +4862,11 @@ impl Demo {
                         &lamps_moved,
                         view_proj,
                         full,
-                        packed.floor,
+                        // Тень движущегося может упасть и на землю ниже форм (10.14).
+                        frame
+                            .terrain
+                            .as_ref()
+                            .map_or(packed.floor, |t| packed.floor.min(t.lowest())),
                     )
                 });
                 let half = vk::Extent2D {
