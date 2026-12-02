@@ -22,6 +22,8 @@ pub(super) struct WaterRes {
     pub(super) step_ms: f64,
     /// Кто был в воде на прошлом шаге (герои и тела по номеру): вошёл — всплеск.
     inside: std::collections::HashSet<u64>,
+    /// Зоны (место и поле), по которым посчитано поле клеток воды (10.9).
+    zones: Option<Vec<([f64; 4], [f64; 3])>>,
 }
 
 impl WaterRes {
@@ -54,6 +56,7 @@ impl WaterRes {
             list,
             step_ms: 0.0,
             inside: Default::default(),
+            zones: None,
         })
     }
 
@@ -113,6 +116,45 @@ impl WaterRes {
         }
     }
 
+    /// Поле зон в клетках воды (10.9): тяжесть и ветер зоны тянут воду. Считается
+    /// заново, только когда зоны сдвинулись или поменялись.
+    fn apply_zones(&mut self, zones: Vec<([f64; 4], [f64; 3])>) {
+        if self.zones.as_ref() == Some(&zones) || (self.zones.is_none() && zones.is_empty()) {
+            self.zones = Some(zones);
+            return;
+        }
+        for b in &mut self.list {
+            let Water::Cells(c) = &mut b.water else {
+                continue;
+            };
+            let [w, h] = c.size();
+            let (o, s) = (c.origin(), c.cell());
+            for j in 0..h {
+                for i in 0..w {
+                    let at = [
+                        f64::from(o[0] + (i as f32 + 0.5) * s),
+                        f64::from(o[1] + (j as f32 + 0.5) * s),
+                    ];
+                    let (mut g, mut wind) = (1.0f64, [0.0f64; 2]);
+                    for (r, f) in &zones {
+                        if at[0] >= r[0] && at[0] <= r[2] && at[1] >= r[1] && at[1] <= r[3] {
+                            g *= f[0];
+                            wind[0] += f[1];
+                            wind[1] += f[2];
+                        }
+                    }
+                    c.set_field(
+                        i,
+                        j,
+                        g as f32,
+                        [(wind[0] * WIND_PULL) as f32, (wind[1] * WIND_PULL) as f32],
+                    );
+                }
+            }
+        }
+        self.zones = Some(zones);
+    }
+
     /// Вода в точке сцены: первый водоём, где точка под поверхностью.
     pub(super) fn sample(&self, at: [f32; 2]) -> Option<reyvec_water::Sample> {
         self.list
@@ -161,6 +203,9 @@ impl WaterRes {
     }
 }
 
+/// Ветер зоны (скорость, единиц/с) тянет воду с ускорением во столько раз больше (1/с).
+const WIND_PULL: f64 = 4.0;
+
 /// Доля скорости входа в воду, которая уходит в толчок поверхности.
 const SPLASH: f64 = 0.35;
 
@@ -169,11 +214,23 @@ pub(super) fn water_step(
     phys: Res<PhysicsRes>,
     mut water: ResMut<WaterRes>,
     players: Query<(Entity, &Player)>,
+    zones: Query<(&Zone, &GlobalPlacement)>,
 ) {
     let dt = phys.dt as f32;
     if dt <= 0.0 || water.list.is_empty() {
         return;
     }
+    let areas: Vec<([f64; 4], [f64; 3])> = zones
+        .iter()
+        .map(|(z, g)| {
+            let a = z.area(g);
+            (
+                [a.min[0], a.min[1], a.max[0], a.max[1]],
+                [z.field.gravity, z.field.wind[0], z.field.wind[1]],
+            )
+        })
+        .collect();
+    water.apply_zones(areas);
     // Кто где: ноги героев и низ тел, скорость вниз, «вес» всплеска по ширине.
     let mut movers: Vec<(u64, [f64; 2], f64, f64)> = players
         .iter()

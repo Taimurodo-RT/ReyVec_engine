@@ -59,6 +59,9 @@ pub struct Cells {
     source_rate: f32,
     last_awake: usize,
     last_substeps: u32,
+    /// Поле по клеткам (10.9, зоны сцены): во сколько раз тяжесть и ускорение ветра
+    /// (единиц/с²) вбок и вверх. Пусто — везде обычная тяжесть без ветра.
+    field: Vec<[f32; 3]>,
 }
 
 impl Cells {
@@ -80,6 +83,7 @@ impl Cells {
             source_rate: 20.0,
             last_awake: 0,
             last_substeps: 0,
+            field: Vec::new(),
         }
     }
 
@@ -177,6 +181,23 @@ impl Cells {
         }
     }
 
+    /// Поле в клетке (10.9): тяжесть в `gravity` раз (не меньше 0,05) и ветер или
+    /// течение `wind` (единиц/с²), которые тянут воду. Будит клетку.
+    pub fn set_field(&mut self, i: usize, j: usize, gravity: f32, wind: [f32; 2]) {
+        let v = [gravity.max(0.05), wind[0], wind[1]];
+        let k = self.idx(i, j);
+        if self.field.is_empty() {
+            if v == [1.0, 0.0, 0.0] {
+                return;
+            }
+            self.field = vec![[1.0, 0.0, 0.0]; self.w * self.h];
+        }
+        if self.field[k] != v {
+            self.field[k] = v;
+            self.wake(i, j);
+        }
+    }
+
     /// Родник: каждую секунду добавляет воды на `source_rate` клеток.
     pub fn add_source(&mut self, i: usize, j: usize) {
         let k = self.idx(i, j);
@@ -237,7 +258,9 @@ impl Cells {
                 }
             }
         }
-        let wave = (G * (STIFF + 1.0) * self.cell).sqrt() / self.cell + fastest;
+        // Сильная тяжесть в зоне — волна сжатия быстрее.
+        let heavy = self.field.iter().fold(1.0f32, |a, f| a.max(f[0]));
+        let wave = (G * heavy * (STIFF + 1.0) * self.cell).sqrt() / self.cell + fastest;
         let n = ((wave * dt / 0.5).ceil() as u32).clamp(1, MAX_SUBSTEPS);
         let sub = dt / n as f32;
         let mut change = vec![0.0f32; touched.len()];
@@ -303,7 +326,11 @@ impl Cells {
                     }
                     let h = Self::head(m, j);
                     let mut f = self.out[k];
-                    let side = |n: usize, old: f32| {
+                    // Поле зоны: тяжесть множит разницу напора, ветер добавляет наклон
+                    // (ускорение / g — напор на клетку).
+                    let [gk, ax, ay] = self.field.get(k).copied().unwrap_or([1.0, 0.0, 0.0]);
+                    let (ax, ay) = (ax / G, ay / G);
+                    let side = |n: usize, old: f32, tilt: f32| {
                         if self.solid[n] {
                             return 0.0;
                         }
@@ -314,19 +341,23 @@ impl Cells {
                             dh -= FILM;
                         }
                         let section = (0.5 * (m + o)).min(1.0);
-                        (old * keep + push * section * dh).max(0.0)
+                        (old * keep + push * section * (gk * dh + tilt)).max(0.0)
                     };
-                    f[0] = if i > 0 { side(k - 1, f[0]) } else { 0.0 };
-                    f[1] = if i + 1 < w { side(k + 1, f[1]) } else { 0.0 };
+                    f[0] = if i > 0 { side(k - 1, f[0], -ax) } else { 0.0 };
+                    f[1] = if i + 1 < w {
+                        side(k + 1, f[1], ax)
+                    } else {
+                        0.0
+                    };
                     f[2] = if j > 0 && !self.solid[k - w] {
                         let dh = h - Self::head(self.mass[k - w], j - 1);
-                        (f[2] * keep_up + push * dh).max(0.0)
+                        (f[2] * keep_up + push * (gk * dh - ay)).max(0.0)
                     } else {
                         0.0
                     };
                     f[3] = if j + 1 < self.h && !self.solid[k + w] {
                         let dh = h - Self::head(self.mass[k + w], j + 1);
-                        (f[3] * keep_up + push * dh).max(0.0)
+                        (f[3] * keep_up + push * (gk * dh + ay)).max(0.0)
                     } else {
                         0.0
                     };
@@ -491,6 +522,87 @@ impl Cells {
         self.out.fill([0.0; 4]);
         self.awake.fill(SLEEP_STEPS);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    /// Бассейн 40 × 12 клеток в рамке, налит наполовину.
+    fn pool() -> Cells {
+        let (w, h) = (40, 12);
+        let mut c = Cells::new([0.0, 0.0], 0.05, w, h);
+        for i in 0..w {
+            c.set_solid(i, 0, true);
+        }
+        for j in 0..h {
+            c.set_solid(0, j, true);
+            c.set_solid(w - 1, j, true);
+        }
+        for j in 1..6 {
+            for i in 1..w - 1 {
+                c.set_water(i, j, 1.0);
+            }
+        }
+        c
+    }
+
+    fn column(c: &Cells, i: usize) -> f32 {
+        (1..c.h).map(|j| c.water(i, j).min(1.0)).sum()
+    }
+
+    #[test]
+    fn wind_zone_piles_water_to_one_side() {
+        let mut c = pool();
+        let total: f32 = c.mass.iter().sum();
+        // Ветер вправо в 0,3 тяжести по всему бассейну.
+        for j in 0..c.h {
+            for i in 0..c.w {
+                c.set_field(i, j, 1.0, [0.3 * G, 0.0]);
+            }
+        }
+        for _ in 0..600 {
+            c.step(1.0 / 60.0);
+        }
+        let (left, right) = (column(&c, 2), column(&c, 37));
+        // Наклон поверхности — 0,3: на 35 клеток — около 10 клеток разницы, но воды
+        // всего 5 рядов, так что слева почти сухо.
+        assert!(right - left > 4.0, "слева {left}, справа {right}");
+        let after: f32 = c.mass.iter().sum();
+        assert!((after - total).abs() < 0.01 * total, "{total} → {after}");
+    }
+
+    #[test]
+    fn weak_gravity_slows_the_flow_but_keeps_the_level() {
+        let run = |gravity: f32, steps: usize| {
+            let mut c = pool();
+            // Убрали половину воды справа: левая перетекает.
+            for j in 1..6 {
+                for i in 20..39 {
+                    c.set_water(i, j, 0.0);
+                }
+            }
+            for j in 0..c.h {
+                for i in 0..c.w {
+                    c.set_field(i, j, gravity, [0.0, 0.0]);
+                }
+            }
+            for _ in 0..steps {
+                c.step(1.0 / 60.0);
+            }
+            column(&c, 24)
+        };
+        let normal = run(1.0, 30);
+        let weak = run(0.1, 30);
+        assert!(normal > 0.5, "вода не пошла: {normal}");
+        assert!(
+            weak < normal * 0.7,
+            "слабая тяжесть {weak}, обычная {normal}"
+        );
+        // За долгое время уровень тот же.
+        let settled = run(0.1, 60 * 20);
+        assert!((settled - 2.5).abs() < 0.3, "{settled}");
     }
 }
 
