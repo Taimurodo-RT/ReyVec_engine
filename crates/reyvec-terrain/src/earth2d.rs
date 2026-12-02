@@ -123,6 +123,10 @@ pub struct Earth2D {
     cells: Vec<Matter>,
     chunks: [usize; 2],
     dirty: Vec<bool>,
+    /// Куски, где песок может сыпаться (там что-то менялось).
+    sand_awake: Vec<bool>,
+    /// Чередование направления обхода ряда: песок не сползает всегда влево.
+    flip: bool,
 }
 
 impl Earth2D {
@@ -137,6 +141,8 @@ impl Earth2D {
             cells: vec![Matter::Empty; w * h],
             chunks,
             dirty: vec![true; chunks[0] * chunks[1]],
+            sand_awake: vec![true; chunks[0] * chunks[1]],
+            flip: false,
         }
     }
 
@@ -269,11 +275,24 @@ impl Earth2D {
             return;
         }
         self.cells[k] = m;
-        let (ci, cj) = (i / CHUNK, j / CHUNK);
-        for b in cj.saturating_sub(1)..=(cj + 1).min(self.chunks[1] - 1) {
-            for a in ci.saturating_sub(1)..=(ci + 1).min(self.chunks[0] - 1) {
+        // Клетка входит в углы квадратов края от (i − 1, j − 1) до (i + 1, j + 1): их куски.
+        let (a0, a1) = (
+            i.saturating_sub(1) / CHUNK,
+            ((i + 1) / CHUNK).min(self.chunks[0] - 1),
+        );
+        let (b0, b1) = (
+            j.saturating_sub(1) / CHUNK,
+            ((j + 1) / CHUNK).min(self.chunks[1] - 1),
+        );
+        for b in b0..=b1 {
+            for a in a0..=a1 {
                 self.dirty[b * self.chunks[0] + a] = true;
+                self.sand_awake[b * self.chunks[0] + a] = true;
             }
+        }
+        // Выкопали из-под песка: песок куска выше тоже может посыпаться.
+        if m == Matter::Empty && (j + 1).is_multiple_of(CHUNK) && j / CHUNK + 1 < self.chunks[1] {
+            self.sand_awake[(j / CHUNK + 1) * self.chunks[0] + i / CHUNK] = true;
         }
     }
 
@@ -310,6 +329,68 @@ impl Earth2D {
     }
 
     /// Номера грязных кусков (и сбросить отметку).
+    /// Прямоугольник куска `c` в метрах: `[x0, y0, x1, y1]`.
+    pub fn chunk_rect(&self, c: usize) -> [f32; 4] {
+        let (ci, cj) = (c % self.chunks[0], c / self.chunks[0]);
+        let (i0, j0) = (ci * CHUNK, cj * CHUNK);
+        let (i1, j1) = ((i0 + CHUNK).min(self.w), (j0 + CHUNK).min(self.h));
+        let o = self.origin;
+        [
+            o[0] + i0 as f32 * self.cell,
+            o[1] + j0 as f32 * self.cell,
+            o[0] + i1 as f32 * self.cell,
+            o[1] + j1 as f32 * self.cell,
+        ]
+    }
+
+    /// Шаг песка: песчинка падает вниз, если под ней пусто, иначе скатывается вниз-вбок,
+    /// если там и сбоку пусто (откос 45°). Только в кусках, где что-то менялось; кусок,
+    /// где ничего не сдвинулось, засыпает. Сколько песчинок сдвинулось.
+    pub fn step_sand(&mut self) -> usize {
+        let cx = self.chunks[0];
+        let awake: Vec<usize> = (0..self.sand_awake.len())
+            .filter(|&c| self.sand_awake[c])
+            .collect();
+        self.flip = !self.flip;
+        let mut moved = 0;
+        // Куски снизу вверх, ряды снизу вверх: упавшая песчинка за шаг падает на клетку.
+        for c in awake {
+            self.sand_awake[c] = false;
+            let (i0, j0) = ((c % cx) * CHUNK, (c / cx) * CHUNK);
+            let (i1, j1) = ((i0 + CHUNK).min(self.w), (j0 + CHUNK).min(self.h));
+            let mut here = 0;
+            for j in j0.max(1)..j1 {
+                for n in 0..i1 - i0 {
+                    let i = if self.flip { i1 - 1 - n } else { i0 + n };
+                    if self.get(i, j) != Matter::Sand {
+                        continue;
+                    }
+                    let to = if self.get(i, j - 1) == Matter::Empty {
+                        Some(i)
+                    } else {
+                        let sides = if self.flip { [1isize, -1] } else { [-1, 1] };
+                        sides.into_iter().find_map(|d| {
+                            let x = i.checked_add_signed(d).filter(|&x| x < self.w)?;
+                            (self.get(x, j) == Matter::Empty && self.get(x, j - 1) == Matter::Empty)
+                                .then_some(x)
+                        })
+                    };
+                    if let Some(x) = to {
+                        self.set(i, j, Matter::Empty);
+                        self.set(x, j - 1, Matter::Sand);
+                        here += 1;
+                    }
+                }
+            }
+            moved += here;
+            if here == 0 {
+                // `set` выше мог разбудить этот кусок заново, но здесь всё лежит.
+                self.sand_awake[c] = false;
+            }
+        }
+        moved
+    }
+
     pub fn take_dirty(&mut self) -> Vec<usize> {
         let out: Vec<usize> = (0..self.dirty.len()).filter(|&c| self.dirty[c]).collect();
         self.dirty.fill(false);
@@ -735,7 +816,10 @@ mod tests {
         let dug = e.paint_circle([1.0, 2.0], 0.3, Matter::Empty);
         assert!(dug > 50, "{dug}");
         let dirty = e.take_dirty();
-        assert!(dirty.len() <= 9 && dirty.contains(&0), "{dirty:?}");
+        assert_eq!(dirty, vec![0], "яма внутри первого куска");
+        // Клетка у края куска задевает и соседа: его край читает её угол.
+        e.set(64, 40, Matter::Empty);
+        assert_eq!(e.take_dirty(), vec![0, 1]);
         assert!(e.cell_at([1.0, 2.0]).is_some_and(|(i, j)| !e.solid(i, j)));
         // Тот же seed — та же земля.
         let again = Earth2D::from_noise(
@@ -760,6 +844,44 @@ mod tests {
                 && kinds.contains(&Matter::Earth)
                 && kinds.contains(&Matter::Empty)
         );
+    }
+
+    #[test]
+    fn sand_falls_into_a_pit_and_piles_up() {
+        let mut e = Earth2D::from_picture(
+            (0.0, 0.0),
+            1.0,
+            &rows(&[
+                "....::....",
+                "....::....",
+                "##########",
+                "##########",
+                "##########",
+            ]),
+        )
+        .expect("рисунок");
+        let sand = |e: &Earth2D| e.cells.iter().filter(|m| **m == Matter::Sand).count();
+        // Под песком нет опоры только после копания: сначала песок лежит.
+        while e.step_sand() > 0 {}
+        assert_eq!(e.get(4, 3), Matter::Sand);
+        // Яма шириной 4 и глубиной 3 под песком.
+        for i in 3..7 {
+            for j in 0..3 {
+                e.set(i, j, Matter::Empty);
+            }
+        }
+        e.take_dirty();
+        let mut steps = 0;
+        while e.step_sand() > 0 {
+            steps += 1;
+            assert!(steps < 50, "песок не успокоился");
+        }
+        assert_eq!(sand(&e), 4, "песок не пропадает");
+        // Всё упало на дно ямы.
+        assert!((3..7).all(|i| e.get(i, 4) == Matter::Empty && e.get(i, 3) == Matter::Empty));
+        let bottom = (3..7).filter(|&i| e.get(i, 0) == Matter::Sand).count();
+        assert!(bottom >= 3, "на дне {bottom}");
+        assert!(!e.take_dirty().is_empty(), "куски помечены для перестройки");
     }
 
     #[test]

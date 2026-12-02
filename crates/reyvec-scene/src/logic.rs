@@ -77,6 +77,10 @@ struct Shared {
     /// Отладочный показ включён (9.19, F6): после каждого шага поток кладёт его сюда.
     debug_on: AtomicBool,
     debug_view: Mutex<Option<SceneDebug>>,
+    /// Почта фигур (10.7): нарезанное потоком логики ждёт набора в потоке кадра, номера
+    /// положенных в набор фигур идут обратно.
+    mail: Mutex<crate::ShapeMail>,
+    delivered: Mutex<Vec<(u64, reyvec_vector::ShapeId)>>,
 }
 
 /// Поток логики сцены.
@@ -112,6 +116,8 @@ impl SceneLogic {
             story: Mutex::new(world.story()),
             debug_on: AtomicBool::new(false),
             debug_view: Mutex::new(None),
+            mail: Mutex::new(crate::ShapeMail::default()),
+            delivered: Mutex::new(Vec::new()),
         });
         let (tx, rx) = channel();
         let (reply_tx, reply_rx) = channel();
@@ -150,6 +156,21 @@ impl SceneLogic {
         let mut p = self.shared.pointer.lock().expect("мышь");
         p.at = at;
         p.blast = true;
+    }
+
+    /// Почта фигур (10.7, выкопанная земля): нарезанное — в набор, ненужное — из набора.
+    /// Зовётся в потоке кадра, где живёт набор.
+    pub fn exchange_shapes(&self, library: &mut reyvec_vector::ShapeLibrary) {
+        let mail = std::mem::take(&mut *self.shared.mail.lock().expect("почта фигур"));
+        if mail.is_empty() {
+            return;
+        }
+        let delivered = mail.post(library);
+        self.shared
+            .delivered
+            .lock()
+            .expect("почта фигур")
+            .extend(delivered);
     }
 
     /// Снимок для кадра в момент `now`: между двумя последними шагами логики.
@@ -364,6 +385,8 @@ fn run(
                 // Другой файл (`keep_player` — нет): герой на месте из файла.
                 Command::Replace(mut new, keep_player) => {
                     let heroes = world.heroes();
+                    let old = world.take_all_shape_mail();
+                    shared.mail.lock().expect("почта фигур").append(old);
                     new.keep_story_from(&world);
                     *shared.story.lock().expect("сюжет") = new.story();
                     world = *new;
@@ -441,8 +464,16 @@ fn run(
                 .input_us
                 .store(((ms * 1000.0) as u64).max(1), Ordering::Relaxed);
         }
+        let delivered = std::mem::take(&mut *shared.delivered.lock().expect("почта фигур"));
+        if !delivered.is_empty() {
+            world.deliver_shapes(&delivered);
+        }
         step_index += 1;
         world.update_at(start + step_index as f64 * step);
+        let mail = world.take_shape_mail();
+        if !mail.is_empty() {
+            shared.mail.lock().expect("почта фигур").append(mail);
+        }
         let snapshot = world.snapshot();
         let took = started.elapsed().as_secs_f64() * 1e6;
         average_us = if step_index == 1 {

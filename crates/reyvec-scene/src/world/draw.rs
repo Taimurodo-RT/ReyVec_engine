@@ -37,7 +37,7 @@ pub(super) fn collect(
     events: Res<Events>,
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
-    (phys, water): (Res<PhysicsRes>, Res<water::WaterRes>),
+    (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
     mut snapshot: ResMut<Snapshot>,
 ) {
     let mut free = Vec::new();
@@ -204,6 +204,7 @@ pub(super) fn collect(
         },
         physics: phys.extra.stats,
         water: water.info(),
+        earth: earth.info(),
         actions: settings.actions.clone(),
     };
 }

@@ -10,6 +10,8 @@ pub(super) struct WaterBody {
     pub(super) water: Water,
     pub(super) color: Color,
     pub(super) depth: f64,
+    /// Стены клеток 2D из рисунка воды (к ним добавляется земля сцены, 10.7).
+    base: Vec<bool>,
 }
 
 /// Вода сцены.
@@ -32,10 +34,18 @@ impl WaterRes {
                 };
                 SceneError::new(format!("вода {name}: {m}"))
             })?;
+            let base = match &water {
+                Water::Cells(c) => {
+                    let [w, h] = c.size();
+                    (0..w * h).map(|k| c.is_solid(k % w, k / w)).collect()
+                }
+                _ => Vec::new(),
+            };
             list.push(WaterBody {
                 water,
                 color: e.color.0,
                 depth: e.depth,
+                base,
             });
         }
         Ok(WaterRes { list, step_ms: 0.0 })
@@ -65,6 +75,34 @@ impl WaterRes {
                     affine: Affine::translate(at) * Affine::scale_non_uniform(w, h),
                     place,
                 });
+            }
+        }
+    }
+
+    /// Стены клеток воды там, где земля (10.7): в прямоугольнике `area` (метры) или
+    /// везде. Клетка-стена — по рисунку воды или если середина клетки в земле.
+    pub(super) fn earth_walls(&mut self, area: Option<[f32; 4]>, solid: &dyn Fn([f32; 2]) -> bool) {
+        for b in &mut self.list {
+            let Water::Cells(c) = &mut b.water else {
+                continue;
+            };
+            let [w, h] = c.size();
+            let (o, s) = (c.origin(), c.cell());
+            let range = |lo: f32, hi: f32, o: f32, n: usize| {
+                let a = ((lo - o) / s).floor().max(0.0) as usize;
+                let z = (((hi - o) / s).ceil().max(0.0) as usize).min(n);
+                a..z
+            };
+            let [x0, y0, x1, y1] =
+                area.unwrap_or([o[0], o[1], o[0] + w as f32 * s, o[1] + h as f32 * s]);
+            for j in range(y0, y1, o[1], h) {
+                for i in range(x0, x1, o[0], w) {
+                    let at = [o[0] + (i as f32 + 0.5) * s, o[1] + (j as f32 + 0.5) * s];
+                    let wall = b.base[j * w + i] || solid(at);
+                    if wall != c.is_solid(i, j) {
+                        c.set_solid(i, j, wall);
+                    }
+                }
             }
         }
     }

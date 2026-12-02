@@ -3242,7 +3242,12 @@ impl Demo {
             None if self.logic_thread => {
                 self.file_logic = Some(reyvec_scene::SceneLogic::start(world, 0.0));
             }
-            None => self.file_world = Some(world),
+            None => {
+                if let Some(mut old) = self.file_world.replace(world) {
+                    old.take_all_shape_mail()
+                        .post(&mut self.vector_demo.library);
+                }
+            }
         }
         self.scene_error = None;
     }
@@ -3365,6 +3370,11 @@ impl Demo {
         self.file_scene.physics
     }
 
+    /// Земля сцены из файла для панели (10.7), если в сцене есть земля.
+    pub fn earth_stats(&self) -> Option<reyvec_scene::EarthInfo> {
+        self.file_scene.earth
+    }
+
     /// Вода сцены из файла для панели (10.5), если в сцене есть водоёмы.
     pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
         self.file_scene.water
@@ -3445,6 +3455,7 @@ impl Demo {
             }
             world.set_input(reyvec_scene::game::InputFrame::new(&play.held, &pressed));
             world.update_at(next);
+            world.exchange_shapes(&mut self.vector_demo.library);
             play.time = next;
             // Частицы шагают вместе с логикой: каждый шаг — свой шаг расчёта на
             // видеокарте, иначе в кадре через секунду не было бы ни полёта, ни отскока.
@@ -4289,6 +4300,8 @@ impl Demo {
         }
         if scene == DemoScene::File {
             if let Some(logic) = &self.file_logic {
+                // Выкопанная земля (10.7): нарезанные логикой фигуры — в набор.
+                logic.exchange_shapes(&mut self.vector_demo.library);
                 self.file_scene = logic.frame(std::time::Instant::now());
                 // Первый кадр со снимком, где логика уже взяла нажатие: замер задержки.
                 let stamp = self.file_scene.input_stamp;
@@ -4304,6 +4317,7 @@ impl Demo {
                 self.advance_play(time);
             } else if let Some(world) = self.file_world.as_mut() {
                 world.update_at(f64::from(time));
+                world.exchange_shapes(&mut self.vector_demo.library);
                 self.file_scene = world.snapshot();
             }
             self.follow_player(time);

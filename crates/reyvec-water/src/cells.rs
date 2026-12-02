@@ -127,6 +127,15 @@ impl Cells {
         [self.w, self.h]
     }
 
+    /// Левый нижний угол сетки и сторона клетки.
+    pub fn origin(&self) -> [f32; 2] {
+        self.origin
+    }
+
+    pub fn cell(&self) -> f32 {
+        self.cell
+    }
+
     fn idx(&self, i: usize, j: usize) -> usize {
         j * self.w + i
     }

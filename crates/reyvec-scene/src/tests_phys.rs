@@ -599,7 +599,7 @@ fn earth_hills_hold_hero_and_bodies() {
     let mut lib = library();
     let started = std::time::Instant::now();
     let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
-    let (cells, chunks) = w.earth_stats();
+    let crate::EarthInfo { cells, chunks, .. } = w.earth_info().expect("земля");
     eprintln!(
         "земля: клеток {cells}, кусков {chunks}, сборка {:.0} мс",
         started.elapsed().as_secs_f64() * 1000.0
@@ -643,4 +643,104 @@ fn earth_hills_hold_hero_and_bodies() {
         .filter(|i| matches!(i, SceneItem::Shape(_)))
         .count();
     assert!(drawn >= chunks * 2, "нарисовано {drawn}");
+}
+
+#[test]
+fn blast_digs_a_crater_and_rebuilds_only_nearby_chunks() {
+    use reyvec_terrain::Matter;
+    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut t = run(&mut w, 0.0, 0.5);
+    // Поверхность над x = 3: первая твёрдая клетка сверху.
+    let x = 3.0f32;
+    let top = (0..120)
+        .map(|k| 1.39 - k as f32 * 0.025)
+        .find(|&y| w.earth_at([x, y]).is_some_and(|m| m.solid()))
+        .expect("земля под x = 3");
+    let at = [x, top - 0.05];
+    let live = lib.live();
+    w.set_pointer(Pointer {
+        at: [f64::from(at[0]), f64::from(at[1])],
+        held: false,
+        blast: true,
+    });
+    t += 1.0 / 60.0;
+    w.update_at(t);
+    assert_eq!(w.earth_at(at), Some(Matter::Empty), "воронки нет");
+    let info = w.earth_info().expect("земля");
+    eprintln!("воронка: {info:?}");
+    assert!((1..=4).contains(&info.rebuilt), "{info:?}");
+    // Новые фигуры ушли в набор, куски их взяли.
+    w.exchange_shapes(&mut lib);
+    assert!(lib.live() > live, "новых фигур нет");
+    let after_first = lib.live();
+    // Второй взрыв там же: фигуры первой перестройки убираются из набора.
+    w.set_pointer(Pointer {
+        at: [f64::from(at[0]), f64::from(at[1])],
+        held: false,
+        blast: true,
+    });
+    t += 1.0 / 60.0;
+    w.update_at(t);
+    w.exchange_shapes(&mut lib);
+    assert!(lib.live() <= after_first, "{} > {after_first}", lib.live());
+    // Скрипт или консоль засыпают воронку камнем.
+    w.dig(at, 0.1, Matter::Stone);
+    t += 1.0 / 60.0;
+    w.update_at(t);
+    w.exchange_shapes(&mut lib);
+    assert_eq!(w.earth_at(at), Some(Matter::Stone));
+    // Мир дальше шагает, рисуется и держит героя.
+    run(&mut w, t, 1.0);
+    let (body, _) = w.heroes()[0];
+    assert!(body.on_ground, "{body:?}");
+}
+
+#[test]
+fn water_cells_stop_at_earth_and_flow_when_it_is_dug() {
+    // Вода 40 × 20 клеток в рамке, слева налита; земля — плотина посередине.
+    let mut water = vec![format!("#{}#", ".".repeat(38))];
+    for j in 0..18 {
+        let fill = if j >= 8 { '~' } else { '.' };
+        water.push(format!(
+            "#{}{}#",
+            fill.to_string().repeat(18),
+            ".".repeat(20)
+        ));
+    }
+    water.push("#".repeat(40));
+    let earth: Vec<String> = (0..20)
+        .map(|_| format!("{}###{}", ".".repeat(19), ".".repeat(18)))
+        .collect();
+    let quote = |rows: &[String]| {
+        rows.iter()
+            .map(|r| format!("\"{r}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = format!(
+        "(format: \"reyvec-scene\", version: 1, \
+         water: [(method: Cells(at: (0.0, 0.0), cell: 0.05, picture: [{}]))], \
+         earth: [(shape: Picture(at: (0.0, 0.0), cell: 0.05, rows: [{}]))])",
+        quote(&water),
+        quote(&earth)
+    );
+    let file = SceneFile::parse_in(&text, None).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let right = |w: &SceneWorld| {
+        (24..38)
+            .filter(|&i| w.water_at([i as f32 * 0.05 + 0.025, 0.075]).is_some())
+            .count()
+    };
+    let t = run(&mut w, 0.0, 2.0);
+    assert_eq!(right(&w), 0, "вода прошла сквозь землю");
+    assert!(w.water_at([0.5, 0.2]).is_some(), "слева воды нет");
+    // Прорыли плотину внизу: вода бежит направо.
+    w.dig([1.0, 0.2], 0.2, reyvec_terrain::Matter::Empty);
+    run(&mut w, t, 3.0);
+    assert!(right(&w) > 8, "вода не пошла: {}", right(&w));
 }
