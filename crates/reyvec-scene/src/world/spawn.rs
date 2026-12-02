@@ -345,6 +345,22 @@ impl Spawner<'_> {
             }
             e.insert((m, Dynamic));
         }
+        if let Some(p) = n.pump {
+            self.world.entity_mut(me).insert(super::water::Pump {
+                from: p.from.map(|(x, y)| [x, y]),
+                to: p.to.map(|(x, y)| [x, y]),
+                rate: p.rate.max(0.0),
+                run: p.run,
+            });
+        }
+        if let Some(d) = n.sensor {
+            self.world.entity_mut(me).insert(super::water::Sensor {
+                half: [d.size.0 * 0.5, d.size.1 * 0.5],
+                full: d.full.clamp(0.0, 1.0),
+                wet: false,
+                changed: None,
+            });
+        }
         if let Some(c) = n.checkpoint {
             self.world.entity_mut(me).insert(Checkpoint {
                 half: [c.size.0 * 0.5, c.size.1 * 0.5],

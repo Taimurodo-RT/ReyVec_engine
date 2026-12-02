@@ -153,6 +153,26 @@ impl Water {
         }
     }
 
+    /// Забрать до `area` м² воды у точки `at` (насос, 10.12; только 2D). Возвращает,
+    /// сколько забрано.
+    pub fn take(&mut self, at: [f32; 2], area: f32) -> f32 {
+        match self {
+            Water::Still(s) => s.take(at, area),
+            Water::Cells(c) => c.take(at, area),
+            Water::Pipes(_) => 0.0,
+        }
+    }
+
+    /// Добавить `area` м² воды в точке `at` (насос, 10.12; только 2D). Возвращает,
+    /// сколько добавлено.
+    pub fn give(&mut self, at: [f32; 2], area: f32) -> f32 {
+        match self {
+            Water::Still(s) => s.give(at, area),
+            Water::Cells(c) => c.give(at, area),
+            Water::Pipes(_) => 0.0,
+        }
+    }
+
     /// Вода для рисования в 2D гладко (10.10): срезы с наклонным верхом.
     pub fn slices(&self, out: &mut Vec<Slice>) {
         match self {

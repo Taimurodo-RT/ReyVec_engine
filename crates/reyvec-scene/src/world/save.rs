@@ -120,6 +120,12 @@ pub struct ItemState {
     /// Свои простые поля `me` скрипта (9.12б).
     #[serde(default)]
     pub script: Option<BTreeMap<String, Prop>>,
+    /// Насос работает (10.12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pump: Option<bool>,
+    /// Датчик уровня мокрый (10.12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor: Option<bool>,
 }
 
 /// Тело физики по порядку тел предметов: место, поворот (градусы), скорость.
@@ -220,6 +226,8 @@ impl SceneWorld {
                             .map(|(k, v)| (k.clone(), Prop::from_script(v)))
                             .collect()
                     }),
+                pump: w.get::<super::water::Pump>(e).map(|p| p.run),
+                sensor: w.get::<super::water::Sensor>(e).map(|s| s.wet),
             };
             let interesting = item.hidden
                 || item.place.is_some()
@@ -229,7 +237,9 @@ impl SceneWorld {
                 || item.counter.is_some()
                 || item.timer.is_some()
                 || item.enemy.is_some()
-                || item.script.is_some();
+                || item.script.is_some()
+                || item.pump.is_some()
+                || item.sensor.is_some();
             if interesting {
                 items.push(item);
             }
@@ -427,6 +437,13 @@ impl SceneWorld {
                 d.body.vel = vel;
                 d.hp = hp.min(d.max_hp);
                 d.broken = broken;
+            }
+            if let (Some(run), Some(mut p)) = (i.pump, ent.get_mut::<super::water::Pump>()) {
+                p.run = run;
+            }
+            if let (Some(wet), Some(mut s)) = (i.sensor, ent.get_mut::<super::water::Sensor>()) {
+                s.wet = wet;
+                s.changed = None;
             }
             if let Some(state) = &i.script {
                 let state: Vec<(String, reyvec_script::PropValue)> =

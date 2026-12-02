@@ -936,3 +936,117 @@ fn save_keeps_water_and_dug_earth() {
     let err = fresh.load(&other).unwrap_err();
     assert!(err.contains("водоём 1"), "{err}");
 }
+
+#[test]
+fn sluices_puzzle_fills_the_pit_and_opens_the_grate() {
+    use crate::WireAction;
+    let path = std::path::Path::new(EXAMPLE_DIR).join("sluices.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    // Уровень в яме: самая высокая точка столба x = −0,7, где вода.
+    let level = |w: &SceneWorld| {
+        (0..60)
+            .map(|j| -1.0 + j as f32 * 0.05 + 0.025)
+            .filter(|&y| w.water_at([-0.7, y]).is_some())
+            .fold(-1.0f32, f32::max)
+    };
+    let mut t = run(&mut w, 0.0, 1.0);
+    assert!(level(&w) < -0.9, "яма не сухая: {}", level(&w));
+    // Шлюз закрыт: вода стоит в хранилище.
+    let res = w.water_at([-3.0, -0.5]).map(|s| s.surface);
+    assert!(res.is_some_and(|s| s > 0.3), "хранилище: {res:?}");
+    // Открыли шлюз: вода перетекла и встала около −0,3 по обе стороны.
+    assert!(w.wire("шлюз", WireAction::Open));
+    t = run(&mut w, t, 8.0);
+    let half = level(&w);
+    assert!((-0.45..-0.1).contains(&half), "после шлюза {half}");
+    // Закрыли, включили насос: цистерна уходит в яму.
+    w.wire("шлюз", WireAction::Close);
+    t = run(&mut w, t, 2.0);
+    assert!(w.wire("насос", WireAction::Start));
+    assert_eq!(w.pump_running("насос"), Some(true));
+    t = run(&mut w, t, 20.0);
+    let full = level(&w);
+    assert!(full > 0.65, "насос не поднял воду: {full}");
+    // Хранилище за закрытым шлюзом не поднялось — вода не прошла сквозь заслонку.
+    let back = w.water_at([-3.0, -0.9]).map(|s| s.surface);
+    assert!(
+        back.is_some_and(|s| s < half + 0.08),
+        "вода прошла сквозь шлюз: {back:?}"
+    );
+    // Датчик залило — решётка открылась.
+    assert!(w.door("решётка").unwrap().want, "решётка закрыта");
+    let fired = w.recent_signals();
+    assert!(
+        fired
+            .iter()
+            .any(|(_, n, s)| n == "датчик" && *s == crate::Signal::Flooded)
+    );
+    // Плот всплыл.
+    let raft = place(&mut w, "плот").at;
+    assert!(raft[1] > 0.6, "плот не всплыл: {raft:?}");
+    // Сохранение помнит насос и датчик.
+    let state = w.save();
+    let pump = state.items.iter().find(|i| i.name == "насос").unwrap();
+    assert_eq!(pump.pump, Some(true));
+    let _ = t;
+    // Не тот порядок (насос при открытом шлюзе): вода растекается на обе стороны,
+    // до датчика не доходит, решётка закрыта.
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    w.wire("шлюз", WireAction::Open);
+    w.wire("насос", WireAction::Start);
+    run(&mut w, 0.0, 30.0);
+    let wrong = level(&w);
+    assert!(
+        wrong < 0.5,
+        "и без закрытого шлюза дошло до датчика: {wrong}"
+    );
+    assert!(
+        !w.door("решётка").unwrap().want,
+        "решётка открылась не по делу"
+    );
+}
+
+#[test]
+fn source_fills_and_drain_empties_the_box() {
+    use crate::WireAction;
+    // Ящик 2 × 1 м: стенки по краю, внутри пусто.
+    let rows: Vec<String> = (0..20)
+        .map(|j| {
+            (0..40)
+                .map(|i| {
+                    if i == 0 || i == 39 || j == 19 {
+                        '#'
+                    } else {
+                        '.'
+                    }
+                })
+                .collect()
+        })
+        .map(|r: String| format!("\"{r}\""))
+        .collect();
+    let text = format!(
+        "(format: \"reyvec-scene\", version: 1, \
+         water: [(method: Cells(at: (0.0, 0.0), cell: 0.05, picture: [{}]))], \
+         nodes: [(name: \"родник\", at: (1.0, 0.8), pump: (to: (0.0, 0.0), rate: 0.2, run: true)), \
+                 (name: \"сток\", at: (1.0, 0.1), pump: (from: (0.0, 0.0), rate: 0.3))])",
+        rows.join(", ")
+    );
+    let file = SceneFile::parse_in(&text, None).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let surface = |w: &SceneWorld| w.water_at([1.0, 0.07]).map_or(0.0, |s| s.surface);
+    let mut t = run(&mut w, 0.0, 3.0);
+    let full = surface(&w);
+    // 0,6 м² на 1,9 м ширины — около 0,3 м над дном (дно на 0,05).
+    assert!((0.25..0.45).contains(&full), "родник налил: {full}");
+    w.wire("родник", WireAction::Stop);
+    assert!(w.wire("сток", WireAction::Start));
+    t = run(&mut w, t, 6.0);
+    let left = w.water_at([1.0, 0.07]);
+    assert!(
+        left.is_none_or(|s| s.surface < 0.1),
+        "сток не слил: {left:?}"
+    );
+    let _ = t;
+}

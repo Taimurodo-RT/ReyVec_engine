@@ -235,6 +235,8 @@ impl SceneWorld {
             part: None,
             story: Vec::new(),
             talk: None,
+            pump: None,
+            sensor: None,
         };
         spawner.node(&root, None, "сцена")?;
         if !file.water.is_empty() {
@@ -600,6 +602,22 @@ impl SceneWorld {
     pub fn door(&mut self, name: &str) -> Option<Door> {
         let e = self.find(name)?;
         self.world.get::<Door>(e).copied()
+    }
+
+    /// Сделать с предметом `name` то же, что провод (`Open`, `Start`…): для проверок и
+    /// консоли. `false` — предмета нет.
+    pub fn wire(&mut self, name: &str, action: crate::WireAction) -> bool {
+        let Some(e) = self.find(name) else {
+            return false;
+        };
+        signals::apply(&mut self.world, e, action);
+        true
+    }
+
+    /// Насос `name` (10.12) работает ли.
+    pub fn pump_running(&mut self, name: &str) -> Option<bool> {
+        let e = self.find(name)?;
+        self.world.get::<water::Pump>(e).map(|p| p.run)
     }
 
     /// Кнопка `name` (9.9).

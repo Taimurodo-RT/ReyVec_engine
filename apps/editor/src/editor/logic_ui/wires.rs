@@ -34,6 +34,8 @@ pub(crate) fn signal_title(s: Signal) -> &'static str {
         Signal::Opened => "открылась",
         Signal::Closed => "закрылась",
         Signal::Taken => "взяли",
+        Signal::Flooded => "залило водой",
+        Signal::Drained => "вода ушла",
     }
 }
 
@@ -125,7 +127,7 @@ fn can(n: &NodeDesc, a: WireAction) -> bool {
     match a.needs() {
         Some("door") => n.door.is_some(),
         Some("script") => n.script.is_some(),
-        Some("path") => n.path.is_some(),
+        Some("path") => n.path.is_some() || n.pump.is_some(),
         Some("talk") => n.talk.is_some(),
         Some(_) => n.counter.is_some(),
         None => true,
