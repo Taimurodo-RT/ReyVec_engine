@@ -103,10 +103,10 @@ impl Water {
         })
     }
 
-    /// Шаг воды на `dt` секунд. Спокойная вода не меняется.
+    /// Шаг воды на `dt` секунд. Спокойная вода считает только рябь, пока она идёт.
     pub fn step(&mut self, dt: f32) {
         match self {
-            Water::Still(_) => {}
+            Water::Still(s) => s.step(dt),
             Water::Cells(c) => c.step(dt),
             Water::Pipes(p) => p.step(dt),
         }
@@ -125,9 +125,17 @@ impl Water {
     /// поле 3D в 2D не рисуется.
     pub fn rects(&self, out: &mut Vec<[f32; 4]>) {
         match self {
-            Water::Still(s) => out.extend(s.rect()),
+            Water::Still(s) => s.rects(out),
             Water::Cells(c) => c.rects(out),
             Water::Pipes(_) => {}
+        }
+    }
+
+    /// Толчок поверхности в точке `x` со скоростью `speed` (вниз — меньше 0): в воду
+    /// упало тело или прыгнул герой. Рябь пока есть у спокойной воды (10.8).
+    pub fn splash(&mut self, x: f32, speed: f32) {
+        if let Water::Still(s) = self {
+            s.splash(x, speed);
         }
     }
 
