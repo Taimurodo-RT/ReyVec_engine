@@ -13,6 +13,7 @@
 //! точка встречи находится точно.
 
 use crate::height::{HeightMap, POINTS};
+use crate::sea::{BLUR_PER_METER, Sea};
 
 /// Слов в заголовке раздела земли.
 pub const HEADER: usize = 32;
@@ -41,6 +42,7 @@ const YMIN: usize = 24;
 const YMAX: usize = 25;
 const CUTS: usize = 26; // вырезов (10.18)
 const CUT_AT: usize = 27; // где они
+const SEA: usize = 28; // где раздел воды (10.19), 0 — воды нет
 /// Сколько раз луч может пройти вырез насквозь и искать землю дальше.
 pub const CUT_ROUNDS: u32 = 8;
 /// Шагов по пустоте одного выреза (шаг — расстояние до стенки).
@@ -180,24 +182,106 @@ impl TerrainRays {
 
     /// Вырезы в конец раздела (там всегда последние): старые снимаются, новые пишутся.
     /// Коробка земли опускается до низа вырезов: пустота ниже карты тоже в ней.
+    /// Хвост раздела: вода (10.19, как была), потом вырезы карты. Низ коробки земли
+    /// опускается до самого глубокого выреза.
     fn write_cuts(&mut self, map: &HeightMap) {
-        let at = self.words[CUT_AT] as usize;
-        if at != 0 {
-            self.words.truncate(at);
+        let sea = self.sea_words().map(<[u32]>::to_vec);
+        let mut cuts = Vec::new();
+        let mut low = self.f(YMIN);
+        for c in map.cuts() {
+            cuts.extend(c.words());
+            low = low.min(c.bounds().0[1]);
         }
-        let cuts = map.cuts();
-        self.words[CUTS] = cuts.len() as u32;
-        self.words[CUT_AT] = if cuts.is_empty() {
+        self.write_tail(sea, map.cuts().len(), cuts);
+        self.words[YMIN] = low.to_bits();
+    }
+
+    /// Переписывает хвост раздела: слова воды и `count` вырезов.
+    fn write_tail(&mut self, sea: Option<Vec<u32>>, count: usize, cuts: Vec<u32>) {
+        let tail = [self.words[SEA], self.words[CUT_AT]]
+            .into_iter()
+            .filter(|&a| a != 0)
+            .min();
+        if let Some(at) = tail {
+            self.words.truncate(at as usize);
+        }
+        self.words[SEA] = match sea {
+            Some(words) => {
+                let at = self.words.len() as u32;
+                self.words.extend(words);
+                at
+            }
+            None => 0,
+        };
+        self.words[CUTS] = count as u32;
+        self.words[CUT_AT] = if count == 0 {
             0
         } else {
             self.words.len() as u32
         };
-        let mut low = self.f(YMIN);
-        for c in cuts {
-            self.words.extend(c.words());
-            low = low.min(c.bounds().0[1]);
+        self.words.extend(cuts);
+    }
+
+    /// Раздел заново по карте, с той же водой.
+    fn rebuilt(&self, map: &HeightMap, stride: usize) -> Self {
+        let sea = self.sea_words().map(<[u32]>::to_vec);
+        let mut out = Self::build(map, &self.materials(), stride);
+        if sea.is_some() {
+            let cuts = out.cut_words().to_vec();
+            out.write_tail(sea, out.words[CUTS] as usize, cuts);
         }
-        self.words[YMIN] = low.to_bits();
+        out
+    }
+
+    fn sea_words(&self) -> Option<&[u32]> {
+        let at = self.words[SEA] as usize;
+        (at != 0).then(|| &self.words[at..at + crate::sea::SEA_WORDS])
+    }
+
+    fn cut_words(&self) -> &[u32] {
+        let at = self.words[CUT_AT] as usize;
+        if at == 0 {
+            return &[];
+        }
+        &self.words[at..at + self.words[CUTS] as usize * crate::cut::CUT_WORDS]
+    }
+
+    /// Вода с волнами (10.19) материалом `material`; `None` — убрать воду.
+    pub fn set_sea(&mut self, sea: Option<&Sea>, material: u32) {
+        let cuts = self.cut_words().to_vec();
+        let count = self.words[CUTS] as usize;
+        self.write_tail(sea.map(|s| s.words(material)), count, cuts);
+    }
+
+    /// Вода раздела, если есть.
+    pub fn sea(&self) -> Option<Sea> {
+        self.sea_words().map(Sea::from_words)
+    }
+
+    /// Попадание луча в землю или в воду (что раньше) в момент `time`: на берегу вода
+    /// ниже земли — луч видит землю, над дном — воду.
+    pub fn hit_with_sea(
+        &self,
+        from: [f32; 3],
+        dir: [f32; 3],
+        limit: f32,
+        time: f32,
+    ) -> Option<TerrainHit> {
+        let ground = self.hit(from, dir, limit);
+        let Some(words) = self.sea_words() else {
+            return ground;
+        };
+        let sea = Sea::from_words(words);
+        let near = ground.map_or(limit, |g| g.t);
+        let Some(t) = sea.ray(from, dir, near, time) else {
+            return ground;
+        };
+        let p = [0, 1, 2].map(|k| from[k] + dir[k] * t);
+        Some(TerrainHit {
+            t,
+            normal: sea.normal(p[0], p[2], time, BLUR_PER_METER * t),
+            material: words[1],
+        })
     }
 
     /// Переписывает раздел там, где карта изменилась (10.17): высоты и маску точек кусков
@@ -211,7 +295,7 @@ impl TerrainRays {
         let [pw, ph] = map.points();
         if pw.div_ceil(self.stride) != w || ph.div_ceil(self.stride) != h {
             // Другая карта: только заново.
-            *self = Self::build(map, &self.materials(), self.stride);
+            *self = self.rebuilt(map, self.stride);
             return;
         }
         let s = self.stride;
@@ -239,7 +323,7 @@ impl TerrainRays {
                     let m = map.mask(i * s, j * s);
                     if mask == 0 {
                         if m != 0 {
-                            *self = Self::build(map, &self.materials(), s);
+                            *self = self.rebuilt(map, s);
                             return;
                         }
                     } else {
@@ -797,6 +881,78 @@ mod tests {
                 fresh.words[fresh.words[MASK] as usize..]
             );
         }
+    }
+
+    #[test]
+    fn sea_covers_the_low_ground_and_keeps_through_edits_and_cuts() {
+        let mut map = hills(2);
+        map.take_dirty();
+        // Вода на трети высоты холмов: низины залиты, вершины сухие.
+        let [lo, hi] = map.range();
+        let sea = Sea::new(&crate::SeaDesc {
+            level: lo + (hi - lo) / 3.0,
+            material: "вода".into(),
+            wind: 20.0,
+            height: 0.4,
+            length: 10.0,
+        })
+        .unwrap();
+        let mut rays = TerrainRays::new(&map, &[5, 6, 7], 1 << 21);
+        let plain = rays.clone();
+        rays.set_sea(Some(&sea), 9);
+        assert_eq!(rays.sea(), Some(sea.clone()));
+        // Сверху вниз: где земля ниже воды — вода материалом 9 на её высоте, где выше —
+        // земля, как без воды.
+        let (mut wet, mut dry) = (0, 0);
+        for i in 0..400 {
+            let [ox, oz] = map.origin();
+            let [sx, sz] = map.size();
+            let (x, z) = (
+                ox + (0.5 + (i % 20) as f32) * sx / 20.0,
+                oz + (0.5 + (i / 20) as f32) * sz / 20.0,
+            );
+            let hit = rays
+                .hit_with_sea([x, 80.0, z], [0.0, -1.0, 0.0], 300.0, 1.5)
+                .unwrap();
+            let ground = map.height(x, z);
+            let water = sea.height(x, z, 1.5, BLUR_PER_METER * hit.t);
+            if ground < water - 0.01 {
+                wet += 1;
+                assert_eq!(hit.material, 9, "({x}, {z})");
+                assert!((80.0 - hit.t - water).abs() < 2e-3);
+                assert!(hit.normal[1] > 0.7);
+            } else if ground > water + 0.01 {
+                dry += 1;
+                assert_eq!(Some(hit), plain.hit([x, 80.0, z], [0.0, -1.0, 0.0], 300.0));
+            }
+        }
+        assert!(wet > 20 && dry > 20, "вода {wet}, суша {dry}");
+        // Луч мимо земли к горизонту встречает море за краем карты.
+        let far = rays.hit_with_sea([0.0, 30.0, 0.0], [0.995, -0.0998, 0.0], 2000.0, 0.0);
+        assert_eq!(far.map(|h| h.material), Some(9));
+        // Вырез и правка не теряют воду; новая сборка (маска кистью) — тоже.
+        let mut fresh = map.clone();
+        fresh
+            .add_cut(crate::Cut::Ball {
+                at: [0.0, 5.0, 0.0],
+                radius: 3.0,
+            })
+            .unwrap();
+        let chunks = fresh.take_dirty();
+        rays.update(&fresh, &chunks);
+        assert_eq!(rays.sea(), Some(sea.clone()));
+        assert_eq!(rays.words[CUTS], 1);
+        let mut expect = TerrainRays::new(&fresh, &[5, 6, 7], 1 << 21);
+        expect.set_sea(Some(&sea), 9);
+        assert_eq!(rays, expect);
+        fresh.paint(10.0, 10.0, 4.0, Some(1));
+        let chunks = fresh.take_dirty();
+        rays.update(&fresh, &chunks);
+        assert_eq!(rays.sea(), Some(sea.clone()));
+        assert_eq!(rays.words[CUTS], 1);
+        rays.set_sea(None, 0);
+        assert_eq!(rays.sea(), None);
+        assert_eq!(rays.words[CUTS], 1);
     }
 
     #[test]

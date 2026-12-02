@@ -10,9 +10,11 @@ mod edit;
 mod height;
 mod noise;
 mod rays;
+mod sea;
 
 pub use cut::{Cut, MAX_CUTS, cuts_distance};
 pub use earth2d::{CHUNK, ChunkShape, Earth2D, EarthDesc, Matter, NoiseDesc};
 pub use edit::{Brush, TerrainEdit};
 pub use height::{HeightDesc, HeightMap, HeightShape, LayerRule, POINTS, TerrainPart};
 pub use rays::{TerrainHit, TerrainRays};
+pub use sea::{BLUR_PER_METER, Sea, SeaDesc};
