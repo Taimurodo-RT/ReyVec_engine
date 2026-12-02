@@ -169,6 +169,81 @@ impl Cells {
         self.wake(i, j);
     }
 
+    /// Стена, которая въезжает в воду (шлюз, 10.12): вода из клетки не пропадает, а
+    /// выдавливается в ближнюю свободную клетку выше (или сбоку).
+    pub fn block(&mut self, i: usize, j: usize) {
+        let k = self.idx(i, j);
+        let m = self.mass[k];
+        self.set_solid(i, j, true);
+        if m <= 0.0 {
+            return;
+        }
+        let free = (j + 1..self.h)
+            .map(|y| (i, y))
+            .chain([(i.wrapping_sub(1), j), (i + 1, j)])
+            .filter(|&(x, y)| x < self.w && y < self.h)
+            .find(|&(x, y)| !self.solid[self.idx(x, y)]);
+        if let Some((x, y)) = free {
+            let to = self.idx(x, y);
+            self.mass[to] += m;
+            self.wake(x, y);
+        }
+    }
+
+    /// Клетка под точкой (метры), если она в сетке.
+    pub fn cell_at(&self, at: [f32; 2]) -> Option<(usize, usize)> {
+        let f = [
+            (at[0] - self.origin[0]) / self.cell,
+            (at[1] - self.origin[1]) / self.cell,
+        ];
+        (f[0] >= 0.0 && f[1] >= 0.0)
+            .then(|| (f[0] as usize, f[1] as usize))
+            .filter(|&(i, j)| i < self.w && j < self.h)
+    }
+
+    /// Забрать до `area` м² воды у точки `at` (насос, 10.12): из её клетки и соседних
+    /// (сначала сама, потом снизу и с боков). Возвращает, сколько забрано.
+    pub fn take(&mut self, at: [f32; 2], area: f32) -> f32 {
+        let Some((i, j)) = self.cell_at(at) else {
+            return 0.0;
+        };
+        let per = self.cell * self.cell;
+        let mut want = area / per;
+        let near = [(0isize, 0isize), (0, -1), (-1, 0), (1, 0), (0, 1)];
+        for (di, dj) in near {
+            let (Some(x), Some(y)) = (i.checked_add_signed(di), j.checked_add_signed(dj)) else {
+                continue;
+            };
+            if x >= self.w || y >= self.h || want <= 0.0 {
+                continue;
+            }
+            let k = self.idx(x, y);
+            if self.solid[k] {
+                continue;
+            }
+            let got = self.mass[k].min(want);
+            self.mass[k] -= got;
+            want -= got;
+            self.wake(x, y);
+        }
+        area - want.max(0.0) * per
+    }
+
+    /// Добавить `area` м² воды в клетку под точкой `at` (насос, 10.12). Возвращает,
+    /// сколько добавлено (в стену — ничего).
+    pub fn give(&mut self, at: [f32; 2], area: f32) -> f32 {
+        let Some((i, j)) = self.cell_at(at) else {
+            return 0.0;
+        };
+        let k = self.idx(i, j);
+        if self.solid[k] || area <= 0.0 {
+            return 0.0;
+        }
+        self.mass[k] += area / (self.cell * self.cell);
+        self.wake(i, j);
+        area
+    }
+
     pub fn is_solid(&self, i: usize, j: usize) -> bool {
         self.solid[self.idx(i, j)]
     }
@@ -938,5 +1013,34 @@ mod look_tests {
             c.step(1.0 / 60.0);
         }
         assert!(!c.rippling(), "рябь не уснула");
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    #[test]
+    fn gate_pushes_water_up_and_pump_moves_it() {
+        let mut c = Cells::new([0.0, 0.0], 0.1, 10, 10);
+        for i in 0..10 {
+            c.set_water(i, 0, 1.0);
+        }
+        let total = |c: &Cells| c.mass.iter().sum::<f32>();
+        let before = total(&c);
+        // Заслонка въехала в клетку с водой: вода не пропала, ушла выше.
+        c.block(4, 0);
+        assert!(c.is_solid(4, 0));
+        assert!((total(&c) - before).abs() < 1e-6);
+        assert!((c.water(4, 1) - 1.0).abs() < 1e-6);
+        // Насос: забрал 0,02 м² (2 клетки) у одной точки — из неё и соседей.
+        let got = c.take([0.15, 0.05], 0.02);
+        assert!((got - 0.02).abs() < 1e-6, "{got}");
+        assert!((total(&c) - (before - 2.0)).abs() < 1e-5);
+        assert!((c.give([0.55, 0.85], got) - got).abs() < 1e-9);
+        assert!((total(&c) - before).abs() < 1e-5);
+        // В стену и за сетку — ничего.
+        assert_eq!(c.give([0.45, 0.05], 0.01), 0.0);
+        assert_eq!(c.take([5.0, 5.0], 0.01), 0.0);
     }
 }

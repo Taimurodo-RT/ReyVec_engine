@@ -13,6 +13,8 @@ pub(super) struct WaterBody {
     pub(super) depth: f64,
     /// Стены клеток 2D из рисунка воды (к ним добавляется земля сцены, 10.7).
     base: Vec<bool>,
+    /// Клетки, где сейчас стоит подвижное твёрдое: шлюз, дверь (10.12).
+    gate: Vec<bool>,
 }
 
 /// Вода сцены.
@@ -38,6 +40,30 @@ struct Drop {
     life: f64,
     body: usize,
 }
+
+/// Насос (10.12): откуда и куда (сдвиги от места предмета), м² в секунду, работает ли.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Pump {
+    /// Нет — источник.
+    pub(super) from: Option<[f64; 2]>,
+    /// Нет — сток.
+    pub(super) to: Option<[f64; 2]>,
+    pub(super) rate: f64,
+    pub(super) run: bool,
+}
+
+/// Датчик уровня воды (10.12): половины сторон, доля «мокрый», мокрый ли и перемена для
+/// шага сигналов.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Sensor {
+    pub(super) half: [f64; 2],
+    pub(super) full: f64,
+    pub(super) wet: bool,
+    pub(super) changed: Option<bool>,
+}
+
+/// Сетка точек датчика по стороне.
+const SENSOR_GRID: usize = 4;
 
 /// Формы, которыми рисуется вода: квадрат 1×1, треугольник (0,0)–(1,0)–(0,1), круг.
 #[derive(Clone, Copy)]
@@ -71,6 +97,7 @@ impl WaterRes {
                 color: e.color.0,
                 depth: e.depth,
                 base,
+                gate: Vec::new(),
             });
         }
         Ok(WaterRes {
@@ -190,13 +217,123 @@ impl WaterRes {
             for j in range(y0, y1, o[1], h) {
                 for i in range(x0, x1, o[0], w) {
                     let at = [o[0] + (i as f32 + 0.5) * s, o[1] + (j as f32 + 0.5) * s];
-                    let wall = b.base[j * w + i] || solid(at);
+                    let gated = b.gate.get(j * w + i).copied().unwrap_or(false);
+                    let wall = b.base[j * w + i] || gated || solid(at);
                     if wall != c.is_solid(i, j) {
                         c.set_solid(i, j, wall);
                     }
                 }
             }
         }
+    }
+
+    /// Шлюзы (10.12): подвижное твёрдое (`rects`, метры) — стены клеток воды. Въехало в
+    /// воду — вода выдавливается вверх; уехало — клетка снова пустая, если там нет стены
+    /// рисунка или земли (`earth`).
+    fn apply_gates(&mut self, rects: &[[f64; 4]], earth: &dyn Fn([f32; 2]) -> bool) {
+        for b in &mut self.list {
+            let Water::Cells(c) = &mut b.water else {
+                continue;
+            };
+            if rects.is_empty() && b.gate.is_empty() {
+                continue;
+            }
+            let [w, h] = c.size();
+            let (o, s) = (c.origin(), c.cell());
+            let mut now = vec![false; w * h];
+            for r in rects {
+                let range = |lo: f64, hi: f64, o: f32, n: usize| {
+                    let a = ((lo as f32 - o) / s).round().max(0.0) as usize;
+                    let z = (((hi as f32 - o) / s).round().max(0.0) as usize).min(n);
+                    a..z
+                };
+                for j in range(r[1], r[3], o[1], h) {
+                    for i in range(r[0], r[2], o[0], w) {
+                        now[j * w + i] = true;
+                    }
+                }
+            }
+            let was = std::mem::take(&mut b.gate);
+            for (k, &gate) in now.iter().enumerate() {
+                let old = was.get(k).copied().unwrap_or(false);
+                if gate == old {
+                    continue;
+                }
+                let (i, j) = (k % w, k / w);
+                if gate {
+                    if !c.is_solid(i, j) {
+                        c.block(i, j);
+                    }
+                } else {
+                    let at = [o[0] + (i as f32 + 0.5) * s, o[1] + (j as f32 + 0.5) * s];
+                    if !b.base[k] && !earth(at) {
+                        c.set_solid(i, j, false);
+                    }
+                }
+            }
+            b.gate = if now.iter().any(|&g| g) {
+                now
+            } else {
+                Vec::new()
+            };
+        }
+    }
+
+    /// Насос: забрать воду у `from`, отдать в `to`; некуда — вернуть обратно.
+    /// Переносит `area` м² воды из `from` в `to`. Нет `from` — вода берётся ниоткуда
+    /// (источник), нет `to` — уходит (сток). Если в `to` воде некуда деться, она
+    /// возвращается в `from`.
+    fn pump(&mut self, from: Option<[f32; 2]>, to: Option<[f32; 2]>, area: f32) {
+        let got = match from {
+            Some(from) => {
+                let mut got = 0.0;
+                for b in &mut self.list {
+                    got += b.water.take(from, area - got);
+                    if got >= area {
+                        break;
+                    }
+                }
+                got
+            }
+            None => area,
+        };
+        let Some(to) = to else { return };
+        if got <= 0.0 {
+            return;
+        }
+        let mut left = got;
+        for b in &mut self.list {
+            left -= b.water.give(to, left);
+            if left <= 1e-9 {
+                return;
+            }
+        }
+        let Some(from) = from else { return };
+        for b in &mut self.list {
+            left -= b.water.give(from, left);
+            if left <= 1e-9 {
+                return;
+            }
+        }
+    }
+
+    /// Доля прямоугольника `[x0, y0, x1, y1]` под водой (по сетке точек).
+    fn wet_share(&self, r: [f64; 4]) -> f64 {
+        let n = SENSOR_GRID;
+        let mut wet = 0;
+        for iy in 0..n {
+            for ix in 0..n {
+                let t = |k: usize| (k as f64 + 0.5) / n as f64;
+                let at = [
+                    (r[0] + (r[2] - r[0]) * t(ix)) as f32,
+                    (r[1] + (r[3] - r[1]) * t(iy)) as f32,
+                ];
+                if self.sample(at).is_some() {
+                    wet += 1;
+                }
+            }
+        }
+        wet as f64 / (n * n) as f64
     }
 
     /// Поле зон в клетках воды (10.9): тяжесть и ветер зоны тянут воду. Считается
@@ -369,16 +506,59 @@ fn band_tints(c: Color) -> [Color; BANDS.len() + 2] {
     [shade(1.0, 1.0), shade(0.82, 1.1), shade(0.64, 1.2), light]
 }
 
+/// Что воде нужно кроме самой воды (10.12): твёрдое (шлюзы), насосы, датчики, земля.
+type Devices<'w, 's> = (
+    Query<'w, 's, (&'static Solid, &'static GlobalPlacement)>,
+    Query<'w, 's, (&'static Pump, &'static GlobalPlacement)>,
+    Query<'w, 's, (&'static mut Sensor, &'static GlobalPlacement)>,
+    Res<'w, super::earth::EarthRes>,
+);
+
 /// Шаг воды на время шага логики (в стоп-кадре вода стоит).
 pub(super) fn water_step(
     phys: Res<PhysicsRes>,
     mut water: ResMut<WaterRes>,
     players: Query<(Entity, &Player)>,
     zones: Query<(&Zone, &GlobalPlacement)>,
+    (solids, pumps, mut sensors, earth): Devices,
 ) {
     let dt = phys.dt as f32;
     if dt <= 0.0 || water.list.is_empty() {
         return;
+    }
+    // Шлюзы и двери (10.12): подвижное твёрдое — стены воды.
+    let gates: Vec<[f64; 4]> = solids
+        .iter()
+        .filter(|(s, g)| g.dynamic && !g.hidden && !s.oneway && s.half[0] > 0.0 && s.half[1] > 0.0)
+        .filter_map(|(s, g)| {
+            let [hx, hy] = s.half;
+            let corners = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(|[x, y]| {
+                let p = g.affine * reyvec_vector::Point::new(x, y);
+                [p.x, p.y]
+            });
+            Aabb::of_points(corners).map(|a| [a.min[0], a.min[1], a.max[0], a.max[1]])
+        })
+        .collect();
+    let earth_solid = |at: [f32; 2]| {
+        earth.list.iter().any(|b| {
+            b.earth
+                .cell_at(at)
+                .is_some_and(|(i, j)| b.earth.solid(i, j))
+        })
+    };
+    water.apply_gates(&gates, &earth_solid);
+    // Насосы.
+    for (p, g) in &pumps {
+        if !p.run || g.hidden {
+            continue;
+        }
+        let c = g.affine.translation();
+        let at = |d: [f64; 2]| [(c.x + d[0]) as f32, (c.y + d[1]) as f32];
+        water.pump(
+            p.from.map(at),
+            p.to.map(at),
+            (p.rate * f64::from(dt)) as f32,
+        );
     }
     let areas: Vec<([f64; 4], [f64; 3])> = zones
         .iter()
@@ -412,6 +592,21 @@ pub(super) fn water_step(
     let started = std::time::Instant::now();
     for b in &mut water.list {
         b.water.step(dt);
+    }
+    // Датчики уровня.
+    for (mut s, g) in &mut sensors {
+        let c = g.affine.translation();
+        let r = [
+            c.x - s.half[0],
+            c.y - s.half[1],
+            c.x + s.half[0],
+            c.y + s.half[1],
+        ];
+        let wet = water.wet_share(r) >= s.full;
+        if wet != s.wet {
+            s.wet = wet;
+            s.changed = Some(wet);
+        }
     }
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     water.step_ms = if water.step_ms == 0.0 {

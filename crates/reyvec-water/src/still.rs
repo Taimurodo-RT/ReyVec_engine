@@ -44,6 +44,32 @@ impl Still {
         self.level = level;
     }
 
+    /// Забрать до `area` м² воды у точки `at` (насос, 10.12): уровень опускается, но не
+    /// ниже дна. Только 2D. Возвращает, сколько забрано.
+    pub fn take(&mut self, at: [f32; 2], area: f32) -> f32 {
+        let width = self.x.1 - self.x.0;
+        if self.z.is_some() || at[0] < self.x.0 || at[0] > self.x.1 || width <= 0.0 {
+            return 0.0;
+        }
+        if at[1] > self.level || at[1] < self.bottom {
+            return 0.0;
+        }
+        let drop = (area / width).min(self.level - self.bottom).max(0.0);
+        self.level -= drop;
+        drop * width
+    }
+
+    /// Добавить `area` м² воды (насос, 10.12), если точка над водой по `x`: уровень
+    /// поднимается. Возвращает, сколько добавлено.
+    pub fn give(&mut self, at: [f32; 2], area: f32) -> f32 {
+        let width = self.x.1 - self.x.0;
+        if self.z.is_some() || at[0] < self.x.0 || at[0] > self.x.1 || width <= 0.0 || area <= 0.0 {
+            return 0.0;
+        }
+        self.level += area / width;
+        area
+    }
+
     #[cfg(test)]
     fn columns(&self) -> usize {
         self.ripples.columns()

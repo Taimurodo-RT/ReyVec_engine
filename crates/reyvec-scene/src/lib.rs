@@ -476,6 +476,55 @@ pub struct NodeDesc {
     /// («вошёл в комнату — NPC заговорил»).
     #[serde(default)]
     pub talk: Option<String>,
+    /// Насос (10.12): переносит воду из точки `from` в точку `to` (сдвиги от места
+    /// предмета), `rate` м² в секунду. Без `from` — источник (вода берётся ниоткуда),
+    /// без `to` — сток (вода уходит). Провода `Start` и `Stop`.
+    #[serde(default)]
+    pub pump: Option<PumpDesc>,
+    /// Датчик уровня воды (10.12): прямоугольник `size`, залит водой на долю `full` и
+    /// больше — сигнал `Flooded`, стало меньше — `Drained`.
+    #[serde(default)]
+    pub sensor: Option<SensorDesc>,
+}
+
+/// Насос: откуда и куда (сдвиги от места предмета), сколько м² воды в секунду, работает
+/// ли с начала. Нет `from` — источник, нет `to` — сток.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PumpDesc {
+    pub from: Option<P>,
+    pub to: Option<P>,
+    pub rate: f64,
+    pub run: bool,
+}
+
+impl Default for PumpDesc {
+    fn default() -> Self {
+        Self {
+            from: None,
+            to: None,
+            rate: 0.1,
+            run: false,
+        }
+    }
+}
+
+/// Датчик уровня: прямоугольник вокруг места предмета и доля, залитая водой, с которой
+/// он «мокрый».
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SensorDesc {
+    pub size: P,
+    pub full: f64,
+}
+
+impl Default for SensorDesc {
+    fn default() -> Self {
+        Self {
+            size: (0.2, 0.2),
+            full: 0.5,
+        }
+    }
 }
 
 /// Платформа по пути: точки — сдвиги от места предмета (первая обычно `(0, 0)`),
@@ -622,10 +671,14 @@ pub enum Signal {
     Closed,
     /// Герой поднял предмет или взялся его тянуть (9.14).
     Taken,
+    /// Датчик залило водой (10.12).
+    Flooded,
+    /// Вода с датчика ушла (10.12).
+    Drained,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 14] = [
+    pub const ALL: [Signal; 16] = [
         Self::Pressed,
         Self::Released,
         Self::Touched,
@@ -640,6 +693,8 @@ impl Signal {
         Self::Opened,
         Self::Closed,
         Self::Taken,
+        Self::Flooded,
+        Self::Drained,
     ];
 
     /// Имя, как в файле сцены и в сюжете (`Pressed`).
@@ -659,6 +714,8 @@ impl Signal {
             Self::Opened => "Opened",
             Self::Closed => "Closed",
             Self::Taken => "Taken",
+            Self::Flooded => "Flooded",
+            Self::Drained => "Drained",
         }
     }
 
@@ -720,6 +777,7 @@ impl WireAction {
         match self {
             Self::Open | Self::Close | Self::Toggle => Some("door"),
             Self::Signal => Some("script"),
+            // Платформа по пути или насос (10.12).
             Self::Start | Self::Stop => Some("path"),
             Self::Count | Self::Uncount | Self::Reset => Some("counter"),
             Self::Talk => Some("talk"),
@@ -1470,6 +1528,8 @@ impl NodeDesc {
             part: None,
             story: Vec::new(),
             talk: None,
+            pump: None,
+            sensor: None,
         }
     }
 
@@ -1572,6 +1632,7 @@ impl NodeDesc {
                 Signal::Unlocked | Signal::Locked => self.counter.is_some(),
                 Signal::Opened | Signal::Closed => self.door.is_some(),
                 Signal::Taken => self.body.is_some(),
+                Signal::Flooded | Signal::Drained => self.sensor.is_some(),
                 Signal::Touched => true,
             };
             if !has {
@@ -1584,6 +1645,7 @@ impl NodeDesc {
                     Signal::Unlocked | Signal::Locked => "counter",
                     Signal::Opened | Signal::Closed => "door",
                     Signal::Taken => "body",
+                    Signal::Flooded | Signal::Drained => "sensor",
                     _ => "timer",
                 };
                 return Err(format!(
@@ -1605,7 +1667,7 @@ impl NodeDesc {
                 }
                 let has = match a.needs() {
                     Some("door") => self.door.is_some(),
-                    Some("path") => self.path.is_some(),
+                    Some("path") => self.path.is_some() || self.pump.is_some(),
                     Some("counter") => self.counter.is_some(),
                     _ => true,
                 };

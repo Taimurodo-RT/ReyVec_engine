@@ -309,7 +309,10 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                 let has = |t: Entity| match need {
                     "door" => world.get::<Door>(t).is_some(),
                     "script" => world.get::<Scripted>(t).is_some(),
-                    "path" => world.get::<Mover>(t).is_some(),
+                    "path" => {
+                        world.get::<Mover>(t).is_some()
+                            || world.get::<super::water::Pump>(t).is_some()
+                    }
                     "talk" => world.get::<Talker>(t).is_some(),
                     _ => world.get::<Counter>(t).is_some(),
                 };
@@ -318,7 +321,7 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                     let what = match need {
                         "door" => "двери",
                         "script" => "предмета со скриптом",
-                        "path" => "платформы по пути",
+                        "path" => "платформы по пути или насоса",
                         "talk" => "предмета с разговором",
                         _ => "счётчика-замка",
                     };
@@ -528,6 +531,21 @@ pub(super) fn signals(world: &mut World) {
                 fired.push((e, Signal::Broken));
             }
             s.alive = now;
+        }
+    }
+
+    // Датчики уровня воды (10.12): перемену заметил шаг воды.
+    let mut q = world.query::<(Entity, &mut super::water::Sensor)>();
+    for (e, mut s) in q.iter_mut(world) {
+        if let Some(wet) = s.changed.take() {
+            fired.push((
+                e,
+                if wet {
+                    Signal::Flooded
+                } else {
+                    Signal::Drained
+                },
+            ));
         }
     }
 
@@ -867,6 +885,9 @@ pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
         WireAction::Start | WireAction::Stop => {
             if let Some(mut m) = e.get_mut::<Mover>() {
                 m.run = a == WireAction::Start;
+            }
+            if let Some(mut p) = e.get_mut::<super::water::Pump>() {
+                p.run = a == WireAction::Start;
             }
         }
         WireAction::Talk => {
