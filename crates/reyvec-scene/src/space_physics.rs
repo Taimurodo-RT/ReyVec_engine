@@ -72,6 +72,8 @@ pub struct SpacePhysics {
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
     fixed: usize,
     meshes: usize,
+    /// Куски земли в мире (10.16), по номеру куска.
+    ground_keys: Vec<usize>,
 }
 
 /// Поворот `turn` (градусы вокруг X, Y, Z, как у формы: сначала X, потом Y, потом Z).
@@ -354,6 +356,7 @@ impl SpacePhysics {
             events: Vec::new(),
             fixed: 0,
             meshes: 0,
+            ground_keys: Vec::new(),
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -485,6 +488,15 @@ impl SpacePhysics {
                 .map_err(here)?;
             out.fixed += 1;
             out.meshes += 1;
+        }
+        // Земля картой высот (10.16): кусок — неподвижная карта высот Rapier.
+        if let Some(map) = scene.terrain() {
+            let [cx, cz] = map.chunks();
+            for j in 0..cz {
+                for i in 0..cx {
+                    out.set_ground_chunk(map, i, j)?;
+                }
+            }
         }
         out.scripts = scripts::ScriptSys::new(scene, &out);
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
@@ -731,6 +743,38 @@ impl SpacePhysics {
     /// Сигналы деталей с прошлого вызова.
     pub fn take_events(&mut self) -> Vec<Event3> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Кусок земли (cx, cz) заново по карте (10.16; правка земли перестраивает только
+    /// свои куски).
+    pub fn set_ground_chunk(
+        &mut self,
+        map: &reyvec_terrain::HeightMap,
+        cx: usize,
+        cz: usize,
+    ) -> Result<(), String> {
+        let (heights, points, center, size) = map.chunk_field(cx, cz);
+        if points[0] < 2 || points[1] < 2 {
+            return Ok(());
+        }
+        let key = cz * map.chunks()[0] + cx;
+        let fresh = !self.ground_keys.contains(&key);
+        self.world
+            .set_ground(
+                key,
+                Some(&Shape3D::HeightField {
+                    heights,
+                    points,
+                    size,
+                }),
+                [center[0], 0.0, center[1]],
+            )
+            .map_err(|e| format!("земля, кусок ({cx}, {cz}): {e}"))?;
+        if fresh {
+            self.ground_keys.push(key);
+            self.fixed += 1;
+        }
+        Ok(())
     }
 
     /// Встать человечком (9.17) так, чтобы глаза были в `eye`; дальше он падает на то,
@@ -1175,6 +1219,78 @@ mod tests {
         assert!(
             (eye[1] - EYE_HEIGHT - 0.2).abs() < 0.05,
             "поднялся на ступень: {eye:?}"
+        );
+    }
+
+    /// 10.16: земля картой высот твёрдая. Бочки скатываются по склону и лежат на земле,
+    /// человечек идёт по холмам, ноги у земли.
+    #[test]
+    fn barrels_roll_down_the_hills_and_the_walker_climbs_them() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let map = s.terrain().unwrap().clone();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        assert_eq!(p.stats().fixed, 16 + 6, "16 кусков земли и 6 предметов");
+        let names = ["бочка 1", "бочка 2", "бочка 3"];
+        let start: Vec<ObjectPlace> = names.iter().map(|n| place_of(&p, &s, n)).collect();
+        for _ in 0..(8 * 60) {
+            p.advance(1.0 / 60.0);
+        }
+        for (name, was) in names.iter().zip(&start) {
+            let now = place_of(&p, &s, name);
+            let ground = map.height(now.at[0], now.at[2]);
+            assert!(
+                now.at[1] < was.at[1] - 0.4,
+                "«{name}» не скатилась: {was:?} → {now:?}"
+            );
+            // Лежит на земле: середина над землёй на радиус (с запасом на наклон и кочки).
+            assert!(
+                (now.at[1] - ground - 0.3).abs() < 0.25,
+                "«{name}» не на земле: {now:?}, земля {ground}"
+            );
+        }
+        // Земля физики — та же, что у лучей: луч вниз встречает её на высоте карты, в
+        // том числе на стыках кусков (64 м) и посреди ячеек по обе стороны диагонали.
+        for (x, z) in [
+            (-50.3, 40.7),
+            (70.1, -60.2),
+            (-0.0, 64.0),
+            (64.0, 10.13),
+            (33.31, 77.72),
+        ] {
+            let (_, t) = p
+                .world()
+                .cast_ray([x, 100.0, z], [0.0, -1.0, 0.0], 200.0)
+                .unwrap();
+            let h = map.height(x, z);
+            assert!(
+                (100.0 - t - h).abs() < 2e-3,
+                "({x}, {z}): физика {}, карта {h}",
+                100.0 - t
+            );
+        }
+        // Человечек: встал над склоном, упал на землю и прошёл 20 м по холмам.
+        let feet = |p: &SpacePhysics| {
+            let (eye, _) = p.walker_eye().unwrap();
+            [eye[0], eye[1] - EYE_HEIGHT, eye[2]]
+        };
+        p.start_walk([-40.0, map.height(-40.0, 10.0) + 3.0, 10.0]);
+        for _ in 0..90 {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        let f = feet(&p);
+        assert!(
+            (f[1] - map.height(f[0], f[2])).abs() < 0.15,
+            "не стоит на земле: {f:?}"
+        );
+        walk_to(&mut p, [-20.0, 10.0], 14.0);
+        let f = feet(&p);
+        assert!(f[0] > -24.0, "не дошёл: {f:?}");
+        assert!(
+            (f[1] - map.height(f[0], f[2])).abs() < 0.2,
+            "ноги не у земли: {f:?}"
         );
     }
 

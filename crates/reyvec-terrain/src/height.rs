@@ -394,6 +394,33 @@ impl HeightMap {
         parts
     }
 
+    /// Высоты куска (cx, cz) для физики (10.16): его точки и первая строка и столбец
+    /// следующего куска (ячейки между кусками — в этом), строками по z. Ответ — высоты,
+    /// точек по x и z, середина (x, z) и размер (x, z) в метрах.
+    pub fn chunk_field(&self, cx: usize, cz: usize) -> (Vec<f32>, [usize; 2], [f32; 2], [f32; 2]) {
+        let [w, h] = self.points();
+        let (i0, j0) = (cx * POINTS, cz * POINTS);
+        let nx = (POINTS + 1).min(w.saturating_sub(i0));
+        let nz = (POINTS + 1).min(h.saturating_sub(j0));
+        let mut heights = Vec::with_capacity(nx * nz);
+        for j in 0..nz {
+            for i in 0..nx {
+                heights.push(self.point((i0 + i) as isize, (j0 + j) as isize));
+            }
+        }
+        let size = [
+            (nx.max(2) - 1) as f32 * self.step,
+            (nz.max(2) - 1) as f32 * self.step,
+        ];
+        let [x0, z0] = self.point_xz(i0, j0);
+        (
+            heights,
+            [nx, nz],
+            [x0 + size[0] * 0.5, z0 + size[1] * 0.5],
+            size,
+        )
+    }
+
     /// Маска точки сетки: 0 — материал по правилам, `k` — правило `k − 1`.
     pub fn mask(&self, gi: usize, gj: usize) -> u8 {
         let [w, h] = self.points();
