@@ -700,6 +700,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// И.11к: «Симуляция» оживляет экран: кнопки нажимаются, экраны сменяются, а что
+    /// сделала бы игра — в «Консоли». Esc возвращает к правке на первый экран.
+    #[test]
+    fn screen_simulation_presses_buttons_and_logs_reactions() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/menu.rui"),
+            "screen Main {\n    Column {\n        Button(\"Настройки\") { open(Settings) }\n        \
+             Button(\"Играть\") { start_game(2) }\n        Button(\"Выход\") { quit() }\n    \
+             }\n}\nscreen Settings {\n    Button(\"Назад\") { log(\"готово\") back() }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/menu.luau"),
+            "function start_game(level)\n    ui.log(level)\nend\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Симуляция");
+        let press = |bot: &mut Bot, label: &str| {
+            let at = bot
+                .ui
+                .ui_button_at(label)
+                .unwrap_or_else(|| panic!("на экране нет кнопки «{label}»"));
+            bot.click_at(at);
+        };
+        press(&mut bot, "Играть");
+        press(&mut bot, "Выход");
+        press(&mut bot, "Настройки");
+        // Экран сменился: видна кнопка «Назад», её нажатие возвращает.
+        press(&mut bot, "Назад");
+        assert!(bot.ui.ui_button_at("Настройки").is_some());
+        let log = bot.ui.log_lines().join("\n");
+        for want in [
+            "Симуляция экрана «Main»",
+            "start_game(2): в игре выполнится функция из menu.luau",
+            "quit(): в игре здесь игра закроется",
+            "→ переход на экран «Settings»",
+            "консоль: \"готово\"",
+            "← назад, на экран «Main»",
+        ] {
+            assert!(log.contains(want), "нет «{want}» в консоли:\n{log}");
+        }
+        // Esc — снова правка: щелчок по кнопке выбирает её, а не нажимает.
+        bot.frame(vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        bot.settle();
+        assert!(
+            bot.ui
+                .log_lines()
+                .iter()
+                .any(|l| l.contains("Симуляция экрана закончена"))
+        );
+        let before = bot.ui.log_lines().len();
+        press(&mut bot, "Выход");
+        assert_eq!(bot.ui.log_lines().len(), before);
+        assert!(!bot.all("Размер 1 1").is_empty(), "кнопка не выбрана");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Л.8: вся логика комнаты-головоломки (точка появления, счётчик-замок, провода плит
     /// и рычага, урон шипов, пути плота и лифта) собрана щелчками и цифрами в «Логике». Сцена
     /// совпадает с написанной руками и проходится.
