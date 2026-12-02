@@ -766,16 +766,28 @@ impl SpacePhysics {
         }
         let key = cz * map.chunks()[0] + cx;
         let fresh = !self.ground_keys.contains(&key);
+        // Вырезы (10.18): вход в пещеру — убранные ячейки, стенки — сетка.
+        let cuts = map.chunk_cuts(cx, cz);
+        let mut parts = vec![Shape3D::HeightField {
+            heights,
+            points,
+            size,
+            holes: cuts.as_ref().map(|c| c.holes.clone()).unwrap_or_default(),
+        }];
+        if let Some(c) = cuts
+            && !c.triangles.is_empty()
+        {
+            parts.push(Shape3D::Mesh {
+                vertices: c
+                    .vertices
+                    .iter()
+                    .map(|v| [v[0] - center[0], v[1], v[2] - center[1]])
+                    .collect(),
+                triangles: c.triangles,
+            });
+        }
         self.world
-            .set_ground(
-                key,
-                Some(&Shape3D::HeightField {
-                    heights,
-                    points,
-                    size,
-                }),
-                [center[0], 0.0, center[1]],
-            )
+            .set_ground_parts(key, &parts, [center[0], 0.0, center[1]])
             .map_err(|e| format!("земля, кусок ({cx}, {cz}): {e}"))?;
         if fresh {
             self.ground_keys.push(key);
@@ -1306,12 +1318,13 @@ mod tests {
                 100.0 - t
             );
         }
-        // Человечек: встал над склоном, упал на землю и прошёл 20 м по холмам.
+        // Человечек: встал над склоном, упал на землю и прошёл 20 м по холмам (в стороне от
+        // туннеля 10.18: по z = 10 он заходит в его вход).
         let feet = |p: &SpacePhysics| {
             let (eye, _) = p.walker_eye().unwrap();
             [eye[0], eye[1] - EYE_HEIGHT, eye[2]]
         };
-        p.start_walk([-40.0, map.height(-40.0, 10.0) + 3.0, 10.0]);
+        p.start_walk([-40.0, map.height(-40.0, -10.0) + 3.0, -10.0]);
         for _ in 0..90 {
             p.walk([0.0; 3], false);
             p.advance(1.0 / 60.0);
@@ -1321,7 +1334,7 @@ mod tests {
             (f[1] - map.height(f[0], f[2])).abs() < 0.15,
             "не стоит на земле: {f:?}"
         );
-        walk_to(&mut p, [-20.0, 10.0], 14.0);
+        walk_to(&mut p, [-20.0, -10.0], 14.0);
         let f = feet(&p);
         assert!(f[0] > -24.0, "не дошёл: {f:?}");
         assert!(
@@ -1456,6 +1469,44 @@ mod tests {
     /// Скрипты 3D (10.4): кнопка шлёт сигнал сторожу проводом `do: Signal`, сторож
     /// открывает ворота, включает ленту и подбрасывает мячи; метка двигается скриптом;
     /// плита подбрасывает ящик, когда рядом человечек.
+    #[test]
+    fn tunnel_through_the_hill_has_floor_roof_and_open_entrance() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let map = s.terrain().unwrap().clone();
+        assert_eq!(map.cuts().len(), 2);
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        assert_eq!(p.stats().fixed, 16 + 6, "куски с вырезами — тоже по телу");
+        p.advance(1.0 / 60.0);
+        let cast = |p: &SpacePhysics, from: [f32; 3], dir: [f32; 3]| {
+            p.world().cast_ray(from, dir, 100.0).map(|(_, t)| t)
+        };
+        // Над туннелем земля целая: луч сверху — на поверхности карты.
+        let top = cast(&p, [0.0, 60.0, 8.0], [0.0, -1.0, 0.0]).unwrap();
+        assert!((60.0 - top - map.height(0.0, 8.0)).abs() < 2e-3);
+        // В туннеле: пол и свод на радиусе от оси (сетка — с шагом 25 см).
+        let axis = 15.5 + (11.5 - 15.5) * 30.0 / 58.0;
+        let floor = cast(&p, [0.0, axis, 8.0], [0.0, -1.0, 0.0]).unwrap();
+        let roof = cast(&p, [0.0, axis, 8.0], [0.0, 1.0, 0.0]).unwrap();
+        assert!((floor - 2.5).abs() < 0.12, "пол {floor}");
+        assert!((roof - 2.5).abs() < 0.12, "свод {roof}");
+        let wall = cast(&p, [0.0, axis, 8.0], [0.0, 0.0, 1.0]).unwrap();
+        assert!((wall - 2.5).abs() < 0.12, "стена {wall}");
+        // Вход на западе: сверху луч проходит сквозь убранную поверхность до пола.
+        let at = -30.5;
+        let ground = map.height(at, 8.0);
+        let down = cast(&p, [at, 40.0, 8.0], [0.0, -1.0, 0.0]).unwrap();
+        assert!(
+            40.0 - down < ground - 1.0,
+            "вход открыт: {} против {ground}",
+            40.0 - down
+        );
+        // Грот: под навесом пусто, навес над ним держит.
+        let under = cast(&p, [0.0, 17.0, 19.0], [0.0, 1.0, 0.0]).unwrap();
+        assert!((under - 2.0).abs() < 0.12, "свод грота {under}");
+    }
+
     #[test]
     fn terrain_edits_rebuild_ground_and_scripts_dig() {
         let dir = std::env::temp_dir().join(format!("reyvec-dig3-{}", std::process::id()));

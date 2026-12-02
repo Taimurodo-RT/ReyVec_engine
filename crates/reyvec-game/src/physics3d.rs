@@ -51,6 +51,8 @@ pub enum Shape3D {
         heights: Vec<f32>,
         points: [usize; 2],
         size: [f32; 2],
+        /// Убранные ячейки (10.18, вход в пещеру), строками по z; пусто — все на месте.
+        holes: Vec<bool>,
     },
     /// Несколько простых форм вместе: форма, сдвиг и поворот `[x, y, z, w]` каждой.
     Compound(Vec<(Shape3D, [f32; 3], [f32; 4])>),
@@ -91,6 +93,7 @@ impl Shape3D {
                 heights,
                 points: [nx, nz],
                 size,
+                holes,
             } => {
                 use rapier3d::parry::shape::{HeightField, HeightFieldCellStatus};
                 use rapier3d::parry::utils::Array2;
@@ -115,7 +118,11 @@ impl Shape3D {
                 // Диагональ (x, z)–(x+1, z+1): у Rapier это «зигзаг».
                 for j in 0..nz - 1 {
                     for i in 0..nx - 1 {
-                        field.set_cell_status(j, i, HeightFieldCellStatus::ZIGZAG_SUBDIVISION);
+                        let mut status = HeightFieldCellStatus::ZIGZAG_SUBDIVISION;
+                        if holes.get(j * (nx - 1) + i).copied().unwrap_or(false) {
+                            status |= HeightFieldCellStatus::CELL_REMOVED;
+                        }
+                        field.set_cell_status(j, i, status);
                     }
                 }
                 SharedShape::new(field)
@@ -330,6 +337,17 @@ impl Physics3D {
         shape: Option<&Shape3D>,
         at: [f32; 3],
     ) -> Result<(), String> {
+        self.set_ground_parts(key, shape.map(std::slice::from_ref).unwrap_or(&[]), at)
+    }
+
+    /// Кусок земли из нескольких форм на одном неподвижном теле (10.18: карта высот с
+    /// убранными ячейками и сетка стенок пещеры). Пустой список — кусок убирается.
+    pub fn set_ground_parts(
+        &mut self,
+        key: usize,
+        shapes: &[Shape3D],
+        at: [f32; 3],
+    ) -> Result<(), String> {
         if let Some(old) = self.ground.remove(&key) {
             self.bodies.remove(
                 old,
@@ -346,16 +364,21 @@ impl Physics3D {
                 }
             }
         }
-        let Some(shape) = shape else {
+        if shapes.is_empty() {
             return Ok(());
-        };
-        let c = shape.collider()?.friction(0.8).build();
+        }
+        let colliders = shapes
+            .iter()
+            .map(|s| Ok(s.collider()?.friction(0.8).build()))
+            .collect::<Result<Vec<_>, String>>()?;
         let h = self.bodies.insert(
             RigidBodyBuilder::fixed()
                 .pose(Self::pose(at, [0.0, 0.0, 0.0, 1.0]))
                 .build(),
         );
-        self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        for c in colliders {
+            self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        }
         self.ground.insert(key, h);
         Ok(())
     }

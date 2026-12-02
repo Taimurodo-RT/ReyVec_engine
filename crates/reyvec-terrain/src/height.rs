@@ -107,6 +107,8 @@ pub struct HeightMap {
     mask: Vec<Vec<u8>>,
     rules: Vec<LayerRule>,
     dirty: Vec<bool>,
+    /// Вырезы (10.18): пустоты в земле под картой высот.
+    cuts: Vec<crate::Cut>,
 }
 
 /// Больше кусков на сторону не бывает (64 × 64 куска по 64 м — 4 км).
@@ -138,6 +140,7 @@ impl HeightMap {
             mask: vec![vec![0; POINTS * POINTS]; count],
             rules,
             dirty: vec![true; count],
+            cuts: Vec::new(),
         };
         let [w, h] = map.points();
         for gj in 0..h {
@@ -329,6 +332,56 @@ impl HeightMap {
             }
         }
         out
+    }
+
+    /// Добавляет вырез (10.18) и помечает куски под его коробкой.
+    pub fn add_cut(&mut self, cut: crate::Cut) -> Result<(), String> {
+        if !cut.is_valid() {
+            return Err(format!(
+                "вырез {cut:?}: числа должны быть конечными, размеры больше нуля"
+            ));
+        }
+        if self.cuts.len() >= crate::cut::MAX_CUTS {
+            return Err(format!("вырезов больше {}", crate::cut::MAX_CUTS));
+        }
+        self.cuts.push(cut);
+        let (lo, hi) = cut.bounds();
+        for c in self.chunks_under(lo, hi) {
+            self.dirty[c] = true;
+        }
+        Ok(())
+    }
+
+    /// Вырезы по порядку.
+    pub fn cuts(&self) -> &[crate::Cut] {
+        &self.cuts
+    }
+
+    /// Куски, задетые коробкой (по x и z) — с соседями слева и снизу, у которых ячейки
+    /// на стыке.
+    pub fn chunks_under(&self, lo: [f32; 3], hi: [f32; 3]) -> Vec<usize> {
+        let size = POINTS as f32 * self.step;
+        let range = |a: f32, b: f32, o: f32, n: usize| {
+            let first = ((a - o) / size - 1.0 / POINTS as f32).floor().max(0.0) as usize;
+            let last = ((b - o) / size).floor().max(0.0) as usize;
+            (first.min(n), last.min(n.saturating_sub(1)))
+        };
+        let (i0, i1) = range(lo[0], hi[0], self.origin[0], self.chunks[0]);
+        let (j0, j1) = range(lo[2], hi[2], self.origin[1], self.chunks[1]);
+        let mut out = Vec::new();
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if i < self.chunks[0] && j < self.chunks[1] {
+                    out.push(j * self.chunks[0] + i);
+                }
+            }
+        }
+        out
+    }
+
+    /// Земля ли в точке: ниже карты высот и не в вырезе.
+    pub fn solid(&self, p: [f32; 3]) -> bool {
+        p[1] <= self.height(p[0], p[2]) && crate::cut::cuts_distance(&self.cuts, p) >= 0.0
     }
 
     /// Изменённые с прошлого вопроса куски (номер `cz · chunks_x + cx`); пометки
