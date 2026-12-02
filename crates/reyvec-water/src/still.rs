@@ -1,19 +1,13 @@
 //! Спокойная вода: уровень в прямоугольнике. Пока её не тронули, ничего не считает.
 //! Рябь (10.8) — пружинки по столбикам поверхности (в 2D): упавший герой или ящик толкает
 //! столбики, волна бежит в стороны и затухает, потом вода засыпает. Волны по формуле
-//! (10.19) лягут поверх.
+//! (10.19) лягут поверх. Сама рябь — в `ripples.rs`, общая с клетками.
 
-use crate::Sample;
+use crate::ripples::Ripples;
+use crate::{Sample, Slice};
 
 /// Шаг столбиков ряби, единиц сцены.
 const COLUMN: f32 = 0.04;
-/// Скорость волны ряби, единиц в секунду.
-const WAVE: f32 = 0.9;
-/// Пружина к уровню (1/с²) и затухание (1/с).
-const SPRING: f32 = 30.0;
-const DAMP: f32 = 1.6;
-/// Рябь меньше этого — вода засыпает.
-const QUIET: f32 = 2e-4;
 
 #[derive(Clone, Debug)]
 pub struct Still {
@@ -21,22 +15,23 @@ pub struct Still {
     z: Option<(f32, f32)>,
     bottom: f32,
     level: f32,
-    /// Рябь в 2D: высота и скорость столбиков (пусто, пока вода спит).
-    height: Vec<f32>,
-    speed: Vec<f32>,
+    /// Рябь в 2D: столбики от края до края (спят, пока воду не тронули).
+    ripples: Ripples,
 }
 
 impl Still {
     /// Вода от `x.0` до `x.1` (и от `z.0` до `z.1` в 3D), от `bottom` до `level`.
     pub fn new(x: (f32, f32), z: Option<(f32, f32)>, bottom: f32, level: f32) -> Self {
         let order = |(a, b): (f32, f32)| (a.min(b), a.max(b));
+        let x = order(x);
+        // Столбиков ряби: по краям по одному.
+        let n = (((x.1 - x.0) / COLUMN).round() as usize).max(1);
         Still {
-            x: order(x),
+            x,
             z: z.map(order),
             bottom,
             level,
-            height: Vec::new(),
-            speed: Vec::new(),
+            ripples: Ripples::new(x.0, (x.1 - x.0) / n as f32, n + 1),
         }
     }
 
@@ -49,89 +44,33 @@ impl Still {
         self.level = level;
     }
 
-    /// Столбиков ряби: по краям по одному.
+    #[cfg(test)]
     fn columns(&self) -> usize {
-        (((self.x.1 - self.x.0) / COLUMN).round() as usize).max(1) + 1
-    }
-
-    fn column_x(&self, k: usize) -> f32 {
-        let n = self.columns() - 1;
-        self.x.0 + (self.x.1 - self.x.0) * k as f32 / n as f32
+        self.ripples.columns()
     }
 
     /// Рябь идёт (не спит).
     pub fn rippling(&self) -> bool {
-        !self.height.is_empty()
+        self.ripples.active()
     }
 
     /// Толкнуть поверхность в `x` со скоростью `speed` (вниз — меньше 0): упал герой,
     /// ящик, камень. Только у 2D-воды.
     pub fn splash(&mut self, x: f32, speed: f32) {
-        if self.z.is_some() || x < self.x.0 || x > self.x.1 || speed == 0.0 {
+        if self.z.is_some() || x < self.x.0 || x > self.x.1 {
             return;
         }
-        if self.height.is_empty() {
-            let n = self.columns();
-            self.height = vec![0.0; n];
-            self.speed = vec![0.0; n];
-        }
-        let n = self.columns() - 1;
-        let f = (x - self.x.0) / (self.x.1 - self.x.0) * n as f32;
-        let k = f.round() as usize;
-        // На три столбика: середина сильнее.
-        for (d, w) in [(-1isize, 0.25f32), (0, 0.5), (1, 0.25)] {
-            if let Some(i) = k.checked_add_signed(d).filter(|&i| i <= n) {
-                self.speed[i] += speed * w * 2.0;
-            }
-        }
+        self.ripples.splash(x, speed);
     }
 
     /// Шаг ряби на `dt` секунд.
     pub fn step(&mut self, dt: f32) {
-        if self.height.is_empty() || dt <= 0.0 {
-            return;
-        }
-        let dx = (self.x.1 - self.x.0) / (self.columns() - 1) as f32;
-        // Подшаги: волна за подшаг проходит не больше половины столбика.
-        let n = ((WAVE * dt / (0.5 * dx)).ceil() as usize).max(1);
-        let h = dt / n as f32;
-        let c2 = WAVE * WAVE / (dx * dx);
-        let last = self.height.len() - 1;
-        for _ in 0..n {
-            for i in 0..=last {
-                // У стенок волна отражается: сосед за краем — сам столбик.
-                let l = self.height[i.saturating_sub(1)];
-                let r = self.height[(i + 1).min(last)];
-                let y = self.height[i];
-                let a = c2 * (l + r - 2.0 * y) - SPRING * y - DAMP * self.speed[i];
-                self.speed[i] += a * h;
-            }
-            for i in 0..=last {
-                self.height[i] += self.speed[i] * h;
-            }
-        }
-        let calm = self
-            .height
-            .iter()
-            .zip(&self.speed)
-            .all(|(y, v)| y.abs() < QUIET && v.abs() < QUIET * 10.0);
-        if calm {
-            self.height.clear();
-            self.speed.clear();
-        }
+        self.ripples.step(dt, &|_| false);
     }
 
     /// Высота поверхности над `x` (с рябью).
     fn surface(&self, x: f32) -> f32 {
-        if self.height.is_empty() {
-            return self.level;
-        }
-        let n = self.columns() - 1;
-        let f = ((x - self.x.0) / (self.x.1 - self.x.0) * n as f32).clamp(0.0, n as f32);
-        let k = (f.floor() as usize).min(n.saturating_sub(1));
-        let t = f - k as f32;
-        let k1 = (k + 1).min(n);
-        self.level + self.height[k] * (1.0 - t) + self.height[k1] * t
+        self.level + self.ripples.offset(x)
     }
 
     /// Прямоугольник воды `[x0, y0, x1, y1]` для рисования в 2D без ряби (у 3D-воды —
@@ -148,21 +87,45 @@ impl Still {
     /// Вода для рисования в 2D: один прямоугольник, а пока идёт рябь — по столбику.
     pub fn rects(&self, out: &mut Vec<[f32; 4]>) {
         let Some(r) = self.rect() else { return };
-        if self.height.is_empty() {
+        if !self.ripples.active() {
             out.push(r);
             return;
         }
-        let n = self.columns() - 1;
-        let half = (self.x.1 - self.x.0) / n as f32 * 0.5;
-        for k in 0..=n {
-            let x = self.column_x(k);
-            let top = (self.level + self.height[k]).max(self.bottom);
+        let n = self.ripples.columns();
+        let half = (self.x.1 - self.x.0) / (n - 1) as f32 * 0.5;
+        for k in 0..n {
+            let x = self.ripples.column_x(k);
+            let top = (self.level + self.ripples.at(k)).max(self.bottom);
             out.push([
                 (x - half).max(self.x.0),
                 self.bottom,
                 (x + half).min(self.x.1),
                 top,
             ]);
+        }
+    }
+
+    /// Вода для рисования в 2D гладко (10.10): один срез, а пока идёт рябь — по срезу
+    /// между соседними столбиками, верх по их высотам.
+    pub fn slices(&self, out: &mut Vec<Slice>) {
+        let Some(r) = self.rect() else { return };
+        if !self.ripples.active() {
+            out.push(Slice {
+                x: [r[0], r[2]],
+                bottom: r[1],
+                top: [r[3], r[3]],
+                open: true,
+            });
+            return;
+        }
+        let top = |k: usize| (self.level + self.ripples.at(k)).max(self.bottom);
+        for k in 0..self.ripples.columns() - 1 {
+            out.push(Slice {
+                x: [self.ripples.column_x(k), self.ripples.column_x(k + 1)],
+                bottom: self.bottom,
+                top: [top(k), top(k + 1)],
+                open: true,
+            });
         }
     }
 
