@@ -43,6 +43,9 @@ const YMAX: usize = 25;
 const CUTS: usize = 26; // вырезов (10.18)
 const CUT_AT: usize = 27; // где они
 const SEA: usize = 28; // где раздел воды (10.19), 0 — воды нет
+/// Слово заголовка: где карта текущей воды (10.20) — раздел того же вида, приписанный
+/// следом при сборке кадра (0 — нет).
+pub const FLOW_WORD: usize = 29;
 /// Сколько раз луч может пройти вырез насквозь и искать землю дальше.
 pub const CUT_ROUNDS: u32 = 8;
 /// Шагов по пустоте одного выреза (шаг — расстояние до стенки).
@@ -258,8 +261,45 @@ impl TerrainRays {
         self.sea_words().map(Sea::from_words)
     }
 
-    /// Попадание луча в землю или в воду (что раньше) в момент `time`: на берегу вода
-    /// ниже земли — луч видит землю, над дном — воду.
+    /// Попадание луча в землю, текущую воду `flow` (10.20, карта высот верха воды) или
+    /// воду с волнами — что раньше, в том же порядке, что в шейдере.
+    pub fn hit_with_water(
+        &self,
+        flow: Option<&TerrainRays>,
+        from: [f32; 3],
+        dir: [f32; 3],
+        limit: f32,
+        time: f32,
+    ) -> Option<TerrainHit> {
+        let mut best = self.hit(from, dir, limit);
+        if let Some(f) = flow
+            && let Some(t) = f.field_ray(from, dir, best.map_or(limit, |g| g.t)).0
+        {
+            let p = [0, 1, 2].map(|k| from[k] + dir[k] * t);
+            let normal = f.normal(p[0], p[2]);
+            best = Some(TerrainHit {
+                t,
+                normal,
+                material: f.material_at(p, normal),
+            });
+        }
+        let near = best.map_or(limit, |h| h.t);
+        if let Some(words) = self.sea_words() {
+            let sea = Sea::from_words(words);
+            if let Some(t) = sea.ray(from, dir, near, time) {
+                let p = [0, 1, 2].map(|k| from[k] + dir[k] * t);
+                return Some(TerrainHit {
+                    t,
+                    normal: sea.normal(p[0], p[2], time, BLUR_PER_METER * t),
+                    material: words[1],
+                });
+            }
+        }
+        best
+    }
+
+    /// Попадание луча в землю или в воду с волнами (что раньше) в момент `time`: на
+    /// берегу вода ниже земли — луч видит землю, над дном — воду.
     pub fn hit_with_sea(
         &self,
         from: [f32; 3],
@@ -267,21 +307,7 @@ impl TerrainRays {
         limit: f32,
         time: f32,
     ) -> Option<TerrainHit> {
-        let ground = self.hit(from, dir, limit);
-        let Some(words) = self.sea_words() else {
-            return ground;
-        };
-        let sea = Sea::from_words(words);
-        let near = ground.map_or(limit, |g| g.t);
-        let Some(t) = sea.ray(from, dir, near, time) else {
-            return ground;
-        };
-        let p = [0, 1, 2].map(|k| from[k] + dir[k] * t);
-        Some(TerrainHit {
-            t,
-            normal: sea.normal(p[0], p[2], time, BLUR_PER_METER * t),
-            material: words[1],
-        })
+        self.hit_with_water(None, from, dir, limit, time)
     }
 
     /// Переписывает раздел там, где карта изменилась (10.17): высоты и маску точек кусков

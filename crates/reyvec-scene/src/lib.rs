@@ -3503,6 +3503,7 @@ pub use physics_desc::{
 };
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
+pub mod space_flow;
 pub mod space_logic;
 pub mod space_physics;
 mod tiles;

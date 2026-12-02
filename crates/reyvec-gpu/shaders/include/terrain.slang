@@ -14,6 +14,10 @@
 // высот в вырезе — луч идёт по пустоте до стенки (шаг — расстояние до неё): стенка под
 // картой высот — попадание, над ней — луч на воздухе ищет землю дальше.
 //
+// Текущая вода (10.20): слово 29 — где её карта высот (0 — нет): раздел того же вида,
+// что у земли (верх воды в мокрых точках, глубоко под землёй в сухих), луч по нему тот
+// же (`g_terrain_part`).
+//
 // Вода с волнами (10.19): слово 28 — где раздел воды (0 — нет): уровень, материал,
 // наибольшее отклонение от уровня, 5 пустых, 8 волн по 8 слов (направление x и z,
 // волновое число, частота, высота, острота, сдвиг фазы, длина). Сумма волн Герстнера,
@@ -40,6 +44,7 @@ static const uint TERRAIN_YMAX = 25;
 static const uint TERRAIN_CUTS = 26;
 static const uint TERRAIN_CUT_AT = 27;
 static const uint TERRAIN_SEA = 28;
+static const uint TERRAIN_FLOW = 29;
 static const uint TERRAIN_CUT_WORDS = 8;
 static const uint TERRAIN_CUT_ROUNDS = 8; // как rays::CUT_ROUNDS
 static const uint TERRAIN_CUT_STEPS = 64; // как rays::CUT_STEPS
@@ -56,9 +61,13 @@ bool terrain_on()
     return pc.scene[15] != 0;
 }
 
+// Какую карту высот читают функции ниже: 0 — землю, иначе — карту текущей воды
+// (10.20), которая лежит в разделе земли с этого места. Её проходит тот же луч.
+static uint g_terrain_part = 0;
+
 uint terrain_word(uint k)
 {
-    return pc.scene[pc.scene[15] + k];
+    return pc.scene[pc.scene[15] + g_terrain_part + k];
 }
 
 float terrain_float(uint k)
@@ -448,7 +457,8 @@ float sea_ray(float3 from, float3 dir, float limit, float time)
     return 0.5 * (lo + hi);
 }
 
-// Попадание луча в землю или в воду, что раньше (как TerrainRays::hit_with_sea):
+// Попадание луча в землю, текущую воду или воду с волнами, что раньше (как
+// TerrainRays::hit_with_water):
 // x — расстояние (−1 — мимо), y — материал; нормаль в `n`.
 float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
 {
@@ -462,6 +472,20 @@ float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
         float3 p = from + dir * t;
         n = terrain_normal_at(p);
         result = float2(t, float(terrain_material(p, n)));
+    }
+    uint flow = terrain_word(TERRAIN_FLOW);
+    if (flow != 0)
+    {
+        g_terrain_part = flow;
+        float tf = terrain_field_ray(from, dir, t >= 0.0 ? t : limit);
+        if (tf >= 0.0)
+        {
+            float3 p = from + dir * tf;
+            n = terrain_normal(p.x, p.z);
+            result = float2(tf, float(terrain_material(p, n)));
+            t = tf;
+        }
+        g_terrain_part = 0;
     }
     if (terrain_word(TERRAIN_SEA) != 0)
     {

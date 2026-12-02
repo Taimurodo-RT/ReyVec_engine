@@ -376,6 +376,7 @@ mod tests {
             glows: Vec::new(),
             still: Vec::new(),
             terrain: None,
+            flow: None,
         };
         let materials = [dull, glossy];
         let kept = |mirror, floor, materials: &[Material3]| {
@@ -423,6 +424,7 @@ mod tests {
             glows: Vec::new(),
             still: Vec::new(),
             terrain: None,
+            flow: None,
         };
         let mut with_sun = frame();
         assert_eq!(

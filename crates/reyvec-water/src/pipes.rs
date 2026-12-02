@@ -69,6 +69,11 @@ impl Pipes {
         self.ground.copy_from_slice(&ground[..n]);
     }
 
+    /// Высоты дна по клеткам.
+    pub fn ground(&self) -> &[f32] {
+        &self.ground
+    }
+
     pub fn ground_mut(&mut self) -> &mut [f32] {
         &mut self.ground
     }
