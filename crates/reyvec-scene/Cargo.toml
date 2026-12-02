@@ -23,6 +23,7 @@ reyvec-data.workspace = true
 reyvec-sdf.workspace = true
 # Вода (10.5): способы, вопрос «глубина и течение в точке».
 reyvec-water.workspace = true
+reyvec-terrain.workspace = true
 glam.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -1,0 +1,74 @@
+// Земля 2D (10.6б): холмы шумом, под ними камень, в толще пещеры.
+// В песочнице: N (сцены из файлов), выбрать этот файл.
+//
+// Что смотреть: край земли гладкий (без лесенки клеток), сверху кромка травы.
+// Герой бегает по холмам вверх и вниз, ящики и мяч скатываются по склонам.
+// Лампа над пещерой: земля отбрасывает тень.
+(
+    format: "reyvec-scene",
+    version: 1,
+    background: Lab,
+    ambient: "#4a505c",
+    lights: [
+        Sun(from: (0.4, 1.0), color: "#fff0d8", power: 0.7, reach: 0.5, size: 0.04),
+        Point(at: (1.2, 0.9), color: "#ffcf8a", power: 2.0, reach: 2.4, size: 0.04),
+    ],
+    earth: [
+        (
+            name: "холмы",
+            shape: Noise(
+                at: (-6.0, -1.6),
+                cell: 0.025,
+                size: (480, 120),
+                seed: 7,
+                ground: 0.55,
+                hills: 0.14,
+                hill_width: 110.0,
+                caves: 0.14,
+                stone_depth: 16,
+                sand: 3,
+            ),
+        ),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (-4.5, 1.0),
+            depth: 0.5,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, hp: 5),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.12, 0.2), corner: 0.04, color: "#3b5f8a"),
+                Circle(at: (0.0, 0.09), r: 0.05, color: "#e8c9a0"),
+            ],
+        ),
+        (
+            name: "ящик 1",
+            at: (-2.0, 1.2),
+            shadow: true,
+            body: (size: (0.16, 0.16)),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.16, 0.16), corner: 0.01, color: "#b07a3a")],
+        ),
+        (
+            name: "ящик 2",
+            at: (0.5, 1.3),
+            shadow: true,
+            body: (size: (0.12, 0.12), density: 0.6),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.12, 0.12), corner: 0.01, color: "#c08a48")],
+        ),
+        (
+            name: "мяч",
+            at: (2.5, 1.4),
+            shadow: true,
+            body: (size: (0.1, 0.1), round: true, density: 0.4, bounce: 0.5),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.05, color: "#d04848")],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (-6.1, 0.0), size: (0.2, 4.0)),
+                (at: (6.1, 0.0), size: (0.2, 4.0)),
+            ],
+        ),
+    ],
+)

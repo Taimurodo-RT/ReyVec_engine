@@ -175,6 +175,9 @@ pub struct SceneFile {
     /// Вода (10.5): водоёмы, каждый своим способом.
     #[serde(default)]
     pub water: Vec<WaterEntry>,
+    /// Земля (10.6): сетки вещества с гладким краем.
+    #[serde(default)]
+    pub earth: Vec<EarthEntry>,
     /// Папка файла сцены: от неё считаются пути к рисункам (5.5). В файле не пишется.
     #[serde(skip)]
     pub dir: Option<PathBuf>,
@@ -195,6 +198,53 @@ pub struct WaterEntry {
     #[serde(default = "default_water_depth")]
     pub depth: f64,
     pub method: reyvec_water::WaterDesc,
+}
+
+/// Земля в файле сцены (10.6): `(name: "холм", shape: Noise(at: ..., cell: 0.02, size:
+/// (400, 120), seed: 7))`. Способы задать сетку и их поля — [`reyvec_terrain::EarthDesc`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EarthEntry {
+    #[serde(default)]
+    pub name: String,
+    /// Глубина рисования, как у предметов. По умолчанию −0,1: за героем.
+    #[serde(default = "default_earth_depth")]
+    pub depth: f64,
+    /// Отбрасывает тень от источников света.
+    #[serde(default = "yes")]
+    pub shadow: bool,
+    /// Цвета веществ и кромки.
+    #[serde(default = "default_earth_color")]
+    pub earth: Hex,
+    #[serde(default = "default_stone_color")]
+    pub stone: Hex,
+    #[serde(default = "default_sand_color")]
+    pub sand: Hex,
+    #[serde(default = "default_edge_color")]
+    pub edge: Hex,
+    /// Толщина кромки, единицы сцены; 0 — без кромки.
+    #[serde(default = "default_edge_width")]
+    pub edge_width: f64,
+    pub shape: reyvec_terrain::EarthDesc,
+}
+
+fn default_earth_depth() -> f64 {
+    -0.1
+}
+fn default_earth_color() -> Hex {
+    Hex(Color::from_srgb8(122, 84, 52))
+}
+fn default_stone_color() -> Hex {
+    Hex(Color::from_srgb8(104, 106, 112))
+}
+fn default_sand_color() -> Hex {
+    Hex(Color::from_srgb8(214, 184, 120))
+}
+fn default_edge_color() -> Hex {
+    Hex(Color::from_srgb8(70, 128, 58))
+}
+fn default_edge_width() -> f64 {
+    0.012
 }
 
 fn default_water_color() -> Hex {
@@ -2999,6 +3049,25 @@ fn flatten_path(path: &BezPath, tolerance: f64) -> (Lines, Lines) {
 
 /// Форма фигуры сцены: белая (цвет даёт оттенок экземпляра), обводка с круглыми
 /// концами и углами.
+/// Белая форма по ключу: нарезается один раз, повторный запрос берёт готовую.
+pub(crate) fn cached_white_shape(
+    library: &mut ShapeLibrary,
+    cache: &mut ShapeCache,
+    key: String,
+    path: impl FnOnce() -> BezPath,
+    stroke: Option<f64>,
+) -> Result<ShapeId, String> {
+    cache.mark_used(&key);
+    if let Some(id) = cache.shapes.get(&key) {
+        return Ok(*id);
+    }
+    let id = library
+        .add(white_shape(path(), stroke))
+        .map_err(|e| format!("не удалось разбить на треугольники: {e}"))?;
+    cache.shapes.insert(key, id);
+    Ok(id)
+}
+
 fn white_shape(path: BezPath, stroke: Option<f64>) -> Shape {
     match stroke {
         Some(w) => Shape::stroke(

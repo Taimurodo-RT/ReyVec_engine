@@ -589,3 +589,58 @@ fn water_bench_scene_flows_and_draws() {
         .count();
     assert!(drawn > 150, "нарисовано {drawn}");
 }
+
+#[test]
+fn earth_hills_hold_hero_and_bodies() {
+    use reyvec_game::{Action, InputFrame};
+    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut lib = library();
+    let started = std::time::Instant::now();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let (cells, chunks) = w.earth_stats();
+    eprintln!(
+        "земля: клеток {cells}, кусков {chunks}, сборка {:.0} мс",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    assert_eq!(cells, 480 * 120);
+    assert!(chunks >= 8, "{chunks}");
+    // Глубоко внизу — камень, высоко над холмами — пусто.
+    let stone = (0..20).any(|k| {
+        w.earth_at([0.0, -1.59 + k as f32 * 0.025]) == Some(reyvec_terrain::Matter::Stone)
+    });
+    assert!(stone, "внизу нет камня");
+    assert_eq!(w.earth_at([0.0, 1.35]), Some(reyvec_terrain::Matter::Empty));
+    // Герой падает на землю и стоит на ней.
+    let t = run(&mut w, 0.0, 2.0);
+    let (body, _) = w.heroes()[0];
+    assert!(body.on_ground, "{body:?}");
+    let ground = body.pos[1];
+    assert!(ground > -1.0 && ground < 1.0, "{body:?}");
+    // Бежит вправо по холмам: вверх и вниз, не застревая.
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    let started = std::time::Instant::now();
+    let t = run(&mut w, t, 4.0);
+    let step_ms = started.elapsed().as_secs_f64() * 1000.0 / 240.0;
+    let (after, _) = w.heroes()[0];
+    eprintln!("герой: {body:?} → {after:?}, шаг {step_ms:.2} мс");
+    assert!(after.pos[0] - body.pos[0] > 3.0, "{body:?} → {after:?}");
+    // Ящики и мяч лежат на земле, а не провалились.
+    w.set_input(InputFrame::new(&[], &[]));
+    run(&mut w, t, 3.0);
+    for name in ["ящик 1", "ящик 2", "мяч"] {
+        let p = place(&mut w, name);
+        assert!(p.at[1] > -1.0, "{name} провалился: {:?}", p.at);
+        let below = w.earth_at([p.at[0] as f32, p.at[1] as f32 - 0.12]);
+        assert!(below.is_some_and(|m| m.solid()), "{name} висит: {:?}", p.at);
+    }
+    // Земля рисуется: заливки и кромки кусков.
+    let scene = w.snapshot();
+    let drawn = scene
+        .items
+        .iter()
+        .filter(|i| matches!(i, SceneItem::Shape(_)))
+        .count();
+    assert!(drawn >= chunks * 2, "нарисовано {drawn}");
+}
