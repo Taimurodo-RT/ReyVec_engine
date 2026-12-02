@@ -41,7 +41,7 @@ use egui::{Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::edit::Place;
 use reyvec_ui::model::{Element, Kind};
-use reyvec_ui::{Texts, UiDraw, UiScreen};
+use reyvec_ui::{QuadKind, Texts, UiDraw, UiScreen};
 
 use super::explorer::{Glyph, chevron, named_icon};
 use super::theme::*;
@@ -205,7 +205,7 @@ enum Dialog {
     /// экранов в них.
     Open {
         find: String,
-        files: Vec<(PathBuf, Vec<String>)>,
+        files: Vec<(PathBuf, Vec<Shot>)>,
     },
     /// «Создать»: имя файла, папка в проекте, что не так.
     Create {
@@ -739,8 +739,8 @@ impl UiScreens {
                         files: project_rui_files(&project)
                             .into_iter()
                             .map(|f| {
-                                let names = screen_names(&project.join(&f));
-                                (f, names)
+                                let shots = shots(&project.join(&f));
+                                (f, shots)
                             })
                             .collect(),
                     });
@@ -993,7 +993,12 @@ impl UiScreens {
         };
         let mut keep = true;
         let modal = egui::Modal::new(egui::Id::unique("ui-dialog")).show(ctx, |ui| {
-            ui.set_width(560.0);
+            // «Открыть» шире: в строку встают четыре снимка экранов.
+            ui.set_width(if matches!(dialog, Dialog::Open { .. }) {
+                680.0
+            } else {
+                560.0
+            });
             keep = match &mut dialog {
                 Dialog::Open { find, files } => self.open_dialog(ui, &project, find, files),
                 Dialog::Create { name, folder, note } => {
@@ -1022,7 +1027,7 @@ impl UiScreens {
         ui: &mut Ui,
         project: &Path,
         find: &mut String,
-        files: &[(PathBuf, Vec<String>)],
+        files: &[(PathBuf, Vec<Shot>)],
     ) -> bool {
         ui.label(RichText::new("Открыть экран").size(FONT_TITLE).color(TEXT));
         ui.label(
@@ -1045,21 +1050,23 @@ impl UiScreens {
         let mut chosen: Option<(PathBuf, String, Option<String>)> = None;
         let mut new_screen = false;
         egui::ScrollArea::vertical()
-            .max_height(420.0)
+            .max_height(560.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let mut folder: Option<&Path> = None;
-                let shown: Vec<&(PathBuf, Vec<String>)> = files
+                let shown: Vec<&(PathBuf, Vec<Shot>)> = files
                     .iter()
-                    .filter(|(f, names)| {
+                    .filter(|(f, shots)| {
                         f.to_string_lossy().to_lowercase().contains(&needle)
-                            || names.iter().any(|n| n.to_lowercase().contains(&needle))
+                            || shots
+                                .iter()
+                                .any(|s| s.name.to_lowercase().contains(&needle))
                     })
                     .collect();
                 if shown.is_empty() {
                     ui.label(RichText::new("Файлов .rui не нашлось").color(MUTED));
                 }
-                for (rel, names) in shown {
+                for (rel, shots) in shown {
                     let parent = rel.parent().unwrap_or(Path::new(""));
                     if folder != Some(parent) {
                         folder = Some(parent);
@@ -1092,37 +1099,26 @@ impl UiScreens {
                             chosen = Some((project.join(parent), file.clone(), None));
                         }
                     });
-                    for n in names {
-                        let on = this.is_some_and(|(_, s)| s.as_deref() == Some(n.as_str()));
-                        ui.horizontal(|ui| {
-                            ui.add_space(INDENT + GAP_L);
-                            if ui
-                                .selectable_label(on, n.as_str())
-                                .on_hover_text(format!("Экран {n} из {file}"))
+                    // Экраны файла плитками со снимком, как модели в «Ассетах».
+                    ui.horizontal_wrapped(|ui| {
+                        for shot in shots {
+                            let on = this.is_some_and(|(_, s)| s.as_deref() == Some(&shot.name));
+                            if shot_tile(ui, shot, on)
+                                .on_hover_text(format!("Экран {} из {file}", shot.name))
                                 .clicked()
                             {
-                                chosen =
-                                    Some((project.join(parent), file.clone(), Some(n.clone())));
+                                chosen = Some((
+                                    project.join(parent),
+                                    file.clone(),
+                                    Some(shot.name.clone()),
+                                ));
                             }
-                        });
-                    }
-                    if this.is_some() {
-                        ui.horizontal(|ui| {
-                            ui.add_space(INDENT + GAP_L);
-                            if named_icon(
-                                ui,
-                                Glyph::Plus,
-                                SMALL_ICON,
-                                "Новый экран",
-                                "Пустой экран в конце этого файла",
-                                true,
-                            )
-                            .clicked()
-                            {
-                                new_screen = true;
-                            }
-                        });
-                    }
+                        }
+                        // У открытого файла последняя плитка — новый пустой экран.
+                        if this.is_some() && new_tile(ui).clicked() {
+                            new_screen = true;
+                        }
+                    });
                 }
             });
         if let Some((dir, file, screen)) = chosen {
@@ -2778,6 +2774,156 @@ fn screen_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Экран файла для окна «Открыть»: имя и снимок — прямоугольники и буквы экрана,
+/// разложенного под 1920×1080, в долях окна (левый, верхний, правый, нижний), цвет и
+/// скругление в долях ширины. Пустой снимок — файл не разобрать.
+struct Shot {
+    name: String,
+    quads: Vec<([f32; 4], Color32, f32)>,
+}
+
+/// Размер снимка в окне «Открыть».
+const SHOT: egui::Vec2 = egui::Vec2::new(144.0, 81.0);
+
+/// Снимки экранов файла: файл разбирается один раз, каждый экран показывается, его
+/// появление доигрывается до конца, и прямоугольники списка рисования запоминаются.
+fn shots(path: &Path) -> Vec<Shot> {
+    let names = screen_names(path);
+    let loaded = match (path.parent(), path.file_name()) {
+        (Some(dir), Some(file)) => load(dir, &file.to_string_lossy()).ok(),
+        _ => None,
+    };
+    let Some((mut screen, ..)) = loaded else {
+        return names
+            .into_iter()
+            .map(|name| Shot {
+                name,
+                quads: Vec::new(),
+            })
+            .collect();
+    };
+    const SIZE: [f32; 2] = [1920.0, 1080.0];
+    names
+        .into_iter()
+        .map(|name| {
+            screen.show(&name);
+            screen.draw(SIZE);
+            for _ in 0..100 {
+                if !screen.advance(0.1) {
+                    break;
+                }
+            }
+            let quads = screen
+                .draw(SIZE)
+                .quads
+                .iter()
+                .filter_map(|q| {
+                    let radius = match q.kind {
+                        QuadKind::Block { radius, .. } => radius,
+                        QuadKind::Image { radius, .. } => radius,
+                        QuadKind::Glyph { .. } => 0.0,
+                        QuadKind::Shadow { .. } | QuadKind::Effect { .. } => return None,
+                    };
+                    let color = match q.kind {
+                        QuadKind::Image { .. } => [0.25, 0.27, 0.32, q.color[3]],
+                        _ => q.color,
+                    };
+                    let [l, t, r, b] = q.rect;
+                    let [cl, ct, cr, cb] = q.clip;
+                    let rect = [l.max(cl), t.max(ct), r.min(cr), b.min(cb)];
+                    (rect[2] > rect[0] && rect[3] > rect[1] && color[3] > 0.01).then(|| {
+                        let c = egui::Rgba::from_rgba_unmultiplied(
+                            color[0], color[1], color[2], color[3],
+                        );
+                        (
+                            [
+                                rect[0] / SIZE[0],
+                                rect[1] / SIZE[1],
+                                rect[2] / SIZE[0],
+                                rect[3] / SIZE[1],
+                            ],
+                            Color32::from(c),
+                            radius / SIZE[0],
+                        )
+                    })
+                })
+                .collect();
+            Shot { name, quads }
+        })
+        .collect()
+}
+
+/// Плитка экрана: снимок и имя под ним. Выбранная (открытый экран) обведена.
+fn shot_tile(ui: &mut Ui, shot: &Shot, on: bool) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(SHOT + vec2(8.0, 30.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &shot.name));
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, RADIUS_S, SELECT_BG);
+    } else if r.hovered() {
+        p.rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let pic = Rect::from_min_size(rect.min + vec2(4.0, 4.0), SHOT);
+    p.rect_filled(pic, 3, Color32::from_rgb(14, 16, 21));
+    let clip = p.with_clip_rect(pic);
+    for (q, color, radius) in &shot.quads {
+        let r = Rect::from_min_max(
+            pos2(pic.left() + q[0] * SHOT.x, pic.top() + q[1] * SHOT.y),
+            pos2(pic.left() + q[2] * SHOT.x, pic.top() + q[3] * SHOT.y),
+        );
+        clip.rect_filled(r, radius * SHOT.x, *color);
+    }
+    if shot.quads.is_empty() {
+        p.text(
+            pic.center(),
+            egui::Align2::CENTER_CENTER,
+            "нет снимка",
+            egui::FontId::proportional(FONT_SMALL),
+            MUTED,
+        );
+    }
+    p.rect_stroke(
+        pic,
+        3,
+        Stroke::new(1.0, if on { ACCENT } else { BORDER }),
+        StrokeKind::Outside,
+    );
+    p.text(
+        pos2(rect.center().x, pic.bottom() + 13.0),
+        egui::Align2::CENTER_CENTER,
+        &shot.name,
+        egui::FontId::proportional(FONT_BODY),
+        if on { Color32::WHITE } else { TEXT },
+    );
+    r
+}
+
+/// Плитка «Новый экран»: плюс на месте снимка.
+fn new_tile(ui: &mut Ui) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(SHOT + vec2(8.0, 30.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Новый экран"));
+    let p = ui.painter();
+    if r.hovered() {
+        p.rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let pic = Rect::from_min_size(rect.min + vec2(4.0, 4.0), SHOT);
+    p.rect_stroke(pic, 3, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    let color = if r.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT_DIM
+    };
+    super::explorer::paint_glyph(p, pic.center(), Glyph::Plus, color);
+    p.text(
+        pos2(rect.center().x, pic.bottom() + 13.0),
+        egui::Align2::CENTER_CENTER,
+        "Новый экран",
+        egui::FontId::proportional(FONT_BODY),
+        TEXT_DIM,
+    );
+    r.on_hover_text("Пустой экран в конце этого файла")
+}
+
 /// Значок файла в окне «Открыть».
 fn paint_file(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
@@ -2964,6 +3110,26 @@ mod tests {
         assert_eq!(id_arg("play"), "play");
         assert_eq!(id_arg("новая игра"), "\"новая игра\"");
         assert_eq!(id_arg("1st"), "\"1st\"");
+    }
+
+    /// И.11е: в «Открыть» у каждого экрана снимок — прямоугольники и буквы экрана.
+    #[test]
+    fn open_dialog_has_shots_of_every_screen() {
+        let shots = shots(&project().join("ui/demo.rui"));
+        let names: Vec<&str> = shots.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Demo", "Settings", "Inventory"]);
+        for s in &shots {
+            assert!(s.quads.len() > 20, "{}: {}", s.name, s.quads.len());
+            assert!(
+                s.quads
+                    .iter()
+                    .all(|(q, ..)| q[0] < q[2] && q[1] < q[3] && q[2] > -0.5 && q[0] < 1.5),
+                "{}",
+                s.name
+            );
+        }
+        // Разные экраны — разные снимки.
+        assert_ne!(shots[0].quads.len(), shots[1].quads.len());
     }
 
     /// Вкладки: файлы открываются рядом, повторное открытие не плодит вкладку, закрытие
