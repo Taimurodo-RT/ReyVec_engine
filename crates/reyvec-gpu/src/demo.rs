@@ -356,6 +356,11 @@ impl UserFiles {
 /// Отладочный показ 3D берёт тела не дальше стольких метров от камеры (9.19).
 const SPACE_DEBUG_RADIUS: f32 = 25.0;
 
+/// Взрыв Y (10.17): как далеко взгляд ищет землю, радиус и глубина воронки, м.
+const BLAST_REACH: f32 = 120.0;
+const CRATER_RADIUS: f32 = 2.5;
+const CRATER_DEPTH: f32 = 1.2;
+
 impl DemoScene {
     /// Название для панели и лога.
     pub fn title(self) -> &'static str {
@@ -2071,13 +2076,47 @@ impl Demo {
         self.space_error.as_deref()
     }
 
-    /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Возвращает,
-    /// сколько тел задело (`None` — в сцене нет физики).
+    /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Если камера
+    /// смотрит на землю картой высот не дальше [`BLAST_REACH`] (10.17), взрыв — там, где
+    /// взгляд встретил землю, и оставляет воронку. Возвращает, сколько тел задело
+    /// (`None` — в сцене нет ни физики, ни земли).
     pub fn space_blast(&mut self) -> Option<usize> {
-        let physics = self.space_physics.as_ref()?;
         let c = &self.space_camera;
-        let at = c.eye + c.forward() * 2.0;
-        Some(physics.blast(at.to_array(), 2.0, 8.0))
+        let (eye, dir) = (c.eye, c.forward());
+        let ground = self
+            .space
+            .terrain_rays()
+            .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
+        let Some(t) = ground else {
+            let physics = self.space_physics.as_ref()?;
+            let at = eye + dir * 2.0;
+            return Some(physics.blast(at.to_array(), 2.0, 8.0));
+        };
+        let at = eye + dir * t;
+        self.space_edit_terrain(reyvec_terrain::TerrainEdit::Crater {
+            at: [at.x, at.z],
+            radius: CRATER_RADIUS,
+            depth: CRATER_DEPTH,
+        });
+        // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
+        let from = at + glam::Vec3::Y * 0.5;
+        Some(
+            self.space_physics
+                .as_ref()
+                .map_or(0, |p| p.blast(from.to_array(), CRATER_RADIUS * 1.6, 8.0)),
+        )
+    }
+
+    /// Правка земли сцены «3D» (10.17): у себя (лучи — только задетые куски) и в потоке
+    /// физики. Возвращает, изменилась ли земля.
+    pub fn space_edit_terrain(&mut self, edit: reyvec_terrain::TerrainEdit) -> bool {
+        if !self.space.edit_terrain(&edit) {
+            return false;
+        }
+        if let Some(p) = self.space_physics.as_ref() {
+            p.edit_terrain(edit);
+        }
+        true
     }
 
     /// Человечек в сцене «3D» (9.17, клавиша U): встать там, где камера, или уйти в
@@ -4504,6 +4543,11 @@ impl Demo {
                         // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр
                         // и замедление — тоже. Здесь только места между двумя шагами.
                         physics.set_clock(f64::from(time));
+                        // Правки земли из скриптов (10.17): поток уже перестроил свою
+                        // физику, рисование повторяет их у себя.
+                        for edit in physics.take_terrain_edits() {
+                            self.space.edit_terrain(&edit);
+                        }
                         let places = physics.places(f64::from(time));
                         self.space.frame_with(time, &places)
                     }

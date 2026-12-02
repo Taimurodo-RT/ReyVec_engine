@@ -184,7 +184,7 @@ impl HeightMap {
         [w as f32 * self.step, h as f32 * self.step]
     }
 
-    fn point_xz(&self, gi: usize, gj: usize) -> [f32; 2] {
+    pub(crate) fn point_xz(&self, gi: usize, gj: usize) -> [f32; 2] {
         [
             self.origin[0] + gi as f32 * self.step,
             self.origin[1] + gj as f32 * self.step,
@@ -312,7 +312,7 @@ impl HeightMap {
     }
 
     /// Точки сетки ближе `radius` к (x, z).
-    fn points_near(&self, x: f32, z: f32, radius: f32) -> Vec<(usize, usize)> {
+    pub(crate) fn points_near(&self, x: f32, z: f32, radius: f32) -> Vec<(usize, usize)> {
         let [w, h] = self.points();
         let r = radius.max(0.0);
         let lo = |v: f32, o: f32| (((v - r - o) / self.step).floor().max(0.0)) as usize;
