@@ -109,7 +109,7 @@ fn default_sand() -> usize {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChunkShape {
     /// Заливка: выпуклые многоугольники (полосы целых клеток и срезанные клетки края).
-    pub fill: Vec<Vec<[f32; 2]>>,
+    pub fill: Vec<(Matter, Vec<[f32; 2]>)>,
     /// Кромка: ломаные по краю земли, упрощённые (точки не дальше допуска от края).
     pub edges: Vec<Vec<[f32; 2]>>,
 }
@@ -330,6 +330,27 @@ impl Earth2D {
         n as f32 * 0.25
     }
 
+    /// Вещество для заливки клетки: своё, если клетка твёрдая, иначе первого твёрдого
+    /// соседа (срезанный край пустой клетки рядом с камнем — камень).
+    fn matter_near(&self, i: usize, j: usize) -> Matter {
+        let (i, j) = (i.min(self.w - 1), j.min(self.h - 1));
+        let here = self.get(i, j);
+        if here.solid() {
+            return here;
+        }
+        let near = [
+            (i.wrapping_sub(1), j),
+            (i + 1, j),
+            (i, j.wrapping_sub(1)),
+            (i, j + 1),
+        ];
+        near.into_iter()
+            .filter(|&(x, y)| x < self.w && y < self.h)
+            .map(|(x, y)| self.get(x, y))
+            .find(|m| m.solid())
+            .unwrap_or(Matter::Earth)
+    }
+
     /// Вид куска `c` (номер `cj * chunks_x + ci`).
     pub fn chunk_shape(&self, c: usize) -> ChunkShape {
         let (ci, cj) = (c % self.chunks[0], c / self.chunks[0]);
@@ -339,30 +360,54 @@ impl Earth2D {
         let pos = |i: f32, j: f32| [self.origin[0] + i * cs, self.origin[1] + j * cs];
         let mut shape = ChunkShape::default();
         let mut segments: Vec<([f32; 2], [f32; 2])> = Vec::new();
+        // Полосы прошлого ряда: (начало, конец, вещество) → номер в заливке. Полоса той
+        // же ширины и вещества рядом выше продолжает прямоугольник вверх.
+        let mut below: HashMap<(usize, usize, Matter), usize> = HashMap::new();
         for j in j0..j1 {
-            // Целые клетки подряд — одна полоса.
-            let mut run: Option<usize> = None;
+            let mut here = HashMap::new();
+            // Целые клетки подряд одного вещества — одна полоса.
+            let mut run: Option<(usize, Matter)> = None;
             for i in i0..=i1 {
                 let full = i < i1
                     && self.corner(i, j) >= 0.5
                     && self.corner(i + 1, j) >= 0.5
                     && self.corner(i + 1, j + 1) >= 0.5
                     && self.corner(i, j + 1) >= 0.5;
-                match (full, run) {
-                    (true, None) => run = Some(i),
-                    (false, Some(s)) => {
+                let matter = if full {
+                    self.matter_near(i, j)
+                } else {
+                    Matter::Empty
+                };
+                if let Some((s, m)) = run
+                    && (!full || m != matter)
+                {
+                    let y1 = pos(0.0, j as f32 + 1.0)[1];
+                    if let Some(&k) = below.get(&(s, i, m)) {
+                        let r = &mut shape.fill[k].1;
+                        r[2][1] = y1;
+                        r[3][1] = y1;
+                        here.insert((s, i, m), k);
+                    } else {
                         let (a, b) = (s as f32, i as f32);
-                        let (y0, y1) = (j as f32, j as f32 + 1.0);
-                        shape
-                            .fill
-                            .push(vec![pos(a, y0), pos(b, y0), pos(b, y1), pos(a, y1)]);
-                        run = None;
+                        let y0 = j as f32;
+                        here.insert((s, i, m), shape.fill.len());
+                        shape.fill.push((
+                            m,
+                            vec![pos(a, y0), pos(b, y0), pos(b, y0 + 1.0), pos(a, y0 + 1.0)],
+                        ));
                     }
-                    _ => {}
+                    run = None;
                 }
-                if full || i == i1 {
+                if full {
+                    if run.is_none() {
+                        run = Some((i, matter));
+                    }
                     continue;
                 }
+                if i == i1 {
+                    continue;
+                }
+                let matter = self.matter_near(i, j);
                 // Клетка края: срезанный многоугольник и отрезки кромки.
                 let v = [
                     self.corner(i, j),
@@ -396,11 +441,10 @@ impl Earth2D {
                         let (prev, next) = ((k + 3) % 4, (k + 1) % 4);
                         let a = cross(prev, k);
                         let b = cross(k, next);
-                        shape.fill.push(vec![
-                            pos(a[0], a[1]),
-                            pos(p[k][0], p[k][1]),
-                            pos(b[0], b[1]),
-                        ]);
+                        shape.fill.push((
+                            matter,
+                            vec![pos(a[0], a[1]), pos(p[k][0], p[k][1]), pos(b[0], b[1])],
+                        ));
                         segments.push((pos(b[0], b[1]), pos(a[0], a[1])));
                     }
                     continue;
@@ -423,7 +467,7 @@ impl Earth2D {
                     poly.pop();
                 }
                 if poly.len() >= 3 {
-                    shape.fill.push(poly);
+                    shape.fill.push((matter, poly));
                 }
                 // Кромка: из точки, где земля кончается, в точку, где начинается (земля
                 // слева по ходу — так у всех отрезков одно направление).
@@ -443,6 +487,7 @@ impl Earth2D {
                     }
                 }
             }
+            below = here;
         }
         // Срез точно по углу клетки даёт отрезок нулевой длины.
         segments.retain(|(a, b)| !close(*a, *b, cs));
@@ -599,11 +644,11 @@ mod tests {
         lines.extend(vec!["####################".to_string(); 4]);
         let e = Earth2D::from_picture((0.0, 0.0), 0.1, &lines).expect("рисунок");
         let s = e.chunk_shape(0);
-        let filled: f32 = s.fill.iter().map(|p| area(p)).sum();
+        let filled: f32 = s.fill.iter().map(|(_, p)| area(p)).sum();
         // Край — по середине между рядом земли и рядом пустоты: ровно 4 ряда.
         assert!((filled - 2.0 * 0.4).abs() < 1e-4, "{filled}");
         assert!(
-            s.fill.iter().all(|p| area(p) > 0.0),
+            s.fill.iter().all(|(_, p)| area(p) > 0.0),
             "многоугольники против часовой"
         );
         assert_eq!(s.edges.len(), 1, "{:?}", s.edges);
@@ -612,6 +657,21 @@ mod tests {
         assert!(edge.iter().all(|p| (p[1] - 0.4).abs() < 1e-5));
         // Земля слева по ходу кромки: кромка идёт справа налево.
         assert!(edge[0][0] > edge[1][0]);
+    }
+
+    #[test]
+    fn full_rows_merge_into_rectangles_by_matter() {
+        // Две строки пусто, сверху три ряда земли, под ними три ряда камня.
+        let mut lines = vec!["..........".to_string(); 2];
+        lines.extend(vec!["##########".to_string(); 3]);
+        lines.extend(vec!["%%%%%%%%%%".to_string(); 3]);
+        let e = Earth2D::from_picture((0.0, 0.0), 1.0, &lines).expect("рисунок");
+        let s = e.chunk_shape(0);
+        let of = |m: Matter| s.fill.iter().filter(|(k, _)| *k == m).count();
+        assert_eq!(of(Matter::Stone), 1, "{:?}", s.fill);
+        assert_eq!(of(Matter::Earth), 1, "{:?}", s.fill);
+        let total: f32 = s.fill.iter().map(|(_, p)| area(p)).sum();
+        assert!((total - 60.0).abs() < 1e-4, "{total}");
     }
 
     #[test]

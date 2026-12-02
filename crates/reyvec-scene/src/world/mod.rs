@@ -39,6 +39,7 @@ mod phys;
 
 mod debug;
 mod draw;
+mod earth;
 mod parts;
 mod physics;
 mod places;
@@ -238,6 +239,7 @@ impl SceneWorld {
         if !file.water.is_empty() {
             spawner.units()?;
         }
+        spawner.earth(&file.earth)?;
         let entities = spawner.entities;
         world.insert_resource(WaterRes::new(&file.water)?);
         {

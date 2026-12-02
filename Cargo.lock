@@ -3583,6 +3583,7 @@ dependencies = [
  "reyvec-sdf",
  "reyvec-story",
  "reyvec-svg",
+ "reyvec-terrain",
  "reyvec-vector",
  "reyvec-water",
  "ron",
