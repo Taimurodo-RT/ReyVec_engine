@@ -258,6 +258,7 @@ fn role_path<'a>(look: &Look, shape: &'a ChunkShape, role: usize) -> Option<Role
         let polys: Vec<&Vec<[f32; 2]>> = shape
             .fill
             .iter()
+            .chain(&shape.overlay)
             .filter(|(m, _)| *m == matter)
             .map(|(_, p)| p)
             .collect();
