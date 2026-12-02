@@ -113,6 +113,9 @@ pub struct ChunkShape {
     pub fill: Vec<(Matter, Vec<[f32; 2]>)>,
     /// Кромка: ломаные по краю земли, упрощённые (точки не дальше допуска от края).
     pub edges: Vec<Vec<[f32; 2]>>,
+    /// Только для рисования: выпуклые многоугольники вещества поверх заливки на
+    /// границе двух веществ (твёрдое их не берёт — под ними и так заливка).
+    pub overlay: Vec<(Matter, Vec<[f32; 2]>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -473,6 +476,37 @@ impl Earth2D {
         n as f32 * 0.25
     }
 
+    /// Доля вещества `m` в углу клеток `(ci, cj)`: сколько из четырёх клеток вокруг из
+    /// него. За краем сетки — как у ближней клетки.
+    fn matter_corner(&self, m: Matter, ci: usize, cj: usize) -> f32 {
+        let mut n = 0;
+        for (di, dj) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let i = (ci + di).saturating_sub(1).min(self.w - 1);
+            let j = (cj + dj).saturating_sub(1).min(self.h - 1);
+            if self.get(i, j) == m {
+                n += 1;
+            }
+        }
+        n as f32 * 0.25
+    }
+
+    /// Твёрдые вещества среди клеток i − 1 … i + 1, j − 1 … j + 1 (их читают углы клетки)
+    /// по порядку рисования: камень внизу, на нём земля, сверху песок.
+    fn matters_around(&self, i: usize, j: usize) -> Vec<Matter> {
+        let mut seen = [false; 4];
+        for dj in 0..3 {
+            for di in 0..3 {
+                let x = (i + di).saturating_sub(1).min(self.w - 1);
+                let y = (j + dj).saturating_sub(1).min(self.h - 1);
+                seen[self.get(x, y) as usize] = true;
+            }
+        }
+        [Matter::Stone, Matter::Earth, Matter::Sand]
+            .into_iter()
+            .filter(|&m| seen[m as usize])
+            .collect()
+    }
+
     /// Вещество для заливки клетки: своё, если клетка твёрдая, иначе первого твёрдого
     /// соседа (срезанный край пустой клетки рядом с камнем — камень).
     fn matter_near(&self, i: usize, j: usize) -> Matter {
@@ -511,16 +545,64 @@ impl Earth2D {
             // Целые клетки подряд одного вещества — одна полоса.
             let mut run: Option<(usize, Matter)> = None;
             for i in i0..=i1 {
-                let full = i < i1
+                let solid = i < i1
                     && self.corner(i, j) >= 0.5
                     && self.corner(i + 1, j) >= 0.5
                     && self.corner(i + 1, j + 1) >= 0.5
                     && self.corner(i, j + 1) >= 0.5;
-                let matter = if full {
-                    self.matter_near(i, j)
+                // Углы клетки читают клетки i − 1 … i + 1: разные вещества среди них —
+                // граница веществ, она строится так же гладко, как край (ниже).
+                let mixed = if solid {
+                    self.matters_around(i, j)
                 } else {
-                    Matter::Empty
+                    Vec::new()
                 };
+                let full = solid;
+                let matter = match mixed.first() {
+                    Some(&m) if mixed.len() > 1 => m,
+                    _ if full => self.matter_near(i, j),
+                    _ => Matter::Empty,
+                };
+                if mixed.len() > 1 {
+                    // Граница веществ: клетка — полосой нижнего вещества, а следующие
+                    // ложатся поверх срезом по своей доле в углах (порог 0,5), так же
+                    // гладко, как край земли.
+                    let p = [
+                        [i as f32, j as f32],
+                        [i as f32 + 1.0, j as f32],
+                        [i as f32 + 1.0, j as f32 + 1.0],
+                        [i as f32, j as f32 + 1.0],
+                    ];
+                    for &m in &mixed[1..] {
+                        let v = [
+                            self.matter_corner(m, i, j),
+                            self.matter_corner(m, i + 1, j),
+                            self.matter_corner(m, i + 1, j + 1),
+                            self.matter_corner(m, i, j + 1),
+                        ];
+                        let mut poly = Vec::with_capacity(6);
+                        for k in 0..4 {
+                            let n = (k + 1) % 4;
+                            if v[k] >= 0.5 {
+                                poly.push(pos(p[k][0], p[k][1]));
+                            }
+                            if (v[k] >= 0.5) != (v[n] >= 0.5) {
+                                let t = ((0.5 - v[k]) / (v[n] - v[k])).clamp(0.0, 1.0);
+                                poly.push(pos(
+                                    p[k][0] + (p[n][0] - p[k][0]) * t,
+                                    p[k][1] + (p[n][1] - p[k][1]) * t,
+                                ));
+                            }
+                        }
+                        poly.dedup_by(|a, b| close(*a, *b, cs));
+                        if poly.len() > 1 && close(poly[0], poly[poly.len() - 1], cs) {
+                            poly.pop();
+                        }
+                        if poly.len() >= 3 {
+                            shape.overlay.push((m, poly));
+                        }
+                    }
+                }
                 if let Some((s, m)) = run
                     && (!full || m != matter)
                 {
@@ -761,6 +843,34 @@ mod tests {
         assert!(edge.iter().all(|p| (p[1] - 0.4).abs() < 1e-5));
         // Земля слева по ходу кромки: кромка идёт справа налево.
         assert!(edge[0][0] > edge[1][0]);
+    }
+
+    #[test]
+    fn matter_border_is_cut_like_the_edge() {
+        // Земля над камнем ступеньками в клетку: граница веществ — срезы поверх заливки,
+        // а не лесенка; твёрдое (заливка) — без дыр.
+        let lines: Vec<String> = [
+            "##########",
+            "##########",
+            "######%%%%",
+            "###%%%%%%%",
+            "%%%%%%%%%%",
+        ]
+        .map(String::from)
+        .to_vec();
+        let e = Earth2D::from_picture((0.0, 0.0), 1.0, &lines).expect("рисунок");
+        let s = e.chunk_shape(0);
+        let total: f32 = s.fill.iter().map(|(_, p)| area(p)).sum();
+        assert!((total - 50.0).abs() < 1e-4, "{total}");
+        assert!(!s.overlay.is_empty());
+        assert!(s.overlay.iter().all(|(m, _)| *m == Matter::Earth));
+        let slanted = s.overlay.iter().any(|(_, p)| {
+            (0..p.len()).any(|k| {
+                let (a, b) = (p[k], p[(k + 1) % p.len()]);
+                (a[0] - b[0]).abs() > 1e-4 && (a[1] - b[1]).abs() > 1e-4
+            })
+        });
+        assert!(slanted, "граница земли и камня косая: {:?}", s.overlay);
     }
 
     #[test]
