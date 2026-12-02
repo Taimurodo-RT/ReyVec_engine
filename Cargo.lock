@@ -3610,6 +3610,7 @@ dependencies = [
  "gltf",
  "image",
  "kurbo",
+ "reyvec-terrain",
  "ron",
  "serde",
  "thiserror 2.0.21",

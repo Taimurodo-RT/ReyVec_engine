@@ -192,6 +192,12 @@ jobs:
           # 2.5D-вид с полем уровня (7.18в): поле печётся до первого кадра.
           ./target/debug/reyvec-sandbox --validation --snapshot "$RUNNER_TEMP/level-field.png" --time 1.5 --size 800x450 --level-view field
           test -s "$RUNNER_TEMP/level-field.png"
+          # Земля картой высот (10.13): холмы грубой сеткой, снимок в журнал.
+          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/hills.ron --snapshot "$RUNNER_TEMP/hills.png" --time 1.0 --size 640x360
+          test -s "$RUNNER_TEMP/hills.png"
+          echo "--- PNG hills ---"
+          base64 -w 4000 "$RUNNER_TEMP/hills.png"
+          echo "--- конец PNG ---"
           xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/snapshot-check.sh ./target/debug/reyvec-sandbox
           # Камера мышью: колесо приближает, перетаскивание двигает (два снимка F12 разные).
           xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/camera-check.sh ./target/debug/reyvec-sandbox
