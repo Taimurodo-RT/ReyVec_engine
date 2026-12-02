@@ -584,10 +584,8 @@ int sun_static_known(float3 p)
     return best >= here + SUN_STATIC_MARGIN ? 1 : -1;
 }
 
-// Одна из четырёх долей света точки `surface` (на поверхности, нормаль `n`, `t` —
-// расстояние вдоль луча глаза): 0 — солнце, 1 — затенение в углах, 2 и 3 — две первые
-// лампы. Порядок — как в картинке теней (x, y, z, w).
-float shadow_part(float3 surface, float3 n, float t, uint part)
+// Доля света от форм (без земли картой высот): см. shadow_part.
+float shadow_part_forms(float3 surface, float3 n, float t, uint part)
 {
     // Над поверхностью: иначе луч тени сразу «упирается» в саму точку, и по формам идёт
     // рябь. Шагание останавливается с точностью 0,5 мм на метр пути, поэтому дальние
@@ -652,4 +650,33 @@ float shadow_part(float3 surface, float3 n, float t, uint part)
             return 0.0;
     }
     return by_map * soft_shadow(p, dir, far, k_hard);
+}
+
+// Одна из четырёх долей света точки `surface` (на поверхности, нормаль `n`, `t` —
+// расстояние вдоль луча глаза): 0 — солнце, 1 — затенение в углах, 2 и 3 — две первые
+// лампы. Порядок — как в картинке теней (x, y, z, w). Земля картой высот (10.14)
+// заслоняет солнце и лампы своим лучом: её доля умножается на долю форм.
+float shadow_part(float3 surface, float3 n, float t, uint part)
+{
+    float light = shadow_part_forms(surface, n, t, part);
+    if (part == 1 || light <= 0.0 || !terrain_on())
+        return light;
+    float3 p = surface + n * (0.01 + 0.002 * t);
+    float3 dir = SUN;
+    float far = TERRAIN_SUN_FAR;
+    float k = 12.0;
+    if (part >= 2)
+    {
+        if (part - 2 >= min(lamp_count(), SHADOW_LAMPS))
+            return light;
+        Lamp l = read_lamp(part - 2);
+        float3 to = l.at - p;
+        float distance = length(to);
+        dir = to / max(distance, 1e-4);
+        far = distance - LAMP_SHADOW_GAP;
+        k = 10.0;
+    }
+    if (dot(n, dir) <= 0.0 || far <= 0.0)
+        return light;
+    return light * terrain_light(p, dir, far, k);
 }

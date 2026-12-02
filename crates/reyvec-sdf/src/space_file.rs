@@ -515,16 +515,15 @@ pub struct TerrainPaintEntry {
     pub material: String,
 }
 
-/// Сколько треугольников у грубой сетки земли, которой она видна до прохода «луч по
-/// карте высот» (10.14): буфер сцены держит около 140 тысяч на всё.
-pub const TERRAIN_TRIANGLES: usize = 40_000;
+/// Сколько слов буфера сцены отдать земле (10.14): буфер держит 2 млн слов на всё. Карта
+/// крупнее берёт каждую вторую точку (шаг вдвое), пока не влезет.
+pub const TERRAIN_WORDS: usize = 1 << 20;
 
-/// Земля сцены: карта высот, грубая сетка по материалам (в мире) и её шаг в точках.
+/// Земля сцены: карта высот и её раздел для лучей видеокарты.
 #[derive(Clone, Debug, PartialEq)]
 struct SceneTerrain {
     map: reyvec_terrain::HeightMap,
-    parts: Vec<MeshFrame>,
-    stride: usize,
+    rays: std::sync::Arc<reyvec_terrain::TerrainRays>,
 }
 
 impl SceneTerrain {
@@ -563,18 +562,12 @@ impl SceneTerrain {
             map.paint(p.at[0], p.at[1], p.radius, Some(layer));
         }
         map.take_dirty();
-        let stride = map.stride_for(TERRAIN_TRIANGLES);
-        let parts = map
-            .mesh(stride)
-            .into_iter()
-            .map(|p| MeshFrame {
-                triangles: p.triangles.iter().map(|t| t.map(Vec3::from)).collect(),
-                material: layer_materials[p.layer],
-                normals: p.normals.iter().map(|t| t.map(Vec3::from)).collect(),
-                uvs: Vec::new(),
-            })
-            .collect();
-        Ok(Self { map, parts, stride })
+        let rays = std::sync::Arc::new(reyvec_terrain::TerrainRays::new(
+            &map,
+            &layer_materials,
+            TERRAIN_WORDS,
+        ));
+        Ok(Self { map, rays })
     }
 }
 
@@ -791,6 +784,8 @@ pub struct SpaceFrame {
     /// Пусто — не известно (всё считается движущимся). Неподвижное сетка отсева
     /// раскладывает один раз ([`crate::grid3d::GridCache`]).
     pub still: Vec<bool>,
+    /// Земля картой высот для лучей (10.14): раздел сцены для видеокарты, один на все кадры.
+    pub terrain: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
 }
 
 /// Свечение шарика лампы: ярче 1, чтобы вокруг был ореол.
@@ -1293,9 +1288,9 @@ impl SpaceScene {
         self.terrain.as_ref().map(|t| &t.map)
     }
 
-    /// Шаг грубой сетки земли в точках карты (1 — каждая точка).
-    pub fn terrain_stride(&self) -> Option<usize> {
-        self.terrain.as_ref().map(|t| t.stride)
+    /// Земля для лучей (10.14): раздел для видеокарты и тот же луч на процессоре.
+    pub fn terrain_rays(&self) -> Option<&reyvec_terrain::TerrainRays> {
+        self.terrain.as_ref().map(|t| &*t.rays)
     }
 
     /// Сколько предметов в сцене (без шариков ламп).
@@ -1455,10 +1450,6 @@ impl SpaceScene {
             }
             still.resize(shapes_count + proxies.len(), mesh_still);
         }
-        // Земля — после моделей: части моделей идут по порядку моделей сцены.
-        if let Some(t) = &self.terrain {
-            meshes.extend(t.parts.iter().cloned());
-        }
         SpaceFrame {
             shapes,
             lamps,
@@ -1466,6 +1457,7 @@ impl SpaceScene {
             proxies,
             glows: Vec::new(),
             still,
+            terrain: self.terrain.as_ref().map(|t| t.rays.clone()),
         }
     }
 }
@@ -2345,6 +2337,7 @@ mod tests {
             proxies: vec![ball(9.0)],
             glows: Vec::new(),
             still: vec![true, false, true, false],
+            terrain: None,
         };
         frame.hide_from_eye(&[false, true, true]);
         assert_eq!(frame.shapes, vec![ball(1.0)]);
@@ -2358,26 +2351,27 @@ mod tests {
         let scene = SpaceScene::parse(text).unwrap();
         let map = scene.terrain().expect("земля");
         assert_eq!(map.size(), [256.0, 256.0]);
-        assert_eq!(scene.terrain_stride(), Some(4));
         let frame = scene.frame(0.0);
-        // Модели сцены не тронуты, земля — частями по материалам в конце.
+        // Земля идёт в кадр разделом для лучей (10.14), а не треугольниками.
+        assert!(frame.meshes.is_empty());
+        let rays = frame.terrain.as_deref().expect("земля в кадре");
+        assert_eq!(rays.stride, 1);
+        assert!(rays.words.len() < TERRAIN_WORDS);
+        // Материалы на виде сверху: все пять слоёв где-то видны.
         let names = &scene.material_names;
-        let used: Vec<&str> = frame
-            .meshes
-            .iter()
-            .map(|m| names[m.material as usize].as_str())
-            .collect();
-        for want in ["трава", "камень", "снег", "песок", "дорога"] {
-            assert!(used.contains(&want), "нет «{want}»: {used:?}");
+        let mut used = std::collections::BTreeSet::new();
+        for j in 0..64 {
+            for i in 0..64 {
+                let (x, z) = (-126.0 + i as f32 * 4.0, -126.0 + j as f32 * 4.0);
+                let hit = rays
+                    .hit([x, 100.0, z], [0.0, -1.0, 0.0], 200.0)
+                    .expect("сверху земля");
+                used.insert(names[hit.material as usize].as_str());
+            }
         }
-        let triangles: usize = frame.meshes.iter().map(|m| m.triangles.len()).sum();
-        assert!(triangles <= TERRAIN_TRIANGLES, "{triangles}");
-        assert!(
-            frame
-                .meshes
-                .iter()
-                .all(|m| m.normals.len() == m.triangles.len())
-        );
+        for want in ["трава", "камень", "снег", "песок", "дорога"] {
+            assert!(used.contains(want), "нет «{want}»: {used:?}");
+        }
         // Башня стоит на вершине, валуны — на склонах.
         let file: SpaceFile = ron::Options::default()
             .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)

@@ -394,6 +394,21 @@ impl HeightMap {
         parts
     }
 
+    /// Маска точки сетки: 0 — материал по правилам, `k` — правило `k − 1`.
+    pub fn mask(&self, gi: usize, gj: usize) -> u8 {
+        let [w, h] = self.points();
+        if gi >= w || gj >= h {
+            return 0;
+        }
+        let (c, k) = self.index(gi, gj);
+        self.mask[c][k]
+    }
+
+    /// Правила материала по порядку.
+    pub fn rules(&self) -> &[LayerRule] {
+        &self.rules
+    }
+
     /// Наименьшая и наибольшая высота карты.
     pub fn range(&self) -> [f32; 2] {
         self.heights

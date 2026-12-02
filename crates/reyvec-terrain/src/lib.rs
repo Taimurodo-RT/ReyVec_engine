@@ -7,6 +7,8 @@
 mod earth2d;
 mod height;
 mod noise;
+mod rays;
 
 pub use earth2d::{CHUNK, ChunkShape, Earth2D, EarthDesc, Matter, NoiseDesc};
 pub use height::{HeightDesc, HeightMap, HeightShape, LayerRule, POINTS, TerrainPart};
+pub use rays::{TerrainHit, TerrainRays};

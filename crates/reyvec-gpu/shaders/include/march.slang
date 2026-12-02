@@ -88,6 +88,12 @@ float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
         }
     }
     float limit = mesh.x >= 0.0 ? min(mesh.x, ray.limit) : ray.limit;
+    // Земля картой высот (10.14) — формулой, как плоскости: дальше её точки луч по формам
+    // не идёт, а если раньше ни во что не попал — пиксель её.
+    float3 terrain_n;
+    float2 terrain = terrain_hit(ray.origin, ray.dir, limit, terrain_n);
+    if (terrain.x >= 0.0)
+        limit = terrain.x;
     // Плоскости (пол, стены) — формулой (7.6и): луч шагает только среди остальных форм
     // и не дальше точки плоскости; не встретив ничего раньше, пиксель берёт её.
     float3 plane_normal;
@@ -155,6 +161,8 @@ float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
     {
         if (plane_first)
             return float4(plane.x, plane.y, oct_encode(plane_normal));
+        if (terrain.x >= 0.0)
+            return float4(terrain.x, terrain.y, oct_encode(terrain_n));
         // Без сеток из форм в кадре — точка полигонов как есть.
         uint at = pc.scene[7];
         if (mesh.x < 0.0 || at == 0 || pc.scene[at + MESH_SHAPES + 3] == 0)
