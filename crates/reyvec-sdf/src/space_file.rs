@@ -471,6 +471,111 @@ pub struct SpaceFile {
     /// большого мира её ставят больше (8.10), иначе город тонет в дымке.
     #[serde(default = "haze")]
     pub haze: f32,
+    /// Земля картой высот (10.13).
+    #[serde(default)]
+    pub terrain: Option<TerrainEntry>,
+}
+
+/// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
+/// наклону (`layers`, первый подходящий) и пятна материала кистью (`paint`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainEntry {
+    pub land: reyvec_terrain::HeightDesc,
+    pub layers: Vec<TerrainLayerEntry>,
+    #[serde(default)]
+    pub paint: Vec<TerrainPaintEntry>,
+}
+
+/// Слой земли: материал файла там, где высота от `above` до `below`, а наклон (градусы)
+/// от `slope.0` до `slope.1`. Без полей — везде.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainLayerEntry {
+    pub material: String,
+    #[serde(default)]
+    pub above: Option<f32>,
+    #[serde(default)]
+    pub below: Option<f32>,
+    #[serde(default = "any_slope")]
+    pub slope: [f32; 2],
+}
+
+fn any_slope() -> [f32; 2] {
+    [0.0, 90.0]
+}
+
+/// Пятно материала кистью: круг радиуса `radius` вокруг (x, z) берёт слой с этим
+/// материалом, что бы ни говорили высота и наклон (дорога, поляна).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainPaintEntry {
+    pub at: [f32; 2],
+    pub radius: f32,
+    pub material: String,
+}
+
+/// Сколько треугольников у грубой сетки земли, которой она видна до прохода «луч по
+/// карте высот» (10.14): буфер сцены держит около 140 тысяч на всё.
+pub const TERRAIN_TRIANGLES: usize = 40_000;
+
+/// Земля сцены: карта высот, грубая сетка по материалам (в мире) и её шаг в точках.
+#[derive(Clone, Debug, PartialEq)]
+struct SceneTerrain {
+    map: reyvec_terrain::HeightMap,
+    parts: Vec<MeshFrame>,
+    stride: usize,
+}
+
+impl SceneTerrain {
+    fn new(entry: &TerrainEntry, file_materials: &[MaterialEntry]) -> Result<Self, String> {
+        if entry.layers.is_empty() {
+            return Err("земля: нужен хотя бы один слой (layers)".into());
+        }
+        let mut layer_materials = Vec::new();
+        let mut rules = Vec::new();
+        for (i, l) in entry.layers.iter().enumerate() {
+            let Some(m) = file_materials.iter().position(|e| e.name == l.material) else {
+                return Err(format!(
+                    "земля, слой {}: нет материала «{}» (есть: {})",
+                    i + 1,
+                    l.material,
+                    names(file_materials)
+                ));
+            };
+            layer_materials.push(m as u32);
+            rules.push(reyvec_terrain::LayerRule {
+                above: l.above.unwrap_or(f32::NEG_INFINITY),
+                below: l.below.unwrap_or(f32::INFINITY),
+                slope: l.slope,
+            });
+        }
+        let mut map = reyvec_terrain::HeightMap::new(&entry.land, rules)
+            .map_err(|e| format!("земля: {e}"))?;
+        for (i, p) in entry.paint.iter().enumerate() {
+            let Some(layer) = entry.layers.iter().position(|l| l.material == p.material) else {
+                return Err(format!(
+                    "земля, пятно {}: материала «{}» нет среди слоёв",
+                    i + 1,
+                    p.material
+                ));
+            };
+            map.paint(p.at[0], p.at[1], p.radius, Some(layer));
+        }
+        map.take_dirty();
+        let stride = map.stride_for(TERRAIN_TRIANGLES);
+        let parts = map
+            .mesh(stride)
+            .into_iter()
+            .map(|p| MeshFrame {
+                triangles: p.triangles.iter().map(|t| t.map(Vec3::from)).collect(),
+                material: layer_materials[p.layer],
+                normals: p.normals.iter().map(|t| t.map(Vec3::from)).collect(),
+                uvs: Vec::new(),
+            })
+            .collect();
+        Ok(Self { map, parts, stride })
+    }
 }
 
 /// Дальность дымки по умолчанию, м (как было всегда: `exp(-0.00025 · t²)`).
@@ -637,6 +742,8 @@ pub struct SpaceScene {
     hand: Hand,
     /// Папка файла сцены: от неё пути скриптов (10.4).
     pub dir: Option<std::path::PathBuf>,
+    /// Земля картой высот (10.13).
+    terrain: Option<SceneTerrain>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -1119,6 +1226,11 @@ impl SpaceScene {
                 top,
             });
         }
+        let terrain = file
+            .terrain
+            .as_ref()
+            .map(|t| SceneTerrain::new(t, &file.materials))
+            .transpose()?;
         let mut lamp_colors = Vec::new();
         let mut bulbs = Vec::new();
         for (i, l) in file.lamps.iter().enumerate() {
@@ -1172,7 +1284,18 @@ impl SpaceScene {
             material_names,
             hand: Hand::default(),
             dir: dir.map(Path::to_path_buf),
+            terrain,
         })
+    }
+
+    /// Земля картой высот (10.13): высота, наклон и материал в точке.
+    pub fn terrain(&self) -> Option<&reyvec_terrain::HeightMap> {
+        self.terrain.as_ref().map(|t| &t.map)
+    }
+
+    /// Шаг грубой сетки земли в точках карты (1 — каждая точка).
+    pub fn terrain_stride(&self) -> Option<usize> {
+        self.terrain.as_ref().map(|t| t.stride)
     }
 
     /// Сколько предметов в сцене (без шариков ламп).
@@ -1331,6 +1454,10 @@ impl SpaceScene {
                 ),
             }
             still.resize(shapes_count + proxies.len(), mesh_still);
+        }
+        // Земля — после моделей: части моделей идут по порядку моделей сцены.
+        if let Some(t) = &self.terrain {
+            meshes.extend(t.parts.iter().cloned());
         }
         SpaceFrame {
             shapes,
@@ -2223,5 +2350,56 @@ mod tests {
         assert_eq!(frame.shapes, vec![ball(1.0)]);
         assert_eq!(frame.proxies, vec![ball(9.0), ball(2.0), ball(3.0)]);
         assert_eq!(frame.still, vec![true, false, false, true]);
+    }
+
+    #[test]
+    fn hills_scene_has_terrain_by_layers_and_objects_on_it() {
+        let text = include_str!("../../../scenes/3d/hills.ron");
+        let scene = SpaceScene::parse(text).unwrap();
+        let map = scene.terrain().expect("земля");
+        assert_eq!(map.size(), [256.0, 256.0]);
+        assert_eq!(scene.terrain_stride(), Some(4));
+        let frame = scene.frame(0.0);
+        // Модели сцены не тронуты, земля — частями по материалам в конце.
+        let names = &scene.material_names;
+        let used: Vec<&str> = frame
+            .meshes
+            .iter()
+            .map(|m| names[m.material as usize].as_str())
+            .collect();
+        for want in ["трава", "камень", "снег", "песок", "дорога"] {
+            assert!(used.contains(&want), "нет «{want}»: {used:?}");
+        }
+        let triangles: usize = frame.meshes.iter().map(|m| m.triangles.len()).sum();
+        assert!(triangles <= TERRAIN_TRIANGLES, "{triangles}");
+        assert!(
+            frame
+                .meshes
+                .iter()
+                .all(|m| m.normals.len() == m.triangles.len())
+        );
+        // Башня стоит на вершине, валуны — на склонах.
+        let file: SpaceFile = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(text)
+            .unwrap();
+        for o in &file.objects {
+            let half = match &o.shape {
+                Shape3::Box { size, .. } if o.name == "башня" => size[1] * 0.5,
+                Shape3::Sphere { radius } => *radius,
+                _ => continue,
+            };
+            let ground = map.height(o.at[0], o.at[2]);
+            let bottom = o.at[1] - half;
+            // Низ не висит над землёй, середина не ушла под неё (валун врос, башня — на
+            // 20 см в склон).
+            assert!(
+                bottom <= ground + 0.1 && ground < o.at[1],
+                "«{}» низ {bottom}, земля {ground}",
+                o.name
+            );
+        }
+        // Дорога кистью: на ней материал дороги, хотя по правилам там трава или камень.
+        assert_eq!(map.layer(-45.0, -35.0), 4);
     }
 }
