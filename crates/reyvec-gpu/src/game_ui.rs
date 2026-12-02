@@ -19,7 +19,7 @@ use crate::resources::{BufferId, BufferMemory, GpuResources, TextureId};
 use crate::shaders::ShaderLibrary;
 
 /// Байт на прямоугольник: пять `float4`, как `Quad` в `game_ui.slang`.
-pub(crate) const QUAD_BYTES: usize = 96;
+pub(crate) const QUAD_BYTES: usize = 112;
 
 /// Что проходу нужно в этом кадре. Готовится в [`GameUiRenderer::prepare`].
 pub(crate) struct GameUiData {
@@ -959,6 +959,7 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
             .chain(&params)
             .chain(&end)
             .chain(&q.clip)
+            .chain(&q.turn)
         {
             out.extend_from_slice(&f.to_ne_bytes());
         }
@@ -1062,6 +1063,7 @@ mod tests {
             quads: vec![
                 UiQuad {
                     clip: reyvec_ui::NO_CLIP,
+                    turn: reyvec_ui::NO_TURN,
                     rect: [1.0, 2.0, 3.0, 4.0],
                     color: [0.1, 0.2, 0.3, 0.4],
                     kind: QuadKind::Block {
@@ -1073,6 +1075,7 @@ mod tests {
                 },
                 UiQuad {
                     clip: reyvec_ui::NO_CLIP,
+                    turn: reyvec_ui::NO_TURN,
                     rect: [0.0; 4],
                     color: [0.2; 4],
                     kind: QuadKind::Shadow {
@@ -1082,6 +1085,7 @@ mod tests {
                 },
                 UiQuad {
                     clip: reyvec_ui::NO_CLIP,
+                    turn: reyvec_ui::NO_TURN,
                     rect: [0.0; 4],
                     color: [1.0; 4],
                     kind: QuadKind::Glyph {
@@ -1120,8 +1124,10 @@ mod tests {
         );
         // Что видно (И.8б) — последним: у блоков вне прокрутки всё окно.
         assert_eq!((f(20), f(23)), (-1.0e9, 1.0e9));
-        assert_eq!((f(24 + 12), f(24 + 13), f(24 + 14)), (3.0, 9.0, 2.0));
-        let g = 48;
+        // Поворот (И.11ж) — после него: без поворота 1, 0, 0, 0.
+        assert_eq!((f(24), f(25), f(26), f(27)), (1.0, 0.0, 0.0, 0.0));
+        assert_eq!((f(28 + 12), f(28 + 13), f(28 + 14)), (3.0, 9.0, 2.0));
+        let g = 56;
         assert_eq!(
             (f(g + 8), f(g + 9), f(g + 10), f(g + 11), f(g + 14)),
             (0.25, 0.25, 0.5, 0.5, 1.0)
@@ -1131,6 +1137,7 @@ mod tests {
         draw.quads = vec![
             UiQuad {
                 clip: reyvec_ui::NO_CLIP,
+                turn: reyvec_ui::NO_TURN,
                 rect: [0.0; 4],
                 color: [1.0; 4],
                 kind: QuadKind::Image {
@@ -1160,6 +1167,7 @@ mod tests {
         use vk::Handle;
         let quad = |kind| UiQuad {
             clip: reyvec_ui::NO_CLIP,
+            turn: reyvec_ui::NO_TURN,
             rect: [0.0; 4],
             color: [1.0; 4],
             kind,
@@ -1193,6 +1201,6 @@ mod tests {
         // Живой фон пакуется с местом 0…1 и видом 4.
         let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-        assert_eq!((f(24 + 10), f(24 + 11), f(24 + 14)), (1.0, 1.0, 4.0));
+        assert_eq!((f(28 + 10), f(28 + 11), f(28 + 14)), (1.0, 1.0, 4.0));
     }
 }

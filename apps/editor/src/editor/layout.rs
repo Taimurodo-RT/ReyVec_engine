@@ -22,6 +22,7 @@ pub(crate) enum Tab {
     UiScreens,
     /// Свойства выбранного блока экрана и откуда они взялись (И.5а).
     UiProps,
+    UiLogic,
     /// Отладчик экрана: кнопки без действия, тексты, что не влезли, и другие
     /// проблемы открытого экрана (И.11г).
     UiDebug,
@@ -48,7 +49,8 @@ impl Tab {
             Tab::Console => "Консоль",
             Tab::Profiler => "Профайлер",
             Tab::UiScreens => "Экран",
-            Tab::UiProps => "Свойства элемента",
+            Tab::UiProps => "Стиль",
+            Tab::UiLogic => "Логика",
             Tab::UiDebug => "Отладчик экрана",
             Tab::Scripts => "Скрипты",
             Tab::ScriptText => "Текст скрипта",
@@ -160,7 +162,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
         name: "Интерфейс",
         hint: "Меню, здоровье и другие экраны игры (файлы .rui папки ui)",
         left: &[Tab::UiScreens],
-        right: &[Tab::UiProps],
+        right: &[Tab::UiProps, Tab::UiLogic],
         // Внизу свёрнуто с начала: экрану нужно место, а проблемы видно числом на
         // вкладке «Отладчик экрана».
         bottom: &[Tab::UiDebug, Tab::Console],

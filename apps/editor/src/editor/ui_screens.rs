@@ -41,7 +41,7 @@ use egui::{Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::edit::Place;
 use reyvec_ui::model::{Element, Kind};
-use reyvec_ui::{QuadKind, Texts, UiDraw, UiScreen};
+use reyvec_ui::{QuadKind, Texts, UiAction, UiDraw, UiEvent, UiKey, UiScreen};
 
 use super::explorer::{Glyph, chevron, named_icon};
 use super::theme::*;
@@ -166,6 +166,11 @@ enum Edit {
     Remove(&'static str),
     /// Строка в скобках `Text("…")`.
     Text(String),
+    /// Новая ширина и (или) высота от ручек рамки, пиксели экрана 1920×1080: если у
+    /// блока свой `.size(…)`, правится он, иначе `.width` и `.height`.
+    Size(Option<f32>, Option<f32>),
+    /// Действия кнопки в фигурных скобках, строками (И.11и).
+    Actions(Vec<String>),
 }
 
 /// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
@@ -266,6 +271,27 @@ struct Open {
     renaming: Option<(Vec<usize>, String)>,
     /// «Фокус»: выбранный блок мигает на экране до этого времени.
     flash: Option<Instant>,
+    /// Ручку рамки выбранного блока тянут (И.11з).
+    grab: Option<Grab>,
+}
+
+/// Ручка рамки, которую тянут: какая и что было в начале (пиксели окна).
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    handle: Handle,
+    /// Прямоугольник блока до поворота и поворот.
+    rect: [f32; 4],
+    turn: reyvec_ui::Turn,
+    /// Угол блока в начале (`.rotate`) и угол мыши вокруг середины.
+    degrees: f32,
+    from_angle: f32,
+}
+
+/// Ручка рамки: угол или середина стороны (`-1, 0, 1` по x и y) или поворот.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handle {
+    Side(i8, i8),
+    Turn,
 }
 
 #[derive(Default)]
@@ -290,6 +316,14 @@ pub(crate) struct UiScreens {
     frame: usize,
     /// Рисовать уровень позади экрана (как в игре), а не ровный фон.
     level_behind: bool,
+    /// «Логика»: имя новой функции, пока его набирают, и что не вышло.
+    new_fn: Option<String>,
+    logic_note: Option<String>,
+    /// «Симуляция» экрана (И.11к): экран живёт, как в игре; имя экрана, с которого
+    /// начали.
+    live: Option<String>,
+    /// Строки для «Консоли»: что сделали нажатые в симуляции кнопки.
+    said: Vec<(Color32, String)>,
 }
 
 impl UiScreens {
@@ -393,6 +427,7 @@ impl UiScreens {
             locked: HashSet::new(),
             renaming: None,
             flash: None,
+            grab: None,
         });
         self.reload();
     }
@@ -588,10 +623,188 @@ impl UiScreens {
         open.drawn = Some(now);
         open.settled = !screen.advance(dt);
         open.size = Some(size);
-        screen.set_editor_hidden(open.hidden.clone());
+        // В симуляции экран как в игре: «глаз» редактора ничего не прячет.
+        screen.set_editor_hidden(if self.live.is_some() {
+            HashSet::new()
+        } else {
+            open.hidden.clone()
+        });
         let key = (open.key << 40) ^ screen.generation();
         let (draw, atlas) = screen.draw_with_atlas(size);
         Some((draw, atlas, key))
+    }
+
+    /// Идёт «Симуляция» экрана (И.11к).
+    pub(crate) fn live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Начать или кончить «Симуляцию» экрана: экран живёт, как в игре — кнопки
+    /// нажимаются, `open` и `back` переходят, остальное пишется в «Консоль». В конце
+    /// снова виден экран, с которого начали, такой, как в файле.
+    pub(crate) fn set_live(&mut self, on: bool) {
+        if on == self.live.is_some() {
+            return;
+        }
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_mut() else {
+            return;
+        };
+        if on {
+            let name = screen.current().to_owned();
+            screen.show(&name);
+            open.grab = None;
+            self.said.push((
+                ACCENT,
+                format!(
+                    "▶ Симуляция экрана «{name}»: кнопки работают, как в игре. Esc или «Стоп» — \
+                     к правке"
+                ),
+            ));
+            self.live = Some(name);
+        } else {
+            let start = self.live.take().unwrap_or_default();
+            screen.pointer_leave();
+            screen.show(&start);
+            self.reload();
+            self.said
+                .push((TEXT_DIM, "■ Симуляция экрана закончена".to_owned()));
+        }
+    }
+
+    /// Середина кнопки с надписью `text` в пикселях раскладки (для тестов).
+    #[cfg(test)]
+    pub(crate) fn button_center(&self, text: &str) -> Option<[f32; 2]> {
+        let screen = self.open.as_ref()?.screen.as_ref()?;
+        fn walk(
+            s: &UiScreen,
+            el: &Element,
+            path: &mut Vec<usize>,
+            text: &str,
+        ) -> Option<Vec<usize>> {
+            if el.type_name == "Button" && s.text_inside(path).as_deref() == Some(text) {
+                return Some(path.clone());
+            }
+            for (i, c) in el.children.iter().enumerate() {
+                path.push(i);
+                let found = walk(s, c, path, text);
+                path.pop();
+                if found.is_some() {
+                    return found;
+                }
+            }
+            None
+        }
+        let path = walk(screen, screen.root()?, &mut Vec::new(), text)?;
+        let r = screen.block_rect(&path)?;
+        Some([(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5])
+    }
+
+    /// Строки для «Консоли», накопленные с прошлого раза.
+    pub(crate) fn take_said(&mut self) -> Vec<(Color32, String)> {
+        std::mem::take(&mut self.said)
+    }
+
+    /// Мышь и клавиши симуляции достаются экрану, как в игре; нажатые кнопки пишут в
+    /// «Консоль», что сделала бы игра.
+    fn live_input(&mut self, ui: &mut Ui, rect: Rect, ppp: f32, response: &egui::Response) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_mut() else {
+            return;
+        };
+        let to_px = |p: egui::Pos2| [(p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp];
+        match response.hover_pos() {
+            Some(p) => {
+                screen.pointer_move(to_px(p));
+            }
+            None => screen.pointer_leave(),
+        }
+        // Клавиши — экрану, только если ни одно поле редактора их не ждёт.
+        let free = ui.ctx().memory(|m| m.focused().is_none());
+        let (down, up, scroll, keys, text, esc) = ui.input(|i| {
+            let keys: Vec<UiKey> = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => live_key(*key, modifiers.shift),
+                    _ => None,
+                })
+                .collect();
+            let text: String = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Text(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect();
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_released(),
+                i.smooth_scroll_delta.y,
+                keys,
+                text,
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        let mut events = Vec::new();
+        if down && response.hovered() {
+            screen.pointer_down();
+        }
+        if up && let Some(e) = screen.pointer_up() {
+            events.push(e);
+        }
+        if scroll != 0.0 && response.hovered() {
+            screen.wheel(-scroll / 40.0);
+        }
+        let typing = screen.typing();
+        if free {
+            if typing && !text.is_empty() {
+                screen.type_text(&text);
+            }
+            for k in keys {
+                if let Some(e) = screen.key(k) {
+                    events.push(e);
+                }
+            }
+        }
+        for UiEvent::Click { name, actions } in events {
+            self.said.push((TEXT, format!("Нажата кнопка «{name}»")));
+            for a in &actions {
+                let line = react(screen, a, &open.dir);
+                self.said.push(line);
+            }
+        }
+        // Плашка поверх экрана: идёт симуляция, а не правка.
+        let painter = ui.painter_at(rect);
+        let chip = "Симуляция экрана · Esc — к правке";
+        let font = egui::FontId::proportional(FONT_BODY);
+        let galley = painter.layout_no_wrap(chip.to_owned(), font, Color32::WHITE);
+        let r = Rect::from_min_size(
+            rect.left_top() + vec2(12.0, 12.0),
+            galley.size() + vec2(2.0 * GAP_M, 2.0 * GAP_XS),
+        );
+        painter.rect_filled(r, 6, ACCENT);
+        painter.galley(r.min + vec2(GAP_M, GAP_XS), galley, Color32::WHITE);
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            0,
+            Stroke::new(2.0, ACCENT),
+            StrokeKind::Inside,
+        );
+        ui.ctx().request_repaint();
+        if esc && free && !typing {
+            self.set_live(false);
+        }
     }
 
     /// Проблемы открытого экрана для «Отладчика экрана».
@@ -861,6 +1074,286 @@ impl UiScreens {
             }
         }
         self.run(ops);
+    }
+
+    /// Правая вкладка «Логика» (И.11и): что делает выбранная кнопка. Действия по порядку
+    /// (выше, ниже, убрать), «+ Действие» — команды движка (открыть экран, назад,
+    /// спрятать, выйти, язык, тема, в консоль), функции скриптов `.luau` рядом с экраном и
+    /// новая функция (дописывается в скрипт). Без выбранной кнопки — список кнопок экрана.
+    pub(crate) fn logic(&mut self, ui: &mut Ui) {
+        let Some(open) = self.open.as_ref() else {
+            ui.label(RichText::new("Файл экрана не открыт").color(MUTED));
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let button = open
+            .selected
+            .clone()
+            .map(|p| own_block(screen, p))
+            .filter(|p| screen.element(p).is_some_and(|e| e.type_name == "Button"));
+        let Some(path) = button else {
+            self.button_list(ui);
+            return;
+        };
+        let Some(el) = screen.element(&path) else {
+            return;
+        };
+        let pos = el.pos;
+        let from_here = pos.file == 0;
+        let actions = super::ui_actions::action_texts(&open.src, el);
+        let names: Vec<String> = screen.names().map(str::to_owned).collect();
+        let functions = open.functions.clone();
+        let disabled = el.disabled;
+        let problems: Vec<String> = self
+            .problems()
+            .into_iter()
+            .filter(|p| p.path.as_deref() == Some(path.as_slice()))
+            .map(|p| p.text)
+            .collect();
+        ui.label(
+            RichText::new(title(el, screen, &path))
+                .size(FONT_TITLE)
+                .color(TEXT),
+        );
+        if !from_here {
+            ui.label(RichText::new("Кнопка из другого файла: её правят там").color(MUTED));
+            return;
+        }
+        let mut list = actions.clone();
+        let mut new_fn = None;
+        ui.add_space(GAP_L);
+        heading(ui, "ПРИ НАЖАТИИ");
+        if list.is_empty() {
+            ui.label(RichText::new("Ничего: добавьте действие ниже").color(MUTED));
+        }
+        let mut change: Option<Vec<String>> = None;
+        for (i, a) in actions.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.label(
+                    RichText::new(format!("{}. ", i + 1))
+                        .monospace()
+                        .color(MUTED),
+                );
+                ui.label(RichText::new(a).monospace().color(TEXT))
+                    .on_hover_text(action_hint(a));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if named_icon(ui, Glyph::Close, SMALL_ICON, "Убрать действие", "", true)
+                        .clicked()
+                    {
+                        list.remove(i);
+                        change = Some(list.clone());
+                    }
+                    if named_icon(
+                        ui,
+                        Glyph::Down,
+                        SMALL_ICON,
+                        "Позже",
+                        "",
+                        i + 1 < actions.len(),
+                    )
+                    .clicked()
+                    {
+                        list.swap(i, i + 1);
+                        change = Some(list.clone());
+                    }
+                    if named_icon(ui, Glyph::Up, SMALL_ICON, "Раньше", "", i > 0).clicked() {
+                        list.swap(i, i - 1);
+                        change = Some(list.clone());
+                    }
+                });
+            });
+        }
+        ui.add_space(GAP_M);
+        let mut add: Option<String> = None;
+        ui.menu_button("+ Действие", |ui| {
+            ui.label(RichText::new("Команды").small().color(TEXT_DIM));
+            ui.menu_button("Открыть экран", |ui| {
+                for n in &names {
+                    if ui.button(n.as_str()).clicked() {
+                        add = Some(format!("open({n})"));
+                    }
+                }
+            });
+            for (text, call) in [
+                ("Назад", "back()"),
+                ("Спрятать интерфейс", "close()"),
+                ("Выйти из игры", "quit()"),
+                ("Следующий язык", "next_lang()"),
+                ("Следующая тема", "next_theme()"),
+                ("Написать в консоль", "log(\"нажата\")"),
+            ] {
+                if ui.button(text).on_hover_text(call).clicked() {
+                    add = Some(call.to_owned());
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Функции скриптов").small().color(TEXT_DIM));
+            match &functions {
+                Some(f) if !f.is_empty() => {
+                    for name in f {
+                        if ui.button(format!("{name}()")).clicked() {
+                            add = Some(format!("{name}()"));
+                        }
+                    }
+                }
+                _ => {
+                    ui.label(RichText::new("рядом с экраном нет скриптов .luau").color(MUTED));
+                }
+            }
+            if ui
+                .button("Новая функция…")
+                .on_hover_text("Пустая функция в скрипте рядом с экраном, кнопка её зовёт")
+                .clicked()
+            {
+                new_fn = Some(String::new());
+            }
+        });
+        if let Some(a) = add {
+            list.push(a);
+            change = Some(list.clone());
+        }
+        let fresh = new_fn.is_some();
+        if fresh {
+            self.new_fn = new_fn;
+            self.logic_note = None;
+        }
+        let mut create = None;
+        if let Some(name) = self.new_fn.as_mut() {
+            ui.horizontal(|ui| {
+                let r = ui.add(
+                    egui::TextEdit::singleline(name)
+                        .id(egui::Id::unique("ui-new-fn"))
+                        .hint_text("имя функции: start_game")
+                        .desired_width(180.0),
+                );
+                if fresh {
+                    r.request_focus();
+                }
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Создать").clicked() || enter {
+                    create = Some(name.trim().to_owned());
+                }
+            });
+        }
+        if let Some(name) = create {
+            let (dir, file) = (open.dir.clone(), open.file.clone());
+            match super::ui_actions::add_function(&dir, &file, &name) {
+                Ok(script) => {
+                    self.new_fn = None;
+                    let script = script
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.logic_note = Some(format!(
+                        "Функция {name}() — в {script}: что она делает, пишется там"
+                    ));
+                    list.push(format!("{name}()"));
+                    change = Some(list.clone());
+                    if let Some(o) = self.open.as_mut() {
+                        o.functions = folder_functions(&dir);
+                    }
+                }
+                Err(e) => self.logic_note = Some(e),
+            }
+        }
+        if let Some(n) = &self.logic_note {
+            ui.label(RichText::new(n.as_str()).small().color(TEXT_DIM));
+        }
+        ui.add_space(GAP_L);
+        heading(ui, "КНОПКА");
+        let mut off = disabled;
+        if ui
+            .checkbox(&mut off, "Выключена")
+            .on_hover_text(".disabled(): видна бледной, не нажимается")
+            .changed()
+        {
+            let e = if off {
+                Edit::Set("disabled", String::new())
+            } else {
+                Edit::Remove("disabled")
+            };
+            self.apply(&e, pos);
+        }
+        if !problems.is_empty() {
+            ui.add_space(GAP_L);
+            heading(ui, "ОТЛАДЧИК");
+            for p in problems {
+                ui.label(RichText::new(p).small().color(WARN));
+            }
+        }
+        if let Some(list) = change {
+            self.apply(&Edit::Actions(list), pos);
+        }
+    }
+
+    /// Кнопки открытого экрана и что они делают: щелчок выбирает кнопку.
+    fn button_list(&mut self, ui: &mut Ui) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        ui.label(
+            RichText::new("Выберите кнопку на экране или в дереве: здесь — что она делает")
+                .color(MUTED),
+        );
+        ui.add_space(GAP_L);
+        heading(ui, "КНОПКИ ЭКРАНА");
+        let mut buttons = Vec::new();
+        fn walk(el: &Element, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if el.type_name == "Button" {
+                out.push(path.clone());
+                return;
+            }
+            for (i, c) in el.children.iter().enumerate() {
+                path.push(i);
+                walk(c, path, out);
+                path.pop();
+            }
+        }
+        if let Some(root) = screen.root() {
+            for (i, c) in root.children.iter().enumerate() {
+                walk(c, &mut vec![i], &mut buttons);
+            }
+        }
+        if buttons.is_empty() {
+            ui.label(RichText::new("На экране нет кнопок").color(MUTED));
+        }
+        let mut pick = None;
+        for p in buttons {
+            let Some(el) = screen.element(&p) else {
+                continue;
+            };
+            let does = if el.actions.is_empty() {
+                "ничего".to_owned()
+            } else {
+                el.actions
+                    .iter()
+                    .map(|a| format!("{}()", a.name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let r = ui.selectable_label(false, title(el, screen, &p));
+            r.clone().on_hover_text(does.clone());
+            ui.label(
+                RichText::new(format!("    → {does}"))
+                    .small()
+                    .color(TEXT_DIM),
+            );
+            if r.clicked() {
+                pick = Some(p);
+            }
+        }
+        if let Some(p) = pick {
+            for n in 1..p.len() {
+                open.closed.remove(&p[..n]);
+            }
+            open.selected = Some(p);
+        }
     }
 
     /// Правая панель: сверху свойства выбранного блока, снизу настройки просмотра.
@@ -1635,6 +2128,11 @@ impl UiScreens {
 
     /// Записать правку выбранного блока в файл и сразу перечитать его.
     fn apply(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
+        self.apply_many(std::slice::from_ref(edit), pos);
+    }
+
+    /// Несколько правок одного блока одной записью файла (и одним шагом «Отменить»).
+    fn apply_many(&mut self, edits: &[Edit], pos: reyvec_ui::Pos) {
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -1650,15 +2148,19 @@ impl UiScreens {
                 return;
             }
         };
-        let done = match edit {
+        let done = edits.iter().try_fold(src.clone(), |text, edit| match edit {
             Edit::Set(name, args) => {
-                reyvec_ui::edit::set_modifier(&src, pos.line, pos.column, name, args)
+                reyvec_ui::edit::set_modifier(&text, pos.line, pos.column, name, args)
             }
             Edit::Remove(name) => {
-                reyvec_ui::edit::remove_modifier(&src, pos.line, pos.column, name)
+                reyvec_ui::edit::remove_modifier(&text, pos.line, pos.column, name)
             }
-            Edit::Text(t) => reyvec_ui::edit::set_text(&src, pos.line, pos.column, t),
-        };
+            Edit::Text(t) => reyvec_ui::edit::set_text(&text, pos.line, pos.column, t),
+            Edit::Size(w, h) => set_size(&text, pos, *w, *h),
+            Edit::Actions(list) => {
+                super::ui_actions::set_actions(&text, pos.line, pos.column, list)
+            }
+        });
         match done {
             Ok(out) if out == src => {}
             Ok(out) => match std::fs::write(&path, &out) {
@@ -1891,8 +2393,110 @@ impl UiScreens {
 
     /// Окно просмотра: экран рисует движок, здесь — выбор щелчком и обводка. `ppp` —
     /// пикселей на точку интерфейса.
+    /// Плавающая панель внизу экрана (И.11з): быстро добавить текст, кнопку, столбец,
+    /// строку, прямоугольник (внутрь выбранного или после него), копия и удаление
+    /// выбранного, «Отменить».
+    fn toolbar(&mut self, ui: &mut Ui, area: Rect) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let selected = open.selected.clone();
+        let target = default_place(screen, selected.as_deref());
+        let own = selected
+            .as_ref()
+            .is_some_and(|p| !p.is_empty() && !inside_button(screen, p));
+        let can_undo = !open.undo.is_empty();
+        const ADD: [(&str, &str, &str); 5] = [
+            ("Text", "Текст", "Добавить текст"),
+            ("Button", "Кнопка", "Добавить кнопку"),
+            ("Column", "Столбец", "Добавить столбец"),
+            ("Row", "Строка", "Добавить строку"),
+            ("Rect", "Прямоугольник", "Добавить прямоугольник"),
+        ];
+        let width = 8.0 * 30.0 + 9.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
+        let bar = Rect::from_center_size(
+            pos2(area.center().x, area.bottom() - GAP_L - 21.0),
+            vec2(width, 42.0),
+        );
+        ui.painter().rect(
+            bar,
+            12,
+            PANEL,
+            Stroke::new(LINE, BORDER_STRONG),
+            StrokeKind::Inside,
+        );
+        let mut ops = Vec::new();
+        let mut undo = false;
+        let hint = "Внутрь выбранного столбца или после выбранного блока";
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(GAP_M, 6.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (shape, lib, name) in ADD {
+                    let r = tool_button(ui, name, hint, target.is_some(), |p, c, col| {
+                        paint_shape(p, c, shape, col)
+                    });
+                    if r.clicked()
+                        && let Some(place) = target
+                        && let Some((.., text)) = LIBRARY.iter().find(|(n, ..)| *n == lib)
+                    {
+                        ops.push(Op::Insert(place, (*text).to_owned()));
+                    }
+                }
+                tool_sep(ui);
+                let glyph = |g: Glyph| {
+                    move |p: &egui::Painter, c, col| super::explorer::paint_glyph(p, c, g, col)
+                };
+                let copy = tool_button(
+                    ui,
+                    "Копия выбранного",
+                    "Такой же блок сразу после",
+                    own,
+                    glyph(Glyph::Copy),
+                );
+                let remove = tool_button(
+                    ui,
+                    "Удалить выбранное",
+                    "Блок со всем, что внутри (можно отменить)",
+                    own,
+                    glyph(Glyph::Trash),
+                );
+                if let Some(path) = &selected {
+                    if copy.clicked() {
+                        ops.push(Op::Duplicate(path.clone()));
+                    }
+                    if remove.clicked() {
+                        ops.push(Op::Remove(path.clone()));
+                    }
+                }
+                tool_sep(ui);
+                undo = tool_button(
+                    ui,
+                    "Отменить правку",
+                    "Файл, каким он был до последней правки",
+                    can_undo,
+                    glyph(Glyph::Undo),
+                )
+                .clicked();
+            },
+        );
+        self.run(ops);
+        if undo {
+            self.undo();
+        }
+    }
+
     pub(crate) fn view(&mut self, ui: &mut Ui, rect: Rect, ppp: f32) {
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        if self.live.is_some() {
+            self.live_input(ui, rect, ppp, &response);
+            return;
+        }
         let Some(open) = self.open.as_mut() else {
             hint(ui, rect, "В папке ui/ проекта нет файлов .rui");
             return;
@@ -1913,7 +2517,10 @@ impl UiScreens {
         // Спрятанные и закреплённые блоки щелчок проходит насквозь: выбирается тот, в
         // ком они лежат.
         let (hidden, locked) = (&open.hidden, &open.locked);
-        let pick = |p: egui::Pos2| pick_through(screen, to_px(p), hidden, locked);
+        // Щелчок по надписи кнопки выбирает саму кнопку: у неё рамка и ручки.
+        let pick = |p: egui::Pos2| {
+            pick_through(screen, to_px(p), hidden, locked).map(|p| own_block(screen, p))
+        };
         open.hovered = response.hover_pos().and_then(pick);
         if response.clicked() {
             open.selected = response.interact_pointer_pos().and_then(pick);
@@ -1961,18 +2568,26 @@ impl UiScreens {
             ops.push(op_for(&d, place));
         }
         let painter = ui.painter_at(rect);
-        if let Some(r) = open.hovered.as_ref().and_then(|p| screen.block_rect(p))
+        // Углы рамки блока на окне редактора: с поворотом (И.11ж) рамка повёрнута.
+        let corners = |r: [f32; 4], t: reyvec_ui::Turn| {
+            [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|p| {
+                let q = reyvec_ui::turn_point(t, p);
+                pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+            })
+        };
+        let outline = |pts: [egui::Pos2; 4], stroke: Stroke| {
+            painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+        };
+        if let Some((r, t)) = open.hovered.as_ref().and_then(|p| screen.block_frame(p))
             && open.hovered != open.selected
         {
-            painter.rect_stroke(
-                to_rect(r),
-                0,
-                Stroke::new(1.0, SELECT.gamma_multiply(0.6)),
-                StrokeKind::Outside,
-            );
+            outline(corners(r, t), Stroke::new(1.0, SELECT.gamma_multiply(0.6)));
         }
-        if let Some(r) = open.selected.as_ref().and_then(|p| screen.block_rect(p)) {
-            painter.rect_stroke(to_rect(r), 0, Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+        let mut frame_edit: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
+        if let Some(path) = open.selected.clone()
+            && let Some((r, t)) = screen.block_frame(&path)
+        {
+            outline(corners(r, t), Stroke::new(2.0, ACCENT));
             // «Фокус»: рамка мигает, пока не выйдет время.
             if let Some(until) = open.flash {
                 let left = until
@@ -1980,16 +2595,38 @@ impl UiScreens {
                     .as_secs_f32();
                 if left > 0.0 {
                     let pulse = (left * 10.0).sin().abs();
-                    painter.rect_stroke(
-                        to_rect(r).expand(3.0 + 3.0 * pulse),
-                        0,
+                    let grow = (3.0 + 3.0 * pulse) * ppp;
+                    outline(
+                        corners([r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow], t),
                         Stroke::new(2.0, SELECT.gamma_multiply(0.4 + 0.6 * pulse)),
-                        StrokeKind::Outside,
                     );
                     ui.ctx().request_repaint();
                 } else {
                     open.flash = None;
                 }
+            }
+            // Ручки размера и поворота (И.11з): у своего блока этого файла, не у надписи
+            // кнопки и не у закреплённого.
+            let el = screen.element(&path);
+            let can = el.is_some_and(|e| e.pos.file == 0)
+                && !inside_button(screen, &path)
+                && !(1..=path.len()).any(|n| open.locked.contains(&path[..n]));
+            if can && let Some(el) = el {
+                let k = 1080.0 / screen_height(screen);
+                frame_edit = frame_handles(
+                    ui,
+                    &painter,
+                    FrameView {
+                        rect,
+                        ppp,
+                        k,
+                        block: r,
+                        turn: t,
+                        degrees: el.look.rotate,
+                    },
+                    &mut open.grab,
+                )
+                .map(|e| (e, el.pos));
             }
         }
         if let Some(e) = &open.error {
@@ -2004,6 +2641,10 @@ impl UiScreens {
             );
         }
         self.run(ops);
+        if let Some((edits, pos)) = frame_edit {
+            self.apply_many(&edits, pos);
+        }
+        self.toolbar(ui, rect);
     }
 }
 
@@ -2079,6 +2720,268 @@ fn inside_button(s: &UiScreen, path: &[usize]) -> bool {
 }
 
 /// Блок файла под мышью: надпись кнопки — это сама кнопка.
+/// Новый размер блока в тексте файла: свой `.size(ш, в)` правится (и свои `.width` /
+/// `.height` той же стороны, которые перебили бы его, убираются), без него — `.width`
+/// и `.height`.
+fn set_size(
+    src: &str,
+    pos: reyvec_ui::Pos,
+    w: Option<f32>,
+    h: Option<f32>,
+) -> Result<String, String> {
+    let (l, c) = (pos.line, pos.column);
+    let block = reyvec_ui::edit::block_at(src, l, c).ok_or("блок не найден в файле")?;
+    let size = block
+        .mods
+        .iter()
+        .rev()
+        .find(|m| m.name == "size" && !m.inner)
+        .and_then(|m| m.args.clone())
+        .map(|r| src[r].to_owned());
+    let num = reyvec_ui::edit::number;
+    let Some(old) = size else {
+        let mut t = src.to_owned();
+        if let Some(w) = w {
+            t = reyvec_ui::edit::set_modifier(&t, l, c, "width", &num(w))?;
+        }
+        if let Some(h) = h {
+            t = reyvec_ui::edit::set_modifier(&t, l, c, "height", &num(h))?;
+        }
+        return Ok(t);
+    };
+    let mut parts = old.split(',').map(|p| p.trim().to_owned());
+    let ow = parts.next().unwrap_or_default();
+    let oh = parts.next().unwrap_or_else(|| ow.clone());
+    let args = format!("{}, {}", w.map_or(ow, num), h.map_or(oh, num));
+    let mut t = reyvec_ui::edit::set_modifier(src, l, c, "size", &args)?;
+    if w.is_some() {
+        t = reyvec_ui::edit::remove_modifier(&t, l, c, "width")?;
+    }
+    if h.is_some() {
+        t = reyvec_ui::edit::remove_modifier(&t, l, c, "height")?;
+    }
+    Ok(t)
+}
+
+/// Подсказка к действию кнопки: что делает команда движка или что это функция скрипта.
+fn action_hint(action: &str) -> String {
+    let name = action.split('(').next().unwrap_or(action).trim();
+    reyvec_ui::model::COMMANDS
+        .iter()
+        .find(|(c, ..)| *c == name)
+        .map_or_else(
+            || format!("функция {name}() из скрипта .luau (или игры)"),
+            |(.., hint)| (*hint).to_owned(),
+        )
+}
+
+/// Рамка выбранного блока на окне просмотра: где окно, пикселей окна на точку egui,
+/// пикселей экрана 1920×1080 на пиксель окна, прямоугольник блока до поворота, поворот и
+/// угол `.rotate` блока.
+struct FrameView {
+    rect: Rect,
+    ppp: f32,
+    k: f32,
+    block: [f32; 4],
+    turn: reyvec_ui::Turn,
+    degrees: f32,
+}
+
+/// Ручка поворота — над серединой верхней стороны, точек egui.
+const TURN_REACH: f32 = 26.0;
+
+/// Ручки рамки выбранного блока (И.11з): восемь квадратиков меняют ширину и высоту,
+/// кружок над верхней стороной поворачивает. Пока тянут — видна новая рамка; когда
+/// отпустили — правки для файла (`.width`, `.height` в пикселях экрана 1920×1080 или
+/// `.rotate` в градусах; с Shift поворот шагами по 15°).
+fn frame_handles(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    v: FrameView,
+    grab: &mut Option<Grab>,
+) -> Option<Vec<Edit>> {
+    let FrameView {
+        rect,
+        ppp,
+        k,
+        block: r,
+        turn,
+        degrees,
+    } = v;
+    let to_ui = |p: [f32; 2]| {
+        let q = reyvec_ui::turn_point(turn, p);
+        pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+    };
+    let to_local = |p: egui::Pos2| {
+        reyvec_ui::unturn_point(turn, [(p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp])
+    };
+    let mid = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    let center = to_ui(mid);
+    let at = |sx: i8, sy: i8| {
+        [
+            mid[0] + f32::from(sx) * (r[2] - r[0]) * 0.5,
+            mid[1] + f32::from(sy) * (r[3] - r[1]) * 0.5,
+        ]
+    };
+    // Кружок поворота: от середины верхней стороны наружу (вверх в повёрнутой рамке).
+    let top = to_ui(at(0, -1));
+    let up = (top - center).normalized();
+    let up = if up.is_finite() && up.length() > 0.5 {
+        up
+    } else {
+        vec2(0.0, -1.0)
+    };
+    let knob = top + up * TURN_REACH;
+    painter.line_segment([top, knob], Stroke::new(1.0, ACCENT));
+    let pointer = ui.ctx().pointer_latest_pos();
+    let mut handles: Vec<(Handle, egui::Pos2)> = Vec::new();
+    for sy in -1..=1_i8 {
+        for sx in -1..=1_i8 {
+            if sx != 0 || sy != 0 {
+                handles.push((Handle::Side(sx, sy), to_ui(at(sx, sy))));
+            }
+        }
+    }
+    handles.push((Handle::Turn, knob));
+    let mut out = None;
+    for (h, c) in handles {
+        let hit = Rect::from_center_size(c, vec2(12.0, 12.0));
+        let id = ui.scope_id().with(("ui-frame", format!("{h:?}")));
+        let resp = ui.interact(hit, id, Sense::drag());
+        let label = match h {
+            Handle::Turn => "Повернуть".to_owned(),
+            Handle::Side(sx, sy) => format!("Размер {sx} {sy}"),
+        };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        let hot = resp.hovered() || resp.dragged();
+        if hot {
+            ui.ctx().set_cursor_icon(match h {
+                Handle::Turn => egui::CursorIcon::Alias,
+                Handle::Side(0, _) => egui::CursorIcon::ResizeVertical,
+                Handle::Side(_, 0) => egui::CursorIcon::ResizeHorizontal,
+                Handle::Side(x, y) if x == y => egui::CursorIcon::ResizeNwSe,
+                Handle::Side(..) => egui::CursorIcon::ResizeNeSw,
+            });
+        }
+        let fill = if hot { ACCENT } else { Color32::WHITE };
+        match h {
+            Handle::Turn => {
+                painter.circle(c, 4.5, fill, Stroke::new(1.5, ACCENT));
+            }
+            Handle::Side(..) => {
+                painter.rect(
+                    Rect::from_center_size(c, vec2(7.0, 7.0)),
+                    1,
+                    fill,
+                    Stroke::new(1.5, ACCENT),
+                    StrokeKind::Middle,
+                );
+            }
+        }
+        if resp.drag_started()
+            && let Some(p) = pointer
+        {
+            let d = p - center;
+            *grab = Some(Grab {
+                handle: h,
+                rect: r,
+                turn,
+                degrees,
+                from_angle: d.y.atan2(d.x),
+            });
+        }
+        let Some(g) = grab.filter(|g| g.handle == h) else {
+            continue;
+        };
+        let Some(p) = pointer else {
+            continue;
+        };
+        // Новая рамка, пока тянут, и правки, когда отпустили.
+        match h {
+            Handle::Turn => {
+                let d = p - center;
+                let mut deg = g.degrees + (d.y.atan2(d.x) - g.from_angle).to_degrees();
+                let step = if ui.input(|i| i.modifiers.shift) {
+                    15.0
+                } else {
+                    1.0
+                };
+                deg = (deg / step).round() * step;
+                let deg = (deg + 180.0).rem_euclid(360.0) - 180.0;
+                let extra = reyvec_ui::turn_about(deg - g.degrees, mid);
+                let pts = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|q| {
+                    let q = reyvec_ui::turn_point(g.turn, q);
+                    let q = reyvec_ui::turn_point(extra, q);
+                    pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+                });
+                painter.add(egui::Shape::closed_line(
+                    pts.to_vec(),
+                    Stroke::new(1.5, SELECT),
+                ));
+                painter.text(
+                    knob + up * 14.0,
+                    egui::Align2::CENTER_CENTER,
+                    format!("{deg:.0}°"),
+                    egui::FontId::proportional(FONT_SMALL),
+                    SELECT,
+                );
+                if resp.drag_stopped() {
+                    *grab = None;
+                    out = Some(vec![if deg.abs() < 0.5 {
+                        Edit::Remove("rotate")
+                    } else {
+                        Edit::Set("rotate", reyvec_ui::edit::number(deg))
+                    }]);
+                }
+            }
+            Handle::Side(sx, sy) => {
+                let lp = to_local(p);
+                let mut nr = g.rect;
+                match sx {
+                    -1 => nr[0] = lp[0].min(nr[2] - 1.0),
+                    1 => nr[2] = lp[0].max(nr[0] + 1.0),
+                    _ => {}
+                }
+                match sy {
+                    -1 => nr[1] = lp[1].min(nr[3] - 1.0),
+                    1 => nr[3] = lp[1].max(nr[1] + 1.0),
+                    _ => {}
+                }
+                let pts = [
+                    [nr[0], nr[1]],
+                    [nr[2], nr[1]],
+                    [nr[2], nr[3]],
+                    [nr[0], nr[3]],
+                ]
+                .map(to_ui);
+                painter.add(egui::Shape::closed_line(
+                    pts.to_vec(),
+                    Stroke::new(1.5, SELECT),
+                ));
+                let (w, h) = (((nr[2] - nr[0]) * k).round(), ((nr[3] - nr[1]) * k).round());
+                painter.text(
+                    to_ui([(nr[0] + nr[2]) * 0.5, nr[3]]) + vec2(0.0, 14.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{w:.0} × {h:.0}"),
+                    egui::FontId::proportional(FONT_SMALL),
+                    SELECT,
+                );
+                if resp.drag_stopped() {
+                    *grab = None;
+                    out = Some(vec![Edit::Size(
+                        (sx != 0).then_some(w),
+                        (sy != 0).then_some(h),
+                    )]);
+                }
+            }
+        }
+    }
+    if grab.is_some() && !ui.input(|i| i.pointer.any_down()) {
+        *grab = None;
+    }
+    out
+}
+
 /// Блок под точкой `px`; спрятанные и закреплённые щелчок проходит насквозь — выбирается
 /// тот, в ком они лежат.
 fn pick_through(
@@ -2372,69 +3275,122 @@ fn tree(ui: &mut Ui, el: &Element, path: &mut Vec<usize>, view: TreeView<'_>, s:
 /// Значок вида блока в строке дерева: столбец — полоски друг под другом, строка — рядом,
 /// текст — «T», кнопка — плашка, и так далее.
 fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: Color32) {
+    let shape = match el.type_name.as_str() {
+        "Button" => "Button",
+        "Rect" => "Rect",
+        "Image" | "Icon" => "Image",
+        _ => match &el.kind {
+            Kind::Column => "Column",
+            Kind::Scroll => "Scroll",
+            Kind::Row => "Row",
+            Kind::Stack => "Stack",
+            Kind::Grid { .. } => "Grid",
+            Kind::Text(_) => "Text",
+            Kind::Spacer => "Spacer",
+            Kind::Bar => "Bar",
+        },
+    };
+    paint_shape(p, c, shape, color);
+}
+
+/// Значок вида блока по имени: `Button`, `Rect`, `Image`, `Column`, `Scroll`, `Row`,
+/// `Stack`, `Grid`, `Text`, `Spacer`, `Bar`.
+fn paint_shape(p: &egui::Painter, c: egui::Pos2, shape: &str, color: Color32) {
     let s = Stroke::new(1.3, color);
     let v = |x: f32, y: f32| c + vec2(x, y);
     let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(v(x0, y0), v(x1, y1));
-    if el.type_name == "Button" {
-        p.rect_stroke(r(-7.0, -4.5, 7.0, 4.5), 3, s, StrokeKind::Middle);
-        p.line_segment([v(-3.0, 0.0), v(3.0, 0.0)], s);
-        return;
-    }
-    if el.type_name == "Rect" {
-        p.rect_stroke(r(-6.0, -6.0, 6.0, 6.0), 2, s, StrokeKind::Middle);
-        return;
-    }
-    if el.type_name == "Image" || el.type_name == "Icon" {
-        p.rect_stroke(r(-7.0, -5.5, 7.0, 5.5), 1, s, StrokeKind::Middle);
-        p.line(
-            vec![
-                v(-5.0, 3.5),
-                v(-1.5, -0.5),
-                v(1.0, 2.0),
-                v(3.0, 0.0),
-                v(5.0, 3.5),
-            ],
-            s,
-        );
-        return;
-    }
-    match &el.kind {
-        Kind::Column | Kind::Scroll => {
+    match shape {
+        "Button" => {
+            p.rect_stroke(r(-7.0, -4.5, 7.0, 4.5), 3, s, StrokeKind::Middle);
+            p.line_segment([v(-3.0, 0.0), v(3.0, 0.0)], s);
+        }
+        "Rect" => {
+            p.rect_stroke(r(-6.0, -6.0, 6.0, 6.0), 2, s, StrokeKind::Middle);
+        }
+        "Image" => {
+            p.rect_stroke(r(-7.0, -5.5, 7.0, 5.5), 1, s, StrokeKind::Middle);
+            let pts = [
+                (-5.0, 3.5),
+                (-1.5, -0.5),
+                (1.0, 2.0),
+                (3.0, 0.0),
+                (5.0, 3.5),
+            ];
+            p.line(pts.iter().map(|&(x, y)| v(x, y)).collect(), s);
+        }
+        "Column" | "Scroll" => {
             for y in [-4.0, 0.0, 4.0] {
                 p.rect_filled(r(-6.0, y - 1.2, 4.0, y + 1.2), 1, color);
             }
-            if matches!(el.kind, Kind::Scroll) {
+            if shape == "Scroll" {
                 p.line_segment([v(6.5, -5.5), v(6.5, 5.5)], s);
             }
         }
-        Kind::Row => {
+        "Row" => {
             for x in [-4.5, 0.0, 4.5] {
                 p.rect_filled(r(x - 1.2, -6.0, x + 1.2, 6.0), 1, color);
             }
         }
-        Kind::Stack => {
+        "Stack" => {
             p.rect_stroke(r(-6.5, -6.5, 2.5, 2.5), 1, s, StrokeKind::Middle);
             p.rect_filled(r(-2.5, -2.5, 6.5, 6.5), 1, color);
         }
-        Kind::Grid { .. } => {
+        "Grid" => {
             for (x, y) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
                 p.rect_filled(r(x, y, x + 5.0, y + 5.0), 1, color);
             }
         }
-        Kind::Text(_) => {
+        "Text" => {
             p.line_segment([v(-5.5, -5.5), v(5.5, -5.5)], s);
             p.line_segment([v(0.0, -5.5), v(0.0, 6.0)], s);
         }
-        Kind::Spacer => {
+        "Spacer" => {
             p.line_segment([v(-6.0, 0.0), v(6.0, 0.0)], s);
             p.line_segment([v(-6.0, -4.0), v(-6.0, 4.0)], s);
             p.line_segment([v(6.0, -4.0), v(6.0, 4.0)], s);
         }
-        Kind::Bar => {
+        "Bar" => {
             p.rect_stroke(r(-7.0, -3.0, 7.0, 3.0), 2, s, StrokeKind::Middle);
             p.rect_filled(r(-7.0, -3.0, 0.0, 3.0), 2, color);
         }
+        _ => {}
     }
+}
+
+/// Кнопка-значок плавающей панели: рисунок `draw` в середине, название при наведении.
+fn tool_button(
+    ui: &mut Ui,
+    name: &str,
+    hint: &str,
+    enabled: bool,
+    draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 30.0), sense);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    if enabled && r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let color = if !enabled {
+        MUTED.gamma_multiply(0.5)
+    } else if r.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT_DIM
+    };
+    draw(ui.painter(), rect.center(), color);
+    r.on_hover_text(format!("{name}\n{hint}"))
+}
+
+/// Черта между группами плавающей панели.
+fn tool_sep(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
+    ui.painter()
+        .vline(r.center().x, r.y_range(), Stroke::new(LINE, BORDER));
 }
 
 /// Строка блока: вид, классы и надпись — `Button.danger «Выйти»`.
@@ -2523,6 +3479,114 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
 }
 
 /// Функции всех скриптов `.luau` папки; `None` — скриптов нет.
+/// Клавиша редактора — клавиша экрана в симуляции (как в игре).
+fn live_key(key: egui::Key, shift: bool) -> Option<UiKey> {
+    use egui::Key as K;
+    Some(match key {
+        K::Tab if shift => UiKey::Prev,
+        K::Tab | K::ArrowDown => UiKey::Next,
+        K::ArrowUp => UiKey::Prev,
+        K::ArrowLeft => UiKey::Left,
+        K::ArrowRight => UiKey::Right,
+        K::Enter | K::Space => UiKey::Activate,
+        K::Backspace => UiKey::Backspace,
+        K::Delete => UiKey::Delete,
+        K::Home => UiKey::Home,
+        K::End => UiKey::End,
+        _ => return None,
+    })
+}
+
+/// Значение действия, как его пишут в файле: `3`, `"текст"`, `Settings`.
+fn value_text(v: &reyvec_ui::syntax::Value) -> String {
+    use reyvec_ui::syntax::Value;
+    match v {
+        Value::Number(n) => reyvec_ui::edit::number(*n),
+        Value::Percent(n) => format!("{}%", reyvec_ui::edit::number(*n)),
+        Value::Text(t) => format!("\"{t}\""),
+        Value::Name(n) => n.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Что нажатие сделало бы в игре — строка «Консоли» (И.11к). `open` и `back` экран уже
+/// сделал сам, язык и тема переключаются здесь же; функции скриптов в редакторе не
+/// выполняются — видно, какую и с чем позвала бы игра и в каком она скрипте.
+fn react(screen: &mut UiScreen, a: &UiAction, dir: &Path) -> (Color32, String) {
+    let args: Vec<String> = a.args.iter().map(value_text).collect();
+    let first = args.first().cloned().unwrap_or_default();
+    match a.name.as_str() {
+        "open" => (ACCENT, format!("→ переход на экран «{first}»")),
+        "back" => (ACCENT, format!("← назад, на экран «{}»", screen.current())),
+        "close" => (
+            WARN,
+            "close(): в игре интерфейс спрячется, игра пойдёт дальше".to_owned(),
+        ),
+        "quit" => (WARN, "quit(): в игре здесь игра закроется".to_owned()),
+        "next_lang" => {
+            let langs: Vec<String> = screen.languages().map(|(c, _)| c.to_owned()).collect();
+            let now = langs.iter().position(|l| l == screen.lang());
+            match now.and_then(|i| langs.get((i + 1) % langs.len())).cloned() {
+                Some(next) if langs.len() > 1 => {
+                    let _ = screen.set_lang(&next);
+                    (TEXT, format!("язык: {next}"))
+                }
+                _ => (TEXT_DIM, "next_lang(): у экрана один язык".to_owned()),
+            }
+        }
+        "next_theme" => {
+            let themes: Vec<String> = screen.themes().into_iter().map(str::to_owned).collect();
+            let now = screen
+                .theme()
+                .and_then(|t| themes.iter().position(|x| x == t));
+            let next = now.map_or(0, |i| i + 1) % themes.len().max(1);
+            match themes.get(next).cloned() {
+                Some(t) => {
+                    let _ = screen.set_theme(&t);
+                    (TEXT, format!("тема: {t}"))
+                }
+                None => (TEXT_DIM, "next_theme(): тем нет".to_owned()),
+            }
+        }
+        "log" => (TEXT, format!("консоль: {}", args.join(" "))),
+        name => {
+            let call = format!("{name}({})", args.join(", "));
+            match script_with(dir, name) {
+                Some(file) => (
+                    ACCENT,
+                    format!(
+                        "{call}: в игре выполнится функция из {file} (переход на уровень, \
+                         сохранение — что в ней написано)"
+                    ),
+                ),
+                None => (
+                    WARN,
+                    format!("{call}: такой функции нет в скриптах рядом с экраном"),
+                ),
+            }
+        }
+    }
+}
+
+/// Скрипт `.luau` в папке, где есть функция `name`.
+fn script_with(dir: &Path, name: &str) -> Option<String> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "luau"))
+        .collect();
+    found.sort();
+    let has = |p: &PathBuf| {
+        std::fs::read_to_string(p).is_ok_and(|src| {
+            super::ui_debug::luau_functions(&src)
+                .iter()
+                .any(|f| f == name)
+        })
+    };
+    let file = found.into_iter().find(has)?;
+    Some(file.file_name()?.to_string_lossy().into_owned())
+}
+
 fn folder_functions(dir: &Path) -> Option<Vec<String>> {
     let mut found = None;
     for e in std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()) {

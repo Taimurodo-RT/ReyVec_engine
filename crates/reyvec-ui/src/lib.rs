@@ -126,6 +126,75 @@ pub struct UiQuad {
     /// Что из прямоугольника видно (И.8б): часть внутри `clip`, пиксели окна. У блоков
     /// вне прокрутки — [`NO_CLIP`].
     pub clip: [f32; 4],
+    /// Поворот (И.11ж, `.rotate`): прямоугольник и `clip` — как без поворота, а на окне
+    /// точка `p` встаёт в [`turn_point`]. Без поворота — [`NO_TURN`].
+    pub turn: Turn,
+}
+
+/// Поворот со сдвигом в пикселях окна: `[cos, sin, x, y]`, точка `p` переходит в
+/// `(cos·px − sin·py + x, sin·px + cos·py + y)` (y вниз: положительный угол — по часовой).
+pub type Turn = [f32; 4];
+
+/// Без поворота.
+pub const NO_TURN: Turn = [1.0, 0.0, 0.0, 0.0];
+
+/// Куда поворот `t` переносит точку `p`.
+pub fn turn_point(t: Turn, p: [f32; 2]) -> [f32; 2] {
+    [
+        t[0] * p[0] - t[1] * p[1] + t[2],
+        t[1] * p[0] + t[0] * p[1] + t[3],
+    ]
+}
+
+/// Откуда поворот `t` перенёс точку `p` (обратный поворот).
+pub fn unturn_point(t: Turn, p: [f32; 2]) -> [f32; 2] {
+    let (x, y) = (p[0] - t[2], p[1] - t[3]);
+    [t[0] * x + t[1] * y, -t[1] * x + t[0] * y]
+}
+
+/// Поворот на `degrees` по часовой стрелке вокруг точки `c`.
+pub fn turn_about(degrees: f32, c: [f32; 2]) -> Turn {
+    let (s, k) = degrees.to_radians().sin_cos();
+    [
+        k,
+        s,
+        c[0] - (k * c[0] - s * c[1]),
+        c[1] - (s * c[0] + k * c[1]),
+    ]
+}
+
+/// Сначала `inner`, потом `outer`.
+fn turn_then(inner: Turn, outer: Turn) -> Turn {
+    let [ki, si, ..] = inner;
+    let [ko, so, ..] = outer;
+    let t = turn_point(outer, [inner[2], inner[3]]);
+    [ko * ki - so * si, so * ki + ko * si, t[0], t[1]]
+}
+
+/// Прямоугольник, в который влезает повёрнутый `r`.
+fn turned_bounds(t: Turn, r: [f32; 4]) -> [f32; 4] {
+    if t == NO_TURN {
+        return r;
+    }
+    let pts = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|p| turn_point(t, p));
+    let xs = pts.map(|p| p[0]);
+    let ys = pts.map(|p| p[1]);
+    [
+        xs.iter().copied().fold(f32::INFINITY, f32::min),
+        ys.iter().copied().fold(f32::INFINITY, f32::min),
+        xs.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+        ys.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+    ]
+}
+
+/// Точка `p` внутри прямоугольника `r`, повёрнутого `t`.
+fn inside_turned(t: Turn, r: [f32; 4], p: [f32; 2], closed: bool) -> bool {
+    let p = if t == NO_TURN { p } else { unturn_point(t, p) };
+    if closed {
+        p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
+    } else {
+        p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]
+    }
 }
 
 /// Ширина курсора поля ввода, пиксели экрана 1920×1080.
@@ -154,6 +223,8 @@ pub struct UiTarget {
     pub path: Vec<usize>,
     /// В пикселях окна: левый, верхний, правый, нижний.
     pub rect: [f32; 4],
+    /// Поворот блока (И.11ж), как у [`UiQuad::turn`].
+    pub turn: Turn,
     pub disabled: bool,
     /// `.id(…)` блока или, если его нет, первая надпись внутри.
     pub name: String,
@@ -333,6 +404,8 @@ pub struct UiFollow {
 pub struct UiBlock {
     pub path: Vec<usize>,
     pub rect: [f32; 4],
+    /// Поворот блока (И.11ж), как у [`UiQuad::turn`].
+    pub turn: Turn,
 }
 
 /// Блок, который тащат мышью (И.8в).
@@ -875,25 +948,14 @@ impl UiScreen {
             .targets
             .iter()
             .rev()
-            .find(|t| {
-                !t.disabled
-                    && p[0] >= t.rect[0]
-                    && p[0] < t.rect[2]
-                    && p[1] >= t.rect[1]
-                    && p[1] < t.rect[3]
-            })
+            .find(|t| !t.disabled && inside_turned(t.turn, t.rect, p, false))
             .map(|t| t.path.clone())
     }
 
     /// Блок с `.drop` под точкой `p` (номер в целях последней раскладки).
     fn drop_at(&self, p: [f32; 2]) -> Option<usize> {
         self.draw.targets.iter().rposition(|t| {
-            t.drop.is_some()
-                && !t.disabled
-                && p[0] >= t.rect[0]
-                && p[0] < t.rect[2]
-                && p[1] >= t.rect[1]
-                && p[1] < t.rect[3]
+            t.drop.is_some() && !t.disabled && inside_turned(t.turn, t.rect, p, false)
         })
     }
 
@@ -1978,13 +2040,7 @@ impl UiScreen {
             .blocks
             .iter()
             .rev()
-            .find(|b| {
-                !b.path.is_empty()
-                    && p[0] >= b.rect[0]
-                    && p[0] <= b.rect[2]
-                    && p[1] >= b.rect[1]
-                    && p[1] <= b.rect[3]
-            })
+            .find(|b| !b.path.is_empty() && inside_turned(b.turn, b.rect, p, true))
             .map(|b| b.path.clone())
     }
 
@@ -2000,6 +2056,16 @@ impl UiScreen {
             .iter()
             .find(|b| b.path == path)
             .map(|b| b.rect)
+    }
+
+    /// Прямоугольник блока до поворота и его поворот (И.11ж): углы рамки на окне —
+    /// [`turn_point`] от углов прямоугольника.
+    pub fn block_frame(&self, path: &[usize]) -> Option<([f32; 4], Turn)> {
+        self.draw
+            .blocks
+            .iter()
+            .find(|b| b.path == path)
+            .map(|b| (b.rect, b.turn))
     }
 
     /// Имя файла по номеру из [`Pos::file`]: 0 — сам экран, дальше файлы из `head`.
@@ -2288,26 +2354,28 @@ impl UiScreen {
         ghost: bool,
         out: &mut UiDraw,
     ) {
-        let Some(follow) = el
-            .follow
-            .as_ref()
-            .filter(|_| !ghost && self.following.get() == 0)
-        else {
-            return self.paint_inner(
-                tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
-            );
-        };
         let (q0, t0, b0, s0) = (
             out.quads.len(),
             out.targets.len(),
             out.blocks.len(),
             out.solid.len(),
         );
+        let Some(follow) = el
+            .follow
+            .as_ref()
+            .filter(|_| !ghost && self.following.get() == 0)
+        else {
+            self.paint_inner(
+                tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
+            );
+            return turn_since(el, path, out, (q0, t0, b0, s0));
+        };
         self.following.set(1);
         self.paint_inner(
             tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
         );
         self.following.set(0);
+        turn_since(el, path, out, (q0, t0, b0, s0));
         let Some(own) = out.blocks.get(b0) else {
             return;
         };
@@ -2476,6 +2544,7 @@ impl UiScreen {
         let clip = [left, top + c.top, right, top + c.bottom + 4.0].map(|v| v * scale);
         out.caret = Some(rect);
         let block = |rect: [f32; 4]| UiQuad {
+            turn: NO_TURN,
             clip,
             rect,
             color: faded(color, opacity),
@@ -2561,6 +2630,7 @@ impl UiScreen {
         }
         let rect = [x * scale, y * scale, (x + w) * scale, (y + h) * scale];
         out.blocks.push(UiBlock {
+            turn: NO_TURN,
             path: path.clone(),
             rect,
         });
@@ -2578,6 +2648,7 @@ impl UiScreen {
                 rect
             };
             out.targets.push(UiTarget {
+                turn: NO_TURN,
                 path: path.clone(),
                 rect: grab,
                 disabled: el.disabled,
@@ -2606,6 +2677,7 @@ impl UiScreen {
                     continue;
                 }
                 out.quads.push(UiQuad {
+                    turn: NO_TURN,
                     clip: NO_CLIP,
                     rect: [x + ox, y + oy, x + ox + w, y + oy + h].map(|v| v * scale),
                     color: faded(c, opacity),
@@ -2649,6 +2721,7 @@ impl UiScreen {
             if use_.slice > 0.0 {
                 for (r, uv) in image::nine_parts(rect, use_.slice * scale, use_.slice, img.size) {
                     out.quads.push(UiQuad {
+                        turn: NO_TURN,
                         clip: NO_CLIP,
                         rect: r,
                         color,
@@ -2661,6 +2734,7 @@ impl UiScreen {
                 }
             } else {
                 out.quads.push(UiQuad {
+                    turn: NO_TURN,
                     clip: NO_CLIP,
                     rect,
                     color,
@@ -2688,6 +2762,7 @@ impl UiScreen {
                 }
             } as u32;
             out.quads.push(UiQuad {
+                turn: NO_TURN,
                 clip: NO_CLIP,
                 rect,
                 color: [1.0, 1.0, 1.0, opacity],
@@ -2706,6 +2781,7 @@ impl UiScreen {
                 _ => None,
             };
             out.quads.push(UiQuad {
+                turn: NO_TURN,
                 clip: NO_CLIP,
                 rect,
                 color: background.map_or([0.0; 4], |c| faded(c, opacity)),
@@ -2724,6 +2800,7 @@ impl UiScreen {
         {
             let r = [x, y, x + w * look.value, y + h];
             out.quads.push(UiQuad {
+                turn: NO_TURN,
                 clip: NO_CLIP,
                 rect: r.map(|v| v * scale),
                 color: faded(fill, opacity),
@@ -2752,6 +2829,7 @@ impl UiScreen {
             let cy = y + h * 0.5;
             let knob = look.knob.unwrap_or(Color::WHITE);
             out.quads.push(UiQuad {
+                turn: NO_TURN,
                 clip: NO_CLIP,
                 rect: [cx - d * 0.5, cy - d * 0.5, cx + d * 0.5, cy + d * 0.5].map(|v| v * scale),
                 color: faded(knob, opacity),
@@ -2797,6 +2875,7 @@ impl UiScreen {
                     let [l, t, r, b] = g.rect;
                     // Буквы разложены с y вверх от верха блока: на экране y вниз.
                     out.quads.push(UiQuad {
+                        turn: NO_TURN,
                         clip,
                         rect: [
                             (left + l) * scale,
@@ -2896,6 +2975,7 @@ fn place(laid: &UiDraw, points: &std::collections::HashMap<String, ([f32; 2], bo
         let dim = !seen && f.behind == model::Behind::Dim;
         for q in &mut out.quads[f.quads.clone()] {
             shift(&mut q.rect);
+            shift_turn(&mut q.turn, [dx, dy]);
             if dim {
                 q.color[3] *= FOLLOW_DIM;
             }
@@ -2903,12 +2983,14 @@ fn place(laid: &UiDraw, points: &std::collections::HashMap<String, ([f32; 2], bo
                 shift(&mut q.clip);
             }
         }
-        out.targets[f.targets.clone()]
-            .iter_mut()
-            .for_each(|t| shift(&mut t.rect));
-        out.blocks[f.blocks.clone()]
-            .iter_mut()
-            .for_each(|b| shift(&mut b.rect));
+        out.targets[f.targets.clone()].iter_mut().for_each(|t| {
+            shift(&mut t.rect);
+            shift_turn(&mut t.turn, [dx, dy]);
+        });
+        out.blocks[f.blocks.clone()].iter_mut().for_each(|b| {
+            shift(&mut b.rect);
+            shift_turn(&mut b.turn, [dx, dy]);
+        });
         out.solid[f.solid.clone()].iter_mut().for_each(shift);
     }
     fn keep<T>(v: &mut Vec<T>, gone: &[std::ops::Range<usize>]) {
@@ -2954,6 +3036,46 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 /// Всё нарисованное начиная с `q0`, `t0`, `s0` видно только внутри `clip`: что целиком
 /// снаружи, не рисуется вовсе (длинный список рисует только видимые ячейки), кнопки
 /// ловят мышь только видимой частью.
+/// `.rotate` блока (И.11ж): всё, что блок нарисовал с отметок `(квадраты, цели, блоки,
+/// сплошные)`, поворачивается вокруг его середины. Вложенные повороты складываются.
+fn turn_since(el: &Element, path: &[usize], out: &mut UiDraw, from: (usize, usize, usize, usize)) {
+    let (q0, t0, b0, s0) = from;
+    let look = if el.anim.ready { el.anim.now } else { el.look };
+    let (look, _) = model::with_motion(el, look, el.color);
+    let degrees = look.rotate;
+    if degrees.abs() < 1e-4 {
+        return;
+    }
+    let Some(own) = out.blocks.get(b0).filter(|b| b.path == path) else {
+        return;
+    };
+    let r = own.rect;
+    let turn = turn_about(degrees, [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
+    for q in &mut out.quads[q0..] {
+        q.turn = turn_then(q.turn, turn);
+    }
+    for t in &mut out.targets[t0..] {
+        t.turn = turn_then(t.turn, turn);
+    }
+    for b in &mut out.blocks[b0..] {
+        b.turn = turn_then(b.turn, turn);
+    }
+    for r in &mut out.solid[s0..] {
+        *r = turned_bounds(turn, *r);
+    }
+}
+
+/// Сдвиг повёрнутого: прямоугольник сдвигается на `d` до поворота, а поворот
+/// поправляется так, чтобы на окне всё ушло ровно на `d`.
+fn shift_turn(t: &mut Turn, d: [f32; 2]) {
+    if *t == NO_TURN {
+        return;
+    }
+    let r = [t[0] * d[0] - t[1] * d[1], t[1] * d[0] + t[0] * d[1]];
+    t[2] += d[0] - r[0];
+    t[3] += d[1] - r[1];
+}
+
 fn clip_since(out: &mut UiDraw, q0: usize, t0: usize, s0: usize, clip: [f32; 4]) {
     let tail = out.quads.split_off(q0);
     out.quads.extend(tail.into_iter().filter_map(|mut q| {
@@ -5060,6 +5182,44 @@ mod tests {
         assert_eq!(ui.block_rect(&[0, 2]).unwrap(), rect, "синий не съехал");
         ui.set_editor_hidden(Default::default());
         assert_eq!(seen(ui.draw([1920.0, 1080.0])), before);
+    }
+
+    /// `.rotate` (И.11ж): блок и всё внутри повёрнуты вокруг его середины, вложенные
+    /// повороты складываются, щелчок попадает в повёрнутую кнопку, соседи не съезжают.
+    #[test]
+    fn rotate_turns_the_block_and_everything_inside() {
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Column {
+                    Rect().size(100, 40)
+                    Stack {
+                        Button("Ок") { log("ок") }.size(200, 20).rotate(90)
+                    }
+                    .size(200, 200)
+                    .rotate(90)
+                    Rect().size(100, 40)
+                }
+            }"#,
+        )
+        .unwrap();
+        ui.draw([1920.0, 1080.0]);
+        let (stack, t) = ui.block_frame(&[0, 1]).unwrap();
+        assert!((t[0]).abs() < 1e-5 && (t[1] - 1.0).abs() < 1e-5, "{t:?}");
+        let mid = [(stack[0] + stack[2]) * 0.5, (stack[1] + stack[3]) * 0.5];
+        // Середина на месте.
+        let m = turn_point(t, mid);
+        assert!((m[0] - mid[0]).abs() < 1e-3 && (m[1] - mid[1]).abs() < 1e-3);
+        // Кнопка повёрнута дважды по 90: вверх ногами, как полоса 200×20 по середине.
+        let (button, bt) = ui.block_frame(&[0, 1, 0]).unwrap();
+        assert!((bt[0] + 1.0).abs() < 1e-5 && bt[1].abs() < 1e-4, "{bt:?}");
+        let quads = &ui.draw([1920.0, 1080.0]).quads;
+        assert!(quads.iter().any(|q| q.turn == bt));
+        assert!(ui.block_at(mid).unwrap().starts_with(&[0, 1, 0]));
+        assert!(button[2] - button[0] > 150.0);
+        // Повёрнутая полоса 200×20 занимает середину, а над ней пусто: там уже стопка.
+        assert_eq!(ui.block_at([mid[0], mid[1] - 50.0]), Some(vec![0, 1]));
+        let below = ui.block_rect(&[0, 2]).unwrap();
+        assert_eq!(below[1], stack[3], "соседи не съехали");
     }
 
     /// Картинки (И.6б): читаются из папки экрана вместе с файлом и попадают в `files()`;

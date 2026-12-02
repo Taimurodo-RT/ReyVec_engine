@@ -15,6 +15,7 @@ struct Quad
                    // w: угол градиента или номер текстуры картинки (биты uint)
     float4 grad;   // блок: цвет на другом конце градиента (без градиента — как color)
     float4 clip;   // что видно (прокрутка, И.8б): пиксели окна, как rect
+    float4 turn;   // поворот (И.11ж, `.rotate`): cos, sin, сдвиг x, y; без поворота 1, 0, 0, 0
 };
 
 struct Push
@@ -71,8 +72,13 @@ VertexOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInst
     float2 p = clamp(lerp(from, to, c), q.clip.xy, max(q.clip.zw, q.clip.xy));
     c = (p - from) / max(to - from, float2(1e-6, 1e-6));
 
+    // Поворот — уже после обрезки: прямоугольник, его край и прокрутка считаются как без
+    // поворота, на окно встаёт повёрнутый.
+    float2 w = float2(q.turn.x * p.x - q.turn.y * p.y, q.turn.y * p.x + q.turn.x * p.y)
+        + q.turn.zw;
+
     VertexOut o;
-    o.position = float4(p / pc.screen * 2.0 - 1.0, 0.0, 1.0);
+    o.position = float4(w / pc.screen * 2.0 - 1.0, 0.0, 1.0);
     o.local = glyph ? lerp(q.extra.xy, q.extra.zw, c) : p - center;
     o.color = q.color;
     o.extra = q.extra;

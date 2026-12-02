@@ -23,9 +23,10 @@ screen Demo {
     Column(align: stretch) {
         // Значок — картинка из ui/images (И.6б).
         Row(spacing: 16, align: center) {
-            // Наковальня тихо покачивается вверх-вниз: анимация Float из стилей (И.6д).
+            // Наковальня тихо покачивается с наклоном: анимация Swing из стилей (И.6д,
+            // поворот — И.11ж).
             Rect().size(64, 64).background(image("images/anvil.png"))
-                .animation(Float, 2.4, repeat)
+                .animation(Swing, 2.4, repeat)
             Text("ReyVec").class(title)
         }
         // Разделитель с завитками — векторный рисунок SVG (И.6в): чёткий в любом окне.

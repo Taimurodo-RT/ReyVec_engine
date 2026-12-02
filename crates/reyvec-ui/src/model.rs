@@ -119,6 +119,9 @@ pub struct Look {
     /// `.offset(x: 0, y: -6)` (И.6д): сдвиг блока и всего внутри в пикселях экрана
     /// 1920×1080, без перемены раскладки соседей. Чаще всего — в кадрах анимации.
     pub offset: [f32; 2],
+    /// `.rotate(15)` (И.11ж): поворот блока и всего внутри вокруг его середины, градусы
+    /// по часовой стрелке. Раскладку соседей не меняет, как `.offset`.
+    pub rotate: f32,
     /// `.animation(Pulse, 1.5, repeat)` (И.6д): какая анимация блока играет.
     pub motion: Option<MotionUse>,
 }
@@ -153,6 +156,7 @@ const KEYFRAMED: &[(&str, usize)] = &[
     ("shadow", 7),
     ("glow", 7),
     ("offset", 8),
+    ("rotate", 9),
 ];
 
 /// Тень блока: цвет, размытие в пикселях экрана 1920×1080 и сдвиг.
@@ -174,6 +178,7 @@ pub const ANIMATED: &[&str] = &[
     "color",
     "shadow",
     "offset",
+    "rotate",
 ];
 
 /// Откуда блок въезжает, когда открылся экран; `Fade` — только проявляется.
@@ -244,6 +249,7 @@ impl Default for Look {
             image: None,
             effect: None,
             offset: [0.0, 0.0],
+            rotate: 0.0,
             motion: None,
         }
     }
@@ -477,6 +483,7 @@ const MODIFIERS: &[&str] = &[
     "transition",
     "enter",
     "offset",
+    "rotate",
     "animation",
     "font",
     "color",
@@ -946,6 +953,13 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 return Err(meaning(m.pos, help));
             }
             el.look.offset = off;
+        }
+        "rotate" => {
+            let help = ".rotate(15): поворот в градусах по часовой стрелке, вокруг середины блока";
+            match &m.args[..] {
+                [a] if a.name.is_none() => el.look.rotate = number(a, help)?,
+                _ => return Err(meaning(m.pos, help)),
+            }
         }
         "animation" => {
             let help = ".animation(Pulse, 1.5, repeat, delay: 0.2): имя анимации, секунды, по кругу ли, задержка";
@@ -2625,6 +2639,9 @@ fn mix_look(
             mix(a.offset[0], b.offset[0], k),
             mix(a.offset[1], b.offset[1], k),
         ];
+    }
+    if on(9) {
+        now.rotate = mix(a.rotate, b.rotate, k);
     }
     let color = if on(6) {
         mix_color(a_color, b_color, k)

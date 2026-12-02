@@ -589,6 +589,20 @@ impl EditorUi {
         self.viewport_hovered
     }
 
+    /// Строки «Консоли» (для тестов).
+    #[cfg(test)]
+    pub(crate) fn log_lines(&self) -> Vec<String> {
+        self.log.iter().map(|(_, l)| l.clone()).collect()
+    }
+
+    /// Середина кнопки экрана «Интерфейса» с надписью `text` в точках окна (для тестов).
+    #[cfg(test)]
+    pub(crate) fn ui_button_at(&self, text: &str) -> Option<egui::Pos2> {
+        let r = self.viewport?;
+        let p = self.screens.button_center(text)?;
+        Some(egui::pos2(r.left() + p[0], r.top() + p[1]))
+    }
+
     /// Новые строки журнала программы.
     pub(crate) fn push_log(&mut self, lines: impl IntoIterator<Item = (Color32, String)>) {
         for line in lines {
@@ -3062,6 +3076,40 @@ impl EditorUi {
     fn play_buttons(&mut self, ui: &mut Ui, play: PlayState) {
         // Справа налево: последняя кнопка в коде — левая на экране.
         match play {
+            // «Интерфейс»: «Симуляция» оживляет экран, а не уровень (И.11к).
+            PlayState::Edit if self.in_ui_screens() && self.screens.live() => {
+                if icon_button(ui, Icon::Stop, "Стоп", false)
+                    .on_hover_text("Вернуться к правке экрана (Esc)")
+                    .clicked()
+                {
+                    self.screens.set_live(false);
+                }
+            }
+            PlayState::Edit if self.in_ui_screens() => {
+                if icon_button(ui, Icon::Play, "Играть", true).clicked() {
+                    self.actions.push(Action::Play);
+                }
+                if icon_button(ui, Icon::Play, "Симуляция", false)
+                    .on_hover_text(
+                        "Экран живёт, как в игре: кнопки нажимаются, экраны сменяются, а что \
+                         сделала бы игра (переход на уровень, выход, функции скриптов), \
+                         пишется в «Консоль». Esc — к правке.",
+                    )
+                    .clicked()
+                {
+                    self.screens.set_live(true);
+                    // Внизу сразу видна «Консоль».
+                    let ws = &WORKSPACES[self.workspace];
+                    if let Some(i) = ws
+                        .tabs(Side::Bottom)
+                        .iter()
+                        .position(|t| *t == Tab::Console)
+                    {
+                        self.tabs[self.workspace][Side::Bottom.index()] = i;
+                        self.bottom_closed[self.workspace] = false;
+                    }
+                }
+            }
             PlayState::Edit => {
                 if icon_button(ui, Icon::Play, "Играть", true).clicked() {
                     self.actions.push(Action::Play);
@@ -3182,6 +3230,7 @@ impl EditorUi {
                 // Свойства «Интерфейса» прокручиваются сами, настройки просмотра под ними
                 // стоят на месте.
                 Tab::UiProps => return self.screens.props(ui),
+                Tab::UiLogic => return self.screens.logic(ui),
                 Tab::UiDebug => return self.screens.debugger(ui),
                 // Редактор кода прокручивает текст сам.
                 Tab::ScriptText => {
@@ -3213,7 +3262,7 @@ impl EditorUi {
                     Tab::Hierarchy => self.hierarchy(ui, info),
                     Tab::Inspector => self.inspector(ui, info),
                     Tab::Console => console(ui, &self.log, self.log_filter),
-                    Tab::Assets | Tab::Profiler | Tab::UiProps | Tab::UiDebug => {}
+                    Tab::Assets | Tab::Profiler | Tab::UiProps | Tab::UiLogic | Tab::UiDebug => {}
                     Tab::UiScreens => self.screens.list(ui),
                     Tab::Scripts => {
                         let open = self.code.as_ref().map(|c| c.path.clone());
@@ -3748,6 +3797,8 @@ impl EditorUi {
             self.screens.sync(project.as_deref());
             let ppp = ui.ctx().pixels_per_point();
             self.screens.view(ui, rect, ppp);
+            let said = self.screens.take_said();
+            self.push_log(said);
             return;
         }
         if let Some(shape) = &info.shape {
@@ -5453,6 +5504,7 @@ fn icon_button(ui: &mut Ui, icon: Icon, text: &str, primary: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
     let size = vec2(galley.size().x + 40.0, BUTTON_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let fill = if response.hovered() {
         if primary {
             Color32::from_rgb(255, 194, 122)
