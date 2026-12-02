@@ -3637,6 +3637,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-terrain"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "reyvec-text"
 version = "0.1.0"
 dependencies = [

@@ -28,6 +28,7 @@ reyvec-ui = { path = "crates/reyvec-ui" }
 reyvec-story = { path = "crates/reyvec-story" }
 reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }
+reyvec-terrain = { path = "crates/reyvec-terrain" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
 glam = "0.30"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.

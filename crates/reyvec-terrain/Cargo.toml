@@ -1,0 +1,18 @@
+[package]
+name = "reyvec-terrain"
+description = "ReyVec: земля (этап 10): копаемая сетка вещества 2D с гладким краем; дальше — карта высот 3D и плитки."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+ron.workspace = true
+
+[lints]
+workspace = true
