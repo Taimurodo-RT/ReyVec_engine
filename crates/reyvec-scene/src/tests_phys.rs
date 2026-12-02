@@ -581,6 +581,14 @@ fn water_bench_scene_flows_and_draws() {
     );
     // Плотина: вода добежала до правой стенки ящика.
     assert!(w.water_at([-1.7, -0.77]).is_some(), "волна не дошла");
+    // Бассейн под родником: ветер влево (зона) поднял воду у левой стенки.
+    let windward = w.water_at([0.0, -0.77]).expect("бассейн слева");
+    let lee = w.water_at([0.55, -0.77]);
+    eprintln!("бассейн: {windward:?} {lee:?}");
+    assert!(
+        lee.is_none_or(|l| windward.surface > l.surface + 0.02),
+        "ветер не нагнал воду: {windward:?} {lee:?}"
+    );
     // Вода рисуется: прямоугольники воды — экземпляры одной формы.
     let drawn = scene
         .items
@@ -743,6 +751,45 @@ fn water_cells_stop_at_earth_and_flow_when_it_is_dug() {
     w.dig([1.0, 0.2], 0.2, reyvec_terrain::Matter::Empty);
     run(&mut w, t, 3.0);
     assert!(right(&w) > 8, "вода не пошла: {}", right(&w));
+}
+
+#[test]
+fn wind_zone_piles_cells_water_to_one_side() {
+    // Ящик 40 × 20 клеток, вода налита до половины; зона ветра вправо над всем ящиком.
+    let mut water = vec![format!("#{}#", ".".repeat(38))];
+    for j in 0..18 {
+        let fill = if j >= 9 { '~' } else { '.' };
+        water.push(format!("#{}#", fill.to_string().repeat(38)));
+    }
+    water.push("#".repeat(40));
+    let rows = water
+        .iter()
+        .map(|r| format!("\"{r}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = format!(
+        "(format: \"reyvec-scene\", version: 1, \
+         water: [(method: Cells(at: (0.0, 0.0), cell: 0.05, picture: [{rows}]))], \
+         nodes: [(name: \"ветер\", at: (1.0, 0.5), zone: (size: (2.0, 1.0), wind: (1.0, 0.0)))])"
+    );
+    let file = SceneFile::parse_in(&text, None).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    // Высота столба воды в столбце i (клетки снизу вверх).
+    let depth = |w: &SceneWorld, i: usize| {
+        (1..19)
+            .filter(|&j| {
+                w.water_at([i as f32 * 0.05 + 0.025, j as f32 * 0.05 + 0.025])
+                    .is_some()
+            })
+            .count()
+    };
+    let before = (depth(&w, 3), depth(&w, 36));
+    run(&mut w, 0.0, 3.0);
+    let (left, right) = (depth(&w, 3), depth(&w, 36));
+    assert!(
+        right >= left + 3,
+        "ветер не нагнал воду: было {before:?}, стало слева {left}, справа {right}"
+    );
 }
 
 #[test]
