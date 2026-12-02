@@ -698,3 +698,49 @@ fn blast_digs_a_crater_and_rebuilds_only_nearby_chunks() {
     let (body, _) = w.heroes()[0];
     assert!(body.on_ground, "{body:?}");
 }
+
+#[test]
+fn water_cells_stop_at_earth_and_flow_when_it_is_dug() {
+    // Вода 40 × 20 клеток в рамке, слева налита; земля — плотина посередине.
+    let mut water = vec![format!("#{}#", ".".repeat(38))];
+    for j in 0..18 {
+        let fill = if j >= 8 { '~' } else { '.' };
+        water.push(format!(
+            "#{}{}#",
+            fill.to_string().repeat(18),
+            ".".repeat(20)
+        ));
+    }
+    water.push("#".repeat(40));
+    let earth: Vec<String> = (0..20)
+        .map(|_| format!("{}###{}", ".".repeat(19), ".".repeat(18)))
+        .collect();
+    let quote = |rows: &[String]| {
+        rows.iter()
+            .map(|r| format!("\"{r}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = format!(
+        "(format: \"reyvec-scene\", version: 1, \
+         water: [(method: Cells(at: (0.0, 0.0), cell: 0.05, picture: [{}]))], \
+         earth: [(shape: Picture(at: (0.0, 0.0), cell: 0.05, rows: [{}]))])",
+        quote(&water),
+        quote(&earth)
+    );
+    let file = SceneFile::parse_in(&text, None).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let right = |w: &SceneWorld| {
+        (24..38)
+            .filter(|&i| w.water_at([i as f32 * 0.05 + 0.025, 0.075]).is_some())
+            .count()
+    };
+    let t = run(&mut w, 0.0, 2.0);
+    assert_eq!(right(&w), 0, "вода прошла сквозь землю");
+    assert!(w.water_at([0.5, 0.2]).is_some(), "слева воды нет");
+    // Прорыли плотину внизу: вода бежит направо.
+    w.dig([1.0, 0.2], 0.2, reyvec_terrain::Matter::Empty);
+    run(&mut w, t, 3.0);
+    assert!(right(&w) > 8, "вода не пошла: {}", right(&w));
+}

@@ -148,6 +148,12 @@ impl Spawner<'_> {
             };
             let fail = |m: String| SceneError::new(format!("{name}: {m}"));
             let mut earth = Earth2D::from_desc(&e.shape).map_err(fail)?;
+            // Песок, которому не на чем лежать, ссыпается ещё до первого кадра.
+            for _ in 0..4096 {
+                if earth.step_sand() == 0 {
+                    break;
+                }
+            }
             earth.take_dirty();
             let look = Look {
                 depth: e.depth,
@@ -319,6 +325,7 @@ pub(super) fn earth_step(world: &mut World) {
         for &(at, r, m) in &requests {
             body.earth.paint_circle(at, r, m);
         }
+        body.earth.step_sand();
         dirty.extend(body.earth.take_dirty().into_iter().map(|c| (b, c)));
     }
     if dirty.is_empty() {
@@ -328,9 +335,37 @@ pub(super) fn earth_step(world: &mut World) {
     for &(b, c) in &dirty {
         rebuild(world, b, c);
     }
+    let areas: Vec<[f32; 4]> = {
+        let res = world.resource::<EarthRes>();
+        dirty
+            .iter()
+            .map(|&(b, c)| res.list[b].earth.chunk_rect(c))
+            .collect()
+    };
+    for area in areas {
+        water_walls(world, Some(area));
+    }
     let mut res = world.resource_mut::<EarthRes>();
     res.rebuilt += dirty.len();
     res.rebuild_ms = started.elapsed().as_secs_f64() * 1000.0;
+}
+
+/// Стены воды клеток там, где земля: в прямоугольнике `area` или везде.
+pub(super) fn water_walls(world: &mut World, area: Option<[f32; 4]>) {
+    world.resource_scope::<super::water::WaterRes, _>(|world, mut water| {
+        let earth = world.resource::<EarthRes>();
+        if earth.list.is_empty() {
+            return;
+        }
+        let solid = |at: [f32; 2]| {
+            earth.list.iter().any(|b| {
+                b.earth
+                    .cell_at(at)
+                    .is_some_and(|(i, j)| b.earth.solid(i, j))
+            })
+        };
+        water.earth_walls(area, &solid);
+    });
 }
 
 /// Перестройка куска: твёрдое сразу, фигуры — нарезать и отправить почтой.
