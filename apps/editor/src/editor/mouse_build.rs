@@ -637,6 +637,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// И.11и: действия кнопки собираются во вкладке «Логика» — команда из меню, своя
+    /// функция в скрипте рядом с экраном, порядок и удаление.
+    #[test]
+    fn button_actions_are_set_in_the_logic_tab() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-logic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать файл");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить кнопку");
+        assert!(read().contains("Button("), "{}", read());
+        // Вкладка справа (верхняя «Логика» — раздел сцены).
+        let tabs = bot.all("Логика");
+        assert!(tabs.len() > 1, "нет вкладки «Логика» у интерфейса");
+        let tab = tabs
+            .iter()
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        bot.click_at(tab.unwrap().rect.center());
+        bot.click("+ Действие");
+        bot.click("Назад");
+        // У новой кнопки уже есть «Написать в консоль»; «Назад» встаёт вторым.
+        let src = read();
+        assert!(src.find("log(") < src.find("back()"), "{src}");
+        // Своя функция: дописана в new_screen.luau, кнопка её зовёт.
+        bot.click("+ Действие");
+        bot.click("Новая функция…");
+        // Поле имени получает курсор само: имя и Enter.
+        bot.type_text("start_game");
+        let src = read();
+        assert!(
+            src.contains("back()") && src.contains("start_game()"),
+            "{src}"
+        );
+        let script = std::fs::read_to_string(dir.join("ui/new_screen.luau")).unwrap();
+        assert!(script.contains("function start_game()"), "{script}");
+        // «Раньше» у последнего действия ставит его перед «Назад», «Убрать» у первого —
+        // убирает запись в консоль.
+        let up = bot.all("Раньше");
+        let up = up
+            .iter()
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .unwrap();
+        bot.click_at(up.rect.center());
+        let src = read();
+        assert!(src.find("start_game()") < src.find("back()"), "{src}");
+        bot.click("Убрать действие");
+        let src = read();
+        assert!(
+            !src.contains("log(") && src.contains("start_game()"),
+            "{src}"
+        );
+        assert_eq!(src.matches("back()").count(), 1, "{src}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Л.8: вся логика комнаты-головоломки (точка появления, счётчик-замок, провода плит
     /// и рычага, урон шипов, пути плота и лифта) собрана щелчками и цифрами в «Логике». Сцена
     /// совпадает с написанной руками и проходится.

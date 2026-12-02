@@ -3182,6 +3182,7 @@ impl EditorUi {
                 // Свойства «Интерфейса» прокручиваются сами, настройки просмотра под ними
                 // стоят на месте.
                 Tab::UiProps => return self.screens.props(ui),
+                Tab::UiLogic => return self.screens.logic(ui),
                 Tab::UiDebug => return self.screens.debugger(ui),
                 // Редактор кода прокручивает текст сам.
                 Tab::ScriptText => {
@@ -3213,7 +3214,7 @@ impl EditorUi {
                     Tab::Hierarchy => self.hierarchy(ui, info),
                     Tab::Inspector => self.inspector(ui, info),
                     Tab::Console => console(ui, &self.log, self.log_filter),
-                    Tab::Assets | Tab::Profiler | Tab::UiProps | Tab::UiDebug => {}
+                    Tab::Assets | Tab::Profiler | Tab::UiProps | Tab::UiLogic | Tab::UiDebug => {}
                     Tab::UiScreens => self.screens.list(ui),
                     Tab::Scripts => {
                         let open = self.code.as_ref().map(|c| c.path.clone());
