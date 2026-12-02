@@ -166,6 +166,9 @@ enum Edit {
     Remove(&'static str),
     /// Строка в скобках `Text("…")`.
     Text(String),
+    /// Новая ширина и (или) высота от ручек рамки, пиксели экрана 1920×1080: если у
+    /// блока свой `.size(…)`, правится он, иначе `.width` и `.height`.
+    Size(Option<f32>, Option<f32>),
 }
 
 /// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
@@ -266,6 +269,27 @@ struct Open {
     renaming: Option<(Vec<usize>, String)>,
     /// «Фокус»: выбранный блок мигает на экране до этого времени.
     flash: Option<Instant>,
+    /// Ручку рамки выбранного блока тянут (И.11з).
+    grab: Option<Grab>,
+}
+
+/// Ручка рамки, которую тянут: какая и что было в начале (пиксели окна).
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    handle: Handle,
+    /// Прямоугольник блока до поворота и поворот.
+    rect: [f32; 4],
+    turn: reyvec_ui::Turn,
+    /// Угол блока в начале (`.rotate`) и угол мыши вокруг середины.
+    degrees: f32,
+    from_angle: f32,
+}
+
+/// Ручка рамки: угол или середина стороны (`-1, 0, 1` по x и y) или поворот.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handle {
+    Side(i8, i8),
+    Turn,
 }
 
 #[derive(Default)]
@@ -393,6 +417,7 @@ impl UiScreens {
             locked: HashSet::new(),
             renaming: None,
             flash: None,
+            grab: None,
         });
         self.reload();
     }
@@ -1635,6 +1660,11 @@ impl UiScreens {
 
     /// Записать правку выбранного блока в файл и сразу перечитать его.
     fn apply(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
+        self.apply_many(std::slice::from_ref(edit), pos);
+    }
+
+    /// Несколько правок одного блока одной записью файла (и одним шагом «Отменить»).
+    fn apply_many(&mut self, edits: &[Edit], pos: reyvec_ui::Pos) {
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -1650,15 +1680,16 @@ impl UiScreens {
                 return;
             }
         };
-        let done = match edit {
+        let done = edits.iter().try_fold(src.clone(), |text, edit| match edit {
             Edit::Set(name, args) => {
-                reyvec_ui::edit::set_modifier(&src, pos.line, pos.column, name, args)
+                reyvec_ui::edit::set_modifier(&text, pos.line, pos.column, name, args)
             }
             Edit::Remove(name) => {
-                reyvec_ui::edit::remove_modifier(&src, pos.line, pos.column, name)
+                reyvec_ui::edit::remove_modifier(&text, pos.line, pos.column, name)
             }
-            Edit::Text(t) => reyvec_ui::edit::set_text(&src, pos.line, pos.column, t),
-        };
+            Edit::Text(t) => reyvec_ui::edit::set_text(&text, pos.line, pos.column, t),
+            Edit::Size(w, h) => set_size(&text, pos, *w, *h),
+        });
         match done {
             Ok(out) if out == src => {}
             Ok(out) => match std::fs::write(&path, &out) {
@@ -1891,6 +1922,104 @@ impl UiScreens {
 
     /// Окно просмотра: экран рисует движок, здесь — выбор щелчком и обводка. `ppp` —
     /// пикселей на точку интерфейса.
+    /// Плавающая панель внизу экрана (И.11з): быстро добавить текст, кнопку, столбец,
+    /// строку, прямоугольник (внутрь выбранного или после него), копия и удаление
+    /// выбранного, «Отменить».
+    fn toolbar(&mut self, ui: &mut Ui, area: Rect) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let selected = open.selected.clone();
+        let target = default_place(screen, selected.as_deref());
+        let own = selected
+            .as_ref()
+            .is_some_and(|p| !p.is_empty() && !inside_button(screen, p));
+        let can_undo = !open.undo.is_empty();
+        const ADD: [(&str, &str, &str); 5] = [
+            ("Text", "Текст", "Добавить текст"),
+            ("Button", "Кнопка", "Добавить кнопку"),
+            ("Column", "Столбец", "Добавить столбец"),
+            ("Row", "Строка", "Добавить строку"),
+            ("Rect", "Прямоугольник", "Добавить прямоугольник"),
+        ];
+        let width = 8.0 * 30.0 + 9.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
+        let bar = Rect::from_center_size(
+            pos2(area.center().x, area.bottom() - GAP_L - 21.0),
+            vec2(width, 42.0),
+        );
+        ui.painter().rect(
+            bar,
+            12,
+            PANEL,
+            Stroke::new(LINE, BORDER_STRONG),
+            StrokeKind::Inside,
+        );
+        let mut ops = Vec::new();
+        let mut undo = false;
+        let hint = "Внутрь выбранного столбца или после выбранного блока";
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(GAP_M, 6.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (shape, lib, name) in ADD {
+                    let r = tool_button(ui, name, hint, target.is_some(), |p, c, col| {
+                        paint_shape(p, c, shape, col)
+                    });
+                    if r.clicked()
+                        && let Some(place) = target
+                        && let Some((.., text)) = LIBRARY.iter().find(|(n, ..)| *n == lib)
+                    {
+                        ops.push(Op::Insert(place, (*text).to_owned()));
+                    }
+                }
+                tool_sep(ui);
+                let glyph = |g: Glyph| {
+                    move |p: &egui::Painter, c, col| super::explorer::paint_glyph(p, c, g, col)
+                };
+                let copy = tool_button(
+                    ui,
+                    "Копия выбранного",
+                    "Такой же блок сразу после",
+                    own,
+                    glyph(Glyph::Copy),
+                );
+                let remove = tool_button(
+                    ui,
+                    "Удалить выбранное",
+                    "Блок со всем, что внутри (можно отменить)",
+                    own,
+                    glyph(Glyph::Trash),
+                );
+                if let Some(path) = &selected {
+                    if copy.clicked() {
+                        ops.push(Op::Duplicate(path.clone()));
+                    }
+                    if remove.clicked() {
+                        ops.push(Op::Remove(path.clone()));
+                    }
+                }
+                tool_sep(ui);
+                undo = tool_button(
+                    ui,
+                    "Отменить правку",
+                    "Файл, каким он был до последней правки",
+                    can_undo,
+                    glyph(Glyph::Undo),
+                )
+                .clicked();
+            },
+        );
+        self.run(ops);
+        if undo {
+            self.undo();
+        }
+    }
+
     pub(crate) fn view(&mut self, ui: &mut Ui, rect: Rect, ppp: f32) {
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let Some(open) = self.open.as_mut() else {
@@ -1913,7 +2042,10 @@ impl UiScreens {
         // Спрятанные и закреплённые блоки щелчок проходит насквозь: выбирается тот, в
         // ком они лежат.
         let (hidden, locked) = (&open.hidden, &open.locked);
-        let pick = |p: egui::Pos2| pick_through(screen, to_px(p), hidden, locked);
+        // Щелчок по надписи кнопки выбирает саму кнопку: у неё рамка и ручки.
+        let pick = |p: egui::Pos2| {
+            pick_through(screen, to_px(p), hidden, locked).map(|p| own_block(screen, p))
+        };
         open.hovered = response.hover_pos().and_then(pick);
         if response.clicked() {
             open.selected = response.interact_pointer_pos().and_then(pick);
@@ -1961,18 +2093,26 @@ impl UiScreens {
             ops.push(op_for(&d, place));
         }
         let painter = ui.painter_at(rect);
-        if let Some(r) = open.hovered.as_ref().and_then(|p| screen.block_rect(p))
+        // Углы рамки блока на окне редактора: с поворотом (И.11ж) рамка повёрнута.
+        let corners = |r: [f32; 4], t: reyvec_ui::Turn| {
+            [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|p| {
+                let q = reyvec_ui::turn_point(t, p);
+                pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+            })
+        };
+        let outline = |pts: [egui::Pos2; 4], stroke: Stroke| {
+            painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+        };
+        if let Some((r, t)) = open.hovered.as_ref().and_then(|p| screen.block_frame(p))
             && open.hovered != open.selected
         {
-            painter.rect_stroke(
-                to_rect(r),
-                0,
-                Stroke::new(1.0, SELECT.gamma_multiply(0.6)),
-                StrokeKind::Outside,
-            );
+            outline(corners(r, t), Stroke::new(1.0, SELECT.gamma_multiply(0.6)));
         }
-        if let Some(r) = open.selected.as_ref().and_then(|p| screen.block_rect(p)) {
-            painter.rect_stroke(to_rect(r), 0, Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+        let mut frame_edit: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
+        if let Some(path) = open.selected.clone()
+            && let Some((r, t)) = screen.block_frame(&path)
+        {
+            outline(corners(r, t), Stroke::new(2.0, ACCENT));
             // «Фокус»: рамка мигает, пока не выйдет время.
             if let Some(until) = open.flash {
                 let left = until
@@ -1980,16 +2120,38 @@ impl UiScreens {
                     .as_secs_f32();
                 if left > 0.0 {
                     let pulse = (left * 10.0).sin().abs();
-                    painter.rect_stroke(
-                        to_rect(r).expand(3.0 + 3.0 * pulse),
-                        0,
+                    let grow = (3.0 + 3.0 * pulse) * ppp;
+                    outline(
+                        corners([r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow], t),
                         Stroke::new(2.0, SELECT.gamma_multiply(0.4 + 0.6 * pulse)),
-                        StrokeKind::Outside,
                     );
                     ui.ctx().request_repaint();
                 } else {
                     open.flash = None;
                 }
+            }
+            // Ручки размера и поворота (И.11з): у своего блока этого файла, не у надписи
+            // кнопки и не у закреплённого.
+            let el = screen.element(&path);
+            let can = el.is_some_and(|e| e.pos.file == 0)
+                && !inside_button(screen, &path)
+                && !(1..=path.len()).any(|n| open.locked.contains(&path[..n]));
+            if can && let Some(el) = el {
+                let k = 1080.0 / screen_height(screen);
+                frame_edit = frame_handles(
+                    ui,
+                    &painter,
+                    FrameView {
+                        rect,
+                        ppp,
+                        k,
+                        block: r,
+                        turn: t,
+                        degrees: el.look.rotate,
+                    },
+                    &mut open.grab,
+                )
+                .map(|e| (e, el.pos));
             }
         }
         if let Some(e) = &open.error {
@@ -2004,6 +2166,10 @@ impl UiScreens {
             );
         }
         self.run(ops);
+        if let Some((edits, pos)) = frame_edit {
+            self.apply_many(&edits, pos);
+        }
+        self.toolbar(ui, rect);
     }
 }
 
@@ -2079,6 +2245,256 @@ fn inside_button(s: &UiScreen, path: &[usize]) -> bool {
 }
 
 /// Блок файла под мышью: надпись кнопки — это сама кнопка.
+/// Новый размер блока в тексте файла: свой `.size(ш, в)` правится (и свои `.width` /
+/// `.height` той же стороны, которые перебили бы его, убираются), без него — `.width`
+/// и `.height`.
+fn set_size(
+    src: &str,
+    pos: reyvec_ui::Pos,
+    w: Option<f32>,
+    h: Option<f32>,
+) -> Result<String, String> {
+    let (l, c) = (pos.line, pos.column);
+    let block = reyvec_ui::edit::block_at(src, l, c).ok_or("блок не найден в файле")?;
+    let size = block
+        .mods
+        .iter()
+        .rev()
+        .find(|m| m.name == "size" && !m.inner)
+        .and_then(|m| m.args.clone())
+        .map(|r| src[r].to_owned());
+    let num = reyvec_ui::edit::number;
+    let Some(old) = size else {
+        let mut t = src.to_owned();
+        if let Some(w) = w {
+            t = reyvec_ui::edit::set_modifier(&t, l, c, "width", &num(w))?;
+        }
+        if let Some(h) = h {
+            t = reyvec_ui::edit::set_modifier(&t, l, c, "height", &num(h))?;
+        }
+        return Ok(t);
+    };
+    let mut parts = old.split(',').map(|p| p.trim().to_owned());
+    let ow = parts.next().unwrap_or_default();
+    let oh = parts.next().unwrap_or_else(|| ow.clone());
+    let args = format!("{}, {}", w.map_or(ow, num), h.map_or(oh, num));
+    let mut t = reyvec_ui::edit::set_modifier(src, l, c, "size", &args)?;
+    if w.is_some() {
+        t = reyvec_ui::edit::remove_modifier(&t, l, c, "width")?;
+    }
+    if h.is_some() {
+        t = reyvec_ui::edit::remove_modifier(&t, l, c, "height")?;
+    }
+    Ok(t)
+}
+
+/// Рамка выбранного блока на окне просмотра: где окно, пикселей окна на точку egui,
+/// пикселей экрана 1920×1080 на пиксель окна, прямоугольник блока до поворота, поворот и
+/// угол `.rotate` блока.
+struct FrameView {
+    rect: Rect,
+    ppp: f32,
+    k: f32,
+    block: [f32; 4],
+    turn: reyvec_ui::Turn,
+    degrees: f32,
+}
+
+/// Ручка поворота — над серединой верхней стороны, точек egui.
+const TURN_REACH: f32 = 26.0;
+
+/// Ручки рамки выбранного блока (И.11з): восемь квадратиков меняют ширину и высоту,
+/// кружок над верхней стороной поворачивает. Пока тянут — видна новая рамка; когда
+/// отпустили — правки для файла (`.width`, `.height` в пикселях экрана 1920×1080 или
+/// `.rotate` в градусах; с Shift поворот шагами по 15°).
+fn frame_handles(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    v: FrameView,
+    grab: &mut Option<Grab>,
+) -> Option<Vec<Edit>> {
+    let FrameView {
+        rect,
+        ppp,
+        k,
+        block: r,
+        turn,
+        degrees,
+    } = v;
+    let to_ui = |p: [f32; 2]| {
+        let q = reyvec_ui::turn_point(turn, p);
+        pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+    };
+    let to_local = |p: egui::Pos2| {
+        reyvec_ui::unturn_point(turn, [(p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp])
+    };
+    let mid = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    let center = to_ui(mid);
+    let at = |sx: i8, sy: i8| {
+        [
+            mid[0] + f32::from(sx) * (r[2] - r[0]) * 0.5,
+            mid[1] + f32::from(sy) * (r[3] - r[1]) * 0.5,
+        ]
+    };
+    // Кружок поворота: от середины верхней стороны наружу (вверх в повёрнутой рамке).
+    let top = to_ui(at(0, -1));
+    let up = (top - center).normalized();
+    let up = if up.is_finite() && up.length() > 0.5 {
+        up
+    } else {
+        vec2(0.0, -1.0)
+    };
+    let knob = top + up * TURN_REACH;
+    painter.line_segment([top, knob], Stroke::new(1.0, ACCENT));
+    let pointer = ui.ctx().pointer_latest_pos();
+    let mut handles: Vec<(Handle, egui::Pos2)> = Vec::new();
+    for sy in -1..=1_i8 {
+        for sx in -1..=1_i8 {
+            if sx != 0 || sy != 0 {
+                handles.push((Handle::Side(sx, sy), to_ui(at(sx, sy))));
+            }
+        }
+    }
+    handles.push((Handle::Turn, knob));
+    let mut out = None;
+    for (h, c) in handles {
+        let hit = Rect::from_center_size(c, vec2(12.0, 12.0));
+        let id = ui.scope_id().with(("ui-frame", format!("{h:?}")));
+        let resp = ui.interact(hit, id, Sense::drag());
+        let label = match h {
+            Handle::Turn => "Повернуть".to_owned(),
+            Handle::Side(sx, sy) => format!("Размер {sx} {sy}"),
+        };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        let hot = resp.hovered() || resp.dragged();
+        if hot {
+            ui.ctx().set_cursor_icon(match h {
+                Handle::Turn => egui::CursorIcon::Alias,
+                Handle::Side(0, _) => egui::CursorIcon::ResizeVertical,
+                Handle::Side(_, 0) => egui::CursorIcon::ResizeHorizontal,
+                Handle::Side(x, y) if x == y => egui::CursorIcon::ResizeNwSe,
+                Handle::Side(..) => egui::CursorIcon::ResizeNeSw,
+            });
+        }
+        let fill = if hot { ACCENT } else { Color32::WHITE };
+        match h {
+            Handle::Turn => {
+                painter.circle(c, 4.5, fill, Stroke::new(1.5, ACCENT));
+            }
+            Handle::Side(..) => {
+                painter.rect(
+                    Rect::from_center_size(c, vec2(7.0, 7.0)),
+                    1,
+                    fill,
+                    Stroke::new(1.5, ACCENT),
+                    StrokeKind::Middle,
+                );
+            }
+        }
+        if resp.drag_started()
+            && let Some(p) = pointer
+        {
+            let d = p - center;
+            *grab = Some(Grab {
+                handle: h,
+                rect: r,
+                turn,
+                degrees,
+                from_angle: d.y.atan2(d.x),
+            });
+        }
+        let Some(g) = grab.filter(|g| g.handle == h) else {
+            continue;
+        };
+        let Some(p) = pointer else {
+            continue;
+        };
+        // Новая рамка, пока тянут, и правки, когда отпустили.
+        match h {
+            Handle::Turn => {
+                let d = p - center;
+                let mut deg = g.degrees + (d.y.atan2(d.x) - g.from_angle).to_degrees();
+                let step = if ui.input(|i| i.modifiers.shift) {
+                    15.0
+                } else {
+                    1.0
+                };
+                deg = (deg / step).round() * step;
+                let deg = (deg + 180.0).rem_euclid(360.0) - 180.0;
+                let extra = reyvec_ui::turn_about(deg - g.degrees, mid);
+                let pts = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|q| {
+                    let q = reyvec_ui::turn_point(g.turn, q);
+                    let q = reyvec_ui::turn_point(extra, q);
+                    pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+                });
+                painter.add(egui::Shape::closed_line(
+                    pts.to_vec(),
+                    Stroke::new(1.5, SELECT),
+                ));
+                painter.text(
+                    knob + up * 14.0,
+                    egui::Align2::CENTER_CENTER,
+                    format!("{deg:.0}°"),
+                    egui::FontId::proportional(FONT_SMALL),
+                    SELECT,
+                );
+                if resp.drag_stopped() {
+                    *grab = None;
+                    out = Some(vec![if deg.abs() < 0.5 {
+                        Edit::Remove("rotate")
+                    } else {
+                        Edit::Set("rotate", reyvec_ui::edit::number(deg))
+                    }]);
+                }
+            }
+            Handle::Side(sx, sy) => {
+                let lp = to_local(p);
+                let mut nr = g.rect;
+                match sx {
+                    -1 => nr[0] = lp[0].min(nr[2] - 1.0),
+                    1 => nr[2] = lp[0].max(nr[0] + 1.0),
+                    _ => {}
+                }
+                match sy {
+                    -1 => nr[1] = lp[1].min(nr[3] - 1.0),
+                    1 => nr[3] = lp[1].max(nr[1] + 1.0),
+                    _ => {}
+                }
+                let pts = [
+                    [nr[0], nr[1]],
+                    [nr[2], nr[1]],
+                    [nr[2], nr[3]],
+                    [nr[0], nr[3]],
+                ]
+                .map(to_ui);
+                painter.add(egui::Shape::closed_line(
+                    pts.to_vec(),
+                    Stroke::new(1.5, SELECT),
+                ));
+                let (w, h) = (((nr[2] - nr[0]) * k).round(), ((nr[3] - nr[1]) * k).round());
+                painter.text(
+                    to_ui([(nr[0] + nr[2]) * 0.5, nr[3]]) + vec2(0.0, 14.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{w:.0} × {h:.0}"),
+                    egui::FontId::proportional(FONT_SMALL),
+                    SELECT,
+                );
+                if resp.drag_stopped() {
+                    *grab = None;
+                    out = Some(vec![Edit::Size(
+                        (sx != 0).then_some(w),
+                        (sy != 0).then_some(h),
+                    )]);
+                }
+            }
+        }
+    }
+    if grab.is_some() && !ui.input(|i| i.pointer.any_down()) {
+        *grab = None;
+    }
+    out
+}
+
 /// Блок под точкой `px`; спрятанные и закреплённые щелчок проходит насквозь — выбирается
 /// тот, в ком они лежат.
 fn pick_through(
@@ -2372,69 +2788,122 @@ fn tree(ui: &mut Ui, el: &Element, path: &mut Vec<usize>, view: TreeView<'_>, s:
 /// Значок вида блока в строке дерева: столбец — полоски друг под другом, строка — рядом,
 /// текст — «T», кнопка — плашка, и так далее.
 fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: Color32) {
+    let shape = match el.type_name.as_str() {
+        "Button" => "Button",
+        "Rect" => "Rect",
+        "Image" | "Icon" => "Image",
+        _ => match &el.kind {
+            Kind::Column => "Column",
+            Kind::Scroll => "Scroll",
+            Kind::Row => "Row",
+            Kind::Stack => "Stack",
+            Kind::Grid { .. } => "Grid",
+            Kind::Text(_) => "Text",
+            Kind::Spacer => "Spacer",
+            Kind::Bar => "Bar",
+        },
+    };
+    paint_shape(p, c, shape, color);
+}
+
+/// Значок вида блока по имени: `Button`, `Rect`, `Image`, `Column`, `Scroll`, `Row`,
+/// `Stack`, `Grid`, `Text`, `Spacer`, `Bar`.
+fn paint_shape(p: &egui::Painter, c: egui::Pos2, shape: &str, color: Color32) {
     let s = Stroke::new(1.3, color);
     let v = |x: f32, y: f32| c + vec2(x, y);
     let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(v(x0, y0), v(x1, y1));
-    if el.type_name == "Button" {
-        p.rect_stroke(r(-7.0, -4.5, 7.0, 4.5), 3, s, StrokeKind::Middle);
-        p.line_segment([v(-3.0, 0.0), v(3.0, 0.0)], s);
-        return;
-    }
-    if el.type_name == "Rect" {
-        p.rect_stroke(r(-6.0, -6.0, 6.0, 6.0), 2, s, StrokeKind::Middle);
-        return;
-    }
-    if el.type_name == "Image" || el.type_name == "Icon" {
-        p.rect_stroke(r(-7.0, -5.5, 7.0, 5.5), 1, s, StrokeKind::Middle);
-        p.line(
-            vec![
-                v(-5.0, 3.5),
-                v(-1.5, -0.5),
-                v(1.0, 2.0),
-                v(3.0, 0.0),
-                v(5.0, 3.5),
-            ],
-            s,
-        );
-        return;
-    }
-    match &el.kind {
-        Kind::Column | Kind::Scroll => {
+    match shape {
+        "Button" => {
+            p.rect_stroke(r(-7.0, -4.5, 7.0, 4.5), 3, s, StrokeKind::Middle);
+            p.line_segment([v(-3.0, 0.0), v(3.0, 0.0)], s);
+        }
+        "Rect" => {
+            p.rect_stroke(r(-6.0, -6.0, 6.0, 6.0), 2, s, StrokeKind::Middle);
+        }
+        "Image" => {
+            p.rect_stroke(r(-7.0, -5.5, 7.0, 5.5), 1, s, StrokeKind::Middle);
+            let pts = [
+                (-5.0, 3.5),
+                (-1.5, -0.5),
+                (1.0, 2.0),
+                (3.0, 0.0),
+                (5.0, 3.5),
+            ];
+            p.line(pts.iter().map(|&(x, y)| v(x, y)).collect(), s);
+        }
+        "Column" | "Scroll" => {
             for y in [-4.0, 0.0, 4.0] {
                 p.rect_filled(r(-6.0, y - 1.2, 4.0, y + 1.2), 1, color);
             }
-            if matches!(el.kind, Kind::Scroll) {
+            if shape == "Scroll" {
                 p.line_segment([v(6.5, -5.5), v(6.5, 5.5)], s);
             }
         }
-        Kind::Row => {
+        "Row" => {
             for x in [-4.5, 0.0, 4.5] {
                 p.rect_filled(r(x - 1.2, -6.0, x + 1.2, 6.0), 1, color);
             }
         }
-        Kind::Stack => {
+        "Stack" => {
             p.rect_stroke(r(-6.5, -6.5, 2.5, 2.5), 1, s, StrokeKind::Middle);
             p.rect_filled(r(-2.5, -2.5, 6.5, 6.5), 1, color);
         }
-        Kind::Grid { .. } => {
+        "Grid" => {
             for (x, y) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
                 p.rect_filled(r(x, y, x + 5.0, y + 5.0), 1, color);
             }
         }
-        Kind::Text(_) => {
+        "Text" => {
             p.line_segment([v(-5.5, -5.5), v(5.5, -5.5)], s);
             p.line_segment([v(0.0, -5.5), v(0.0, 6.0)], s);
         }
-        Kind::Spacer => {
+        "Spacer" => {
             p.line_segment([v(-6.0, 0.0), v(6.0, 0.0)], s);
             p.line_segment([v(-6.0, -4.0), v(-6.0, 4.0)], s);
             p.line_segment([v(6.0, -4.0), v(6.0, 4.0)], s);
         }
-        Kind::Bar => {
+        "Bar" => {
             p.rect_stroke(r(-7.0, -3.0, 7.0, 3.0), 2, s, StrokeKind::Middle);
             p.rect_filled(r(-7.0, -3.0, 0.0, 3.0), 2, color);
         }
+        _ => {}
     }
+}
+
+/// Кнопка-значок плавающей панели: рисунок `draw` в середине, название при наведении.
+fn tool_button(
+    ui: &mut Ui,
+    name: &str,
+    hint: &str,
+    enabled: bool,
+    draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 30.0), sense);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    if enabled && r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let color = if !enabled {
+        MUTED.gamma_multiply(0.5)
+    } else if r.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT_DIM
+    };
+    draw(ui.painter(), rect.center(), color);
+    r.on_hover_text(format!("{name}\n{hint}"))
+}
+
+/// Черта между группами плавающей панели.
+fn tool_sep(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
+    ui.painter()
+        .vline(r.center().x, r.y_range(), Stroke::new(LINE, BORDER));
 }
 
 /// Строка блока: вид, классы и надпись — `Button.danger «Выйти»`.

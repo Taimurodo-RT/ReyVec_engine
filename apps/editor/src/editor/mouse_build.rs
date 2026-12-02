@@ -53,6 +53,8 @@ pub(super) struct Bot {
     pub view: View,
     pub widgets: Vec<Widget>,
     clipboard: Option<String>,
+    /// Зажатые клавиши (Shift, Ctrl) в каждом кадре.
+    mods: Modifiers,
 }
 
 impl Bot {
@@ -75,6 +77,7 @@ impl Bot {
             },
             widgets: Vec::new(),
             clipboard: None,
+            mods: Modifiers::NONE,
         };
         bot.frame(Vec::new());
         bot.frame(Vec::new());
@@ -118,6 +121,11 @@ impl Bot {
             controls: None,
             debug: None,
         };
+        // Зажатые клавиши — событием в начале кадра, как от окна.
+        let mut events = events;
+        if self.mods != Modifiers::NONE {
+            events.insert(0, Event::ModifiersChanged(self.mods));
+        }
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(W, H))),
             events,
@@ -126,6 +134,11 @@ impl Bot {
         let ui = &mut self.ui;
         let mut out = self.ctx.run_ui(input, |root| ui.draw(root, &info));
         out.textures_delta.clear();
+        // Экран «Интерфейса» раскладывается под окно просмотра, как перед рисованием
+        // (видеокарты нет, но рамки блоков нужны для щелчков и ручек).
+        if let Some(r) = ui.viewport() {
+            let _ = ui.ui_layer([r.width(), r.height()]);
+        }
         self.widgets = out
             .platform_output
             .accesskit_update
@@ -225,12 +238,18 @@ impl Bot {
 
     /// Тащит мышью из `from` в `to` и отпускает.
     pub fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.drag_with(from, to, Modifiers::NONE);
+    }
+
+    /// Тащит мышью с зажатыми клавишами `mods` (Shift, Ctrl).
+    pub fn drag_with(&mut self, from: Pos2, to: Pos2, mods: Modifiers) {
+        self.mods = mods;
         self.frame(vec![Event::PointerMoved(from)]);
         self.frame(vec![Event::PointerButton {
             pos: from,
             button: PointerButton::Primary,
             pressed: true,
-            modifiers: Modifiers::NONE,
+            modifiers: mods,
         }]);
         for k in 1..=8 {
             let t = k as f32 / 8.0;
@@ -240,8 +259,10 @@ impl Bot {
             pos: to,
             button: PointerButton::Primary,
             pressed: false,
-            modifiers: Modifiers::NONE,
+            modifiers: mods,
         }]);
+        self.mods = Modifiers::NONE;
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
         self.settle();
     }
 
@@ -559,6 +580,60 @@ mod tests {
             shape(s.root().unwrap()),
             "Screen2(Column(Text Text Button))"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// И.11з: плавающая панель добавляет блоки, ручки рамки меняют размер и
+    /// поворачивают выбранный блок — в файле `.width`, `.height`, `.rotate`.
+    #[test]
+    fn screen_frame_handles_resize_and_turn() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-frame-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать файл");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить прямоугольник");
+        assert!(read().contains("Rect()"), "{}", read());
+        bot.settle();
+        // Угол рамки тянут вправо-вниз: блок шире и выше.
+        let corner = bot.find("Размер 1 1").rect.center();
+        bot.drag(corner, corner + vec2(60.0, 30.0));
+        let src = read();
+        let size: Vec<f32> = src
+            .split("Rect().size(")
+            .nth(1)
+            .and_then(|t| t.split(')').next())
+            .map(|t| t.split(',').map(|n| n.trim().parse().unwrap()).collect())
+            .unwrap_or_default();
+        assert!(
+            size.len() == 2 && size[0] > 210.0 && size[1] > 105.0,
+            "{src}"
+        );
+        assert!(
+            !src.contains(".width(") && !src.contains(".height("),
+            "{src}"
+        );
+        // Кружок над рамкой тянут вправо и вниз — блок повёрнут.
+        bot.settle();
+        let knob = bot.find("Повернуть").rect.center();
+        let mid = bot.find("Размер 0 1").rect.center();
+        let center = pos2(knob.x, (knob.y + mid.y) * 0.5);
+        let r = center.y - knob.y;
+        // С Shift угол идёт шагами по 15°: ровно 90.
+        bot.drag_with(knob, pos2(center.x + r, center.y), Modifiers::SHIFT);
+        let src = read();
+        assert!(src.contains(".rotate(90)"), "{src}");
+        // «Отменить» на панели убирает поворот.
+        bot.click("Отменить правку");
+        assert!(!read().contains(".rotate("), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
