@@ -824,10 +824,17 @@ impl UiScreen {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut text = TextLibrary::new();
-        for f in &self.fallback_fonts {
-            // Файл проверен в add_fallback_font.
-            let _ = text.add_fallback_font(f.clone());
+        // Шрифты и готовые буквы атласа прежней сборки остаются: подготовка букв —
+        // самое долгое в сборке, а после правки или смены языка буквы почти те же.
+        let mut text = std::mem::take(&mut self.text);
+        if text.fallback_count() == self.fallback_fonts.len() {
+            text.clear_blocks();
+        } else {
+            text = TextLibrary::new();
+            for f in &self.fallback_fonts {
+                // Файл проверен в add_fallback_font.
+                let _ = text.add_fallback_font(f.clone());
+            }
         }
         let mut text_ids = Vec::new();
         for s in &screens {

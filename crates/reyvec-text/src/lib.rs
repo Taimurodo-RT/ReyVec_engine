@@ -199,6 +199,8 @@ pub struct TextLibrary {
     revision: u64,
     /// Семейства запасных шрифтов по порядку (И.10б).
     fallbacks: Vec<String>,
+    /// Сколько файлов запасных шрифтов добавлено.
+    fallback_files: usize,
 }
 
 impl Default for TextLibrary {
@@ -217,6 +219,7 @@ impl TextLibrary {
             blocks: Vec::new(),
             revision: 0,
             fallbacks: Vec::new(),
+            fallback_files: 0,
         };
         lib.add_font(INTER.to_vec())
             .expect("встроенный шрифт Inter читается");
@@ -248,6 +251,7 @@ impl TextLibrary {
     /// меняются. Возвращает имена семейств шрифта.
     pub fn add_fallback_font(&mut self, data: Arc<Vec<u8>>) -> Result<Vec<String>, TextError> {
         let names = self.add_font_shared(data)?;
+        self.fallback_files += 1;
         for n in &names {
             if !self.fallbacks.contains(n) {
                 self.fallbacks.push(n.clone());
@@ -307,6 +311,18 @@ impl TextLibrary {
     }
 
     /// Атлас букв всех блоков.
+    /// Убрать все блоки, оставив шрифты и готовые буквы атласа: тексты собираются заново
+    /// без повторной подготовки букв (у экрана интерфейса — при каждой сборке).
+    pub fn clear_blocks(&mut self) {
+        self.blocks.clear();
+        self.revision += 1;
+    }
+
+    /// Сколько файлов запасных шрифтов добавлено (И.10б).
+    pub fn fallback_count(&self) -> usize {
+        self.fallback_files
+    }
+
     pub fn atlas(&self) -> &GlyphAtlas {
         &self.atlas
     }
@@ -435,6 +451,27 @@ impl TextLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Буквы, готовые в одной библиотеке, во второй берутся из общего запаса: атлас тот
+    /// же до пикселя.
+    #[test]
+    fn second_library_reuses_ready_glyphs() {
+        let text = "Запас букв: ЁЖЩ qwz 0123";
+        let mut a = TextLibrary::new();
+        a.add(TextBlock::new(text, 0.1));
+        let mut b = TextLibrary::new();
+        b.add(TextBlock::new(text, 0.1));
+        assert_eq!(a.atlas().pixels(), b.atlas().pixels());
+        assert_eq!(
+            a.get(TextId(0)).unwrap().glyphs.len(),
+            b.get(TextId(0)).unwrap().glyphs.len()
+        );
+        // Блоки убираются, буквы атласа остаются.
+        let n = b.atlas().len();
+        b.clear_blocks();
+        assert!(b.is_empty());
+        assert_eq!(b.atlas().len(), n);
+    }
 
     #[test]
     fn latin_and_cyrillic_have_glyphs() {
