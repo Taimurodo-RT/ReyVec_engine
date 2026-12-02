@@ -532,6 +532,9 @@ impl Physics {
             for h in self.last.keys() {
                 if let Some(b) = self.bodies.get_mut(*h) {
                     b.reset_forces(false);
+                    // Сила в точке (вода, 10.11) даёт и вращающий момент: он копится
+                    // отдельно от силы.
+                    b.reset_torques(false);
                 }
             }
         }
@@ -773,6 +776,97 @@ impl Physics {
                 s.wake_up();
             }
         }
+    }
+
+    /// Вода на шаг `dt` (10.11): `water(точка)` — поверхность над точкой и течение, если
+    /// точка в воде. Тело проверяется в точках сетки 5 × 5 по своей форме: доля точек под
+    /// водой — доля объёма в воде. Выталкивающая сила `WATER_DENSITY · объём в воде ·
+    /// тяжесть` вверх в середине погружённых точек (тело поворачивается тяжёлой частью
+    /// вниз), скорость тянется к течению и вращение гаснет пропорционально доле в воде.
+    /// Плотность тела — его масса к площади: дерево (1) и резина (0,9) плавают, камень
+    /// (2,5) и металл (4) тонут. Звать перед [`Self::step`]. Возвращает, сколько тел в
+    /// воде.
+    pub fn float(&mut self, water: &dyn Fn([f64; 2]) -> Option<(f64, [f64; 2])>, dt: f64) -> usize {
+        let dt = dt as f32;
+        let g = -self.gravity.y;
+        let mut wet = 0;
+        for h in self.last.keys() {
+            let Some(b) = self.bodies.get(*h) else {
+                continue;
+            };
+            if !b.is_dynamic() {
+                continue;
+            }
+            // Точки формы: сетка по прямоугольнику каждой части, только внутри части.
+            let (mut inside, mut under, mut area) = (0usize, 0.0f32, 0.0f32);
+            let (mut center, mut flow) = (Vector::ZERO, Vector::ZERO);
+            for &c in b.colliders() {
+                let Some(col) = self.colliders.get(c) else {
+                    continue;
+                };
+                if col.is_sensor() {
+                    continue;
+                }
+                area += col.mass() / col.density().max(1e-6);
+                // Сетка по прямоугольнику части в её собственных осях: точки едут вместе
+                // с телом, и при повороте доля в воде меняется плавно.
+                let a = col.shape().compute_local_aabb();
+                // Точка отвечает за полоску высотой `2·hy`: в воде та её доля, что ниже
+                // поверхности (иначе сила скачет ступеньками и тело подпрыгивает).
+                let hy = (a.maxs.y - a.mins.y).min(a.maxs.x - a.mins.x) * 0.5 / FLOAT_GRID as f32;
+                for iy in 0..FLOAT_GRID {
+                    for ix in 0..FLOAT_GRID {
+                        let t = |k: usize| (k as f32 + 0.5) / FLOAT_GRID as f32;
+                        let local = Vector::new(
+                            a.mins.x + (a.maxs.x - a.mins.x) * t(ix),
+                            a.mins.y + (a.maxs.y - a.mins.y) * t(iy),
+                        );
+                        if !col.shape().contains_local_point(local) {
+                            continue;
+                        }
+                        let q = col.position().transform_point(local);
+                        inside += 1;
+                        let low = q - Vector::new(0.0, hy);
+                        if let Some((surface, f)) = water(p(low)) {
+                            let k =
+                                ((surface as f32 - low.y) / (2.0 * hy).max(1e-6)).clamp(0.0, 1.0);
+                            under += k;
+                            center += q * k;
+                            flow += v(f) * k;
+                        }
+                    }
+                }
+            }
+            if under <= 1e-4 || inside == 0 {
+                continue;
+            }
+            wet += 1;
+            let part = under / inside as f32;
+            center /= under;
+            flow /= under;
+            let Some(b) = self.bodies.get_mut(*h) else {
+                continue;
+            };
+            let lift = Vector::new(0.0, WATER_DENSITY * area * part * g * b.gravity_scale());
+            // Спящее тело в стоячей воде будится, только если вода его поднимет (налили
+            // воды под ящик): уснувший на воде ящик и камень на дне спят дальше.
+            if b.is_sleeping()
+                && lift.y <= 1.05 * b.mass() * g * b.gravity_scale()
+                && flow.length() < 0.05
+            {
+                continue;
+            }
+            b.add_force_at_point(lift, center, true);
+            let rel = flow - b.linvel();
+            let kx = (WATER_DRAG * part * dt).min(1.0);
+            let ky = (WATER_HEAVE_DRAG * part * dt).min(1.0);
+            let vel = b.linvel() + Vector::new(rel.x * kx, rel.y * ky);
+            b.set_linvel(vel, true);
+            let w = b.angvel() * (1.0 - (WATER_SPIN_DRAG * part * dt).min(1.0));
+            b.set_angvel(w, true);
+            self.forced = true;
+        }
+        wet
     }
 
     /// Где тело и его поворот (градусы).
@@ -1019,6 +1113,18 @@ fn groups(layer: u32, mask: u32) -> InteractionGroups {
         InteractionTestMode::And,
     )
 }
+
+/// Плотность воды в плотностях тел (дерево — 1): дерево сидит в воде на 0,6.
+pub const WATER_DENSITY: f32 = 1.6;
+/// Сетка точек тела для доли в воде, по стороне.
+const FLOAT_GRID: usize = 5;
+/// Как быстро вода гасит скорость относительно течения и вращение (1/с, у целиком
+/// погружённого тела).
+const WATER_DRAG: f32 = 2.5;
+/// Вверх-вниз вода гасит сильнее: качка на поверхности быстро успокаивается (у
+/// настоящей воды её уносят волны).
+const WATER_HEAVE_DRAG: f32 = 8.0;
+const WATER_SPIN_DRAG: f32 = 6.0;
 
 fn v(a: [f64; 2]) -> Vector {
     Vector::new(a[0] as f32, a[1] as f32)

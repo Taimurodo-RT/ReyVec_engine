@@ -843,3 +843,96 @@ fn hero_swims_in_the_pond_and_makes_ripples() {
         .any(|s| (s + 0.45).abs() > 1e-3);
     assert!(ripples, "ряби нет");
 }
+
+fn water_bench() -> SceneWorld {
+    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap()
+}
+
+#[test]
+fn wood_floats_stone_sinks_in_the_pond() {
+    let mut w = water_bench();
+    let mut t = run(&mut w, 0.0, 4.0);
+    // Пруд: уровень −0,45, дно −0,78.
+    let crate_ = place(&mut w, "ящик").at;
+    assert!(
+        (crate_[1] + 0.45).abs() < 0.06,
+        "ящик не плавает: {crate_:?}"
+    );
+    let ball = place(&mut w, "мяч").at;
+    assert!((ball[1] + 0.45).abs() < 0.06, "мяч не плавает: {ball:?}");
+    let stone = place(&mut w, "камень").at;
+    assert!(stone[1] < -0.7, "камень не утонул: {stone:?}");
+    // Утопили ящик мышью у дна — отпустили — всплыл.
+    assert!(w.move_body("ящик", [1.6, -0.68]));
+    t = run(&mut w, t, 2.5);
+    let up = place(&mut w, "ящик").at;
+    assert!((up[1] + 0.45).abs() < 0.06, "ящик не всплыл: {up:?}");
+    let _ = t;
+}
+
+#[test]
+fn save_keeps_water_and_dug_earth() {
+    // Вода клеток 2D и земля из рисунка: плотина посередине (как в 10.7б).
+    let mut water = vec![format!("#{}#", ".".repeat(38))];
+    for j in 0..18 {
+        let fill = if j >= 8 { '~' } else { '.' };
+        water.push(format!(
+            "#{}{}#",
+            fill.to_string().repeat(18),
+            ".".repeat(20)
+        ));
+    }
+    water.push("#".repeat(40));
+    let earth: Vec<String> = (0..20)
+        .map(|_| format!("{}###{}", ".".repeat(19), ".".repeat(18)))
+        .collect();
+    let quote = |rows: &[String]| {
+        rows.iter()
+            .map(|r| format!("\"{r}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = format!(
+        "(format: \"reyvec-scene\", version: 1, \
+         water: [(method: Cells(at: (0.0, 0.0), cell: 0.05, picture: [{}]))], \
+         earth: [(shape: Picture(at: (0.0, 0.0), cell: 0.05, rows: [{}]))])",
+        quote(&water),
+        quote(&earth)
+    );
+    let file = SceneFile::parse_in(&text, None).unwrap();
+    let make = || SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let mut w = make();
+    let t = run(&mut w, 0.0, 0.5);
+    w.dig([1.0, 0.2], 0.2, reyvec_terrain::Matter::Empty);
+    run(&mut w, t, 3.0);
+    let right = |w: &SceneWorld| {
+        (24..38)
+            .filter(|&i| w.water_at([i as f32 * 0.05 + 0.025, 0.075]).is_some())
+            .count()
+    };
+    assert!(right(&w) > 8, "вода не пошла");
+    let state = w.save();
+    assert_eq!((state.water.len(), state.earth.len()), (1, 1));
+    let back = SaveState::parse(&state.to_text()).unwrap();
+    assert_eq!(back, state, "текст читается обратно тем же");
+
+    // Новый мир: плотина целая, справа сухо. После загрузки — прорыта, вода справа.
+    let mut fresh = make();
+    let t2 = run(&mut fresh, 0.0, 0.2);
+    assert_eq!(right(&fresh), 0);
+    fresh.load(&back).unwrap();
+    run(&mut fresh, t2, 1.0 / 60.0);
+    assert_eq!(
+        fresh.earth_at([1.0, 0.2]),
+        Some(reyvec_terrain::Matter::Empty)
+    );
+    assert!(right(&fresh) > 8, "вода не вернулась: {}", right(&fresh));
+    // Сохранение от другого водоёма — ошибка, мир не тронут.
+    let mut other = back.clone();
+    other.water[0] = "00ff".into();
+    let err = fresh.load(&other).unwrap_err();
+    assert!(err.contains("водоём 1"), "{err}");
+}

@@ -700,3 +700,42 @@ fn debug_view_shows_box_floor_and_touch() {
     assert!(view.count(DebugKind::Contact) > 0);
     assert_eq!(view.dropped, 0);
 }
+
+#[test]
+fn wood_floats_stone_sinks_and_the_flow_carries() {
+    // Бассейн: вода до y = 0 над полом (−0,8), течение вправо 0,3 выше −0,4.
+    let water =
+        |q: [f64; 2]| (q[1] < 0.0).then_some((0.0, [if q[1] > -0.4 { 0.3 } else { 0.0 }, 0.0]));
+    let mut w = Physics::new(9.3);
+    let wood = w.add([0.0, -0.5], 20.0, [0.0, 0.0], &BodyDesc::default());
+    let stone = w.add(
+        [1.0, -0.3],
+        0.0,
+        [0.0, 0.0],
+        &BodyDesc {
+            density: Material::Stone.density(),
+            material: Material::Stone,
+            ..BodyDesc::default()
+        },
+    );
+    for _ in 0..360 {
+        w.set_solids([floor()]);
+        assert!(w.float(&water, DT) <= 2);
+        w.step(DT);
+    }
+    // Дерево всплыло и сидит в воде на ~0,6 своей площади (середина чуть ниже уровня).
+    let (at, angle) = w.pose(wood).unwrap();
+    assert!((at[1] + 0.015).abs() < 0.03, "дерево: {at:?}");
+    assert!(
+        w.velocity(wood).unwrap()[1].abs() < 0.05,
+        "{:?} {at:?} {angle}",
+        w.velocity(wood)
+    );
+    // Плывёт по течению и не крутится: квадрат такой плотности лежит на воде углом.
+    assert!(at[0] > 0.5, "течение не несёт: {at:?}");
+    assert!((angle.rem_euclid(90.0) - 45.0).abs() < 5.0, "угол {angle}");
+    assert!(w.velocity(wood).unwrap()[0] > 0.25);
+    // Камень лёг на дно.
+    let (s, _) = w.pose(stone).unwrap();
+    assert!((s[1] - (-0.8 + 0.075)).abs() < 0.02, "камень: {s:?}");
+}

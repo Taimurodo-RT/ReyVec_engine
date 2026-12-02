@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::earth::EarthRes;
 use super::script_api::set_prop;
 use super::signals::{Checkpoint, Counter, Door, Mover, Timer};
 use super::*;
@@ -48,6 +49,32 @@ pub struct SaveState {
     /// Сюжет (9.12б): его собственный текст сохранения.
     #[serde(default)]
     pub story: Option<String>,
+    /// Водоёмы по порядку в файле сцены (10.11): байты `Water::save` шестнадцатеричной
+    /// строкой.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub water: Vec<String>,
+    /// Земля по порядку в файле сцены (10.11): байты `Earth2D::save` так же.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earth: Vec<String>,
+}
+
+/// Байты строкой: две шестнадцатеричные цифры на байт.
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(text: &str) -> Result<Vec<u8>, String> {
+    if !text.len().is_multiple_of(2) {
+        return Err("нечётное число цифр".into());
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| {
+            text.get(i..i + 2)
+                .and_then(|d| u8::from_str_radix(d, 16).ok())
+                .ok_or_else(|| format!("не цифра в знаке {}", i + 1))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -227,6 +254,18 @@ impl SceneWorld {
             .get_resource::<ScriptRes>()
             .and_then(|r| r.scripts.story().cloned())
             .and_then(|s| lock_story(&s).save().ok());
+        let water = w
+            .resource::<WaterRes>()
+            .list
+            .iter()
+            .map(|b| to_hex(&b.water.save()))
+            .collect();
+        let earth = w
+            .resource::<EarthRes>()
+            .list
+            .iter()
+            .map(|b| to_hex(&b.earth.save()))
+            .collect();
         SaveState {
             format: SAVE_FORMAT.into(),
             version: SAVE_VERSION,
@@ -236,6 +275,8 @@ impl SceneWorld {
             items,
             bodies,
             story,
+            water,
+            earth,
         }
     }
 
@@ -273,6 +314,21 @@ impl SceneWorld {
                 s.heroes.len()
             ));
         }
+        // Вода и земля (10.11): сначала в копиях, чтобы ошибка ничего не тронула.
+        let water = load_list(
+            "водоём",
+            &s.water,
+            &w.resource::<WaterRes>().list,
+            |b| b.water.clone(),
+            |water, bytes| water.load(bytes),
+        )?;
+        let earth = load_list(
+            "земля",
+            &s.earth,
+            &w.resource::<EarthRes>().list,
+            |b| b.earth.clone(),
+            |earth, bytes| earth.load(bytes),
+        )?;
         // Сюжет — до первого изменения мира: его ошибка тоже ничего не трогает.
         let story = w
             .get_resource::<ScriptRes>()
@@ -384,6 +440,18 @@ impl SceneWorld {
                 }
             }
         }
+        // Земля перестроится на следующем шаге (изменённые куски помечены), вода
+        // встанет по ней.
+        if let Some(water) = water {
+            for (b, v) in w.resource_mut::<WaterRes>().list.iter_mut().zip(water) {
+                b.water = v;
+            }
+        }
+        if let Some(earth) = earth {
+            for (b, e) in w.resource_mut::<EarthRes>().list.iter_mut().zip(earth) {
+                b.earth = e;
+            }
+        }
         // Твёрдое не должно «уехать» за шаг: прошлое место забываем.
         for mut solid in w.query::<&mut Solid>().iter_mut(w) {
             solid.last = None;
@@ -407,4 +475,37 @@ impl SceneWorld {
         }
         Ok(())
     }
+}
+
+/// Состояния по списку из сохранения в копиях `now`: `None` — в сохранении их нет
+/// (сохранение до 10.11), мир остаётся как есть.
+fn load_list<B, T>(
+    what: &str,
+    saved: &[String],
+    now: &[B],
+    copy: impl Fn(&B) -> T,
+    load: impl Fn(&mut T, &[u8]) -> Result<(), String>,
+) -> Result<Option<Vec<T>>, String> {
+    if saved.is_empty() {
+        return Ok(None);
+    }
+    if saved.len() != now.len() {
+        return Err(format!(
+            "{what}: в сохранении {}, а в сцене {} — файл сцены поменялся после сохранения",
+            saved.len(),
+            now.len()
+        ));
+    }
+    saved
+        .iter()
+        .zip(now)
+        .enumerate()
+        .map(|(k, (text, b))| {
+            let mut t = copy(b);
+            let bytes = from_hex(text).map_err(|e| format!("{what} {}: {e}", k + 1))?;
+            load(&mut t, &bytes).map_err(|e| format!("{what} {}: {e}", k + 1))?;
+            Ok(t)
+        })
+        .collect::<Result<Vec<T>, String>>()
+        .map(Some)
 }
