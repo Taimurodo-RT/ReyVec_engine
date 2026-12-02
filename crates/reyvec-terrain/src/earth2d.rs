@@ -1,0 +1,721 @@
+//! Земля 2D (10.6): сетка вещества в разрезе, строка `j = 0` — нижняя.
+//!
+//! Край земли гладкий: в каждом углу клеток считается «доля земли» (сколько из четырёх
+//! клеток вокруг угла твёрдые), и граница проводится по уровню 0,5 с интерполяцией
+//! вдоль сторон клеток (marching squares). Поэтому склон из клеток-ступенек выходит
+//! ровной наклонной линией, а одиночная клетка исчезает (её углы — по 0,25).
+//!
+//! Сетка делится на куски [`CHUNK`] × [`CHUNK`]. Для куска строится [`ChunkShape`]:
+//! заливка (многоугольники) и кромка (ломаные). Правка клеток помечает куски
+//! «грязными», перестраиваются только они (копание в 10.7).
+
+use serde::Deserialize;
+use std::collections::HashMap;
+
+/// Сторона куска, клеток.
+pub const CHUNK: usize = 64;
+
+/// Вещество клетки.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Matter {
+    #[default]
+    Empty = 0,
+    Earth = 1,
+    Stone = 2,
+    Sand = 3,
+}
+
+impl Matter {
+    pub fn solid(self) -> bool {
+        self != Matter::Empty
+    }
+}
+
+/// Земля 2D в файле сцены.
+///
+/// ```ron
+/// // Рисунком: # земля, % камень, : песок, . пусто. Верхняя строка сверху.
+/// Picture(at: (-4.0, -1.0), cell: 0.05, rows: ["....", "##..", "####"])
+/// // Шумом: холмы и пещеры, одно и то же для одного seed.
+/// Noise(at: (-4.0, -1.0), cell: 0.05, size: (160, 60), seed: 7)
+/// ```
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub enum EarthDesc {
+    Picture {
+        at: (f32, f32),
+        cell: f32,
+        rows: Vec<String>,
+    },
+    Noise {
+        at: (f32, f32),
+        cell: f32,
+        size: (usize, usize),
+        seed: u32,
+        #[serde(default = "default_ground")]
+        ground: f32,
+        #[serde(default = "default_hills")]
+        hills: f32,
+        #[serde(default = "default_hill_width")]
+        hill_width: f32,
+        #[serde(default = "default_caves")]
+        caves: f32,
+        #[serde(default = "default_stone")]
+        stone_depth: usize,
+        #[serde(default = "default_sand")]
+        sand: usize,
+    },
+}
+
+/// Земля шумом: поверхность холмами, под ней камень, в толще пещеры.
+/// В файле сцены те же поля пишутся прямо в `Noise(...)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoiseDesc {
+    pub seed: u32,
+    /// Средняя высота поверхности, доля высоты сетки.
+    pub ground: f32,
+    /// Размах холмов, доля высоты сетки.
+    pub hills: f32,
+    /// Ширина холма, клеток.
+    pub hill_width: f32,
+    /// Сколько пещер: 0 — нет, 0,3 — много.
+    pub caves: f32,
+    /// Камень глубже стольких клеток под поверхностью.
+    pub stone_depth: usize,
+    /// Песок — столько клеток сверху на холмах.
+    pub sand: usize,
+}
+
+fn default_ground() -> f32 {
+    0.55
+}
+fn default_hills() -> f32 {
+    0.2
+}
+fn default_hill_width() -> f32 {
+    48.0
+}
+fn default_caves() -> f32 {
+    0.12
+}
+fn default_stone() -> usize {
+    14
+}
+fn default_sand() -> usize {
+    2
+}
+
+/// Вид куска для рисования и столкновений, в метрах.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChunkShape {
+    /// Заливка: выпуклые многоугольники (полосы целых клеток и срезанные клетки края).
+    pub fill: Vec<Vec<[f32; 2]>>,
+    /// Кромка: ломаные по краю земли, упрощённые (точки не дальше допуска от края).
+    pub edges: Vec<Vec<[f32; 2]>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Earth2D {
+    w: usize,
+    h: usize,
+    cell: f32,
+    origin: [f32; 2],
+    cells: Vec<Matter>,
+    chunks: [usize; 2],
+    dirty: Vec<bool>,
+}
+
+impl Earth2D {
+    /// Пустая сетка `w × h` клеток, левый нижний угол в `origin`.
+    pub fn new(origin: [f32; 2], cell: f32, w: usize, h: usize) -> Self {
+        let chunks = [w.div_ceil(CHUNK).max(1), h.div_ceil(CHUNK).max(1)];
+        Earth2D {
+            w,
+            h,
+            cell,
+            origin,
+            cells: vec![Matter::Empty; w * h],
+            chunks,
+            dirty: vec![true; chunks[0] * chunks[1]],
+        }
+    }
+
+    pub fn from_desc(desc: &EarthDesc) -> Result<Self, String> {
+        match desc {
+            EarthDesc::Picture { at, cell, rows } => Self::from_picture(*at, *cell, rows),
+            EarthDesc::Noise {
+                at,
+                cell,
+                size,
+                seed,
+                ground,
+                hills,
+                hill_width,
+                caves,
+                stone_depth,
+                sand,
+            } => {
+                let noise = &NoiseDesc {
+                    seed: *seed,
+                    ground: *ground,
+                    hills: *hills,
+                    hill_width: *hill_width,
+                    caves: *caves,
+                    stone_depth: *stone_depth,
+                    sand: *sand,
+                };
+                if !cell.is_finite() || *cell <= 0.0 {
+                    return Err(format!("земля: клетка {cell} — нужна больше нуля"));
+                }
+                if size.0 == 0 || size.1 == 0 || size.0 * size.1 > 16_000_000 {
+                    return Err(format!(
+                        "земля: размер {} × {} — от 1 до 16 млн клеток",
+                        size.0, size.1
+                    ));
+                }
+                Ok(Self::from_noise([at.0, at.1], *cell, size.0, size.1, noise))
+            }
+        }
+    }
+
+    /// Сетка рисунком: `#` земля, `%` камень, `:` песок, `.` или пробел — пусто.
+    pub fn from_picture(at: (f32, f32), cell: f32, rows: &[String]) -> Result<Self, String> {
+        if !cell.is_finite() || cell <= 0.0 {
+            return Err(format!("земля: клетка {cell} — нужна больше нуля"));
+        }
+        let h = rows.len();
+        let w = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
+        if w == 0 {
+            return Err("земля: пустой рисунок".into());
+        }
+        let mut e = Earth2D::new([at.0, at.1], cell, w, h);
+        for (row, line) in rows.iter().enumerate() {
+            let j = h - 1 - row;
+            for (i, ch) in line.chars().enumerate() {
+                let m = match ch {
+                    '#' => Matter::Earth,
+                    '%' => Matter::Stone,
+                    ':' => Matter::Sand,
+                    '.' | ' ' => Matter::Empty,
+                    other => {
+                        return Err(format!(
+                            "земля: знак «{other}» в строке {} — бывают # % : .",
+                            row + 1
+                        ));
+                    }
+                };
+                e.cells[j * w + i] = m;
+            }
+        }
+        Ok(e)
+    }
+
+    /// Сетка шумом: одно и то же для одного `seed`.
+    pub fn from_noise(origin: [f32; 2], cell: f32, w: usize, h: usize, n: &NoiseDesc) -> Self {
+        let mut e = Earth2D::new(origin, cell, w, h);
+        let hf = h as f32;
+        for i in 0..w {
+            let x = i as f32 / n.hill_width.max(1.0);
+            let wave =
+                value_noise_1d(n.seed, x) * 0.7 + value_noise_1d(n.seed ^ 0x9e37, x * 2.7) * 0.3;
+            let top = ((n.ground + n.hills * (wave * 2.0 - 1.0)) * hf).clamp(0.0, hf) as usize;
+            for j in 0..top.min(h) {
+                let depth = top - j;
+                let cave = value_noise_2d(n.seed ^ 0x51ed, i as f32 / 14.0, j as f32 / 9.0);
+                let m = if depth > 3 && cave < n.caves {
+                    Matter::Empty
+                } else if depth > n.stone_depth {
+                    Matter::Stone
+                } else if depth <= n.sand && wave > 0.6 {
+                    Matter::Sand
+                } else {
+                    Matter::Earth
+                };
+                e.cells[j * w + i] = m;
+            }
+        }
+        e
+    }
+
+    pub fn size(&self) -> [usize; 2] {
+        [self.w, self.h]
+    }
+
+    pub fn cell(&self) -> f32 {
+        self.cell
+    }
+
+    pub fn origin(&self) -> [f32; 2] {
+        self.origin
+    }
+
+    pub fn chunks(&self) -> [usize; 2] {
+        self.chunks
+    }
+
+    pub fn get(&self, i: usize, j: usize) -> Matter {
+        self.cells[j * self.w + i]
+    }
+
+    pub fn solid(&self, i: usize, j: usize) -> bool {
+        self.get(i, j).solid()
+    }
+
+    /// Поставить вещество в клетку; кусок клетки и соседние (их край зависит от углов
+    /// на границе) становятся «грязными».
+    pub fn set(&mut self, i: usize, j: usize, m: Matter) {
+        let k = j * self.w + i;
+        if self.cells[k] == m {
+            return;
+        }
+        self.cells[k] = m;
+        let (ci, cj) = (i / CHUNK, j / CHUNK);
+        for b in cj.saturating_sub(1)..=(cj + 1).min(self.chunks[1] - 1) {
+            for a in ci.saturating_sub(1)..=(ci + 1).min(self.chunks[0] - 1) {
+                self.dirty[b * self.chunks[0] + a] = true;
+            }
+        }
+    }
+
+    /// Клетка под точкой (метры), если она в сетке.
+    pub fn cell_at(&self, at: [f32; 2]) -> Option<(usize, usize)> {
+        let fx = (at[0] - self.origin[0]) / self.cell;
+        let fy = (at[1] - self.origin[1]) / self.cell;
+        if !(fx >= 0.0 && fy >= 0.0) {
+            return None;
+        }
+        let (i, j) = (fx as usize, fy as usize);
+        (i < self.w && j < self.h).then_some((i, j))
+    }
+
+    /// Поставить вещество в круг (метры): `Empty` — выкопать. Сколько клеток поменялось.
+    pub fn paint_circle(&mut self, center: [f32; 2], r: f32, m: Matter) -> usize {
+        let to_cell = |v: f32, o: f32| ((v - o) / self.cell).floor();
+        let i0 = to_cell(center[0] - r, self.origin[0]).max(0.0) as usize;
+        let j0 = to_cell(center[1] - r, self.origin[1]).max(0.0) as usize;
+        let i1 = (to_cell(center[0] + r, self.origin[0]) + 1.0).clamp(0.0, self.w as f32) as usize;
+        let j1 = (to_cell(center[1] + r, self.origin[1]) + 1.0).clamp(0.0, self.h as f32) as usize;
+        let mut changed = 0;
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let x = self.origin[0] + (i as f32 + 0.5) * self.cell - center[0];
+                let y = self.origin[1] + (j as f32 + 0.5) * self.cell - center[1];
+                if x * x + y * y <= r * r && self.get(i, j) != m {
+                    self.set(i, j, m);
+                    changed += 1;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Номера грязных кусков (и сбросить отметку).
+    pub fn take_dirty(&mut self) -> Vec<usize> {
+        let out: Vec<usize> = (0..self.dirty.len()).filter(|&c| self.dirty[c]).collect();
+        self.dirty.fill(false);
+        out
+    }
+
+    /// Доля земли в углу клеток `(ci, cj)` (0..=w, 0..=h): сколько из четырёх клеток
+    /// вокруг твёрдые. За краем сетки — как у ближней клетки.
+    fn corner(&self, ci: usize, cj: usize) -> f32 {
+        let mut n = 0;
+        for (di, dj) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let i = (ci + di).saturating_sub(1).min(self.w - 1);
+            let j = (cj + dj).saturating_sub(1).min(self.h - 1);
+            if self.solid(i, j) {
+                n += 1;
+            }
+        }
+        n as f32 * 0.25
+    }
+
+    /// Вид куска `c` (номер `cj * chunks_x + ci`).
+    pub fn chunk_shape(&self, c: usize) -> ChunkShape {
+        let (ci, cj) = (c % self.chunks[0], c / self.chunks[0]);
+        let (i0, j0) = (ci * CHUNK, cj * CHUNK);
+        let (i1, j1) = ((i0 + CHUNK).min(self.w), (j0 + CHUNK).min(self.h));
+        let cs = self.cell;
+        let pos = |i: f32, j: f32| [self.origin[0] + i * cs, self.origin[1] + j * cs];
+        let mut shape = ChunkShape::default();
+        let mut segments: Vec<([f32; 2], [f32; 2])> = Vec::new();
+        for j in j0..j1 {
+            // Целые клетки подряд — одна полоса.
+            let mut run: Option<usize> = None;
+            for i in i0..=i1 {
+                let full = i < i1
+                    && self.corner(i, j) >= 0.5
+                    && self.corner(i + 1, j) >= 0.5
+                    && self.corner(i + 1, j + 1) >= 0.5
+                    && self.corner(i, j + 1) >= 0.5;
+                match (full, run) {
+                    (true, None) => run = Some(i),
+                    (false, Some(s)) => {
+                        let (a, b) = (s as f32, i as f32);
+                        let (y0, y1) = (j as f32, j as f32 + 1.0);
+                        shape
+                            .fill
+                            .push(vec![pos(a, y0), pos(b, y0), pos(b, y1), pos(a, y1)]);
+                        run = None;
+                    }
+                    _ => {}
+                }
+                if full || i == i1 {
+                    continue;
+                }
+                // Клетка края: срезанный многоугольник и отрезки кромки.
+                let v = [
+                    self.corner(i, j),
+                    self.corner(i + 1, j),
+                    self.corner(i + 1, j + 1),
+                    self.corner(i, j + 1),
+                ];
+                let p = [
+                    [i as f32, j as f32],
+                    [i as f32 + 1.0, j as f32],
+                    [i as f32 + 1.0, j as f32 + 1.0],
+                    [i as f32, j as f32 + 1.0],
+                ];
+                let inside = v.map(|x| x >= 0.5);
+                if !inside.iter().any(|&b| b) {
+                    continue;
+                }
+                let cross = |a: usize, b: usize| {
+                    let t = ((0.5 - v[a]) / (v[b] - v[a])).clamp(0.0, 1.0);
+                    [
+                        p[a][0] + (p[b][0] - p[a][0]) * t,
+                        p[a][1] + (p[b][1] - p[a][1]) * t,
+                    ]
+                };
+                // Седло (земля в двух противоположных углах): если сама клетка пуста —
+                // два отдельных куска, иначе один.
+                let saddle =
+                    inside[0] == inside[2] && inside[1] == inside[3] && inside[0] != inside[1];
+                if saddle && !self.solid(i, j) {
+                    for k in [0, 1, 2, 3].into_iter().filter(|&k| inside[k]) {
+                        let (prev, next) = ((k + 3) % 4, (k + 1) % 4);
+                        let a = cross(prev, k);
+                        let b = cross(k, next);
+                        shape.fill.push(vec![
+                            pos(a[0], a[1]),
+                            pos(p[k][0], p[k][1]),
+                            pos(b[0], b[1]),
+                        ]);
+                        segments.push((pos(b[0], b[1]), pos(a[0], a[1])));
+                    }
+                    continue;
+                }
+                let mut poly = Vec::with_capacity(6);
+                let mut cuts = Vec::with_capacity(4);
+                for k in 0..4 {
+                    let n = (k + 1) % 4;
+                    if inside[k] {
+                        poly.push(pos(p[k][0], p[k][1]));
+                    }
+                    if inside[k] != inside[n] {
+                        let q = cross(k, n);
+                        poly.push(pos(q[0], q[1]));
+                        cuts.push((pos(q[0], q[1]), inside[k]));
+                    }
+                }
+                poly.dedup_by(|a, b| close(*a, *b, cs));
+                if poly.len() > 1 && close(poly[0], poly[poly.len() - 1], cs) {
+                    poly.pop();
+                }
+                if poly.len() >= 3 {
+                    shape.fill.push(poly);
+                }
+                // Кромка: из точки, где земля кончается, в точку, где начинается (земля
+                // слева по ходу — так у всех отрезков одно направление).
+                if cuts.len() == 2 {
+                    let (a, b) = if cuts[0].1 {
+                        (cuts[0].0, cuts[1].0)
+                    } else {
+                        (cuts[1].0, cuts[0].0)
+                    };
+                    segments.push((a, b));
+                } else if cuts.len() == 4 {
+                    // Седло в твёрдой клетке: две кромки.
+                    for pair in [(0, 1), (2, 3)] {
+                        let (x, y) = (cuts[pair.0], cuts[pair.1]);
+                        let (a, b) = if x.1 { (x.0, y.0) } else { (y.0, x.0) };
+                        segments.push((a, b));
+                    }
+                }
+            }
+        }
+        // Срез точно по углу клетки даёт отрезок нулевой длины.
+        segments.retain(|(a, b)| !close(*a, *b, cs));
+        shape.edges = chain(&segments, cs)
+            .into_iter()
+            .map(|line| simplify(&line, cs * 0.2))
+            .collect();
+        shape
+    }
+}
+
+/// Точки совпадают (с допуском в тысячную клетки).
+fn close(a: [f32; 2], b: [f32; 2], cell: f32) -> bool {
+    (a[0] - b[0]).abs() < cell * 1e-3 && (a[1] - b[1]).abs() < cell * 1e-3
+}
+
+/// Отрезки — в ломаные: конец одного совпадает с началом следующего.
+fn chain(segments: &[([f32; 2], [f32; 2])], cell: f32) -> Vec<Vec<[f32; 2]>> {
+    let key = |p: [f32; 2]| {
+        (
+            (p[0] / cell * 1024.0).round() as i64,
+            (p[1] / cell * 1024.0).round() as i64,
+        )
+    };
+    let mut from: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut to_count: HashMap<(i64, i64), usize> = HashMap::new();
+    for (k, s) in segments.iter().enumerate() {
+        from.entry(key(s.0)).or_default().push(k);
+        *to_count.entry(key(s.1)).or_default() += 1;
+    }
+    let mut used = vec![false; segments.len()];
+    let mut lines = Vec::new();
+    // Сначала открытые (начало, в которое ничего не входит), потом замкнутые.
+    let starts: Vec<usize> = (0..segments.len())
+        .filter(|&k| !to_count.contains_key(&key(segments[k].0)))
+        .chain(0..segments.len())
+        .collect();
+    for start in starts {
+        if used[start] {
+            continue;
+        }
+        let mut line = vec![segments[start].0, segments[start].1];
+        used[start] = true;
+        let mut at = segments[start].1;
+        while let Some(next) = from
+            .get(&key(at))
+            .and_then(|list| list.iter().copied().find(|&k| !used[k]))
+        {
+            used[next] = true;
+            at = segments[next].1;
+            line.push(at);
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// Упрощение ломаной (Douglas–Peucker): выкинуть точки ближе `tol` к прямой.
+fn simplify(line: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
+    if line.len() < 3 {
+        return line.to_vec();
+    }
+    let mut keep = vec![false; line.len()];
+    keep[0] = true;
+    keep[line.len() - 1] = true;
+    let mut stack = vec![(0, line.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let (pa, pb) = (line[a], line[b]);
+        let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        let mut far = (0.0, a);
+        for (k, p) in line.iter().enumerate().take(b).skip(a + 1) {
+            let d = if len < 1e-9 {
+                ((p[0] - pa[0]).powi(2) + (p[1] - pa[1]).powi(2)).sqrt()
+            } else {
+                ((p[0] - pa[0]) * dy - (p[1] - pa[1]) * dx).abs() / len
+            };
+            if d > far.0 {
+                far = (d, k);
+            }
+        }
+        if far.0 > tol {
+            keep[far.1] = true;
+            stack.push((a, far.1));
+            stack.push((far.1, b));
+        }
+    }
+    line.iter()
+        .zip(keep)
+        .filter_map(|(p, k)| k.then_some(*p))
+        .collect()
+}
+
+fn hash(seed: u32, x: i32, y: i32) -> f32 {
+    let mut h = seed
+        .wrapping_mul(0x9e37_79b9)
+        .wrapping_add((x as u32).wrapping_mul(0x85eb_ca6b))
+        .wrapping_add((y as u32).wrapping_mul(0xc2b2_ae35));
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Гладкий шум от 0 до 1 по прямой.
+fn value_noise_1d(seed: u32, x: f32) -> f32 {
+    let i = x.floor();
+    let t = smooth(x - i);
+    let (a, b) = (hash(seed, i as i32, 0), hash(seed, i as i32 + 1, 0));
+    a + (b - a) * t
+}
+
+/// Гладкий шум от 0 до 1 на плоскости.
+fn value_noise_2d(seed: u32, x: f32, y: f32) -> f32 {
+    let (ix, iy) = (x.floor(), y.floor());
+    let (tx, ty) = (smooth(x - ix), smooth(y - iy));
+    let (ix, iy) = (ix as i32, iy as i32);
+    let a = hash(seed, ix, iy);
+    let b = hash(seed, ix + 1, iy);
+    let c = hash(seed, ix, iy + 1);
+    let d = hash(seed, ix + 1, iy + 1);
+    let top = a + (b - a) * tx;
+    let bottom = c + (d - c) * tx;
+    top + (bottom - top) * ty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(poly: &[[f32; 2]]) -> f32 {
+        let mut s = 0.0;
+        for k in 0..poly.len() {
+            let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+            s += a[0] * b[1] - b[0] * a[1];
+        }
+        s * 0.5
+    }
+
+    fn rows(r: &[&str]) -> Vec<String> {
+        r.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn flat_ground_fills_and_has_one_straight_edge() {
+        // 20 клеток в ширину, 4 ряда земли из 8.
+        let mut lines = vec!["....................".to_string(); 4];
+        lines.extend(vec!["####################".to_string(); 4]);
+        let e = Earth2D::from_picture((0.0, 0.0), 0.1, &lines).expect("рисунок");
+        let s = e.chunk_shape(0);
+        let filled: f32 = s.fill.iter().map(|p| area(p)).sum();
+        // Край — по середине между рядом земли и рядом пустоты: ровно 4 ряда.
+        assert!((filled - 2.0 * 0.4).abs() < 1e-4, "{filled}");
+        assert!(
+            s.fill.iter().all(|p| area(p) > 0.0),
+            "многоугольники против часовой"
+        );
+        assert_eq!(s.edges.len(), 1, "{:?}", s.edges);
+        let edge = &s.edges[0];
+        assert_eq!(edge.len(), 2, "прямая кромка — две точки: {edge:?}");
+        assert!(edge.iter().all(|p| (p[1] - 0.4).abs() < 1e-5));
+        // Земля слева по ходу кромки: кромка идёт справа налево.
+        assert!(edge[0][0] > edge[1][0]);
+    }
+
+    #[test]
+    fn steps_become_a_smooth_slope() {
+        let e = Earth2D::from_picture(
+            (0.0, 0.0),
+            1.0,
+            &rows(&["........", "......##", "....####", "..######", "########"]),
+        )
+        .expect("рисунок");
+        let s = e.chunk_shape(0);
+        // Лесенка по 2 клетки — наклон 1:2, одна ломаная почти прямая.
+        assert_eq!(s.edges.len(), 1);
+        assert!(s.edges[0].len() <= 4, "{:?}", s.edges[0]);
+    }
+
+    #[test]
+    fn lone_cells_vanish_and_holes_get_closed_edges() {
+        let e = Earth2D::from_picture((0.0, 0.0), 1.0, &rows(&["......", "..#...", "......"]))
+            .expect("рисунок");
+        let s = e.chunk_shape(0);
+        assert!(
+            s.fill.is_empty() && s.edges.is_empty(),
+            "одиночная клетка: {s:?}"
+        );
+        // Пещера внутри земли: замкнутая кромка.
+        let e = Earth2D::from_picture(
+            (0.0, 0.0),
+            1.0,
+            &rows(&[
+                "########", "########", "##....##", "##....##", "########", "########",
+            ]),
+        )
+        .expect("рисунок");
+        let s = e.chunk_shape(0);
+        assert_eq!(s.edges.len(), 1, "{:?}", s.edges);
+        let edge = &s.edges[0];
+        assert_eq!(edge.first(), edge.last(), "замкнута: {edge:?}");
+    }
+
+    #[test]
+    fn digging_marks_only_nearby_chunks() {
+        let mut e = Earth2D::from_noise(
+            [0.0, 0.0],
+            0.05,
+            300,
+            200,
+            &NoiseDesc {
+                seed: 7,
+                ground: 0.6,
+                hills: 0.15,
+                hill_width: 48.0,
+                caves: 0.12,
+                stone_depth: 14,
+                sand: 2,
+            },
+        );
+        assert_eq!(e.chunks(), [5, 4]);
+        assert_eq!(e.take_dirty().len(), 20, "сначала строится всё");
+        assert!(e.take_dirty().is_empty());
+        let dug = e.paint_circle([1.0, 2.0], 0.3, Matter::Empty);
+        assert!(dug > 50, "{dug}");
+        let dirty = e.take_dirty();
+        assert!(dirty.len() <= 9 && dirty.contains(&0), "{dirty:?}");
+        assert!(e.cell_at([1.0, 2.0]).is_some_and(|(i, j)| !e.solid(i, j)));
+        // Тот же seed — та же земля.
+        let again = Earth2D::from_noise(
+            [0.0, 0.0],
+            0.05,
+            300,
+            200,
+            &NoiseDesc {
+                seed: 7,
+                ground: 0.6,
+                hills: 0.15,
+                hill_width: 48.0,
+                caves: 0.12,
+                stone_depth: 14,
+                sand: 2,
+            },
+        );
+        assert_eq!(again.get(250, 50), e.get(250, 50));
+        let kinds: std::collections::HashSet<Matter> = again.cells.iter().copied().collect();
+        assert!(
+            kinds.contains(&Matter::Stone)
+                && kinds.contains(&Matter::Earth)
+                && kinds.contains(&Matter::Empty)
+        );
+    }
+
+    #[test]
+    fn scene_file_descriptions_parse() {
+        let d: Vec<EarthDesc> = ron::from_str(
+            r##"[
+                Picture(at: (0.0, 0.0), cell: 0.05, rows: ["..", "#%"]),
+                Noise(at: (-1.0, 0.0), cell: 0.05, size: (64, 32), seed: 3, caves: 0.0),
+            ]"##,
+        )
+        .expect("RON");
+        let a = Earth2D::from_desc(&d[0]).expect("рисунок");
+        assert_eq!(a.get(1, 0), Matter::Stone);
+        let b = Earth2D::from_desc(&d[1]).expect("шум");
+        assert_eq!(b.size(), [64, 32]);
+        let bad = Earth2D::from_picture((0.0, 0.0), 1.0, &rows(&["#x"])).expect_err("знак");
+        assert!(bad.contains("«x»"), "{bad}");
+    }
+}
