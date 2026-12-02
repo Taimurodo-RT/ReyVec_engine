@@ -195,8 +195,6 @@ const BAR_HEIGHT: f32 = 36.0;
 /// Кнопка-значок панели и маленькая (у строк и вкладок).
 const ICON: f32 = 30.0;
 const SMALL_ICON: f32 = 20.0;
-/// Высота «Настроек просмотра» внизу правой панели.
-const SETTINGS_HEIGHT: f32 = 190.0;
 /// Сколько мигает блок после «Фокуса».
 const FLASH: Duration = Duration::from_millis(1200);
 /// Стандартная папка файлов экранов в проекте.
@@ -232,6 +230,8 @@ pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
 
 /// Открытый файл экрана.
 struct Open {
+    /// Номер вкладки (у одного файла может быть несколько вкладок — по экрану на каждую).
+    id: u64,
     /// Папка файла: от неё ищутся стили, темы и языки экрана.
     dir: PathBuf,
     /// Имя файла в папке.
@@ -304,8 +304,10 @@ pub(crate) struct UiScreens {
     dir: Option<PathBuf>,
     /// Открытые вкладки, кроме видимой (она в `open`).
     parked: Vec<Open>,
-    /// Порядок вкладок: полные пути файлов.
-    order: Vec<PathBuf>,
+    /// Порядок вкладок: их номера.
+    order: Vec<u64>,
+    /// Номер следующей новой вкладки.
+    next_tab: u64,
     /// Первый файл уже открывался сам: закрытые вкладки сами не возвращаются.
     started: bool,
     /// Окно «Открыть», «Создать» или «Импорт».
@@ -428,19 +430,59 @@ impl UiScreens {
             return;
         }
         self.started = true;
-        if let Some(i) = self.parked.iter().position(|o| Self::path_of(o) == path) {
-            let next = self.parked.remove(i);
-            if let Some(now) = self.open.replace(next) {
-                self.parked.push(now);
-            }
-            self.reload();
+        if let Some(o) = self.parked.iter().find(|o| Self::path_of(o) == path) {
+            let id = o.id;
+            self.activate(id);
             return;
         }
+        self.new_tab(dir, file);
+    }
+
+    /// Экран `screen` файла `dir/file` в своей вкладке: уже открытая с ним становится
+    /// видимой, иначе — новая вкладка (И.11н, «открыть все экраны во вкладках»).
+    fn open_screen_tab(&mut self, dir: &Path, file: &str, screen: &str) {
+        let path = dir.join(file);
+        let shows = |o: &Open| {
+            Self::path_of(o) == path && o.screen.as_ref().is_some_and(|s| s.current() == screen)
+        };
+        self.started = true;
+        if self.open.as_ref().is_some_and(shows) {
+            return;
+        }
+        if let Some(o) = self.parked.iter().find(|o| shows(o)) {
+            let id = o.id;
+            self.activate(id);
+            return;
+        }
+        self.new_tab(dir, file);
+        self.show_screen(screen);
+    }
+
+    /// Сделать видимой вкладку `id`.
+    fn activate(&mut self, id: u64) {
+        if self.open.as_ref().is_some_and(|o| o.id == id) {
+            return;
+        }
+        let Some(i) = self.parked.iter().position(|o| o.id == id) else {
+            return;
+        };
+        let next = self.parked.remove(i);
+        if let Some(now) = self.open.replace(next) {
+            self.parked.push(now);
+        }
+        self.reload();
+    }
+
+    /// Новая последняя вкладка с файлом `dir/file`.
+    fn new_tab(&mut self, dir: &Path, file: &str) {
         if let Some(now) = self.open.take() {
             self.parked.push(now);
         }
-        self.order.push(path);
+        let id = self.next_tab;
+        self.next_tab += 1;
+        self.order.push(id);
         self.open = Some(Open {
+            id,
             dir: dir.to_path_buf(),
             file: file.to_owned(),
             screen: None,
@@ -470,23 +512,43 @@ impl UiScreens {
         self.reload();
     }
 
-    /// Закрыть вкладку: видимой становится соседняя.
-    fn close(&mut self, path: &Path) {
-        let Some(i) = self.order.iter().position(|p| p == path) else {
+    /// Закрыть вкладку `id`: видимой становится соседняя.
+    fn close(&mut self, id: u64) {
+        let Some(i) = self.order.iter().position(|t| *t == id) else {
             return;
         };
         self.order.remove(i);
-        if self.open.as_ref().is_some_and(|o| Self::path_of(o) == path) {
+        if self.open.as_ref().is_some_and(|o| o.id == id) {
             self.open = None;
             if let Some(next) = self.order.get(i.min(self.order.len().saturating_sub(1)))
-                && let Some(k) = self.parked.iter().position(|o| Self::path_of(o) == *next)
+                && let Some(k) = self.parked.iter().position(|o| o.id == *next)
             {
                 self.open = Some(self.parked.remove(k));
                 self.reload();
             }
         } else {
-            self.parked.retain(|o| Self::path_of(o) != path);
+            self.parked.retain(|o| o.id != id);
         }
+    }
+
+    /// Вкладки по порядку: номер, файл и экран, который в ней виден.
+    fn tab_list(&self) -> Vec<(u64, PathBuf, Option<String>)> {
+        self.order
+            .iter()
+            .filter_map(|id| {
+                let o = self.open.iter().chain(&self.parked).find(|o| o.id == *id)?;
+                let screen = o.screen.as_ref().map(|s| s.current().to_owned());
+                Some((*id, Self::path_of(o), screen))
+            })
+            .collect()
+    }
+
+    /// Открыт ли файл `path` хоть в одной вкладке.
+    fn is_open(&self, path: &Path) -> bool {
+        self.open
+            .iter()
+            .chain(&self.parked)
+            .any(|o| Self::path_of(o) == path)
     }
 
     /// Разобрать файл заново: экран, выбранный в нём, тема и язык сохраняются.
@@ -578,20 +640,21 @@ impl UiScreens {
 
     /// Вкладки открытых файлов: щелчок — показать, «×» или средняя кнопка — закрыть.
     fn file_tabs(&mut self, ui: &mut Ui, bar: Rect) {
-        let now = self.open.as_ref().map(Self::path_of);
+        let now = self.open.as_ref().map(|o| o.id);
         let (mut pick, mut shut) = (None, None);
-        let order = &self.order;
-        let current = self
-            .open
-            .as_ref()
-            .and_then(|o| o.screen.as_ref())
-            .map(|s| s.current().to_owned());
+        let tabs = self.tab_list();
+        // Справа в конце строки — шестерёнка «Настройки просмотра» (И.11н).
+        let gear_rect = Rect::from_center_size(
+            pos2(bar.right() - GAP_L - ICON * 0.5, bar.center().y),
+            vec2(ICON + 6.0, ICON + 6.0),
+        );
+        let strip = Rect::from_min_max(bar.min, pos2(gear_rect.left() - GAP_M, bar.max.y));
         ui.scope_builder(
             egui::UiBuilder::new()
-                .max_rect(bar.shrink2(vec2(GAP_L, 0.0)))
+                .max_rect(strip.shrink2(vec2(GAP_L, 0.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
-                if order.is_empty() {
+                if tabs.is_empty() {
                     ui.label(
                         RichText::new("Файл экрана не открыт: «Открыть» или «Создать» слева")
                             .color(MUTED),
@@ -602,25 +665,25 @@ impl UiScreens {
                     .id_salt("ui-file-tabs")
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            for path in order {
+                            for (id, path, screen) in &tabs {
                                 let name = path
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
                                     .unwrap_or_default();
-                                let on = now.as_ref() == Some(path);
-                                // У открытой вкладки — и экран, который в ней виден.
-                                let name = match current.as_deref() {
-                                    Some(c) if on => format!("{name} · {c}"),
-                                    _ => name,
+                                let on = now == Some(*id);
+                                // У вкладки — и экран, который в ней виден.
+                                let name = match screen {
+                                    Some(c) => format!("{name} · {c}"),
+                                    None => name,
                                 };
                                 let r = ui
                                     .selectable_label(on, name)
                                     .on_hover_text(path.display().to_string());
                                 if r.clicked() {
-                                    pick = Some(path.clone());
+                                    pick = Some(*id);
                                 }
                                 if r.middle_clicked() {
-                                    shut = Some(path.clone());
+                                    shut = Some(*id);
                                 }
                                 if named_icon(
                                     ui,
@@ -632,7 +695,7 @@ impl UiScreens {
                                 )
                                 .clicked()
                                 {
-                                    shut = Some(path.clone());
+                                    shut = Some(*id);
                                 }
                                 ui.add_space(GAP_M);
                             }
@@ -640,13 +703,27 @@ impl UiScreens {
                     });
             },
         );
-        if let Some(p) = shut {
-            self.close(&p);
-        } else if let Some(p) = pick
-            && let (Some(dir), Some(file)) = (p.parent(), p.file_name())
-        {
-            let file = file.to_string_lossy().into_owned();
-            self.open_at(dir, &file);
+        let gear = ui.put(gear_rect, |ui: &mut Ui| {
+            named_icon(
+                ui,
+                Glyph::Gear,
+                ICON,
+                "Настройки просмотра",
+                "Окно игры, тема, язык, что позади экрана",
+                true,
+            )
+        });
+        egui::Popup::from_toggle_button_response(&gear)
+            .align(egui::RectAlign::BOTTOM_END)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(300.0);
+                self.settings(ui);
+            });
+        if let Some(id) = shut {
+            self.close(id);
+        } else if let Some(id) = pick {
+            self.activate(id);
         }
     }
 
@@ -1443,25 +1520,13 @@ impl UiScreens {
         }
     }
 
-    /// Правая панель: сверху свойства выбранного блока, снизу настройки просмотра.
+    /// Правая панель «Стиль»: свойства выбранного блока (настройки просмотра — под
+    /// шестерёнкой в строке вкладок, И.11н).
     pub(crate) fn props(&mut self, ui: &mut Ui) {
-        let full = ui.available_rect_before_wrap();
-        let low = SETTINGS_HEIGHT.min(full.height() * 0.5);
-        let top = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - low));
-        let bottom = Rect::from_min_max(pos2(full.left(), top.bottom()), full.max);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("ui-props")
-                .auto_shrink(false)
-                .show(ui, |ui| self.block_props(ui));
-        });
-        ui.painter()
-            .hline(full.x_range(), bottom.top(), Stroke::new(LINE, BORDER));
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(bottom.shrink2(vec2(0.0, GAP_M))),
-            |ui| self.settings(ui),
-        );
-        ui.advance_cursor_after_rect(full);
+        egui::ScrollArea::vertical()
+            .id_salt("ui-props")
+            .auto_shrink(false)
+            .show(ui, |ui| self.block_props(ui));
     }
 
     /// Свойства выбранного блока.
@@ -1575,7 +1640,7 @@ impl UiScreens {
         let modal = egui::Modal::new(egui::Id::unique("ui-dialog")).show(ctx, |ui| {
             // «Открыть» шире: в строку встают четыре снимка экранов.
             ui.set_width(if matches!(dialog, Dialog::Open { .. }) {
-                680.0
+                1000.0
             } else {
                 560.0
             });
@@ -1628,9 +1693,10 @@ impl UiScreens {
         });
         let mut keep = true;
         let mut chosen: Option<(PathBuf, String, Option<String>)> = None;
-        let mut new_screen = false;
+        let mut all_tabs: Option<(PathBuf, String, Vec<String>)> = None;
+        let tall = (ui.ctx().content_rect().height() - 260.0).clamp(300.0, 820.0);
         egui::ScrollArea::vertical()
-            .max_height(560.0)
+            .max_height(tall)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let mut folder: Option<&Path> = None;
@@ -1664,7 +1730,7 @@ impl UiScreens {
                         .unwrap_or_default();
                     let path = project.join(rel);
                     let this = now.as_ref().filter(|(p, _)| *p == path);
-                    let text = if self.order.contains(&path) {
+                    let text = if self.is_open(&path) {
                         format!("{file} · открыт")
                     } else {
                         file.clone()
@@ -1677,6 +1743,24 @@ impl UiScreens {
                             .clicked()
                         {
                             chosen = Some((project.join(parent), file.clone(), None));
+                        }
+                        // Все экраны файла — каждый в своей вкладке (И.11н).
+                        if shots.len() > 1
+                            && named_icon(
+                                ui,
+                                Glyph::Tiles,
+                                SMALL_ICON,
+                                "Открыть все экраны во вкладках",
+                                "Каждый экран этого файла — в своей вкладке",
+                                true,
+                            )
+                            .clicked()
+                        {
+                            all_tabs = Some((
+                                project.join(parent),
+                                file.clone(),
+                                shots.iter().map(|s| s.name.clone()).collect(),
+                            ));
                         }
                     });
                     // Экраны файла плитками со снимком, как модели в «Ассетах».
@@ -1694,10 +1778,6 @@ impl UiScreens {
                                 ));
                             }
                         }
-                        // У открытого файла последняя плитка — новый пустой экран.
-                        if this.is_some() && new_tile(ui).clicked() {
-                            new_screen = true;
-                        }
                     });
                 }
             });
@@ -1708,8 +1788,10 @@ impl UiScreens {
             }
             keep = false;
         }
-        if new_screen {
-            self.run(vec![Op::NewScreen]);
+        if let Some((dir, file, names)) = all_tabs {
+            for n in &names {
+                self.open_screen_tab(&dir, &file, n);
+            }
             keep = false;
         }
         ui.add_space(GAP_M);
@@ -1795,6 +1877,19 @@ impl UiScreens {
                 keep = false;
             }
         });
+        // Не новый файл, а ещё один экран в открытом (раньше — плитка в «Открыть»).
+        if let Some(o) = self.open.as_ref() {
+            ui.separator();
+            let file = o.file.clone();
+            if ui
+                .button("Новый экран в открытом файле")
+                .on_hover_text(format!("Пустой экран в конце {file}"))
+                .clicked()
+            {
+                self.run(vec![Op::NewScreen]);
+                keep = false;
+            }
+        }
         if go {
             match new_file(project, folder, name) {
                 Ok((dir, file)) => {
@@ -4028,7 +4123,7 @@ struct Shot {
 }
 
 /// Размер снимка в окне «Открыть».
-const SHOT: egui::Vec2 = egui::Vec2::new(144.0, 81.0);
+const SHOT: egui::Vec2 = egui::Vec2::new(224.0, 126.0);
 
 /// Снимки экранов файла: файл разбирается один раз, каждый экран показывается, его
 /// появление доигрывается до конца, и прямоугольники списка рисования запоминаются.
@@ -4141,32 +4236,6 @@ fn shot_tile(ui: &mut Ui, shot: &Shot, on: bool) -> egui::Response {
         if on { Color32::WHITE } else { TEXT },
     );
     r
-}
-
-/// Плитка «Новый экран»: плюс на месте снимка.
-fn new_tile(ui: &mut Ui) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(SHOT + vec2(8.0, 30.0), Sense::click());
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Новый экран"));
-    let p = ui.painter();
-    if r.hovered() {
-        p.rect_filled(rect, RADIUS_S, HOVER);
-    }
-    let pic = Rect::from_min_size(rect.min + vec2(4.0, 4.0), SHOT);
-    p.rect_stroke(pic, 3, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-    let color = if r.hovered() {
-        Color32::WHITE
-    } else {
-        TEXT_DIM
-    };
-    super::explorer::paint_glyph(p, pic.center(), Glyph::Plus, color);
-    p.text(
-        pos2(rect.center().x, pic.bottom() + 13.0),
-        egui::Align2::CENTER_CENTER,
-        "Новый экран",
-        egui::FontId::proportional(FONT_BODY),
-        TEXT_DIM,
-    );
-    r.on_hover_text("Пустой экран в конце этого файла")
 }
 
 /// Значок файла в окне «Открыть».
@@ -4391,7 +4460,8 @@ mod tests {
         std::fs::write(dir.join("target/x/skip.rui"), "screen S {\n}\n").unwrap();
         let mut s = UiScreens::default();
         s.sync(Some(&dir));
-        assert_eq!(s.order, [ui_dir.join("a.rui")], "первый файл открылся сам");
+        let paths: Vec<PathBuf> = s.tab_list().into_iter().map(|(_, p, _)| p).collect();
+        assert_eq!(paths, [ui_dir.join("a.rui")], "первый файл открылся сам");
         let files = project_rui_files(&dir);
         assert_eq!(
             files,
@@ -4402,10 +4472,12 @@ mod tests {
         s.open_at(&ui_dir, "a.rui");
         assert_eq!(s.order.len(), 2);
         assert_eq!(s.open.as_ref().unwrap().file, "a.rui");
-        s.close(&ui_dir.join("a.rui"));
+        let id = s.open.as_ref().unwrap().id;
+        s.close(id);
         assert_eq!(s.open.as_ref().unwrap().file, "b.rui");
         assert!(s.open.as_ref().unwrap().screen.is_some());
-        s.close(&ui_dir.join("menus/b.rui"));
+        let id = s.open.as_ref().unwrap().id;
+        s.close(id);
         assert!(s.open.is_none() && s.order.is_empty() && s.parked.is_empty());
         s.checked = None;
         s.sync(Some(&dir));

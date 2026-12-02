@@ -566,9 +566,17 @@ mod tests {
         bot.find("Показать: Button #play «Играть»");
         assert_eq!(read().1, before);
 
-        // Второй экран — пустой («Открыть» → «Новый экран»), в него ставится готовое окно.
+        // Второй экран — пустой («Создать» → «Новый экран в открытом файле»), в него
+        // ставится готовое окно.
+        bot.click("Создать");
+        bot.click("Новый экран в открытом файле");
+        bot.find("new_screen.rui · Screen2");
+        // «Открыть» → значок у файла: каждый его экран в своей вкладке (И.11н).
         bot.click("Открыть");
-        bot.click("Новый экран");
+        // Окно ещё раз-другой меняет высоту, пока не встанет на место.
+        bot.settle();
+        bot.click("Открыть все экраны во вкладках");
+        bot.find("new_screen.rui · Main");
         bot.find("new_screen.rui · Screen2");
         bot.click("Добавить блок");
         assert!(read().1.contains("screen Screen2 {"), "{}", read().1);
@@ -847,6 +855,10 @@ mod tests {
         );
         key(&mut bot, Key::Z, Modifiers::COMMAND);
         assert_eq!(read(), sized);
+        // Настройки просмотра — под шестерёнкой в строке вкладок (И.11н).
+        assert!(bot.all("Окно игры").is_empty());
+        bot.click("Настройки просмотра");
+        bot.find("Окно игры");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

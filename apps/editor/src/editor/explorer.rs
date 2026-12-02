@@ -2689,6 +2689,8 @@ pub(crate) enum Glyph {
     Down,
     Plus,
     Close,
+    /// Настройки: шестерёнка.
+    Gear,
 }
 
 pub(crate) fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
@@ -2814,6 +2816,15 @@ pub(crate) fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) 
         Glyph::Close => {
             p.line_segment([v(-4.0, -4.0), v(4.0, 4.0)], s);
             p.line_segment([v(-4.0, 4.0), v(4.0, -4.0)], s);
+        }
+        Glyph::Gear => {
+            p.circle_stroke(c, 2.6, s);
+            p.circle_stroke(c, 5.2, s);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let d = vec2(a.cos(), a.sin());
+                p.line_segment([c + d * 5.2, c + d * 7.4], Stroke::new(2.2, color));
+            }
         }
         Glyph::Tiles => {
             for (x, y) in [(-5.5, -5.5), (0.5, -5.5), (-5.5, 0.5), (0.5, 0.5)] {
