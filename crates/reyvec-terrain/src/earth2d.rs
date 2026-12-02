@@ -391,6 +391,67 @@ impl Earth2D {
         moved
     }
 
+    /// Сетка в байтах для файла сохранения (10.11): `RVE1`, ширина и высота (u32), потом
+    /// пары «сколько клеток подряд (u32), вещество (байт)».
+    pub fn save(&self) -> Vec<u8> {
+        let mut out = b"RVE1".to_vec();
+        out.extend_from_slice(&(self.w as u32).to_le_bytes());
+        out.extend_from_slice(&(self.h as u32).to_le_bytes());
+        let mut k = 0;
+        while k < self.cells.len() {
+            let m = self.cells[k];
+            let start = k;
+            while k < self.cells.len() && self.cells[k] == m {
+                k += 1;
+            }
+            out.extend_from_slice(&((k - start) as u32).to_le_bytes());
+            out.push(m as u8);
+        }
+        out
+    }
+
+    /// Сетка из [`Self::save`]: только для земли того же размера. Изменённые клетки
+    /// помечают свои куски, как при копании. Ошибка — сетка не тронута.
+    pub fn load(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let u32_at = |at: usize| -> Option<usize> {
+            Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
+        };
+        if bytes.get(..4) != Some(b"RVE1".as_slice()) {
+            return Err("земля: не те байты сохранения".into());
+        }
+        let (w, h) = (u32_at(4).unwrap_or(0), u32_at(8).unwrap_or(0));
+        if [w, h] != [self.w, self.h] {
+            return Err(format!(
+                "земля в сохранении {w} × {h}, а в сцене {} × {}",
+                self.w, self.h
+            ));
+        }
+        let mut cells = Vec::with_capacity(self.cells.len());
+        let mut at = 12;
+        while at < bytes.len() {
+            let n = u32_at(at).ok_or("земля: байты оборваны")?;
+            let m = match bytes.get(at + 4) {
+                Some(0) => Matter::Empty,
+                Some(1) => Matter::Earth,
+                Some(2) => Matter::Stone,
+                Some(3) => Matter::Sand,
+                _ => return Err("земля: неизвестное вещество".into()),
+            };
+            if cells.len() + n > self.cells.len() {
+                return Err("земля: клеток больше, чем в сетке".into());
+            }
+            cells.extend(std::iter::repeat_n(m, n));
+            at += 5;
+        }
+        if cells.len() != self.cells.len() {
+            return Err("земля: клеток меньше, чем в сетке".into());
+        }
+        for (k, m) in cells.into_iter().enumerate() {
+            self.set(k % self.w, k / self.w, m);
+        }
+        Ok(())
+    }
+
     pub fn take_dirty(&mut self) -> Vec<usize> {
         let out: Vec<usize> = (0..self.dirty.len()).filter(|&c| self.dirty[c]).collect();
         self.dirty.fill(false);
@@ -899,5 +960,34 @@ mod tests {
         assert_eq!(b.size(), [64, 32]);
         let bad = Earth2D::from_picture((0.0, 0.0), 1.0, &rows(&["#x"])).expect_err("знак");
         assert!(bad.contains("«x»"), "{bad}");
+    }
+
+    #[test]
+    fn save_and_load_bring_dug_earth_back() {
+        let n = NoiseDesc {
+            seed: 3,
+            ground: 0.6,
+            hills: 0.15,
+            hill_width: 48.0,
+            caves: 0.12,
+            stone_depth: 14,
+            sand: 2,
+        };
+        let mut e = Earth2D::from_noise([0.0, 0.0], 0.05, 150, 80, &n);
+        let fresh = e.clone();
+        e.paint_circle([3.0, 1.5], 0.6, Matter::Empty);
+        e.paint_circle([5.0, 0.5], 0.3, Matter::Sand);
+        let bytes = e.save();
+        assert!(bytes.len() < 150 * 80 / 4, "сжатие: {} байт", bytes.len());
+        let mut back = fresh.clone();
+        back.take_dirty();
+        back.load(&bytes).expect("та же сетка");
+        assert_eq!(back.cells, e.cells);
+        assert!(!back.take_dirty().is_empty(), "куски помечены");
+        // Другой размер и мусор — ошибка, сетка не тронута.
+        let mut small = Earth2D::new([0.0, 0.0], 0.05, 10, 10);
+        assert!(small.load(&bytes).unwrap_err().contains("150 × 80"));
+        assert!(back.load(b"RVE1xx").is_err());
+        assert_eq!(back.cells, e.cells);
     }
 }

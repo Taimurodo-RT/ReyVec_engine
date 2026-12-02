@@ -194,6 +194,7 @@ pub(super) fn physics_step(
     mut shapes: PieceShapes,
     mut slots: SlotPlaces,
     zones: Query<(&Zone, &GlobalPlacement)>,
+    water: Res<super::water::WaterRes>,
 ) {
     let phys = &mut *phys;
     let dt = phys.dt;
@@ -346,6 +347,20 @@ pub(super) fn physics_step(
     // Поля сил зон (9.6б): ветер, другая тяжесть, магнит.
     for (z, g) in &zones {
         phys.physics.field(z.area(g), &z.field, dt);
+    }
+    // Вода держит и несёт тела (10.11).
+    if !water.list.is_empty() {
+        phys.physics.float(
+            &|at| {
+                water.sample([at[0] as f32, at[1] as f32]).map(|s| {
+                    (
+                        f64::from(s.surface),
+                        [f64::from(s.flow[0]), f64::from(s.flow[1])],
+                    )
+                })
+            },
+            dt,
+        );
     }
     phys.physics.step(dt);
     phys.extra
