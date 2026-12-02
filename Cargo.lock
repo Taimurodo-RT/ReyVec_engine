@@ -3584,6 +3584,7 @@ dependencies = [
  "reyvec-story",
  "reyvec-svg",
  "reyvec-vector",
+ "reyvec-water",
  "ron",
  "serde",
  "thiserror 2.0.21",

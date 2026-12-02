@@ -605,6 +605,11 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(Demo::physics_stats)
     }
 
+    /// Вода сцены из файла для панели (10.5).
+    pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
+        self.demo.as_ref().and_then(Demo::water_stats)
+    }
+
     /// Загрузка в фоне (5.4): что сейчас грузится и сколько стоила последняя загрузка.
     pub fn load_stats(&self) -> crate::LoadStats {
         self.demo.as_ref().map(Demo::load_stats).unwrap_or_default()

@@ -422,6 +422,37 @@ impl Cells {
         })
     }
 
+    /// Вода для рисования: по столбцу каждый сплошной кусок воды — прямоугольник
+    /// `[x0, y0, x1, y1]` в метрах (верх — по доле верхней клетки).
+    pub fn rects(&self, out: &mut Vec<[f32; 4]>) {
+        for i in 0..self.w {
+            let x0 = self.origin[0] + i as f32 * self.cell;
+            let mut j = 0;
+            while j < self.h {
+                let wet = |j: usize| {
+                    let k = j * self.w + i;
+                    !self.solid[k] && self.mass[k] >= 0.01
+                };
+                if !wet(j) {
+                    j += 1;
+                    continue;
+                }
+                let start = j;
+                while j + 1 < self.h && wet(j + 1) {
+                    j += 1;
+                }
+                let top = j as f32 + self.mass[j * self.w + i].min(1.0);
+                out.push([
+                    x0,
+                    self.origin[1] + start as f32 * self.cell,
+                    x0 + self.cell,
+                    self.origin[1] + top * self.cell,
+                ]);
+                j += 1;
+            }
+        }
+    }
+
     pub fn stats(&self) -> Stats {
         Stats {
             cells: self.w * self.h,

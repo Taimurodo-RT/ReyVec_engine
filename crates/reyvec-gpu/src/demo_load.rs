@@ -250,18 +250,20 @@ impl DemoLoading {
             let background_ms = done.took.as_secs_f64() * 1000.0;
             let (what, shapes) = match done.result {
                 LoadResult::Scene(_) if Some(done.job) != self.scene_job => continue,
-                LoadResult::Scene(Ok(prepared)) => {
-                    let shapes = prepared.new_shapes();
-                    scene = Some(match prepared.finish(library, cache) {
-                        Ok(world) => SceneLoad::World(Box::new(world)),
-                        Err(e) => SceneLoad::Error(e.to_string()),
-                    });
-                    ("файл сцены", shapes)
-                }
-                LoadResult::Scene(Err(e)) => {
-                    scene = Some(SceneLoad::Error(e.to_string()));
-                    continue;
-                }
+                LoadResult::Scene(result) => match *result {
+                    Ok(prepared) => {
+                        let shapes = prepared.new_shapes();
+                        scene = Some(match prepared.finish(library, cache) {
+                            Ok(world) => SceneLoad::World(Box::new(world)),
+                            Err(e) => SceneLoad::Error(e.to_string()),
+                        });
+                        ("файл сцены", shapes)
+                    }
+                    Err(e) => {
+                        scene = Some(SceneLoad::Error(e.to_string()));
+                        continue;
+                    }
+                },
                 LoadResult::Svg { result, .. } if Some(done.job) == self.picture_job => {
                     match result {
                         Ok((mut drawing, batch)) => {

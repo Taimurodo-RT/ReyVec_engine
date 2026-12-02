@@ -121,6 +121,16 @@ impl Water {
         }
     }
 
+    /// Вода для рисования в 2D: прямоугольники `[x0, y0, x1, y1]` в метрах. Высотное
+    /// поле 3D в 2D не рисуется.
+    pub fn rects(&self, out: &mut Vec<[f32; 4]>) {
+        match self {
+            Water::Still(s) => out.extend(s.rect()),
+            Water::Cells(c) => c.rects(out),
+            Water::Pipes(_) => {}
+        }
+    }
+
     pub fn stats(&self) -> Stats {
         match self {
             Water::Still(_) => Stats::default(),
@@ -279,6 +289,27 @@ mod tests {
         };
         let e = Water::from_desc(&bad).expect_err("мало чисел дна");
         assert!(e.contains("3 чисел"), "{e}");
+    }
+
+    #[test]
+    fn water_is_drawn_as_column_rects() {
+        let cells = WaterDesc::Cells {
+            at: (1.0, 2.0),
+            cell: 0.5,
+            picture: vec!["#..#".into(), "#~.#".into(), "#~~#".into(), "####".into()],
+        };
+        let mut out = Vec::new();
+        Water::from_desc(&cells).expect("клетки").rects(&mut out);
+        assert_eq!(out, vec![[1.5, 2.5, 2.0, 3.5], [2.0, 2.5, 2.5, 3.0]]);
+        out.clear();
+        let still = WaterDesc::Still {
+            x: (0.0, 2.0),
+            z: None,
+            bottom: -1.0,
+            level: 0.5,
+        };
+        Water::from_desc(&still).expect("пруд").rects(&mut out);
+        assert_eq!(out, vec![[0.0, -1.0, 2.0, 0.5]]);
     }
 
     #[test]

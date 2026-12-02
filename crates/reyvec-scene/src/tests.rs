@@ -921,7 +921,7 @@ fn loader_cuts_in_background_and_frame_only_appends() {
             LoadResult::Scene(result) => {
                 let mut cache = ShapeCache::new();
                 let before = lib.len();
-                let prepared = result.unwrap();
+                let prepared = (*result).unwrap();
                 let n = prepared.new_shapes();
                 prepared.finish(&mut lib, &mut cache).unwrap();
                 assert_eq!(lib.len(), before + n);

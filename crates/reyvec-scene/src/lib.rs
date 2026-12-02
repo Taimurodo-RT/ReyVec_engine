@@ -172,9 +172,48 @@ pub struct SceneFile {
     /// настроек управления.
     #[serde(default)]
     pub actions: Vec<GameActionDesc>,
+    /// Вода (10.5): водоёмы, каждый своим способом.
+    #[serde(default)]
+    pub water: Vec<WaterEntry>,
     /// Папка файла сцены: от неё считаются пути к рисункам (5.5). В файле не пишется.
     #[serde(skip)]
     pub dir: Option<PathBuf>,
+}
+
+/// Водоём в файле сцены (10.5): `(name: "пруд", color: "#3a78c8b0", method: Still(...))`.
+/// Способы и их поля — [`reyvec_water::WaterDesc`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaterEntry {
+    #[serde(default)]
+    pub name: String,
+    /// Цвет воды (с прозрачностью).
+    #[serde(default = "default_water_color")]
+    pub color: Hex,
+    /// Глубина рисования, как у предметов: больше — ближе к зрителю. По умолчанию 1 —
+    /// перед героем, поэтому он виден сквозь воду.
+    #[serde(default = "default_water_depth")]
+    pub depth: f64,
+    pub method: reyvec_water::WaterDesc,
+}
+
+fn default_water_color() -> Hex {
+    Hex(Color::from_srgb8(58, 120, 200).with_alpha(0.6))
+}
+
+fn default_water_depth() -> f64 {
+    1.0
+}
+
+/// Вода сцены для панели (10.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WaterInfo {
+    /// Водоёмов, клеток всего и в неспящих кусках.
+    pub bodies: usize,
+    pub cells: usize,
+    pub awake: usize,
+    /// Время воды за шаг логики, мс (сглаженное).
+    pub step_ms: f64,
 }
 
 /// Своё действие игры (9.13в): `(name: "фонарь", keys: ["F"])`. Клавиши — как в файле
@@ -2013,6 +2052,8 @@ pub struct Scene {
     pub scripts: ScriptInfo,
     /// Физика для панели (6.13), если в сцене есть тела.
     pub physics: Option<reyvec_game::physics::PhysicsStats>,
+    /// Вода для панели (10.5), если в сцене есть водоёмы.
+    pub water: Option<WaterInfo>,
 }
 
 /// Цель или враг в снимке сцены (И.9).

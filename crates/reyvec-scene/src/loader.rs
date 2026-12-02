@@ -56,7 +56,8 @@ pub enum LoadJob {
 
 /// Что получилось.
 pub enum LoadResult {
-    Scene(Result<PreparedScene, SceneError>),
+    /// В коробке: готовая сцена много больше остальных ответов.
+    Scene(Box<Result<PreparedScene, SceneError>>),
     /// Рисунок и его фигуры. Номера фигур в рисунке — номера в пачке: после
     /// `ShapeLibrary::append` их сдвигают через `SvgDrawing::offset_shapes`.
     Svg {
@@ -177,12 +178,12 @@ impl Drop for Loader {
 
 fn run(job: LoadJob, tessellator: Tessellator) -> LoadResult {
     match job {
-        LoadJob::Scene { text, dir, known } => LoadResult::Scene(SceneFile::prepare(
+        LoadJob::Scene { text, dir, known } => LoadResult::Scene(Box::new(SceneFile::prepare(
             &text,
             dir.as_deref(),
             tessellator,
             &known,
-        )),
+        ))),
         LoadJob::Svg {
             name,
             data,
