@@ -547,8 +547,15 @@ impl UiScreen {
                 message: format!("файл не прочитать: {e}"),
             }),
         })?;
+        Self::load_text(dir, file, &src)
+    }
+
+    /// Как [`Self::load`], но текст файла `file` дан готовым (редактор показывает правку,
+    /// пока её тянут мышью, не записывая файл). Стили, темы и картинки — из папки `dir`.
+    pub fn load_text(dir: &Path, file: &str, src: &str) -> Result<Self, UiError> {
+        let main = dir.join(file);
         let mut read = Vec::new();
-        let mut screen = Self::parse_with(&src, file, &mut |path| {
+        let mut screen = Self::parse_with(src, file, &mut |path| {
             let p = rui_path(dir, path);
             let text =
                 std::fs::read_to_string(&p).map_err(|e| format!("файл не прочитать: {e}"))?;
@@ -824,10 +831,17 @@ impl UiScreen {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut text = TextLibrary::new();
-        for f in &self.fallback_fonts {
-            // Файл проверен в add_fallback_font.
-            let _ = text.add_fallback_font(f.clone());
+        // Шрифты и готовые буквы атласа прежней сборки остаются: подготовка букв —
+        // самое долгое в сборке, а после правки или смены языка буквы почти те же.
+        let mut text = std::mem::take(&mut self.text);
+        if text.fallback_count() == self.fallback_fonts.len() {
+            text.clear_blocks();
+        } else {
+            text = TextLibrary::new();
+            for f in &self.fallback_fonts {
+                // Файл проверен в add_fallback_font.
+                let _ = text.add_fallback_font(f.clone());
+            }
         }
         let mut text_ids = Vec::new();
         for s in &screens {

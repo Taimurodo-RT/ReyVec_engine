@@ -603,6 +603,12 @@ impl EditorUi {
         Some(egui::pos2(r.left() + p[0], r.top() + p[1]))
     }
 
+    /// Экраны «Интерфейса» (для тестов).
+    #[cfg(test)]
+    pub(crate) fn ui_screens(&self) -> &super::ui_screens::UiScreens {
+        &self.screens
+    }
+
     /// Новые строки журнала программы.
     pub(crate) fn push_log(&mut self, lines: impl IntoIterator<Item = (Color32, String)>) {
         for line in lines {
@@ -1081,6 +1087,24 @@ impl EditorUi {
         }
         // В «Данных» Ctrl+S, Ctrl+Z и прочее — про таблицы (`data_ui.rs`), не про сцену.
         if WORKSPACES[self.workspace].name == DATA_WORKSPACE {
+            return;
+        }
+        // В «Интерфейсе» Ctrl+Z, Delete и копия — про экран (файл .rui), не про сцену.
+        if WORKSPACES[self.workspace].name == UI_WORKSPACE {
+            if ctx.egui_wants_keyboard_input() {
+                return;
+            }
+            let (redo, undo, del, dup) = ctx.input_mut(|i| {
+                let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(Modifiers::COMMAND, Key::Y);
+                (
+                    redo,
+                    i.consume_key(Modifiers::COMMAND, Key::Z),
+                    i.consume_key(Modifiers::NONE, Key::Delete),
+                    i.consume_key(Modifiers::COMMAND, Key::D),
+                )
+            });
+            self.screens.shortcut(undo, redo, del, dup);
             return;
         }
         let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
@@ -3786,6 +3810,8 @@ impl EditorUi {
     fn scene_view(&mut self, ui: &mut Ui, info: &Info) {
         // «Интерфейс» показывает экран игры, даже когда открыт 3D-уровень или модель:
         // иначе в окне был уровень, а панели писали «Проект не открыт».
+        let project = self.explorer.project().map(Path::to_path_buf);
+        self.screens.warm(project.as_deref());
         if WORKSPACES[self.workspace].name == UI_WORKSPACE {
             // Экран игры отдельно от уровня (на ровном фоне, в рамке размера окна) или
             // поверх него: щелчок выбирает блок, камера стоит.
@@ -3793,7 +3819,6 @@ impl EditorUi {
             let rect = self.screens.frame_rect(ui, full);
             self.viewport = Some(rect);
             self.viewport_hovered = false;
-            let project = self.explorer.project().map(Path::to_path_buf);
             self.screens.sync(project.as_deref());
             let ppp = ui.ctx().pixels_per_point();
             self.screens.view(ui, rect, ppp);

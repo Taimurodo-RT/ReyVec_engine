@@ -251,6 +251,8 @@ struct Open {
     pending: Option<(Edit, reyvec_ui::Pos, Instant)>,
     /// Текст файла до каждой правки, для «Отменить».
     undo: Vec<String>,
+    /// Отменённые правки, для «Повторить» (Ctrl+Y, Ctrl+Shift+Z).
+    redo: Vec<String>,
     /// Поле текста блока, пока его набирают: для какого блока и что набрано.
     typing: Option<(Vec<usize>, String)>,
     /// Текст файла экрана, каким его прочитали в последний раз.
@@ -324,9 +326,44 @@ pub(crate) struct UiScreens {
     live: Option<String>,
     /// Строки для «Консоли»: что сделали нажатые в симуляции кнопки.
     said: Vec<(Color32, String)>,
+    /// Проект, экраны которого уже разобраны заранее в своём потоке.
+    warmed: Option<PathBuf>,
+    /// Пока тянут ручку рамки (И.11м): текст файла с правкой и экран по нему. Его и видно
+    /// в окне, файл пишется, только когда отпустили.
+    preview: Option<(String, UiScreen)>,
 }
 
 impl UiScreens {
+    /// Заранее, в своём потоке, разобрать экраны папки `ui/` проекта: буквы их текстов
+    /// готовятся один раз на всю программу (это самое долгое), и переход на «Интерфейс»
+    /// потом не подвисает.
+    pub(crate) fn warm(&mut self, project: Option<&Path>) {
+        let Some(project) = project else {
+            return;
+        };
+        if self.warmed.as_deref() == Some(project) {
+            return;
+        }
+        self.warmed = Some(project.to_path_buf());
+        let dir = project.join("ui");
+        let _ = std::thread::Builder::new()
+            .name("ui-warm".into())
+            .spawn(move || {
+                let Ok(list) = std::fs::read_dir(&dir) else {
+                    return;
+                };
+                let mut files: Vec<String> = list
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.ends_with(".rui"))
+                    .collect();
+                files.sort();
+                for f in files {
+                    let _ = load(&dir, &f);
+                }
+            });
+    }
+
     /// Папка проекта; файлы и открытый экран перечитываются, если поменялись.
     pub(crate) fn sync(&mut self, project: Option<&Path>) {
         let dir = project.map(|p| p.join("ui"));
@@ -416,6 +453,7 @@ impl UiScreens {
             drawn: None,
             pending: None,
             undo: Vec::new(),
+            redo: Vec::new(),
             typing: None,
             src: String::new(),
             note: None,
@@ -615,7 +653,10 @@ impl UiScreens {
     /// Слой для видеокарты: экран, разложенный под окно просмотра `size` (пиксели).
     pub(crate) fn layer(&mut self, size: [f32; 2]) -> Option<Layer<'_>> {
         let open = self.open.as_mut()?;
-        let screen = open.screen.as_mut()?;
+        let screen = match self.preview.as_mut() {
+            Some((_, p)) => p,
+            None => open.screen.as_mut()?,
+        };
         let now = Instant::now();
         let dt = open
             .drawn
@@ -632,6 +673,46 @@ impl UiScreens {
         let key = (open.key << 40) ^ screen.generation();
         let (draw, atlas) = screen.draw_with_atlas(size);
         Some((draw, atlas, key))
+    }
+
+    /// Пока тянут ручку рамки, в окне — экран с этой правкой (файл не пишется): блок
+    /// растёт и поворачивается вместе с мышью.
+    fn show_preview(&mut self, now: Option<(Vec<Edit>, reyvec_ui::Pos)>) {
+        let Some(open) = self.open.as_mut() else {
+            self.preview = None;
+            return;
+        };
+        let Some((edits, pos)) = now else {
+            if self.preview.take().is_some() {
+                // Видеокарта снова берёт атлас букв настоящего экрана.
+                open.key = open.key.wrapping_add(1);
+            }
+            return;
+        };
+        let Ok(text) = edit_text(&open.src, &edits, pos) else {
+            return;
+        };
+        if self.preview.as_ref().is_some_and(|(t, _)| *t == text) {
+            return;
+        }
+        let Ok((mut screen, ..)) = load_src(&open.dir, &open.file, Some(&text)) else {
+            return;
+        };
+        if let Some(old) = &open.screen {
+            let _ = screen.set_lang(old.lang());
+            if let Some(t) = old.theme() {
+                let _ = screen.set_theme(t);
+            }
+            screen.show(old.current());
+        }
+        // Появление экрана уже отыграно: виден он сам, а не начало анимации.
+        for _ in 0..30 {
+            if !screen.advance(0.1) {
+                break;
+            }
+        }
+        open.key = open.key.wrapping_add(1);
+        self.preview = Some((text, screen));
     }
 
     /// Идёт «Симуляция» экрана (И.11к).
@@ -700,6 +781,12 @@ impl UiScreens {
         let path = walk(screen, screen.root()?, &mut Vec::new(), text)?;
         let r = screen.block_rect(&path)?;
         Some([(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5])
+    }
+
+    /// Ширина и высота блока `path` на показе правки, пока тянут (для тестов).
+    #[cfg(test)]
+    pub(crate) fn preview_rect(&self, path: &[usize]) -> Option<[f32; 4]> {
+        self.preview.as_ref()?.1.block_rect(path)
     }
 
     /// Строки для «Консоли», накопленные с прошлого раза.
@@ -2119,6 +2206,7 @@ impl UiScreens {
         }
         std::fs::write(&path, &text).map_err(|e| format!("Не записать {}: {e}", path.display()))?;
         open.undo.push(old);
+        open.redo.clear();
         if open.undo.len() > UNDO {
             open.undo.remove(0);
         }
@@ -2148,24 +2236,13 @@ impl UiScreens {
                 return;
             }
         };
-        let done = edits.iter().try_fold(src.clone(), |text, edit| match edit {
-            Edit::Set(name, args) => {
-                reyvec_ui::edit::set_modifier(&text, pos.line, pos.column, name, args)
-            }
-            Edit::Remove(name) => {
-                reyvec_ui::edit::remove_modifier(&text, pos.line, pos.column, name)
-            }
-            Edit::Text(t) => reyvec_ui::edit::set_text(&text, pos.line, pos.column, t),
-            Edit::Size(w, h) => set_size(&text, pos, *w, *h),
-            Edit::Actions(list) => {
-                super::ui_actions::set_actions(&text, pos.line, pos.column, list)
-            }
-        });
+        let done = edit_text(&src, edits, pos);
         match done {
             Ok(out) if out == src => {}
             Ok(out) => match std::fs::write(&path, &out) {
                 Ok(()) => {
                     open.undo.push(src);
+                    open.redo.clear();
                     if open.undo.len() > UNDO {
                         open.undo.remove(0);
                     }
@@ -2180,16 +2257,68 @@ impl UiScreens {
 
     /// «Отменить»: файл, каким он был до последней правки отсюда.
     fn undo(&mut self) {
+        self.step_back(true);
+    }
+
+    /// Отменить (`back`) или повторить отменённое: нынешний текст файла уходит в другой
+    /// список.
+    fn step_back(&mut self, back: bool) {
         let Some(open) = self.open.as_mut() else {
             return;
         };
-        let Some(old) = open.undo.pop() else {
+        let old = if back {
+            open.undo.pop()
+        } else {
+            open.redo.pop()
+        };
+        let Some(old) = old else {
             return;
         };
         let path = Self::path_of(open);
-        match std::fs::write(&path, old) {
-            Ok(()) => self.reload(),
-            Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
+        let now = std::fs::read_to_string(&path).unwrap_or_default();
+        match std::fs::write(&path, &old) {
+            Ok(()) => {
+                let to = if back { &mut open.redo } else { &mut open.undo };
+                to.push(now);
+                self.reload();
+            }
+            Err(e) => {
+                let from = if back { &mut open.undo } else { &mut open.redo };
+                from.push(old);
+                open.note = Some(format!("Не записать {}: {e}", path.display()));
+            }
+        }
+    }
+
+    /// Клавиши правки экрана (И.11м): Ctrl+Z, Ctrl+Y (Ctrl+Shift+Z), Delete, Ctrl+D.
+    pub(crate) fn shortcut(&mut self, undo: bool, redo: bool, delete: bool, copy: bool) {
+        if self.live.is_some() {
+            return;
+        }
+        if undo {
+            self.step_back(true);
+        } else if redo {
+            self.step_back(false);
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let Some(path) = open.selected.clone() else {
+            return;
+        };
+        if path.is_empty()
+            || inside_button(screen, &path)
+            || screen.element(&path).is_none_or(|e| e.pos.file != 0)
+        {
+            return;
+        }
+        if delete {
+            self.run(vec![Op::Remove(path)]);
+        } else if copy {
+            self.run(vec![Op::Duplicate(path)]);
         }
     }
 
@@ -2578,12 +2707,29 @@ impl UiScreens {
         let outline = |pts: [egui::Pos2; 4], stroke: Stroke| {
             painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
         };
+        // Блок, который тащат по экрану (И.11м), едет за мышью полупрозрачной копией рамки:
+        // видно, что и куда несут; место в раскладке — по синей черте.
+        if let Some(d) = egui::DragAndDrop::payload::<Dragged>(ui.ctx())
+            && let Dragged::Block(p) = d.as_ref()
+            && let (Some(at), Some(from)) = (pointer, ui.input(|i| i.pointer.press_origin()))
+            && rect.contains(from)
+            && let Some((r, t)) = screen.block_frame(p)
+        {
+            let shift = at - from;
+            let pts = corners(r, t).map(|q| q + shift);
+            painter.add(egui::Shape::convex_polygon(
+                pts.to_vec(),
+                SELECT.gamma_multiply(0.2),
+                Stroke::new(1.5, SELECT),
+            ));
+        }
         if let Some((r, t)) = open.hovered.as_ref().and_then(|p| screen.block_frame(p))
             && open.hovered != open.selected
         {
             outline(corners(r, t), Stroke::new(1.0, SELECT.gamma_multiply(0.6)));
         }
         let mut frame_edit: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
+        let mut frame_now: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
         if let Some(path) = open.selected.clone()
             && let Some((r, t)) = screen.block_frame(&path)
         {
@@ -2613,7 +2759,7 @@ impl UiScreens {
                 && !(1..=path.len()).any(|n| open.locked.contains(&path[..n]));
             if can && let Some(el) = el {
                 let k = 1080.0 / screen_height(screen);
-                frame_edit = frame_handles(
+                let (done, now) = frame_handles(
                     ui,
                     &painter,
                     FrameView {
@@ -2625,8 +2771,9 @@ impl UiScreens {
                         degrees: el.look.rotate,
                     },
                     &mut open.grab,
-                )
-                .map(|e| (e, el.pos));
+                );
+                frame_edit = done.map(|e| (e, el.pos));
+                frame_now = now.map(|e| (e, el.pos));
             }
         }
         if let Some(e) = &open.error {
@@ -2642,8 +2789,10 @@ impl UiScreens {
         }
         self.run(ops);
         if let Some((edits, pos)) = frame_edit {
+            self.preview = None;
             self.apply_many(&edits, pos);
         }
+        self.show_preview(frame_now);
         self.toolbar(ui, rect);
     }
 }
@@ -2720,6 +2869,25 @@ fn inside_button(s: &UiScreen, path: &[usize]) -> bool {
 }
 
 /// Блок файла под мышью: надпись кнопки — это сама кнопка.
+/// Текст файла после правок `edits` блока на месте `pos`.
+fn edit_text(src: &str, edits: &[Edit], pos: reyvec_ui::Pos) -> Result<String, String> {
+    edits
+        .iter()
+        .try_fold(src.to_owned(), |text, edit| match edit {
+            Edit::Set(name, args) => {
+                reyvec_ui::edit::set_modifier(&text, pos.line, pos.column, name, args)
+            }
+            Edit::Remove(name) => {
+                reyvec_ui::edit::remove_modifier(&text, pos.line, pos.column, name)
+            }
+            Edit::Text(t) => reyvec_ui::edit::set_text(&text, pos.line, pos.column, t),
+            Edit::Size(w, h) => set_size(&text, pos, *w, *h),
+            Edit::Actions(list) => {
+                super::ui_actions::set_actions(&text, pos.line, pos.column, list)
+            }
+        })
+}
+
 /// Новый размер блока в тексте файла: свой `.size(ш, в)` правится (и свои `.width` /
 /// `.height` той же стороны, которые перебили бы его, убираются), без него — `.width`
 /// и `.height`.
@@ -2791,15 +2959,15 @@ struct FrameView {
 const TURN_REACH: f32 = 26.0;
 
 /// Ручки рамки выбранного блока (И.11з): восемь квадратиков меняют ширину и высоту,
-/// кружок над верхней стороной поворачивает. Пока тянут — видна новая рамка; когда
-/// отпустили — правки для файла (`.width`, `.height` в пикселях экрана 1920×1080 или
+/// кружок над верхней стороной поворачивает. Пока тянут — видна новая рамка и правка
+/// для показа (вторая в ответе); когда отпустили — правки для файла (первая) (`.width`, `.height` в пикселях экрана 1920×1080 или
 /// `.rotate` в градусах; с Shift поворот шагами по 15°).
 fn frame_handles(
     ui: &mut Ui,
     painter: &egui::Painter,
     v: FrameView,
     grab: &mut Option<Grab>,
-) -> Option<Vec<Edit>> {
+) -> (Option<Vec<Edit>>, Option<Vec<Edit>>) {
     let FrameView {
         rect,
         ppp,
@@ -2844,6 +3012,7 @@ fn frame_handles(
     }
     handles.push((Handle::Turn, knob));
     let mut out = None;
+    let mut now = None;
     for (h, c) in handles {
         let hit = Rect::from_center_size(c, vec2(12.0, 12.0));
         let id = ui.scope_id().with(("ui-frame", format!("{h:?}")));
@@ -2925,13 +3094,16 @@ fn frame_handles(
                     egui::FontId::proportional(FONT_SMALL),
                     SELECT,
                 );
+                let edit = vec![if deg.abs() < 0.5 {
+                    Edit::Remove("rotate")
+                } else {
+                    Edit::Set("rotate", reyvec_ui::edit::number(deg))
+                }];
                 if resp.drag_stopped() {
                     *grab = None;
-                    out = Some(vec![if deg.abs() < 0.5 {
-                        Edit::Remove("rotate")
-                    } else {
-                        Edit::Set("rotate", reyvec_ui::edit::number(deg))
-                    }]);
+                    out = Some(edit);
+                } else {
+                    now = Some(edit);
                 }
             }
             Handle::Side(sx, sy) => {
@@ -2966,12 +3138,12 @@ fn frame_handles(
                     egui::FontId::proportional(FONT_SMALL),
                     SELECT,
                 );
+                let edit = vec![Edit::Size((sx != 0).then_some(w), (sy != 0).then_some(h))];
                 if resp.drag_stopped() {
                     *grab = None;
-                    out = Some(vec![Edit::Size(
-                        (sx != 0).then_some(w),
-                        (sy != 0).then_some(h),
-                    )]);
+                    out = Some(edit);
+                } else {
+                    now = Some(edit);
                 }
             }
         }
@@ -2979,7 +3151,7 @@ fn frame_handles(
     if grab.is_some() && !ui.input(|i| i.pointer.any_down()) {
         *grab = None;
     }
-    out
+    (out, now)
 }
 
 /// Блок под точкой `px`; спрятанные и закреплённые щелчок проходит насквозь — выбирается
@@ -3463,7 +3635,16 @@ fn hint(ui: &Ui, rect: Rect, text: &str) {
 type Loaded = (UiScreen, Vec<PathBuf>, Vec<String>);
 
 fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
-    let mut screen = UiScreen::load(dir, file).map_err(|e| show(&e, file))?;
+    load_src(dir, file, None)
+}
+
+/// Как [`load`], но текст файла может быть дан готовым (правка, пока её тянут).
+fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String> {
+    let screen = match src {
+        Some(t) => UiScreen::load_text(dir, file, t),
+        None => UiScreen::load(dir, file),
+    };
+    let mut screen = screen.map_err(|e| show(&e, file))?;
     let lang_dir = dir.join("lang");
     let mut langs = Vec::new();
     let mut gaps = Vec::new();
@@ -3478,7 +3659,6 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
     Ok((screen, langs, gaps))
 }
 
-/// Функции всех скриптов `.luau` папки; `None` — скриптов нет.
 /// Клавиша редактора — клавиша экрана в симуляции (как в игре).
 fn live_key(key: egui::Key, shift: bool) -> Option<UiKey> {
     use egui::Key as K;
@@ -3587,6 +3767,7 @@ fn script_with(dir: &Path, name: &str) -> Option<String> {
     Some(file.file_name()?.to_string_lossy().into_owned())
 }
 
+/// Функции всех скриптов `.luau` папки; `None` — скриптов нет.
 fn folder_functions(dir: &Path) -> Option<Vec<String>> {
     let mut found = None;
     for e in std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()) {

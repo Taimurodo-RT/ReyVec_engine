@@ -5,6 +5,8 @@
 //! по-разному, чтобы острые углы оставались острыми, и в четвёртом обычное расстояние).
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use fdsm::bezier::scanline::FillRule;
 use fdsm::bezier::{Point, Segment};
@@ -124,72 +126,16 @@ impl GlyphAtlas {
     }
 
     fn make(&mut self, font: &[u8], index: u32, glyph: u32) -> Option<AtlasGlyph> {
-        let font = FontRef::from_index(font, index).ok()?;
-        let upem = f32::from(
-            font.metrics(Size::unscaled(), LocationRef::default())
-                .units_per_em,
-        );
-        let outline = font.outline_glyphs().get(GlyphId::new(glyph))?;
-        let mut pen = Collect::default();
-        outline
-            .draw(
-                DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
-                &mut pen,
-            )
-            .ok()?;
-        pen.finish();
-        let [x0, y0, x1, y1] = pen.bounds()?;
-        let scale = EM_PIXELS / upem;
-        let w = ((x1 - x0) * scale + 2.0 * PAD).ceil() as u32;
-        let h = ((y1 - y0) * scale + 2.0 * PAD).ceil() as u32;
+        let made = made(font, index, glyph)?;
+        let (w, h) = (made.w, made.h);
         let (ax, ay) = self.place(w, h)?;
-
-        // Контур в пикселях картинки буквы: y вниз, левый верхний угол в нуле.
-        let to_px = |[x, y]: [f32; 2]| {
-            Point::new(
-                f64::from((x - x0) * scale + PAD),
-                f64::from((y1 - y) * scale + PAD),
-            )
-        };
-        let mut shape: Shape<Contour> = Shape::default();
-        for contour in &pen.contours {
-            let segments: Vec<Segment> = contour
-                .iter()
-                .map(|s| match *s {
-                    Seg::Line(a, b) => Segment::line(to_px(a), to_px(b)),
-                    Seg::Quad(a, b, c) => Segment::quad(to_px(a), to_px(b), to_px(c)),
-                    Seg::Cubic(a, b, c, d) => {
-                        Segment::cubic(to_px(a), to_px(b), to_px(c), to_px(d))
-                    }
-                })
-                .collect();
-            if !segments.is_empty() {
-                shape.contours.push(Contour { segments });
-            }
+        for y in 0..h {
+            let from = (y * w * 4) as usize;
+            let at = (((ay + y) * self.width + ax) * 4) as usize;
+            self.pixels[at..at + (w * 4) as usize]
+                .copy_from_slice(&made.pixels[from..from + (w * 4) as usize]);
         }
-        // Углы острее ~170° делят край на разные цвета (как msdfgen по умолчанию).
-        let colored = Shape::edge_coloring_simple(shape, 3.0f64.sin(), 0x5265_7956);
-        let prepared = colored.prepare();
-        let mut field = Rgba32FImage::new(w, h);
-        generate_mtsdf(&prepared, f64::from(RANGE), &mut field);
-        correct_error_mtsdf(
-            &mut field,
-            &colored,
-            &prepared,
-            f64::from(RANGE),
-            &ErrorCorrectionConfig::default(),
-        );
-        correct_sign_mtsdf(&mut field, &prepared, FillRule::Nonzero);
-
-        for (x, y, p) in field.enumerate_pixels() {
-            let at = (((ay + y) * self.width + ax + x) * 4) as usize;
-            for c in 0..4 {
-                self.pixels[at + c] = (p.0[c].clamp(0.0, 1.0) * 255.0).round() as u8;
-            }
-        }
-        let em = |v: f32| v / upem;
-        let left = em(x0) - PAD / EM_PIXELS;
-        let top = em(y1) + PAD / EM_PIXELS;
+        let (left, top) = (made.left, made.top);
         Some(AtlasGlyph {
             uv: [ax as f32, ay as f32, (ax + w) as f32, (ay + h) as f32],
             plane: [
@@ -235,6 +181,123 @@ enum Seg {
     Line([f32; 2], [f32; 2]),
     Quad([f32; 2], [f32; 2], [f32; 2]),
     Cubic([f32; 2], [f32; 2], [f32; 2], [f32; 2]),
+}
+
+/// Готовая картинка буквы и её место относительно начала буквы (в долях em).
+struct Made {
+    w: u32,
+    h: u32,
+    pixels: Vec<u8>,
+    left: f32,
+    top: f32,
+}
+
+/// Готовые буквы всех атласов программы: шрифт (по содержимому файла), номер в коллекции,
+/// номер буквы. Поле MSDF считается около миллисекунды на букву, а атлас у экрана
+/// интерфейса новый при каждой сборке (правка файла в редакторе, смена языка): из этого
+/// запаса буква копируется, а не считается заново.
+type MadeMap = HashMap<(u64, u32, u32), Option<Arc<Made>>>;
+static MADE: LazyLock<Mutex<MadeMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Сколько букв держит запас (каждая — несколько килобайт).
+const MADE_LIMIT: usize = 8192;
+
+/// Отпечаток шрифта по содержимому: длина и начало и конец файла.
+fn font_print(font: &[u8]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    font.len().hash(&mut h);
+    font[..font.len().min(1 << 16)].hash(&mut h);
+    font[font.len().saturating_sub(1 << 12)..].hash(&mut h);
+    h.finish()
+}
+
+/// Буква из запаса или посчитанная и положенная в запас.
+fn made(font: &[u8], index: u32, glyph: u32) -> Option<Arc<Made>> {
+    let key = (font_print(font), index, glyph);
+    if let Some(m) = MADE.lock().ok().and_then(|m| m.get(&key).cloned()) {
+        return m;
+    }
+    let m = render(font, index, glyph).map(Arc::new);
+    if let Ok(mut all) = MADE.lock() {
+        if all.len() >= MADE_LIMIT {
+            all.clear();
+        }
+        all.insert(key, m.clone());
+    }
+    m
+}
+
+fn render(font: &[u8], index: u32, glyph: u32) -> Option<Made> {
+    let font = FontRef::from_index(font, index).ok()?;
+    let upem = f32::from(
+        font.metrics(Size::unscaled(), LocationRef::default())
+            .units_per_em,
+    );
+    let outline = font.outline_glyphs().get(GlyphId::new(glyph))?;
+    let mut pen = Collect::default();
+    outline
+        .draw(
+            DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+            &mut pen,
+        )
+        .ok()?;
+    pen.finish();
+    let [x0, y0, x1, y1] = pen.bounds()?;
+    let scale = EM_PIXELS / upem;
+    let w = ((x1 - x0) * scale + 2.0 * PAD).ceil() as u32;
+    let h = ((y1 - y0) * scale + 2.0 * PAD).ceil() as u32;
+
+    // Контур в пикселях картинки буквы: y вниз, левый верхний угол в нуле.
+    let to_px = |[x, y]: [f32; 2]| {
+        Point::new(
+            f64::from((x - x0) * scale + PAD),
+            f64::from((y1 - y) * scale + PAD),
+        )
+    };
+    let mut shape: Shape<Contour> = Shape::default();
+    for contour in &pen.contours {
+        let segments: Vec<Segment> = contour
+            .iter()
+            .map(|s| match *s {
+                Seg::Line(a, b) => Segment::line(to_px(a), to_px(b)),
+                Seg::Quad(a, b, c) => Segment::quad(to_px(a), to_px(b), to_px(c)),
+                Seg::Cubic(a, b, c, d) => Segment::cubic(to_px(a), to_px(b), to_px(c), to_px(d)),
+            })
+            .collect();
+        if !segments.is_empty() {
+            shape.contours.push(Contour { segments });
+        }
+    }
+    // Углы острее ~170° делят край на разные цвета (как msdfgen по умолчанию).
+    let colored = Shape::edge_coloring_simple(shape, 3.0f64.sin(), 0x5265_7956);
+    let prepared = colored.prepare();
+    let mut field = Rgba32FImage::new(w, h);
+    generate_mtsdf(&prepared, f64::from(RANGE), &mut field);
+    correct_error_mtsdf(
+        &mut field,
+        &colored,
+        &prepared,
+        f64::from(RANGE),
+        &ErrorCorrectionConfig::default(),
+    );
+    correct_sign_mtsdf(&mut field, &prepared, FillRule::Nonzero);
+
+    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    for (x, y, p) in field.enumerate_pixels() {
+        let at = ((y * w + x) * 4) as usize;
+        for c in 0..4 {
+            pixels[at + c] = (p.0[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    let em = |v: f32| v / upem;
+    let left = em(x0) - PAD / EM_PIXELS;
+    let top = em(y1) + PAD / EM_PIXELS;
+    Some(Made {
+        w,
+        h,
+        pixels,
+        left,
+        top,
+    })
 }
 
 /// Собирает контуры буквы из skrifa. Замыкает каждый контур прямой, если он не замкнут, и

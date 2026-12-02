@@ -773,6 +773,83 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// И.11м: пока угол рамки тянут, блок в окне уже другого размера, а файл прежний;
+    /// Ctrl+Z, Ctrl+Y и Delete работают с клавиатуры.
+    #[test]
+    fn frame_drag_is_seen_live_and_keys_undo() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать файл");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        let before = read();
+        let corner = bot.find("Размер 1 1").rect.center();
+        bot.frame(vec![Event::PointerMoved(corner)]);
+        bot.frame(vec![Event::PointerButton {
+            pos: corner,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        for k in 1..=6 {
+            bot.frame(vec![Event::PointerMoved(
+                corner + vec2(10.0 * k as f32, 5.0 * k as f32),
+            )]);
+        }
+        // Тянут: на показе блок шире, файл не тронут.
+        let shown = bot
+            .ui
+            .ui_screens()
+            .preview_rect(&[0])
+            .expect("нет показа правки");
+        assert!(shown[2] - shown[0] > 230.0, "{shown:?}");
+        assert_eq!(read(), before);
+        bot.frame(vec![Event::PointerButton {
+            pos: corner + vec2(60.0, 30.0),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        bot.settle();
+        let sized = read();
+        assert!(sized.contains(".size("), "{sized}");
+        assert!(bot.ui.ui_screens().preview_rect(&[0]).is_none());
+        let key = |bot: &mut Bot, key: Key, modifiers: Modifiers| {
+            bot.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]);
+            bot.settle();
+        };
+        key(&mut bot, Key::Z, Modifiers::COMMAND);
+        assert_eq!(read(), before);
+        key(&mut bot, Key::Y, Modifiers::COMMAND);
+        assert_eq!(read(), sized);
+        key(&mut bot, Key::Delete, Modifiers::NONE);
+        assert!(!read().contains("Rect("), "{}", read());
+        key(&mut bot, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(
+            !read().contains("Rect("),
+            "повтор без отменённого ничего не меняет"
+        );
+        key(&mut bot, Key::Z, Modifiers::COMMAND);
+        assert_eq!(read(), sized);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Л.8: вся логика комнаты-головоломки (точка появления, счётчик-замок, провода плит
     /// и рычага, урон шипов, пути плота и лифта) собрана щелчками и цифрами в «Логике». Сцена
     /// совпадает с написанной руками и проходится.
