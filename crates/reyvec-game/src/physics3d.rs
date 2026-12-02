@@ -44,6 +44,14 @@ pub enum Shape3D {
     },
     /// Бесконечная плоскость `normal · p = offset` (пол) — только для неподвижного.
     Plane { normal: [f32; 3], offset: f32 },
+    /// Карта высот (10.16) — только для неподвижного: `points` точек по x и z, высоты
+    /// строками по z (`heights[j · points[0] + i]`), серединой в начале координат, размер
+    /// `size` (x, z). Ячейка делится диагональю (i, j)–(i+1, j+1), как земля у видеокарты.
+    HeightField {
+        heights: Vec<f32>,
+        points: [usize; 2],
+        size: [f32; 2],
+    },
     /// Несколько простых форм вместе: форма, сдвиг и поворот `[x, y, z, w]` каждой.
     Compound(Vec<(Shape3D, [f32; 3], [f32; 4])>),
 }
@@ -79,6 +87,39 @@ impl Shape3D {
             Self::Plane { normal, .. } => {
                 SharedShape::halfspace(v(*normal).normalize_or(Vector::Y))
             }
+            Self::HeightField {
+                heights,
+                points: [nx, nz],
+                size,
+            } => {
+                use rapier3d::parry::shape::{HeightField, HeightFieldCellStatus};
+                use rapier3d::parry::utils::Array2;
+                let (nx, nz) = (*nx, *nz);
+                if nx < 2 || nz < 2 || heights.len() != nx * nz {
+                    return Err(format!(
+                        "карта высот {nx} × {nz} точек, а высот {}",
+                        heights.len()
+                    ));
+                }
+                // Rapier: строки — z, столбцы — x, хранение по столбцам.
+                let mut data = vec![0.0; nx * nz];
+                for j in 0..nz {
+                    for i in 0..nx {
+                        data[j + i * nz] = heights[j * nx + i];
+                    }
+                }
+                let mut field = HeightField::new(
+                    Array2::new(nz, nx, data),
+                    Vector::new(size[0].max(1e-3), 1.0, size[1].max(1e-3)),
+                );
+                // Диагональ (x, z)–(x+1, z+1): у Rapier это «зигзаг».
+                for j in 0..nz - 1 {
+                    for i in 0..nx - 1 {
+                        field.set_cell_status(j, i, HeightFieldCellStatus::ZIGZAG_SUBDIVISION);
+                    }
+                }
+                SharedShape::new(field)
+            }
             Self::Compound(parts) => {
                 let mut out = Vec::with_capacity(parts.len());
                 for (shape, at, rot) in parts {
@@ -109,7 +150,10 @@ impl Shape3D {
 
     /// Можно ли телу с такой формой двигаться.
     pub fn can_move(&self) -> bool {
-        !matches!(self, Self::Mesh { .. } | Self::Plane { .. })
+        !matches!(
+            self,
+            Self::Mesh { .. } | Self::Plane { .. } | Self::HeightField { .. }
+        )
     }
 }
 
@@ -217,6 +261,8 @@ pub struct Physics3D {
     belts: Vec<(RigidBodyHandle, Vector)>,
     /// Тел логики (двери, кнопки): с ними мир шагает, даже без подвижных тел.
     kinematic: usize,
+    /// Куски земли (10.16): номер куска → неподвижное тело с его картой высот.
+    ground: std::collections::HashMap<usize, RigidBodyHandle>,
     /// Время, ещё не отшагнутое (меньше шага).
     left: f32,
     steps: u64,
@@ -247,6 +293,7 @@ impl Physics3D {
             walkers: Vec::new(),
             belts: Vec::new(),
             kinematic: 0,
+            ground: std::collections::HashMap::new(),
             left: 0.0,
             steps: 0,
             step_ms: 0.0,
@@ -270,6 +317,46 @@ impl Physics3D {
             .bodies
             .insert(RigidBodyBuilder::fixed().pose(Self::pose(at, rot)).build());
         self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        Ok(())
+    }
+
+    /// Кусок земли номер `key` (10.16): форма `shape` (обычно [`Shape3D::HeightField`])
+    /// серединой в `at`. Кусок с этим номером уже есть — заменяется (правка земли
+    /// перестраивает только свои куски); `None` — убирается. Спящие тела рядом будятся,
+    /// чтобы упасть в новую яму.
+    pub fn set_ground(
+        &mut self,
+        key: usize,
+        shape: Option<&Shape3D>,
+        at: [f32; 3],
+    ) -> Result<(), String> {
+        if let Some(old) = self.ground.remove(&key) {
+            self.bodies.remove(
+                old,
+                &mut self.islands,
+                &mut self.colliders,
+                &mut self.impulse_joints,
+                &mut self.multibody_joints,
+                &mut self.soft_bodies,
+                true,
+            );
+            for &h in &self.moving {
+                if let Some(b) = self.bodies.get_mut(h) {
+                    b.wake_up(true);
+                }
+            }
+        }
+        let Some(shape) = shape else {
+            return Ok(());
+        };
+        let c = shape.collider()?.friction(0.8).build();
+        let h = self.bodies.insert(
+            RigidBodyBuilder::fixed()
+                .pose(Self::pose(at, [0.0, 0.0, 0.0, 1.0]))
+                .build(),
+        );
+        self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        self.ground.insert(key, h);
         Ok(())
     }
 
