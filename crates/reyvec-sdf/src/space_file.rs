@@ -485,6 +485,9 @@ pub struct TerrainEntry {
     pub layers: Vec<TerrainLayerEntry>,
     #[serde(default)]
     pub paint: Vec<TerrainPaintEntry>,
+    /// Вырезы (10.18): пещеры, туннели, навесы — пустоты под картой высот.
+    #[serde(default)]
+    pub cuts: Vec<reyvec_terrain::Cut>,
 }
 
 /// Слой земли: материал файла там, где высота от `above` до `below`, а наклон (градусы)
@@ -560,6 +563,10 @@ impl SceneTerrain {
                 ));
             };
             map.paint(p.at[0], p.at[1], p.radius, Some(layer));
+        }
+        for (i, c) in entry.cuts.iter().enumerate() {
+            map.add_cut(*c)
+                .map_err(|e| format!("земля, вырез {}: {e}", i + 1))?;
         }
         map.take_dirty();
         let rays = std::sync::Arc::new(reyvec_terrain::TerrainRays::new(

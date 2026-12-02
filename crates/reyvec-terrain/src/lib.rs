@@ -4,12 +4,14 @@
 //! высот 3D ([`HeightMap`], 10.13) — высоты кусками 128 × 128 точек с материалами по
 //! наклону и высоте. Плитки (10.24) лягут сюда же.
 
+mod cut;
 mod earth2d;
 mod edit;
 mod height;
 mod noise;
 mod rays;
 
+pub use cut::{Cut, MAX_CUTS, cuts_distance};
 pub use earth2d::{CHUNK, ChunkShape, Earth2D, EarthDesc, Matter, NoiseDesc};
 pub use edit::{Brush, TerrainEdit};
 pub use height::{HeightDesc, HeightMap, HeightShape, LayerRule, POINTS, TerrainPart};

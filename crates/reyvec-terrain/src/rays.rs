@@ -39,6 +39,14 @@ const HEIGHTS: usize = 8;
 const LEVEL_AT: usize = 9; // 15 слов: где уровни 1..15
 const YMIN: usize = 24;
 const YMAX: usize = 25;
+const CUTS: usize = 26; // вырезов (10.18)
+const CUT_AT: usize = 27; // где они
+/// Сколько раз луч может пройти вырез насквозь и искать землю дальше.
+pub const CUT_ROUNDS: u32 = 8;
+/// Шагов по пустоте одного выреза (шаг — расстояние до стенки).
+pub const CUT_STEPS: u32 = 64;
+/// Ближе этого к стенке выреза — на стенке, м.
+pub const CUT_EPS: f32 = 1e-3;
 
 /// Земля для лучей: слова раздела (как их читает шейдер) и сколько точек карты
 /// пропущено (`stride` — каждая какая точка взята, 1 — все).
@@ -165,7 +173,31 @@ impl TerrainRays {
             }
             words.extend(packed);
         }
-        Self { words, stride }
+        let mut out = Self { words, stride };
+        out.write_cuts(map);
+        out
+    }
+
+    /// Вырезы в конец раздела (там всегда последние): старые снимаются, новые пишутся.
+    /// Коробка земли опускается до низа вырезов: пустота ниже карты тоже в ней.
+    fn write_cuts(&mut self, map: &HeightMap) {
+        let at = self.words[CUT_AT] as usize;
+        if at != 0 {
+            self.words.truncate(at);
+        }
+        let cuts = map.cuts();
+        self.words[CUTS] = cuts.len() as u32;
+        self.words[CUT_AT] = if cuts.is_empty() {
+            0
+        } else {
+            self.words.len() as u32
+        };
+        let mut low = self.f(YMIN);
+        for c in cuts {
+            self.words.extend(c.words());
+            low = low.min(c.bounds().0[1]);
+        }
+        self.words[YMIN] = low.to_bits();
     }
 
     /// Переписывает раздел там, где карта изменилась (10.17): высоты и маску точек кусков
@@ -257,6 +289,7 @@ impl TerrainRays {
         }
         self.words[YMIN] = lo.to_bits();
         self.words[YMAX] = hi.to_bits();
+        self.write_cuts(map);
     }
 
     /// Номера материалов сцены по правилам (как их дали [`Self::new`]).
@@ -312,6 +345,13 @@ impl TerrainRays {
 
     /// Номер материала сцены над (x, z) с нормалью `n`.
     pub fn material(&self, x: f32, z: f32, n: [f32; 3]) -> u32 {
+        self.material_at([x, self.height(x, z), z], n)
+    }
+
+    /// Номер материала сцены в точке `p` с нормалью `n`: правила берут высоту точки (в
+    /// пещере — высоту стенки, а не верха горы).
+    pub fn material_at(&self, p: [f32; 3], n: [f32; 3]) -> u32 {
+        let (x, z) = (p[0], p[2]);
         let count = self.words[RULES] as usize;
         if count == 0 {
             return 0;
@@ -331,7 +371,7 @@ impl TerrainRays {
                 }
             }
         }
-        let y = self.height(x, z);
+        let y = p[1];
         for k in 0..count {
             let r = rule(k);
             if y >= self.f(r) && y < self.f(r + 1) && n[1] >= self.f(r + 2) && n[1] <= self.f(r + 3)
@@ -354,9 +394,76 @@ impl TerrainRays {
         self.f(self.words[LEVEL_AT + level as usize - 1] as usize + (b * cw + a) as usize)
     }
 
+    /// Расстояние до ближней стенки вырезов (внутри — меньше нуля, вырезов нет —
+    /// бесконечность).
+    pub fn cut_distance(&self, p: [f32; 3]) -> f32 {
+        let at = self.words[CUT_AT] as usize;
+        let mut d = f32::INFINITY;
+        for k in 0..self.words[CUTS] as usize {
+            let w = &self.words[at + k * crate::cut::CUT_WORDS..];
+            let f = |i: usize| f32::from_bits(w[i]);
+            let (a, b, r) = ([f(1), f(2), f(3)], [f(4), f(5), f(6)], f(7));
+            let cut = match w[0] {
+                0 => crate::Cut::Ball { at: a, radius: r },
+                1 => crate::Cut::Tube {
+                    from: a,
+                    to: b,
+                    radius: r,
+                },
+                _ => crate::Cut::Box {
+                    at: a,
+                    half: b,
+                    round: r,
+                },
+            };
+            d = d.min(cut.distance(p));
+        }
+        d
+    }
+
     /// Первая встреча луча с землёй не дальше `limit`: расстояние вдоль луча (`dir` —
     /// единичный) и сколько шагов ушло. Луч, начавшийся под землёй, встречает её сразу.
+    /// С вырезами (10.18): точка карты высот в вырезе — луч идёт по пустоте до стенки;
+    /// стенка под картой высот — попадание, над ней — луч на воздухе ищет землю дальше.
     pub fn ray(&self, from: [f32; 3], dir: [f32; 3], limit: f32) -> (Option<f32>, u32) {
+        if self.words[CUTS] == 0 {
+            return self.field_ray(from, dir, limit);
+        }
+        let at = |t: f32| [0, 1, 2].map(|k| from[k] + dir[k] * t);
+        let (mut t, mut steps) = (0.0f32, 0);
+        for _ in 0..CUT_ROUNDS {
+            let (hit, n) = self.field_ray(at(t), dir, limit - t);
+            steps += n;
+            let Some(h) = hit else {
+                return (None, steps);
+            };
+            t += h;
+            let mut d = self.cut_distance(at(t));
+            if d >= 0.0 {
+                return (Some(t), steps);
+            }
+            // В пустоте выреза: до стенки.
+            let mut k = 0;
+            while d < -CUT_EPS && k < CUT_STEPS {
+                t += -d;
+                if t > limit {
+                    return (None, steps);
+                }
+                d = self.cut_distance(at(t));
+                k += 1;
+                steps += 1;
+            }
+            let p = at(t);
+            if p[1] <= self.height(p[0], p[2]) {
+                return (Some(t), steps);
+            }
+            t += 2.0 * CUT_EPS;
+        }
+        (None, steps)
+    }
+
+    /// Луч только по карте высот (без вырезов).
+    fn field_ray(&self, from: [f32; 3], dir: [f32; 3], limit: f32) -> (Option<f32>, u32) {
         let s = self.f(STEP);
         let (w, h) = self.size();
         let lo = [self.f(OX), self.f(YMIN) - 0.01, self.f(OZ)];
@@ -462,13 +569,36 @@ impl TerrainRays {
     /// Попадание луча с нормалью и материалом.
     pub fn hit(&self, from: [f32; 3], dir: [f32; 3], limit: f32) -> Option<TerrainHit> {
         let t = self.ray(from, dir, limit).0?;
-        let (x, z) = (from[0] + dir[0] * t, from[2] + dir[2] * t);
-        let normal = self.normal(x, z);
+        let p = [0, 1, 2].map(|k| from[k] + dir[k] * t);
+        let normal = self.normal_at(p);
         Some(TerrainHit {
             t,
             normal,
-            material: self.material(x, z, normal),
+            material: self.material_at(p, normal),
         })
+    }
+
+    /// Нормаль земли в точке `p` на ней: у стенки выреза — от стенки в пустоту, иначе
+    /// по карте высот.
+    pub fn normal_at(&self, p: [f32; 3]) -> [f32; 3] {
+        if self.words[CUTS] != 0
+            && self.cut_distance(p).abs() < 0.01
+            && p[1] < self.height(p[0], p[2]) - 0.01
+        {
+            let e = 0.01;
+            let g = [0, 1, 2].map(|k| {
+                let mut a = p;
+                let mut b = p;
+                a[k] += e;
+                b[k] -= e;
+                self.cut_distance(b) - self.cut_distance(a)
+            });
+            let l = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+            if l > 0.0 {
+                return g.map(|c| c / l);
+            }
+        }
+        self.normal(p[0], p[2])
     }
 
     /// Доля света по направлению `dir` от точки `from` (1 — земля не заслоняет, 0 —
@@ -501,7 +631,9 @@ impl TerrainRays {
             if p[0] < self.f(OX) || p[2] < self.f(OZ) || p[0] > x1 || p[2] > z1 {
                 continue;
             }
-            light = light.min(k * (p[1] - self.height(p[0], p[2])) / t);
+            // Высота над землёй; в вырезе — не меньше, чем до его стенки.
+            let clear = (p[1] - self.height(p[0], p[2])).max(-self.cut_distance(p));
+            light = light.min(k * clear / t);
         }
         let light = light.clamp(0.0, 1.0);
         light * light * (3.0 - 2.0 * light)
@@ -554,10 +686,19 @@ mod tests {
                 from[2] + dir[2] * t,
             ]
         };
+        // Земля — между самой низкой точкой карты (и вырезов) и поверхностью (боков у
+        // неё нет), кроме пустоты вырезов.
+        let low = map
+            .cuts()
+            .iter()
+            .map(|c| c.bounds().0[1])
+            .fold(map.range()[0], f32::min);
         let under = |t: f32| {
             let p = at(t);
-            // Земля — между самой низкой точкой карты и поверхностью (боков у неё нет).
-            inside(p[0], p[2]) && p[1] <= map.height(p[0], p[2]) && p[1] >= map.range()[0] - 0.01
+            inside(p[0], p[2])
+                && p[1] <= map.height(p[0], p[2])
+                && p[1] >= low - 0.01
+                && crate::cuts_distance(map.cuts(), p) >= 0.0
         };
         let dt = 0.02;
         let mut t = 0.0;
@@ -656,6 +797,91 @@ mod tests {
                 fresh.words[fresh.words[MASK] as usize..]
             );
         }
+    }
+
+    #[test]
+    fn rays_go_through_tunnels_and_hit_cave_walls() {
+        let mut map = hills(2);
+        // Туннель вдоль x на 4 м под землёй, грот шаром и ниша коробкой.
+        let y0 = map.height(-30.0, 5.0) - 4.0;
+        let y1 = map.height(30.0, 5.0) - 4.0;
+        let tunnel = crate::Cut::Tube {
+            from: [-30.0, y0, 5.0],
+            to: [30.0, y1, 5.0],
+            radius: 2.5,
+        };
+        map.add_cut(tunnel).unwrap();
+        let g = [10.0, map.height(10.0, -30.0) - 6.0, -30.0];
+        map.add_cut(crate::Cut::Ball { at: g, radius: 4.0 })
+            .unwrap();
+        map.add_cut(crate::Cut::Box {
+            at: [-40.0, map.height(-40.0, 40.0), 40.0],
+            half: [3.0, 2.0, 3.0],
+            round: 0.5,
+        })
+        .unwrap();
+        let rays = TerrainRays::new(&map, &[0, 1, 2], 1 << 21);
+        // Изнутри туннеля во все стороны и снаружи в его входы и сверху.
+        let mut most = 0;
+        let mut hits = 0;
+        for k in 0..240 {
+            let a = k as f32 * 0.913;
+            let pitch = ((k % 11) as f32 - 5.0) * 0.17;
+            let from = match k % 3 {
+                0 => {
+                    let f = (k % 17) as f32 / 16.0;
+                    [-25.0 + 50.0 * f, y0 + (y1 - y0) * (0.1 + 0.8 * f), 5.0]
+                }
+                1 => [g[0], g[1], g[2]],
+                _ => [
+                    -90.0 + (k % 13) as f32 * 14.0,
+                    40.0,
+                    80.0 - (k % 7) as f32 * 25.0,
+                ],
+            };
+            // Снаружи — только вниз (вверх луч уходит в небо).
+            let pitch = if k % 3 == 2 {
+                -0.05 - pitch.abs()
+            } else {
+                pitch
+            };
+            let dir = norm([a.cos(), pitch, a.sin()]);
+            let (got, steps) = rays.ray(from, dir, 300.0);
+            most = most.max(steps);
+            let want = brute(&map, from, dir, 300.0);
+            match (got, want) {
+                (Some(g), Some(w)) => {
+                    hits += 1;
+                    assert!((g - w).abs() < 0.03, "луч {k}: {g} против {w}");
+                }
+                (None, None) => {}
+                _ => panic!("луч {k} из {from:?} по {dir:?}: {got:?} против {want:?}"),
+            }
+        }
+        assert!(hits > 150, "попаданий {hits}");
+        assert!(most < MAX_STEPS, "шагов до {most}");
+        // Вдоль туннеля из середины: стенка далеко (у конца трубы), а поперёк — на
+        // радиусе, нормаль смотрит внутрь пустоты.
+        let mid = [0.0, 0.5 * (y0 + y1), 5.0];
+        let side = rays.hit(mid, [0.0, 0.0, 1.0], 50.0).unwrap();
+        assert!((side.t - 2.5).abs() < 0.01, "{}", side.t);
+        assert!(side.normal[2] < -0.99, "{:?}", side.normal);
+        let along = rays.ray(mid, norm([60.0, y1 - y0, 0.0]), 100.0).0;
+        assert!(along.is_none_or(|t| t > 29.0), "{along:?}");
+        // В гроте свет сверху не проходит, у края туннеля — проходит в полутени.
+        assert_eq!(rays.light(g, [0.0, 1.0, 0.0], 200.0, 8.0), 0.0);
+        // Обновление с новым вырезом — как сборка заново.
+        let mut fresh = rays.clone();
+        map.take_dirty();
+        map.add_cut(crate::Cut::Ball {
+            at: [0.0, map.height(0.0, 0.0), 0.0],
+            radius: 2.0,
+        })
+        .unwrap();
+        let dirty = map.take_dirty();
+        assert!(!dirty.is_empty());
+        fresh.update(&map, &dirty);
+        assert_eq!(fresh, TerrainRays::new(&map, &[0, 1, 2], 1 << 21));
     }
 
     #[test]

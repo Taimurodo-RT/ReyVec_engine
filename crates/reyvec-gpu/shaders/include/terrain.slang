@@ -5,9 +5,14 @@
 //
 // Раздел земли в конце буфера сцены, слово 15 заголовка — где он (0 — земли нет).
 // Заголовок раздела, 32 слова: точек по x и z, угол x и z, шаг, уровней пирамиды, правил,
-// где маска (0 — нет), где высоты, где уровни 1..15 (15 слов), низ и верх земли. Дальше
-// правила по 8 слов (выше, ниже, наименьший и наибольший y нормали, номер материала),
-// высоты точек, уровни пирамиды, маска кисти (байт на точку).
+// где маска (0 — нет), где высоты, где уровни 1..15 (15 слов), низ и верх земли, число
+// вырезов и где они. Дальше правила по 8 слов (выше, ниже, наименьший и наибольший y
+// нормали, номер материала), высоты точек, уровни пирамиды, маска кисти (байт на точку),
+// вырезы по 8 слов (вид: 0 шар, 1 труба, 2 коробка; точка a, точка b, радиус).
+//
+// Вырезы (10.18): пустоты под картой высот — пещеры, туннели, навесы. Точка карты
+// высот в вырезе — луч идёт по пустоте до стенки (шаг — расстояние до неё): стенка под
+// картой высот — попадание, над ней — луч на воздухе ищет землю дальше.
 //
 // Земля стыкуется с формами по глубине так же, как плоскости (7.6и): луч глаза находит
 // её точку формулой, шагает по формам не дальше неё, и если раньше ни во что не попал —
@@ -26,6 +31,12 @@ static const uint TERRAIN_HEIGHTS = 8;
 static const uint TERRAIN_LEVEL_AT = 9;
 static const uint TERRAIN_YMIN = 24;
 static const uint TERRAIN_YMAX = 25;
+static const uint TERRAIN_CUTS = 26;
+static const uint TERRAIN_CUT_AT = 27;
+static const uint TERRAIN_CUT_WORDS = 8;
+static const uint TERRAIN_CUT_ROUNDS = 8; // как rays::CUT_ROUNDS
+static const uint TERRAIN_CUT_STEPS = 64; // как rays::CUT_STEPS
+static const float TERRAIN_CUT_EPS = 1e-3; // как rays::CUT_EPS
 static const uint TERRAIN_HEADER = 32;
 static const uint TERRAIN_RULE_WORDS = 8;
 static const uint TERRAIN_MAX_STEPS = 384; // как rays::MAX_STEPS
@@ -86,10 +97,12 @@ float3 terrain_normal(float x, float z)
     return normalize(float3(-dx, 2.0 * s, -dz));
 }
 
-// Номер материала сцены над (x, z) с нормалью `n`: маска кисти, иначе первое правило по
-// высоте и наклону, иначе последнее.
-uint terrain_material(float x, float z, float3 n)
+// Номер материала сцены в точке `p` с нормалью `n`: маска кисти, иначе первое правило по
+// высоте точки и наклону, иначе последнее.
+uint terrain_material(float3 p, float3 n)
 {
+    float x = p.x;
+    float z = p.z;
     uint count = terrain_word(TERRAIN_RULES);
     if (count == 0)
         return 0;
@@ -109,7 +122,7 @@ uint terrain_material(float x, float z, float3 n)
                 return terrain_word(TERRAIN_HEADER + (m - 1) * TERRAIN_RULE_WORDS + 4);
         }
     }
-    float y = terrain_height(x, z);
+    float y = p.y;
     for (uint k = 0; k < count; k++)
     {
         uint r = TERRAIN_HEADER + k * TERRAIN_RULE_WORDS;
@@ -138,8 +151,42 @@ float terrain_inv(float d)
     return abs(d) < 1e-12 ? (d < 0.0 ? -1e12 : 1e12) : 1.0 / d;
 }
 
-// Первая встреча луча (`dir` единичный) с землёй не дальше `limit`; −1 — не встретил.
-float terrain_ray(float3 from, float3 dir, float limit)
+// Расстояние до ближней стенки вырезов (внутри — меньше нуля; вырезов нет — очень много).
+float terrain_cut_distance(float3 p)
+{
+    uint count = terrain_word(TERRAIN_CUTS);
+    uint at = terrain_word(TERRAIN_CUT_AT);
+    float d = 1e30;
+    for (uint k = 0; k < count; k++)
+    {
+        uint w = at + k * TERRAIN_CUT_WORDS;
+        uint kind = terrain_word(w);
+        float3 a = float3(terrain_float(w + 1), terrain_float(w + 2), terrain_float(w + 3));
+        float3 b = float3(terrain_float(w + 4), terrain_float(w + 5), terrain_float(w + 6));
+        float r = terrain_float(w + 7);
+        float c;
+        if (kind == 0)
+            c = length(p - a) - r;
+        else if (kind == 1)
+        {
+            float3 pa = p - a;
+            float3 ba = b - a;
+            float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-12), 0.0, 1.0);
+            c = length(pa - ba * h) - r;
+        }
+        else
+        {
+            float rr = clamp(r, 0.0, min(b.x, min(b.y, b.z)));
+            float3 q = abs(p - a) - (b - rr);
+            c = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - rr;
+        }
+        d = min(d, c);
+    }
+    return d;
+}
+
+// Первая встреча луча только с картой высот (без вырезов); −1 — не встретил.
+float terrain_field_ray(float3 from, float3 dir, float limit)
 {
     float s = terrain_float(TERRAIN_STEP);
     int w = int(terrain_word(TERRAIN_W));
@@ -215,6 +262,54 @@ float terrain_ray(float3 from, float3 dir, float limit)
     return -1.0;
 }
 
+// Первая встреча луча (`dir` единичный) с землёй не дальше `limit`; −1 — не встретил.
+float terrain_ray(float3 from, float3 dir, float limit)
+{
+    if (terrain_word(TERRAIN_CUTS) == 0)
+        return terrain_field_ray(from, dir, limit);
+    float t = 0.0;
+    for (uint turn = 0; turn < TERRAIN_CUT_ROUNDS; turn++)
+    {
+        float h = terrain_field_ray(from + dir * t, dir, limit - t);
+        if (h < 0.0)
+            return -1.0;
+        t += h;
+        float d = terrain_cut_distance(from + dir * t);
+        if (d >= 0.0)
+            return t;
+        // В пустоте выреза: до стенки.
+        for (uint k = 0; k < TERRAIN_CUT_STEPS && d < -TERRAIN_CUT_EPS; k++)
+        {
+            t += -d;
+            if (t > limit)
+                return -1.0;
+            d = terrain_cut_distance(from + dir * t);
+        }
+        float3 p = from + dir * t;
+        if (p.y <= terrain_height(p.x, p.z))
+            return t;
+        t += 2.0 * TERRAIN_CUT_EPS;
+    }
+    return -1.0;
+}
+
+// Нормаль земли в точке на ней: у стенки выреза — от стенки в пустоту, иначе по карте.
+float3 terrain_normal_at(float3 p)
+{
+    if (terrain_word(TERRAIN_CUTS) != 0 && abs(terrain_cut_distance(p)) < 0.01
+        && p.y < terrain_height(p.x, p.z) - 0.01)
+    {
+        float e = 0.01;
+        float3 g = float3(
+            terrain_cut_distance(p - float3(e, 0.0, 0.0)) - terrain_cut_distance(p + float3(e, 0.0, 0.0)),
+            terrain_cut_distance(p - float3(0.0, e, 0.0)) - terrain_cut_distance(p + float3(0.0, e, 0.0)),
+            terrain_cut_distance(p - float3(0.0, 0.0, e)) - terrain_cut_distance(p + float3(0.0, 0.0, e)));
+        if (dot(g, g) > 0.0)
+            return normalize(g);
+    }
+    return terrain_normal(p.x, p.z);
+}
+
 // Точка земли для луча глаза: x — расстояние (−1 — мимо), y — материал; нормаль в `n`.
 float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
 {
@@ -225,8 +320,8 @@ float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
     if (t < 0.0)
         return float2(-1.0, 0.0);
     float3 p = from + dir * t;
-    n = terrain_normal(p.x, p.z);
-    return float2(t, float(terrain_material(p.x, p.z, n)));
+    n = terrain_normal_at(p);
+    return float2(t, float(terrain_material(p, n)));
 }
 
 // Доля света по направлению `dir` от точки `from`: 1 — земля не заслоняет, 0 —
@@ -256,7 +351,9 @@ float terrain_light(float3 from, float3 dir, float far, float k)
             break;
         if (p.x < ox || p.z < oz || p.x > x1 || p.z > z1)
             continue;
-        light = min(light, k * (p.y - terrain_height(p.x, p.z)) / t);
+        // Высота над землёй; в вырезе — не меньше, чем до его стенки.
+        float clear = max(p.y - terrain_height(p.x, p.z), -terrain_cut_distance(p));
+        light = min(light, k * clear / t);
     }
     light = saturate(light);
     return light * light * (3.0 - 2.0 * light);

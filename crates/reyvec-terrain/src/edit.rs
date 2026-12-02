@@ -43,6 +43,8 @@ pub enum TerrainEdit {
         radius: f32,
         depth: f32,
     },
+    /// Вырез (10.18): пустота под землёй — пещера, туннель. Карта высот не меняется.
+    Cut(crate::Cut),
 }
 
 /// Вал воронки: высота в долях глубины и докуда он доходит (в радиусах).
@@ -62,6 +64,7 @@ impl TerrainEdit {
             TerrainEdit::Crater { at, radius, depth } => {
                 at.iter().all(|v| v.is_finite()) && radius > 0.0 && depth.is_finite()
             }
+            TerrainEdit::Cut(c) => c.is_valid(),
         }
     }
 }
@@ -75,6 +78,8 @@ impl HeightMap {
         let (x, z, reach) = match *edit {
             TerrainEdit::Brush { at, radius, .. } => (at[0], at[2], radius),
             TerrainEdit::Crater { at, radius, .. } => (at[0], at[1], radius * RIM_OUT),
+            // Вырез — одна запись: «изменилась» одна точка, если он принят.
+            TerrainEdit::Cut(c) => return usize::from(self.add_cut(c).is_ok()),
         };
         // Сначала новые высоты всех точек (сглаживание читает старые), потом запись.
         let near = self.points_near(x, z, reach);
@@ -111,6 +116,7 @@ impl HeightMap {
                             Brush::Fill => old.max(at[1] + ball),
                         }
                     }
+                    TerrainEdit::Cut(_) => old,
                     TerrainEdit::Crater { radius, depth, .. } => {
                         let q = d / radius;
                         if q < 1.0 {
