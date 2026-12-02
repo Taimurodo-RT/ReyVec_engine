@@ -13,8 +13,9 @@
 //! делится на куски 32 × 32: кусок, где вода полсекунды не двигалась (и вокруг тоже),
 //! спит и не считается. Строка `j = 0` — нижняя.
 
+use crate::ripples::Ripples;
 use crate::save;
-use crate::{Sample, Stats};
+use crate::{Sample, Slice, Stats};
 
 const G: f32 = 9.81;
 /// Трение в трубах, доля потока за секунду.
@@ -62,6 +63,9 @@ pub struct Cells {
     /// Поле по клеткам (10.9, зоны сцены): во сколько раз тяжесть и ускорение ветра
     /// (единиц/с²) вбок и вверх. Пусто — везде обычная тяжесть без ветра.
     field: Vec<[f32; 3]>,
+    /// Рябь по столбцам клеток (10.10): всплески поверх течения, только для вида и
+    /// поверхности в [`Cells::sample`].
+    ripples: Ripples,
 }
 
 impl Cells {
@@ -84,6 +88,7 @@ impl Cells {
             last_awake: 0,
             last_substeps: 0,
             field: Vec::new(),
+            ripples: Ripples::new(origin[0] + cell * 0.5, cell, w),
         }
     }
 
@@ -229,6 +234,11 @@ impl Cells {
     /// Шаг воды на `dt` секунд: подшаги, пока волна сжатия (`√(g·STIFF·клетка)`) и
     /// самый быстрый поток за подшаг проходят не больше половины клетки.
     pub fn step(&mut self, dt: f32) {
+        self.step_flow(dt);
+        self.step_ripples(dt);
+    }
+
+    fn step_flow(&mut self, dt: f32) {
         let [cw, ch] = self.chunks;
         for k in self.sources.clone() {
             if !self.solid[k] {
@@ -433,8 +443,11 @@ impl Cells {
         {
             top += 1;
         }
-        let surface =
+        let mut surface =
             self.origin[1] + (top as f32 + self.mass[self.idx(i, top)].min(1.0)) * self.cell;
+        if self.open_above(i, top) {
+            surface += self.ripples.at(i);
+        }
         // Течение: средний поток через стороны клетки, делённый на воду в ней.
         let f = self.out[k];
         let from_l = if i > 0 { self.out[k - 1][1] } else { 0.0 };
@@ -460,6 +473,96 @@ impl Cells {
             depth: surface - at[1],
             flow,
         })
+    }
+
+    /// Над клеткой `(i, j)` воздух (не стена и не край сетки): поверхность там открыта,
+    /// по ней бежит рябь.
+    fn open_above(&self, i: usize, j: usize) -> bool {
+        j + 1 < self.h && !self.solid[self.idx(i, j + 1)]
+    }
+
+    /// Рябь идёт (не спит).
+    pub fn rippling(&self) -> bool {
+        self.ripples.active()
+    }
+
+    /// Толкнуть поверхность в `x` со скоростью `speed` (вниз — меньше 0), 10.10.
+    pub fn splash(&mut self, x: f32, speed: f32) {
+        self.ripples.splash(x, speed);
+    }
+
+    /// Шаг ряби: сухие столбцы — стенки, от них волна отражается.
+    fn step_ripples(&mut self, dt: f32) {
+        if !self.ripples.active() {
+            return;
+        }
+        let (w, h) = (self.w, self.h);
+        let dry: Vec<bool> = (0..w)
+            .map(|i| (0..h).all(|j| self.solid[j * w + i] || self.mass[j * w + i] < 0.01))
+            .collect();
+        self.ripples.step(dt, &|i| dry[i]);
+    }
+
+    /// Вода для рисования гладко (10.10): по столбцу каждый сплошной кусок воды —
+    /// срез; верх открытого куска сглажен с соседним столбцом (угол — середина двух
+    /// верхов, если они ближе полутора клеток) и поднят рябью.
+    pub fn slices(&self, out: &mut Vec<Slice>) {
+        // Куски по столбцам: низ, верх, открыт ли верх.
+        let mut runs: Vec<Vec<(f32, f32, bool)>> = vec![Vec::new(); self.w];
+        for (i, col) in runs.iter_mut().enumerate() {
+            let mut j = 0;
+            while j < self.h {
+                let wet = |j: usize| {
+                    let k = j * self.w + i;
+                    !self.solid[k] && self.mass[k] >= 0.01
+                };
+                if !wet(j) {
+                    j += 1;
+                    continue;
+                }
+                let start = j;
+                while j + 1 < self.h && wet(j + 1) {
+                    j += 1;
+                }
+                let open = self.open_above(i, j);
+                let mut top =
+                    self.origin[1] + (j as f32 + self.mass[j * self.w + i].min(1.0)) * self.cell;
+                let bottom = self.origin[1] + start as f32 * self.cell;
+                if open {
+                    top = (top + self.ripples.at(i)).max(bottom);
+                }
+                col.push((bottom, top, open));
+                j += 1;
+            }
+        }
+        // Верх соседнего столбца, к которому прилегает открытый верх: ближайший по высоте.
+        let near = |i: usize, top: f32| -> Option<f32> {
+            runs[i]
+                .iter()
+                .filter(|r| r.2 && (r.1 - top).abs() < 1.5 * self.cell)
+                .map(|r| r.1)
+                .min_by(|a, b| (a - top).abs().total_cmp(&(b - top).abs()))
+        };
+        for (i, col) in runs.iter().enumerate() {
+            let x0 = self.origin[0] + i as f32 * self.cell;
+            for &(bottom, top, open) in col {
+                let mut corners = [top, top];
+                if open {
+                    if let Some(l) = i.checked_sub(1).and_then(|l| near(l, top)) {
+                        corners[0] = (0.5 * (top + l)).max(bottom);
+                    }
+                    if let Some(r) = (i + 1 < self.w).then(|| near(i + 1, top)).flatten() {
+                        corners[1] = (0.5 * (top + r)).max(bottom);
+                    }
+                }
+                out.push(Slice {
+                    x: [x0, x0 + self.cell],
+                    bottom,
+                    top: corners,
+                    open,
+                });
+            }
+        }
     }
 
     /// Вода для рисования: по столбцу каждый сплошной кусок воды — прямоугольник
@@ -763,5 +866,77 @@ mod tests {
         assert!(c.sample([0.25, 0.46, 0.0]).is_none(), "над поверхностью");
         assert!(c.sample([0.15, 0.2, 0.0]).is_none(), "в стене");
         assert!(c.sample([-1.0, 0.2, 0.0]).is_none(), "вне сетки");
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[test]
+    fn slices_are_smooth_and_splash_ripples_the_cells() {
+        // Пол и стенки, вода лесенкой: столбец 1 — 3 клетки, столбец 2 — 3,5, столбец 3 —
+        // 4, дальше ровно 4.
+        let (w, h) = (20, 10);
+        let mut c = Cells::new([0.0, 0.0], 0.1, w, h);
+        for i in 0..w {
+            c.set_solid(i, 0, true);
+        }
+        for j in 0..h {
+            c.set_solid(0, j, true);
+            c.set_solid(w - 1, j, true);
+        }
+        for i in 1..w - 1 {
+            let level: f32 = match i {
+                1 => 3.0,
+                2 => 3.5,
+                _ => 4.0,
+            };
+            for j in 1..h {
+                c.set_water(i, j, (level - (j - 1) as f32).clamp(0.0, 1.0));
+            }
+        }
+        let mut s = Vec::new();
+        c.slices(&mut s);
+        assert_eq!(s.len(), w - 2, "по куску на столбец");
+        let at = |i: usize| {
+            s.iter()
+                .find(|r| (r.x[0] - i as f32 * 0.1).abs() < 1e-4)
+                .unwrap()
+        };
+        // Угол между столбцами 1 и 2 — середина их верхов (0,4 и 0,45).
+        assert!((at(1).top[1] - 0.425).abs() < 1e-4, "{:?}", at(1));
+        assert!((at(2).top[0] - 0.425).abs() < 1e-4, "{:?}", at(2));
+        // У стенки угол — свой верх; ровная вода — ровный верх.
+        assert!((at(1).top[0] - 0.4).abs() < 1e-4);
+        assert_eq!(at(10).top, [0.5, 0.5]);
+        assert!(at(10).open && (at(10).bottom - 0.1).abs() < 1e-6);
+        // Всплеск: рябь бежит по клеткам и поднимает поверхность в `sample`.
+        assert!(!c.rippling());
+        let mut calm = c.clone();
+        c.splash(1.05, -1.5);
+        assert!(c.rippling());
+        for _ in 0..20 {
+            c.step(1.0 / 60.0);
+            calm.step(1.0 / 60.0);
+        }
+        let (mut moved, mut still) = (Vec::new(), Vec::new());
+        c.slices(&mut moved);
+        calm.slices(&mut still);
+        // Через треть секунды волна ушла от места всплеска (1,05) на ~0,3.
+        let diff = |x: f32| {
+            let pick = |v: &[Slice]| v.iter().find(|r| (r.x[0] - x).abs() < 1e-4).unwrap().top[0];
+            (pick(&moved) - pick(&still)).abs()
+        };
+        assert!(diff(0.7) > 1e-3 && diff(1.4) > 1e-3, "рябь не пошла");
+        let surface = |c: &Cells| c.sample([0.75, 0.15, 0.0]).unwrap().surface;
+        assert!(
+            (surface(&c) - surface(&calm)).abs() > 1e-4,
+            "sample без ряби"
+        );
+        for _ in 0..60 * 10 {
+            c.step(1.0 / 60.0);
+        }
+        assert!(!c.rippling(), "рябь не уснула");
     }
 }

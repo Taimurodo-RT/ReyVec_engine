@@ -167,7 +167,7 @@ impl Spawner<'_> {
         e.id()
     }
 
-    /// Отрезок 1×1 и круг диаметром 1 для мягких тел и ниток сочленений.
+    /// Отрезок 1×1, круг диаметром 1 и треугольник для мягких тел, ниток сочленений и воды.
     pub(super) fn units(&mut self) -> Result<(), SceneError> {
         if self
             .world
@@ -201,9 +201,21 @@ impl Spawner<'_> {
         }
         .shape_id(self.library, self.cache)
         .map_err(fail)?;
+        let tri = ShapeDesc::Polygon {
+            points: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            at: (0.0, 0.0),
+            angle: 0.0,
+            color: crate::Hex(Color::WHITE),
+            stroke: None,
+            solid: false,
+            oneway: false,
+        }
+        .shape_id(self.library, self.cache)
+        .map_err(fail)?;
         let mut res = self.world.resource_mut::<PhysicsRes>();
         res.extra.unit_rect = Some(rect);
         res.extra.unit_circle = Some(circle);
+        res.extra.unit_tri = Some(tri);
         Ok(())
     }
 

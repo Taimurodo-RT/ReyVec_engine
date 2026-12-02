@@ -78,6 +78,8 @@ pub(super) struct Extra {
     prev_held: bool,
     pub(super) unit_rect: Option<ShapeId>,
     pub(super) unit_circle: Option<ShapeId>,
+    /// Треугольник (0,0)–(1,0)–(0,1): гладкий верх воды (10.10).
+    pub(super) unit_tri: Option<ShapeId>,
     pub(super) stats: Option<PhysicsStats>,
     seed: u64,
     /// Ошибки сочленений, найденные при сборке (нет предмета с таким именем).
@@ -467,7 +469,7 @@ fn free_place(depth: f64) -> GlobalPlacement {
     }
 }
 
-fn segment(
+pub(super) fn segment(
     id: ShapeId,
     tint: Color,
     a: [f64; 2],

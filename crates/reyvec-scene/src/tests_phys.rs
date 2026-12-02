@@ -818,7 +818,23 @@ fn hero_swims_in_the_pond_and_makes_ripples() {
     let (up, _) = w.heroes()[0];
     assert!(up.pos[1] - 0.14 > -0.45, "не выпрыгнул: {up:?}");
     w.set_input(InputFrame::new(&[], &[]));
-    run(&mut w, t, 0.6);
+    // Падает в воду: брызги (10.10) летят и пропадают.
+    let mut drops = 0;
+    for _ in 0..36 {
+        t = run(&mut w, t, 1.0 / 60.0);
+        drops = drops.max(w.water_drops());
+    }
+    assert!(drops >= 2, "брызг нет");
+    // Пока идёт рябь, верх воды гладкий: срезы с треугольниками и кромка.
+    let shapes = w
+        .snapshot()
+        .items
+        .iter()
+        .filter(|i| matches!(i, SceneItem::Shape(_)))
+        .count();
+    assert!(shapes > 200, "нарисовано {shapes}");
+    run(&mut w, t, 1.5);
+    assert_eq!(w.water_drops(), 0, "капли не пропали");
     let ripples = w
         .water_at([2.0, -0.47])
         .map(|s| s.surface)

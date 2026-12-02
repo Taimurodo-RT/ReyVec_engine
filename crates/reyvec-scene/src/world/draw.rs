@@ -42,7 +42,15 @@ pub(super) fn collect(
 ) {
     let mut free = Vec::new();
     phys.extra.draw(&phys.physics, &mut free);
-    water.draw(phys.extra.unit_rect, &mut free);
+    let units = match (
+        phys.extra.unit_rect,
+        phys.extra.unit_tri,
+        phys.extra.unit_circle,
+    ) {
+        (Some(rect), Some(tri), Some(circle)) => Some(water::WaterUnits { rect, tri, circle }),
+        _ => None,
+    };
+    water.draw(units, &mut free);
     let mut drawn: Vec<(Drawn, &GlobalPlacement)> = shapes
         .iter()
         .map(|(s, g)| (Drawn::Shape(s), g))

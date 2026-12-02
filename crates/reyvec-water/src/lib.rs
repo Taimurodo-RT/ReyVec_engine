@@ -17,6 +17,7 @@
 
 mod cells;
 mod pipes;
+mod ripples;
 mod save;
 mod still;
 
@@ -35,6 +36,17 @@ pub struct Sample {
     pub depth: f32,
     /// Скорость течения, м/с (в 2D `z` — ноль).
     pub flow: [f32; 3],
+}
+
+/// Кусок 2D-воды для рисования (10.10): от `x[0]` до `x[1]`, снизу ровно по `bottom`,
+/// сверху от `top[0]` слева до `top[1]` справа. `open` — верх открыт воздуху (по нему
+/// рисуется светлая кромка).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slice {
+    pub x: [f32; 2],
+    pub bottom: f32,
+    pub top: [f32; 2],
+    pub open: bool,
 }
 
 /// Числа водоёма для панели и стенда.
@@ -132,10 +144,21 @@ impl Water {
     }
 
     /// Толчок поверхности в точке `x` со скоростью `speed` (вниз — меньше 0): в воду
-    /// упало тело или прыгнул герой. Рябь пока есть у спокойной воды (10.8).
+    /// упало тело или прыгнул герой. Рябь у спокойной воды (10.8) и у клеток (10.10).
     pub fn splash(&mut self, x: f32, speed: f32) {
-        if let Water::Still(s) = self {
-            s.splash(x, speed);
+        match self {
+            Water::Still(s) => s.splash(x, speed),
+            Water::Cells(c) => c.splash(x, speed),
+            Water::Pipes(_) => {}
+        }
+    }
+
+    /// Вода для рисования в 2D гладко (10.10): срезы с наклонным верхом.
+    pub fn slices(&self, out: &mut Vec<Slice>) {
+        match self {
+            Water::Still(s) => s.slices(out),
+            Water::Cells(c) => c.slices(out),
+            Water::Pipes(_) => {}
         }
     }
 
