@@ -547,8 +547,15 @@ impl UiScreen {
                 message: format!("файл не прочитать: {e}"),
             }),
         })?;
+        Self::load_text(dir, file, &src)
+    }
+
+    /// Как [`Self::load`], но текст файла `file` дан готовым (редактор показывает правку,
+    /// пока её тянут мышью, не записывая файл). Стили, темы и картинки — из папки `dir`.
+    pub fn load_text(dir: &Path, file: &str, src: &str) -> Result<Self, UiError> {
+        let main = dir.join(file);
         let mut read = Vec::new();
-        let mut screen = Self::parse_with(&src, file, &mut |path| {
+        let mut screen = Self::parse_with(src, file, &mut |path| {
             let p = rui_path(dir, path);
             let text =
                 std::fs::read_to_string(&p).map_err(|e| format!("файл не прочитать: {e}"))?;
