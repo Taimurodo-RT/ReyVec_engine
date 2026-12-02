@@ -266,6 +266,17 @@ pub struct WaterInfo {
     pub step_ms: f64,
 }
 
+/// Земля сцены для панели (10.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EarthInfo {
+    /// Клеток всего и непустых кусков.
+    pub cells: usize,
+    pub chunks: usize,
+    /// Сколько кусков перестроено после копания и время последней перестройки, мс.
+    pub rebuilt: usize,
+    pub rebuild_ms: f64,
+}
+
 /// Своё действие игры (9.13в): `(name: "фонарь", keys: ["F"])`. Клавиши — как в файле
 /// настроек управления (`"F"`, `"Space"`, `"Mouse4"`…); встроенные действия главнее.
 #[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
@@ -2104,6 +2115,8 @@ pub struct Scene {
     pub physics: Option<reyvec_game::physics::PhysicsStats>,
     /// Вода для панели (10.5), если в сцене есть водоёмы.
     pub water: Option<WaterInfo>,
+    /// Земля для панели (10.7), если в сцене есть земля.
+    pub earth: Option<EarthInfo>,
 }
 
 /// Цель или враг в снимке сцены (И.9).
@@ -3068,7 +3081,7 @@ pub(crate) fn cached_white_shape(
     Ok(id)
 }
 
-fn white_shape(path: BezPath, stroke: Option<f64>) -> Shape {
+pub(crate) fn white_shape(path: BezPath, stroke: Option<f64>) -> Shape {
     match stroke {
         Some(w) => Shape::stroke(
             path,
@@ -3445,7 +3458,7 @@ pub use world::{
     BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
     SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneDebug, SceneTime, SceneWorld, SdfShape,
-    SvgPicture, VectorShape,
+    ShapeMail, SvgPicture, VectorShape,
 };
 
 #[cfg(test)]

@@ -316,6 +316,7 @@ impl SpacePhysics {
                 SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
                 SceneCommand::Cue { .. } => sys.warn_once("scene.sound и scene.burst"),
                 SceneCommand::Shake { .. } => sys.warn_once("scene.shake"),
+                SceneCommand::Dig { .. } => sys.warn_once("scene.dig"),
             }
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;

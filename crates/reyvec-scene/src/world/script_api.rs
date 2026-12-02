@@ -222,6 +222,19 @@ fn command(world: &mut World, c: SceneCommand) {
                 },
             ));
         }
+        SceneCommand::Dig { at, r, matter } => {
+            use reyvec_terrain::Matter;
+            let m = match matter.as_deref() {
+                None => Matter::Empty,
+                Some("stone") => Matter::Stone,
+                Some("sand") => Matter::Sand,
+                Some(_) => Matter::Earth,
+            };
+            world
+                .resource_mut::<super::earth::EarthRes>()
+                .requests
+                .push(([at[0] as f32, at[1] as f32], r as f32, m));
+        }
         SceneCommand::Shake { power, time } => {
             let mut c = world.resource_mut::<Combat>();
             if time > 0.0 && power > 0.0 {

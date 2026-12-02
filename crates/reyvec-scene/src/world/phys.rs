@@ -168,6 +168,16 @@ impl Extra {
         !self.emitters.is_empty()
     }
 
+    /// Где взрыв на этом шаге (землю он копает, тела расталкивает).
+    pub(super) fn blast_at(&self) -> Option<[f64; 2]> {
+        self.pointer.blast.then_some(self.pointer.at)
+    }
+
+    /// Взрыв сработал (или толкать было нечего).
+    pub(super) fn clear_blast(&mut self) {
+        self.pointer.blast = false;
+    }
+
     pub(super) fn set_pointer(&mut self, p: Pointer) {
         let blast = self.pointer.blast || p.blast;
         self.pointer = Pointer { blast, ..p };

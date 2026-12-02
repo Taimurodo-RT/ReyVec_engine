@@ -269,9 +269,17 @@ impl Earth2D {
             return;
         }
         self.cells[k] = m;
-        let (ci, cj) = (i / CHUNK, j / CHUNK);
-        for b in cj.saturating_sub(1)..=(cj + 1).min(self.chunks[1] - 1) {
-            for a in ci.saturating_sub(1)..=(ci + 1).min(self.chunks[0] - 1) {
+        // Клетка входит в углы квадратов края от (i − 1, j − 1) до (i + 1, j + 1): их куски.
+        let (a0, a1) = (
+            i.saturating_sub(1) / CHUNK,
+            ((i + 1) / CHUNK).min(self.chunks[0] - 1),
+        );
+        let (b0, b1) = (
+            j.saturating_sub(1) / CHUNK,
+            ((j + 1) / CHUNK).min(self.chunks[1] - 1),
+        );
+        for b in b0..=b1 {
+            for a in a0..=a1 {
                 self.dirty[b * self.chunks[0] + a] = true;
             }
         }
@@ -735,7 +743,10 @@ mod tests {
         let dug = e.paint_circle([1.0, 2.0], 0.3, Matter::Empty);
         assert!(dug > 50, "{dug}");
         let dirty = e.take_dirty();
-        assert!(dirty.len() <= 9 && dirty.contains(&0), "{dirty:?}");
+        assert_eq!(dirty, vec![0], "яма внутри первого куска");
+        // Клетка у края куска задевает и соседа: его край читает её угол.
+        e.set(64, 40, Matter::Empty);
+        assert_eq!(e.take_dirty(), vec![0, 1]);
         assert!(e.cell_at([1.0, 2.0]).is_some_and(|(i, j)| !e.solid(i, j)));
         // Тот же seed — та же земля.
         let again = Earth2D::from_noise(

@@ -197,7 +197,12 @@ pub(super) fn physics_step(
 ) {
     let phys = &mut *phys;
     let dt = phys.dt;
-    if dt <= 0.0 || (!phys.physics.has_work() && phys.pieces.is_empty() && !phys.extra.has_work()) {
+    if dt <= 0.0 {
+        return;
+    }
+    if !phys.physics.has_work() && phys.pieces.is_empty() && !phys.extra.has_work() {
+        // Толкать нечего: взрыв уже выкопал землю (если она есть) и больше не нужен.
+        phys.extra.clear_blast();
         return;
     }
     let step = events.step;

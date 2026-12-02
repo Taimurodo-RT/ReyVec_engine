@@ -605,6 +605,11 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(Demo::physics_stats)
     }
 
+    /// Земля сцены из файла для панели (10.7).
+    pub fn earth_stats(&self) -> Option<reyvec_scene::EarthInfo> {
+        self.demo.as_ref().and_then(Demo::earth_stats)
+    }
+
     /// Вода сцены из файла для панели (10.5).
     pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
         self.demo.as_ref().and_then(Demo::water_stats)

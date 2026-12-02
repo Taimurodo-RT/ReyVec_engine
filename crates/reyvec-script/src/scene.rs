@@ -71,6 +71,13 @@ pub enum SceneCommand {
     },
     /// Тряска камеры: размах и длительность.
     Shake { power: f64, time: f64 },
+    /// Земля (10.7): выкопать круг (`matter` — `None`) или заполнить его веществом
+    /// (`"earth"`, `"stone"`, `"sand"`).
+    Dig {
+        at: [f64; 2],
+        r: f64,
+        matter: Option<String>,
+    },
 }
 
 /// Что нашёл луч (`scene.ray`).
@@ -219,6 +226,14 @@ pub const SCENE_FUNCS: &[(&str, &str)] = &[
         "scene.burst(\"wood\", x, y, сила, куда) — частицы тех же откликов (куда: -1, 0, 1)",
     ),
     ("shake", "scene.shake(размах, секунды) — тряска камеры"),
+    (
+        "dig",
+        "scene.dig(x, y, радиус) — выкопать круг земли (2D-сцена с earth)",
+    ),
+    (
+        "fill",
+        "scene.fill(x, y, радиус, \"earth\") — заполнить круг: earth, stone, sand",
+    ),
     (
         "ray",
         "scene.ray(x, y, dx, dy, длина) — луч: { x, y, nx, ny, dist, name, id } или nil",
@@ -445,6 +460,48 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
                     name,
                     at: [x, y],
                     vel: [vx, vy],
+                });
+                Ok(())
+            },
+        )?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "dig",
+        lua.create_function(move |lua, (x, y, r): (f64, f64, f64)| {
+            if ![x, y, r].iter().all(|n| n.is_finite()) || r <= 0.0 {
+                return Err(err(lua, "scene.dig: место — числа, радиус больше 0".into()));
+            }
+            lock(&v).commands.push(SceneCommand::Dig {
+                at: [x, y],
+                r,
+                matter: None,
+            });
+            Ok(())
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "fill",
+        lua.create_function(
+            move |lua, (x, y, r, matter): (f64, f64, f64, Option<String>)| {
+                if ![x, y, r].iter().all(|n| n.is_finite()) || r <= 0.0 {
+                    return Err(err(
+                        lua,
+                        "scene.fill: место — числа, радиус больше 0".into(),
+                    ));
+                }
+                let matter = matter.unwrap_or_else(|| "earth".into());
+                if !["earth", "stone", "sand"].contains(&matter.as_str()) {
+                    return Err(err(
+                        lua,
+                        format!("scene.fill: вещество «{matter}» — бывают earth, stone, sand"),
+                    ));
+                }
+                lock(&v).commands.push(SceneCommand::Dig {
+                    at: [x, y],
+                    r,
+                    matter: Some(matter),
                 });
                 Ok(())
             },

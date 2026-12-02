@@ -40,6 +40,7 @@ mod phys;
 mod debug;
 mod draw;
 mod earth;
+pub use earth::ShapeMail;
 mod parts;
 mod physics;
 mod places;
@@ -280,6 +281,7 @@ impl SceneWorld {
                 play,
                 hazards,
                 signals,
+                earth::earth_step,
                 physics_step,
                 water_step,
                 script_view,

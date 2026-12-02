@@ -599,7 +599,7 @@ fn earth_hills_hold_hero_and_bodies() {
     let mut lib = library();
     let started = std::time::Instant::now();
     let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
-    let (cells, chunks) = w.earth_stats();
+    let crate::EarthInfo { cells, chunks, .. } = w.earth_info().expect("земля");
     eprintln!(
         "земля: клеток {cells}, кусков {chunks}, сборка {:.0} мс",
         started.elapsed().as_secs_f64() * 1000.0
@@ -643,4 +643,58 @@ fn earth_hills_hold_hero_and_bodies() {
         .filter(|i| matches!(i, SceneItem::Shape(_)))
         .count();
     assert!(drawn >= chunks * 2, "нарисовано {drawn}");
+}
+
+#[test]
+fn blast_digs_a_crater_and_rebuilds_only_nearby_chunks() {
+    use reyvec_terrain::Matter;
+    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut t = run(&mut w, 0.0, 0.5);
+    // Поверхность над x = 3: первая твёрдая клетка сверху.
+    let x = 3.0f32;
+    let top = (0..120)
+        .map(|k| 1.39 - k as f32 * 0.025)
+        .find(|&y| w.earth_at([x, y]).is_some_and(|m| m.solid()))
+        .expect("земля под x = 3");
+    let at = [x, top - 0.05];
+    let live = lib.live();
+    w.set_pointer(Pointer {
+        at: [f64::from(at[0]), f64::from(at[1])],
+        held: false,
+        blast: true,
+    });
+    t += 1.0 / 60.0;
+    w.update_at(t);
+    assert_eq!(w.earth_at(at), Some(Matter::Empty), "воронки нет");
+    let info = w.earth_info().expect("земля");
+    eprintln!("воронка: {info:?}");
+    assert!((1..=4).contains(&info.rebuilt), "{info:?}");
+    // Новые фигуры ушли в набор, куски их взяли.
+    w.exchange_shapes(&mut lib);
+    assert!(lib.live() > live, "новых фигур нет");
+    let after_first = lib.live();
+    // Второй взрыв там же: фигуры первой перестройки убираются из набора.
+    w.set_pointer(Pointer {
+        at: [f64::from(at[0]), f64::from(at[1])],
+        held: false,
+        blast: true,
+    });
+    t += 1.0 / 60.0;
+    w.update_at(t);
+    w.exchange_shapes(&mut lib);
+    assert!(lib.live() <= after_first, "{} > {after_first}", lib.live());
+    // Скрипт или консоль засыпают воронку камнем.
+    w.dig(at, 0.1, Matter::Stone);
+    t += 1.0 / 60.0;
+    w.update_at(t);
+    w.exchange_shapes(&mut lib);
+    assert_eq!(w.earth_at(at), Some(Matter::Stone));
+    // Мир дальше шагает, рисуется и держит героя.
+    run(&mut w, t, 1.0);
+    let (body, _) = w.heroes()[0];
+    assert!(body.on_ground, "{body:?}");
 }

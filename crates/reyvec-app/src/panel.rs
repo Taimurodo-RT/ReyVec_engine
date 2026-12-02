@@ -165,6 +165,8 @@ pub(crate) struct PanelInfo<'a> {
     pub physics: Option<reyvec_scene::game::physics::PhysicsStats>,
     /// Вода сцены (10.5): водоёмы, клетки, сколько не спит, время шага.
     pub water: Option<reyvec_scene::WaterInfo>,
+    /// Земля сцены (10.7): клетки, куски, перестройки после копания.
+    pub earth: Option<reyvec_scene::EarthInfo>,
     /// Физика сцены «3D» (9.15): тела, сколько не спит, неподвижные части, шаг.
     pub space_physics: Option<reyvec_scene::space_physics::SpacePhysicsStats>,
     /// Камера сцены «3D» (7.1), строкой.
@@ -647,6 +649,9 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
             }
             if let Some(w) = &info.water {
                 ui.label(mono(water_text(w)));
+            }
+            if let Some(e) = &info.earth {
+                ui.label(mono(earth_text(e)));
             }
             if let Some(s) = &info.scripts {
                 ui.label(mono(scripts_text(s)));
@@ -1529,6 +1534,14 @@ fn water_text(w: &reyvec_scene::WaterInfo) -> String {
     )
 }
 
+/// Строка «Земля» (10.7): клетки, куски, перестройки после копания.
+fn earth_text(e: &reyvec_scene::EarthInfo) -> String {
+    format!(
+        "Земля: клеток {}, кусков {}, перестроено {} (последняя {:.2} мс)",
+        e.cells, e.chunks, e.rebuilt, e.rebuild_ms
+    )
+}
+
 /// Строка «Скрипты»: файлы, предметы, правки на лету.
 fn scripts_text(s: &reyvec_scene::ScriptInfo) -> String {
     format!(
@@ -2346,6 +2359,12 @@ mod tests {
                 cells: 11_200,
                 awake: 3_072,
                 step_ms: 0.8,
+            }),
+            earth: Some(reyvec_scene::EarthInfo {
+                cells: 57_600,
+                chunks: 15,
+                rebuilt: 4,
+                rebuild_ms: 1.5,
             }),
             space_physics: Some(reyvec_scene::space_physics::SpacePhysicsStats {
                 bodies: 33,
