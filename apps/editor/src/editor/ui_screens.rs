@@ -324,9 +324,41 @@ pub(crate) struct UiScreens {
     live: Option<String>,
     /// Строки для «Консоли»: что сделали нажатые в симуляции кнопки.
     said: Vec<(Color32, String)>,
+    /// Проект, экраны которого уже разобраны заранее в своём потоке.
+    warmed: Option<PathBuf>,
 }
 
 impl UiScreens {
+    /// Заранее, в своём потоке, разобрать экраны папки `ui/` проекта: буквы их текстов
+    /// готовятся один раз на всю программу (это самое долгое), и переход на «Интерфейс»
+    /// потом не подвисает.
+    pub(crate) fn warm(&mut self, project: Option<&Path>) {
+        let Some(project) = project else {
+            return;
+        };
+        if self.warmed.as_deref() == Some(project) {
+            return;
+        }
+        self.warmed = Some(project.to_path_buf());
+        let dir = project.join("ui");
+        let _ = std::thread::Builder::new()
+            .name("ui-warm".into())
+            .spawn(move || {
+                let Ok(list) = std::fs::read_dir(&dir) else {
+                    return;
+                };
+                let mut files: Vec<String> = list
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.ends_with(".rui"))
+                    .collect();
+                files.sort();
+                for f in files {
+                    let _ = load(&dir, &f);
+                }
+            });
+    }
+
     /// Папка проекта; файлы и открытый экран перечитываются, если поменялись.
     pub(crate) fn sync(&mut self, project: Option<&Path>) {
         let dir = project.map(|p| p.join("ui"));
@@ -3478,7 +3510,6 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
     Ok((screen, langs, gaps))
 }
 
-/// Функции всех скриптов `.luau` папки; `None` — скриптов нет.
 /// Клавиша редактора — клавиша экрана в симуляции (как в игре).
 fn live_key(key: egui::Key, shift: bool) -> Option<UiKey> {
     use egui::Key as K;
@@ -3587,6 +3618,7 @@ fn script_with(dir: &Path, name: &str) -> Option<String> {
     Some(file.file_name()?.to_string_lossy().into_owned())
 }
 
+/// Функции всех скриптов `.luau` папки; `None` — скриптов нет.
 fn folder_functions(dir: &Path) -> Option<Vec<String>> {
     let mut found = None;
     for e in std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()) {

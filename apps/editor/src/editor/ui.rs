@@ -3786,6 +3786,8 @@ impl EditorUi {
     fn scene_view(&mut self, ui: &mut Ui, info: &Info) {
         // «Интерфейс» показывает экран игры, даже когда открыт 3D-уровень или модель:
         // иначе в окне был уровень, а панели писали «Проект не открыт».
+        let project = self.explorer.project().map(Path::to_path_buf);
+        self.screens.warm(project.as_deref());
         if WORKSPACES[self.workspace].name == UI_WORKSPACE {
             // Экран игры отдельно от уровня (на ровном фоне, в рамке размера окна) или
             // поверх него: щелчок выбирает блок, камера стоит.
@@ -3793,7 +3795,6 @@ impl EditorUi {
             let rect = self.screens.frame_rect(ui, full);
             self.viewport = Some(rect);
             self.viewport_hovered = false;
-            let project = self.explorer.project().map(Path::to_path_buf);
             self.screens.sync(project.as_deref());
             let ppp = ui.ctx().pixels_per_point();
             self.screens.view(ui, rect, ppp);
