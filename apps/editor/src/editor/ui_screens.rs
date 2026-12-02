@@ -46,6 +46,7 @@ use reyvec_ui::{QuadKind, Texts, UiAction, UiDraw, UiEvent, UiKey, UiScreen};
 use super::explorer::{Glyph, chevron, named_icon};
 use super::theme::*;
 use super::ui::{paint_eye, paint_lock};
+use super::ui_text::RuiText;
 
 /// Как часто смотреть, не поменялись ли файлы.
 const POLL: Duration = Duration::from_millis(250);
@@ -289,6 +290,16 @@ struct Grab {
     from_angle: f32,
 }
 
+/// Режим «Интерфейса» (И.11о).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Экран мышью: рамки, ручки, библиотека.
+    #[default]
+    Visual,
+    /// Файл текстом, рядом экран.
+    Text,
+}
+
 /// Ручка рамки: угол или середина стороны (`-1, 0, 1` по x и y) или поворот.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Handle {
@@ -333,6 +344,11 @@ pub(crate) struct UiScreens {
     /// Пока тянут ручку рамки (И.11м): текст файла с правкой и экран по нему. Его и видно
     /// в окне, файл пишется, только когда отпустили.
     preview: Option<(String, UiScreen)>,
+    /// Режим (И.11о), открытый текстом файл, доля ширины под левую часть и текст справа.
+    mode: Mode,
+    text: Option<RuiText>,
+    split: f32,
+    text_right: bool,
 }
 
 impl UiScreens {
@@ -606,6 +622,21 @@ impl UiScreens {
                 open.error = Some(e);
             }
         }
+        // Текст файла в текстовом режиме — каким файл стал (если своих правок нет); текст
+        // экрана другого файла сменяется текстом видимой вкладки.
+        let active = self.open.as_ref().map(Self::path_of);
+        if self.mode == Mode::Text
+            && let Some(p) = active
+            && let Some(t) = self.text.as_ref()
+            && t.path != p
+            && !t.dirty()
+            && has_screen(&t.path)
+        {
+            self.text = RuiText::open(&p).ok();
+        }
+        if let Some(t) = self.text.as_mut() {
+            t.follow_file();
+        }
     }
 
     /// Фон окна просмотра для видеокарты: ровный цвет или `None` — уровень позади.
@@ -617,7 +648,10 @@ impl UiScreens {
     /// прямоугольник, где движок рисует экран. Поля вокруг рамки закрашены.
     pub(crate) fn frame_rect(&mut self, ui: &mut Ui, full: Rect) -> Rect {
         let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_HEIGHT));
-        let area = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+        let mut area = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+        if self.mode == Mode::Text {
+            area = self.text_panes(ui, area);
+        }
         let rect = fit(area.shrink(GAP_L), FRAMES[self.frame].1).unwrap_or(area);
         let painter = ui.painter();
         painter.rect_filled(bar, 0, PANEL);
@@ -648,7 +682,23 @@ impl UiScreens {
             pos2(bar.right() - GAP_L - ICON * 0.5, bar.center().y),
             vec2(ICON + 6.0, ICON + 6.0),
         );
-        let strip = Rect::from_min_max(bar.min, pos2(gear_rect.left() - GAP_M, bar.max.y));
+        // Перед ней — режимы (И.11о).
+        let modes_w = if self.mode == Mode::Text {
+            290.0
+        } else {
+            262.0
+        };
+        let modes = Rect::from_min_max(
+            pos2(gear_rect.left() - GAP_M - modes_w, bar.top()),
+            pos2(gear_rect.left() - GAP_M, bar.bottom()),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(modes)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| self.mode_switch(ui),
+        );
+        let strip = Rect::from_min_max(bar.min, pos2(modes.left() - GAP_M, bar.max.y));
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(strip.shrink2(vec2(GAP_L, 0.0)))
@@ -790,6 +840,226 @@ impl UiScreens {
         }
         open.key = open.key.wrapping_add(1);
         self.preview = Some((text, screen));
+    }
+
+    /// Переключатель режимов в строке вкладок: «Визуальный», «Текстовый», «Анимация» (позже).
+    fn mode_switch(&mut self, ui: &mut Ui) {
+        let mut pick = None;
+        for (m, name, hint) in [
+            (
+                Mode::Visual,
+                "Визуальный",
+                "Экран мышью: рамки, ручки, библиотека блоков",
+            ),
+            (
+                Mode::Text,
+                "Текстовый",
+                "Файл .rui текстом, рядом — экран по этому тексту",
+            ),
+        ] {
+            if ui
+                .selectable_label(self.mode == m, name)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                pick = Some(m);
+            }
+        }
+        ui.add_enabled(false, egui::Button::selectable(false, "Анимация"))
+            .on_disabled_hover_text("Режим анимации экранов — следующим шагом");
+        if self.mode == Mode::Text
+            && named_icon(
+                ui,
+                Glyph::Forward,
+                SMALL_ICON,
+                "Поменять местами текст и экран",
+                "",
+                true,
+            )
+            .clicked()
+        {
+            self.text_right = !self.text_right;
+        }
+        if let Some(m) = pick {
+            self.set_mode(m);
+        }
+    }
+
+    /// Сменить режим. В текстовом открывается текст файла видимой вкладки.
+    pub(crate) fn set_mode(&mut self, m: Mode) {
+        if self.mode == m {
+            return;
+        }
+        self.mode = m;
+        self.live = None;
+        if m == Mode::Text {
+            let path = self.open.as_ref().map(Self::path_of);
+            if let Some(p) = path
+                && self.text.as_ref().is_none_or(|t| t.path != p)
+            {
+                self.text = RuiText::open(&p).ok();
+            }
+        }
+    }
+
+    /// Текстовый режим: текст и экран рядом в `area`; ответ — где рисовать экран.
+    fn text_panes(&mut self, ui: &mut Ui, area: Rect) -> Rect {
+        let split = if self.split <= 0.0 { 0.5 } else { self.split };
+        let x = area.left() + area.width() * split;
+        let (left, right) = (
+            Rect::from_min_max(area.min, pos2(x - 3.0, area.bottom())),
+            Rect::from_min_max(pos2(x + 3.0, area.top()), area.max),
+        );
+        let (text_rect, screen_rect) = if self.text_right {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        // Черта между ними: тянуть — менять ширину.
+        let bar = Rect::from_min_max(pos2(x - 3.0, area.top()), pos2(x + 3.0, area.bottom()));
+        let r = ui.interact(bar, ui.scope_id().with("ui-text-split"), Sense::drag());
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Splitter, true, "Граница текста и экрана")
+        });
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if r.dragged()
+            && let Some(p) = r.interact_pointer_pos()
+        {
+            self.split = ((p.x - area.left()) / area.width().max(1.0)).clamp(0.2, 0.8);
+        }
+        ui.painter().rect_filled(bar, 0, PANEL);
+        ui.painter().vline(
+            x,
+            area.y_range(),
+            Stroke::new(LINE, if r.hovered() { ACCENT } else { BORDER }),
+        );
+        match self.text.as_mut() {
+            Some(t) => t.draw(ui, text_rect),
+            None => {
+                ui.painter().rect_filled(text_rect, 0, BG);
+                hint(ui, text_rect, "Выберите файл .rui слева");
+            }
+        }
+        self.check_text();
+        screen_rect
+    }
+
+    /// Набранный текст пора проверить: файл видимой вкладки разбирается в памяти и
+    /// записывается, только если разобрался; стили, темы и другие файлы записываются
+    /// сразу (ошибку в них покажет экран).
+    fn check_text(&mut self) {
+        let Some(t) = self.text.as_mut() else {
+            return;
+        };
+        if !t.due() {
+            return;
+        }
+        t.checked();
+        if !t.dirty() {
+            return;
+        }
+        let text = t.text.clone();
+        let path = t.path.clone();
+        let active = self
+            .open
+            .as_ref()
+            .filter(|o| Self::path_of(o) == path)
+            .map(|o| (o.dir.clone(), o.file.clone()));
+        if let Some((dir, file)) = active {
+            if let Err(e) = UiScreen::load_text(&dir, &file, &text) {
+                let line = super::ui_text::error_line(&e);
+                if let Some(t) = self.text.as_mut() {
+                    t.error = Some((line, show(&e, &file)));
+                }
+                return;
+            }
+            match self.write(text.clone()) {
+                Ok(()) => {
+                    if let Some(t) = self.text.as_mut() {
+                        t.written = text;
+                        t.error = None;
+                    }
+                }
+                Err(e) => {
+                    if let Some(t) = self.text.as_mut() {
+                        t.error = Some((0, e));
+                    }
+                }
+            }
+            return;
+        }
+        let res = std::fs::write(&path, &text);
+        if let Some(t) = self.text.as_mut() {
+            match res {
+                Ok(()) => {
+                    t.written = text;
+                    t.error = None;
+                }
+                Err(e) => t.error = Some((0, format!("Не записать {}: {e}", path.display()))),
+            }
+        }
+    }
+
+    /// Слева в текстовом режиме: файлы `.rui` папки `ui/` проекта по папкам (экраны,
+    /// стили, темы); щелчок открывает файл текстом, а файл с экранами — и во вкладке.
+    fn file_tree(&mut self, ui: &mut Ui) {
+        let Some(dir) = self.dir.clone() else {
+            return;
+        };
+        let now = self.text.as_ref().map(|t| t.path.clone());
+        let mut pick = None;
+        egui::ScrollArea::vertical()
+            .id_salt("ui-text-files")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let mut folder: Option<PathBuf> = None;
+                for rel in all_rui_files(&dir) {
+                    let parent = rel.parent().map(Path::to_path_buf).unwrap_or_default();
+                    if folder.as_ref() != Some(&parent) {
+                        let name = if parent.as_os_str().is_empty() {
+                            "ui/".to_owned()
+                        } else {
+                            format!("ui/{}/", parent.to_string_lossy().replace('\\', "/"))
+                        };
+                        ui.add_space(GAP_S);
+                        ui.label(RichText::new(name).small().color(TEXT_DIM));
+                        folder = Some(parent);
+                    }
+                    let path = dir.join(&rel);
+                    let name = rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        ui.add_space(GAP_M);
+                        paint_file(ui);
+                        if ui
+                            .selectable_label(now.as_ref() == Some(&path), name)
+                            .clicked()
+                        {
+                            pick = Some(path.clone());
+                        }
+                    });
+                }
+            });
+        if let Some(p) = pick {
+            if has_screen(&p)
+                && let (Some(d), Some(f)) = (p.parent(), p.file_name())
+            {
+                self.open_at(d, &f.to_string_lossy());
+            }
+            self.text = match RuiText::open(&p) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    if let Some(o) = self.open.as_mut() {
+                        o.note = Some(e);
+                    }
+                    None
+                }
+            };
+        }
     }
 
     /// Идёт «Симуляция» экрана (И.11к).
@@ -1180,6 +1450,10 @@ impl UiScreens {
         self.dialogs(ui.ctx());
         if self.project.is_none() {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
+            return;
+        }
+        if self.mode == Mode::Text {
+            self.file_tree(ui);
             return;
         }
         let mut ops: Vec<Op> = Vec::new();
@@ -2746,8 +3020,16 @@ impl UiScreens {
             pick_through(screen, to_px(p), hidden, locked).map(|p| own_block(screen, p))
         };
         open.hovered = response.hover_pos().and_then(pick);
+        let mut jump_to = None;
         if response.clicked() {
             open.selected = response.interact_pointer_pos().and_then(pick);
+            // В текстовом режиме выбранный блок виден и в тексте (И.11о).
+            jump_to = open
+                .selected
+                .as_ref()
+                .and_then(|p| screen.element(p))
+                .filter(|e| e.pos.file == 0)
+                .map(|e| (Self::path_of(open), e.pos.line));
             if let Some(p) = &open.selected {
                 // Ветки до выбранного блока раскрыты.
                 for n in 1..p.len() {
@@ -2888,7 +3170,14 @@ impl UiScreens {
             self.apply_many(&edits, pos);
         }
         self.show_preview(frame_now);
-        self.toolbar(ui, rect);
+        if let Some((path, line)) = jump_to
+            && let Some(t) = self.text.as_mut().filter(|t| t.path == path)
+        {
+            t.go_line(line);
+        }
+        if self.mode == Mode::Visual {
+            self.toolbar(ui, rect);
+        }
     }
 }
 
@@ -3887,6 +4176,33 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
 
 /// Файлы `.rui` проекта (пути от папки проекта): сначала `ui/`, потом остальные папки
 /// по алфавиту. Скрытые папки и папки сборки пропускаются.
+/// Все файлы `.rui` папки `dir` и её подпапок (экраны, стили, темы), пути от `dir`:
+/// сначала файлы самой папки, потом подпапки по имени.
+fn all_rui_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in read.filter_map(|e| e.ok()) {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if depth < 6 && !name.starts_with('.') {
+                    walk(root, &path, depth + 1, out);
+                }
+            } else if name.ends_with(".rui")
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, 0, &mut out);
+    out.sort_by_key(|p| (p.parent().map(Path::to_path_buf), p.clone()));
+    out
+}
+
 fn project_rui_files(project: &Path) -> Vec<PathBuf> {
     fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let Ok(read) = std::fs::read_dir(dir) else {
