@@ -29,6 +29,8 @@ pub mod shape_param;
 pub mod space_file;
 pub mod view3d;
 pub use camera3d::{Camera3D, FlyInput, Projection};
+/// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
+pub use reyvec_terrain::{Brush, TerrainEdit};
 pub use shape3d::{Lamp3, Material3, Program, Shape3};
 pub use space_file::{
     Belt3Entry, BodyEntry, Button3Entry, Button3Mode, Door3Entry, Hand, Hinge3Entry, ModelTop,

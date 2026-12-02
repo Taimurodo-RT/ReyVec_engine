@@ -74,6 +74,10 @@ pub struct SpacePhysics {
     meshes: usize,
     /// Куски земли в мире (10.16), по номеру куска.
     ground_keys: Vec<usize>,
+    /// Своя копия карты высот (10.17): правки земли перестраивают её задетые куски.
+    terrain: Option<reyvec_terrain::HeightMap>,
+    /// Правки земли из скриптов, ещё не отданные рисованию.
+    terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
 }
 
 /// Поворот `turn` (градусы вокруг X, Y, Z, как у формы: сначала X, потом Y, потом Z).
@@ -357,6 +361,8 @@ impl SpacePhysics {
             fixed: 0,
             meshes: 0,
             ground_keys: Vec::new(),
+            terrain: None,
+            terrain_edits: Vec::new(),
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -497,6 +503,7 @@ impl SpacePhysics {
                     out.set_ground_chunk(map, i, j)?;
                 }
             }
+            out.terrain = Some(map.clone());
         }
         out.scripts = scripts::ScriptSys::new(scene, &out);
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
@@ -775,6 +782,35 @@ impl SpacePhysics {
             self.fixed += 1;
         }
         Ok(())
+    }
+
+    /// Правка земли (10.17): своя копия карты и задетые куски мира столкновений (тела на
+    /// них просыпаются). Возвращает, изменилась ли земля; земли нет — `false`.
+    pub fn edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> Result<bool, String> {
+        let Some(mut map) = self.terrain.take() else {
+            return Ok(false);
+        };
+        let changed = map.apply(edit) > 0;
+        let per_row = map.chunks()[0];
+        let mut out = Ok(changed);
+        for c in map.take_dirty() {
+            if let Err(e) = self.set_ground_chunk(&map, c % per_row, c / per_row) {
+                out = Err(e);
+            }
+        }
+        self.terrain = Some(map);
+        out
+    }
+
+    /// Правки земли, сделанные скриптами с прошлого вопроса: рисование применяет их к
+    /// своей карте.
+    pub fn take_terrain_edits(&mut self) -> Vec<reyvec_terrain::TerrainEdit> {
+        std::mem::take(&mut self.terrain_edits)
+    }
+
+    /// Высота земли над (x, z) по своей копии карты (`None` — земли нет).
+    pub fn terrain_height(&self, x: f32, z: f32) -> Option<f32> {
+        self.terrain.as_ref().map(|m| m.height(x, z))
     }
 
     /// Встать человечком (9.17) так, чтобы глаза были в `eye`; дальше он падает на то,
@@ -1420,6 +1456,71 @@ mod tests {
     /// Скрипты 3D (10.4): кнопка шлёт сигнал сторожу проводом `do: Signal`, сторож
     /// открывает ворота, включает ленту и подбрасывает мячи; метка двигается скриптом;
     /// плита подбрасывает ящик, когда рядом человечек.
+    #[test]
+    fn terrain_edits_rebuild_ground_and_scripts_dig() {
+        let dir = std::env::temp_dir().join(format!("reyvec-dig3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("dig.luau"),
+            "local done = false\nfunction update(me, hero, dt)\n  if not done then\n    scene.dig(4, 2, 0, 1.5)\n    scene.fill(-4, 2, 0, 1)\n    done = true\n  end\nend\n",
+        )
+        .unwrap();
+        let text = r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            terrain: (land: (chunks: (2, 1), shape: Flat(height: 2.0)), layers: [(material: "м")]),
+            objects: [
+                (name: "копатель", material: "м", at: (0.0, 6.0, 0.0),
+                 shape: Sphere(radius: 0.2), script: "dig.luau"),
+                // Мир столкновений шагает, только когда в нём есть тело.
+                (name: "мяч", material: "м", at: (30.0, 3.0, 0.0), shape: Sphere(radius: 0.3),
+                 body: ()),
+            ])"#;
+        let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        let mut p = SpacePhysics::build(&s).unwrap();
+        let down = |p: &SpacePhysics, x: f32, z: f32| {
+            let (_, t) = p
+                .world()
+                .cast_ray([x, 10.0, z], [0.0, -1.0, 0.0], 20.0)
+                .unwrap();
+            10.0 - t
+        };
+        // Скрипт: яма шаром и горка; физика их видит, рисованию уходят обе правки.
+        run(&mut p, 0.1);
+        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+        let edits = p.take_terrain_edits();
+        assert_eq!(edits.len(), 2, "{edits:?}");
+        assert!(
+            (down(&p, 4.0, 0.0) - 0.5).abs() < 2e-3,
+            "{}",
+            down(&p, 4.0, 0.0)
+        );
+        assert!(
+            (down(&p, -4.0, 0.0) - 3.0).abs() < 2e-3,
+            "{}",
+            down(&p, -4.0, 0.0)
+        );
+        assert_eq!(p.terrain_height(4.0, 0.0), Some(0.5));
+        assert!((down(&p, 10.0, 0.0) - 2.0).abs() < 1e-3, "дальше ямы ровно");
+        // Правка от рисования: воронка на стыке кусков (x = 0) перестраивает оба.
+        let crater = reyvec_terrain::TerrainEdit::Crater {
+            at: [0.0, 0.0],
+            radius: 2.0,
+            depth: 1.0,
+        };
+        assert_eq!(p.edit_terrain(&crater), Ok(true));
+        assert!(
+            p.take_terrain_edits().is_empty(),
+            "правка рисования назад не идёт"
+        );
+        for x in [-0.6, 0.0, 0.6] {
+            let want = p.terrain_height(x, 0.3).unwrap();
+            assert!(want < 1.9);
+            assert!((down(&p, x, 0.3) - want).abs() < 2e-3, "x {x}");
+        }
+        assert_eq!(p.stats().fixed, 2, "куски заменены, а не добавлены");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn scripts_drive_the_3d_room() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));

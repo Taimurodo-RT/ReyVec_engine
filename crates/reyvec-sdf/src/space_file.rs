@@ -1293,6 +1293,21 @@ impl SpaceScene {
         self.terrain.as_ref().map(|t| &*t.rays)
     }
 
+    /// Правка земли (10.17): карта и её раздел для лучей (переписываются только задетые
+    /// куски; кадры, уже взявшие старый раздел, держат свою копию). Возвращает, изменилась
+    /// ли земля.
+    pub fn edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
+        let Some(t) = self.terrain.as_mut() else {
+            return false;
+        };
+        if t.map.apply(edit) == 0 {
+            return false;
+        }
+        let dirty = t.map.take_dirty();
+        std::sync::Arc::make_mut(&mut t.rays).update(&t.map, &dirty);
+        true
+    }
+
     /// Сколько предметов в сцене (без шариков ламп).
     pub fn object_count(&self) -> usize {
         self.objects.len()
@@ -2343,6 +2358,34 @@ mod tests {
         assert_eq!(frame.shapes, vec![ball(1.0)]);
         assert_eq!(frame.proxies, vec![ball(9.0), ball(2.0), ball(3.0)]);
         assert_eq!(frame.still, vec![true, false, false, true]);
+    }
+
+    #[test]
+    fn terrain_edit_reaches_the_rays_and_a_new_frame() {
+        let text = include_str!("../../../scenes/3d/hills.ron");
+        let mut scene = SpaceScene::parse(text).unwrap();
+        let before = scene.frame(0.0).terrain.expect("земля");
+        let y = scene.terrain().unwrap().height(-30.0, 10.0);
+        let crater = reyvec_terrain::TerrainEdit::Crater {
+            at: [-30.0, 10.0],
+            radius: 3.0,
+            depth: 1.5,
+        };
+        assert!(scene.edit_terrain(&crater));
+        let after = scene.frame(0.0).terrain.expect("земля");
+        assert!(
+            !std::sync::Arc::ptr_eq(&before, &after),
+            "кадр видит новую землю"
+        );
+        assert_eq!(before.height(-30.0, 10.0), y, "старый кадр не тронут");
+        assert!((after.height(-30.0, 10.0) - (y - 1.5)).abs() < 1e-4);
+        assert_eq!(
+            scene.terrain().unwrap().height(-30.0, 10.0),
+            after.height(-30.0, 10.0)
+        );
+        // Сцена без земли правку не берёт.
+        let mut empty = SpaceScene::parse(EXAMPLE).unwrap();
+        assert!(!empty.edit_terrain(&crater));
     }
 
     #[test]

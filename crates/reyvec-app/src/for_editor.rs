@@ -10,6 +10,9 @@ pub use crate::controls::{Controls, Input, MouseKey, Wheel, controls_path};
 /// `reyvec_scene::SceneWorld::debug_view` и `reyvec_scene::space_physics::SpacePhysics::debug_view`.
 pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug_view};
 pub use crate::panel::fonts;
+/// Правка земли 3D (10.17): кисти «поднять, опустить, сгладить, выкопать, насыпать» и
+/// воронка. Применяет `DemoRenderer::space_edit_terrain` — у рисования и в потоке физики.
+pub use reyvec_sdf::{Brush as TerrainBrush, TerrainEdit};
 
 /// Клавиши и кнопки мыши, которые можно назначить своему действию сцены (Л.6), — их
 /// имена для поля `keys` в файле сцены (как в меню управления: «F», «Пробел»).

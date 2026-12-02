@@ -1066,7 +1066,8 @@ pub(crate) fn still_frame(frame: &SpaceFrame) -> SpaceFrame {
         meshes: Vec::new(),
         glows: Vec::new(),
         still: vec![true; count],
-        terrain: None,
+        // Земля неподвижна, пока её не правят (10.17): правка — новый раздел.
+        terrain: frame.terrain.clone(),
     }
 }
 
@@ -1087,6 +1088,10 @@ fn still_shapes<'a>(
 pub(crate) fn same_still(frame: &SpaceFrame, still: &SpaceFrame) -> bool {
     still_shapes(frame, 0, &frame.shapes).eq(still.shapes.iter())
         && still_shapes(frame, frame.shapes.len(), &frame.proxies).eq(still.proxies.iter())
+        && match (&frame.terrain, &still.terrain) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
 }
 
 /// Матрица кэша солнца (опыт Р2): прямоугольная проекция вдоль солнца на все предметы с

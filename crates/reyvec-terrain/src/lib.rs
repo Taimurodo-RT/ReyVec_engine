@@ -5,10 +5,12 @@
 //! наклону и высоте. Плитки (10.24) лягут сюда же.
 
 mod earth2d;
+mod edit;
 mod height;
 mod noise;
 mod rays;
 
 pub use earth2d::{CHUNK, ChunkShape, Earth2D, EarthDesc, Matter, NoiseDesc};
+pub use edit::{Brush, TerrainEdit};
 pub use height::{HeightDesc, HeightMap, HeightShape, LayerRule, POINTS, TerrainPart};
 pub use rays::{TerrainHit, TerrainRays};

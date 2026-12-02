@@ -235,6 +235,18 @@ fn command(world: &mut World, c: SceneCommand) {
                 .requests
                 .push(([at[0] as f32, at[1] as f32], r as f32, m));
         }
+        // Четыре числа в 2D: z не нужен, круг по (x, y).
+        SceneCommand::Dig3 { at, r, fill } => {
+            let m = if fill {
+                reyvec_terrain::Matter::Earth
+            } else {
+                reyvec_terrain::Matter::Empty
+            };
+            world
+                .resource_mut::<super::earth::EarthRes>()
+                .requests
+                .push(([at[0] as f32, at[1] as f32], r as f32, m));
+        }
         SceneCommand::Shake { power, time } => {
             let mut c = world.resource_mut::<Combat>();
             if time > 0.0 && power > 0.0 {

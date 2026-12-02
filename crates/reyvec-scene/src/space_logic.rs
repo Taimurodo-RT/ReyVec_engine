@@ -39,6 +39,8 @@ enum Command {
     Press([f32; 3], [f32; 3], Sender<Option<String>>),
     StartWalk([f32; 3], Sender<()>),
     StopWalk(Sender<()>),
+    /// Правка земли от рисования (10.17); ответа не ждёт.
+    Terrain(reyvec_terrain::TerrainEdit),
 }
 
 /// Снимок мира после шага.
@@ -61,6 +63,8 @@ struct Shared {
     /// Куда идти человечку (м/с вдоль земли) и прыгнуть ли; прыжок гасится шагом.
     walk: Mutex<([f32; 3], bool)>,
     events: Mutex<Vec<Event3>>,
+    /// Правки земли из скриптов (10.17), ещё не взятые рисованием.
+    terrain_edits: Mutex<Vec<reyvec_terrain::TerrainEdit>>,
     /// Отладочный показ (9.19): откуда смотреть и как далеко; `None` — выключен.
     debug_from: Mutex<Option<([f32; 3], f32)>>,
     debug: Mutex<Option<SpaceDebug>>,
@@ -85,6 +89,7 @@ impl SpaceLogic {
             walking: AtomicBool::new(physics.walking()),
             walk: Mutex::new(([0.0; 3], false)),
             events: Mutex::new(Vec::new()),
+            terrain_edits: Mutex::new(Vec::new()),
             debug_from: Mutex::new(None),
             debug: Mutex::new(None),
             steps: AtomicU64::new(0),
@@ -166,6 +171,21 @@ impl SpaceLogic {
     pub fn blast(&self, at: [f32; 3], radius: f32, speed: f32) -> usize {
         self.call(|tx| Command::Blast(at, radius, speed, tx))
             .unwrap_or(0)
+    }
+
+    /// Правка земли (10.17), уже сделанная рисованием у себя: поток повторяет её на своей
+    /// карте и перестраивает задетые куски физики. Ответа не ждёт.
+    pub fn edit_terrain(&self, edit: reyvec_terrain::TerrainEdit) {
+        if self.commands.send(Command::Terrain(edit)).is_ok()
+            && let Some(t) = &self.thread
+        {
+            t.thread().unpark();
+        }
+    }
+
+    /// Правки земли из скриптов с прошлого вызова: рисование повторяет их у себя.
+    pub fn take_terrain_edits(&self) -> Vec<reyvec_terrain::TerrainEdit> {
+        std::mem::take(&mut *lock(&self.shared.terrain_edits))
     }
 
     /// E: нажать кнопку, на которую смотрят глаза. Имя нажатой кнопки.
@@ -308,6 +328,11 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                         let _ = tx.send(());
                     }));
                 }
+                Command::Terrain(edit) => {
+                    if let Err(e) = physics.edit_terrain(&edit) {
+                        tracing::warn!("Физика 3D: земля не перестроилась: {e}");
+                    }
+                }
                 Command::StopWalk(tx) => {
                     physics.stop_walk();
                     replies.push(Box::new(move || {
@@ -358,6 +383,10 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
         let events = physics.take_events();
         if !events.is_empty() {
             lock(&shared.events).extend(events);
+        }
+        let edits = physics.take_terrain_edits();
+        if !edits.is_empty() {
+            lock(&shared.terrain_edits).extend(edits);
         }
         let from = *lock(&shared.debug_from);
         if let Some((eye, radius)) = from

@@ -316,7 +316,28 @@ impl SpacePhysics {
                 SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
                 SceneCommand::Cue { .. } => sys.warn_once("scene.sound и scene.burst"),
                 SceneCommand::Shake { .. } => sys.warn_once("scene.shake"),
-                SceneCommand::Dig { .. } => sys.warn_once("scene.dig"),
+                SceneCommand::Dig { .. } => {
+                    sys.warn_once("scene.dig и scene.fill с тремя числами (в 3D — x, y, z, радиус)")
+                }
+                // Земля 3D (10.17): правка своей карты и кусков физики; рисование возьмёт
+                // её из очереди правок.
+                SceneCommand::Dig3 { at, r, fill } => {
+                    let edit = reyvec_terrain::TerrainEdit::Brush {
+                        brush: if fill {
+                            reyvec_terrain::Brush::Fill
+                        } else {
+                            reyvec_terrain::Brush::Dig
+                        },
+                        at: at.map(|v| v as f32),
+                        radius: r as f32,
+                        strength: 0.0,
+                    };
+                    match self.edit_terrain(&edit) {
+                        Ok(true) => self.terrain_edits.push(edit),
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!("Скрипт 3D: земля не перестроилась: {e}"),
+                    }
+                }
             }
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;

@@ -12,7 +12,7 @@
 //! [`HeightMap::height`]), высота луча над ними меняется линейно на двух отрезках, и
 //! точка встречи находится точно.
 
-use crate::height::HeightMap;
+use crate::height::{HeightMap, POINTS};
 
 /// Слов в заголовке раздела земли.
 pub const HEADER: usize = 32;
@@ -71,6 +71,11 @@ impl TerrainRays {
         {
             stride *= 2;
         }
+        Self::build(map, materials, stride)
+    }
+
+    fn build(map: &HeightMap, materials: &[u32], stride: usize) -> Self {
+        let [pw, ph] = map.points();
         let (w, h) = (pw.div_ceil(stride), ph.div_ceil(stride));
         let step = map.step() * stride as f32;
         let at = |i: usize, j: usize| map.point((i * stride) as isize, (j * stride) as isize);
@@ -161,6 +166,104 @@ impl TerrainRays {
             words.extend(packed);
         }
         Self { words, stride }
+    }
+
+    /// Переписывает раздел там, где карта изменилась (10.17): высоты и маску точек кусков
+    /// `chunks` (номера как у [`HeightMap::take_dirty`]) и задетые квадраты пирамиды.
+    /// Наименьшая и наибольшая высота только раздвигаются (земле лучей они — коробка, в
+    /// которой её искать). Если маски не было, а правка её нарисовала, раздел собирается
+    /// заново.
+    pub fn update(&mut self, map: &HeightMap, chunks: &[usize]) {
+        let (w, h) = self.size();
+        let (w, h) = (w as usize, h as usize);
+        let [pw, ph] = map.points();
+        if pw.div_ceil(self.stride) != w || ph.div_ceil(self.stride) != h {
+            // Другая карта: только заново.
+            *self = Self::build(map, &self.materials(), self.stride);
+            return;
+        }
+        let s = self.stride;
+        let per_row = map.chunks()[0];
+        let heights = self.words[HEIGHTS] as usize;
+        let mask = self.words[MASK] as usize;
+        let [mut lo, mut hi] = [self.f(YMIN), self.f(YMAX)];
+        for &c in chunks {
+            let (cx, cz) = (c % per_row, c / per_row);
+            // Точки куска в сетке лучей: каждая `stride`-я точка карты.
+            let (gi0, gj0) = (cx * POINTS, cz * POINTS);
+            let (i0, j0) = (gi0.div_ceil(s), gj0.div_ceil(s));
+            let i1 = ((gi0 + POINTS - 1) / s).min(w - 1);
+            let j1 = ((gj0 + POINTS - 1) / s).min(h - 1);
+            if i0 > i1 || j0 > j1 {
+                continue;
+            }
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let y = map.point((i * s) as isize, (j * s) as isize);
+                    lo = lo.min(y);
+                    hi = hi.max(y);
+                    let k = j * w + i;
+                    self.words[heights + k] = y.to_bits();
+                    let m = map.mask(i * s, j * s);
+                    if mask == 0 {
+                        if m != 0 {
+                            *self = Self::build(map, &self.materials(), s);
+                            return;
+                        }
+                    } else {
+                        let word = &mut self.words[mask + k / 4];
+                        *word =
+                            (*word & !(0xff << (8 * (k % 4)))) | (u32::from(m) << (8 * (k % 4)));
+                    }
+                }
+            }
+            // Квадраты пирамиды над точками i0..=i1, j0..=j1: квадрат `a` уровня 1 берёт
+            // точки 2a..=2a+2, уровня выше — квадраты 2a и 2a+1 ниже.
+            let (mut cw, mut ch) = (w - 1, h - 1);
+            let (mut a0, mut a1) = (i0.saturating_sub(2) / 2, i1 / 2);
+            let (mut b0, mut b1) = (j0.saturating_sub(2) / 2, j1 / 2);
+            for level in 1..=self.words[LEVELS] as usize {
+                let (nw, nh) = (cw.div_ceil(2), ch.div_ceil(2));
+                if level > 1 {
+                    (a0, a1, b0, b1) = (a0 / 2, a1 / 2, b0 / 2, b1 / 2);
+                }
+                let here = self.words[LEVEL_AT + level - 1] as usize;
+                let below = if level > 1 {
+                    self.words[LEVEL_AT + level - 2] as usize
+                } else {
+                    0
+                };
+                for b in b0..=b1.min(nh - 1) {
+                    for a in a0..=a1.min(nw - 1) {
+                        let mut m = f32::NEG_INFINITY;
+                        if level == 1 {
+                            for j in 2 * b..=(2 * b + 2).min(h - 1) {
+                                for i in 2 * a..=(2 * a + 2).min(w - 1) {
+                                    m = m.max(self.f(heights + j * w + i));
+                                }
+                            }
+                        } else {
+                            for j in 2 * b..(2 * b + 2).min(ch) {
+                                for i in 2 * a..(2 * a + 2).min(cw) {
+                                    m = m.max(self.f(below + j * cw + i));
+                                }
+                            }
+                        }
+                        self.words[here + b * nw + a] = m.to_bits();
+                    }
+                }
+                (cw, ch) = (nw, nh);
+            }
+        }
+        self.words[YMIN] = lo.to_bits();
+        self.words[YMAX] = hi.to_bits();
+    }
+
+    /// Номера материалов сцены по правилам (как их дали [`Self::new`]).
+    fn materials(&self) -> Vec<u32> {
+        (0..self.words[RULES] as usize)
+            .map(|k| self.words[HEADER + k * RULE_WORDS + 4])
+            .collect()
     }
 
     fn f(&self, k: usize) -> f32 {
@@ -506,6 +609,53 @@ mod tests {
         assert_eq!(small.stride, 2);
         assert_eq!(small.size(), (128, 128));
         assert!(small.words.len() <= 40_000);
+    }
+
+    #[test]
+    fn update_after_an_edit_matches_a_fresh_build() {
+        for budget in [1 << 21, 40_000] {
+            let mut map = hills(2);
+            map.take_dirty();
+            let mut rays = TerrainRays::new(&map, &[5, 6, 7], budget);
+            map.apply(&crate::TerrainEdit::Crater {
+                at: [0.3, -20.0],
+                radius: 6.0,
+                depth: 30.0,
+            });
+            map.apply(&crate::TerrainEdit::Brush {
+                brush: crate::Brush::Raise,
+                at: [40.0, 0.0, 41.0],
+                radius: 5.0,
+                strength: 80.0,
+            });
+            let dirty = map.take_dirty();
+            assert_eq!(dirty, vec![0, 1, 3]);
+            rays.update(&map, &dirty);
+            let fresh = TerrainRays::new(&map, &[5, 6, 7], budget);
+            assert_eq!(rays.stride, fresh.stride);
+            // Всё, кроме коробки высот, — слово в слово; коробка не уже настоящей.
+            for (k, (a, b)) in rays.words.iter().zip(&fresh.words).enumerate() {
+                if k != YMIN && k != YMAX {
+                    assert_eq!(a, b, "слово {k}, бюджет {budget}");
+                }
+            }
+            assert_eq!(rays.words.len(), fresh.words.len());
+            assert!(rays.f(YMIN) <= fresh.f(YMIN) && rays.f(YMAX) >= fresh.f(YMAX));
+            assert_eq!(rays.f(YMAX), fresh.f(YMAX), "горка выше всех вершин");
+            // Маска: пятно на неразмеченной карте собирает раздел заново.
+            map.paint(10.0, 10.0, 3.0, Some(1));
+            let dirty = map.take_dirty();
+            rays.update(&map, &dirty);
+            assert_eq!(rays, TerrainRays::new(&map, &[5, 6, 7], budget));
+            map.paint(10.0, 10.0, 2.0, Some(2));
+            let dirty = map.take_dirty();
+            rays.update(&map, &dirty);
+            let fresh = TerrainRays::new(&map, &[5, 6, 7], budget);
+            assert_eq!(
+                rays.words[fresh.words[MASK] as usize..],
+                fresh.words[fresh.words[MASK] as usize..]
+            );
+        }
     }
 
     #[test]
