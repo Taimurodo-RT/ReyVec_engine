@@ -33,6 +33,7 @@ pub(super) fn play(
     mut targets: Query<(Entity, &mut Target), Without<Player>>,
     scripts: Res<ScriptRes>,
     mut zones: Query<(&mut Zone, &GlobalPlacement)>,
+    water: Res<super::water::WaterRes>,
 ) {
     phys.dt = 0.0;
     phys.presses.clear();
@@ -159,7 +160,24 @@ pub(super) fn play(
             };
             let here = if first { &space } else { &space_still };
             let fall = -p.body.vel[1];
-            let ev = p.body.step(&tuning, intent, here, sdt);
+            // Глубокая вода (10.8): плывёт. Вода спрошена у ног: над ними — её поверхность.
+            let feet_in = [
+                p.body.pos[0] as f32,
+                (p.body.pos[1] - p.tuning.size[1] * 0.5) as f32 + 0.01,
+            ];
+            let swim = water
+                .sample(feet_in)
+                .filter(|s| p.body.deep_in(&tuning, f64::from(s.surface)));
+            let ev = match swim {
+                Some(s) => {
+                    let swim = reyvec_game::Swim {
+                        surface: f64::from(s.surface),
+                        flow: [f64::from(s.flow[0]), f64::from(s.flow[1])],
+                    };
+                    p.body.swim(&tuning, intent, here, swim, sdt)
+                }
+                None => p.body.step(&tuning, intent, here, sdt),
+            };
             if let Some(push) = ev.pushed {
                 phys.pushes.push(push);
             }

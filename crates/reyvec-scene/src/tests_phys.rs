@@ -744,3 +744,39 @@ fn water_cells_stop_at_earth_and_flow_when_it_is_dug() {
     run(&mut w, t, 3.0);
     assert!(right(&w) > 8, "вода не пошла: {}", right(&w));
 }
+
+#[test]
+fn hero_swims_in_the_pond_and_makes_ripples() {
+    use reyvec_game::{Action, InputFrame};
+    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    // Герой стоит в пруду (уровень −0,45, дно −0,78): всплывает, голова над водой.
+    let mut t = run(&mut w, 0.0, 3.0);
+    let (b, _) = w.heroes()[0];
+    let top = b.pos[1] + 0.14;
+    assert!(!b.on_ground, "стоит на дне: {b:?}");
+    assert!(top > -0.45 && top < -0.45 + 0.12, "голова {top}");
+    // Плывёт вправо.
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    t = run(&mut w, t, 1.0);
+    let (b2, _) = w.heroes()[0];
+    assert!(b2.pos[0] - b.pos[0] > 0.4, "{b:?} → {b2:?}");
+    // Выпрыгивает и падает обратно: по воде идёт рябь.
+    w.set_input(InputFrame::new(&[Action::Jump], &[Action::Jump]));
+    t = run(&mut w, t, 1.0 / 60.0);
+    w.set_input(InputFrame::new(&[Action::Jump], &[]));
+    t = run(&mut w, t, 0.2);
+    let (up, _) = w.heroes()[0];
+    assert!(up.pos[1] - 0.14 > -0.45, "не выпрыгнул: {up:?}");
+    w.set_input(InputFrame::new(&[], &[]));
+    run(&mut w, t, 0.6);
+    let ripples = w
+        .water_at([2.0, -0.47])
+        .map(|s| s.surface)
+        .into_iter()
+        .chain((0..40).filter_map(|k| w.water_at([1.1 + k as f32 * 0.08, -0.6]).map(|s| s.surface)))
+        .any(|s| (s + 0.45).abs() > 1e-3);
+    assert!(ripples, "ряби нет");
+}

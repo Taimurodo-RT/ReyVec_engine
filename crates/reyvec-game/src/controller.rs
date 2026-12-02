@@ -258,6 +258,30 @@ pub struct StepEvents {
     pub pushed: Option<(u64, f64)>,
 }
 
+/// Вода вокруг персонажа (10.8): высота поверхности и течение, единиц в секунду.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Swim {
+    pub surface: f64,
+    pub flow: [f64; 2],
+}
+
+/// Плывёт, когда вода выше ног на столько роста.
+const SWIM_DEPTH: f64 = 0.6;
+/// Над водой держится столько роста (голова).
+const SWIM_FLOAT: f64 = 0.3;
+/// Скорость в воде: доля скорости бега вбок, вверх и вниз.
+const SWIM_SPEED: f64 = 0.6;
+const SWIM_UP: f64 = 0.55;
+/// Как быстро вода меняет скорость (1/с): упавший в воду тормозит за ~0,15 с.
+const SWIM_ACCEL: f64 = 8.0;
+/// С какой скоростью (на единицу расстояния) тянет к месту у поверхности: вместе с
+/// `SWIM_ACCEL` — без раскачки (ω² = 8 · 2, затухание критическое).
+const SWIM_PULL: f64 = 2.0;
+/// Выпрыгнуть можно, если середина не глубже этого под своим местом у поверхности.
+const SWIM_LEAP_BELOW: f64 = 0.04;
+/// Толчок прыжка из воды — доля обычного.
+const SWIM_LEAP: f64 = 0.8;
+
 /// Насколько близко к стене считается «прижат».
 const WALL_TOUCH: f64 = 0.002;
 /// Сколько после прыжка от стены не слушается управление по горизонтали, секунд.
@@ -757,6 +781,85 @@ impl Body {
         }
     }
 
+    /// Персонаж по грудь в воде с поверхностью на высоте `surface` (10.8): дальше он
+    /// плывёт ([`Self::swim`]), а не идёт.
+    pub fn deep_in(&self, tuning: &Tuning, surface: f64) -> bool {
+        let feet = self.pos[1] - tuning.size[1] * 0.5;
+        surface - feet > SWIM_DEPTH * tuning.size[1]
+    }
+
+    /// Шаг в воде (10.8): тяжесть гасит вода, персонаж держится у поверхности головой над
+    /// водой. Стрелки вбок — плыть, вверх или прыжок зажат — всплывать, вниз — нырять.
+    /// Прыжок у поверхности — выпрыгнуть из воды. Течение `swim.flow` несёт.
+    pub fn swim(
+        &mut self,
+        tuning: &Tuning,
+        intent: Intent,
+        space: &Space,
+        swim: Swim,
+        dt: f64,
+    ) -> StepEvents {
+        let mut ev = StepEvents::default();
+        if dt <= 0.0 {
+            return ev;
+        }
+        self.let_go();
+        self.climb = None;
+        self.dashing = false;
+        self.on_ground = false;
+        self.ground = None;
+        self.on_platform = false;
+        self.wall = 0.0;
+        self.dash_ready = true;
+        self.coyote_left = 0.0;
+        self.buffer_left = 0.0;
+        self.push_out(tuning, space);
+        let half = tuning.half();
+        // Где держится середина: над водой `SWIM_FLOAT` роста.
+        let float = swim.surface + tuning.size[1] * SWIM_FLOAT - half[1];
+        let ease = 1.0 - (-SWIM_ACCEL * dt).exp();
+        let x = intent.x.clamp(-1.0, 1.0);
+        if x != 0.0 {
+            self.facing = x.signum();
+        }
+        self.vel[0] += (x * tuning.speed * SWIM_SPEED - self.vel[0]) * ease;
+        if intent.jump_pressed && self.pos[1] >= float - SWIM_LEAP_BELOW {
+            // Выпрыгнуть: толчок слабее обычного прыжка, дальше — обычная тяжесть.
+            self.vel[1] = tuning.jump_speed() * SWIM_LEAP;
+            ev.jumped = true;
+        } else {
+            let up = SWIM_UP * tuning.speed;
+            let to_float = ((float - self.pos[1]) * SWIM_PULL).clamp(-up, up);
+            let want = if intent.down {
+                -up
+            } else if intent.up || intent.jump_held {
+                // Вверх — до поверхности, не выше.
+                to_float.max(0.0).min(up)
+            } else {
+                to_float
+            };
+            self.vel[1] += (want - self.vel[1]) * ease;
+        }
+        let f = Filter::default().slopes(true);
+        for axis in 0..2 {
+            let d = (self.vel[axis] + swim.flow[axis]) * dt;
+            if d == 0.0 {
+                continue;
+            }
+            let (moved, hit) = space.sweep(self.bounds(tuning), axis, d, &f);
+            self.pos[axis] += moved;
+            if hit.is_some() {
+                self.vel[axis] = 0.0;
+                if axis == 0 {
+                    ev.hit_wall = true;
+                } else if d > 0.0 {
+                    ev.hit_ceiling = true;
+                }
+            }
+        }
+        ev
+    }
+
     fn let_go(&mut self) {
         self.hanging = 0.0;
         self.ledge = None;
@@ -976,6 +1079,82 @@ mod tests {
         for _ in 0..steps {
             body.step(t, intent, &Space::of(solids), DT);
         }
+    }
+
+    /// Шаги в воде с поверхностью на высоте `surface`: плывёт, пока глубоко, иначе идёт.
+    fn run_in_water(b: &mut Body, t: &Tuning, surface: f64, steps: usize, intent: Intent) {
+        let space = Space::of(&floor());
+        for _ in 0..steps {
+            if b.deep_in(t, surface) {
+                let swim = Swim {
+                    surface,
+                    flow: [0.0, 0.0],
+                };
+                b.swim(t, intent, &space, swim, DT);
+            } else {
+                b.step(t, intent, &space, DT);
+            }
+        }
+    }
+
+    #[test]
+    fn falls_into_deep_water_floats_swims_and_leaps_out() {
+        let t = Tuning::default();
+        // Вода глубиной 0,8 над полом, герой падает в неё с высоты.
+        let surface = 0.8;
+        let mut b = Body::new([0.0, 1.6]);
+        run_in_water(&mut b, &t, surface, 180, Intent::default());
+        // Всплыл: над водой треть роста, не стоит на дне.
+        let top = b.bounds(&t).max[1];
+        assert!(
+            (top - surface - SWIM_FLOAT * t.size[1]).abs() < 0.01,
+            "голова {top}"
+        );
+        assert!(!b.on_ground && b.vel[1].abs() < 0.01, "{b:?}");
+        // Плывёт вправо медленнее, чем бежит.
+        let x0 = b.pos[0];
+        let right = Intent {
+            x: 1.0,
+            ..Intent::default()
+        };
+        run_in_water(&mut b, &t, surface, 60, right);
+        let swum = b.pos[0] - x0;
+        assert!(swum > 0.5 && swum < t.speed, "проплыл {swum}");
+        // Ныряет ко дну.
+        let down = Intent {
+            down: true,
+            ..Intent::default()
+        };
+        run_in_water(&mut b, &t, surface, 90, down);
+        assert!(b.bounds(&t).min[1] < 0.01, "не нырнул: {:?}", b.pos);
+        // Всплывает и выпрыгивает.
+        run_in_water(&mut b, &t, surface, 90, Intent::default());
+        let jump = Intent {
+            jump_pressed: true,
+            jump_held: true,
+            ..Intent::default()
+        };
+        run_in_water(&mut b, &t, surface, 1, jump);
+        let held = Intent {
+            jump_held: true,
+            ..Intent::default()
+        };
+        let mut highest = f64::MIN;
+        for _ in 0..40 {
+            run_in_water(&mut b, &t, surface, 1, held);
+            highest = highest.max(b.bounds(&t).min[1]);
+        }
+        assert!(highest > surface, "не выпрыгнул: ноги {highest}");
+    }
+
+    #[test]
+    fn shallow_water_is_walked_not_swum() {
+        let t = Tuning::default();
+        let mut b = standing(&t);
+        assert!(!b.deep_in(&t, 0.1), "по колено — идёт");
+        assert!(b.deep_in(&t, 0.25), "по грудь — плывёт");
+        run_in_water(&mut b, &t, 0.1, 30, Intent::default());
+        assert!(b.on_ground);
     }
 
     fn standing(t: &Tuning) -> Body {

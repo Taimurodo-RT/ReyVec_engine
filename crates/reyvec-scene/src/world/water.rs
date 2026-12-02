@@ -20,6 +20,8 @@ pub(super) struct WaterRes {
     pub(super) list: Vec<WaterBody>,
     /// Сглаженное время воды за шаг, мс.
     pub(super) step_ms: f64,
+    /// Кто был в воде на прошлом шаге (герои и тела по номеру): вошёл — всплеск.
+    inside: std::collections::HashSet<u64>,
 }
 
 impl WaterRes {
@@ -48,7 +50,11 @@ impl WaterRes {
                 base,
             });
         }
-        Ok(WaterRes { list, step_ms: 0.0 })
+        Ok(WaterRes {
+            list,
+            step_ms: 0.0,
+            inside: Default::default(),
+        })
     }
 
     /// Прямоугольники воды поверх фигур на своей глубине.
@@ -107,6 +113,36 @@ impl WaterRes {
         }
     }
 
+    /// Вода в точке сцены: первый водоём, где точка под поверхностью.
+    pub(super) fn sample(&self, at: [f32; 2]) -> Option<reyvec_water::Sample> {
+        self.list
+            .iter()
+            .find_map(|b| b.water.sample([at[0], at[1], 0.0]))
+    }
+
+    /// Всплески (10.8): кто вошёл в воду за шаг, толкает поверхность со своей скоростью.
+    fn splashes(&mut self, movers: &[(u64, [f64; 2], f64, f64)]) {
+        let mut now = std::collections::HashSet::new();
+        for &(key, foot, vy, weight) in movers {
+            let at = [foot[0] as f32, foot[1] as f32];
+            let Some(k) = self
+                .list
+                .iter()
+                .position(|b| b.water.sample([at[0], at[1], 0.0]).is_some())
+            else {
+                continue;
+            };
+            now.insert(key);
+            if !self.inside.contains(&key) && vy < 0.0 {
+                self.list[k]
+                    .water
+                    .splash(at[0], (vy * weight * SPLASH) as f32);
+            }
+        }
+        // Вышел из воды — тоже маленький всплеск вверх не нужен: волна уже идёт.
+        self.inside = now;
+    }
+
     pub(super) fn info(&self) -> Option<crate::WaterInfo> {
         if self.list.is_empty() {
             return None;
@@ -125,12 +161,36 @@ impl WaterRes {
     }
 }
 
+/// Доля скорости входа в воду, которая уходит в толчок поверхности.
+const SPLASH: f64 = 0.35;
+
 /// Шаг воды на время шага логики (в стоп-кадре вода стоит).
-pub(super) fn water_step(phys: Res<PhysicsRes>, mut water: ResMut<WaterRes>) {
+pub(super) fn water_step(
+    phys: Res<PhysicsRes>,
+    mut water: ResMut<WaterRes>,
+    players: Query<(Entity, &Player)>,
+) {
     let dt = phys.dt as f32;
     if dt <= 0.0 || water.list.is_empty() {
         return;
     }
+    // Кто где: ноги героев и низ тел, скорость вниз, «вес» всплеска по ширине.
+    let mut movers: Vec<(u64, [f64; 2], f64, f64)> = players
+        .iter()
+        .map(|(e, p)| {
+            let foot = [p.body.pos[0], p.body.pos[1] - p.tuning.size[1] * 0.5];
+            (e.to_bits(), foot, p.body.vel[1], 1.0)
+        })
+        .collect();
+    for (k, &id) in phys.bodies.iter().enumerate() {
+        let (Some(b), Some(v)) = (phys.physics.bounds(id), phys.physics.velocity(id)) else {
+            continue;
+        };
+        let foot = [(b.min[0] + b.max[0]) * 0.5, b.min[1]];
+        let weight = ((b.max[0] - b.min[0]) / 0.14).clamp(0.3, 2.0);
+        movers.push((u64::MAX - k as u64, foot, v[1], weight));
+    }
+    water.splashes(&movers);
     let started = std::time::Instant::now();
     for b in &mut water.list {
         b.water.step(dt);
