@@ -388,6 +388,15 @@ impl UiScreens {
     }
 
     /// Папка проекта; файлы и открытый экран перечитываются, если поменялись.
+    /// Текст экрана в «Текстовом» режиме набран, но не записан (с ошибкой он не пишется):
+    /// имя файла.
+    pub(crate) fn unsaved_text(&self) -> Option<String> {
+        self.text
+            .as_ref()
+            .filter(|t| t.dirty())
+            .map(|t| super::project_files::file_name(&t.path))
+    }
+
     pub(crate) fn sync(&mut self, project: Option<&Path>) {
         let dir = project.map(|p| p.join("ui"));
         if dir != self.dir {

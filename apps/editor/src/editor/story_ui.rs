@@ -411,6 +411,11 @@ impl StoryUi {
         self.last_edit = now;
     }
 
+    /// Есть правки заметок, которых ещё нет на диске.
+    pub(crate) fn has_unsaved(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
     /// Запомнить `story/` как есть: свои записи не считаются чужими правками.
     fn rewatch(&mut self) {
         if let Some(dir) = &self.dir {

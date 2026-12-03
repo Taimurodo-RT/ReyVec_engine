@@ -135,6 +135,8 @@ pub(crate) enum Action {
     ToggleHidden(Vec<usize>),
     /// Закрыть, сохранив правки.
     SaveAndClose,
+    /// Сохранить всё, что не сохранено, во всех вкладках (Ctrl+Shift+S, К.1в).
+    SaveAll,
     /// Сохранить сцену и открыть уровень (Р.12).
     SaveAndOpen(PathBuf),
     /// Выбросить правки сцены и открыть уровень.
@@ -314,6 +316,8 @@ pub(crate) struct Info<'a> {
     pub view: Option<View>,
     /// Есть несохранённые правки.
     pub dirty: bool,
+    /// Несохранённое «Мира» для окна «Сохранить правки?» (сцена, уровень 3D), К.1в.
+    pub unsaved: &'a [String],
     pub can_undo: bool,
     pub can_redo: bool,
     /// Сцену есть куда сохранить (это файл, а не встроенный пример).
@@ -792,6 +796,51 @@ impl EditorUi {
         self.name_edit = None;
     }
 
+    /// Всё несохранённое во всех вкладках, строками для окна «Сохранить правки?» (К.1в).
+    pub(crate) fn unsaved(&self, info: &Info) -> Vec<String> {
+        let mut out = info.unsaved.to_vec();
+        if let Some(c) = self.code.as_ref().filter(|c| c.dirty()) {
+            out.push(format!("скрипт «{}»", pf_name(&c.path)));
+        }
+        if self.data.has_unsaved() {
+            out.push("таблицы «Данных»".into());
+        }
+        if self.story.has_unsaved() {
+            out.push("заметки «Сюжета»".into());
+        }
+        if let Some(name) = self.screens.unsaved_text() {
+            out.push(format!(
+                "текст экрана «{name}» (с ошибкой — не запишется, исправь в «Интерфейсе»)"
+            ));
+        }
+        out
+    }
+
+    /// Несохранённое вкладок, о котором «Мир» сам не знает (данные, сюжет, текст экрана).
+    pub(crate) fn tabs_unsaved(&self) -> bool {
+        self.data.has_unsaved() || self.story.has_unsaved() || self.screens.unsaved_text().is_some()
+    }
+
+    /// Записать правки вкладок (данные, сюжет, скрипт). Ответ — что не записалось.
+    pub(crate) fn save_tabs(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        if let Err(e) = self.save_code() {
+            failed.push(e);
+        }
+        self.data.save_dirty();
+        if self.data.has_unsaved() {
+            failed.push("таблицы «Данных» не записаны (см. плашку в «Данных»)".into());
+        }
+        self.story.save_dirty();
+        if self.story.has_unsaved() {
+            failed.push("заметки «Сюжета» не записаны (см. плашку в «Сюжете»)".into());
+        }
+        if let Some(name) = self.screens.unsaved_text() {
+            failed.push(format!("текст экрана «{name}» с ошибкой — не записан"));
+        }
+        failed
+    }
+
     /// Окно просят закрыть, а правки не сохранены.
     pub(crate) fn ask_close(&mut self) {
         self.asking_close = true;
@@ -1100,53 +1149,34 @@ impl EditorUi {
 
     /// «Сохранить правки перед закрытием?»
     fn close_dialog(&mut self, ctx: &egui::Context, info: &Info) {
-        let modal =
-            egui::Modal::new(Id::unique("editor-close")).show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.label(
-                    RichText::new("Сохранить правки?")
-                        .size(FONT_HEADING)
-                        .color(Color32::WHITE),
-                );
-                ui.add_space(GAP_M);
-                ui.label(
-                RichText::new(match (info.dirty, self.code.as_ref().filter(|c| c.dirty())) {
-                    (true, Some(c)) => format!(
-                        "В сцене {} и скрипте {} есть несохранённые правки. Без сохранения они \
-                         пропадут.",
-                        info.scene_name,
-                        pf_name(&c.path)
-                    ),
-                    (false, Some(c)) => format!(
-                        "В скрипте {} есть несохранённые правки. Без сохранения они пропадут.",
-                        pf_name(&c.path)
-                    ),
-                    _ => format!(
-                        "В сцене {} есть несохранённые правки. Без сохранения они пропадут.",
-                        info.scene_name
-                    ),
-                })
-                .color(TEXT_DIM),
+        let modal = egui::Modal::new(Id::unique("editor-close")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(
+                RichText::new("Сохранить правки?")
+                    .size(FONT_HEADING)
+                    .color(Color32::WHITE),
             );
-                ui.add_space(GAP_XL);
-                ui.horizontal(|ui| {
-                    let save = egui::Button::new(RichText::new("Сохранить").color(BG)).fill(ACCENT);
-                    if ui
-                        .add_enabled(info.can_save || self.code_dirty(), save)
-                        .clicked()
-                    {
-                        self.actions.push(Action::SaveAndClose);
-                        self.asking_close = false;
-                    }
-                    if ui.button("Не сохранять").clicked() {
-                        self.actions.push(Action::ForceClose);
-                        self.asking_close = false;
-                    }
-                    if ui.button("Отмена").clicked() {
-                        self.asking_close = false;
-                    }
-                });
+            ui.add_space(GAP_M);
+            ui.label(RichText::new("Не сохранено (без сохранения пропадёт):").color(TEXT_DIM));
+            for line in self.unsaved(info) {
+                ui.label(RichText::new(format!("•  {line}")).color(TEXT));
+            }
+            ui.add_space(GAP_XL);
+            ui.horizontal(|ui| {
+                let save = egui::Button::new(RichText::new("Сохранить").color(BG)).fill(ACCENT);
+                if ui.add(save).clicked() {
+                    self.actions.push(Action::SaveAndClose);
+                    self.asking_close = false;
+                }
+                if ui.button("Не сохранять").clicked() {
+                    self.actions.push(Action::ForceClose);
+                    self.asking_close = false;
+                }
+                if ui.button("Отмена").clicked() {
+                    self.asking_close = false;
+                }
             });
+        });
         if modal.should_close() {
             self.asking_close = false;
         }
@@ -1216,6 +1246,10 @@ impl EditorUi {
         // В проводнике свои клавиши (Ctrl+C, Delete, F2…): они про файлы, а не про сцену.
         if self.files_mode(info) {
             return;
+        }
+        // Ctrl+Shift+S — во всех вкладках, раньше их своих Ctrl+S (К.1в).
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S)) {
+            self.actions.push(Action::SaveAll);
         }
         if info.play != PlayState::Edit {
             if ctx.input(|i| i.key_pressed(Key::F8)) {
@@ -3143,6 +3177,11 @@ impl EditorUi {
                 let save = egui::Button::new("Сохранить сцену").shortcut_text("Ctrl+S");
                 if ui.add_enabled(info.can_save, save).clicked() {
                     actions.push(Action::Save);
+                    ui.close();
+                }
+                let all = egui::Button::new("Сохранить всё").shortcut_text("Ctrl+Shift+S");
+                if ui.add(all).clicked() {
+                    actions.push(Action::SaveAll);
                     ui.close();
                 }
                 if ui.button("Перечитать сцену с диска").clicked() {
@@ -6746,6 +6785,7 @@ mod tests {
                 size: [1600.0, 900.0],
             }),
             dirty: false,
+            unsaved: &[],
             can_undo: false,
             can_redo: false,
             can_save: true,

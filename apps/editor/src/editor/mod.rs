@@ -598,6 +598,38 @@ impl Editor {
         self.level_3d().is_some_and(shapes::ShapeView::dirty)
     }
 
+    /// Несохранённое «Мира» строками для окна «Сохранить правки?» (К.1в).
+    fn unsaved_world(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.doc.as_ref().is_some_and(SceneDoc::dirty) {
+            out.push(format!("сцена «{}»", self.scene_name()));
+        }
+        if let Some(level) = self.level_3d().filter(|l| l.dirty()) {
+            out.push(format!("уровень 3D «{}»", level.name));
+        }
+        out
+    }
+
+    /// Сохранить всё во всех вкладках (Ctrl+Shift+S и «Сохранить» при закрытии, К.1в).
+    /// Ответ — что не записалось.
+    fn save_all(&mut self) -> Vec<String> {
+        let mut failed = self.ui.save_tabs();
+        if let Some(doc) = self.doc.as_mut().filter(|d| d.dirty()) {
+            if self.level_conflict.is_some() {
+                failed.push("сцену поменяли в другом месте — выбери на плашке над сценой".into());
+            } else if let Err(e) = doc.save() {
+                failed.push(format!("сцена не сохранена: {e}"));
+            } else if let Some(p) = &self.config.scene_file {
+                files::drop_autosave(p);
+                self.restore = None;
+            }
+        }
+        if !self.save_level() {
+            failed.push("уровень 3D не сохранён".into());
+        }
+        failed
+    }
+
     /// Сохранить уровень 3D «Мира» (Ctrl+S, Р.13). `false` — не записался.
     fn save_level(&mut self) -> bool {
         let level = if self.shape_in_assets {
@@ -1095,15 +1127,23 @@ impl Editor {
             }
             Action::ForceClose => self.close(event_loop),
             Action::SaveAndClose => {
-                if let Err(e) = self.ui.save_code() {
-                    tracing::warn!("{e}, окно остаётся");
-                    return;
+                let failed = self.save_all();
+                if failed.is_empty() {
+                    self.close(event_loop);
+                } else {
+                    for e in failed {
+                        tracing::warn!("{e}");
+                    }
+                    tracing::warn!("Не всё сохранено, окно остаётся");
                 }
-                let saved = self.doc.as_mut().filter(|d| d.dirty()).map(SceneDoc::save);
-                match saved {
-                    Some(Err(e)) => tracing::warn!("Сцена не сохранена, окно остаётся: {e}"),
-                    _ if !self.save_level() => {}
-                    _ => self.close(event_loop),
+            }
+            Action::SaveAll => {
+                let failed = self.save_all();
+                if failed.is_empty() {
+                    tracing::info!("Сохранено всё");
+                }
+                for e in failed {
+                    tracing::warn!("{e}");
                 }
             }
             Action::DragWindow => {
@@ -1413,6 +1453,7 @@ impl Editor {
         if self.doc.as_ref().is_some_and(SceneDoc::dirty)
             || self.level_dirty()
             || self.ui.code_dirty()
+            || self.ui.tabs_unsaved()
         {
             self.ui.ask_close();
             if let Some(w) = &self.window {
@@ -1599,6 +1640,7 @@ impl Editor {
         let view = self.view();
         let level_3d = self.level_3d().map(|s| s.path.clone());
         let level_dirty = self.level_dirty();
+        let unsaved = self.unsaved_world();
         let level_conflict_name = self
             .level_conflict
             .as_ref()
@@ -1714,6 +1756,7 @@ impl Editor {
             } else {
                 doc.is_some_and(SceneDoc::dirty)
             },
+            unsaved: &unsaved,
             can_undo: doc.is_some_and(SceneDoc::can_undo),
             can_redo: doc.is_some_and(SceneDoc::can_redo),
             can_save: self.config.scene_file.is_some(),

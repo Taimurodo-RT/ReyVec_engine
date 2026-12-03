@@ -293,6 +293,11 @@ impl DataUi {
         }
     }
 
+    /// Есть правки таблиц, которых ещё нет на диске.
+    pub(crate) fn has_unsaved(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
     /// Есть ли незаписанные правки, которые ждут выбора на плашке.
     #[cfg(test)]
     fn held_back(&self) -> bool {
