@@ -202,6 +202,7 @@ fn main() -> ExitCode {
     if let Some(path) = &log.path {
         tracing::info!("Лог пишется в {}", path.display());
     }
+    editor::journal::install();
     // Проект: из --project, иначе последний открытый, иначе пример движка рядом со сборкой.
     let recent_path = editor::project::recent_path();
     let mut recent = editor::project::Recent::load(&recent_path);

@@ -30,11 +30,62 @@ mod endless;
 mod explorer;
 pub(crate) mod files;
 mod geom;
+pub(crate) mod journal;
 mod labels;
 mod layout;
 mod logic_ui;
 mod luau_text;
 mod model_params;
+
+/// Клавиши с Ctrl или Alt и особые (Delete, Esc, Enter, F1…) — в журнал действий.
+fn note_keys(input: &egui::RawInput) {
+    use egui::Key;
+    for e in &input.events {
+        if let egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } = e
+            && (modifiers.command
+                || modifiers.ctrl
+                || modifiers.alt
+                || matches!(
+                    key,
+                    Key::Delete
+                        | Key::Escape
+                        | Key::Enter
+                        | Key::F1
+                        | Key::F2
+                        | Key::F3
+                        | Key::F4
+                        | Key::F5
+                        | Key::F6
+                        | Key::F7
+                        | Key::F8
+                        | Key::F9
+                        | Key::F10
+                        | Key::F11
+                        | Key::F12
+                ))
+        {
+            let mut name = String::new();
+            if modifiers.command || modifiers.ctrl {
+                name.push_str("Ctrl+");
+            }
+            if modifiers.alt {
+                name.push_str("Alt+");
+            }
+            if modifiers.shift {
+                name.push_str("Shift+");
+            }
+            name.push_str(key.name());
+            journal::note(format!("клавиша {name}"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod mouse_build;
 mod outline;
@@ -160,6 +211,8 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         .map(|d| files::list_levels(&d))
         .unwrap_or_default();
     let mut ui = EditorUi::new(config.project.as_deref());
+    // Упал в прошлый раз — показать отчёт окном (журнал, `journal.rs`).
+    ui.last_crash = journal::take_last_crash();
     if config.start_screen {
         ui.open_projects(true);
     }
@@ -204,6 +257,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         endless: false,
         game_ui_shown: false,
         endless_cursor: endless::EndlessCursor::default(),
+        broke: false,
         snapshot_requested: false,
         scenes,
         restore,
@@ -327,6 +381,8 @@ struct Editor {
     game_ui_shown: bool,
     endless_cursor: endless::EndlessCursor,
     snapshot_requested: bool,
+    /// Проверочная ошибка (`REYVEC_EDITOR_BREAK`) уже была.
+    broke: bool,
     /// Уровни проекта (меню «Файл → Открыть уровень»).
     scenes: Vec<files::Level>,
     /// Когда последний раз перечитывали список уровней.
@@ -1606,8 +1662,37 @@ impl Editor {
             debug: debug.as_ref(),
         };
         let input = state.take_egui_input(window);
+        note_keys(&input);
+        // Проверка ловли ошибок (CI): REYVEC_EDITOR_BREAK=tab — ошибка во вкладке «Мир»
+        // через 2 с, =crash — падение всего редактора через 2 с.
+        let break_at = std::env::var("REYVEC_EDITOR_BREAK")
+            .ok()
+            .filter(|_| self.start.elapsed().as_secs_f64() > 2.0 && !self.broke);
+        if break_at.as_deref() == Some("crash") {
+            panic!("падение нарочно (REYVEC_EDITOR_BREAK=crash)");
+        }
+        let break_tab = break_at.as_deref() == Some("tab");
+        self.broke |= break_tab;
         let editor_ui = &mut self.ui;
-        let out = self.egui_ctx.run_ui(input, |ui| editor_ui.draw(ui, &info));
+        let out = self.egui_ctx.run_ui(input, |ui| {
+            // Ошибка внутри вкладки не роняет редактор: вкладка встаёт с плашкой.
+            if let Err(e) = journal::guard(|| {
+                if break_tab {
+                    panic!("ошибка нарочно (REYVEC_EDITOR_BREAK=tab)");
+                }
+                editor_ui.draw(ui, &info)
+            }) {
+                editor_ui.tab_failed(e);
+            }
+            editor_ui.notices(ui);
+        });
+        for ev in &out.platform_output.events {
+            if let egui::output::OutputEvent::Clicked(w) = ev
+                && let Some(label) = w.label.as_deref().filter(|l| !l.is_empty())
+            {
+                journal::note(format!("[{}] «{label}»", self.ui.workspace_name()));
+            }
+        }
         self.endless = ui::take_endless_drag(&self.egui_ctx);
         state.handle_platform_output(window, out.platform_output);
         let primitives = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);

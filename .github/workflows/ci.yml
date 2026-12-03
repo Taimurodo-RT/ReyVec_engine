@@ -285,6 +285,15 @@ jobs:
       - name: Editor tab tour with validation
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --validation --tour --seconds 8
+      # Ловля ошибок: ошибка во вкладке не роняет редактор, падение пишет отчёт.
+      - name: Editor survives a tab error and reports a crash
+        run: |
+          REYVEC_EDITOR_BREAK=tab xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --seconds 5
+          rm -f target/debug/reyvec-editor-crash*.log
+          if REYVEC_EDITOR_BREAK=crash xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --seconds 6; then
+            echo "редактор должен был упасть"; exit 1
+          fi
+          grep -q "Где в коде" target/debug/reyvec-editor-crash-new.log
       # Проводник «Ассетов» (Э.1): уровень под ним замирает, снимок — в лог.
       - name: Editor assets explorer with validation, snapshot
         run: |

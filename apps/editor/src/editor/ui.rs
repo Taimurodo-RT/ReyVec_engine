@@ -349,6 +349,10 @@ pub(crate) struct Info<'a> {
 pub(crate) struct EditorUi {
     /// Окно «Проекты» (П.1).
     pub(crate) projects: Option<projects::ProjectsScreen>,
+    /// Вкладка, которая остановилась из-за ошибки: её номер и текст ошибки.
+    failed: Option<(usize, String)>,
+    /// Отчёт о падении в прошлый раз и где он лежит (показать окном).
+    pub(crate) last_crash: Option<(String, PathBuf)>,
     workspace: usize,
     /// Открытая вкладка каждой области каждого пространства.
     tabs: Vec<[usize; 3]>,
@@ -516,6 +520,129 @@ impl EditorUi {
             story: super::story_ui::StoryUi::default(),
             data: super::data_ui::DataUi::default(),
             screens: super::ui_screens::UiScreens::default(),
+            failed: None,
+            last_crash: None,
+        }
+    }
+
+    /// Имя открытого пространства (для журнала действий).
+    pub(crate) fn workspace_name(&self) -> &'static str {
+        WORKSPACES[self.workspace].name
+    }
+
+    /// Во вкладке случилась ошибка: уйти из неё на соседнюю и показать плашку.
+    pub(crate) fn tab_failed(&mut self, error: String) {
+        let name = self.workspace_name();
+        tracing::error!(
+            "Вкладка «{name}» остановилась: {error}\nПоследние действия (время UTC):\n  {}",
+            super::journal::actions().join("\n  ")
+        );
+        super::journal::note(format!("ошибка во вкладке «{name}»"));
+        self.push_log(vec![(
+            BAD,
+            format!("Вкладка «{name}» остановилась из-за ошибки: {error}"),
+        )]);
+        self.failed = Some((self.workspace, error));
+        self.open_workspace(if name == "Мир" {
+            ASSETS_WORKSPACE
+        } else {
+            "Мир"
+        });
+    }
+
+    /// Окна поверх всего: вкладка с ошибкой, падение в прошлый раз.
+    pub(crate) fn notices(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if let Some((ws, error)) = self.failed.clone() {
+            let name = WORKSPACES[ws].name;
+            let resettable = matches!(name, STORY_WORKSPACE | DATA_WORKSPACE | UI_WORKSPACE);
+            let mut close = false;
+            egui::Modal::new(egui::Id::unique("tab-failed")).show(&ctx, |ui| {
+                ui.set_width(560.0);
+                ui.label(
+                    RichText::new(format!("Вкладка «{name}» остановилась"))
+                        .size(FONT_TITLE)
+                        .color(TEXT),
+                );
+                ui.label(
+                    RichText::new(
+                        "В ней случилась ошибка. Остальной редактор работает, записанные \
+                         файлы целы. Что случилось и последние действия — в \
+                         reyvec-editor.log рядом с программой: пришлите его.",
+                    )
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(GAP_M);
+                ui.label(RichText::new(&error).monospace().color(BAD));
+                ui.add_space(GAP_M);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Вернуться во вкладку")
+                        .on_hover_text("Открыть её как была: ошибка может повториться")
+                        .clicked()
+                    {
+                        self.workspace = ws;
+                        close = true;
+                    }
+                    if resettable
+                        && ui
+                            .button("Сбросить вкладку")
+                            .on_hover_text("Открыть её начисто: незаписанные правки в ней пропадут")
+                            .clicked()
+                    {
+                        match name {
+                            STORY_WORKSPACE => self.story = Default::default(),
+                            DATA_WORKSPACE => self.data = Default::default(),
+                            _ => self.screens = Default::default(),
+                        }
+                        self.workspace = ws;
+                        close = true;
+                    }
+                    if ui.button("Закрыть").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if close {
+                self.failed = None;
+            }
+        }
+        if let Some((report, path)) = self.last_crash.clone() {
+            let mut close = false;
+            egui::Modal::new(egui::Id::unique("last-crash")).show(&ctx, |ui| {
+                ui.set_width(640.0);
+                ui.label(
+                    RichText::new("В прошлый раз редактор упал")
+                        .size(FONT_TITLE)
+                        .color(TEXT),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Что случилось, где в коде и ваши последние действия записаны в {}. \
+                         Пришлите этот файл — по нему ошибку можно найти и закрыть тестом. \
+                         Автосохранение уровня предложит вернуть несохранённые правки.",
+                        path.display()
+                    ))
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(GAP_M);
+                let short: String = report.lines().take(40).collect::<Vec<_>>().join("\n");
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| ui.label(RichText::new(short).monospace().small()));
+                ui.add_space(GAP_M);
+                ui.horizontal(|ui| {
+                    if ui.button("Скопировать отчёт").clicked() {
+                        ui.ctx().copy_text(report.clone());
+                    }
+                    if ui.button("Понятно").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if close {
+                self.last_crash = None;
+            }
         }
     }
 
