@@ -100,6 +100,9 @@ pub(crate) enum Action {
     EndEdit,
     /// Записать сцену в файл (Ctrl+S).
     Save,
+    /// Выбор на плашке «файл уровня поменяли в другом месте» (К.1б): `true` — взять с
+    /// диска, `false` — оставить своё.
+    LevelConflict(bool),
     Undo,
     Redo,
     /// Поставить камеру (кнопка F — показать выбранный предмет).
@@ -341,6 +344,9 @@ pub(crate) struct Info<'a> {
     pub shape_in_assets: bool,
     /// Показ логики и физики во время игры (Л.7): что нарисовать поверх сцены.
     pub debug: Option<&'a reyvec_app::for_editor::DebugFrame>,
+    /// Файл открытого уровня поменяли в другом месте, а в «Мире» есть несохранённые
+    /// правки (К.1б): имя файла для плашки над сценой.
+    pub level_conflict: Option<&'a str>,
     /// Клавиши героя из настроек игрока: «Управление» «Логики» (Л.6).
     pub controls: Option<&'a reyvec_app::for_editor::Controls>,
 }
@@ -971,6 +977,11 @@ impl EditorUi {
                 .show(ui, |ui| self.area(ui, ws, Side::Bottom, info));
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.scene_view(ui, info));
+        if let (Some(name), Some(rect)) = (info.level_conflict, self.viewport)
+            && WORKSPACES[self.workspace].name != UI_WORKSPACE
+        {
+            self.level_conflict_banner(&ctx, rect, name);
+        }
         if info.frameless && !info.maximized {
             self.window_edges(&ctx);
         }
@@ -3934,6 +3945,26 @@ impl EditorUi {
         }
     }
 
+    /// Плашка над сценой: файл уровня поменяли в другом месте, а здесь есть правки.
+    fn level_conflict_banner(&mut self, ctx: &egui::Context, rect: Rect, name: &str) {
+        let width = (rect.width() - 2.0 * GAP_M).max(200.0);
+        let text = format!(
+            "Уровень «{name}» поменяли в другом месте (другая вкладка или программа), \
+             а здесь есть несохранённые правки. Пока не выберешь, Ctrl+S его не запишет."
+        );
+        let choice = egui::Area::new(egui::Id::unique("level-disk-conflict"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min + vec2(GAP_M, GAP_M))
+            .show(ctx, |ui| {
+                ui.set_max_width(width);
+                super::disk_watch::conflict_banner(ui, &text)
+            })
+            .inner;
+        if let Some(take) = choice {
+            self.actions.push(Action::LevelConflict(take));
+        }
+    }
+
     fn scene_view(&mut self, ui: &mut Ui, info: &Info) {
         // «Интерфейс» показывает экран игры, даже когда открыт 3D-уровень или модель:
         // иначе в окне был уровень, а панели писали «Проект не открыт».
@@ -6705,6 +6736,7 @@ mod tests {
             frame_ms: 6.9,
             gpu_ms: Some(1.2),
             adapter: "Тестовая видеокарта",
+            level_conflict: None,
             scene,
             scene_name: "first-room.ron",
             error: None,

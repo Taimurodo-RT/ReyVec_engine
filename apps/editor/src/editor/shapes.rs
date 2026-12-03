@@ -427,6 +427,31 @@ impl ShapeView {
         Ok(())
     }
 
+    /// Файл уровня 3D поменяли в другом месте, пока здесь есть несохранённые правки (К.1б).
+    /// Смотрит не чаще [`CHECK_EVERY`]; ответ — текст с диска (о нём скажут один раз).
+    pub(crate) fn changed_under_edits(&mut self) -> Option<String> {
+        if self.checked.elapsed() < CHECK_EVERY || !self.dirty() {
+            return None;
+        }
+        self.checked = Instant::now();
+        let now = modified(&self.path);
+        if now == self.modified {
+            return None;
+        }
+        self.modified = now;
+        let disk = std::fs::read_to_string(&self.path).ok()?;
+        (disk != self.saved).then_some(disk)
+    }
+
+    /// Взять текст уровня с диска вместо своих правок («Взять с диска» на плашке).
+    /// Ответ — как у [`ShapeView::load`].
+    pub(crate) fn take_disk(&mut self, text: String) -> Option<String> {
+        self.saved.clone_from(&text);
+        self.text = text;
+        self.modified = modified(&self.path);
+        self.rebuild()
+    }
+
     /// Сохранили ли файл модели с прошлого чтения (смотрит не чаще [`CHECK_EVERY`]). Пока
     /// есть несохранённые правки, файл с диска не берётся: правки важнее.
     pub(crate) fn changed(&mut self) -> bool {
