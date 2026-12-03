@@ -103,7 +103,7 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
             Template::Empty => super::files::NEW_SCENE,
             Template::Hero => HERO_SCENE,
         };
-        std::fs::write(dir.join("scenes").join(FIRST_SCENE), scene)?;
+        crate::editor::disk::write(dir.join("scenes").join(FIRST_SCENE), scene)?;
         let file = ProjectFile {
             name: name.to_owned(),
             first_scene: Some(format!("scenes/{FIRST_SCENE}")),
@@ -111,7 +111,7 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
         };
         let text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())
             .map_err(std::io::Error::other)?;
-        std::fs::write(
+        crate::editor::disk::write(
             dir.join(FILE),
             format!("// Проект ReyVec. Имя и первую сцену можно поменять здесь.\n{text}\n"),
         )
@@ -189,7 +189,7 @@ impl Recent {
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(path, text));
+            .and_then(|()| crate::editor::disk::write(path, text));
         if let Err(e) = written {
             tracing::warn!("Список проектов не записан в «{}»: {e}", path.display());
         }

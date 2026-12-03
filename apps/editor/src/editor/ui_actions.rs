@@ -157,7 +157,8 @@ pub(crate) fn add_function(dir: &Path, screen_file: &str, name: &str) -> Result<
         format!("{old}\n")
     };
     let text = format!("{head}\nfunction {name}()\n    ui.log(\"{name}\")\nend\n");
-    std::fs::write(&path, text).map_err(|e| format!("не записать {}: {e}", path.display()))?;
+    crate::editor::disk::write(&path, text)
+        .map_err(|e| format!("не записать {}: {e}", path.display()))?;
     Ok(path)
 }
 

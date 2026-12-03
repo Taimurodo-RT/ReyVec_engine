@@ -396,7 +396,7 @@ impl ShapeView {
     /// как у [`ShapeView::load`]. Не записалось — текст остаётся прежним, ошибка в
     /// [`ShapeView::error`].
     pub(crate) fn write(&mut self, text: &str) -> Option<String> {
-        if let Err(e) = std::fs::write(&self.path, text) {
+        if let Err(e) = crate::editor::disk::write(&self.path, text) {
             self.error = Some(format!("не записать файл: {e}"));
             return None;
         }
@@ -420,7 +420,8 @@ impl ShapeView {
 
     /// Записать правки в файл (Ctrl+S).
     pub(crate) fn save(&mut self) -> Result<(), String> {
-        std::fs::write(&self.path, &self.text).map_err(|e| format!("не записать файл: {e}"))?;
+        crate::editor::disk::write(&self.path, &self.text)
+            .map_err(|e| format!("не записать файл: {e}"))?;
         self.saved.clone_from(&self.text);
         self.modified = modified(&self.path);
         Ok(())

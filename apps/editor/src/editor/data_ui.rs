@@ -278,7 +278,7 @@ impl DataUi {
             let res = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, write_table(t)));
+                .and_then(|()| crate::editor::disk::write(&path, write_table(t)));
             if let Err(e) = res {
                 self.out
                     .push(DataOut::Log(BAD, format!("Данные: не записать {rel}: {e}")));

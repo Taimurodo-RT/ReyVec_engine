@@ -485,7 +485,7 @@ impl SceneDoc {
         let Some(path) = &self.path else {
             return Err("встроенный пример некуда сохранить".into());
         };
-        std::fs::write(path, &self.text).map_err(|e| e.to_string())?;
+        crate::editor::disk::write(path, &self.text).map_err(|e| e.to_string())?;
         self.saved = self.text.clone();
         Ok(())
     }

@@ -24,6 +24,7 @@ mod convert;
 mod cost;
 mod data_ui;
 mod dialog_graph;
+mod disk;
 mod disk_watch;
 mod doc;
 mod endless;
@@ -1224,7 +1225,7 @@ impl Editor {
                     return;
                 };
                 let path = files::new_scene_path(dir);
-                match std::fs::write(&path, files::NEW_SCENE) {
+                match crate::editor::disk::write(&path, files::NEW_SCENE) {
                     Ok(()) => self.open_level(path, false),
                     Err(e) => tracing::warn!("Не создать сцену «{}»: {e}", path.display()),
                 }
@@ -1374,8 +1375,8 @@ impl Editor {
             file = dir.join(format!("{base} {k}.ron"));
             k += 1;
         }
-        let written =
-            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, format!("{text}\n")));
+        let written = std::fs::create_dir_all(&dir)
+            .and_then(|()| crate::editor::disk::write(&file, format!("{text}\n")));
         match written {
             Ok(()) => {
                 tracing::info!("Заготовка записана: {}", file.display());

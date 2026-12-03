@@ -145,7 +145,7 @@ impl CodeEditor {
                 self.name()
             ));
         }
-        std::fs::write(&self.path, &self.text)
+        crate::editor::disk::write(&self.path, &self.text)
             .map_err(|e| format!("Скрипт «{}» не сохранён: {e}", self.name()))?;
         self.saved = self.text.clone();
         let note = match &self.problem {

@@ -1010,7 +1010,7 @@ impl UiScreens {
             }
             return;
         }
-        let res = std::fs::write(&path, &text);
+        let res = crate::editor::disk::write(&path, &text);
         if let Some(t) = self.text.as_mut() {
             match res {
                 Ok(()) => {
@@ -2665,7 +2665,8 @@ impl UiScreens {
         if old == text {
             return Ok(());
         }
-        std::fs::write(&path, &text).map_err(|e| format!("Не записать {}: {e}", path.display()))?;
+        crate::editor::disk::write(&path, &text)
+            .map_err(|e| format!("Не записать {}: {e}", path.display()))?;
         open.undo.push(old);
         open.redo.clear();
         if open.undo.len() > UNDO {
@@ -2700,7 +2701,7 @@ impl UiScreens {
         let done = edit_text(&src, edits, pos);
         match done {
             Ok(out) if out == src => {}
-            Ok(out) => match std::fs::write(&path, &out) {
+            Ok(out) => match crate::editor::disk::write(&path, &out) {
                 Ok(()) => {
                     open.undo.push(src);
                     open.redo.clear();
@@ -2737,7 +2738,7 @@ impl UiScreens {
         };
         let path = Self::path_of(open);
         let now = std::fs::read_to_string(&path).unwrap_or_default();
-        match std::fs::write(&path, &old) {
+        match crate::editor::disk::write(&path, &old) {
             Ok(()) => {
                 let to = if back { &mut open.redo } else { &mut open.undo };
                 to.push(now);
@@ -4503,7 +4504,7 @@ fn new_file(project: &Path, folder: &str, name: &str) -> Result<(PathBuf, String
         return Err(format!("Файл {} уже есть", ui_path(folder, &file)));
     }
     std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(dir.join(&file), NEW_FILE))
+        .and_then(|()| crate::editor::disk::write(dir.join(&file), NEW_FILE))
         .map_err(|e| format!("Файл не создан: {e}"))?;
     Ok((dir, file))
 }

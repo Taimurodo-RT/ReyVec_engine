@@ -43,7 +43,7 @@ pub(super) fn save_key(key: &str) -> Result<(), String> {
     let p = key_path();
     p.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&p, key.trim()))
+        .and_then(|()| crate::editor::disk::write(&p, key.trim()))
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -76,7 +76,7 @@ pub(super) fn save_marks(path: &Path, marks: &BTreeSet<String>) -> Result<(), St
         }
         path.parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(path, text))
+            .and_then(|()| crate::editor::disk::write(path, text))
     };
     res.map_err(|e| format!("{}: {e}", path.display()))
 }

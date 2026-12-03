@@ -446,7 +446,7 @@ impl StoryUi {
             let res = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, text));
+                .and_then(|()| crate::editor::disk::write(&path, text));
             if let Err(e) = res {
                 self.out
                     .push((BAD, format!("Сюжет: не записать {rel}: {e}")).into());
@@ -546,7 +546,7 @@ impl StoryUi {
             if n == 0 {
                 continue;
             }
-            match std::fs::write(path, fixed) {
+            match crate::editor::disk::write(path, fixed) {
                 Ok(()) => {
                     in_scripts += n;
                     files += 1;
