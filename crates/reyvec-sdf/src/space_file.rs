@@ -495,6 +495,10 @@ pub struct TerrainEntry {
     /// Текущая вода (10.20): родники, реки, пруды высотным полем над землёй.
     #[serde(default)]
     pub flow: Option<reyvec_terrain::FlowDesc>,
+    /// Эрозия (10.23): при сборке мира дождь размывает склоны, режет русла и намывает
+    /// песок в низинах.
+    #[serde(default)]
+    pub erosion: Option<reyvec_terrain::ErosionDesc>,
 }
 
 /// Слой земли: материал файла там, где высота от `above` до `below`, а наклон (градусы)
@@ -563,6 +567,19 @@ impl SceneTerrain {
         }
         let mut map = reyvec_terrain::HeightMap::new(&entry.land, rules)
             .map_err(|e| format!("земля: {e}"))?;
+        if let Some(e) = &entry.erosion {
+            let sand = match &e.sand {
+                Some(name) => Some(
+                    entry
+                        .layers
+                        .iter()
+                        .position(|l| &l.material == name)
+                        .ok_or_else(|| format!("эрозия: материала «{name}» нет среди слоёв"))?,
+                ),
+                None => None,
+            };
+            reyvec_terrain::erode(&mut map, e, sand, entry.water.as_ref().map(|w| w.level))?;
+        }
         for (i, p) in entry.paint.iter().enumerate() {
             let Some(layer) = entry.layers.iter().position(|l| l.material == p.material) else {
                 return Err(format!(
@@ -2435,6 +2452,42 @@ mod tests {
         // Сцена без земли правку не берёт.
         let mut empty = SpaceScene::parse(EXAMPLE).unwrap();
         assert!(!empty.edit_terrain(&crater));
+    }
+
+    /// 10.23: «Долина» размыта дождём при сборке: склоны изрезаны, низины засыпаны
+    /// песком, без строки `erosion` — та же земля без размыва.
+    #[test]
+    fn valley_is_eroded_on_load() {
+        let text = include_str!("../../../scenes/3d/valley.ron");
+        let plain: String = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("erosion:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let eroded = SpaceScene::parse(text).unwrap();
+        let raw = SpaceScene::parse(&plain).unwrap();
+        let (a, b) = (eroded.terrain().unwrap(), raw.terrain().unwrap());
+        let [w, h] = a.points();
+        let (mut lower, mut higher, mut sand) = (0, 0, 0);
+        let sand_layer = 0;
+        for j in (0..h).step_by(4) {
+            for i in (0..w).step_by(4) {
+                let d = a.point(i as isize, j as isize) - b.point(i as isize, j as isize);
+                lower += usize::from(d < -0.05);
+                higher += usize::from(d > 0.05);
+                sand += usize::from(a.mask(i, j) == sand_layer as u8 + 1);
+            }
+        }
+        let n = (w / 4) * (h / 4);
+        assert!(
+            lower > n / 10 && higher > n / 10,
+            "ниже {lower}, выше {higher} из {n}"
+        );
+        assert!(sand > n / 50, "песка {sand} из {n}");
+        // Песок — материал земли там, где намыло.
+        let bad = text.replace("sand: \"песок\"", "sand: \"глина\"");
+        let err = SpaceScene::parse(&bad).unwrap_err();
+        assert!(err.contains("глина"), "{err}");
     }
 
     #[test]

@@ -314,6 +314,20 @@ impl HeightMap {
         changed
     }
 
+    /// Материал одной точки: правило `layer` (`None` — снова по правилам).
+    pub fn set_layer(&mut self, gi: usize, gj: usize, layer: Option<usize>) {
+        let [w, h] = self.points();
+        if gi >= w || gj >= h {
+            return;
+        }
+        let m = layer.map_or(0, |l| (l.min(254) + 1) as u8);
+        let (c, k) = self.index(gi, gj);
+        if self.mask[c][k] != m {
+            self.mask[c][k] = m;
+            self.mark(gi, gj);
+        }
+    }
+
     /// Точки сетки ближе `radius` к (x, z).
     pub(crate) fn points_near(&self, x: f32, z: f32, radius: f32) -> Vec<(usize, usize)> {
         let [w, h] = self.points();
