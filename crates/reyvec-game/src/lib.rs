@@ -13,8 +13,9 @@
 //!   тряска при попадании (6.5).
 //! - [`anim`]: анимация героя из костей (6.8): позы по состоянию тела и удара, плавные
 //!   переходы, события анимации (шаг ноги — звук и пыль).
-//! - [`physics`]: твёрдые тела на `rapier2d` (6.10): ящики, мяч, обломки; герой и
-//!   враги для физики — кинематические тела, которые расталкивают ящики.
+//! - [`physics`], [`physics3d`], [`space`]: физика из службы `reyvec-physics` (Д.5),
+//!   здесь только старые пути к ней. Герой и враги для физики — кинематические тела,
+//!   которые расталкивают ящики.
 //! - [`Aabb`]: прямоугольник столкновений. Персонаж движется по осям по очереди и
 //!   останавливается ровно у ближайшей стены на пути, поэтому не проскакивает тонкие
 //!   стены даже на большой скорости.
@@ -22,13 +23,10 @@
 pub mod anim;
 pub mod combat;
 pub mod controller;
-pub mod debug_view;
-pub mod form;
 pub mod input;
-pub mod obstacle;
-pub mod physics;
-pub mod physics3d;
-pub mod space;
+// Физика — своя служба `reyvec-physics` (Д.5); старые пути `reyvec_game::physics` и др.
+// остаются, чтобы мир и программы не менять разом.
+pub use reyvec_physics::{debug_view, form, obstacle, physics, physics3d, space};
 
 pub use anim::{Animator, BonePose, Clip, Pose, Rig};
 pub use combat::{AttackTuning, Dummy, Fighter, Health, Hurt};
@@ -36,7 +34,7 @@ pub use controller::{Body, Collider, Intent, StepEvents, Swim, Tuning};
 pub use form::Form;
 pub use input::{Action, GAME_ACTIONS, InputFrame, InputReader, InputShared};
 pub use obstacle::{Obstacle, ObstacleShape};
-pub use rapier2d::parry::shape::SharedShape;
+pub use reyvec_physics::SharedShape;
 pub use space::{Filter, Hit, Space, Surface, layer};
 
 pub use reyvec_frame::Aabb;

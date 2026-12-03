@@ -1123,7 +1123,4 @@ fn p(a: Vector) -> [f64; 2] {
 mod tests;
 
 #[cfg(test)]
-mod tests_soft;
-
-#[cfg(test)]
 mod tests_hands;

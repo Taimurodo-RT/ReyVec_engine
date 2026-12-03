@@ -1,6 +1,6 @@
 [package]
 name = "reyvec-game"
-description = "ReyVec: игровые системы 2D: ввод, контроллер персонажа платформера, столкновения."
+description = "ReyVec: игровые системы 2D: ввод, контроллер персонажа платформера, бой, анимация."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 reyvec-frame.workspace = true
+reyvec-physics.workspace = true
 rapier2d = { version = "0.36", features = ["debug-render"] }
 rapier3d = { version = "0.36", features = ["debug-render"] }
 ron.workspace = true
