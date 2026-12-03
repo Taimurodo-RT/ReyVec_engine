@@ -3,25 +3,13 @@
 //!
 //! Раньше всё это жило в графике (`Demo` в `reyvec-gpu`). Теперь графика держит только
 //! то, что рисует, — описание сцены [`SpaceScene`], — и каждый кадр берёт у игры места
-//! предметов, правки земли и карту воды ([`Frame3`]).
+//! предметов, правки земли и карту воды ([`SpaceMotion`]).
 
-use std::sync::Arc;
-
-use reyvec_sdf::{ObjectPlace, SpaceScene};
-use reyvec_terrain::{TerrainEdit, TerrainRays};
+use reyvec_sdf::{SpaceMotion, SpaceScene};
+use reyvec_terrain::TerrainEdit;
 
 use crate::space_logic::SpaceLogic;
 use crate::space_physics::{Event3, SpaceDebug, SpacePhysics, SpacePhysicsStats};
-
-/// Что игра отдаёт к кадру сцены «3D».
-pub struct Frame3 {
-    /// Места тел и деталей на время кадра.
-    pub places: Vec<ObjectPlace>,
-    /// Правки земли из скриптов с прошлого кадра: графика повторяет их у себя.
-    pub terrain_edits: Vec<TerrainEdit>,
-    /// Последняя карта верха текущей воды (10.20).
-    pub flow: Option<Arc<TerrainRays>>,
-}
 
 /// Игра сцены «3D»: поток физики и логики, если в сцене есть тела (или человечек
 /// попросил мир столкновений), и ошибка последнего файла.
@@ -100,10 +88,10 @@ impl Game3d {
 
     /// Время сцены `time` (с): поток шагает, пока не догонит его (стоп-кадр и
     /// замедление — тоже по нему). Без физики — `None`, графика рисует сцену из файла.
-    pub fn frame(&self, time: f32) -> Option<Frame3> {
+    pub fn frame(&self, time: f32) -> Option<SpaceMotion> {
         let logic = self.logic.as_ref()?;
         logic.set_clock(f64::from(time));
-        Some(Frame3 {
+        Some(SpaceMotion {
             terrain_edits: logic.take_terrain_edits(),
             places: logic.places(f64::from(time)),
             flow: logic.flow(),

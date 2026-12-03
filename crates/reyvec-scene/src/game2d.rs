@@ -14,76 +14,17 @@
 //!   кадр повторяемый.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
+pub use reyvec_frame::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 use reyvec_game::{Action, Body, InputFrame};
 use reyvec_vector::ShapeLibrary;
 
 use crate::{
-    GameActionDesc, GameEvent, LoadJob, LoadResult, Loader, Pointer, STEP, Scene, SceneFile,
-    SceneLogic, SceneWorld, ShapeCache,
+    GameActionDesc, LoadJob, LoadResult, Loader, Pointer, STEP, Scene, SceneFile, SceneLogic,
+    SceneWorld, ShapeCache,
 };
-
-/// Нажатие в сценарии без окна: в момент `at` (секунды сцены) действие нажато или
-/// отпущено.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlayInput {
-    pub at: f64,
-    pub action: Action,
-    pub down: bool,
-}
-
-impl PlayInput {
-    /// Держать `action` от `from` до `to`.
-    pub fn hold(action: Action, from: f64, to: f64) -> [Self; 2] {
-        [
-            Self {
-                at: from,
-                action,
-                down: true,
-            },
-            Self {
-                at: to,
-                action,
-                down: false,
-            },
-        ]
-    }
-}
-
-/// Сценарий игры для кадров без окна: герой встаёт в `start`, нажатия идут по времени.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PlayScript {
-    pub start: Option<[f64; 2]>,
-    pub inputs: Vec<PlayInput>,
-}
-
-/// Один шаг логики по сценарию: когда кончился, сколько длился, события мира после
-/// него и где герой. По ним графика шагает частицы вместе с логикой.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlayStep {
-    pub time: f64,
-    pub dt: f32,
-    pub events: Vec<(u64, GameEvent)>,
-    pub player: Option<[f64; 2]>,
-}
-
-/// Новый мир принят.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Accepted {
-    /// Другой файл сцены (а не правка того же): прежнее состояние не переносится.
-    pub fresh: bool,
-    /// Номер мира, который рисовался до этого.
-    pub old_generation: u64,
-}
-
-/// Чем закончилась загрузка файла сцены в фоне — для строки «Загрузка» на панели.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SceneLoadTime {
-    pub shapes: usize,
-    pub background_ms: f64,
-    pub frame_ms: f64,
-}
 
 /// Сценарий в работе.
 struct PlayState {
@@ -97,7 +38,7 @@ struct PlayState {
 #[derive(Default)]
 pub struct Game2d {
     /// Последний снимок: его рисует графика.
-    scene: Scene,
+    scene: Arc<Scene>,
     /// Готовые формы фигур сцены: одна форма режется один раз.
     shapes: ShapeCache,
     /// Ошибка последнего сохранения файла (рисуется прошлая сцена).
@@ -193,9 +134,7 @@ impl Game2d {
     pub fn poll(&mut self, library: &mut ShapeLibrary) -> Option<Accepted> {
         let mut accepted = None;
         while let Some(done) = self.loader.as_mut().and_then(Loader::poll) {
-            let LoadResult::Scene(result) = done.result else {
-                continue;
-            };
+            let LoadResult::Scene(result) = done.result;
             if Some(done.job) != self.job {
                 continue;
             }
@@ -281,7 +220,7 @@ impl Game2d {
         if let Some(logic) = &self.logic {
             // Выкопанная земля (10.7): нарезанные логикой фигуры — в набор.
             logic.exchange_shapes(library);
-            self.scene = logic.frame(Instant::now());
+            self.scene = Arc::new(logic.frame(Instant::now()));
             // Первый снимок, где логика уже взяла нажатие: замер задержки.
             let stamp = self.scene.input_stamp;
             if stamp != 0 && stamp != self.seen_press {
@@ -299,7 +238,7 @@ impl Game2d {
             if let Some(world) = self.world.as_mut() {
                 world.update_at(f64::from(time));
                 world.exchange_shapes(library);
-                self.scene = world.snapshot();
+                self.scene = Arc::new(world.snapshot());
             }
             Vec::new()
         }
@@ -342,7 +281,7 @@ impl Game2d {
                 player: world.player_body().map(|b| b.pos),
             });
         }
-        self.scene = world.snapshot();
+        self.scene = Arc::new(world.snapshot());
         steps
     }
 
@@ -351,9 +290,14 @@ impl Game2d {
         &self.scene
     }
 
+    /// Последний снимок без копирования: графика держит его до следующего кадра.
+    pub fn shared_scene(&self) -> Arc<Scene> {
+        self.scene.clone()
+    }
+
     /// Снимок для проверок, которые правят его перед рисованием.
     pub fn scene_mut(&mut self) -> &mut Scene {
-        &mut self.scene
+        Arc::make_mut(&mut self.scene)
     }
 
     /// Идёт сценарий без окна.

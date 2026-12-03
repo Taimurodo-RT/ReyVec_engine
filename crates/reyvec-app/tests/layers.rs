@@ -45,6 +45,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-ui",
             "reyvec-sdf",
             "reyvec-terrain",
+            "reyvec-frame",
         ],
     ),
     // 2. Мир игры: собирает службы, но не графику и не звук.
@@ -102,14 +103,11 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
 ];
 
 /// Связи, которые нарушают карту сейчас: (кто, от кого, в каком шаге уходит).
-const TEMPORARY: &[(&str, &str, &str)] = &[
-    ("reyvec-gpu", "reyvec-scene", "Д.3: игра выходит из графики"),
-    (
-        "reyvec-sdf",
-        "reyvec-terrain",
-        "Д.5: файл сцены 3D переезжает в мир",
-    ),
-];
+const TEMPORARY: &[(&str, &str, &str)] = &[(
+    "reyvec-sdf",
+    "reyvec-terrain",
+    "Д.5: файл сцены 3D переезжает в мир",
+)];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

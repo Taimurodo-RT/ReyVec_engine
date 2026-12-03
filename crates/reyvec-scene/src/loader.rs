@@ -1,4 +1,4 @@
-//! Загрузка в фоне (этап 5.4).
+//! Загрузка файла сцены в фоне (этап 5.4).
 //!
 //! Тяжёлая часть любой загрузки — разбор файла и нарезка кривых на треугольники. Ей не
 //! нужен ни набор фигур, ни видеокарта, поэтому она идёт в своём потоке «загрузка»:
@@ -14,16 +14,11 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use reyvec_motif::{MorphFile, load_morph_file};
-use reyvec_sdf::layer_bake::{BakeStats, LayerBake};
-use reyvec_sdf::layer_field::LayerField;
-use reyvec_svg::{SvgDrawing, SvgOptions, load_svg};
-use reyvec_vector::{DetailJob, PreparedDetail, ShapeBatch, ShapeTrash, Tessellator};
+use reyvec_vector::Tessellator;
 
 use crate::{PreparedScene, SceneError, SceneFile};
 
@@ -37,48 +32,12 @@ pub enum LoadJob {
         dir: Option<PathBuf>,
         known: HashSet<String>,
     },
-    /// Рисунок SVG.
-    Svg {
-        name: String,
-        data: Arc<[u8]>,
-        options: SvgOptions,
-    },
-    /// Перетекающие фигуры Motif (`*.reyvec.json`).
-    Motif { name: String, data: Arc<[u8]> },
-    /// Уровни детализации (`ShapeLibrary::detail_job`).
-    Details(Vec<DetailJob>),
-    /// Память удалённых фигур (5.5б): освободить здесь, а не в кадре.
-    Discard(ShapeTrash),
-    /// Поле уровня 2.5D-вида (7.18в): неподвижные фигуры и твёрдое в одно поле.
-    /// `ticket` — номер запроса у того, кто просил (вернётся с результатом).
-    LevelField { ticket: u64, bake: Box<LayerBake> },
 }
 
 /// Что получилось.
 pub enum LoadResult {
     /// В коробке: готовая сцена много больше остальных ответов.
     Scene(Box<Result<PreparedScene, SceneError>>),
-    /// Рисунок и его фигуры. Номера фигур в рисунке — номера в пачке: после
-    /// `ShapeLibrary::append` их сдвигают через `SvgDrawing::offset_shapes`.
-    Svg {
-        name: String,
-        result: Result<(SvgDrawing, ShapeBatch), String>,
-    },
-    /// Как у SVG: номера сдвигаются через `MorphFile::offset_shapes`.
-    Motif {
-        name: String,
-        result: Result<(MorphFile, ShapeBatch), String>,
-    },
-    /// Готовые уровни (не получившиеся пропущены и записаны в журнал).
-    Details(Vec<PreparedDetail>),
-    /// Сколько удалённых фигур освобождено.
-    Discarded(usize),
-    /// Запечённое поле уровня по запросу `ticket`; `None` — фигур нет или запекание
-    /// отменено.
-    LevelField {
-        ticket: u64,
-        result: Option<Box<(LayerField, BakeStats)>>,
-    },
 }
 
 /// Готовое задание.
@@ -184,40 +143,5 @@ fn run(job: LoadJob, tessellator: Tessellator) -> LoadResult {
             tessellator,
             &known,
         ))),
-        LoadJob::Svg {
-            name,
-            data,
-            options,
-        } => {
-            let mut batch = ShapeBatch::new(tessellator);
-            let result = load_svg(&data, &mut batch, options)
-                .map(|d| (d, batch))
-                .map_err(|e| e.to_string());
-            LoadResult::Svg { name, result }
-        }
-        LoadJob::Motif { name, data } => {
-            let mut batch = ShapeBatch::new(tessellator);
-            let result = load_morph_file(&data, &mut batch)
-                .map(|f| (f, batch))
-                .map_err(|e| e.to_string());
-            LoadResult::Motif { name, result }
-        }
-        LoadJob::Discard(trash) => LoadResult::Discarded(trash.len()),
-        LoadJob::LevelField { ticket, bake } => LoadResult::LevelField {
-            ticket,
-            result: bake.run().map(Box::new),
-        },
-        LoadJob::Details(jobs) => LoadResult::Details(
-            jobs.into_iter()
-                .filter_map(|job| {
-                    let (id, level) = (job.id(), job.level());
-                    job.run()
-                        .map_err(|e| {
-                            tracing::warn!("уровень детализации {level} фигуры {}: {e}", id.0);
-                        })
-                        .ok()
-                })
-                .collect(),
-        ),
     }
 }

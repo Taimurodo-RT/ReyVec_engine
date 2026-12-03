@@ -11,80 +11,14 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
-/// Действие игрока.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Action {
-    Left,
-    Right,
-    Up,
-    Down,
-    Jump,
-    Dash,
-    /// Удар (6.5).
-    Attack,
-    /// Взять, бросить (9.6в): поднять лёгкий предмет и бросить его, тяжёлый тянуть.
-    Grab,
-    /// Сменить героя (9.13б): управление переходит к следующему герою сцены.
-    Switch,
-}
+pub use reyvec_frame::{Action, GAME_ACTIONS};
 
-impl Action {
-    pub const ALL: [Self; 9] = [
-        Self::Left,
-        Self::Right,
-        Self::Up,
-        Self::Down,
-        Self::Jump,
-        Self::Dash,
-        Self::Attack,
-        Self::Grab,
-        Self::Switch,
-    ];
-
-    /// Название для меню.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Left => "Влево",
-            Self::Right => "Вправо",
-            Self::Up => "Вверх",
-            Self::Down => "Вниз",
-            Self::Jump => "Прыжок",
-            Self::Dash => "Рывок",
-            Self::Attack => "Удар",
-            Self::Grab => "Взять",
-            Self::Switch => "Сменить героя",
-        }
-    }
-
-    /// Имя в файле настроек управления.
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Left => "влево",
-            Self::Right => "вправо",
-            Self::Up => "вверх",
-            Self::Down => "вниз",
-            Self::Jump => "прыжок",
-            Self::Dash => "рывок",
-            Self::Attack => "удар",
-            Self::Grab => "взять",
-            Self::Switch => "сменить героя",
-        }
-    }
-
-    /// Действие по имени из файла настроек.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.key() == name)
-    }
-
-    fn bit(self) -> u32 {
-        1 << self as u32
-    }
+/// Бит действия в маске зажатых.
+fn bit(action: Action) -> u32 {
+    1 << action as u32
 }
 
 const COUNT: usize = Action::ALL.len();
-
-/// Сколько своих действий может объявить игра (9.13в, `actions` в файле сцены).
-pub const GAME_ACTIONS: usize = 16;
 
 /// Ввод, общий для окна и потока логики.
 #[derive(Debug)]
@@ -154,14 +88,14 @@ impl InputShared {
     /// Нажатие, направленное в точку прицела: как [`Self::set`] с `down`, и шаг узнает,
     /// что это действие нужно сделать в сторону курсора ([`InputFrame::aimed`]).
     pub fn press_aimed(&self, action: Action) {
-        self.aimed.fetch_or(action.bit(), Ordering::AcqRel);
+        self.aimed.fetch_or(bit(action), Ordering::AcqRel);
         self.set(action, true);
     }
 
     /// Действие нажато (`down`) или отпущено. Повтор зажатой клавиши системой нажатием не
     /// считается.
     pub fn set(&self, action: Action, down: bool) {
-        let bit = action.bit();
+        let bit = bit(action);
         if down {
             let was = self.held.fetch_or(bit, Ordering::AcqRel);
             if was & bit == 0 {
@@ -210,7 +144,7 @@ pub struct InputFrame {
 impl InputFrame {
     /// Ввод, где зажаты `held`, а с прошлого шага нажаты `pressed` (для проверок).
     pub fn new(held: &[Action], pressed: &[Action]) -> Self {
-        let bits = |a: &[Action]| a.iter().fold(0, |b, x| b | x.bit());
+        let bits = |a: &[Action]| a.iter().fold(0, |b, x| b | bit(*x));
         Self {
             held: bits(held) | bits(pressed),
             pressed: bits(pressed),
@@ -244,7 +178,7 @@ impl InputFrame {
     /// Тот же ввод с точкой прицела `aim`; `aimed` из нажатых направлены в неё.
     pub fn with_aim(mut self, aim: [f64; 2], aimed: &[Action]) -> Self {
         self.aim = Some(aim);
-        self.aimed = aimed.iter().fold(0, |b, x| b | x.bit()) & self.pressed;
+        self.aimed = aimed.iter().fold(0, |b, x| b | bit(*x)) & self.pressed;
         self
     }
 
@@ -255,17 +189,17 @@ impl InputFrame {
 
     /// Действие нажато с прошлого шага и направлено в точку прицела.
     pub fn aimed(&self, action: Action) -> bool {
-        self.aimed & self.pressed & action.bit() != 0
+        self.aimed & self.pressed & bit(action) != 0
     }
 
     /// Действие зажато сейчас (или было нажато с прошлого шага).
     pub fn held(&self, action: Action) -> bool {
-        self.held & action.bit() != 0
+        self.held & bit(action) != 0
     }
 
     /// Действие нажато с прошлого шага.
     pub fn pressed(&self, action: Action) -> bool {
-        self.pressed & action.bit() != 0
+        self.pressed & bit(action) != 0
     }
 
     /// Когда было нажатие, взятое в этот шаг (0 — не было), см. [`InputShared::age_ms`].
@@ -298,7 +232,7 @@ impl InputReader {
             let n = shared.presses[a as usize].load(Ordering::Acquire);
             if n != self.seen[a as usize] {
                 self.seen[a as usize] = n;
-                pressed |= a.bit();
+                pressed |= bit(a);
             }
         }
         let mut game_pressed = 0;

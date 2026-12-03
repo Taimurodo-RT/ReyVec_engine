@@ -9,6 +9,9 @@ pub use crate::controls::{Controls, Input, MouseKey, Wheel, controls_path};
 /// Отладочный показ физики и логики (9.19): что нарисовать и как. Сам показ дают
 /// `reyvec_scene::SceneWorld::debug_view` и `reyvec_scene::space_physics::SpacePhysics::debug_view`.
 pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug_view};
+/// Игра (Д.3в): мир сцен у программы. Графика получает её ссылкой в кадр и в загрузку
+/// файлов сцен; ввод, пауза, консоль и ошибки файлов — у неё напрямую.
+pub use crate::game_host::GameHost;
 pub use crate::panel::fonts;
 /// Правка земли 3D (10.17): кисти «поднять, опустить, сгладить, выкопать, насыпать» и
 /// воронка. Применяет `DemoRenderer::space_edit_terrain` — у рисования и в потоке физики.

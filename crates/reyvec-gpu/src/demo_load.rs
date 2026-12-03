@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use reyvec_scene::{LoadJob, LoadResult, Loader};
+use crate::loader::{LoadJob, LoadResult, Loader};
 use reyvec_svg::{SvgDrawing, SvgOptions, load_svg};
 use reyvec_vector::{Affine, SceneItem, ShapeId, ShapeLibrary};
 
@@ -145,7 +145,6 @@ impl DemoLoading {
         match self.loader.as_mut() {
             Some(loader) if background => {
                 self.picture_job = Some(loader.submit(LoadJob::Svg {
-                    name: "картина".into(),
                     data: svg.into_bytes().into(),
                     options,
                 }));
@@ -221,7 +220,6 @@ impl DemoLoading {
             let background_ms = done.took.as_secs_f64() * 1000.0;
             let (what, shapes) = match done.result {
                 // Файл сцены грузит своя загрузка игры (`reyvec_scene::Game2d`, Д.3а).
-                LoadResult::Scene(_) => continue,
                 LoadResult::Svg { result, .. } if Some(done.job) == self.picture_job => {
                     match result {
                         Ok((mut drawing, batch)) => {
@@ -237,7 +235,7 @@ impl DemoLoading {
                         }
                     }
                 }
-                LoadResult::Svg { .. } | LoadResult::Motif { .. } | LoadResult::Discarded(_) => {
+                LoadResult::Svg { .. } | LoadResult::Discarded => {
                     continue;
                 }
                 LoadResult::LevelField { ticket, result } => {
@@ -276,7 +274,7 @@ impl DemoLoading {
     }
 
     /// Файл сцены загрузился в фоне у игры (Д.3а): строка «Загрузка» на панели.
-    pub fn note_scene(&mut self, load: reyvec_scene::SceneLoadTime) {
+    pub fn note_scene(&mut self, load: reyvec_frame::SceneLoadTime) {
         self.stats.last = Some(LastLoad {
             what: "файл сцены",
             shapes: load.shapes,

@@ -2,14 +2,16 @@
 //!
 //! Всё, что редактор просит у графики и у идущей игры, проходит через [`EditorEngine`].
 //! Остальной редактор (вкладки, каркас) движок напрямую не зовёт. Когда движок меняется
-//! (игра выходит из графики в Д.3, настройки вида одной структурой в Д.4), правится
-//! только этот файл.
+//! (игра вышла из графики в Д.3, настройки вида одной структурой в Д.4), правится
+//! только этот файл. С Д.3в игра (`GameHost`) лежит здесь же, рядом с графикой: графика
+//! получает её ссылкой в кадр и в загрузку файлов сцен.
 //!
 //! Договорённость с каркасом редактора (`docs/editor-growth.md`): этот файл зависит
 //! только от движка и документа уровня, не от `ui.rs`/`EditorUi`.
 
 use std::sync::Arc;
 
+use reyvec_app::for_editor::GameHost;
 use reyvec_gpu::{
     DemoScene, FrameImage, FrameStatus, GpuError, GpuFrameTimings, GpuOptions, RendererOptions,
     SpaceScale, UiFrame, UserFiles, WindowRenderer,
@@ -19,6 +21,7 @@ use winit::window::Window;
 /// Движок, каким его видит редактор.
 pub(crate) struct EditorEngine {
     renderer: WindowRenderer,
+    game: GameHost,
 }
 
 impl EditorEngine {
@@ -31,6 +34,7 @@ impl EditorEngine {
         vsync: bool,
         files: UserFiles,
     ) -> Result<Self, GpuError> {
+        let mut game = GameHost::new();
         let mut renderer = WindowRenderer::new(
             window,
             size,
@@ -40,22 +44,22 @@ impl EditorEngine {
                 hot_reload: false,
                 files,
             },
+            &mut game,
         )?;
         renderer.set_scene(DemoScene::File);
         let msaa = renderer.msaa_default();
         renderer.set_msaa(msaa);
-        renderer.set_game_paused(true);
+        game.flat.set_paused(true);
         renderer.set_follow(true);
-        Ok(Self { renderer })
+        Ok(Self { renderer, game })
     }
 
     pub(crate) fn adapter_name(&self) -> String {
         self.renderer.adapter().name.clone()
     }
 
-    // Ниже — то, что редактор берёт у графики сейчас, один в один. В шаге Д.3 игра
-    // (`scene_logic`, `game_action`, `set_game_paused`, файлы сцены) уходит отсюда в
-    // `reyvec_scene::Game`, а графике останется снимок кадра.
+    // Ниже — то, что редактор берёт у графики и у игры. Игра (`scene_logic`,
+    // `game_action`, `set_game_paused`, ошибки файлов) — у `GameHost` (Д.3в).
 
     /// Камера векторных сцен (сдвиг и приближение).
     pub(crate) fn camera(&self) -> reyvec_vector::Camera2D {
@@ -69,12 +73,12 @@ impl EditorEngine {
 
     /// Действие игрока нажато или отпущено (6.1, сцена «из файла»).
     pub(crate) fn game_action(&mut self, action: reyvec_scene::game::Action, down: bool) {
-        self.renderer.game_action(action, down)
+        self.game.flat.action(action, down)
     }
 
     /// Своё действие игры номер `i` нажато или отпущено (9.13в).
     pub(crate) fn game_custom(&mut self, i: usize, down: bool) {
-        self.renderer.game_custom(i, down)
+        self.game.flat.custom_action(i, down)
     }
 
     /// Сколько видеокарта потратила на недавний кадр и его проходы. Замер приходит с
@@ -100,7 +104,7 @@ impl EditorEngine {
 
     /// Всё отпущено (окно потеряло фокус).
     pub(crate) fn release_game_input(&mut self) {
-        self.renderer.release_game_input()
+        self.game.flat.release_all()
     }
 
     /// Рисует один кадр. `size`: текущий размер окна в пикселях, `time`: секунды с запуска,
@@ -111,7 +115,7 @@ impl EditorEngine {
         time: f32,
         ui: Option<UiFrame>,
     ) -> Result<FrameStatus, GpuError> {
-        self.renderer.render(size, time, ui)
+        self.renderer.render(&mut self.game, size, time, ui)
     }
 
     /// Попросить снимок кадра: следующий нарисованный кадр (с панелью, как на экране)
@@ -128,12 +132,12 @@ impl EditorEngine {
 
     /// Ошибка в последнем сохранении файла сцены.
     pub(crate) fn scene_error(&self) -> Option<String> {
-        self.renderer.scene_error()
+        self.game.scene_error()
     }
 
     /// Поток логики сцены из файла (для консоли разработчика, 6.11).
     pub(crate) fn scene_logic(&self) -> Option<&reyvec_scene::SceneLogic> {
-        self.renderer.scene_logic()
+        self.game.logic()
     }
 
     /// Какая сцена песочницы рисуется.
@@ -153,7 +157,7 @@ impl EditorEngine {
 
     /// Пауза игры (6.10б, открыто меню).
     pub(crate) fn set_game_paused(&mut self, on: bool) {
-        self.renderer.set_game_paused(on)
+        self.game.flat.set_paused(on)
     }
 
     /// Интерфейс игры для следующих кадров (решение 0022): списки рисования экранов
@@ -189,7 +193,7 @@ impl EditorEngine {
     /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
     /// ошибка, рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::scene_error`].
     pub(crate) fn set_scene_file(&mut self, text: &str) {
-        self.renderer.set_scene_file(text)
+        self.renderer.set_scene_file(&mut self.game, text)
     }
 
     /// Переключает сцену песочницы со следующего кадра.
@@ -206,7 +210,7 @@ impl EditorEngine {
     /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
     /// [`WindowRenderer::set_space_file`].
     pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
-        self.renderer.set_space_file_in(text, dir)
+        self.renderer.set_space_file_in(&mut self.game, text, dir)
     }
 
     /// Меняет разрешение сцены «3D» со следующего кадра.
@@ -234,7 +238,7 @@ impl EditorEngine {
 
     /// Ошибка в последнем сохранении файла сцены «3D».
     pub(crate) fn space_error(&self) -> Option<String> {
-        self.renderer.space_error()
+        self.game.space_error()
     }
 
     /// Разрешение сцены «3D» (7.14).
@@ -250,7 +254,7 @@ impl EditorEngine {
     /// Другой файл сцены той же папки (N в сцене из файла, 6.13): персонаж встаёт на
     /// место из нового файла.
     pub(crate) fn switch_scene_file(&mut self, text: &str) {
-        self.renderer.switch_scene_file(text)
+        self.renderer.switch_scene_file(&mut self.game, text)
     }
 
     /// Готовый снимок кадра, если он есть (каждый снимок отдаётся один раз).

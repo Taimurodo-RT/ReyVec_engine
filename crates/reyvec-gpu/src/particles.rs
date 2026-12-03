@@ -457,8 +457,8 @@ fn dust(at: [f32; 2], vel: [f32; 2], r: &mut Rand) -> Particle {
 }
 
 /// Частицы события игры. `seed` делает их повторяемыми (номер шага и события).
-pub(crate) fn burst(event: &reyvec_scene::GameEvent, seed: u64) -> Vec<Particle> {
-    use reyvec_scene::GameEvent as E;
+pub(crate) fn burst(event: &reyvec_frame::GameEvent, seed: u64) -> Vec<Particle> {
+    use reyvec_frame::GameEvent as E;
     let mut r = Rand::new(seed);
     let mut out = Vec::new();
     match *event {
@@ -586,7 +586,7 @@ pub(crate) fn burst(event: &reyvec_scene::GameEvent, seed: u64) -> Vec<Particle>
                     });
                 }
             };
-            use reyvec_scene::Material as M;
+            use reyvec_frame::Material as M;
             match material {
                 M::Metal => sparks(4 + (16.0 * k) as usize, &mut r, &mut out),
                 M::Stone => {
@@ -897,7 +897,7 @@ mod tests {
 
     #[test]
     fn events_give_repeatable_bursts() {
-        use reyvec_scene::GameEvent;
+        use reyvec_frame::GameEvent;
         let hit = GameEvent::Hit {
             at: [1.0, 0.0],
             dir: -1.0,
@@ -935,7 +935,7 @@ mod tests {
                 3,
             )
         };
-        use reyvec_scene::Material as M;
+        use reyvec_frame::Material as M;
         let metal = knock(M::Metal, 4.0);
         assert!(metal.len() >= 16 && metal.iter().all(|p| p.color[0] > 1.0));
         assert!(
