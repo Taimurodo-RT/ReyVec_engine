@@ -200,10 +200,12 @@ pub struct WindowRenderer {
 
 impl WindowRenderer {
     /// Создаёт Vulkan, выбирает видеокарту и готовит вывод в окно размера `size` (в пикселях).
+    /// `game` — игра хозяина: в неё сразу грузятся файлы сцен из `options`.
     pub fn new(
         window: Arc<dyn WindowTarget>,
         size: [u32; 2],
         options: &RendererOptions,
+        game: &mut dyn crate::GamePort,
     ) -> Result<Self, GpuError> {
         let display = window
             .display_handle()
@@ -281,7 +283,7 @@ impl WindowRenderer {
         renderer.create_frames()?;
         renderer.resources = Some(GpuResources::new(&renderer.ctx)?);
         renderer.timer = GpuTimer::new(&renderer.ctx, FRAMES_IN_FLIGHT)?;
-        renderer.recreate_swapchain(size)?;
+        renderer.recreate_swapchain(game, size)?;
         tracing::info!(
             "Вывод в окно: {}×{}, формат {:?}, режим показа {:?}",
             renderer.extent.width,
@@ -489,28 +491,33 @@ impl WindowRenderer {
 
     /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
     /// ошибка, рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::scene_error`].
-    pub fn set_scene_file(&mut self, text: &str) {
+    pub fn set_scene_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
         self.files.scene = Some(text.into());
         if let Some(demo) = self.demo.as_mut() {
-            demo.set_scene_file(text, self.files.scene_dir.as_deref());
+            demo.set_scene_file(game, text, self.files.scene_dir.as_deref());
         }
     }
 
     /// Новый текст файла сцены «3D» (7.5, после сохранения файла). Если в нём ошибка,
     /// рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::space_error`].
-    pub fn set_space_file(&mut self, text: &str) {
+    pub fn set_space_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
         self.files.space = Some(text.into());
         if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_file(text, self.files.space_dir.as_deref());
+            demo.set_space_file(game, text, self.files.space_dir.as_deref());
         }
     }
 
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
     /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
     /// [`WindowRenderer::set_space_file`].
-    pub fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
+    pub fn set_space_file_in(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        text: &str,
+        dir: Option<std::path::PathBuf>,
+    ) {
         self.files.space_dir = dir;
-        self.set_space_file(text);
+        self.set_space_file(game, text);
     }
 
     /// Папка, от которой считаются пути сцены «из файла» (скрипты, картинки): редактор
@@ -522,96 +529,56 @@ impl WindowRenderer {
 
     /// Другой файл сцены той же папки (N в сцене из файла, 6.13): персонаж встаёт на
     /// место из нового файла.
-    pub fn switch_scene_file(&mut self, text: &str) {
+    pub fn switch_scene_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
         self.files.scene = Some(text.into());
         if let Some(demo) = self.demo.as_mut() {
-            demo.switch_scene_file(text, self.files.scene_dir.as_deref());
-        }
-    }
-
-    /// Мышь для физики (6.13): точка в координатах сцены и держат ли кнопку захвата.
-    pub fn physics_pointer(&mut self, at: [f64; 2], held: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.physics_pointer(at, held);
-        }
-    }
-
-    /// Взрыв в точке сцены `at` (6.13).
-    pub fn physics_blast(&mut self, at: [f64; 2]) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.physics_blast(at);
+            demo.switch_scene_file(game, text, self.files.scene_dir.as_deref());
         }
     }
 
     /// Взрыв в сцене «3D» перед камерой (9.15). `None` — в сцене нет тел физики.
-    pub fn space_blast(&mut self) -> Option<usize> {
-        self.demo.as_mut().and_then(|d| d.space_blast())
+    pub fn space_blast(&mut self, game: &mut dyn crate::GamePort) -> Option<usize> {
+        self.demo.as_mut().and_then(|d| d.space_blast(game))
     }
 
     /// Человечек в сцене «3D» (9.17): встать или уйти в полёт. `Ok(true)` — ходим.
-    pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
+    pub fn space_walk_toggle(&mut self, game: &mut dyn crate::GamePort) -> Result<bool, String> {
         self.demo
             .as_mut()
-            .map_or(Ok(false), |d| d.space_walk_toggle())
-    }
-
-    /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
-    pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
-        if let Some(d) = self.demo.as_mut() {
-            d.space_walk(wish, jump);
-        }
+            .map_or(Ok(false), |d| d.space_walk_toggle(game))
     }
 
     /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
-    pub fn space_press(&mut self) -> Option<String> {
-        self.demo.as_mut().and_then(|d| d.space_press())
+    pub fn space_press(&mut self, game: &mut dyn crate::GamePort) -> Option<String> {
+        self.demo.as_mut().and_then(|d| d.space_press(game))
     }
 
-    /// Сигналы кнопок и дверей с прошлого вызова (9.17б).
-    pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
-        self.demo
-            .as_mut()
-            .map(|d| d.space_events())
-            .unwrap_or_default()
-    }
-
-    /// Отладочный показ сцены «3D» (9.19); ошибка — мир столкновений не построился.
-    pub fn space_debug(&mut self) -> Result<reyvec_scene::space_physics::SpaceDebug, String> {
+    /// Мир столкновений сцены «3D» есть (9.19, отладочный показ): сцене без тел он
+    /// строится по запросу. Сам показ хозяин берёт у игры около [`Self::space_camera`].
+    pub fn space_ensure_physics(&mut self, game: &mut dyn crate::GamePort) -> Result<(), String> {
         self.demo
             .as_mut()
             .ok_or_else(|| "сцена не готова".to_string())?
-            .space_debug()
-    }
-
-    /// Отладочный показ сцены «3D» выключен (10.2): поток логики 3D его не собирает.
-    pub fn space_debug_off(&mut self) {
-        if let Some(d) = self.demo.as_mut() {
-            d.space_debug_off();
-        }
+            .space_ensure_physics(game)
     }
 
     /// Где глаза человечка (9.17); `None` — не ходим.
-    pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
-        self.demo.as_ref().and_then(|d| d.space_walker_eye())
-    }
-
-    /// Числа физики сцены «3D» (9.15), если в ней есть тела.
-    pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
-        self.demo.as_ref().and_then(|d| d.space_physics_stats())
+    pub fn space_walker_eye(&self, game: &dyn crate::GamePort) -> Option<[f32; 3]> {
+        self.demo.as_ref().and_then(|d| d.space_walker_eye(game))
     }
 
     /// Физика сцены из файла для панели (6.13).
-    pub fn physics_stats(&self) -> Option<reyvec_scene::game::physics::PhysicsStats> {
+    pub fn physics_stats(&self) -> Option<reyvec_frame::PhysicsStats> {
         self.demo.as_ref().and_then(Demo::physics_stats)
     }
 
     /// Земля сцены из файла для панели (10.7).
-    pub fn earth_stats(&self) -> Option<reyvec_scene::EarthInfo> {
+    pub fn earth_stats(&self) -> Option<reyvec_frame::EarthInfo> {
         self.demo.as_ref().and_then(Demo::earth_stats)
     }
 
     /// Вода сцены из файла для панели (10.5).
-    pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
+    pub fn water_stats(&self) -> Option<reyvec_frame::WaterInfo> {
         self.demo.as_ref().and_then(Demo::water_stats)
     }
 
@@ -633,40 +600,12 @@ impl WindowRenderer {
         }
     }
 
-    /// Действие игрока нажато или отпущено (6.1, сцена «из файла»).
-    pub fn game_action(&mut self, action: reyvec_scene::game::Action, down: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.game_action(action, down);
-        }
-    }
-
-    /// Своё действие игры номер `i` нажато или отпущено (9.13в).
-    pub fn game_custom(&mut self, i: usize, down: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.game_custom(i, down);
-        }
-    }
-
     /// Свои действия игры сцены из файла (9.13в); без сцены — пусто.
-    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
+    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_frame::GameActionDesc>> {
         self.demo
             .as_ref()
             .map(|d| d.file_actions())
             .unwrap_or_default()
-    }
-
-    /// Всё отпущено (окно потеряло фокус).
-    pub fn release_game_input(&mut self) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.release_game_input();
-        }
-    }
-
-    /// Пауза игры (6.10б, открыто меню).
-    pub fn set_game_paused(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_game_paused(on);
-        }
     }
 
     /// Камера идёт за персонажем игрока.
@@ -688,7 +627,7 @@ impl WindowRenderer {
     }
 
     /// Новые события игры с прошлого вызова: по ним играет звук.
-    pub fn take_game_events(&mut self) -> Vec<reyvec_scene::GameEvent> {
+    pub fn take_game_events(&mut self) -> Vec<reyvec_frame::GameEvent> {
         self.demo
             .as_mut()
             .map(Demo::take_game_events)
@@ -702,18 +641,13 @@ impl WindowRenderer {
         }
     }
 
-    /// Персонаж игрока и задержки ввода.
-    pub fn player_stats(&self) -> Option<crate::PlayerStats> {
-        self.demo.as_ref().and_then(Demo::player_stats)
-    }
-
-    /// Поток логики сцены из файла (для консоли разработчика, 6.11).
-    pub fn scene_logic(&self) -> Option<&reyvec_scene::SceneLogic> {
-        self.demo.as_ref().and_then(Demo::scene_logic)
+    /// Герой сцены из файла в рисуемом кадре.
+    pub fn file_player(&self) -> Option<reyvec_frame::PlayerView> {
+        self.demo.as_ref().and_then(Demo::file_player)
     }
 
     /// Твёрдое сцены из файла в рисуемом кадре.
-    pub fn file_solids(&self) -> &[reyvec_scene::game::Collider] {
+    pub fn file_solids(&self) -> &[reyvec_frame::Collider] {
         self.demo.as_ref().map_or(&[], Demo::file_solids)
     }
 
@@ -724,32 +658,13 @@ impl WindowRenderer {
     }
 
     /// Цели и враги сцены из файла в рисуемом кадре (И.9).
-    pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
+    pub fn file_targets(&self) -> &[reyvec_frame::TargetView] {
         self.demo.as_ref().map_or(&[], Demo::file_targets)
     }
 
     /// Скрипты сцены из файла (6.9).
-    pub fn script_info(&self) -> Option<reyvec_scene::ScriptInfo> {
+    pub fn script_info(&self) -> Option<reyvec_frame::ScriptInfo> {
         self.demo.as_ref().and_then(Demo::script_info)
-    }
-
-    /// Логика сцены из файла: сколько шагов сделано и среднее время шага, мс.
-    pub fn logic_stats(&self) -> Option<(u64, f64)> {
-        self.demo.as_ref().and_then(Demo::logic_stats)
-    }
-
-    /// Ошибка в последнем сохранении файла сцены.
-    pub fn scene_error(&self) -> Option<String> {
-        self.demo
-            .as_ref()
-            .and_then(|d| d.scene_error().map(ToOwned::to_owned))
-    }
-
-    /// Ошибка в последнем сохранении файла сцены «3D».
-    pub fn space_error(&self) -> Option<String> {
-        self.demo
-            .as_ref()
-            .and_then(|d| d.space_error().map(ToOwned::to_owned))
     }
 
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя (`ui` у `Screen`) и размер картинки.
@@ -1405,6 +1320,7 @@ impl WindowRenderer {
     /// `ui`: панель egui поверх кадра (если есть).
     pub fn render(
         &mut self,
+        game: &mut dyn crate::GamePort,
         size: [u32; 2],
         time: f32,
         ui: Option<UiFrame>,
@@ -1418,7 +1334,7 @@ impl WindowRenderer {
         if size[0] == 0 || size[1] == 0 {
             return Ok(FrameStatus::Skipped);
         }
-        if self.needs_recreate && !self.recreate_swapchain(size)? {
+        if self.needs_recreate && !self.recreate_swapchain(game, size)? {
             return Ok(FrameStatus::Skipped);
         }
         let changed = self.shaders.poll();
@@ -1563,7 +1479,7 @@ impl WindowRenderer {
             // уровень грузится в фоне, кадр готовится: загрузка не встаёт.
             let scene_frozen = view_rect.is_some()
                 && self.backdrop.is_some()
-                && !self.demo.as_ref().is_some_and(|d| d.loading_busy());
+                && !self.demo.as_ref().is_some_and(|d| d.loading_busy(game));
             if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_mut()) {
                 let data = (!scene_frozen).then(|| {
                     demo.prepare(
@@ -1574,6 +1490,7 @@ impl WindowRenderer {
                         time,
                         shader_error,
                         self.scene,
+                        game,
                     )
                 });
                 let demo = &*demo;
@@ -1795,7 +1712,11 @@ impl WindowRenderer {
     }
 
     /// Пересоздаёт swapchain под текущий размер окна. `false`, если окно свёрнуто.
-    fn recreate_swapchain(&mut self, size: [u32; 2]) -> Result<bool, GpuError> {
+    fn recreate_swapchain(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        size: [u32; 2],
+    ) -> Result<bool, GpuError> {
         let pd = self.ctx.physical;
         // SAFETY: поверхность и видеокарта из одного экземпляра.
         let (caps, formats, modes) = unsafe {
@@ -1929,9 +1850,10 @@ impl WindowRenderer {
                         format.format,
                         FRAMES_IN_FLIGHT,
                         &self.files,
+                        game,
                     )?);
                     if let Some(demo) = self.demo.as_mut() {
-                        demo.use_threads();
+                        demo.use_threads(game);
                     }
                     self.ui = Some(UiRenderer::new(
                         &self.ctx,

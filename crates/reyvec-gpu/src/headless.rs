@@ -78,31 +78,8 @@ pub struct HeadlessPlay {
     pub level: Option<crate::LevelRender>,
 }
 
-/// Нажатие (`down`) или отпускание действия в момент `at`, секунды.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlayInput {
-    pub at: f64,
-    pub action: reyvec_scene::game::Action,
-    pub down: bool,
-}
-
-impl PlayInput {
-    /// Держать `action` от `from` до `to`.
-    pub fn hold(action: reyvec_scene::game::Action, from: f64, to: f64) -> [Self; 2] {
-        [
-            Self {
-                at: from,
-                action,
-                down: true,
-            },
-            Self {
-                at: to,
-                action,
-                down: false,
-            },
-        ]
-    }
-}
+/// Нажатие или отпускание действия в момент `at`, секунды (живёт в мире игры, Д.3а).
+pub use reyvec_frame::PlayInput;
 
 /// Кадр, нарисованный без окна.
 pub struct HeadlessImage {
@@ -115,7 +92,7 @@ pub struct HeadlessImage {
     /// Камера кадра: середина и приближение.
     pub camera: ([f64; 2], f64),
     /// Герой сцены «из файла» в этом кадре.
-    pub player: Option<reyvec_scene::PlayerView>,
+    pub player: Option<reyvec_frame::PlayerView>,
     /// Частицы в этом кадре (6.6).
     pub particles: crate::ParticleStats,
     /// Запечённое поле расстояний сцены «3D» после кадра (7.10б), если оно считалось.
@@ -216,35 +193,14 @@ impl Drop for Resources<'_> {
     }
 }
 
-/// Рисует кадр сцены этапа 2 (треугольник и спрайты в момент `time = 0`) в картинку `width × height`.
-pub fn render_triangle_headless(
-    options: &GpuOptions,
-    width: u32,
-    height: u32,
-) -> Result<HeadlessImage, GpuError> {
-    render_headless(
-        options,
-        &HeadlessScene {
-            width,
-            height,
-            time: 0.0,
-            shader_error: false,
-            scene: DemoScene::Gpu,
-            msaa: Msaa::Off,
-            perceptual_edges: false,
-            fill: crate::FillMode::PerShape,
-            zoom: false,
-            files: crate::UserFiles::default(),
-        },
-    )
-}
-
 /// Рисует кадр песочницы без окна: тот же кадр, что в окне, только без панели счётчиков.
+/// Игру даёт хозяин (`reyvec-app`): из неё берётся сцена «из файла» и сцена «3D».
 pub fn render_headless(
     options: &GpuOptions,
     scene: &HeadlessScene,
+    game: &mut dyn crate::GamePort,
 ) -> Result<HeadlessImage, GpuError> {
-    render_headless_play(options, scene, None)
+    render_headless_play(options, scene, None, game)
 }
 
 /// Как [`render_headless`], но сцена «из файла» играется по сценарию `play` до момента
@@ -253,10 +209,11 @@ pub fn render_headless_play(
     options: &GpuOptions,
     scene: &HeadlessScene,
     play: Option<&HeadlessPlay>,
+    game: &mut dyn crate::GamePort,
 ) -> Result<HeadlessImage, GpuError> {
     let core = Core::new(options.validation, None)?;
     let ctx = GpuContext::new(core, options, None).map_err(|failed| failed.0)?;
-    let frame = render(&ctx, scene, play)?;
+    let frame = render(&ctx, scene, play, game)?;
     Ok(HeadlessImage {
         image: FrameImage {
             width: scene.width,
@@ -279,7 +236,7 @@ struct Rendered {
     rgba: Vec<u8>,
     timings: Option<GpuFrameTimings>,
     camera: ([f64; 2], f64),
-    player: Option<reyvec_scene::PlayerView>,
+    player: Option<reyvec_frame::PlayerView>,
     particles: crate::ParticleStats,
     field: Option<FieldSnapshot>,
     space_stats: Option<crate::SpaceStats>,
@@ -359,6 +316,7 @@ fn render(
     ctx: &GpuContext,
     scene: &HeadlessScene,
     play: Option<&HeadlessPlay>,
+    game: &mut dyn crate::GamePort,
 ) -> Result<Rendered, GpuError> {
     let (width, height) = (scene.width, scene.height);
     let d = &ctx.device;
@@ -467,11 +425,12 @@ fn render(
             FORMAT,
             1,
             &scene.files,
+            game,
         )?);
         // Шахматка меняет клетки со временем: загружаем ту, что нужна в момент scene.time.
         if let (Some(demo), Some(gpu)) = (r.demo.as_mut(), r.gpu.as_mut()) {
             if let Some(play) = play {
-                demo.set_play(play.clone());
+                demo.set_play(game, play.clone());
             }
             demo.update(ctx, gpu, scene.time)?;
             demo.set_msaa(ctx, gpu, &ShaderLibrary::new(false), scene.msaa)?;
@@ -539,7 +498,7 @@ fn render(
                 &ShaderLibrary::new(false),
                 tests::SPACE_COUNTERS.get(),
             )?;
-            demo.settle_details(ctx, gpu, extent, scene.time, scene.scene)?;
+            demo.settle_details(ctx, gpu, extent, scene.time, scene.scene, game)?;
             // Перепекание поля на месте (7.18г): кадр до правки (поле печётся целиком),
             // потом правка снимка — и снимаемый кадр перепекает поле кусками.
             #[cfg(test)]
@@ -553,6 +512,7 @@ fn render(
                         scene.time,
                         scene.shader_error,
                         scene.scene,
+                        game,
                     );
                 }
                 demo.set_level_edit(tests::LEVEL_EDIT.get());
@@ -723,6 +683,7 @@ fn render(
                 scene.time - if tests::SHADOW_REUSE.get() { 0.05 } else { 0.0 },
                 scene.shader_error,
                 tests::WARM_SCENE.get().unwrap_or(scene.scene),
+                game,
             );
             let mut graph = RenderGraph::new();
             let target = graph.import(
@@ -763,6 +724,7 @@ fn render(
             scene.time,
             scene.shader_error,
             scene.scene,
+            game,
         );
         let demo = &*demo;
         #[cfg(test)]
@@ -925,6 +887,46 @@ pub(crate) mod tests {
     use crate::validation_error_count;
     use reyvec_vector::SceneItem;
 
+    /// Кадр без окна с игрой из `reyvec-scene` (как у хозяина).
+    fn render_headless(
+        options: &GpuOptions,
+        scene: &HeadlessScene,
+    ) -> Result<HeadlessImage, GpuError> {
+        render_headless_play(options, scene, None)
+    }
+
+    fn render_headless_play(
+        options: &GpuOptions,
+        scene: &HeadlessScene,
+        play: Option<&HeadlessPlay>,
+    ) -> Result<HeadlessImage, GpuError> {
+        let mut game = crate::test_game::TestGame::default();
+        super::render_headless_play(options, scene, play, &mut game)
+    }
+
+    /// Рисует кадр сцены этапа 2 (треугольник и спрайты в момент `time = 0`) в картинку `width × height`.
+    fn render_triangle_headless(
+        options: &GpuOptions,
+        width: u32,
+        height: u32,
+    ) -> Result<HeadlessImage, GpuError> {
+        render_headless(
+            options,
+            &HeadlessScene {
+                width,
+                height,
+                time: 0.0,
+                shader_error: false,
+                scene: DemoScene::Gpu,
+                msaa: Msaa::Off,
+                perceptual_edges: false,
+                fill: crate::FillMode::PerShape,
+                zoom: false,
+                files: crate::UserFiles::default(),
+            },
+        )
+    }
+
     /// Поле, посчитанное видеокартой (7.10б), совпадает с моделью на процессоре
     /// (`reyvec_sdf::field3d`) в случайных точках всех слоёв.
     #[test]
@@ -1022,7 +1024,7 @@ pub(crate) mod tests {
         /// …и поле без прямоугольника фигуры, бесконечное, как у поля уровня 7.18в.
         pub(crate) static FIELD_NO_RECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Правка снимка мира в 2.5D-виде (7.18г)…
-        pub(super) static LEVEL_EDIT: std::cell::Cell<Option<fn(&mut reyvec_scene::Scene)>> =
+        pub(super) static LEVEL_EDIT: std::cell::Cell<Option<fn(&mut reyvec_frame::Scene)>> =
             const { std::cell::Cell::new(None) };
         /// …и кадр до неё, чтобы поле испеклось без правки и перепеклось кусками.
         pub(super) static LEVEL_WARM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -3530,7 +3532,7 @@ pub(crate) mod tests {
 
     /// Убирает из снимка неподвижную фигуру у стола в комнате (ближайшую к точке
     /// (−0,45; −0,45)): как будто её убрали из файла сцены.
-    fn remove_still_near_table(scene: &mut reyvec_scene::Scene) {
+    fn remove_still_near_table(scene: &mut reyvec_frame::Scene) {
         let mut dynamic = 0u32;
         let mut best: Option<(usize, f64)> = None;
         for (i, item) in scene.items.iter().enumerate() {

@@ -6,16 +6,27 @@
 //!
 //! - [`Scene`]: снимок мира 2D, готовый к рисованию, и [`Scene::lerp`] между двумя снимками;
 //! - [`GameEvent`]: события игры для звука, частиц и интерфейса;
+//! - [`Action`]: действия игрока; [`PlayScript`], [`PlayStep`], [`Accepted`]: игра без окна и смена мира;
 //! - [`Collider`], [`Obstacle`]: твёрдое уровня и препятствия для частиц;
 //! - [`PhysicsStats`], [`ScriptInfo`], [`WaterInfo`], [`EarthInfo`]: счётчики для панели.
 
 mod geom;
+mod input;
+mod play;
 mod scene;
 mod stats;
 
 pub use geom::{Aabb, Collider, Obstacle, ObstacleShape};
+pub use input::{Action, GAME_ACTIONS};
+pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
     Background, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, PlayerView, Scene,
     SceneLight, SceneObject, ScenePart, ScriptInfo, TargetView, WaterInfo,
 };
 pub use stats::PhysicsStats;
+
+/// Пределы снимка за кадр: столько света и SDF-объектов (и частей у них) берёт видеокарта
+/// (`reyvec-gpu`: `MAX_LIGHTS`, `MAX_OBJECTS`, `MAX_BLOBS`).
+pub const MAX_LIGHTS: usize = 16;
+pub const MAX_OBJECTS: usize = 16;
+pub const MAX_PARTS: usize = 128;

@@ -38,6 +38,8 @@ mod demo;
 mod demo_load;
 mod demo_vector;
 mod field;
+mod game_port;
+pub use game_port::GamePort;
 mod game_ui;
 pub use game_ui::WorldUi;
 mod game_ui_fx;
@@ -46,6 +48,7 @@ mod headless;
 mod lab;
 mod level3d;
 mod lights;
+mod loader;
 mod particle_world;
 mod particles;
 mod path_ref;
@@ -58,6 +61,8 @@ mod slangc;
 mod space;
 mod sun_cache;
 mod tensor_bench;
+#[cfg(test)]
+mod test_game;
 mod timing;
 mod ui;
 mod vector;
@@ -70,14 +75,14 @@ pub use counters::{EdgeCounts, RAY_PASS_NAMES, RAY_PASSES, RayCounts};
 pub use cull::CullStats;
 pub use demo::{
     DemoScene, EdgeProbe, FrameCounts, MAX_EDGE_PIXELS, MAX_SCENE_OBJECTS, MAX_SCENE_WORDS, Msaa,
-    PlayerStats, SpaceMark, SpaceScale, SpaceStats, UserFiles, VectorCpu,
+    PlayerStats, SPACE_DEBUG_RADIUS, SpaceMark, SpaceScale, SpaceStats, UserFiles, VectorCpu,
 };
 pub use demo_load::{LastLoad, LoadStats, ShapeMemory};
 pub use demo_vector::LIGHT_VECTOR_TOP;
 pub use graph::GraphReport;
 pub use headless::{
     FieldSnapshot, FrameImage, HeadlessImage, HeadlessPlay, HeadlessScene, PlayInput,
-    render_headless, render_headless_play, render_triangle_headless,
+    render_headless, render_headless_play,
 };
 pub use level3d::{LevelFieldStatus, LevelRender};
 pub use particles::ParticleStats;

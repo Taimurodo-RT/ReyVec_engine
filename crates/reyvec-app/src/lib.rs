@@ -11,7 +11,9 @@ mod debug_view;
 mod field_bench;
 mod fly;
 pub mod for_editor;
+mod game_host;
 mod game_ui;
+pub use game_host::{GameHost, render_headless, render_headless_play};
 mod gamepad;
 mod logging;
 mod panel;
@@ -25,7 +27,7 @@ pub use logging::{LogGuard, init_logging, init_logging_to};
 pub use reyvec_gpu::{
     AdapterInfo, CLEAR_COLOR, DemoScene, FillMode, FrameImage, GpuOptions, HeadlessImage,
     HeadlessPlay, HeadlessScene, LIGHT_VECTOR_TOP, LevelFieldStatus, LevelRender, Msaa, PlayInput,
-    UserFiles, list_adapters, render_headless, render_headless_play, validation_error_count,
+    UserFiles, list_adapters, validation_error_count,
 };
 
 /// Название движка.

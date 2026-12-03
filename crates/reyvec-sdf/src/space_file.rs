@@ -437,6 +437,16 @@ pub struct ObjectPlace {
     pub still: bool,
 }
 
+/// Что мир игры (`reyvec-scene`, `Game3d`) отдаёт к кадру сцены «3D» (шаг Д.3в): места
+/// тел и деталей на время кадра, правки земли из скриптов с прошлого кадра (графика
+/// повторяет их у себя) и последняя карта верха текущей воды (10.20).
+#[derive(Clone, Debug, Default)]
+pub struct SpaceMotion {
+    pub places: Vec<ObjectPlace>,
+    pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
+}
+
 /// Файл объёмной сцены как он записан.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]

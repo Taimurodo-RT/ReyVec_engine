@@ -45,11 +45,9 @@ pub const EXAMPLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes
 pub const FORMAT: &str = "reyvec-scene";
 /// Версия формата, которую понимает этот движок.
 pub const VERSION: u32 = 1;
-/// Сколько источников света, объектов и их частей берёт видеокарта за кадр (как в
-/// `reyvec-gpu`: `MAX_LIGHTS`, `MAX_OBJECTS`, `MAX_BLOBS`).
-pub const MAX_LIGHTS: usize = 16;
-pub const MAX_OBJECTS: usize = 16;
-pub const MAX_PARTS: usize = 128;
+/// Сколько источников света, объектов и их частей берёт видеокарта за кадр (договор
+/// `reyvec-frame`).
+pub use reyvec_frame::{MAX_LIGHTS, MAX_OBJECTS, MAX_PARTS};
 /// Сколько источников и объектов можно задать во всей сцене: в кадр идут только те, что
 /// на экране (5.5в), не больше [`MAX_LIGHTS`] и [`MAX_OBJECTS`]. Предел всей сцены — от
 /// опечаток (времени процессора на тысячу источников уходит немного).
@@ -3169,6 +3167,8 @@ impl SceneWatcher {
 }
 
 mod assets;
+mod game2d;
+mod game3d;
 mod loader;
 mod logic;
 mod physics_desc;
@@ -3185,6 +3185,8 @@ pub mod space_logic;
 pub mod space_physics;
 mod tiles;
 mod world;
+pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
+pub use game3d::Game3d;
 pub use loader::{LoadJob, LoadResult, Loaded, Loader};
 pub use logic::{STEP, SceneLogic, TIME_SCALE};
 /// Игровые системы (этап 6): ввод и контроллер персонажа.

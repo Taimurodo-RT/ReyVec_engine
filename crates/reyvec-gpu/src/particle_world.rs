@@ -23,7 +23,7 @@
 // Зеркало шейдера ([`collide`]) нужно только проверкам.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use reyvec_scene::game::{Obstacle, ObstacleShape};
+use reyvec_frame::{Obstacle, ObstacleShape};
 
 /// Сколько препятствий видит кадр.
 pub const MAX_OBSTACLES: usize = 4096;
@@ -600,7 +600,7 @@ pub fn collide(w: &[u32], from: V, to: V, vel: V, bounce: f32) -> (V, V) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_scene::game::Aabb;
+    use reyvec_frame::Aabb;
 
     fn obstacle(shape: ObstacleShape) -> Obstacle {
         Obstacle {
