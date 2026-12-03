@@ -82,6 +82,8 @@ const STATS_INTERVAL: Duration = Duration::from_millis(500);
 const ZOOM_STEP: f64 = 1.2;
 /// Сторона кадра сцены, пока её закрывает проводник «Ассетов», пикселей.
 const HIDDEN_SCENE_PX: u32 = 64;
+/// Фон вместо невидимого уровня (его всё равно закрывают панели).
+const HIDDEN_BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// Пока тянут ручку, сцена в движке пересобирается не чаще этого.
 const PREVIEW_INTERVAL: Duration = Duration::from_millis(60);
 /// Как часто перечитывать список уровней проекта (их могли создать в проводнике).
@@ -105,6 +107,8 @@ pub struct EditorConfig {
     pub shape: Option<PathBuf>,
     /// Сразу открыть «Ассеты» с проводником (`--assets`, для проверок).
     pub assets: bool,
+    /// По очереди открывать все вкладки, по 0,5 с (`--tour`, для проверок).
+    pub tour: bool,
     /// Папка проекта (в ней `assets` и `scenes`), для вкладки «Ассеты».
     pub project: Option<PathBuf>,
     /// Закрыть окно через столько секунд (для автопроверок).
@@ -1445,6 +1449,11 @@ impl Editor {
                 self.ui.open_workspace(layout::ASSETS_WORKSPACE);
             }
         }
+        if self.config.tour {
+            let n = layout::WORKSPACES.len();
+            let i = (self.start.elapsed().as_secs_f64() * 2.0) as usize % n;
+            self.ui.open_workspace(layout::WORKSPACES[i].name);
+        }
         self.ui.push_log(reyvec_app::for_editor::take_log());
 
         let view = self.view();
@@ -1646,12 +1655,18 @@ impl Editor {
         ]));
         renderer.set_view_rect(view_rect);
         // В «Интерфейсе» экран на ровном фоне, без уровня позади (если не попросили уровень).
-        renderer.set_scene_backdrop(
+        // Уровень, которого не видно («Ассеты», «Сюжет», «Данные»), тоже закрыт фоном: под
+        // фоном сцена замирает — остаётся загруженной, но кадр её не готовится и не
+        // рисуется, пока на неё не вернулись.
+        let hidden = self.ui.scene_hidden() && !in_view;
+        renderer.set_scene_backdrop(if hidden {
+            Some(HIDDEN_BACKDROP)
+        } else {
             self.ui
                 .in_ui_screens()
                 .then(|| self.ui.ui_backdrop())
-                .flatten(),
-        );
+                .flatten()
+        });
         let screen = view_rect
             .filter(|_| self.ui.in_ui_screens() && renderer.view_rect_supported())
             .and_then(|r| self.ui.ui_layer([r[2] as f32, r[3] as f32]));
