@@ -202,16 +202,21 @@ const FLASH: Duration = Duration::from_millis(1200);
 const UI_FOLDER: &str = "ui";
 /// Папки, куда «Открыть» не заглядывает: сборка, корзина, скрытые.
 const SKIP_DIRS: [&str; 3] = ["target", "node_modules", "build"];
+/// Служебные папки внутри `ui/`: стили, темы, шрифты, языки, картинки, эффекты. Экраны
+/// в них не кладут, в списке экранов их нет (И.11п).
+const SERVICE_DIRS: [&str; 6] = ["styles", "themes", "fonts", "lang", "images", "fx"];
 
 /// Окно поверх редактора.
 enum Dialog {
-    /// «Открыть»: поиск и файлы `.rui` проекта (пути от папки проекта) с именами
-    /// экранов в них.
+    /// «Открыть»: поиск, файлы экранов в `ui/` со снимками экранов, файлы экранов вне
+    /// `ui/` (игра их не видит; пути от папки проекта) и итог переноса.
     Open {
         find: String,
-        files: Vec<(PathBuf, Vec<Shot>)>,
+        files: Vec<ScreenFile>,
+        outside: Vec<PathBuf>,
+        note: Option<String>,
     },
-    /// «Создать»: имя файла, папка в проекте, что не так.
+    /// «Создать»: имя файла, папка внутри `ui/` (пусто — сама `ui/`), что не так.
     Create {
         name: String,
         folder: String,
@@ -1015,7 +1020,22 @@ impl UiScreens {
             .auto_shrink(false)
             .show(ui, |ui| {
                 let mut folder: Option<PathBuf> = None;
-                for rel in all_rui_files(&dir) {
+                // Сначала экраны, ниже служебные папки — стили и темы (И.11п).
+                let service = |p: &Path| {
+                    p.components().count() > 1
+                        && p.components().next().is_some_and(|c| {
+                            SERVICE_DIRS.contains(&c.as_os_str().to_string_lossy().as_ref())
+                        })
+                };
+                let (screens, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+                    all_rui_files(&dir).into_iter().partition(|p| !service(p));
+                let first_service = rest.first().cloned();
+                for rel in screens.into_iter().chain(rest) {
+                    if first_service.as_ref() == Some(&rel) {
+                        ui.add_space(GAP_M);
+                        ui.separator();
+                        ui.label(RichText::new("Стили и темы").small().color(MUTED));
+                    }
                     let parent = rel.parent().map(Path::to_path_buf).unwrap_or_default();
                     if folder.as_ref() != Some(&parent) {
                         let name = if parent.as_os_str().is_empty() {
@@ -1367,7 +1387,7 @@ impl UiScreens {
                 {
                     self.dialog = Some(Dialog::Create {
                         name: free_name(&project.join(UI_FOLDER)),
-                        folder: UI_FOLDER.to_owned(),
+                        folder: String::new(),
                         note: None,
                     });
                 }
@@ -1381,16 +1401,7 @@ impl UiScreens {
                 )
                 .clicked()
                 {
-                    self.dialog = Some(Dialog::Open {
-                        find: String::new(),
-                        files: project_rui_files(&project)
-                            .into_iter()
-                            .map(|f| {
-                                let shots = shots(&project.join(&f));
-                                (f, shots)
-                            })
-                            .collect(),
-                    });
+                    self.dialog = Some(open_list(&project, String::new(), None));
                 }
             },
         );
@@ -1911,6 +1922,7 @@ impl UiScreens {
             return;
         };
         let mut keep = true;
+        let mut reopen = None;
         let modal = egui::Modal::new(egui::Id::unique("ui-dialog")).show(ctx, |ui| {
             // «Открыть» шире: в строку встают четыре снимка экранов.
             ui.set_width(if matches!(dialog, Dialog::Open { .. }) {
@@ -1919,7 +1931,19 @@ impl UiScreens {
                 560.0
             });
             keep = match &mut dialog {
-                Dialog::Open { find, files } => self.open_dialog(ui, &project, find, files),
+                Dialog::Open {
+                    find,
+                    files,
+                    outside,
+                    note,
+                } => {
+                    let (keep, moved) = self.open_dialog(ui, &project, find, files, outside, note);
+                    if let Some(moved) = moved {
+                        // Файл перенесён в ui/: списки — заново.
+                        reopen = Some(open_list(&project, std::mem::take(find), Some(moved)));
+                    }
+                    keep
+                }
                 Dialog::Create { name, folder, note } => {
                     self.create_dialog(ui, &project, name, folder, note)
                 }
@@ -1934,6 +1958,9 @@ impl UiScreens {
         if modal.should_close() {
             keep = false;
         }
+        if let Some(d) = reopen {
+            dialog = d;
+        }
         if keep && self.dialog.is_none() {
             self.dialog = Some(dialog);
         }
@@ -1946,14 +1973,22 @@ impl UiScreens {
         ui: &mut Ui,
         project: &Path,
         find: &mut String,
-        files: &[(PathBuf, Vec<Shot>)],
-    ) -> bool {
+        files: &[ScreenFile],
+        outside: &[PathBuf],
+        note: &Option<String>,
+    ) -> (bool, Option<String>) {
         ui.label(RichText::new("Открыть экран").size(FONT_TITLE).color(TEXT));
         ui.label(
-            RichText::new("Файлы .rui этого проекта и экраны в них. Стандартная папка — ui/.")
-                .small()
-                .color(MUTED),
+            RichText::new(
+                "Все экраны игры лежат в папке ui/ проекта, свои папки внутри неё — группы. \
+                 Стили, темы, шрифты и языки — в служебных папках ui/, здесь их нет.",
+            )
+            .small()
+            .color(MUTED),
         );
+        if let Some(n) = note {
+            ui.label(RichText::new(n.as_str()).color(TEXT_DIM));
+        }
         ui.add(
             egui::TextEdit::singleline(find)
                 .id(egui::Id::unique("ui-open-find"))
@@ -1968,34 +2003,31 @@ impl UiScreens {
         let mut keep = true;
         let mut chosen: Option<(PathBuf, String, Option<String>)> = None;
         let mut all_tabs: Option<(PathBuf, String, Vec<String>)> = None;
+        let mut to_move: Option<PathBuf> = None;
         let tall = (ui.ctx().content_rect().height() - 260.0).clamp(300.0, 820.0);
         egui::ScrollArea::vertical()
             .max_height(tall)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let mut folder: Option<&Path> = None;
-                let shown: Vec<&(PathBuf, Vec<Shot>)> = files
+                let shown: Vec<&ScreenFile> = files
                     .iter()
-                    .filter(|(f, shots)| {
-                        f.to_string_lossy().to_lowercase().contains(&needle)
-                            || shots
+                    .filter(|f| {
+                        f.rel.to_string_lossy().to_lowercase().contains(&needle)
+                            || f.shots
                                 .iter()
                                 .any(|s| s.name.to_lowercase().contains(&needle))
                     })
                     .collect();
                 if shown.is_empty() {
-                    ui.label(RichText::new("Файлов .rui не нашлось").color(MUTED));
+                    ui.label(RichText::new("Экранов в ui/ не нашлось").color(MUTED));
                 }
-                for (rel, shots) in shown {
+                for ScreenFile { rel, shots, used } in shown {
                     let parent = rel.parent().unwrap_or(Path::new(""));
                     if folder != Some(parent) {
                         folder = Some(parent);
                         ui.add_space(GAP_M);
-                        let name = if parent.as_os_str().is_empty() {
-                            "папка проекта".to_owned()
-                        } else {
-                            format!("{}/", parent.to_string_lossy().replace('\\', "/"))
-                        };
+                        let name = format!("{}/", parent.to_string_lossy().replace('\\', "/"));
                         ui.label(RichText::new(name).small().color(TEXT_DIM));
                     }
                     let file = rel
@@ -2011,9 +2043,18 @@ impl UiScreens {
                     };
                     ui.horizontal(|ui| {
                         paint_file(ui);
+                        // Связь с игрой — в коде; здесь только справка, откуда файл зовут.
+                        let hint = if used.is_empty() {
+                            format!(
+                                "{}\nВ сценах и скриптах проекта этот файл не упоминается",
+                                rel.display()
+                            )
+                        } else {
+                            format!("{}\nУпоминается в: {}", rel.display(), used.join(", "))
+                        };
                         if ui
                             .selectable_label(false, RichText::new(text).color(TEXT))
-                            .on_hover_text(rel.display().to_string())
+                            .on_hover_text(hint)
                             .clicked()
                         {
                             chosen = Some((project.join(parent), file.clone(), None));
@@ -2054,6 +2095,34 @@ impl UiScreens {
                         }
                     });
                 }
+                // Экраны вне ui/ игра не найдёт: предупредить и предложить перенести.
+                if !outside.is_empty() {
+                    ui.add_space(GAP_L);
+                    ui.label(
+                        RichText::new("Вне папки ui/ — игра эти экраны не видит")
+                            .small()
+                            .color(BAD),
+                    );
+                    for rel in outside {
+                        ui.horizontal(|ui| {
+                            paint_file(ui);
+                            ui.label(
+                                RichText::new(rel.to_string_lossy().replace('\\', "/"))
+                                    .color(TEXT_DIM),
+                            );
+                            if ui
+                                .button("Перенести в ui/")
+                                .on_hover_text(
+                                    "Файл и его стили и темы переедут в ui/ \
+                                     (занятые имена получат номер)",
+                                )
+                                .clicked()
+                            {
+                                to_move = Some(rel.clone());
+                            }
+                        });
+                    }
+                }
             });
         if let Some((dir, file, screen)) = chosen {
             self.open_at(&dir, &file);
@@ -2068,11 +2137,18 @@ impl UiScreens {
             }
             keep = false;
         }
+        let moved = to_move.map(|rel| {
+            let done = move_into_ui(project, &rel);
+            if let Some(dir) = self.dir.clone() {
+                self.files = rui_files(&dir);
+            }
+            done
+        });
         ui.add_space(GAP_M);
         if ui.button("Закрыть").clicked() {
             keep = false;
         }
-        keep
+        (keep, moved)
     }
 
     /// Показать экран `name` открытого файла: выбор и свёрнутые ветки — с нуля.
@@ -2124,22 +2200,23 @@ impl UiScreens {
                 go |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.end_row();
                 ui.label("Папка");
-                ui.add(
-                    egui::TextEdit::singleline(folder)
-                        .id(egui::Id::unique("ui-create-folder"))
-                        .desired_width(300.0),
-                )
-                .on_hover_text("Папка в проекте. Стандартная — ui");
+                // Экраны живут только в ui/ (И.11п): вписывают лишь папку внутри неё.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("ui/").color(TEXT_DIM));
+                    ui.add(
+                        egui::TextEdit::singleline(folder)
+                            .id(egui::Id::unique("ui-create-folder"))
+                            .hint_text("пусто — сама ui/, или menu, hud…")
+                            .desired_width(260.0),
+                    )
+                    .on_hover_text("Своя папка внутри ui/ — группа экранов. Пусто — сама ui/");
+                });
                 ui.end_row();
             });
-        let file = rui_name(name);
         ui.label(
-            RichText::new(format!(
-                "Будет файл {}/{file}",
-                folder.trim().trim_matches(['/', '\\'])
-            ))
-            .small()
-            .color(MUTED),
+            RichText::new(format!("Будет файл {}", ui_path(folder, &rui_name(name))))
+                .small()
+                .color(MUTED),
         );
         if let Some(n) = note {
             ui.label(RichText::new(n.as_str()).color(BAD));
@@ -4174,8 +4251,6 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
     }
 }
 
-/// Файлы `.rui` проекта (пути от папки проекта): сначала `ui/`, потом остальные папки
-/// по алфавиту. Скрытые папки и папки сборки пропускаются.
 /// Все файлы `.rui` папки `dir` и её подпапок (экраны, стили, темы), пути от `dir`:
 /// сначала файлы самой папки, потом подпапки по имени.
 fn all_rui_files(dir: &Path) -> Vec<PathBuf> {
@@ -4203,7 +4278,10 @@ fn all_rui_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn project_rui_files(project: &Path) -> Vec<PathBuf> {
+/// Файлы экранов проекта, пути от папки проекта: в `ui/` (кроме служебных папок) и вне
+/// неё — их игра не видит. Файлы только со стилями и темами — не экраны. Скрытые папки и
+/// папки сборки пропускаются.
+fn screen_files(project: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let Ok(read) = std::fs::read_dir(dir) else {
             return;
@@ -4223,16 +4301,117 @@ fn project_rui_files(project: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    let mut out = Vec::new();
-    walk(project, project, 0, &mut out);
-    out.sort_by_key(|p| {
-        (
-            !p.starts_with(UI_FOLDER),
-            p.parent().map(Path::to_path_buf),
-            p.clone(),
-        )
-    });
-    out
+    let mut all = Vec::new();
+    walk(project, project, 0, &mut all);
+    let service = |p: &Path| {
+        p.strip_prefix(UI_FOLDER).is_ok_and(|r| {
+            r.components().count() > 1
+                && r.components().next().is_some_and(|c| {
+                    SERVICE_DIRS.contains(&c.as_os_str().to_string_lossy().as_ref())
+                })
+        })
+    };
+    let (mut inside, mut outside): (Vec<PathBuf>, Vec<PathBuf>) =
+        all.into_iter().partition(|p| p.starts_with(UI_FOLDER));
+    inside.retain(|p| !service(p));
+    inside.sort_by_key(|p| (p.parent().map(Path::to_path_buf), p.clone()));
+    outside.sort();
+    (inside, outside)
+}
+
+/// Файл экрана в «Открыть»: путь от папки проекта, снимки его экранов и где в проекте он
+/// упоминается.
+struct ScreenFile {
+    rel: PathBuf,
+    shots: Vec<Shot>,
+    used: Vec<String>,
+}
+
+/// Окно «Открыть» с поиском `find` и строкой итога `note`.
+fn open_list(project: &Path, find: String, note: Option<String>) -> Dialog {
+    let (inside, outside) = screen_files(project);
+    let used = used_by(project, &inside);
+    let files = inside
+        .into_iter()
+        .zip(used)
+        .map(|(rel, used)| ScreenFile {
+            shots: shots(&project.join(&rel)),
+            rel,
+            used,
+        })
+        .collect();
+    Dialog::Open {
+        find,
+        files,
+        outside,
+        note,
+    }
+}
+
+/// Где в проекте (сцены, скрипты, другие экраны, код) упоминается каждый файл экрана
+/// `files`: ищется его путь от `ui/`, например `menu/pause.rui`. Сам файл не в счёт.
+fn used_by(project: &Path, files: &[PathBuf]) -> Vec<Vec<String>> {
+    const TEXT: [&str; 5] = ["ron", "luau", "rui", "rs", "toml"];
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in read.filter_map(|e| e.ok()) {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if depth < 8 && !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
+                    walk(&path, depth + 1, out);
+                }
+            } else if path
+                .extension()
+                .is_some_and(|x| TEXT.contains(&x.to_string_lossy().as_ref()))
+                && e.metadata().is_ok_and(|m| m.len() < 2_000_000)
+            {
+                out.push(path);
+            }
+        }
+    }
+    let mut texts = Vec::new();
+    walk(project, 0, &mut texts);
+    texts.sort();
+    let texts: Vec<(PathBuf, String)> = texts
+        .into_iter()
+        .filter_map(|p| Some((p.clone(), std::fs::read_to_string(&p).ok()?)))
+        .collect();
+    files
+        .iter()
+        .map(|rel| {
+            let me = project.join(rel);
+            let key = rel
+                .strip_prefix(UI_FOLDER)
+                .unwrap_or(rel)
+                .to_string_lossy()
+                .replace('\\', "/");
+            texts
+                .iter()
+                .filter(|(p, t)| *p != me && t.contains(&key))
+                .filter_map(|(p, _)| {
+                    let r = p.strip_prefix(project).ok()?;
+                    Some(r.to_string_lossy().replace('\\', "/"))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Перенести файл экрана `rel` (путь от папки проекта, вне `ui/`) в `ui/` вместе с его
+/// стилями и темами; старый файл экрана удаляется (стили остаются: их может звать кто-то
+/// ещё). Ответ — строка итога для окна.
+fn move_into_ui(project: &Path, rel: &Path) -> String {
+    let from = project.join(rel);
+    let done = import(&project.join(UI_FOLDER), std::slice::from_ref(&from));
+    if !done.opened.is_empty()
+        && let Err(e) = std::fs::remove_file(&from)
+    {
+        return format!("{} Старый файл не удалён: {e}", done.report());
+    }
+    done.report()
 }
 
 /// В файле есть экран или слой (`screen Имя {`, `layer Имя {`), а не только стили или
@@ -4267,7 +4446,18 @@ fn rui_name(name: &str) -> String {
     }
 }
 
-/// Новый файл экрана с пустым экраном Main в папке `folder` проекта: папка и имя файла.
+/// Путь файла `file` в папке `folder` внутри `ui/`, как его показывают: `ui/menu/a.rui`.
+fn ui_path(folder: &str, file: &str) -> String {
+    let folder = folder.trim().trim_matches(['/', '\\']);
+    if folder.is_empty() {
+        format!("{UI_FOLDER}/{file}")
+    } else {
+        format!("{UI_FOLDER}/{folder}/{file}")
+    }
+}
+
+/// Новый файл экрана с пустым экраном Main в папке `folder` внутри `ui/` проекта (пусто —
+/// сама `ui/`): папка и имя файла. Служебные папки (`styles`, `themes`…) не для экранов.
 fn new_file(project: &Path, folder: &str, name: &str) -> Result<(PathBuf, String), String> {
     let base = name.trim().trim_end_matches(".rui");
     if base.is_empty() {
@@ -4283,12 +4473,19 @@ fn new_file(project: &Path, folder: &str, name: &str) -> Result<(PathBuf, String
             .components()
             .any(|c| !matches!(c, std::path::Component::Normal(_)))
     {
-        return Err("Папка — внутри проекта, например ui или ui/menu".into());
+        return Err("Папка — внутри ui/, например menu или menu/settings".into());
     }
-    let dir = project.join(rel);
+    if let Some(first) = rel.components().next()
+        && SERVICE_DIRS.contains(&first.as_os_str().to_string_lossy().as_ref())
+    {
+        return Err(format!(
+            "Папка ui/{folder} служебная (стили, темы, шрифты…), экран положите в другую"
+        ));
+    }
+    let dir = project.join(UI_FOLDER).join(rel);
     let file = rui_name(base);
     if dir.join(&file).exists() {
-        return Err(format!("Файл {folder}/{file} уже есть"));
+        return Err(format!("Файл {} уже есть", ui_path(folder, &file)));
     }
     std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join(&file), NEW_FILE))
@@ -4778,12 +4975,13 @@ mod tests {
         s.sync(Some(&dir));
         let paths: Vec<PathBuf> = s.tab_list().into_iter().map(|(_, p, _)| p).collect();
         assert_eq!(paths, [ui_dir.join("a.rui")], "первый файл открылся сам");
-        let files = project_rui_files(&dir);
+        let (files, outside) = screen_files(&dir);
         assert_eq!(
             files,
             [PathBuf::from("ui/a.rui"), PathBuf::from("ui/menus/b.rui")],
             "сборка пропущена"
         );
+        assert!(outside.is_empty(), "{outside:?}");
         s.open_at(&ui_dir.join("menus"), "b.rui");
         s.open_at(&ui_dir, "a.rui");
         assert_eq!(s.order.len(), 2);
@@ -4801,11 +4999,14 @@ mod tests {
 
         // «Создать»: имя проверяется, папка — внутри проекта.
         assert_eq!(free_name(&ui_dir), "new_screen");
-        assert!(new_file(&dir, "ui", " ").is_err());
+        assert!(new_file(&dir, "", " ").is_err());
         assert!(new_file(&dir, "../x", "m").is_err());
-        assert!(new_file(&dir, "ui", "a/b").is_err());
-        assert!(new_file(&dir, "ui", "a").is_err(), "a.rui уже есть");
-        let (d, f) = new_file(&dir, "ui/hud", "life.rui").unwrap();
+        assert!(new_file(&dir, "", "a/b").is_err());
+        assert!(new_file(&dir, "", "a").is_err(), "a.rui уже есть");
+        assert!(new_file(&dir, "styles", "m").is_err(), "служебная папка");
+        assert_eq!(ui_path("", "a.rui"), "ui/a.rui");
+        assert_eq!(ui_path("/hud/", "a.rui"), "ui/hud/a.rui");
+        let (d, f) = new_file(&dir, "hud", "life.rui").unwrap();
         assert_eq!((d, f.as_str()), (ui_dir.join("hud"), "life.rui"));
         assert!(UiScreen::load(&ui_dir.join("hud"), "life.rui").is_ok());
 
@@ -4833,13 +5034,34 @@ mod tests {
         let again = import(&ui_dir, &[other.join("a.rui")]);
         assert_eq!(again.kept, ["styles/look.rui"], "{again:?}");
         // Стили и темы — не экраны: «Открыть» их не показывает.
+        // Экраны вне ui/ — отдельно, «Перенести в ui/» переносит файл со стилем.
+        let (inside, outside) = screen_files(&dir);
         assert!(
-            !project_rui_files(&dir)
-                .iter()
-                .any(|f| f.ends_with("styles/look.rui")),
-            "{:?}",
-            project_rui_files(&dir)
+            !inside.iter().any(|f| f.ends_with("styles/look.rui")),
+            "{inside:?}"
         );
+        assert_eq!(outside, [PathBuf::from("other/a.rui")]);
+        let moved = move_into_ui(&dir, &outside[0]);
+        assert!(moved.contains("a4.rui"), "a2 и a3 уже заняты: {moved}");
+        assert!(!other.join("a.rui").exists());
+        assert!(
+            other.join("styles/look.rui").exists(),
+            "стиль остался на месте"
+        );
+        assert!(UiScreen::load(&ui_dir, "a4.rui").is_ok());
+        assert!(screen_files(&dir).1.is_empty());
+        // Справка «где упоминается»: сцена зовёт ui/menus/b.rui.
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(dir.join("scenes/s.ron"), "(ui: \"ui/menus/b.rui\")").unwrap();
+        let (inside, _) = screen_files(&dir);
+        let used = used_by(&dir, &inside);
+        let at = inside
+            .iter()
+            .position(|p| p.ends_with("menus/b.rui"))
+            .unwrap();
+        assert_eq!(used[at], ["scenes/s.ron"]);
+        let a = inside.iter().position(|p| p.ends_with("ui/a.rui")).unwrap();
+        assert!(used[a].is_empty(), "{:?}", used[a]);
         assert!(!done.report().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
