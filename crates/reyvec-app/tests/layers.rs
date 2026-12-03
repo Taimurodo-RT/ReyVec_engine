@@ -1,0 +1,235 @@
+//! Карта слоёв движка (шаг Д.0, `docs/engine-modules.md`): кто от кого может зависеть.
+//!
+//! Тест читает раздел `[dependencies]` каждого крейта репозитория и сверяет связи
+//! `reyvec-*` с таблицей ниже. Новая связь, которой нет в таблице, — красный тест:
+//! значит, части движка начинают спутываться. Если связь нужна по делу, её добавляют
+//! в таблицу в том же PR и объясняют в описании PR.
+//!
+//! Слои: 0 — основа, 1 — службы (графика, физика, звук, скрипты, земля, вода, интерфейс,
+//! сюжет), 2 — мир игры, 3 — хозяин (окно и цикл кадра), 4 — программы. Слой зависит
+//! только от слоёв ниже; служба не зависит от мира.
+//!
+//! [`TEMPORARY`] — связи, которые нарушают правило сейчас и уходят в названном шаге.
+//! Когда связь ушла, её строку надо удалить: тест напомнит.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// Крейт, его слой и от каких крейтов движка ему можно зависеть.
+const LAYERS: &[(&str, u8, &[&str])] = &[
+    // 0. Основа.
+    ("reyvec-vector", 0, &[]),
+    ("reyvec-data", 0, &[]),
+    // 1. Службы и материалы, из которых их собирают.
+    ("reyvec-text", 1, &["reyvec-vector"]),
+    ("reyvec-svg", 1, &["reyvec-vector"]),
+    ("reyvec-motif", 1, &["reyvec-vector"]),
+    ("reyvec-ui", 1, &["reyvec-text", "reyvec-vector"]),
+    ("reyvec-audio", 1, &[]),
+    ("reyvec-water", 1, &[]),
+    ("reyvec-terrain", 1, &[]),
+    ("reyvec-game", 1, &[]),
+    ("reyvec-story", 1, &["reyvec-data"]),
+    ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
+    ("reyvec-sdf", 1, &[]),
+    (
+        "reyvec-gpu",
+        1,
+        &[
+            "reyvec-vector",
+            "reyvec-svg",
+            "reyvec-motif",
+            "reyvec-text",
+            "reyvec-ui",
+            "reyvec-sdf",
+            "reyvec-terrain",
+        ],
+    ),
+    // 2. Мир игры: собирает службы, но не графику и не звук.
+    (
+        "reyvec-scene",
+        2,
+        &[
+            "reyvec-vector",
+            "reyvec-svg",
+            "reyvec-motif",
+            "reyvec-data",
+            "reyvec-game",
+            "reyvec-script",
+            "reyvec-story",
+            "reyvec-sdf",
+            "reyvec-water",
+            "reyvec-terrain",
+        ],
+    ),
+    // 3. Хозяин: окно, кнопки, цикл кадра.
+    (
+        "reyvec-app",
+        3,
+        &[
+            "reyvec-audio",
+            "reyvec-gpu",
+            "reyvec-scene",
+            "reyvec-script",
+            "reyvec-story",
+            "reyvec-sdf",
+            "reyvec-text",
+            "reyvec-ui",
+            "reyvec-vector",
+        ],
+    ),
+    // 4. Программы. Редактор берёт из `reyvec-app` только `for_editor` (решение 0021).
+    ("reyvec-sandbox", 4, &["reyvec-app"]),
+    (
+        "reyvec-editor",
+        4,
+        &[
+            "reyvec-app",
+            "reyvec-data",
+            "reyvec-gpu",
+            "reyvec-scene",
+            "reyvec-script",
+            "reyvec-sdf",
+            "reyvec-story",
+            "reyvec-text",
+            "reyvec-ui",
+            "reyvec-vector",
+        ],
+    ),
+];
+
+/// Связи, которые нарушают карту сейчас: (кто, от кого, в каком шаге уходит).
+const TEMPORARY: &[(&str, &str, &str)] = &[
+    ("reyvec-gpu", "reyvec-scene", "Д.3: игра выходит из графики"),
+    (
+        "reyvec-sdf",
+        "reyvec-terrain",
+        "Д.5: файл сцены 3D переезжает в мир",
+    ),
+];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Имя пакета и его зависимости `reyvec-*` из раздела `[dependencies]`.
+fn read_manifest(path: &Path) -> (String, BTreeSet<String>) {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut name = String::new();
+    let mut deps = BTreeSet::new();
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.to_string();
+            continue;
+        }
+        if section == "[package]"
+            && let Some(rest) = line.strip_prefix("name")
+            && let Some(v) = rest.trim_start().strip_prefix('=')
+        {
+            name = v.trim().trim_matches('"').to_string();
+        }
+        if section == "[dependencies]" && line.starts_with("reyvec-") {
+            let dep: String = line
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            deps.insert(dep);
+        }
+        // Вид `[dependencies.reyvec-x]` тоже считается связью.
+        if let Some(dep) = line
+            .strip_prefix("[dependencies.")
+            .and_then(|s| s.strip_suffix(']'))
+            .filter(|d| d.starts_with("reyvec-"))
+        {
+            deps.insert(dep.to_string());
+        }
+    }
+    assert!(!name.is_empty(), "{}: нет имени пакета", path.display());
+    (name, deps)
+}
+
+fn manifests() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in ["crates", "apps"] {
+        let entries = std::fs::read_dir(root().join(dir)).expect("папка крейтов");
+        for entry in entries {
+            let path = entry.expect("запись папки").path().join("Cargo.toml");
+            if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn every_crate_is_on_the_map_and_keeps_its_layer() {
+    let mut problems = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut used_temporary = BTreeSet::new();
+    for path in manifests() {
+        let (name, deps) = read_manifest(&path);
+        seen.insert(name.clone());
+        let Some((_, layer, allowed)) = LAYERS.iter().find(|(n, ..)| *n == name) else {
+            problems.push(format!(
+                "{name}: крейта нет на карте слоёв — добавь строку в LAYERS (tests/layers.rs)"
+            ));
+            continue;
+        };
+        for dep in &deps {
+            if allowed.contains(&dep.as_str()) {
+                if let Some((_, dep_layer, _)) = LAYERS.iter().find(|(n, ..)| n == dep)
+                    && dep_layer > layer
+                {
+                    problems.push(format!(
+                        "{name} (слой {layer}) зависит от {dep} (слой {dep_layer}) — вверх нельзя"
+                    ));
+                }
+                continue;
+            }
+            if TEMPORARY.iter().any(|(a, b, _)| *a == name && b == dep) {
+                used_temporary.insert((name.clone(), dep.clone()));
+                continue;
+            }
+            problems.push(format!(
+                "{name} → {dep}: этой связи нет на карте слоёв (docs/engine-modules.md)"
+            ));
+        }
+    }
+    for (name, ..) in LAYERS {
+        if !seen.contains(*name) {
+            problems.push(format!(
+                "{name}: на карте есть, а крейта нет — убери строку"
+            ));
+        }
+    }
+    for (a, b, step) in TEMPORARY {
+        if !used_temporary.contains(&(a.to_string(), b.to_string())) {
+            problems.push(format!(
+                "{a} → {b} больше не нужна ({step}) — убери её из TEMPORARY"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "Карта слоёв:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn a_service_never_depends_on_the_world_or_the_host() {
+    // Отдельно от таблицы: даже если кто-то впишет связь в LAYERS, служба (слой 1)
+    // не должна знать о мире игры, звуке-хозяине или окне. Исключения — только TEMPORARY.
+    for (name, layer, allowed) in LAYERS {
+        if *layer != 1 {
+            continue;
+        }
+        for dep in *allowed {
+            let dep_layer = LAYERS.iter().find(|(n, ..)| n == dep).map(|l| l.1);
+            assert!(
+                dep_layer.is_some_and(|l| l <= 1),
+                "служба {name} не может зависеть от {dep}"
+            );
+        }
+    }
+}
