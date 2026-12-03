@@ -4317,6 +4317,11 @@ impl Demo {
         self.vector.upload(ctx, res, &self.vector_demo.library)
     }
 
+    /// Уровень ещё грузится в фоне (кадр нужен, чтобы забирать готовое).
+    pub fn loading_busy(&self) -> bool {
+        self.loading.busy()
+    }
+
     /// Готовит данные кадра: пишет спрайты в буфер `slot` (номер кадра в работе).
     /// Буфер `slot` видеокарта в этот момент читать не должна.
     #[allow(clippy::too_many_arguments)]

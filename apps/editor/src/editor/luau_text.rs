@@ -386,14 +386,21 @@ impl DataNames {
     }
 }
 
+/// Где в `s` начинается последнее слово (буквы латиницы, цифры, `_`), байт. Перед
+/// словом может стоять любая буква, в том числе русская (два байта).
+fn last_word_at(s: &str) -> usize {
+    s.char_indices()
+        .rev()
+        .find(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |(i, c)| i + c.len_utf8())
+}
+
 /// Цепочка имён через точку перед `end` (байт точки + 1): `data.eda.` → [data, eda].
 fn chain_before(before: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = before;
     while let Some(head) = rest.strip_suffix('.') {
-        let start = head
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .map_or(0, |i| i + 1);
+        let start = last_word_at(head);
         let word = &head[start..];
         if word.is_empty() {
             break;
@@ -415,9 +422,7 @@ pub(crate) fn data_complete(
         return None;
     }
     let before = text.get(..cursor)?;
-    let word_start = before
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .map_or(0, |i| i + 1);
+    let word_start = last_word_at(before);
     let typed = &before[word_start..];
     let chain = chain_before(&before[..word_start]);
     let found: Vec<String> = names
@@ -568,9 +573,7 @@ pub(crate) fn locals(text: &str) -> Vec<String> {
 /// без точки, с двух букв — свои имена, имена движка и слова языка.
 pub(crate) fn complete(text: &str, cursor: usize) -> Option<(usize, String, Vec<String>)> {
     let before = text.get(..cursor)?;
-    let word_start = before
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .map_or(0, |i| i + 1);
+    let word_start = last_word_at(before);
     let typed = &before[word_start..];
     if in_text_or_comment(text, cursor) {
         return None;
@@ -580,9 +583,7 @@ pub(crate) fn complete(text: &str, cursor: usize) -> Option<(usize, String, Vec<
         .filter(|&b| before.as_bytes().get(b) == Some(&b'.'));
     let names: Vec<String> = match dot {
         Some(base_end) => {
-            let base_start = before[..base_end]
-                .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .map_or(0, |i| i + 1);
+            let base_start = last_word_at(&before[..base_end]);
             match &before[base_start..base_end] {
                 "me" => ME
                     .iter()
@@ -1028,6 +1029,26 @@ pub(crate) fn next_indent(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Нашёл бот-хулиган: русская буква прямо перед словом (`а1`, `яdata.`) роняла
+    /// подсказку — слово искалось с середины буквы.
+    #[test]
+    fn russian_letter_before_word_does_not_break_hints() {
+        let mut names = DataNames::default();
+        names
+            .tables
+            .insert("eda".into(), (vec!["apple".into()], vec!["cost".into()]));
+        for text in ["а1", "яdata.", "x = ыdata.e", "ж.m", "local а = me.h"] {
+            for cursor in (0..=text.len()).filter(|&i| text.is_char_boundary(i)) {
+                let _ = complete(text, cursor);
+                let _ = data_complete(text, cursor, &names);
+            }
+        }
+        assert_eq!(last_word_at("ыdata"), "ы".len());
+        assert_eq!(last_word_at("abc"), 0);
+        let (start, typed, _) = data_complete("яdata.e", "яdata.e".len(), &names).unwrap();
+        assert_eq!((start, typed.as_str()), ("яdata.".len(), "e"));
+    }
 
     fn kinds(text: &str) -> Vec<(String, Tok)> {
         tokens(text)

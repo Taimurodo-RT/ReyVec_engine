@@ -7,6 +7,8 @@
 //! - `--scene-file <файл.ron>`: какую сцену открыть (по умолчанию первую сцену проекта);
 //! - `--shape <файл.shape.ron>`: сразу открыть модель во «Формах» (для проверок);
 //! - `--assets`: сразу открыть «Ассеты» с проводником файлов (для проверок);
+//! - `--tour`: по очереди открывать все вкладки редактора, по 0,5 с на каждую (проверка,
+//!   что замершая и вернувшаяся сцена рисуется без ошибок);
 //! - `--window-frame`: обычная рамка окна Windows вместо своей верхней полосы;
 //! - `--gpu <номер или часть названия>`: выбрать видеокарту;
 //! - `--no-vsync`: без вертикальной синхронизации;
@@ -32,6 +34,7 @@ const HELP: &str = "\
   --scene-file <файл.ron>  какую сцену открыть (по умолчанию первую сцену проекта)
   --shape <файл>         сразу открыть модель во «Формах»
   --assets               сразу открыть «Ассеты» (проводник файлов проекта)
+  --tour                 по очереди открывать все вкладки (для проверок)
   --window-frame         обычная рамка окна Windows вместо своей верхней полосы
   --gpu <номер|имя>      выбрать видеокарту, например --gpu radeon
   --no-vsync             без вертикальной синхронизации
@@ -58,6 +61,7 @@ struct Args {
     project: Option<String>,
     shape: Option<String>,
     assets: bool,
+    tour: bool,
     seconds: Option<f64>,
     frames: Option<u64>,
     snapshot: Option<String>,
@@ -82,6 +86,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--no-vsync" => out.no_vsync = true,
             "--validation" => out.validation = true,
             "--assets" => out.assets = true,
+            "--tour" => out.tour = true,
             "--project" => {
                 out.project = Some(it.next().ok_or("после --project нужна папка проекта")?);
             }
@@ -197,6 +202,7 @@ fn main() -> ExitCode {
     if let Some(path) = &log.path {
         tracing::info!("Лог пишется в {}", path.display());
     }
+    editor::journal::install();
     // Проект: из --project, иначе последний открытый, иначе пример движка рядом со сборкой.
     let recent_path = editor::project::recent_path();
     let mut recent = editor::project::Recent::load(&recent_path);
@@ -281,6 +287,7 @@ fn main() -> ExitCode {
             })
             .or(level_3d),
         assets: args.assets,
+        tour: args.tour,
         project,
         start_screen,
         max_seconds: args.seconds,

@@ -1339,7 +1339,9 @@ impl WindowRenderer {
 
     /// Ровный фон в окне просмотра вместо сцены (цвет линейный, RGBA): интерфейс игры
     /// рисуется на нём, без уровня позади (редактор экранов). `None` — снова сцена.
-    /// Работает только вместе с [`Self::set_view_rect`].
+    /// Работает только вместе с [`Self::set_view_rect`]. Пока фон стоит, сцена «замирает»:
+    /// её кадр не готовится и не рисуется (видеокарта не работает зря), всё загруженное
+    /// остаётся на месте и сразу рисуется снова, когда фон убрали.
     pub fn set_scene_backdrop(&mut self, color: Option<[f32; 4]>) {
         self.backdrop = color;
     }
@@ -1556,16 +1558,24 @@ impl WindowRenderer {
                 .begin_command_buffer(frame.cmd, &begin)
                 .ctx("запись команд")?;
 
+            // Сцену закрывает ровный фон — её кадр не нужен: сцена замирает целиком (и
+            // подготовка, и проходы), чтобы её кэши не решили, что кадр нарисован. Пока
+            // уровень грузится в фоне, кадр готовится: загрузка не встаёт.
+            let scene_frozen = view_rect.is_some()
+                && self.backdrop.is_some()
+                && !self.demo.as_ref().is_some_and(|d| d.loading_busy());
             if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_mut()) {
-                let data = demo.prepare(
-                    &self.ctx,
-                    res,
-                    self.frame_index,
-                    scene_extent,
-                    time,
-                    shader_error,
-                    self.scene,
-                );
+                let data = (!scene_frozen).then(|| {
+                    demo.prepare(
+                        &self.ctx,
+                        res,
+                        self.frame_index,
+                        scene_extent,
+                        time,
+                        shader_error,
+                        self.scene,
+                    )
+                });
                 let demo = &*demo;
                 let ui_data = match (ui, self.ui.as_mut()) {
                     (Some(frame), Some(renderer)) => {
@@ -1640,7 +1650,9 @@ impl WindowRenderer {
                     Some(rect) => {
                         let scene =
                             graph.create("окно просмотра", scene_extent, self.format.format);
-                        demo.add_passes(&mut graph, &res.bindless, data, scene);
+                        if let Some(data) = data {
+                            demo.add_passes(&mut graph, &res.bindless, data, scene);
+                        }
                         if let Some(color) = self.backdrop {
                             add_backdrop_pass(&mut graph, scene, color);
                         }
@@ -1650,7 +1662,9 @@ impl WindowRenderer {
                         add_view_pass(&mut graph, scene, target, rect);
                     }
                     None => {
-                        demo.add_passes(&mut graph, &res.bindless, data, target);
+                        if let Some(data) = data {
+                            demo.add_passes(&mut graph, &res.bindless, data, target);
+                        }
                         if let (Some(d), Some(r)) = (game_ui_data, self.game_ui.as_ref()) {
                             r.add_pass(&mut graph, &res.bindless, d, target);
                         }

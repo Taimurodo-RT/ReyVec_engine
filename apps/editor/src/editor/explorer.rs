@@ -227,6 +227,8 @@ pub(crate) struct Explorer {
     /// Сведения о звуке или картинке выбранного: для какого файла и что прочитано.
     about: Option<(PathBuf, Option<String>)>,
     out: Vec<Out>,
+    /// Итог «Проверить проект» (окно открыто, пока `Some`).
+    check: Option<Vec<super::project_check::Finding>>,
 }
 
 impl Explorer {
@@ -281,6 +283,7 @@ impl Explorer {
             converting_job: None,
             about: None,
             out: Vec::new(),
+            check: None,
         }
     }
 
@@ -1073,7 +1076,89 @@ impl Explorer {
         self.erase_dialog(&ctx);
         self.labels_dialog(&ctx);
         self.convert_dialog(&ctx);
+        self.check_dialog(&ctx);
         std::mem::take(&mut self.out)
+    }
+
+    /// Окно «Проверка проекта»: ошибки сверху, потом предупреждения; щелчок открывает файл.
+    fn check_dialog(&mut self, ctx: &egui::Context) {
+        let Some(found) = self.check.clone() else {
+            return;
+        };
+        let mut close = false;
+        let mut again = false;
+        let mut open = None;
+        egui::Modal::new(egui::Id::unique("project-check")).show(ctx, |ui| {
+            ui.set_width(820.0);
+            ui.label(
+                RichText::new("Проверка проекта")
+                    .size(FONT_TITLE)
+                    .color(TEXT),
+            );
+            let errors = found.iter().filter(|f| !f.warning).count();
+            let warns = found.len() - errors;
+            ui.label(
+                RichText::new(if found.is_empty() {
+                    "Всё в порядке: уровни, модели, скрипты, экраны, сюжет, данные и ссылки на \
+                     файлы проверены."
+                        .to_owned()
+                } else {
+                    format!(
+                        "Ошибок: {errors}, предупреждений: {warns}. Щелчок по строке открывает \
+                         файл."
+                    )
+                })
+                .color(TEXT_DIM),
+            );
+            ui.add_space(GAP_M);
+            egui::ScrollArea::vertical()
+                .max_height(480.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for f in &found {
+                        ui.horizontal_wrapped(|ui| {
+                            let color = if f.warning { WARN } else { BAD };
+                            ui.label(RichText::new(f.area).color(color));
+                            let r = ui.selectable_label(false, RichText::new(&f.file).color(TEXT));
+                            if r.clicked() {
+                                open = f.path.clone();
+                            }
+                            ui.label(RichText::new(&f.text).color(TEXT_DIM));
+                        });
+                    }
+                });
+            ui.add_space(GAP_M);
+            ui.horizontal(|ui| {
+                again = ui.button("Проверить заново").clicked();
+                close = ui.button("Закрыть").clicked();
+            });
+        });
+        if again {
+            self.run_check();
+        }
+        if close {
+            self.check = None;
+        }
+        if let Some(p) = open {
+            self.check = None;
+            self.open_item(&p);
+        }
+    }
+
+    /// «Проверить проект».
+    fn run_check(&mut self) {
+        if let Some(p) = self.project.clone() {
+            let found = super::project_check::check(&p);
+            let errors = found.iter().filter(|f| !f.warning).count();
+            self.out.push(Out::Log(
+                if errors > 0 { BAD } else { TEXT_DIM },
+                format!(
+                    "Проверка проекта: ошибок {errors}, предупреждений {}",
+                    found.len() - errors
+                ),
+            ));
+            self.check = Some(found);
+        }
     }
 
     /// Клавиши проводника. Возвращает, сколько плиток в ряду (для стрелок вверх-вниз).
@@ -1433,6 +1518,16 @@ impl Explorer {
                 if icon(ui, Glyph::Folder, "Показать в проводнике Windows", true).clicked()
                 {
                     self.out.push(Out::Reveal(reveal));
+                }
+                if ui
+                    .button("Проверить проект")
+                    .on_hover_text(
+                        "Все проверки разом: уровни, модели, скрипты, экраны, сюжет, данные \
+                         и ссылки на файлы",
+                    )
+                    .clicked()
+                {
+                    self.run_check();
                 }
                 sep(ui);
                 if toggle(

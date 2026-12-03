@@ -289,6 +289,45 @@ fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool)
     None
 }
 
+/// Окончания файлов, на которые ссылаются сцены, модели и таблицы.
+const LINKED: [&str; 13] = [
+    "svg", "png", "jpg", "jpeg", "ron", "luau", "rui", "ogg", "wav", "mp3", "ttf", "otf", "clay",
+];
+
+/// Строка в кавычках — точно путь к файлу: с известным окончанием (`x.svg`, `a/b.ron`)
+/// или после `model:` (модели сцен 3D пишутся без окончания). Пути предметов внутри
+/// сцены (`"./огни"`) и рисунки клеток — не файлы.
+fn surely_path(s: &str, before: &str) -> bool {
+    if !looks_like_path(s) || s.contains([' ', ':', '\\', '#', '{', '}']) {
+        return false;
+    }
+    let last = s.rsplit('/').next().unwrap_or(s);
+    let known = last.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty() && LINKED.contains(&ext.to_ascii_lowercase().as_str())
+    });
+    known || before.trim_end().ends_with("model:")
+}
+
+/// Ссылки на файлы, которых нет: в каком файле, строка (с 1) и сама ссылка. Смотрятся
+/// строки в кавычках в `.ron` папок `scenes`, `assets`, `data`, похожие на путь.
+pub(crate) fn broken_refs(project: &Path) -> Vec<(PathBuf, usize, String)> {
+    let mut out = Vec::new();
+    for file in text_files(project) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let bases = bases(&file, project);
+        for (a, b) in quoted(&text) {
+            let s = &text[a..b];
+            if surely_path(s, &text[..a - 1]) && resolve(s, &bases).is_none() {
+                let line = text[..a].matches('\n').count() + 1;
+                out.push((file.clone(), line, s.to_owned()));
+            }
+        }
+    }
+    out
+}
+
 /// Переписать пути в текстах проекта под переносы `moves` (до самого переноса: файлы
 /// ещё на старых местах). Возвращает правки: какой файл (уже на НОВОМ месте) и тексты.
 pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<RefEdit> {

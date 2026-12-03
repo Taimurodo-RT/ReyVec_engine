@@ -437,6 +437,17 @@ impl<'a> RenderGraph<'a> {
                 usage[h.0] |= a.usage();
             }
         }
+        // У картинки, которую только заливают и копируют (фон вместо замершей сцены), всё
+        // равно есть вид, а вид требует хоть одного «видимого» использования.
+        let viewable = vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::STORAGE
+            | vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
+        for u in &mut usage {
+            if !u.is_empty() && !u.intersects(viewable) {
+                *u |= vk::ImageUsageFlags::SAMPLED;
+            }
+        }
 
         let mut resolved = Vec::with_capacity(self.images.len());
         let mut initial = Vec::with_capacity(self.images.len());
