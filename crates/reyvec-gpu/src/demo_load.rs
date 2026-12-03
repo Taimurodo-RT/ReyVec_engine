@@ -109,6 +109,11 @@ impl DemoLoading {
         self.loader.is_some()
     }
 
+    /// Поток загрузки ещё что-то готовит: готовое надо забирать каждый кадр.
+    pub fn busy(&self) -> bool {
+        self.loader.as_ref().is_some_and(|l| l.pending() > 0)
+    }
+
     pub fn stats(&self) -> LoadStats {
         LoadStats {
             pending: self.loader.as_ref().map_or(0, Loader::pending),
