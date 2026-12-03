@@ -24,6 +24,21 @@ pub const STEP: f32 = 1.0 / 60.0;
 /// Больше стольких шагов за кадр не делаем: физика отстанет, но кадр не развалится.
 pub const MAX_STEPS: u32 = 4;
 
+/// Плотность воды, кг/м³ (10.22).
+pub const WATER_DENSITY_3D: f32 = 1000.0;
+/// Сетка точек тела для доли в воде, по стороне.
+const FLOAT_GRID_3D: usize = 4;
+/// Как быстро вода гасит скорость относительно течения (1/с, у целиком погружённого),
+/// вверх-вниз сильнее (качка успокаивается), и вращение.
+const WATER_DRAG_3D: f32 = 1.5;
+const WATER_HEAVE_DRAG_3D: f32 = 4.0;
+const WATER_SPIN_DRAG_3D: f32 = 3.0;
+/// Человечек плывёт, когда вода выше этой доли роста; держится так, что вода на этой
+/// доле; плывёт в столько раз медленнее, чем идёт.
+const SWIM_DEPTH: f32 = 0.6;
+const SWIM_FLOAT: f32 = 0.72;
+const SWIM_SPEED: f32 = 0.6;
+
 /// Форма столкновения.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape3D {
@@ -238,6 +253,8 @@ struct Walker {
     grounded: bool,
     /// Лента под ногами везёт со скоростью (9.18), м/с; на шаг.
     carried: Vector,
+    /// Вода у ног (10.22): насколько поверхность выше ступней, м, и течение; на шаг.
+    water: Option<(f32, Vector)>,
 }
 
 impl Walker {
@@ -638,6 +655,90 @@ impl Physics3D {
         self.steps += 1;
     }
 
+    /// Вода на время `dt` (10.22, как `Physics::float` в 2D): `water(точка)` — где
+    /// поверхность над точкой и течение, если точка в воде. Тело проверяется в точках
+    /// сетки 4 × 4 × 4 по своей форме: доля точек под водой — доля объёма в воде (точка
+    /// отвечает за слой своей высоты, поэтому доля меняется плавно). Выталкивающая сила
+    /// `WATER_DENSITY_3D · объём в воде · тяжесть` — толчком в середине погружённых
+    /// точек (тяжёлая часть уходит вниз), скорость тянется к течению, вращение гаснет.
+    /// Плотность тел в кг/м³: дерево (400–700) плавает, камень и металл тонут. Звать
+    /// перед [`Self::advance`]. Возвращает, сколько тел в воде.
+    pub fn float(&mut self, water: &dyn Fn([f32; 3]) -> Option<(f32, [f32; 3])>, dt: f32) -> usize {
+        let g = -self.gravity.y;
+        let mut wet = 0;
+        for &h in &self.moving {
+            let Some(b) = self.bodies.get(h) else {
+                continue;
+            };
+            if !b.is_dynamic() {
+                continue;
+            }
+            let (mut inside, mut under, mut volume) = (0usize, 0.0f32, 0.0f32);
+            let (mut center, mut flow) = (Vector::ZERO, Vector::ZERO);
+            for &c in b.colliders() {
+                let Some(col) = self.colliders.get(c) else {
+                    continue;
+                };
+                if col.is_sensor() {
+                    continue;
+                }
+                volume += col.mass() / col.density().max(1e-6);
+                let a = col.shape().compute_local_aabb();
+                let size = a.maxs - a.mins;
+                // Слой точки по высоте: от меньшей стороны, чтобы повёрнутое тело не
+                // считало воду ступеньками.
+                let hy = size.min_element() * 0.5 / FLOAT_GRID_3D as f32;
+                let t = |k: usize| (k as f32 + 0.5) / FLOAT_GRID_3D as f32;
+                for iz in 0..FLOAT_GRID_3D {
+                    for iy in 0..FLOAT_GRID_3D {
+                        for ix in 0..FLOAT_GRID_3D {
+                            let local = a.mins + size * Vector::new(t(ix), t(iy), t(iz));
+                            if !col.shape().contains_local_point(local) {
+                                continue;
+                            }
+                            let q = col.position().transform_point(local);
+                            inside += 1;
+                            let low = q - Vector::new(0.0, hy, 0.0);
+                            if let Some((surface, f)) = water([low.x, low.y, low.z]) {
+                                let k = ((surface - low.y) / (2.0 * hy).max(1e-6)).clamp(0.0, 1.0);
+                                under += k;
+                                center += q * k;
+                                flow += Vector::new(f[0], f[1], f[2]) * k;
+                            }
+                        }
+                    }
+                }
+            }
+            if under <= 1e-4 || inside == 0 {
+                continue;
+            }
+            wet += 1;
+            let part = under / inside as f32;
+            center /= under;
+            flow /= under;
+            let Some(b) = self.bodies.get_mut(h) else {
+                continue;
+            };
+            let lift = WATER_DENSITY_3D * volume * part * g * b.gravity_scale();
+            // Уснувший на воде спит дальше, если вода его не поднимет и не несёт.
+            if b.is_sleeping()
+                && lift <= 1.05 * b.mass() * g * b.gravity_scale()
+                && flow.length() < 0.05
+            {
+                continue;
+            }
+            b.apply_impulse_at_point(Vector::new(0.0, lift * dt, 0.0), center, true);
+            let rel = flow - b.linvel();
+            let kx = (WATER_DRAG_3D * part * dt).min(1.0);
+            let ky = (WATER_HEAVE_DRAG_3D * part * dt).min(1.0);
+            let vel = b.linvel() + Vector::new(rel.x * kx, rel.y * ky, rel.z * kx);
+            b.set_linvel(vel, true);
+            let w = b.angvel() * (1.0 - (WATER_SPIN_DRAG_3D * part * dt).min(1.0));
+            b.set_angvel(w, true);
+        }
+        wet
+    }
+
     /// Где тело и как повёрнуто (`[x, y, z, w]`).
     pub fn place(&self, id: BodyId3) -> Option<([f32; 3], [f32; 4])> {
         let b = self.bodies.get(id.0)?;
@@ -721,6 +822,7 @@ impl Physics3D {
             jump: false,
             grounded: false,
             carried: Vector::ZERO,
+            water: None,
         }));
         WalkerId(self.walkers.len() - 1)
     }
@@ -742,6 +844,23 @@ impl Physics3D {
 
     /// Куда человечек хочет идти: скорость вдоль земли `wish` (м/с, Y не важен) и
     /// прыжок. Держится, пока не скажут другое; прыжок — один раз, когда стоит.
+    /// Вода у человечка (10.22): поверхность на `depth` м выше ступней и течение `flow`
+    /// (`None` — сухо). Глубже 0,6 роста он плывёт: держит голову над водой, тонет и
+    /// всплывает плавно, идёт медленнее, течение его несёт. Звать каждый шаг логики.
+    pub fn set_walker_water(&mut self, id: WalkerId, water: Option<(f32, [f32; 3])>) {
+        if let Some(Some(w)) = self.walkers.get_mut(id.0) {
+            w.water = water.map(|(d, f)| (d, Vector::new(f[0], f[1], f[2])));
+        }
+    }
+
+    /// Плывёт ли человечек (вода выше 0,6 роста).
+    pub fn walker_swimming(&self, id: WalkerId) -> bool {
+        self.walkers
+            .get(id.0)
+            .and_then(Option::as_ref)
+            .is_some_and(|w| w.water.is_some_and(|(d, _)| d > SWIM_DEPTH * w.size.height))
+    }
+
     pub fn walk(&mut self, id: WalkerId, wish: [f32; 3], jump: bool) {
         if let Some(Some(w)) = self.walkers.get_mut(id.0) {
             w.wish = Vector::new(wish[0], 0.0, wish[2]);
@@ -767,13 +886,26 @@ impl Physics3D {
         };
         let pos = *body.position();
         let shape = Walker::shape(&w.size);
-        if w.jump && w.grounded {
-            w.fall = w.size.jump;
-            w.grounded = false;
+        let mut wish = w.wish;
+        let swim = w.water.filter(|&(d, _)| d > SWIM_DEPTH * w.size.height);
+        if let Some((depth, flow)) = swim {
+            // Плывёт: вертикальная скорость тянется к месту, где голова над водой; прыжок —
+            // толчок вверх, чтобы выбраться на берег.
+            let target = ((depth - SWIM_FLOAT * w.size.height) * 2.0).clamp(-2.0, 2.0);
+            w.fall += (target - w.fall) * (6.0 * STEP).min(1.0);
+            if w.jump {
+                w.fall = w.fall.max(0.7 * w.size.jump);
+            }
+            wish = wish * SWIM_SPEED + flow;
+        } else {
+            if w.jump && w.grounded {
+                w.fall = w.size.jump;
+                w.grounded = false;
+            }
+            w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
         }
         w.jump = false;
-        w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
-        let desired = (w.wish + w.carried) * STEP + Vector::Y * (w.fall * STEP);
+        let desired = (wish + w.carried) * STEP + Vector::Y * (w.fall * STEP);
         w.carried = Vector::ZERO;
         let controller = KinematicCharacterController {
             offset: CharacterLength::Absolute(0.01),
@@ -848,6 +980,25 @@ mod tests {
             NO_TURN,
         )
         .unwrap();
+    }
+
+    /// 10.22: ящик легче воды всплывает к поверхности, течение уносит его.
+    #[test]
+    fn water_lifts_a_light_box_and_the_current_carries_it() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let mut d = Body3D::new(Shape3D::Cuboid { half: [0.25; 3] });
+        d.density = 500.0;
+        let b = w.add_body(&d, [0.0, 0.3, 0.0], NO_TURN).unwrap();
+        let water = |p: [f32; 3]| (p[1] < 2.0).then_some((2.0, [0.5, 0.0, 0.0]));
+        for _ in 0..360 {
+            w.float(&water, STEP);
+            w.advance(STEP);
+        }
+        let (at, _) = w.place(b).unwrap();
+        // Половина ящика в воде: середина на уровне воды.
+        assert!((at[1] - 2.0).abs() < 0.1, "всплыл: {at:?}");
+        assert!(at[0] > 1.5, "течение унесло: {at:?}");
     }
 
     #[test]
