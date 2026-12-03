@@ -36,6 +36,7 @@ mod layout;
 mod logic_ui;
 mod luau_text;
 mod model_params;
+mod project_check;
 
 /// Клавиши с Ctrl или Alt и особые (Delete, Esc, Enter, F1…) — в журнал действий.
 fn note_keys(input: &egui::RawInput) {

@@ -4296,7 +4296,7 @@ fn all_rui_files(dir: &Path) -> Vec<PathBuf> {
 /// Файлы экранов проекта, пути от папки проекта: в `ui/` (кроме служебных папок) и вне
 /// неё — их игра не видит. Файлы только со стилями и темами — не экраны. Скрытые папки и
 /// папки сборки пропускаются.
-fn screen_files(project: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+pub(crate) fn screen_files(project: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let Ok(read) = std::fs::read_dir(dir) else {
             return;
