@@ -75,6 +75,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
         3,
         &[
             "reyvec-audio",
+            // Договор мира и служб: программа читает события игры для звука (Д.6).
+            "reyvec-frame",
             "reyvec-gpu",
             "reyvec-scene",
             "reyvec-script",

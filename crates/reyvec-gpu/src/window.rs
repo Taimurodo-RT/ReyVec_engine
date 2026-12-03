@@ -607,14 +607,6 @@ impl WindowRenderer {
         (self.scene() == DemoScene::File).then(|| demo.particle_stats())
     }
 
-    /// Новые события игры с прошлого вызова: по ним играет звук.
-    pub fn take_game_events(&mut self) -> Vec<reyvec_frame::GameEvent> {
-        self.demo
-            .as_mut()
-            .map(Demo::take_game_events)
-            .unwrap_or_default()
-    }
-
     /// Герой сцены из файла в рисуемом кадре.
     pub fn file_player(&self) -> Option<reyvec_frame::PlayerView> {
         self.demo.as_ref().and_then(Demo::file_player)

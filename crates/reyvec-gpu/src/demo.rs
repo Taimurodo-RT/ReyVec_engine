@@ -1091,10 +1091,8 @@ pub(crate) struct Space3dPass {
 
 pub(crate) struct Demo {
     blob_buffers: Vec<BufferId>,
-    /// Последний шаг логики, события которого уже дали частицы.
-    seen_event_step: u64,
-    /// Новые события игры, которые ещё не забрал звук (6.7).
-    fresh_events: Vec<reyvec_frame::GameEvent>,
+    /// Докуда частицы прочитали события игры (у звука свой счёт в программе, Д.6).
+    event_cursor: reyvec_frame::EventCursor,
     /// Копирует кадр сцены в окно; зависит от формата окна.
     present: vk::Pipeline,
     /// Сводит картинку MSAA в обычный кадр сцены.
@@ -1293,8 +1291,7 @@ impl Demo {
             follow_time: None,
             shake_offset: [0.0, 0.0],
             blob_buffers,
-            seen_event_step: 0,
-            fresh_events: Vec::new(),
+            event_cursor: Default::default(),
             present: vk::Pipeline::null(),
             resolve: vk::Pipeline::null(),
             format: vk::Format::UNDEFINED,
@@ -3343,11 +3340,7 @@ impl Demo {
         self.scene = game.scene();
         self.playing = game.playing();
         for step in steps {
-            let mut emitted = event_particles(
-                &step.events,
-                &mut self.seen_event_step,
-                &mut self.fresh_events,
-            );
+            let mut emitted = event_particles(&step.events, &mut self.event_cursor);
             if self.particles2d.fountain {
                 let at = fountain_at(step.player, self.vector2d.camera);
                 let seed = (step.time * 1000.0) as u64;
@@ -3384,11 +3377,7 @@ impl Demo {
                 .particles2d
                 .particle_time
                 .map_or(0.0, |t| (now - t).clamp(0.0, 0.1)) as f32;
-            let mut emitted = event_particles(
-                &self.scene.events,
-                &mut self.seen_event_step,
-                &mut self.fresh_events,
-            );
+            let mut emitted = event_particles(&self.scene.events, &mut self.event_cursor);
             if self.particles2d.fountain {
                 let at = fountain_at(
                     self.scene
@@ -3437,11 +3426,6 @@ impl Demo {
             obstacles: self.particles2d.particle_obstacles.0,
             obstacles_dropped: self.particles2d.particle_obstacles.1,
         }
-    }
-
-    /// Новые события игры с прошлого вызова (для звука).
-    pub fn take_game_events(&mut self) -> Vec<reyvec_frame::GameEvent> {
-        std::mem::take(&mut self.fresh_events)
     }
 
     /// Включает фонтан частиц со следующего кадра.
@@ -7970,35 +7954,18 @@ fn hue_to_rgb(h: f32) -> [f32; 3] {
     [f(5.0), f(3.0), f(1.0)]
 }
 
-/// Частицы новых событий игры: события с шагом после `seen` (одно событие лежит в
-/// нескольких снимках подряд, а частицы даёт один раз). Если мир начался заново (номера
-/// шагов меньше прошлых), счёт идёт сначала.
+/// Частицы новых событий игры: каждое событие даёт их один раз, хотя лежит в нескольких
+/// снимках подряд (`EventCursor`, Д.6).
 fn event_particles(
     events: &[(u64, reyvec_frame::GameEvent)],
-    seen: &mut u64,
-    fresh: &mut Vec<reyvec_frame::GameEvent>,
+    cursor: &mut reyvec_frame::EventCursor,
 ) -> Vec<crate::particles::Particle> {
-    if events.last().is_some_and(|&(s, _)| s + 64 < *seen) {
-        *seen = 0;
-    }
-    let mut out = Vec::new();
-    for (i, &(step, event)) in events.iter().enumerate() {
-        if step > *seen {
-            out.extend(crate::particles::burst(&event, step * 31 + i as u64));
-            // Для звука (6.7); если их никто не забирает (кадры без окна), не копятся.
-            if fresh.len() < MAX_FRESH_EVENTS {
-                fresh.push(event);
-            }
-        }
-    }
-    if let Some(&(s, _)) = events.last() {
-        *seen = (*seen).max(s);
-    }
-    out
+    cursor
+        .fresh(events)
+        .into_iter()
+        .flat_map(|(step, i, event)| crate::particles::burst(&event, step * 31 + i as u64))
+        .collect()
 }
-
-/// Сколько новых событий игры ждут, пока их заберут (звук).
-const MAX_FRESH_EVENTS: usize = 256;
 
 /// Откуда бьёт фонтан для замера: чуть выше героя или из середины экрана.
 fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f32; 2] {
