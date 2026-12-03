@@ -500,6 +500,27 @@ float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
     return result;
 }
 
+// Вода ли точка `p` материала `mat` (10.21): 2 — текущая вода (точка на её верхе),
+// 1 — вода с волнами, 0 — не вода.
+uint terrain_water(uint mat, float3 p)
+{
+    if (!terrain_on())
+        return 0;
+    uint flow = terrain_word(TERRAIN_FLOW);
+    if (flow != 0 && terrain_word(flow + TERRAIN_HEADER + 4) == mat)
+    {
+        g_terrain_part = flow;
+        float top = terrain_height(p.x, p.z);
+        g_terrain_part = 0;
+        if (abs(p.y - top) < 0.05)
+            return 2;
+    }
+    uint sea = terrain_word(TERRAIN_SEA);
+    if (sea != 0 && terrain_word(sea + 1) == mat)
+        return 1;
+    return 0;
+}
+
 // Доля света по направлению `dir` от точки `from`: 1 — земля не заслоняет, 0 —
 // заслоняет; полутень — по самому низкому месту луча над землёй (`k` — жёсткость).
 float terrain_light(float3 from, float3 dir, float far, float k)

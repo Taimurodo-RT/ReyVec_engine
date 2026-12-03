@@ -204,6 +204,69 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
     return out_;
 }
 
+// Вода 3D (10.21): сквозь воду видно дно, с глубиной цвет уходит в цвет материала
+// воды; у берега и на перекатах — пена. Сверху — отражение неба по Френелю.
+static const float3 WATER_ABSORB = float3(0.45, 0.16, 0.10); // гаснет за метр: красный быстрее
+static const float WATER_SEE = 12.0; // дальше этого дно не ищем, м
+static const float FOAM_SHALLOW = 0.12; // мельче — пена у берега, м
+
+float water_hash(float2 q)
+{
+    return frac(sin(dot(q, float2(127.1, 311.7))) * 43758.5453);
+}
+
+// Пятнистость пены: шум по клеткам 0,35 м, плывёт со временем.
+float water_foam_noise(float2 xz)
+{
+    float2 q = xz / 0.35 + float2(0.21, 0.13) * pc.time;
+    float2 i = floor(q);
+    float2 f = frac(q);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = water_hash(i);
+    float b = water_hash(i + float2(1.0, 0.0));
+    float c = water_hash(i + float2(0.0, 1.0));
+    float d = water_hash(i + float2(1.0, 1.0));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+// Цвет воды в точке `p` поверхности (нормаль `n`, луч `dir`): `deep` — цвет толщи
+// (материал воды под светом), `sun` — доля солнца на поверхности, `kind` — как у
+// terrain_water. Луч идёт сквозь воду до дна (земли), дно освещено солнцем.
+float3 water_color(float3 p, float3 dir, float3 n, float3 deep, float sun, uint kind)
+{
+    // Луч под водой: слегка преломлён к нормали (вода гуще воздуха).
+    float3 under = normalize(refract(dir, n, 1.0 / 1.33));
+    if (dot(under, under) < 0.5 || any(isnan(under)))
+        under = dir;
+    float3 from = p + under * 0.01;
+    float tb = terrain_ray(from, under, WATER_SEE);
+    float depth = tb >= 0.0 ? tb : WATER_SEE;
+    float3 color = deep;
+    if (tb >= 0.0)
+    {
+        float3 q = from + under * tb;
+        float3 nq = terrain_normal_at(q);
+        uint mq = terrain_material(q, nq);
+        uint m = pc.scene[2] + min(mq, max(pc.scene[3], 1) - 1) * 8;
+        float3 ground = float3(asfloat(pc.scene[m]), asfloat(pc.scene[m + 1]), asfloat(pc.scene[m + 2]));
+        float3 lit = ground * (float3(1.0, 0.95, 0.85) * saturate(dot(nq, SUN)) * sun + float3(0.25, 0.30, 0.40));
+        float3 keep = exp(-WATER_ABSORB * depth);
+        // Толща воды светится своим цветом там, где дно уже не видно.
+        float murk = 1.0 - exp(-0.35 * depth);
+        color = lit * keep * (1.0 - murk) + deep * murk;
+    }
+    // Пена: у берега (мелко) и на перекатах текущей воды (крутой верх).
+    float foam = saturate(1.0 - depth / FOAM_SHALLOW);
+    if (kind == 2)
+        foam = max(foam, saturate((0.985 - n.y) * 25.0));
+    foam *= smoothstep(0.25, 0.65, water_foam_noise(p.xz) + 0.35 * foam);
+    float3 white = float3(0.92, 0.94, 0.96) * (float3(1.0, 0.95, 0.85) * saturate(dot(n, SUN)) * sun + float3(0.25, 0.30, 0.40));
+    color = lerp(color, white, foam);
+    // Небо в воде по Френелю (зеркала добавят своё сверху).
+    float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(-dot(n, dir)), 5.0);
+    return lerp(color, sky(reflect(dir, n)), fresnel * (1.0 - foam));
+}
+
 // Цвет точки `p` поверхности: луч шёл по `dir` и прошёл `t` метров (по ним дымка),
 // материал `mat` (как в буфере геометрии), нормаль `n`, доли света `shadows` (солнце,
 // углы, две лампы). `ax`, `ay`, `px`, `sub` — как у surface_material. `primary` — луч
@@ -239,6 +302,10 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
         specular += amount * pow(saturate(dot(n, normalize(ldir - dir))), 48.0);
     }
     float3 color = albedo * light;
+    // Вода земли (10.21): дно сквозь воду, цвет по глубине, пена.
+    uint water = primary ? terrain_water(min(uint(mat + 0.5), max(pc.scene[3], 1) - 1), p) : 0;
+    if (water != 0)
+        color = water_color(p, dir, n, color, shadows.x, water);
     // Блик у форм (не у пола с сеткой).
     if (!grid_on)
         color += 0.25 * specular;
