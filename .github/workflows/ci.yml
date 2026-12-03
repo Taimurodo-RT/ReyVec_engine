@@ -204,6 +204,12 @@ jobs:
           echo "--- PNG valley ---"
           base64 -w 4000 "$RUNNER_TEMP/valley.png"
           echo "--- конец PNG ---"
+          # Дом из плиток (10.24).
+          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/tiles-room.ron --snapshot "$RUNNER_TEMP/tiles.png" --time 1.0 --size 640x360
+          test -s "$RUNNER_TEMP/tiles.png"
+          echo "--- PNG tiles ---"
+          base64 -w 4000 "$RUNNER_TEMP/tiles.png"
+          echo "--- конец PNG ---"
           xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/snapshot-check.sh ./target/debug/reyvec-sandbox
           # Камера мышью: колесо приближает, перетаскивание двигает (два снимка F12 разные).
           xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/camera-check.sh ./target/debug/reyvec-sandbox

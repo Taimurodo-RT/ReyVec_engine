@@ -474,6 +474,9 @@ pub struct SpaceFile {
     /// Земля картой высот (10.13).
     #[serde(default)]
     pub terrain: Option<TerrainEntry>,
+    /// Плиточный уровень (10.24): узлы комнат по этажам, стены и полы выбираются сами.
+    #[serde(default)]
+    pub tiles3d: Option<reyvec_terrain::Tiles3Desc>,
 }
 
 /// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
@@ -983,6 +986,11 @@ impl SpaceScene {
                 "version: {}, а движок знает только 1",
                 file.version
             ));
+        }
+        // Плитки (10.24) — неподвижные предметы после предметов файла.
+        if let Some(t) = &file.tiles3d {
+            let extra = crate::space_tiles::tile_objects(t, &file.materials)?;
+            file.objects.extend(extra);
         }
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
@@ -2452,6 +2460,65 @@ mod tests {
         // Сцена без земли правку не берёт.
         let mut empty = SpaceScene::parse(EXAMPLE).unwrap();
         assert!(!empty.edit_terrain(&crater));
+    }
+
+    /// 10.24: дом из плиток — стены замкнуты, полы слиты рядами, сверху видно пол, а
+    /// сбоку на высоте стены — стену.
+    #[test]
+    fn tiles_room_builds_walls_floors_and_a_second_storey() {
+        let text = include_str!("../../../scenes/3d/tiles-room.ron");
+        let scene = SpaceScene::parse(text).unwrap();
+        let names = &scene.material_names;
+        let tiles = scene
+            .objects()
+            .iter()
+            .filter(|o| o.name.starts_with("плитка") || o.name.starts_with("пол "))
+            .count();
+        assert!(tiles > 40 && tiles < 200, "плиток {tiles}");
+        let programs: Vec<_> = scene
+            .frame(0.0)
+            .shapes
+            .iter()
+            .map(|s| compile(s).unwrap())
+            .collect();
+        let hit = |from: [f32; 3], dir: [f32; 3]| -> Option<(f32, String)> {
+            let mut t = 0.0;
+            for _ in 0..400 {
+                let p = Vec3::from(from) + Vec3::from(dir) * t;
+                let (d, m) = programs
+                    .iter()
+                    .map(|s| s.distance(p))
+                    .fold((f32::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a });
+                if d < 1e-3 {
+                    return Some((t, names[m as usize].clone()));
+                }
+                t += d.max(1e-3);
+                if t > 60.0 {
+                    break;
+                }
+            }
+            None
+        };
+        // Сверху в комнату (узел (1, 1)) — пол на высоте 0.
+        let (t, m) = hit([3.0, 2.0, 3.0], [0.0, -1.0, 0.0]).unwrap();
+        assert_eq!(m, "пол");
+        assert!((t - 2.0).abs() < 0.02, "{t}");
+        // Из середины дворика (узлы 4 и 5 по x, 3 и 4 по z пусты) в сторону −x — стена.
+        let (t, m) = hit([9.0, 1.0, 7.0], [-1.0, 0.0, 0.0]).unwrap();
+        assert_eq!(m, "стена");
+        // Стена — посередине между занятым узлом 3 и пустым 4: x = 7, толщина 0,25.
+        assert!((t - 1.875).abs() < 0.03, "{t}");
+        // Снаружи сбоку на высоте 1 м — внешняя стена у края (полшага от крайних узлов).
+        let (t, m) = hit([-5.0, 1.0, 3.0], [1.0, 0.0, 0.0]).unwrap();
+        assert_eq!(m, "стена");
+        assert!((t - (5.0 - 1.0 - 0.125)).abs() < 0.03, "{t}");
+        // Второй этаж: сверху над левой частью — его пол на высоте 3.
+        let (t, m) = hit([3.0, 6.0, 3.0], [0.0, -1.0, 0.0]).unwrap();
+        assert_eq!(m, "пол");
+        assert!((t - 3.0).abs() < 0.02, "{t}");
+        // Ошибка: материала нет.
+        let bad = text.replace("(material: \"пол\", thick: 0.2)", "(material: \"паркет\")");
+        assert!(SpaceScene::parse(&bad).unwrap_err().contains("паркет"));
     }
 
     /// 10.23: «Долина» размыта дождём при сборке: склоны изрезаны, низины засыпаны
