@@ -20,6 +20,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     // 0. Основа.
     ("reyvec-vector", 0, &[]),
     ("reyvec-data", 0, &[]),
+    // Договор между миром и службами: снимок кадра, события, счётчики (Д.2).
+    ("reyvec-frame", 0, &["reyvec-vector"]),
     // 1. Службы и материалы, из которых их собирают.
     ("reyvec-text", 1, &["reyvec-vector"]),
     ("reyvec-svg", 1, &["reyvec-vector"]),
@@ -28,7 +30,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-audio", 1, &[]),
     ("reyvec-water", 1, &[]),
     ("reyvec-terrain", 1, &[]),
-    ("reyvec-game", 1, &[]),
+    ("reyvec-game", 1, &["reyvec-frame"]),
     ("reyvec-story", 1, &["reyvec-data"]),
     ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
     ("reyvec-sdf", 1, &[]),
@@ -50,6 +52,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
         "reyvec-scene",
         2,
         &[
+            "reyvec-frame",
             "reyvec-vector",
             "reyvec-svg",
             "reyvec-motif",

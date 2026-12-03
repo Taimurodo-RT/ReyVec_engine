@@ -72,7 +72,7 @@ fn touches(
                 GameEvent::Impact {
                     at: [touch.at[0] as f32, touch.at[1] as f32],
                     speed: speed as f32,
-                    material: crate::Material::of_physics(material),
+                    material: <crate::Material as crate::MaterialPhysics>::of_physics(material),
                 },
                 who,
             ));

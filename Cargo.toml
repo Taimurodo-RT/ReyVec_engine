@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 reyvec-app = { path = "crates/reyvec-app" }
 reyvec-gpu = { path = "crates/reyvec-gpu" }
+reyvec-frame = { path = "crates/reyvec-frame" }
 reyvec-vector = { path = "crates/reyvec-vector" }
 reyvec-svg = { path = "crates/reyvec-svg" }
 reyvec-motif = { path = "crates/reyvec-motif" }

@@ -39,65 +39,7 @@ pub use obstacle::{Obstacle, ObstacleShape};
 pub use rapier2d::parry::shape::SharedShape;
 pub use space::{Filter, Hit, Space, Surface, layer};
 
-/// Прямоугольник со сторонами вдоль осей: от `min` до `max`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Aabb {
-    pub min: [f64; 2],
-    pub max: [f64; 2],
-}
-
-impl Aabb {
-    /// Прямоугольник с серединой `center` и половинами сторон `half`.
-    pub fn around(center: [f64; 2], half: [f64; 2]) -> Self {
-        Self {
-            min: [center[0] - half[0], center[1] - half[1]],
-            max: [center[0] + half[0], center[1] + half[1]],
-        }
-    }
-
-    /// Наименьший прямоугольник, в который входят все точки.
-    pub fn of_points(points: impl IntoIterator<Item = [f64; 2]>) -> Option<Self> {
-        let mut it = points.into_iter();
-        let first = it.next()?;
-        let mut b = Self {
-            min: first,
-            max: first,
-        };
-        for p in it {
-            for (i, v) in p.into_iter().enumerate() {
-                b.min[i] = b.min[i].min(v);
-                b.max[i] = b.max[i].max(v);
-            }
-        }
-        Some(b)
-    }
-
-    /// Середина.
-    pub fn center(&self) -> [f64; 2] {
-        [
-            (self.min[0] + self.max[0]) * 0.5,
-            (self.min[1] + self.max[1]) * 0.5,
-        ]
-    }
-
-    /// Шире на `by` со всех сторон.
-    pub fn grow(&self, by: f64) -> Self {
-        Self {
-            min: [self.min[0] - by, self.min[1] - by],
-            max: [self.max[0] + by, self.max[1] + by],
-        }
-    }
-
-    /// Пересекается ли с `other` (касание не считается).
-    /// Точка внутри (или на краю).
-    pub fn contains(&self, p: [f64; 2]) -> bool {
-        p[0] >= self.min[0] && p[0] <= self.max[0] && p[1] >= self.min[1] && p[1] <= self.max[1]
-    }
-
-    pub fn overlaps(&self, other: &Self) -> bool {
-        (0..2).all(|i| self.min[i] < other.max[i] - EPS && self.max[i] > other.min[i] + EPS)
-    }
-}
+pub use reyvec_frame::Aabb;
 
 /// Запас при сравнении краёв: стоящий вплотную персонаж не считается вошедшим в стену.
 pub(crate) const EPS: f64 = 1e-7;

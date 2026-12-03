@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 
 use reyvec_vector::kurbo::{self, Shape as _};
 use reyvec_vector::{
-    Affine, BezPath, Color, LineCap, LineJoin, SceneItem, Shape, ShapeBatch, ShapeId, ShapeLibrary,
-    ShapeSink, Stroke, Tessellator,
+    Affine, BezPath, Color, LineCap, LineJoin, Shape, ShapeBatch, ShapeId, ShapeLibrary, ShapeSink,
+    Stroke, Tessellator,
 };
 use serde::Deserialize;
 
@@ -129,15 +129,7 @@ impl<'de> Deserialize<'de> for Hex {
     }
 }
 
-/// Фон сцены.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum Background {
-    /// Светло-серый пол: его красит свет, так лучше видно источники и тени.
-    #[default]
-    Plain,
-    /// Каменная стена и дощатый пол, как в «лаборатории мага».
-    Lab,
-}
+pub use reyvec_frame::Background;
 
 /// Файл сцены целиком.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -255,37 +247,7 @@ fn default_water_depth() -> f64 {
     1.0
 }
 
-/// Вода сцены для панели (10.5).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct WaterInfo {
-    /// Водоёмов, клеток всего и в неспящих кусках.
-    pub bodies: usize,
-    pub cells: usize,
-    pub awake: usize,
-    /// Время воды за шаг логики, мс (сглаженное).
-    pub step_ms: f64,
-}
-
-/// Земля сцены для панели (10.7).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EarthInfo {
-    /// Клеток всего и непустых кусков.
-    pub cells: usize,
-    pub chunks: usize,
-    /// Сколько кусков перестроено после копания и время последней перестройки, мс.
-    pub rebuilt: usize,
-    pub rebuild_ms: f64,
-}
-
-/// Своё действие игры (9.13в): `(name: "фонарь", keys: ["F"])`. Клавиши — как в файле
-/// настроек управления (`"F"`, `"Space"`, `"Mouse4"`…); встроенные действия главнее.
-#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct GameActionDesc {
-    pub name: String,
-    #[serde(default)]
-    pub keys: Vec<String>,
-}
+pub use reyvec_frame::{EarthInfo, GameActionDesc, WaterInfo};
 
 fn default_ambient() -> Hex {
     // Как у сцен этапа 4 (линейный 0,06 / 0,065 / 0,08).
@@ -1012,22 +974,17 @@ pub struct BodyDesc {
     pub bullet: bool,
 }
 
-/// Материал тела в файле сцены (9.6).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum Material {
-    /// Дерево: стук, щепки.
-    #[default]
-    Wood,
-    /// Металл: звон, искры; тяжёлый и скользкий.
-    Metal,
-    /// Камень: тяжёлый удар, пыль; не отскакивает.
-    Stone,
-    /// Резина: шлепок; прыгает и не скользит.
-    Rubber,
+pub use reyvec_frame::Material;
+
+/// Материал файла сцены и материал физики — одни и те же четыре значения: [`Material`]
+/// живёт в договоре `reyvec-frame` (его слышит звук), а физика — в `reyvec-game`.
+pub trait MaterialPhysics {
+    fn of_physics(m: reyvec_game::physics::Material) -> Self;
+    fn physics(self) -> reyvec_game::physics::Material;
 }
 
-impl Material {
-    pub fn of_physics(m: reyvec_game::physics::Material) -> Self {
+impl MaterialPhysics for Material {
+    fn of_physics(m: reyvec_game::physics::Material) -> Self {
         use reyvec_game::physics::Material as M;
         match m {
             M::Wood => Material::Wood,
@@ -1037,7 +994,7 @@ impl Material {
         }
     }
 
-    pub fn physics(self) -> reyvec_game::physics::Material {
+    fn physics(self) -> reyvec_game::physics::Material {
         use reyvec_game::physics::Material as M;
         match self {
             Material::Wood => M::Wood,
@@ -2091,290 +2048,10 @@ pub enum PartDesc {
     Capsule { from: P, to: P, r: f32 },
 }
 
-/// Вид источника для видеокарты.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LightKind {
-    /// Лампа (`a == b`) или трубка от `a` до `b`.
-    Local,
-    /// Свет издалека, `a` — единичное направление на источник.
-    Directional,
-}
-
-/// Источник, готовый для видеокарты (как `Light` в `reyvec-gpu`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SceneLight {
-    pub kind: LightKind,
-    pub a: [f32; 2],
-    pub b: [f32; 2],
-    /// Линейный цвет, умноженный на яркость.
-    pub color: [f32; 3],
-    pub reach: f32,
-    pub softness: f32,
-}
-
-/// Часть объекта: капсула от `a` до `b` толщиной `r` (у круга `a == b`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScenePart {
-    pub a: [f32; 2],
-    pub b: [f32; 2],
-    pub r: f32,
-}
-
-/// Объект из SDF, готовый для видеокарты.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SceneObject {
-    pub parts: Vec<ScenePart>,
-    pub k: f32,
-    /// Линейный цвет (у светящихся умножен на яркость) и прозрачность.
-    pub color: [f32; 4],
-    pub glow: bool,
-    pub shadow: bool,
-}
-
-/// Сцена, готовая к рисованию.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Scene {
-    /// Номер мира, из которого снят снимок: новый при каждой загрузке и правке файла
-    /// сцены, 0 — пустая сцена. Объёмный вид по смене номера перепекает поле уровня.
-    pub generation: u64,
-    pub background: Background,
-    /// Линейный цвет общего света.
-    pub ambient: [f32; 3],
-    pub items: Vec<SceneItem>,
-    pub lights: Vec<SceneLight>,
-    pub objects: Vec<SceneObject>,
-    /// Сколько векторных фигур в сцене.
-    pub shapes: usize,
-    /// Сколько сущностей в мире сцены (предметы, фигуры, источники, объекты).
-    pub entities: usize,
-    /// Персонаж игрока, если он есть в сцене (6.1): за ним идёт камера.
-    pub player: Option<PlayerView>,
-    /// Цели и враги сцены (И.9): где они и сколько у них здоровья — для плашек над
-    /// ними в интерфейсе игры.
-    pub targets: Vec<TargetView>,
-    /// Свои действия игры из файла сцены (9.13в): окно назначает им клавиши.
-    pub actions: Arc<Vec<GameActionDesc>>,
-    /// Последнее нажатие, которое логика уже взяла в шаг (отметка времени ввода, 0 —
-    /// не было): кадр с этим снимком — первый, где видно ответ на нажатие (6.3).
-    pub input_stamp: u64,
-    /// Тряска камеры сейчас: размах в единицах сцены (6.5).
-    pub shake: f32,
-    /// События игры за последние шаги логики (6.6): номер шага и что случилось. По
-    /// ним рисование запускает частицы; номер шага нужен, чтобы не взять одно событие
-    /// дважды (снимок один и тот же может рисоваться в нескольких кадрах).
-    pub events: Vec<(u64, GameEvent)>,
-    /// Твёрдое уровня на последнем шаге (6.6): от него отскакивают частицы.
-    pub solids: Vec<reyvec_game::Collider>,
-    /// Для каждого из `solids`: двигается ли он (лифт, тело, скрипт). Неподвижные
-    /// объёмный вид запекает в поле уровня (7.18в).
-    pub solids_dynamic: Vec<bool>,
-    /// Препятствия для частиц (9.5): уровень, фигуры, тела и мягкие тела настоящей
-    /// формой, со скоростью (едущий ящик отбрасывает частицы).
-    pub obstacles: Vec<reyvec_game::Obstacle>,
-    /// Скрипты (6.9): сколько файлов, сколько раз перечитаны, ошибки.
-    pub scripts: ScriptInfo,
-    /// Физика для панели (6.13), если в сцене есть тела.
-    pub physics: Option<reyvec_game::physics::PhysicsStats>,
-    /// Вода для панели (10.5), если в сцене есть водоёмы.
-    pub water: Option<WaterInfo>,
-    /// Земля для панели (10.7), если в сцене есть земля.
-    pub earth: Option<EarthInfo>,
-}
-
-/// Цель или враг в снимке сцены (И.9).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TargetView {
-    /// Середина прямоугольника столкновений и его размер, единицы сцены.
-    pub at: [f32; 2],
-    pub size: [f32; 2],
-    pub hp: u32,
-    pub max_hp: u32,
-    /// Цел (разбитый не виден и ждёт появления снова).
-    pub alive: bool,
-}
-
-/// Скрипты сцены для панели (6.9).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ScriptInfo {
-    /// Файлов скриптов и предметов со скриптами.
-    pub files: usize,
-    pub actors: usize,
-    /// Сколько раз файлы перечитаны после правки.
-    pub reloads: u32,
-    /// Ошибки (файл:строка: что не так), по одной на файл.
-    pub errors: Vec<String>,
-    /// Память скриптов, байт.
-    pub memory: usize,
-    /// Время скриптов за шаг логики, мс (сглаженное).
-    pub step_ms: f64,
-}
-
-/// Событие игры для частиц и звука (6.6, 6.7). Места в координатах сцены.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum GameEvent {
-    /// Герой приземлился: место под ногами и скорость падения.
-    Landed { at: [f32; 2], speed: f32 },
-    /// Оттолкнулся для прыжка (с земли или от стены).
-    Jumped { at: [f32; 2] },
-    /// Шаг бега: место под ногами и куда бежит.
-    Run { at: [f32; 2], dir: f32 },
-    /// Начал рывок.
-    Dashed { at: [f32; 2], dir: f32 },
-    /// Начал удар (взмах): середина героя и куда бьёт.
-    Swing { at: [f32; 2], dir: f32 },
-    /// Удар попал: место попадания и куда бил.
-    Hit { at: [f32; 2], dir: f32 },
-    /// Герой подобрал предмет (скрипт отметил `collected`, 6.9).
-    Pickup { at: [f32; 2] },
-    /// Враг получил урон (6.10б): над ним, сколько и осталось ли здоровье.
-    Damage {
-        at: [f32; 2],
-        amount: u32,
-        left: u32,
-    },
-    /// Враг задел героя (6.10б): середина героя, урон и откуда удар.
-    Hurt { at: [f32; 2], amount: u32, dir: f32 },
-    /// Здоровье героя кончилось: где он был (появится снова в начале).
-    Died { at: [f32; 2] },
-    /// Герой вошёл в зону или вышел из неё (9.6б): середина героя, номер зоны по порядку
-    /// в файле.
-    Zone {
-        at: [f32; 2],
-        zone: u32,
-        enter: bool,
-    },
-    /// Удар тел (9.6): место, сила (скорость сближения, единиц в секунду) и материал,
-    /// который звучит.
-    Impact {
-        at: [f32; 2],
-        speed: f32,
-        material: Material,
-    },
-    /// Звук или частицы по просьбе скрипта (9.10, `scene.sound`, `scene.burst`): какой
-    /// отклик, сила (0…1 и больше), направление (−1, 0, 1); звучит ли и сыплются ли
-    /// частицы.
-    Cue {
-        at: [f32; 2],
-        cue: Cue,
-        power: f32,
-        dir: f32,
-        sound: bool,
-        burst: bool,
-    },
-}
-
-/// Готовый отклик для скрипта (9.10): звук и частицы того же события игры.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cue {
-    Step,
-    Pickup,
-    Jump,
-    Land,
-    Dash,
-    Swing,
-    Hit,
-    Hurt,
-    Puff,
-    Wood,
-    Metal,
-    Stone,
-    Rubber,
-}
-
-impl Cue {
-    /// Имена для скрипта.
-    pub const NAMES: &[(&str, Cue)] = &[
-        ("step", Cue::Step),
-        ("pickup", Cue::Pickup),
-        ("jump", Cue::Jump),
-        ("land", Cue::Land),
-        ("dash", Cue::Dash),
-        ("swing", Cue::Swing),
-        ("hit", Cue::Hit),
-        ("hurt", Cue::Hurt),
-        ("puff", Cue::Puff),
-        ("wood", Cue::Wood),
-        ("metal", Cue::Metal),
-        ("stone", Cue::Stone),
-        ("rubber", Cue::Rubber),
-    ];
-
-    pub fn named(name: &str) -> Option<Self> {
-        Self::NAMES
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, c)| *c)
-    }
-}
-
-impl GameEvent {
-    /// Отклик скрипта как обычное событие игры (те же звук и частицы); другое событие —
-    /// само себя.
-    pub fn plain(&self) -> GameEvent {
-        let GameEvent::Cue {
-            at,
-            cue,
-            power,
-            dir,
-            ..
-        } = *self
-        else {
-            return *self;
-        };
-        let impact = |material| GameEvent::Impact {
-            at,
-            speed: 0.6 + 3.0 * power.clamp(0.0, 2.0),
-            material,
-        };
-        match cue {
-            Cue::Step => GameEvent::Run { at, dir },
-            Cue::Pickup => GameEvent::Pickup { at },
-            Cue::Jump => GameEvent::Jumped { at },
-            Cue::Land => GameEvent::Landed {
-                at,
-                speed: 4.0 * power.clamp(0.0, 2.0),
-            },
-            Cue::Dash => GameEvent::Dashed { at, dir },
-            Cue::Swing => GameEvent::Swing { at, dir },
-            Cue::Hit => GameEvent::Hit { at, dir },
-            Cue::Hurt => GameEvent::Hurt { at, amount: 0, dir },
-            Cue::Puff => GameEvent::Died { at },
-            Cue::Wood => impact(Material::Wood),
-            Cue::Metal => impact(Material::Metal),
-            Cue::Stone => impact(Material::Stone),
-            Cue::Rubber => impact(Material::Rubber),
-        }
-    }
-}
-
-/// Что видно о персонаже игрока снаружи мира: для камеры и панели.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PlayerView {
-    /// Середина прямоугольника столкновений.
-    pub at: [f32; 2],
-    pub vel: [f32; 2],
-    pub on_ground: bool,
-    /// Висит на краю (6.4).
-    pub hanging: bool,
-    /// Твёрдых прямоугольников в сцене.
-    pub solids: usize,
-    /// Бьёт (идёт фаза удара, 6.5).
-    pub striking: bool,
-    /// Сколько ударов начато и сколько из них попало (попаданий по целям).
-    pub swings: u32,
-    pub hits: u32,
-    /// Что показывает анимация (6.8): «бежит», «прыгает»…
-    pub anim: &'static str,
-    /// Здоровье и сколько его всего (6.10б).
-    pub hp: u32,
-    pub max_hp: u32,
-    /// Неуязвим после удара.
-    pub invulnerable: bool,
-    /// Размер прямоугольника столкновений (для показа столкновений в консоли, 6.11).
-    pub size: [f32; 2],
-    /// Бессмертие из консоли разработчика.
-    pub god: bool,
-}
+pub use reyvec_frame::{
+    Cue, GameEvent, LightKind, PlayerView, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo,
+    TargetView,
+};
 
 /// Готовые формы фигур: одна форма нарезается на треугольники один раз за работу
 /// программы, сколько бы раз файл ни сохраняли.
