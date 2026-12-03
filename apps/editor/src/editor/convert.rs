@@ -374,7 +374,10 @@ mod tests {
 
     #[test]
     fn sound_round_trips() {
-        let d = tmp();
+        // Своя папка: тесты идут параллельно, и удаление общей `tmp()` здесь сносило
+        // файлы соседнего теста картинок.
+        let d = tmp().join("sound");
+        std::fs::create_dir_all(&d).unwrap();
         let wav = d.join("тон.wav");
         write_wav(&wav, &tone()).unwrap();
         assert_eq!(about(&wav).as_deref(), Some("0:01 · 22 050 Гц · стерео"));

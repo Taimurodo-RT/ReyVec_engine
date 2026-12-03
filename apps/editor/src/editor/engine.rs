@@ -1,0 +1,265 @@
+//! Одна дверь из редактора в движок (шаг Д.2а, `docs/engine-modules.md`).
+//!
+//! Всё, что редактор просит у графики и у идущей игры, проходит через [`EditorEngine`].
+//! Остальной редактор (вкладки, каркас) движок напрямую не зовёт. Когда движок меняется
+//! (игра выходит из графики в Д.3, настройки вида одной структурой в Д.4), правится
+//! только этот файл.
+//!
+//! Договорённость с каркасом редактора (`docs/editor-growth.md`): этот файл зависит
+//! только от движка и документа уровня, не от `ui.rs`/`EditorUi`.
+
+use std::sync::Arc;
+
+use reyvec_gpu::{
+    DemoScene, FrameImage, FrameStatus, GpuError, GpuFrameTimings, GpuOptions, RendererOptions,
+    SpaceScale, UiFrame, UserFiles, WindowRenderer,
+};
+use winit::window::Window;
+
+/// Движок, каким его видит редактор.
+pub(crate) struct EditorEngine {
+    renderer: WindowRenderer,
+}
+
+impl EditorEngine {
+    /// Открывает графику в окне редактора. Уровень играется в сцене «из файла»,
+    /// с паузы, камера идёт за героем.
+    pub(crate) fn open(
+        window: Arc<Window>,
+        size: [u32; 2],
+        gpu: GpuOptions,
+        vsync: bool,
+        files: UserFiles,
+    ) -> Result<Self, GpuError> {
+        let mut renderer = WindowRenderer::new(
+            window,
+            size,
+            &RendererOptions {
+                gpu,
+                vsync,
+                hot_reload: false,
+                files,
+            },
+        )?;
+        renderer.set_scene(DemoScene::File);
+        let msaa = renderer.msaa_default();
+        renderer.set_msaa(msaa);
+        renderer.set_game_paused(true);
+        renderer.set_follow(true);
+        Ok(Self { renderer })
+    }
+
+    pub(crate) fn adapter_name(&self) -> String {
+        self.renderer.adapter().name.clone()
+    }
+
+    // Ниже — то, что редактор берёт у графики сейчас, один в один. В шаге Д.3 игра
+    // (`scene_logic`, `game_action`, `set_game_paused`, файлы сцены) уходит отсюда в
+    // `reyvec_scene::Game`, а графике останется снимок кадра.
+
+    /// Камера векторных сцен (сдвиг и приближение).
+    pub(crate) fn camera(&self) -> reyvec_vector::Camera2D {
+        self.renderer.camera()
+    }
+
+    /// Свои действия игры сцены из файла (9.13в); без сцены — пусто.
+    pub(crate) fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
+        self.renderer.file_actions()
+    }
+
+    /// Действие игрока нажато или отпущено (6.1, сцена «из файла»).
+    pub(crate) fn game_action(&mut self, action: reyvec_scene::game::Action, down: bool) {
+        self.renderer.game_action(action, down)
+    }
+
+    /// Своё действие игры номер `i` нажато или отпущено (9.13в).
+    pub(crate) fn game_custom(&mut self, i: usize, down: bool) {
+        self.renderer.game_custom(i, down)
+    }
+
+    /// Сколько видеокарта потратила на недавний кадр и его проходы. Замер приходит с
+    /// опозданием на пару кадров (пока видеокарта их доделывает). `None`, если замеров нет.
+    pub(crate) fn gpu_timings(&self) -> Option<&GpuFrameTimings> {
+        self.renderer.gpu_timings()
+    }
+
+    /// 2.5D-вид уровня из файла (7.9): включён ли.
+    pub(crate) fn level_view(&self) -> bool {
+        self.renderer.level_view()
+    }
+
+    /// Сглаживание 3D по картинке вместо лучей краёв (8.12а).
+    pub(crate) fn post_aa(&self) -> bool {
+        self.renderer.post_aa()
+    }
+
+    /// Режим показа кадров словами: с вертикальной синхронизацией или без.
+    pub(crate) fn present_mode_name(&self) -> &'static str {
+        self.renderer.present_mode_name()
+    }
+
+    /// Всё отпущено (окно потеряло фокус).
+    pub(crate) fn release_game_input(&mut self) {
+        self.renderer.release_game_input()
+    }
+
+    /// Рисует один кадр. `size`: текущий размер окна в пикселях, `time`: секунды с запуска,
+    /// `ui`: панель egui поверх кадра (если есть).
+    pub(crate) fn render(
+        &mut self,
+        size: [u32; 2],
+        time: f32,
+        ui: Option<UiFrame>,
+    ) -> Result<FrameStatus, GpuError> {
+        self.renderer.render(size, time, ui)
+    }
+
+    /// Попросить снимок кадра: следующий нарисованный кадр (с панелью, как на экране)
+    /// скопируется в память, а через пару кадров его отдаст [`Self::take_snapshot`].
+    /// `false`, если видеокарта не умеет копировать картинки окна.
+    pub(crate) fn request_snapshot(&mut self) -> bool {
+        self.renderer.request_snapshot()
+    }
+
+    /// Сообщить, что окно поменяло размер: swapchain пересоздастся перед следующим кадром.
+    pub(crate) fn resize(&mut self) {
+        self.renderer.resize()
+    }
+
+    /// Ошибка в последнем сохранении файла сцены.
+    pub(crate) fn scene_error(&self) -> Option<String> {
+        self.renderer.scene_error()
+    }
+
+    /// Поток логики сцены из файла (для консоли разработчика, 6.11).
+    pub(crate) fn scene_logic(&self) -> Option<&reyvec_scene::SceneLogic> {
+        self.renderer.scene_logic()
+    }
+
+    /// Какая сцена песочницы рисуется.
+    pub(crate) fn scene(&self) -> DemoScene {
+        self.renderer.scene()
+    }
+
+    /// Ставит камеру векторных сцен со следующего кадра.
+    pub(crate) fn set_camera(&mut self, camera: reyvec_vector::Camera2D) {
+        self.renderer.set_camera(camera)
+    }
+
+    /// Включает или выключает камеру за персонажем.
+    pub(crate) fn set_follow(&mut self, on: bool) {
+        self.renderer.set_follow(on)
+    }
+
+    /// Пауза игры (6.10б, открыто меню).
+    pub(crate) fn set_game_paused(&mut self, on: bool) {
+        self.renderer.set_game_paused(on)
+    }
+
+    /// Интерфейс игры для следующих кадров (решение 0022): списки рисования экранов
+    /// `reyvec-ui`, атлас его букв и номер версии файла (`key`). Атлас загружается на
+    /// видеокарту, только когда `key` поменялся. Слоёв несколько, снизу вверх (полоска
+    /// здоровья под меню); пусто — интерфейса нет.
+    pub(crate) fn set_game_ui(
+        &mut self,
+        ui: &[(&reyvec_ui::UiDraw, &reyvec_text::GlyphAtlas, u64)],
+    ) -> Result<(), GpuError> {
+        self.renderer.set_game_ui(ui)
+    }
+
+    /// Включает и выключает сглаживание 3D по картинке со следующего кадра.
+    pub(crate) fn set_post_aa(&mut self, on: bool) {
+        self.renderer.set_post_aa(on)
+    }
+
+    /// Ровный фон в окне просмотра вместо сцены (цвет линейный, RGBA): интерфейс игры
+    /// рисуется на нём, без уровня позади (редактор экранов). `None` — снова сцена.
+    /// Работает только вместе с [`Self::set_view_rect`].
+    pub(crate) fn set_scene_backdrop(&mut self, color: Option<[f32; 4]>) {
+        self.renderer.set_scene_backdrop(color)
+    }
+
+    /// Папка, от которой считаются пути сцены «из файла» (скрипты, картинки): редактор
+    /// открывает сцену из другой папки проекта. Действует со следующего
+    /// [`WindowRenderer::switch_scene_file`] или [`WindowRenderer::set_scene_file`].
+    pub(crate) fn set_scene_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.renderer.set_scene_dir(dir)
+    }
+
+    /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
+    /// ошибка, рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::scene_error`].
+    pub(crate) fn set_scene_file(&mut self, text: &str) {
+        self.renderer.set_scene_file(text)
+    }
+
+    /// Переключает сцену песочницы со следующего кадра.
+    pub(crate) fn set_scene(&mut self, scene: DemoScene) {
+        self.renderer.set_scene(scene)
+    }
+
+    /// Ставит камеру сцены «3D» со следующего кадра.
+    pub(crate) fn set_space_camera(&mut self, camera: reyvec_sdf::Camera3D) {
+        self.renderer.set_space_camera(camera)
+    }
+
+    /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
+    /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
+    /// [`WindowRenderer::set_space_file`].
+    pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
+        self.renderer.set_space_file_in(text, dir)
+    }
+
+    /// Меняет разрешение сцены «3D» со следующего кадра.
+    pub(crate) fn set_space_scale(&mut self, scale: SpaceScale) {
+        self.renderer.set_space_scale(scale)
+    }
+
+    /// Включает и выключает режим «треугольники» со следующего кадра.
+    pub(crate) fn set_space_triangles(&mut self, on: bool) {
+        self.renderer.set_space_triangles(on)
+    }
+
+    /// Окно просмотра: кадр сцены рисуется только в прямоугольнике `[x, y, ширина,
+    /// высота]` (пиксели окна), а не под панелями редактора — меньше пикселей, кадр
+    /// дешевле. `None` — сцена на всё окно. Видеокарта не умеет копировать в картинки
+    /// окна — сцена тоже на всё окно.
+    pub(crate) fn set_view_rect(&mut self, rect: Option<[u32; 4]>) {
+        self.renderer.set_view_rect(rect)
+    }
+
+    /// Текст ошибки шейдера, если сохранённый шейдер не собрался (работает прошлая версия).
+    pub(crate) fn shader_error(&self) -> Option<String> {
+        self.renderer.shader_error()
+    }
+
+    /// Ошибка в последнем сохранении файла сцены «3D».
+    pub(crate) fn space_error(&self) -> Option<String> {
+        self.renderer.space_error()
+    }
+
+    /// Разрешение сцены «3D» (7.14).
+    pub(crate) fn space_scale(&self) -> SpaceScale {
+        self.renderer.space_scale()
+    }
+
+    /// Режим 3D «треугольники» (8.20б).
+    pub(crate) fn space_triangles(&self) -> bool {
+        self.renderer.space_triangles()
+    }
+
+    /// Другой файл сцены той же папки (N в сцене из файла, 6.13): персонаж встаёт на
+    /// место из нового файла.
+    pub(crate) fn switch_scene_file(&mut self, text: &str) {
+        self.renderer.switch_scene_file(text)
+    }
+
+    /// Готовый снимок кадра, если он есть (каждый снимок отдаётся один раз).
+    pub(crate) fn take_snapshot(&mut self) -> Option<FrameImage> {
+        self.renderer.take_snapshot()
+    }
+
+    /// Умеет ли видеокарта рисовать сцену только в окне просмотра.
+    pub(crate) fn view_rect_supported(&self) -> bool {
+        self.renderer.view_rect_supported()
+    }
+}

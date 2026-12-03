@@ -16,7 +16,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use reyvec_game::{Action, InputReader, InputShared};
-use reyvec_vector::{Affine, SceneItem};
 
 use crate::{DebugCommand, Pointer, Scene, SceneDebug, SceneWorld};
 
@@ -516,55 +515,6 @@ fn publish_debug(world: &mut SceneWorld, shared: &Shared, logged: &mut u64) {
         }
     }
     *logged = (*logged).max(last);
-}
-
-fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-}
-
-fn lerp_affine(a: Affine, b: Affine, t: f64) -> Affine {
-    let (a, b) = (a.as_coeffs(), b.as_coeffs());
-    Affine::new(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
-}
-
-impl Scene {
-    /// Сцена между снимками `prev` и `cur` (`t` от 0 до 1). Сглаживаются места фигур,
-    /// источников и SDF-объектов. Если снимки устроены по-разному (между ними сменился
-    /// файл сцены), берётся `cur`.
-    pub fn lerp(prev: &Scene, cur: &Scene, t: f32) -> Scene {
-        let mut out = cur.clone();
-        if prev.items.len() == cur.items.len() {
-            for (o, p) in out.items.iter_mut().zip(&prev.items) {
-                if let (SceneItem::Shape(o), SceneItem::Shape(p)) = (o, p)
-                    && o.shape == p.shape
-                {
-                    o.transform = lerp_affine(p.transform, o.transform, f64::from(t));
-                }
-            }
-        }
-        if prev.lights.len() == cur.lights.len() {
-            for (o, p) in out.lights.iter_mut().zip(&prev.lights) {
-                if o.kind == p.kind {
-                    o.a = lerp2(p.a, o.a, t);
-                    o.b = lerp2(p.b, o.b, t);
-                }
-            }
-        }
-        if prev.objects.len() == cur.objects.len() {
-            for (o, p) in out.objects.iter_mut().zip(&prev.objects) {
-                if o.parts.len() == p.parts.len() {
-                    for (op, pp) in o.parts.iter_mut().zip(&p.parts) {
-                        op.a = lerp2(pp.a, op.a, t);
-                        op.b = lerp2(pp.b, op.b, t);
-                    }
-                }
-            }
-        }
-        if let (Some(o), Some(p)) = (out.player.as_mut(), prev.player) {
-            o.at = lerp2(p.at, o.at, t);
-        }
-        out
-    }
 }
 
 /// Пишет сохранение мира в файл.

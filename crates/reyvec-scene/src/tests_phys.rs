@@ -593,7 +593,7 @@ fn water_bench_scene_flows_and_draws() {
     let drawn = scene
         .items
         .iter()
-        .filter(|i| matches!(i, SceneItem::Shape(_)))
+        .filter(|i| matches!(i, reyvec_vector::SceneItem::Shape(_)))
         .count();
     assert!(drawn > 150, "нарисовано {drawn}");
 }
@@ -648,7 +648,7 @@ fn earth_hills_hold_hero_and_bodies() {
     let drawn = scene
         .items
         .iter()
-        .filter(|i| matches!(i, SceneItem::Shape(_)))
+        .filter(|i| matches!(i, reyvec_vector::SceneItem::Shape(_)))
         .count();
     assert!(drawn >= chunks * 2, "нарисовано {drawn}");
 }
@@ -830,7 +830,7 @@ fn hero_swims_in_the_pond_and_makes_ripples() {
         .snapshot()
         .items
         .iter()
-        .filter(|i| matches!(i, SceneItem::Shape(_)))
+        .filter(|i| matches!(i, reyvec_vector::SceneItem::Shape(_)))
         .count();
     assert!(shapes > 200, "нарисовано {shapes}");
     run(&mut w, t, 1.5);

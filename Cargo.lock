@@ -3517,11 +3517,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-frame"
+version = "0.1.0"
+dependencies = [
+ "reyvec-vector",
+ "serde",
+]
+
+[[package]]
 name = "reyvec-game"
 version = "0.1.0"
 dependencies = [
  "rapier2d",
  "rapier3d",
+ "reyvec-frame",
  "ron",
  "serde",
 ]
@@ -3578,6 +3587,7 @@ dependencies = [
  "glam 0.30.10",
  "notify",
  "reyvec-data",
+ "reyvec-frame",
  "reyvec-game",
  "reyvec-motif",
  "reyvec-script",

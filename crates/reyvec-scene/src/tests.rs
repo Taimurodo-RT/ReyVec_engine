@@ -1,5 +1,5 @@
 use super::*;
-use reyvec_vector::Instance;
+use reyvec_vector::{Instance, SceneItem};
 
 fn library() -> ShapeLibrary {
     ShapeLibrary::new(0.001)

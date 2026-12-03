@@ -16,37 +16,7 @@ use rapier2d::parry::shape::Shape;
 use crate::Aabb;
 use crate::space::Surface;
 
-/// Форма препятствия в координатах сцены.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ObstacleShape {
-    /// Прямоугольник: середина, направление его оси x (единичное), половины сторон и
-    /// скругление углов (прямоугольник целиком — половины плюс скругление).
-    Box {
-        center: [f32; 2],
-        axis: [f32; 2],
-        half: [f32; 2],
-        round: f32,
-    },
-    /// Капсула от `a` до `b` радиусом `r`: круг — `a == b`, тонкая линия — `r == 0`.
-    Capsule { a: [f32; 2], b: [f32; 2], r: f32 },
-    /// Выпуклый многоугольник, вершины против часовой стрелки.
-    Poly(Vec<[f32; 2]>),
-}
-
-/// Препятствие для частиц.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Obstacle {
-    pub shape: ObstacleShape,
-    /// Скорость, единиц в секунду, и вращение, радиан в секунду против часовой стрелки
-    /// вокруг `pivot`.
-    pub vel: [f32; 2],
-    pub spin: f32,
-    pub pivot: [f32; 2],
-    /// Держит только сверху (доска).
-    pub oneway: bool,
-    /// Описанный прямоугольник.
-    pub aabb: Aabb,
-}
+pub use reyvec_frame::{Obstacle, ObstacleShape};
 
 /// Раскладывает поверхность на препятствия для частиц. `dt` — длина шага логики, за
 /// который поверхность сдвинулась на [`Surface::moved`] (0 — стоит).
