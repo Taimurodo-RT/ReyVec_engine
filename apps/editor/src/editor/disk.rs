@@ -75,6 +75,81 @@ pub(crate) fn generation(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// Отпечаток папки: файлы с нужным окончанием (с подпапками), их время изменения и
+/// размер. Поменялся отпечаток — в папке что-то поменяли (записали, добавили, удалили).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Fingerprint(Vec<(PathBuf, Option<std::time::SystemTime>, u64)>);
+
+impl Fingerprint {
+    /// Снять отпечаток папки `dir` по файлам с окончанием `ext` (без точки).
+    pub(crate) fn of(dir: &Path, ext: &str) -> Self {
+        fn walk(
+            dir: &Path,
+            ext: &str,
+            depth: usize,
+            out: &mut Vec<(PathBuf, Option<std::time::SystemTime>, u64)>,
+        ) {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                {
+                    continue;
+                }
+                if p.is_dir() {
+                    if depth < 6 {
+                        walk(&p, ext, depth + 1, out);
+                    }
+                } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
+                    && let Ok(m) = e.metadata()
+                {
+                    out.push((p, m.modified().ok(), m.len()));
+                }
+            }
+        }
+        let mut list = Vec::new();
+        walk(dir, ext, 0, &mut list);
+        list.sort();
+        Self(list)
+    }
+}
+
+/// Следит за папкой: раз в секунду снимает отпечаток и говорит, поменялось ли что-то
+/// с прошлого [`FolderWatch::reset`].
+#[derive(Default)]
+pub(crate) struct FolderWatch {
+    at: Option<std::time::Instant>,
+    seen: Fingerprint,
+}
+
+impl FolderWatch {
+    /// Запомнить папку как есть сейчас (после чтения или своей записи).
+    pub(crate) fn reset(&mut self, dir: &Path, ext: &str) {
+        self.seen = Fingerprint::of(dir, ext);
+    }
+
+    /// Поменялось ли что-то в папке (не чаще раза в секунду). Изменение запоминается:
+    /// второй раз о нём не скажут.
+    pub(crate) fn poll(&mut self, dir: &Path, ext: &str) -> bool {
+        if self
+            .at
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1))
+        {
+            return false;
+        }
+        self.at = Some(std::time::Instant::now());
+        let now = Fingerprint::of(dir, ext);
+        if now == self.seen {
+            return false;
+        }
+        self.seen = now;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +196,31 @@ mod tests {
         let n = generation(&file);
         write(dir.join("sub").join("..").join("a.ron"), "2").unwrap();
         assert_eq!(generation(&file), n + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_watch_sees_new_changed_and_removed_files() {
+        let dir = temp_dir("folder");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        write(dir.join("a.ron"), "1").unwrap();
+        let mut w = FolderWatch::default();
+        w.reset(&dir, "ron");
+        assert!(!w.poll(&dir, "ron"), "ничего не менялось");
+        write(dir.join("sub").join("b.ron"), "2").unwrap();
+        w.at = None;
+        assert!(w.poll(&dir, "ron"), "новый файл в подпапке");
+        w.at = None;
+        assert!(!w.poll(&dir, "ron"), "о том же второй раз не говорят");
+        write(dir.join("a.ron"), "длиннее").unwrap();
+        w.at = None;
+        assert!(w.poll(&dir, "ron"), "файл поменялся");
+        std::fs::write(dir.join("c.txt"), "x").unwrap();
+        w.at = None;
+        assert!(!w.poll(&dir, "ron"), "чужие окончания не считаются");
+        std::fs::remove_file(dir.join("a.ron")).unwrap();
+        w.at = None;
+        assert!(w.poll(&dir, "ron"), "файл удалили");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
