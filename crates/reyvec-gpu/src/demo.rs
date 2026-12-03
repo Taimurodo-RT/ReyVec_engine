@@ -3045,7 +3045,7 @@ impl Demo {
             self.install_level_field(ctx, res, ticket, result, took);
         }
         let mut made = self.level.frame(
-            &self.game.scene(),
+            self.game.scene(),
             &self.vector_demo.library,
             self.level_render,
         );
@@ -3063,7 +3063,7 @@ impl Demo {
             self.install_level_field(ctx, res, ticket, result, took);
             inline = started.elapsed();
             made = self.level.frame(
-                &self.game.scene(),
+                self.game.scene(),
                 &self.vector_demo.library,
                 self.level_render,
             );
@@ -3086,7 +3086,7 @@ impl Demo {
             tracing::warn!("куски поля уровня не загружены, поле печётся заново");
             self.level.drop_field();
             made = self.level.frame(
-                &self.game.scene(),
+                self.game.scene(),
                 &self.vector_demo.library,
                 self.level_render,
             );
@@ -3406,7 +3406,7 @@ impl Demo {
                 .particle_time
                 .map_or(0.0, |t| (now - t).clamp(0.0, 0.1)) as f32;
             let mut emitted = event_particles(
-                &self.game.scene().events,
+                self.game.scene().events,
                 &mut self.seen_event_step,
                 &mut self.fresh_events,
             );
@@ -3432,7 +3432,7 @@ impl Demo {
         );
         let margin = 0.5;
         let world = crate::particle_world::ParticleWorld::build(
-            &self.game.scene().obstacles,
+            self.game.scene().obstacles,
             [view.lo[0] - margin, view.lo[1] - margin],
             [view.hi[0] + margin, view.hi[1] + margin],
         );
@@ -3473,7 +3473,7 @@ impl Demo {
 
     /// Скрипты сцены из файла (6.9), если они есть.
     pub fn script_info(&self) -> Option<reyvec_scene::ScriptInfo> {
-        let s = &self.game.scene().scripts;
+        let s = self.game.scene().scripts;
         (s.files > 0).then(|| s.clone())
     }
 
@@ -3484,7 +3484,7 @@ impl Demo {
 
     /// Твёрдое сцены из файла в рисуемом кадре (показ столкновений в консоли).
     pub fn file_solids(&self) -> &[reyvec_scene::game::Collider] {
-        &self.game.scene().solids
+        self.game.scene().solids
     }
 
     /// Точка уровня `at` (единицы сцены) на экране (И.9): x, y от -1 до 1, y вверх, при
@@ -3509,7 +3509,7 @@ impl Demo {
 
     /// Цели и враги сцены из файла в рисуемом кадре (И.9): плашки над ними.
     pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
-        &self.game.scene().targets
+        self.game.scene().targets
     }
 
     /// Снимок сцены из файла, который рисуется сейчас.
@@ -4373,7 +4373,7 @@ impl Demo {
                 baked_inline = inline;
                 let mut frame = made.frame;
                 frame.lamps =
-                    crate::level3d::lamps(&self.game.scene(), [center[0] as f32, center[1] as f32]);
+                    crate::level3d::lamps(self.game.scene(), [center[0] as f32, center[1] as f32]);
                 (frame, Some(made.materials))
             } else {
                 // Кирпичи поля (8.15) — до сборки кадра: их программы берут номера картинок.
