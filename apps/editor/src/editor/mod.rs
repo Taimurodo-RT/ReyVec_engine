@@ -87,6 +87,8 @@ fn note_keys(input: &egui::RawInput) {
 }
 
 #[cfg(test)]
+mod monkey;
+#[cfg(test)]
 mod mouse_build;
 mod outline;
 mod overlay;
