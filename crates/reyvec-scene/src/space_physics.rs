@@ -83,6 +83,9 @@ pub struct SpacePhysics {
     flow_surface: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
     /// Шагов воды с прошлой карты для лучей.
     flow_steps: u32,
+    /// Вода с волнами (10.19) — для плавучести (10.22) — и её часы, с.
+    sea: Option<reyvec_terrain::Sea>,
+    water_time: f32,
 }
 
 /// Поворот `turn` (градусы вокруг X, Y, Z, как у формы: сначала X, потом Y, потом Z).
@@ -340,13 +343,30 @@ pub struct SpaceDebug {
 /// Как далеко дотягивается E (9.17б), м от глаз.
 pub const REACH: f32 = 2.5;
 
+/// Вода в точке: текущая (10.20), иначе с волнами (10.19) в момент `time`.
+fn water_at(
+    flow: Option<&crate::space_flow::Flow>,
+    sea: Option<&reyvec_terrain::Sea>,
+    time: f32,
+    at: [f32; 3],
+) -> Option<(f32, [f32; 3])> {
+    if let Some(s) = flow.and_then(|f| f.sample(at)) {
+        return Some((s.surface, s.flow));
+    }
+    let top = sea?.height(at[0], at[2], time, 0.0);
+    (at[1] < top).then_some((top, [0.0; 3]))
+}
+
 /// Через сколько шагов воды собирать её карту для лучей.
 const FLOW_EVERY: u32 = 2;
 
 impl SpacePhysics {
     /// Физика сцены, если в ней есть предметы с `body`; без них — `None`.
     pub fn new(scene: &SpaceScene) -> Result<Option<Self>, String> {
-        if !scene.has_bodies() && scene.flow().is_none() {
+        if !scene.has_bodies()
+            && scene.flow().is_none()
+            && scene.terrain_rays().and_then(|r| r.sea()).is_none()
+        {
             return Ok(None);
         }
         Self::build(scene).map(Some)
@@ -374,6 +394,8 @@ impl SpacePhysics {
             flow: None,
             flow_surface: None,
             flow_steps: 0,
+            sea: scene.terrain_rays().and_then(|r| r.sea()),
+            water_time: 0.0,
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -833,6 +855,30 @@ impl SpacePhysics {
         out
     }
 
+    /// Вода в точке (10.22): поверхность над ней и течение — текущая вода, иначе вода с
+    /// волнами. `None` — точка не в воде.
+    pub fn water_at(&self, at: [f32; 3]) -> Option<(f32, [f32; 3])> {
+        water_at(self.flow.as_ref(), self.sea.as_ref(), self.water_time, at)
+    }
+
+    /// Вода толкает тела и держит человечка (10.22).
+    fn water_step(&mut self, dt: f32) {
+        if self.sea.is_none() && self.flow.is_none() {
+            return;
+        }
+        self.water_time += dt;
+        let (flow, sea, time) = (self.flow.as_ref(), self.sea.as_ref(), self.water_time);
+        let water = |p: [f32; 3]| water_at(flow, sea, time, p);
+        self.world.float(&water, dt);
+        if let Some(id) = self.walker
+            && let Some((feet, _)) = self.world.walker_feet(id)
+        {
+            let here = water([feet[0], feet[1] + 0.05, feet[2]]);
+            self.world
+                .set_walker_water(id, here.map(|(top, f)| (top - feet[1], f)));
+        }
+    }
+
     /// Текущая вода (10.20), если есть.
     pub fn flow(&self) -> Option<&crate::space_flow::Flow> {
         self.flow.as_ref()
@@ -890,6 +936,7 @@ impl SpacePhysics {
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
         self.logic(dt);
+        self.water_step(dt);
         let before = self.world.steps();
         let n = self.world.advance(dt);
         self.settle(before / SETTLE_STEPS != self.world.steps() / SETTLE_STEPS);
@@ -1395,6 +1442,17 @@ mod tests {
         }
         let f = p.flow().unwrap();
         assert!(f.wet() > 20, "мокрых клеток {}", f.wet());
+        // Бочки в озере (10.22) держатся у поверхности.
+        let i = scene
+            .objects()
+            .iter()
+            .position(|o| o.name == "бочка 4")
+            .unwrap();
+        let barrel = p.places().into_iter().find(|q| q.object == i).unwrap();
+        assert!(
+            (barrel.at[1] - 2.5).abs() < 0.5,
+            "бочка в озере: {barrel:?}"
+        );
         let spring = [-8.0, 40.0];
         let ground = map.height(spring[0], spring[1]);
         let s = f
@@ -1431,6 +1489,53 @@ mod tests {
             (bottom - (ground - 1.5)).abs() < 0.05,
             "дно {bottom}, земля {ground}"
         );
+    }
+
+    /// 10.22: лёгкая бочка всплывает и держится у поверхности, тяжёлый камень тонет,
+    /// человечек в глубокой воде плывёт — голова над водой.
+    #[test]
+    fn light_bodies_float_heavy_ones_sink_and_the_walker_swims() {
+        let s = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+                materials: [(name: "м", color: (0.5, 0.5, 0.5)), (name: "вода", color: (0.1, 0.3, 0.4))],
+                terrain: (
+                    land: (chunks: (1, 1), shape: Flat(height: 0.0)),
+                    layers: [(material: "м")],
+                    water: (level: 3.0, material: "вода", height: 0.05, length: 6.0),
+                ),
+                objects: [
+                    (name: "бочка", material: "м", at: (-5.0, 1.0, 0.0), turn: (0.0, 0.0, 90.0),
+                        shape: Cylinder(height: 0.8, radius: 0.3, round: 0.03), body: (density: 400.0)),
+                    (name: "камень", material: "м", at: (5.0, 2.5, 0.0),
+                        shape: Box(size: (0.4, 0.4, 0.4)), body: (density: 2500.0)),
+                ])"#,
+        )
+        .unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        p.start_walk([0.0, 1.0 + EYE_HEIGHT, 10.0]);
+        run(&mut p, 8.0);
+        let places = p.places();
+        let barrel = places.iter().find(|q| q.object == 0).unwrap();
+        let stone = places.iter().find(|q| q.object == 1).unwrap();
+        // Бочка (радиус 0,3, плотность 0,4 воды) сидит в воде чуть меньше чем наполовину.
+        assert!(
+            (barrel.at[1] - 3.0).abs() < 0.2,
+            "бочка не у поверхности: {barrel:?}"
+        );
+        assert!(stone.at[1] < 0.5, "камень не утонул: {stone:?}");
+        assert!(p.water_at([0.0, 1.0, 0.0]).is_some());
+        assert!(p.water_at([0.0, 4.0, 0.0]).is_none());
+        // Человечек всплыл: глаза над водой, но не выпрыгнул из неё.
+        let (eye, _) = p.walker_eye().unwrap();
+        assert!(eye[1] > 3.0 && eye[1] < 4.0, "глаза {eye:?}");
+        // И плывёт, куда велят.
+        for _ in 0..120 {
+            p.walk([1.6, 0.0, 0.0], false);
+            p.advance(1.0 / 60.0);
+        }
+        let (moved, _) = p.walker_eye().unwrap();
+        assert!(moved[0] > 1.0, "не плывёт: {moved:?}");
+        assert!(moved[1] > 3.0, "утонул: {moved:?}");
     }
 
     fn door_room() -> SpaceScene {
