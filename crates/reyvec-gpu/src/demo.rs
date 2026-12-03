@@ -1087,11 +1087,8 @@ pub(crate) struct Demo {
     /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
     /// последнего сохранения файла (если была).
     space: reyvec_sdf::SpaceScene,
-    space_error: Option<String>,
-    /// Физика сцены «3D» (9.15), если в ней есть предметы с телом, и время сцены, до
-    /// которого она дошагала.
-    /// Физика и логика сцены «3D» в своём потоке (10.2).
-    space_physics: Option<reyvec_scene::space_logic::SpaceLogic>,
+    /// Игра сцены «3D» (Д.3б): физика и логика в своём потоке, ошибка файла.
+    game3d: reyvec_scene::Game3d,
     /// Загрузка в фоне (5.4): файл сцены, уровни детализации, проверочная картина.
     loading: crate::demo_load::DemoLoading,
     /// Камера идёт за персонажем игрока (6.1). Мышь выключает, R включает снова.
@@ -1365,8 +1362,7 @@ impl Demo {
             game: reyvec_scene::Game2d::new(),
             cull: crate::CullStats::default(),
             space: reyvec_sdf::SpaceScene::default(),
-            space_error: None,
-            space_physics: None,
+            game3d: reyvec_scene::Game3d::new(),
             loading: crate::demo_load::DemoLoading::default(),
             follow: true,
             follow_time: None,
@@ -1737,36 +1733,17 @@ impl Demo {
                     self.space_camera = space.home_camera();
                 }
                 // Физика (9.15) — заново: предметы с телом снова на местах из файла.
-                let physics = match reyvec_scene::space_physics::SpacePhysics::new(&space) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        tracing::warn!("Файл сцены 3D не принят: {e}");
-                        self.space_error = Some(e);
-                        return;
-                    }
-                };
-                if let Some(p) = &physics {
-                    let st = p.stats();
-                    tracing::info!(
-                        "Физика 3D: тел {}, неподвижных частей {} (сеток {})",
-                        st.bodies,
-                        st.fixed,
-                        st.meshes
-                    );
+                if !self.game3d.accept(&space) {
+                    return;
                 }
-                self.space_physics = physics.map(reyvec_scene::space_logic::SpaceLogic::start);
                 self.space = space;
                 // Сетки форм — заново, когда понадобятся (режим «треугольники»).
                 self.space_meshes = None;
                 self.space_meshes_job = None;
                 self.space_meshes_stale = true;
-                self.space_error = None;
                 self.field_textures_stale = true;
             }
-            Err(e) => {
-                tracing::warn!("Файл сцены 3D не принят: {e}");
-                self.space_error = Some(e);
-            }
+            Err(e) => self.game3d.reject(e),
         }
     }
 
@@ -2030,7 +2007,7 @@ impl Demo {
 
     /// Ошибка в последнем сохранении файла сцены «3D» (рисуется прошлая сцена).
     pub fn space_error(&self) -> Option<&str> {
-        self.space_error.as_deref()
+        self.game3d.error()
     }
 
     /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Если камера
@@ -2045,9 +2022,8 @@ impl Demo {
             .terrain_rays()
             .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
         let Some(t) = ground else {
-            let physics = self.space_physics.as_ref()?;
             let at = eye + dir * 2.0;
-            return Some(physics.blast(at.to_array(), 2.0, 8.0));
+            return self.game3d.blast(at.to_array(), 2.0, 8.0);
         };
         let at = eye + dir * t;
         self.space_edit_terrain(reyvec_terrain::TerrainEdit::Crater {
@@ -2058,9 +2034,9 @@ impl Demo {
         // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
         let from = at + glam::Vec3::Y * 0.5;
         Some(
-            self.space_physics
-                .as_ref()
-                .map_or(0, |p| p.blast(from.to_array(), CRATER_RADIUS * 1.6, 8.0)),
+            self.game3d
+                .blast(from.to_array(), CRATER_RADIUS * 1.6, 8.0)
+                .unwrap_or(0),
         )
     }
 
@@ -2070,9 +2046,7 @@ impl Demo {
         if !self.space.edit_terrain(&edit) {
             return false;
         }
-        if let Some(p) = self.space_physics.as_ref() {
-            p.edit_terrain(edit);
-        }
+        self.game3d.edit_terrain(edit);
         true
     }
 
@@ -2080,89 +2054,53 @@ impl Demo {
     /// полёт. Сцене без тел физика строится тут же (неподвижный мир из форм). Возвращает,
     /// ходим ли теперь; ошибка — мир столкновений не построился.
     pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
-        if let Some(p) = self.space_physics.as_ref()
-            && p.walking()
-        {
-            p.stop_walk();
+        if self.game3d.walking() {
+            self.game3d.stop_walk();
             return Ok(false);
         }
-        self.ensure_space_physics()?;
-        let eye = self.space_camera.eye.to_array();
-        if let Some(p) = self.space_physics.as_ref() {
-            p.start_walk(eye);
-        }
+        self.game3d.ensure(&self.space, self.space_time)?;
+        self.game3d.start_walk(self.space_camera.eye.to_array());
         Ok(true)
-    }
-
-    /// Физика сцены «3D» есть; сцене без тел она строится тут же (неподвижный мир из
-    /// форм) — для ходьбы и отладочного показа.
-    fn ensure_space_physics(&mut self) -> Result<(), String> {
-        if self.space_physics.is_none() {
-            let started = std::time::Instant::now();
-            let p = reyvec_scene::space_physics::SpacePhysics::build(&self.space)?;
-            let st = p.stats();
-            tracing::info!(
-                "Физика 3D по запросу: неподвижных частей {} (сеток {}), {:.0} мс",
-                st.fixed,
-                st.meshes,
-                started.elapsed().as_secs_f64() * 1000.0
-            );
-            let logic = reyvec_scene::space_logic::SpaceLogic::start(p);
-            if let Some(time) = self.space_time {
-                logic.set_clock(f64::from(time));
-            }
-            self.space_physics = Some(logic);
-        }
-        Ok(())
     }
 
     /// Отладочный показ сцены «3D» (9.19, F6): формы физики ближе 25 м к камере,
     /// касания, провода и подписи. Сцене без тел физика строится при первом вызове.
     pub fn space_debug(&mut self) -> Result<reyvec_scene::space_physics::SpaceDebug, String> {
-        self.ensure_space_physics()?;
+        self.game3d.ensure(&self.space, self.space_time)?;
         let eye = self.space_camera.eye.to_array();
-        let p = self.space_physics.as_ref().ok_or("нет физики")?;
-        Ok(p.debug_view(eye, SPACE_DEBUG_RADIUS))
+        self.game3d.debug_view(eye, SPACE_DEBUG_RADIUS)
     }
 
     /// Отладочный показ сцены «3D» выключен: поток логики перестаёт его собирать.
     pub fn space_debug_off(&mut self) {
-        if let Some(p) = self.space_physics.as_ref() {
-            p.debug_off();
-        }
+        self.game3d.debug_off();
     }
 
     /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
     pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
-        if let Some(p) = self.space_physics.as_ref() {
-            p.walk(wish, jump);
-        }
+        self.game3d.walk(wish, jump);
     }
 
     /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
     pub fn space_press(&mut self) -> Option<String> {
         let c = &self.space_camera;
         let (eye, dir) = (c.eye.to_array(), c.forward().to_array());
-        self.space_physics.as_ref()?.press(eye, dir)
+        self.game3d.press(eye, dir)
     }
 
     /// Сигналы кнопок и дверей с прошлого вызова (9.17б), для журнала.
     pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
-        self.space_physics
-            .as_ref()
-            .map(|p| p.take_events())
-            .unwrap_or_default()
+        self.game3d.take_events()
     }
 
     /// Где глаза человечка (9.17); `None` — не ходим.
     pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
-        let time = f64::from(self.space_time?);
-        self.space_physics.as_ref()?.walker_eye(time)
+        self.game3d.walker_eye(self.space_time?)
     }
 
     /// Числа физики сцены «3D» (9.15), если в ней есть тела.
     pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
-        self.space_physics.as_ref().map(|p| p.stats())
+        self.game3d.stats()
     }
 
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
@@ -4392,20 +4330,18 @@ impl Demo {
                     face: self.space_hand[1],
                     aspect: extent.width as f32 / extent.height.max(1) as f32,
                 });
-                let frame = match &self.space_physics {
-                    Some(physics) => {
-                        // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр
-                        // и замедление — тоже. Здесь только места между двумя шагами.
-                        physics.set_clock(f64::from(time));
+                // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр и
+                // замедление — тоже. Здесь только места между двумя шагами.
+                let frame = match self.game3d.frame(time) {
+                    Some(game) => {
                         // Правки земли из скриптов (10.17): поток уже перестроил свою
                         // физику, рисование повторяет их у себя.
-                        for edit in physics.take_terrain_edits() {
-                            self.space.edit_terrain(&edit);
+                        for edit in &game.terrain_edits {
+                            self.space.edit_terrain(edit);
                         }
-                        let places = physics.places(f64::from(time));
-                        let mut frame = self.space.frame_with(time, &places);
+                        let mut frame = self.space.frame_with(time, &game.places);
                         // Текущая вода (10.20): последняя карта верха воды от потока.
-                        frame.flow = physics.flow();
+                        frame.flow = game.flow;
                         frame
                     }
                     None => self.space.frame(time),
