@@ -395,6 +395,7 @@ impl StoryUi {
                     .push((BAD, format!("Сюжет: не убрать файл {rel}: {e}")).into());
             }
         }
+        self.rewatch();
         self.dirty.remove(item);
         let before = self.current();
         self.tabs.retain(|t| t != item);
