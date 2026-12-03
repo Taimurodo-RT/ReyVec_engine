@@ -541,10 +541,10 @@ mod tests {
         assert!(game.playing());
         let start = game.update(0.0, &mut lib);
         assert!(start.is_empty());
-        let x0 = game.scene().player.expect("герой").at[0];
         let steps = game.update(0.5, &mut lib);
         assert_eq!(steps.len(), 30, "полсекунды — 30 шагов по 1/60");
         assert!(steps.iter().all(|s| s.player.is_some()));
+        let x0 = steps[0].player.expect("герой")[0] as f32;
         let x1 = game.scene().player.expect("герой").at[0];
         assert!(x1 > x0 + 0.5, "герой бежит вправо: {x0} → {x1}");
     }
