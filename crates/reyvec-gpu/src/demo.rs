@@ -1080,13 +1080,10 @@ pub(crate) struct Demo {
     /// (остальные за краем экрана).
     vector_items: usize,
     vector_drawn: usize,
-    /// Сцена «из файла» (5.1): последняя сцена, которая прочиталась без ошибок, готовые
-    /// формы её фигур и ошибка последнего сохранения файла (если была).
-    file_scene: reyvec_scene::Scene,
+    /// Игра сцены «из файла» (5.1, Д.3а): файл, мир, поток логики, последний снимок.
+    game: reyvec_scene::Game2d,
     /// Отсечение света и объектов в прошлом кадре (5.5в).
     cull: crate::CullStats,
-    file_shapes: reyvec_scene::ShapeCache,
-    scene_error: Option<String>,
     /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
     /// последнего сохранения файла (если была).
     space: reyvec_sdf::SpaceScene,
@@ -1095,13 +1092,6 @@ pub(crate) struct Demo {
     /// которого она дошагала.
     /// Физика и логика сцены «3D» в своём потоке (10.2).
     space_physics: Option<reyvec_scene::space_logic::SpaceLogic>,
-    /// Мир сцены из файла (5.3): в окне он шагает в своём потоке логики, без окна
-    /// (снимки, тесты) — прямо в кадре в заданный момент, чтобы кадр был повторяемым.
-    file_world: Option<reyvec_scene::SceneWorld>,
-    file_logic: Option<reyvec_scene::SceneLogic>,
-    /// Следующий принятый мир — другой файл сцены: персонаж не переносится (6.13).
-    fresh_scene: bool,
-    logic_thread: bool,
     /// Загрузка в фоне (5.4): файл сцены, уровни детализации, проверочная картина.
     loading: crate::demo_load::DemoLoading,
     /// Камера идёт за персонажем игрока (6.1). Мышь выключает, R включает снова.
@@ -1110,13 +1100,6 @@ pub(crate) struct Demo {
     follow_time: Option<f32>,
     /// Сдвиг камеры от тряски в этом кадре (6.5): перед следующим кадром снимается.
     shake_offset: [f64; 2],
-    /// Сценарий игры для кадров без окна (проверка в движении): мир шагает по 1/60 с
-    /// с этими нажатиями до момента кадра.
-    play: Option<PlayState>,
-    /// Последнее нажатие, ответ на которое уже был в кадре, и сколько в среднем от
-    /// нажатия до такого кадра, мс (6.3).
-    seen_press: u64,
-    press_to_frame_ms: Option<f64>,
 }
 
 /// Персонаж игрока для панели (6.1, 6.3).
@@ -1379,24 +1362,15 @@ impl Demo {
             space_stats: None,
             field: FieldPipelines::default(),
             light_field: false,
-            file_scene: reyvec_scene::Scene::default(),
+            game: reyvec_scene::Game2d::new(),
             cull: crate::CullStats::default(),
-            file_shapes: reyvec_scene::ShapeCache::new(),
-            scene_error: None,
             space: reyvec_sdf::SpaceScene::default(),
             space_error: None,
             space_physics: None,
-            file_world: None,
-            file_logic: None,
-            fresh_scene: false,
-            logic_thread: false,
             loading: crate::demo_load::DemoLoading::default(),
             follow: true,
             follow_time: None,
             shake_offset: [0.0, 0.0],
-            play: None,
-            seen_press: 0,
-            press_to_frame_ms: None,
             field_downscale: field_downscale_for(ctx.adapter.kind),
             light: vk::Pipeline::null(),
             light_buffers,
@@ -1737,27 +1711,10 @@ impl Demo {
     /// сцена, а ошибка видна через [`Demo::scene_error`]. Новые формы фигур нарезаются
     /// здесь же и едут на видеокарту в следующем кадре.
     pub fn set_scene_file(&mut self, text: &str, dir: Option<&std::path::Path>) {
-        // В окне файл разбирается и режется в фоне, а мир придёт в одном из следующих
-        // кадров ([`Self::poll_loading`]).
-        if self.loading.submit_scene(text, dir, &self.file_shapes) {
-            return;
-        }
         let _zone = crate::cpu_zone!("файл сцены");
-        let started = std::time::Instant::now();
-        let built = reyvec_scene::SceneFile::parse_in(text, dir).and_then(|f| {
-            reyvec_scene::SceneWorld::new(&f, &mut self.vector_demo.library, &mut self.file_shapes)
-        });
-        match built {
-            Ok(world) => {
-                tracing::info!(
-                    "Сцена из файла: сущностей {}, разных форм {} ({:.2} мс)",
-                    world.entity_count(),
-                    self.file_shapes.len(),
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
-                self.accept_world(world);
-            }
-            Err(e) => self.reject_scene(e.to_string()),
+        let accepted = self.game.set_file(text, dir, &mut self.vector_demo.library);
+        if let Some(accepted) = accepted {
+            self.on_accepted(accepted);
         }
     }
 
@@ -3079,7 +3036,7 @@ impl Demo {
         res: &mut GpuResources,
     ) -> (crate::level3d::LevelFrame, std::time::Duration) {
         if let Some(old) = self.level_clear_from
-            && self.file_scene.generation != old
+            && self.game.scene().generation != old
         {
             self.level_clear_from = None;
             self.level.clear();
@@ -3088,7 +3045,7 @@ impl Demo {
             self.install_level_field(ctx, res, ticket, result, took);
         }
         let mut made = self.level.frame(
-            &self.file_scene,
+            &self.game.scene(),
             &self.vector_demo.library,
             self.level_render,
         );
@@ -3106,7 +3063,7 @@ impl Demo {
             self.install_level_field(ctx, res, ticket, result, took);
             inline = started.elapsed();
             made = self.level.frame(
-                &self.file_scene,
+                &self.game.scene(),
                 &self.vector_demo.library,
                 self.level_render,
             );
@@ -3129,7 +3086,7 @@ impl Demo {
             tracing::warn!("куски поля уровня не загружены, поле печётся заново");
             self.level.drop_field();
             made = self.level.frame(
-                &self.file_scene,
+                &self.game.scene(),
                 &self.vector_demo.library,
                 self.level_render,
             );
@@ -3252,69 +3209,37 @@ impl Demo {
     /// Другой файл сцены (N в песочнице, 6.13): как [`Self::set_scene_file`], но персонаж
     /// встаёт на место из нового файла, а не остаётся там, где был.
     pub fn switch_scene_file(&mut self, text: &str, dir: Option<&std::path::Path>) {
-        self.fresh_scene = true;
-        self.set_scene_file(text, dir);
+        let accepted = self
+            .game
+            .switch_file(text, dir, &mut self.vector_demo.library);
+        if let Some(accepted) = accepted {
+            self.on_accepted(accepted);
+        }
     }
 
-    fn accept_world(&mut self, world: reyvec_scene::SceneWorld) {
-        // Новый мир принят: формы и рисунки, которые спрашивал только старый, больше не
-        // нужны (5.5б). Снимок старого мира, если он ещё рисуется, удалённые фигуры
-        // просто пропустит.
-        self.file_shapes
-            .release_unused(&mut self.vector_demo.library);
-        let mut world = world;
-        let fresh = std::mem::take(&mut self.fresh_scene);
-        if fresh {
+    /// Новый мир сцены из файла принят: поле 2.5D-вида перепекается целиком (другой
+    /// уровень) или считает выходы плит заново (правка того же файла).
+    fn on_accepted(&mut self, accepted: reyvec_scene::Accepted) {
+        if accepted.fresh {
             // Другой уровень: поле прежнего не правится по кускам, а печётся заново — с
             // первого снимка нового мира.
-            self.level_clear_from = Some(self.file_scene.generation);
+            self.level_clear_from = Some(accepted.old_generation);
         } else {
             // Правка файла: прежние выходы плит из поля — не мигание, счёт заново.
             self.level.scene_edited();
         }
-        if !fresh && let Some(body) = self.file_world.as_mut().and_then(|w| w.player_body()) {
-            world.set_player_body(body);
-        }
-        match &self.file_logic {
-            Some(logic) if fresh => logic.switch(world),
-            Some(logic) => logic.replace(world),
-            None if self.logic_thread => {
-                self.file_logic = Some(reyvec_scene::SceneLogic::start(world, 0.0));
-            }
-            None => {
-                if let Some(mut old) = self.file_world.replace(world) {
-                    old.take_all_shape_mail()
-                        .post(&mut self.vector_demo.library);
-                }
-            }
-        }
-        self.scene_error = None;
     }
 
-    fn reject_scene(&mut self, error: String) {
-        self.fresh_scene = false;
-        tracing::warn!("Файл сцены не принят: {error}");
-        self.scene_error = Some(error);
-    }
-
-    /// Забирает готовое из потока загрузки: кладёт фигуры в набор, принимает новый мир
-    /// сцены из файла.
+    /// Забирает готовое из потоков загрузки: новый мир сцены из файла, фигуры картины
+    /// и уровней детализации.
     fn poll_loading(&mut self) {
-        let loaded = self
-            .loading
-            .poll(&mut self.vector_demo.library, &mut self.file_shapes);
-        match loaded {
-            Some(crate::demo_load::SceneLoad::World(world)) => {
-                tracing::info!(
-                    "Сцена из файла: сущностей {}, разных форм {}",
-                    world.entity_count(),
-                    self.file_shapes.len()
-                );
-                self.accept_world(*world);
+        if let Some(accepted) = self.game.poll(&mut self.vector_demo.library) {
+            self.on_accepted(accepted);
+            if let Some(load) = self.game.last_load() {
+                self.loading.note_scene(load);
             }
-            Some(crate::demo_load::SceneLoad::Error(e)) => self.reject_scene(e),
-            None => {}
         }
+        self.loading.poll(&mut self.vector_demo.library);
         // Память удалённых фигур (старая картина, ненужные формы сцены) освобождается
         // в потоке загрузки.
         self.loading.discard(&mut self.vector_demo.library);
@@ -3322,15 +3247,11 @@ impl Demo {
 
     /// Окно: логика сцены из файла шагает в своём потоке 60 раз в секунду, а кадр
     /// сглаживает движение между шагами; файл сцены, картина и уровни детализации
-    /// режутся в потоке загрузки. Без этого (снимки, тесты) всё делается прямо в кадре,
+    /// режутся в потоках загрузки. Без этого (снимки, тесты) всё делается прямо в кадре,
     /// чтобы кадр был повторяемым.
     pub fn use_threads(&mut self) {
-        self.logic_thread = true;
-        if let Some(world) = self.file_world.take() {
-            self.file_logic = Some(reyvec_scene::SceneLogic::start(world, 0.0));
-            tracing::info!("Логика сцены из файла: свой поток, 60 шагов в секунду");
-        }
         self.loading.start(&mut self.vector_demo.library);
+        self.game.use_threads(&self.vector_demo.library);
     }
 
     /// Проверка загрузки (5.4): новая тяжёлая картина на стене сцены «из файла». В фоне
@@ -3360,79 +3281,53 @@ impl Demo {
 
     /// Действие игрока нажато или отпущено (6.1): уходит в поток логики сцены из файла.
     pub fn game_action(&mut self, action: reyvec_scene::game::Action, down: bool) {
-        if let Some(logic) = &self.file_logic {
-            logic.set_action(action, down);
-        }
+        self.game.action(action, down);
     }
 
     /// Своё действие игры номер `i` нажато или отпущено (9.13в).
     pub fn game_custom(&mut self, i: usize, down: bool) {
-        if let Some(logic) = &self.file_logic {
-            logic.set_game_action(i, down);
-        }
+        self.game.custom_action(i, down);
     }
 
     /// Свои действия игры сцены из файла, которая рисуется сейчас (9.13в).
     pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
-        self.file_scene.actions.clone()
+        self.game.actions()
     }
 
     /// Мышь для физики сцены из файла (6.13): точка в координатах сцены и держат ли
     /// кнопку захвата.
     pub fn physics_pointer(&mut self, at: [f64; 2], held: bool) {
-        if let Some(logic) = &self.file_logic {
-            logic.set_pointer(at, held);
-        } else if let Some(w) = &mut self.file_world {
-            w.set_pointer(reyvec_scene::Pointer {
-                at,
-                held,
-                blast: false,
-            });
-        }
+        self.game.pointer(at, held);
     }
 
     /// Взрыв в точке `at` (координаты сцены).
     pub fn physics_blast(&mut self, at: [f64; 2]) {
-        if let Some(logic) = &self.file_logic {
-            logic.blast(at);
-        } else if let Some(w) = &mut self.file_world {
-            w.set_pointer(reyvec_scene::Pointer {
-                at,
-                held: false,
-                blast: true,
-            });
-        }
+        self.game.blast(at);
     }
 
     /// Физика сцены из файла для панели (6.13), если в сцене есть тела.
     pub fn physics_stats(&self) -> Option<reyvec_scene::game::physics::PhysicsStats> {
-        self.file_scene.physics
+        self.game.scene().physics
     }
 
     /// Земля сцены из файла для панели (10.7), если в сцене есть земля.
     pub fn earth_stats(&self) -> Option<reyvec_scene::EarthInfo> {
-        self.file_scene.earth
+        self.game.scene().earth
     }
 
     /// Вода сцены из файла для панели (10.5), если в сцене есть водоёмы.
     pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
-        self.file_scene.water
+        self.game.scene().water
     }
 
     /// Всё отпущено (окно потеряло фокус).
     pub fn release_game_input(&mut self) {
-        if let Some(logic) = &self.file_logic {
-            logic.release_all();
-        }
+        self.game.release_all();
     }
 
     /// Пауза игры (6.10б): мир сцены из файла не шагает.
     pub fn set_game_paused(&mut self, on: bool) {
-        if let Some(logic) = &self.file_logic
-            && logic.paused() != on
-        {
-            logic.set_paused(on);
-        }
+        self.game.set_paused(on);
     }
 
     /// Камера идёт за персонажем игрока.
@@ -3448,10 +3343,11 @@ impl Demo {
 
     /// Персонаж игрока сцены из файла и задержки ввода.
     pub fn player_stats(&self) -> Option<PlayerStats> {
+        let (input_ms, frame_ms) = self.game.input_ms();
         Some(PlayerStats {
-            view: self.file_scene.player?,
-            input_ms: self.file_logic.as_ref().and_then(|l| l.input_ms()),
-            frame_ms: self.press_to_frame_ms,
+            view: self.game.scene().player?,
+            input_ms,
+            frame_ms,
         })
     }
 
@@ -3459,58 +3355,30 @@ impl Demo {
     /// времени, мир шагает шагами логики до момента кадра.
     pub fn set_play(&mut self, play: crate::HeadlessPlay) {
         self.fountain = play.fountain;
-        self.play = Some(PlayState {
-            script: play,
-            time: 0.0,
-            held: Vec::new(),
-            started: false,
+        self.game.set_play(reyvec_scene::PlayScript {
+            start: play.start,
+            inputs: play.inputs,
         });
     }
 
-    /// Мир по сценарию до момента `time` (только вперёд).
-    fn advance_play(&mut self, time: f32) {
-        let (Some(play), Some(world)) = (self.play.as_mut(), self.file_world.as_mut()) else {
-            return;
-        };
-        if !play.started {
-            play.started = true;
-            if let (Some(at), Some(_)) = (play.script.start, world.player_body()) {
-                world.set_player_body(reyvec_scene::game::Body::new(at));
-            }
-        }
-        let end = f64::from(time);
-        let step = reyvec_scene::STEP.as_secs_f64();
-        while play.time + step <= end + 1e-9 {
-            let next = play.time + step;
-            let mut pressed = Vec::new();
-            for input in &play.script.inputs {
-                if input.at > play.time - 1e-9 && input.at <= next - 1e-9 {
-                    play.held.retain(|a| *a != input.action);
-                    if input.down {
-                        play.held.push(input.action);
-                        pressed.push(input.action);
-                    }
-                }
-            }
-            world.set_input(reyvec_scene::game::InputFrame::new(&play.held, &pressed));
-            world.update_at(next);
-            world.exchange_shapes(&mut self.vector_demo.library);
-            play.time = next;
-            // Частицы шагают вместе с логикой: каждый шаг — свой шаг расчёта на
-            // видеокарте, иначе в кадре через секунду не было бы ни полёта, ни отскока.
+    /// Мир сцены из файла к моменту `time`; шаги по сценарию дают частицы: каждый шаг —
+    /// свой шаг расчёта на видеокарте, иначе в кадре через секунду не было бы ни полёта,
+    /// ни отскока.
+    fn update_game(&mut self, time: f32) {
+        let steps = self.game.update(time, &mut self.vector_demo.library);
+        for step in steps {
             let mut emitted = event_particles(
-                &world.events(),
+                &step.events,
                 &mut self.seen_event_step,
                 &mut self.fresh_events,
             );
             if self.fountain {
-                let at = fountain_at(world.player_body().map(|b| b.pos), self.camera);
-                let seed = (next * 1000.0) as u64;
-                emitted.extend(crate::particles::fountain(at, step as f32, seed));
+                let at = fountain_at(step.player, self.camera);
+                let seed = (step.time * 1000.0) as u64;
+                emitted.extend(crate::particles::fountain(at, step.dt, seed));
             }
-            self.particle_queue.push((next, step as f32, emitted));
+            self.particle_queue.push((step.time, step.dt, emitted));
         }
-        self.file_scene = world.snapshot();
     }
 
     /// Шаги расчёта частиц этого кадра (6.6): новые частицы из событий игры и фонтана,
@@ -3530,7 +3398,7 @@ impl Demo {
             return;
         }
         let now = f64::from(time);
-        let steps = if self.play.is_some() {
+        let steps = if self.game.playing() {
             std::mem::take(&mut self.particle_queue)
         } else {
             // В окне: один шаг на кадр длиной в время между кадрами.
@@ -3538,13 +3406,14 @@ impl Demo {
                 .particle_time
                 .map_or(0.0, |t| (now - t).clamp(0.0, 0.1)) as f32;
             let mut emitted = event_particles(
-                &self.file_scene.events,
+                &self.game.scene().events,
                 &mut self.seen_event_step,
                 &mut self.fresh_events,
             );
             if self.fountain {
                 let at = fountain_at(
-                    self.file_scene
+                    self.game
+                        .scene()
                         .player
                         .map(|p| [f64::from(p.at[0]), f64::from(p.at[1])]),
                     self.camera,
@@ -3563,7 +3432,7 @@ impl Demo {
         );
         let margin = 0.5;
         let world = crate::particle_world::ParticleWorld::build(
-            &self.file_scene.obstacles,
+            &self.game.scene().obstacles,
             [view.lo[0] - margin, view.lo[1] - margin],
             [view.hi[0] + margin, view.hi[1] + margin],
         );
@@ -3604,18 +3473,18 @@ impl Demo {
 
     /// Скрипты сцены из файла (6.9), если они есть.
     pub fn script_info(&self) -> Option<reyvec_scene::ScriptInfo> {
-        let s = &self.file_scene.scripts;
+        let s = &self.game.scene().scripts;
         (s.files > 0).then(|| s.clone())
     }
 
     /// Поток логики сцены из файла (для консоли разработчика, 6.11).
     pub fn scene_logic(&self) -> Option<&reyvec_scene::SceneLogic> {
-        self.file_logic.as_ref()
+        self.game.logic()
     }
 
     /// Твёрдое сцены из файла в рисуемом кадре (показ столкновений в консоли).
     pub fn file_solids(&self) -> &[reyvec_scene::game::Collider] {
-        &self.file_scene.solids
+        &self.game.scene().solids
     }
 
     /// Точка уровня `at` (единицы сцены) на экране (И.9): x, y от -1 до 1, y вверх, при
@@ -3640,12 +3509,12 @@ impl Demo {
 
     /// Цели и враги сцены из файла в рисуемом кадре (И.9): плашки над ними.
     pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
-        &self.file_scene.targets
+        &self.game.scene().targets
     }
 
     /// Снимок сцены из файла, который рисуется сейчас.
     pub fn file_player(&self) -> Option<reyvec_scene::PlayerView> {
-        self.file_scene.player
+        self.game.scene().player
     }
 
     /// Камера за персонажем: пока он в рамке посередине экрана, камера стоит; вышел —
@@ -3655,7 +3524,7 @@ impl Demo {
         self.camera.center.x -= self.shake_offset[0];
         self.camera.center.y -= self.shake_offset[1];
         self.shake_offset = [0.0, 0.0];
-        let Some(p) = self.file_scene.player.filter(|_| self.follow) else {
+        let Some(p) = self.game.scene().player.filter(|_| self.follow) else {
             self.follow_time = None;
             return;
         };
@@ -3682,7 +3551,7 @@ impl Demo {
         self.camera.center.x += (tx - c.x) * k;
         self.camera.center.y += (ty - c.y) * k;
         // Тряска от попадания (6.5): быстрые колебания с затухающим размахом.
-        let amp = f64::from(self.file_scene.shake);
+        let amp = f64::from(self.game.scene().shake);
         if amp > 0.0 {
             let t = f64::from(time);
             self.shake_offset = [amp * (t * 71.0).sin(), amp * (t * 53.0 + 1.3).cos()];
@@ -3693,12 +3562,12 @@ impl Demo {
 
     /// Логика сцены из файла: сколько шагов сделано и среднее время шага, мс.
     pub fn logic_stats(&self) -> Option<(u64, f64)> {
-        self.file_logic.as_ref().map(|l| (l.steps(), l.step_ms()))
+        self.game.logic_stats()
     }
 
     /// Ошибка в последнем сохранении файла сцены (рисуется прошлая сцена).
     pub fn scene_error(&self) -> Option<&str> {
-        self.scene_error.as_deref()
+        self.game.error()
     }
 
     /// Сглаживание, с которым рисуется сцена.
@@ -4247,7 +4116,7 @@ impl Demo {
             }
             DemoScene::Lab => self.vector_demo.lab.items(time),
             DemoScene::File => {
-                let mut items = self.file_scene.items.clone();
+                let mut items = self.game.scene().items.clone();
                 items.extend(self.loading.picture_items());
                 items
             }
@@ -4301,9 +4170,9 @@ impl Demo {
         scene: DemoScene,
     ) -> Result<(), GpuError> {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
-        if scene == DemoScene::File && self.play.is_some() {
+        if scene == DemoScene::File && self.game.playing() {
             // По сценарию: детали нужны там, где герой будет в момент кадра.
-            self.advance_play(time);
+            self.update_game(time);
             self.follow_player(time);
         }
         let items = self.scene_items(scene, time, aspect);
@@ -4319,7 +4188,7 @@ impl Demo {
 
     /// Уровень ещё грузится в фоне (кадр нужен, чтобы забирать готовое).
     pub fn loading_busy(&self) -> bool {
-        self.loading.busy()
+        self.loading.busy() || self.game.loading()
     }
 
     /// Готовит данные кадра: пишет спрайты в буфер `slot` (номер кадра в работе).
@@ -4343,27 +4212,7 @@ impl Demo {
             self.poll_loading();
         }
         if scene == DemoScene::File {
-            if let Some(logic) = &self.file_logic {
-                // Выкопанная земля (10.7): нарезанные логикой фигуры — в набор.
-                logic.exchange_shapes(&mut self.vector_demo.library);
-                self.file_scene = logic.frame(std::time::Instant::now());
-                // Первый кадр со снимком, где логика уже взяла нажатие: замер задержки.
-                let stamp = self.file_scene.input_stamp;
-                if stamp != 0 && stamp != self.seen_press {
-                    self.seen_press = stamp;
-                    let ms = logic.press_age_ms(stamp);
-                    self.press_to_frame_ms = Some(
-                        self.press_to_frame_ms
-                            .map_or(ms, |old| old * 0.8 + ms * 0.2),
-                    );
-                }
-            } else if self.play.is_some() {
-                self.advance_play(time);
-            } else if let Some(world) = self.file_world.as_mut() {
-                world.update_at(f64::from(time));
-                world.exchange_shapes(&mut self.vector_demo.library);
-                self.file_scene = world.snapshot();
-            }
+            self.update_game(time);
             self.follow_player(time);
         }
         // 2.5D-вид (7.9): мир уровня обновлён как обычно, а рисуется он объёмом — дальше
@@ -4436,7 +4285,7 @@ impl Demo {
             DemoScene::Lamps => crate::lights::demo_lights(time),
             DemoScene::Blobs => crate::blobs::demo_lights(time),
             DemoScene::Lab => crate::lab::lights(time),
-            DemoScene::File => self.file_scene.lights.iter().map(Into::into).collect(),
+            DemoScene::File => self.game.scene().lights.iter().map(Into::into).collect(),
             _ => Vec::new(),
         };
         // Отсечение (5.5в): в кадр только свет и объекты, которые что-то меняют на экране.
@@ -4457,7 +4306,7 @@ impl Demo {
         let objects = match scene {
             DemoScene::Blobs => crate::blobs::demo_objects(time),
             DemoScene::Lab => crate::lab::objects(time),
-            DemoScene::File => self.file_scene.objects.iter().map(Into::into).collect(),
+            DemoScene::File => self.game.scene().objects.iter().map(Into::into).collect(),
             _ => Vec::new(),
         };
         let objects = crate::cull::objects(objects, &view, &mut cull);
@@ -4517,14 +4366,14 @@ impl Demo {
                 space_camera = crate::level3d::camera(center, self.camera.zoom, self.level_orbit);
                 #[cfg(test)]
                 if let Some(edit) = self.level_edit {
-                    edit(&mut self.file_scene);
+                    edit(self.game.scene_mut());
                 }
                 self.space_time = None;
                 let (made, inline) = self.level_frame(ctx, res);
                 baked_inline = inline;
                 let mut frame = made.frame;
                 frame.lamps =
-                    crate::level3d::lamps(&self.file_scene, [center[0] as f32, center[1] as f32]);
+                    crate::level3d::lamps(&self.game.scene(), [center[0] as f32, center[1] as f32]);
                 (frame, Some(made.materials))
             } else {
                 // Кирпичи поля (8.15) — до сборки кадра: их программы берут номера картинок.
@@ -5012,13 +4861,13 @@ impl Demo {
             blobs_address: res.buffer_address(blob_buffer),
             object_count,
             ambient: if scene == DemoScene::File {
-                self.file_scene.ambient
+                self.game.scene().ambient
             } else {
                 crate::lights::AMBIENT
             },
             lab_backdrop: scene == DemoScene::Lab
                 || (scene == DemoScene::File
-                    && self.file_scene.background == reyvec_scene::Background::Lab),
+                    && self.game.scene().background == reyvec_scene::Background::Lab),
             time,
             aspect,
             extent,
@@ -7988,14 +7837,6 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
         Some(p) => [p[0] as f32, p[1] as f32 + 0.3],
         None => [camera.center.x as f32, camera.center.y as f32],
     }
-}
-
-/// Сценарий игры для кадров без окна и докуда мир уже прошёл.
-struct PlayState {
-    script: crate::HeadlessPlay,
-    time: f64,
-    held: Vec<reyvec_scene::game::Action>,
-    started: bool,
 }
 
 /// Значки над моделями (И.9б): точка над верхом каждой на экране и видна ли она из

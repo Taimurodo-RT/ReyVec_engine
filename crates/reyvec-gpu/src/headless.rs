@@ -78,31 +78,8 @@ pub struct HeadlessPlay {
     pub level: Option<crate::LevelRender>,
 }
 
-/// Нажатие (`down`) или отпускание действия в момент `at`, секунды.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlayInput {
-    pub at: f64,
-    pub action: reyvec_scene::game::Action,
-    pub down: bool,
-}
-
-impl PlayInput {
-    /// Держать `action` от `from` до `to`.
-    pub fn hold(action: reyvec_scene::game::Action, from: f64, to: f64) -> [Self; 2] {
-        [
-            Self {
-                at: from,
-                action,
-                down: true,
-            },
-            Self {
-                at: to,
-                action,
-                down: false,
-            },
-        ]
-    }
-}
+/// Нажатие или отпускание действия в момент `at`, секунды (живёт в мире игры, Д.3а).
+pub use reyvec_scene::PlayInput;
 
 /// Кадр, нарисованный без окна.
 pub struct HeadlessImage {
