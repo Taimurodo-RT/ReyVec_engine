@@ -296,6 +296,8 @@ App (каждый кадр окна):
 
 Граф кадра (решение 0006) уже умеет собирать проходы; меняется только то, где лежат их поля. `WindowRenderer` вместо 55 функций `set_*`/`toggle_*` получает `settings_mut() -> &mut RenderSettings`.
 
+**Как вышло на деле (Д.4а, 2026-12-03).** `RenderSettings` (`crates/reyvec-gpu/src/settings.rs`) забрала 38 переключателей; остальные `set_*` — не настройки, а управление видом и сценой (камера, лупа, слежение, MSAA, файл сцены, окно просмотра, интерфейс игры) и остались функциями. Кадр применяет только поменявшееся, через старые переключатели `Demo`: поля пока лежат в `Demo`, по проходам их разложит Д.4б. Кадры без окна (`headless.rs`) пока зовут переключатели `Demo` напрямую.
+
 ### Физика (Д.5)
 
 `reyvec-physics` = `reyvec-game/src/{physics, physics3d, physics3d.rs, space.rs, form.rs}` (Rapier 2D/3D, `Space`/`Surface`, `Form`). В `reyvec-game` остаются `controller.rs`, `combat.rs`, `anim.rs`, `input.rs`, `obstacle.rs`. Копия Rapier в `third_party` не меняется. `reyvec-sdf/src/space_file.rs` (файл сцены 3D, тянет `reyvec-terrain`) переезжает в `reyvec-scene`, и `reyvec-sdf` становится чистой математикой форм.
