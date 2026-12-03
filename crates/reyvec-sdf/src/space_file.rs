@@ -492,6 +492,9 @@ pub struct TerrainEntry {
     /// земля выше воды; за краем карты вода тянется до горизонта.
     #[serde(default)]
     pub water: Option<reyvec_terrain::SeaDesc>,
+    /// Текущая вода (10.20): родники, реки, пруды высотным полем над землёй.
+    #[serde(default)]
+    pub flow: Option<reyvec_terrain::FlowDesc>,
 }
 
 /// Слой земли: материал файла там, где высота от `above` до `below`, а наклон (градусы)
@@ -531,6 +534,8 @@ pub const TERRAIN_WORDS: usize = 1 << 20;
 struct SceneTerrain {
     map: reyvec_terrain::HeightMap,
     rays: std::sync::Arc<reyvec_terrain::TerrainRays>,
+    /// Текущая вода (10.20): описание, номер материала и уровень моря.
+    flow: Option<(reyvec_terrain::FlowDesc, u32, Option<f32>)>,
 }
 
 impl SceneTerrain {
@@ -585,8 +590,21 @@ impl SceneTerrain {
             let sea = reyvec_terrain::Sea::new(w)?;
             rays.set_sea(Some(&sea), m as u32);
         }
+        let flow = match &entry.flow {
+            Some(f) => {
+                let Some(m) = file_materials.iter().position(|e| e.name == f.material) else {
+                    return Err(format!(
+                        "текущая вода: нет материала «{}» (есть: {})",
+                        f.material,
+                        names(file_materials)
+                    ));
+                };
+                Some((f.clone(), m as u32, entry.water.as_ref().map(|w| w.level)))
+            }
+            None => None,
+        };
         let rays = std::sync::Arc::new(rays);
-        Ok(Self { map, rays })
+        Ok(Self { map, rays, flow })
     }
 }
 
@@ -805,6 +823,9 @@ pub struct SpaceFrame {
     pub still: Vec<bool>,
     /// Земля картой высот для лучей (10.14): раздел сцены для видеокарты, один на все кадры.
     pub terrain: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
+    /// Текущая вода (10.20): карта верха воды для лучей от потока логики (её ставит
+    /// рисование, сцена сама не знает).
+    pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
 }
 
 /// Свечение шарика лампы: ярче 1, чтобы вокруг был ореол.
@@ -1307,6 +1328,13 @@ impl SpaceScene {
         self.terrain.as_ref().map(|t| &t.map)
     }
 
+    /// Текущая вода (10.20): описание, номер материала воды и уровень моря (вода у моря
+    /// уходит в него).
+    pub fn flow(&self) -> Option<(&reyvec_terrain::FlowDesc, u32, Option<f32>)> {
+        let (d, m, sea) = self.terrain.as_ref()?.flow.as_ref()?;
+        Some((d, *m, *sea))
+    }
+
     /// Земля для лучей (10.14): раздел для видеокарты и тот же луч на процессоре.
     pub fn terrain_rays(&self) -> Option<&reyvec_terrain::TerrainRays> {
         self.terrain.as_ref().map(|t| &*t.rays)
@@ -1492,6 +1520,7 @@ impl SpaceScene {
             glows: Vec::new(),
             still,
             terrain: self.terrain.as_ref().map(|t| t.rays.clone()),
+            flow: None,
         }
     }
 }
@@ -2372,6 +2401,7 @@ mod tests {
             glows: Vec::new(),
             still: vec![true, false, true, false],
             terrain: None,
+            flow: None,
         };
         frame.hide_from_eye(&[false, true, true]);
         assert_eq!(frame.shapes, vec![ball(1.0)]);

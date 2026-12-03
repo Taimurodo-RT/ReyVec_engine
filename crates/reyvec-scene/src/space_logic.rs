@@ -51,6 +51,8 @@ struct Snapshot {
     places: Vec<ObjectPlace>,
     eye: Option<[f32; 3]>,
     stats: SpacePhysicsStats,
+    /// Карта верха текущей воды (10.20) для лучей.
+    flow: Option<Arc<reyvec_terrain::TerrainRays>>,
 }
 
 struct Shared {
@@ -229,6 +231,11 @@ impl SpaceLogic {
     }
 
     /// Время сцены последнего снимка (`NaN` — шагов ещё не было).
+    /// Последняя карта верха текущей воды (10.20) для лучей.
+    pub fn flow(&self) -> Option<Arc<reyvec_terrain::TerrainRays>> {
+        lock(&self.shared.snaps).1.flow.clone()
+    }
+
     pub fn time(&self) -> f64 {
         lock(&self.shared.snaps).1.time
     }
@@ -295,6 +302,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         places: p.places(),
         eye: p.walker_eye().map(|(eye, _)| eye),
         stats: p.stats(),
+        flow: p.flow_surface(),
     }
 }
 

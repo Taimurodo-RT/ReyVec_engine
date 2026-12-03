@@ -283,6 +283,42 @@ impl Sea {
     }
 }
 
+/// Текущая вода в файле сцены (поле `flow` в `terrain`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowDesc {
+    /// Материал воды (из материалов файла).
+    pub material: String,
+    /// Клетка воды, м: шаг карты высот, умноженный на 1, 2, 4… (1 м по умолчанию).
+    #[serde(default = "one")]
+    pub cell: f32,
+    /// Родники: где (x, z) и сколько м³/с.
+    #[serde(default)]
+    pub springs: Vec<SpringDesc>,
+    /// Налить до уровня в прямоугольнике при загрузке (пруд, запруда).
+    #[serde(default)]
+    pub fill: Vec<FillDesc>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpringDesc {
+    pub at: [f32; 2],
+    pub rate: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FillDesc {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub level: f32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -187,7 +187,7 @@ impl HeightMap {
         [w as f32 * self.step, h as f32 * self.step]
     }
 
-    pub(crate) fn point_xz(&self, gi: usize, gj: usize) -> [f32; 2] {
+    pub fn point_xz(&self, gi: usize, gj: usize) -> [f32; 2] {
         [
             self.origin[0] + gi as f32 * self.step,
             self.origin[1] + gj as f32 * self.step,

@@ -1035,6 +1035,7 @@ impl Level3d {
                 glows,
                 still: Vec::new(),
                 terrain: None,
+                flow: None,
             },
             materials: materials.list,
         }

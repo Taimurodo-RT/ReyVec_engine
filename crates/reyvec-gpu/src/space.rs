@@ -688,20 +688,34 @@ pub(crate) fn set_field(
 /// Раздел земли картой высот (10.14, `include/terrain.slang`) в конец сцены кадра;
 /// слово 15 заголовка — где он (0 — земли нет). Не влезла в буфер — кадр без земли, с
 /// предупреждением в журнале.
-pub(crate) fn set_terrain(words: &mut Vec<u32>, terrain: Option<&reyvec_terrain::TerrainRays>) {
+///
+/// Текущая вода (10.20) — второй раздел того же вида сразу за землёй; слово
+/// [`reyvec_terrain::FLOW_WORD`] раздела земли — где он (от начала раздела земли).
+pub(crate) fn set_terrain(
+    words: &mut Vec<u32>,
+    terrain: Option<&reyvec_terrain::TerrainRays>,
+    flow: Option<&reyvec_terrain::TerrainRays>,
+) {
     words[15] = 0;
     let Some(t) = terrain else {
         return;
     };
-    let needed = words.len() + t.words.len();
+    let flow_words = flow.map_or(0, |f| f.words.len());
+    let needed = words.len() + t.words.len() + flow_words;
     warn_once(&WARNED_TERRAIN, needed > MAX_WORDS, || {
         format!("земля не помещается в буфер сцены ({needed} слов из {MAX_WORDS}), рисую без неё")
     });
     if needed > MAX_WORDS {
         return;
     }
-    words[15] = words.len() as u32;
+    let base = words.len();
+    words[15] = base as u32;
     words.extend_from_slice(&t.words);
+    words[base + reyvec_terrain::FLOW_WORD] = 0;
+    if let Some(f) = flow {
+        words[base + reyvec_terrain::FLOW_WORD] = t.words.len() as u32;
+        words.extend_from_slice(&f.words);
+    }
 }
 
 /// Буфер сеток из форм (8.20б) для видеокарты: слово 0 — где начинаются вершины, потом
@@ -1068,6 +1082,8 @@ pub(crate) fn still_frame(frame: &SpaceFrame) -> SpaceFrame {
         still: vec![true; count],
         // Земля неподвижна, пока её не правят (10.17): правка — новый раздел.
         terrain: frame.terrain.clone(),
+        // Текущая вода движется и тени не бросает.
+        flow: None,
     }
 }
 
@@ -1548,6 +1564,7 @@ mod tests {
             glows: Vec::new(),
             still: vec![true, false, true],
             terrain: None,
+            flow: None,
         };
         let still = still_frame(&frame);
         assert_eq!(still.shapes, vec![sphere(-5.0), sphere(7.0)]);

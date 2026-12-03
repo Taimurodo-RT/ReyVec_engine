@@ -4549,7 +4549,10 @@ impl Demo {
                             self.space.edit_terrain(&edit);
                         }
                         let places = physics.places(f64::from(time));
-                        self.space.frame_with(time, &places)
+                        let mut frame = self.space.frame_with(time, &places);
+                        // Текущая вода (10.20): последняя карта верха воды от потока.
+                        frame.flow = physics.flow();
+                        frame
                     }
                     None => self.space.frame(time),
                 };
@@ -4706,7 +4709,11 @@ impl Demo {
                 space_field.map(|f| (f.field, &self.space_field.window)),
                 self.space_field.ao_from_field,
             );
-            crate::space::set_terrain(&mut packed.words, frame.terrain.as_deref());
+            crate::space::set_terrain(
+                &mut packed.words,
+                frame.terrain.as_deref(),
+                frame.flow.as_deref(),
+            );
             space_vertices = packed.vertices;
             self.shape_draws.clear();
             self.sun_draws.clear();

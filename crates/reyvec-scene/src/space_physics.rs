@@ -78,6 +78,11 @@ pub struct SpacePhysics {
     terrain: Option<reyvec_terrain::HeightMap>,
     /// Правки земли из скриптов, ещё не отданные рисованию.
     terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    /// Текущая вода над землёй (10.20) и её последняя карта для лучей.
+    flow: Option<crate::space_flow::Flow>,
+    flow_surface: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
+    /// Шагов воды с прошлой карты для лучей.
+    flow_steps: u32,
 }
 
 /// Поворот `turn` (градусы вокруг X, Y, Z, как у формы: сначала X, потом Y, потом Z).
@@ -335,10 +340,13 @@ pub struct SpaceDebug {
 /// Как далеко дотягивается E (9.17б), м от глаз.
 pub const REACH: f32 = 2.5;
 
+/// Через сколько шагов воды собирать её карту для лучей.
+const FLOW_EVERY: u32 = 2;
+
 impl SpacePhysics {
     /// Физика сцены, если в ней есть предметы с `body`; без них — `None`.
     pub fn new(scene: &SpaceScene) -> Result<Option<Self>, String> {
-        if !scene.has_bodies() {
+        if !scene.has_bodies() && scene.flow().is_none() {
             return Ok(None);
         }
         Self::build(scene).map(Some)
@@ -363,6 +371,9 @@ impl SpacePhysics {
             ground_keys: Vec::new(),
             terrain: None,
             terrain_edits: Vec::new(),
+            flow: None,
+            flow_surface: None,
+            flow_steps: 0,
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -504,6 +515,11 @@ impl SpacePhysics {
                 }
             }
             out.terrain = Some(map.clone());
+            if let Some((desc, material, sea)) = scene.flow() {
+                let mut flow = crate::space_flow::Flow::new(desc, map, material, sea)?;
+                out.flow_surface = Some(flow.surface());
+                out.flow = Some(flow);
+            }
         }
         out.scripts = scripts::ScriptSys::new(scene, &out);
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
@@ -810,8 +826,21 @@ impl SpacePhysics {
                 out = Err(e);
             }
         }
+        if changed && let Some(f) = &mut self.flow {
+            f.set_ground(&map);
+        }
         self.terrain = Some(map);
         out
+    }
+
+    /// Текущая вода (10.20), если есть.
+    pub fn flow(&self) -> Option<&crate::space_flow::Flow> {
+        self.flow.as_ref()
+    }
+
+    /// Последняя карта верха текущей воды для лучей.
+    pub fn flow_surface(&self) -> Option<std::sync::Arc<reyvec_terrain::TerrainRays>> {
+        self.flow_surface.clone()
     }
 
     /// Правки земли, сделанные скриптами с прошлого вопроса: рисование применяет их к
@@ -864,6 +893,16 @@ impl SpacePhysics {
         let before = self.world.steps();
         let n = self.world.advance(dt);
         self.settle(before / SETTLE_STEPS != self.world.steps() / SETTLE_STEPS);
+        if let Some(f) = &mut self.flow {
+            f.step(dt);
+            // Карта для лучей — через шаг (30 раз в секунду): её сборка — доли
+            // миллисекунды на 64 тысячи клеток.
+            self.flow_steps += 1;
+            if self.flow_steps >= FLOW_EVERY {
+                self.flow_steps = 0;
+                self.flow_surface = Some(f.surface());
+            }
+        }
         n
     }
 
@@ -1340,6 +1379,57 @@ mod tests {
         assert!(
             (f[1] - map.height(f[0], f[2])).abs() < 0.2,
             "ноги не у земли: {f:?}"
+        );
+    }
+
+    /// Ручей «Холмов» (10.20): родник льёт, вода стекает вниз по склону; карта для
+    /// лучей видит воду над землёй, а правка земли меняет дно воды.
+    #[test]
+    fn hills_spring_runs_downhill_and_reaches_the_rays() {
+        let scene = SpaceScene::parse(include_str!("../../../scenes/3d/hills.ron")).unwrap();
+        let mut p = SpacePhysics::new(&scene).unwrap().unwrap();
+        let map = scene.terrain().unwrap().clone();
+        assert_eq!(p.flow().map(|f| f.wet()), Some(0));
+        for _ in 0..300 {
+            p.advance(1.0 / 60.0);
+        }
+        let f = p.flow().unwrap();
+        assert!(f.wet() > 20, "мокрых клеток {}", f.wet());
+        let spring = [-8.0, 40.0];
+        let ground = map.height(spring[0], spring[1]);
+        let s = f
+            .sample([spring[0], ground, spring[1]])
+            .expect("вода у родника");
+        assert!(s.surface > ground);
+        // Лучи: сверху над родником — вода материалом «вода», в стороне — земля.
+        let rays = scene.terrain_rays().unwrap();
+        let surface = p.flow_surface().unwrap();
+        let names = &scene.material_names;
+        let down = |x: f32, z: f32| {
+            rays.hit_with_water(Some(&surface), [x, 80.0, z], [0.0, -1.0, 0.0], 200.0, 0.0)
+                .unwrap()
+        };
+        let hit = down(spring[0], spring[1]);
+        assert_eq!(names[hit.material as usize], "вода");
+        assert!(80.0 - hit.t > ground);
+        let dry = down(-100.0, -100.0);
+        assert_ne!(names[dry.material as usize], "вода");
+        // Яма у родника: дно воды опустилось вместе с землёй.
+        p.edit_terrain(&reyvec_terrain::TerrainEdit::Crater {
+            at: spring,
+            radius: 3.0,
+            depth: 1.5,
+        })
+        .unwrap();
+        let k = {
+            let size = p.flow().unwrap().pipes().size();
+            let [ox, oz] = map.origin();
+            ((spring[1] - oz).round() as usize) * size[0] + (spring[0] - ox).round() as usize
+        };
+        let bottom = p.flow().unwrap().pipes().ground()[k];
+        assert!(
+            (bottom - (ground - 1.5)).abs() < 0.05,
+            "дно {bottom}, земля {ground}"
         );
     }
 
