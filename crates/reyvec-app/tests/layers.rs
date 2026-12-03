@@ -109,7 +109,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
 const TEMPORARY: &[(&str, &str, &str)] = &[(
     "reyvec-sdf",
     "reyvec-terrain",
-    "Д.5: файл сцены 3D переезжает в мир",
+    "Д.7: файл сцены 3D переезжает в мир вместе со снимком 3D",
 )];
 
 fn root() -> PathBuf {
