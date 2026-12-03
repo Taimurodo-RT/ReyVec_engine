@@ -941,7 +941,18 @@ impl UiScreens {
             Stroke::new(LINE, if r.hovered() { ACCENT } else { BORDER }),
         );
         match self.text.as_mut() {
-            Some(t) => t.draw(ui, text_rect),
+            Some(t) => {
+                let mut text_rect = text_rect;
+                if t.disk.other.is_some() {
+                    // Файл поменяли в другом месте, а здесь незаписанный текст.
+                    let strip = Rect::from_min_size(text_rect.min, vec2(text_rect.width(), 44.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
+                        t.disk_banner(ui);
+                    });
+                    text_rect.min.y = strip.bottom();
+                }
+                t.draw(ui, text_rect);
+            }
             None => {
                 ui.painter().rect_filled(text_rect, 0, BG);
                 hint(ui, text_rect, "Выберите файл .rui слева");
@@ -963,6 +974,10 @@ impl UiScreens {
         }
         t.checked();
         if !t.dirty() {
+            return;
+        }
+        // Файл поменяли не отсюда: не перезаписывать молча, а спросить плашкой.
+        if !t.disk.may_write(&t.path, &t.written) {
             return;
         }
         let text = t.text.clone();

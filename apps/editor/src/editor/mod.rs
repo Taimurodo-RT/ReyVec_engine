@@ -24,6 +24,7 @@ mod convert;
 mod cost;
 mod data_ui;
 mod dialog_graph;
+mod disk_watch;
 mod doc;
 mod endless;
 mod explorer;

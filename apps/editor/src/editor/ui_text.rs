@@ -31,6 +31,8 @@ pub(crate) struct RuiText {
     pub(crate) error: Option<(u32, String)>,
     /// Показать строку (с 1): прокрутить к ней и поставить туда курсор.
     jump: Option<u32>,
+    /// Файл поменяли не отсюда, а здесь незаписанный текст (плашка).
+    pub(crate) disk: super::disk_watch::DiskWatch,
 }
 
 impl RuiText {
@@ -44,6 +46,7 @@ impl RuiText {
             edited: None,
             error: None,
             jump: None,
+            disk: Default::default(),
         })
     }
 
@@ -62,17 +65,37 @@ impl RuiText {
         self.text != self.written
     }
 
-    /// Файл поменялся не отсюда: взять его текст, если своих незаписанных правок нет.
+    /// Файл поменялся не отсюда: взять его текст, если своих незаписанных правок нет,
+    /// а если есть — показать плашку (раз в секунду).
     pub(crate) fn follow_file(&mut self) {
-        if self.dirty() {
-            return;
+        let dirty = self.dirty();
+        if let Some(t) = self.disk.poll(&self.path, &self.written, dirty) {
+            self.take(t);
         }
-        if let Ok(t) = std::fs::read_to_string(&self.path)
-            && t != self.text
-        {
-            self.text = t.clone();
-            self.written = t;
-            self.error = None;
+    }
+
+    fn take(&mut self, t: String) {
+        self.text = t.clone();
+        self.written = t;
+        self.error = None;
+        self.edited = None;
+    }
+
+    /// Плашка «поменяли в другом месте» над текстом; ответ — сколько места она заняла.
+    pub(crate) fn disk_banner(&mut self, ui: &mut Ui) {
+        let name = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match self.disk.banner(ui, &name) {
+            Some(super::disk_watch::Choice::TakeDisk(t)) => self.take(t),
+            Some(super::disk_watch::Choice::KeepMine(t)) => {
+                self.written = t;
+                // Своё запишется при следующей проверке.
+                self.edited = Some(Instant::now());
+            }
+            None => {}
         }
     }
 

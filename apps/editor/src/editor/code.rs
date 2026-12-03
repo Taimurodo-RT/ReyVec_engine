@@ -87,6 +87,8 @@ pub(crate) struct CodeEditor {
     /// Где курсор: строка и столбец (с 1).
     at: (usize, usize),
     out: Vec<CodeOut>,
+    /// Файл поменяли не отсюда (другая вкладка, другая программа).
+    disk: super::disk_watch::DiskWatch,
 }
 
 impl CodeEditor {
@@ -117,6 +119,7 @@ impl CodeEditor {
             used: None,
             at: (1, 1),
             out: Vec::new(),
+            disk: Default::default(),
         })
     }
 
@@ -135,6 +138,13 @@ impl CodeEditor {
 
     /// Записать файл.
     pub(crate) fn save(&mut self) -> Result<(), String> {
+        if !self.disk.may_write(&self.path, &self.saved) {
+            return Err(format!(
+                "Скрипт «{}» не сохранён: его поменяли в другом месте — выберите на плашке \
+                 сверху, чей текст оставить",
+                self.name()
+            ));
+        }
         std::fs::write(&self.path, &self.text)
             .map_err(|e| format!("Скрипт «{}» не сохранён: {e}", self.name()))?;
         self.saved = self.text.clone();
@@ -158,6 +168,35 @@ impl CodeEditor {
         self.out.push(CodeOut::Log(color, note));
         self.out.push(CodeOut::Saved);
         Ok(())
+    }
+
+    /// Файл поменяли не отсюда: без своих правок — взять молча, со своими — плашка.
+    fn follow_disk(&mut self, ui: &mut Ui) {
+        let dirty = self.dirty();
+        if let Some(t) = self.disk.poll(&self.path, &self.saved, dirty) {
+            self.take_disk(t);
+            self.out.push(CodeOut::Log(
+                TEXT_DIM,
+                format!(
+                    "Скрипт «{}» поменяли в другом месте: показан новый текст",
+                    self.name()
+                ),
+            ));
+        }
+        let name = self.name();
+        if self.disk.other.is_some() {
+            egui::Panel::top("code-disk").show(ui, |ui| match self.disk.banner(ui, &name) {
+                Some(super::disk_watch::Choice::TakeDisk(t)) => self.take_disk(t),
+                Some(super::disk_watch::Choice::KeepMine(t)) => self.saved = t,
+                None => {}
+            });
+        }
+    }
+
+    fn take_disk(&mut self, text: String) {
+        self.text = text.clone();
+        self.saved = text;
+        self.checked = None;
     }
 
     fn save_or_say(&mut self) {
@@ -199,6 +238,7 @@ impl CodeEditor {
     /// Рисует редактор на всё место `ui`.
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<CodeOut> {
         let now = ui.input(|i| i.time);
+        self.follow_disk(ui);
         self.recheck(now);
         let ctx = ui.ctx().clone();
         if !self.asking_close {
@@ -1271,6 +1311,32 @@ mod tests {
         ctx.set_fonts(reyvec_app::for_editor::fonts());
         super::super::theme::apply(&ctx);
         ctx
+    }
+
+    /// Скрипт поменяли в другом месте: без своих правок он подхватывается, со своими —
+    /// не перезаписывается молча, а «Оставить моё» разрешает запись.
+    #[test]
+    fn script_changed_elsewhere_is_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("reyvec-code-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.luau");
+        std::fs::write(&file, "-- 1\n").unwrap();
+        let mut ed = CodeEditor::open(&file, Some(&dir)).unwrap();
+        std::fs::write(&file, "-- 2\n").unwrap();
+        if let Some(t) = ed.disk.check(&file, &ed.saved, ed.dirty()) {
+            ed.take_disk(t);
+        }
+        assert_eq!(ed.text, "-- 2\n", "без своих правок — новый текст");
+        ed.text.push_str("-- моё\n");
+        std::fs::write(&file, "-- 3\n").unwrap();
+        assert!(ed.save().is_err(), "файл поменяли — молча не пишем");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "-- 3\n");
+        assert!(ed.disk.other.is_some(), "видна плашка");
+        ed.saved = ed.disk.other.take().unwrap(); // «Оставить моё»
+        ed.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "-- 2\n-- моё\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Набор кода: ошибка видна через долю секунды и с номером строки, подсказка после
