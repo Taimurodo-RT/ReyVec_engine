@@ -69,6 +69,11 @@ pub(crate) struct DataUi {
     /// Имена из сюжета для полей «из сюжета» (Д.2) и когда их читали.
     story: StoryNames,
     story_at: f64,
+    /// Следит за `data/`: таблицы могли поменять в другой вкладке или программе (К.1б).
+    watch: super::disk::FolderWatch,
+    /// Папку поменяли в другом месте, а здесь есть незаписанные правки: видна плашка,
+    /// запись ждёт выбора.
+    conflict: bool,
 }
 
 /// Имена сюжета проекта: персонажи, диалоги, задания, переменные.
@@ -188,6 +193,8 @@ impl Default for DataUi {
             deleting: None,
             story: StoryNames::default(),
             story_at: f64::NEG_INFINITY,
+            watch: super::disk::FolderWatch::default(),
+            conflict: false,
         }
     }
 }
@@ -218,6 +225,8 @@ impl DataUi {
         self.problems = problems;
         self.dirty.clear();
         self.shadow = None;
+        self.conflict = false;
+        self.rewatch();
         if self
             .open
             .as_ref()
@@ -261,9 +270,43 @@ impl DataUi {
         self.last_edit = now;
     }
 
+    /// Запомнить `data/` как есть: свои записи не считаются чужими правками.
+    fn rewatch(&mut self) {
+        if let Some(dir) = &self.dir {
+            self.watch.reset(dir, "ron");
+        }
+    }
+
+    /// Таблицы поменяли в другом месте? Своих правок нет — перечитать молча, есть —
+    /// показать плашку.
+    fn poll_disk(&mut self) {
+        let Some(dir) = self.dir.clone() else {
+            return;
+        };
+        if !self.watch.poll(&dir, "ron") {
+            return;
+        }
+        if self.dirty.is_empty() {
+            self.reload();
+        } else {
+            self.conflict = true;
+        }
+    }
+
+    /// Есть правки таблиц, которых ещё нет на диске.
+    pub(crate) fn has_unsaved(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    /// Есть ли незаписанные правки, которые ждут выбора на плашке.
+    #[cfg(test)]
+    fn held_back(&self) -> bool {
+        self.conflict && !self.dirty.is_empty()
+    }
+
     /// Сохранить правки и проверить таблицы заново.
     pub(crate) fn save_dirty(&mut self) {
-        if self.dirty.is_empty() {
+        if self.dirty.is_empty() || self.conflict {
             return;
         }
         let Some(dir) = self.dir.clone() else {
@@ -278,12 +321,13 @@ impl DataUi {
             let res = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, write_table(t)));
+                .and_then(|()| crate::editor::disk::write(&path, write_table(t)));
             if let Err(e) = res {
                 self.out
                     .push(DataOut::Log(BAD, format!("Данные: не записать {rel}: {e}")));
             }
         }
+        self.rewatch();
         self.recheck();
     }
 
@@ -335,6 +379,7 @@ impl DataUi {
         if self.open.as_deref() == Some(id) {
             self.open = self.data.tables.keys().next().cloned();
         }
+        self.rewatch();
         self.recheck();
         self.out.push(DataOut::Log(
             GOOD,
@@ -422,6 +467,7 @@ impl DataUi {
             self.open = Some(new.to_string());
         }
         self.save_dirty();
+        self.rewatch();
         self.recheck();
         self.out.push(DataOut::Log(
             GOOD,
@@ -504,6 +550,7 @@ impl DataUi {
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<DataOut> {
         let now = ui.input(|i| i.time);
         self.keys(ui, now);
+        self.poll_disk();
         // Сюжет правят в соседней вкладке: имена перечитываются раз в 3 с.
         if now - self.story_at > 3.0 {
             self.story_at = now;
@@ -560,7 +607,42 @@ impl DataUi {
             }
         }
         self.delete_window(ui.ctx());
+        if self.conflict {
+            self.conflict_banner(ui, center);
+        }
         std::mem::take(&mut self.out)
+    }
+
+    /// Плашка поверх таблицы: `data/` поменяли в другом месте, а здесь есть правки.
+    fn conflict_banner(&mut self, ui: &Ui, center: Rect) {
+        let width = (center.width() - 2.0 * GAP_M).max(200.0);
+        let choice = egui::Area::new(Id::unique("data-disk-conflict"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(center.min + vec2(GAP_M, GAP_M))
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(width);
+                super::disk_watch::conflict_banner(
+                    ui,
+                    "Таблицы в папке data поменяли в другом месте (другая вкладка или \
+                     программа), а здесь есть незаписанные правки.",
+                )
+            })
+            .inner;
+        match choice {
+            Some(true) => {
+                self.dirty.clear();
+                self.reload();
+                self.out.push(DataOut::Log(
+                    TEXT_DIM,
+                    "Данные: взяты таблицы с диска, свои правки выброшены".into(),
+                ));
+            }
+            Some(false) => {
+                self.conflict = false;
+                self.save_dirty();
+            }
+            None => {}
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -1120,6 +1202,44 @@ mod tests {
         assert_eq!(d.problems.len(), 1, "{:?}", d.problems);
         assert!(d.problems[0].text.contains("nikto"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn table_changed_elsewhere_is_reloaded_or_held_back() {
+        let dir = std::env::temp_dir().join(format!("reyvec-data-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let mut d = DataUi::default();
+        d.sync(Some(&dir));
+        d.create();
+        d.save_dirty();
+        let id = d.open.clone().unwrap();
+        let path = dir.join("data").join(d.data.file(&id));
+        let mut table = d.data.tables[&id].clone();
+        // Чужая правка без своих: перечитано молча.
+        table.columns.clear();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, write_table(&table)).unwrap();
+        d.watch = super::super::disk::FolderWatch::default();
+        d.watch.reset(&dir.join("nowhere"), "ron");
+        d.poll_disk();
+        assert!(d.data.tables[&id].columns.is_empty(), "взят текст с диска");
+        assert!(!d.conflict);
+        // Чужая правка при своих: не пишем, ждём выбора.
+        d.dirty.insert(id.clone());
+        std::fs::write(&path, format!("{}\n", write_table(&table))).unwrap();
+        d.watch = super::super::disk::FolderWatch::default();
+        d.watch.reset(&dir.join("nowhere"), "ron");
+        d.poll_disk();
+        assert!(d.held_back());
+        let before = std::fs::read_to_string(&path).unwrap();
+        d.save_dirty();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "не перезаписан"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

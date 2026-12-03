@@ -269,6 +269,11 @@ pub(crate) struct StoryUi {
     fav_open: bool,
     /// Высота развёрнутого «Избранного».
     fav_h: f32,
+    /// Следит за `story/`: заметки могли поменять в другой вкладке или программе (К.1б).
+    watch: crate::editor::disk::FolderWatch,
+    /// Папку поменяли в другом месте, а здесь есть незаписанные правки: видна плашка,
+    /// запись ждёт выбора.
+    conflict: bool,
 }
 
 impl Default for StoryUi {
@@ -323,6 +328,8 @@ impl Default for StoryUi {
             tree_todo: Vec::new(),
             fav_open: false,
             fav_h: tree::FAV_H,
+            watch: crate::editor::disk::FolderWatch::default(),
+            conflict: false,
         }
     }
 }
@@ -360,6 +367,8 @@ impl StoryUi {
         self.story = story;
         self.problems = problems;
         self.dirty.clear();
+        self.conflict = false;
+        self.rewatch();
         self.tabs.retain(|t| exists(&self.story, t));
         if self.tabs.is_empty()
             && let Some(id) = self.story.dialogs.keys().next()
@@ -402,9 +411,72 @@ impl StoryUi {
         self.last_edit = now;
     }
 
+    /// Есть правки заметок, которых ещё нет на диске.
+    pub(crate) fn has_unsaved(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    /// Запомнить `story/` как есть: свои записи не считаются чужими правками.
+    fn rewatch(&mut self) {
+        if let Some(dir) = &self.dir {
+            self.watch.reset(dir, "ron");
+        }
+    }
+
+    /// Заметки поменяли в другом месте? Своих правок нет — перечитать молча, есть —
+    /// показать плашку.
+    fn poll_disk(&mut self) {
+        let Some(dir) = self.dir.clone() else {
+            return;
+        };
+        if !self.watch.poll(&dir, "ron") {
+            return;
+        }
+        if self.dirty.is_empty() {
+            self.reload();
+        } else {
+            self.conflict = true;
+        }
+    }
+
+    /// Плашка поверх заметки: `story/` поменяли в другом месте, а здесь есть правки.
+    fn conflict_banner(&mut self, ui: &Ui, center: Rect) {
+        let width = (center.width() - 2.0 * GAP_M).max(200.0);
+        let choice = egui::Area::new(egui::Id::unique("story-disk-conflict"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(center.min + vec2(GAP_M, GAP_M))
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(width);
+                crate::editor::disk_watch::conflict_banner(
+                    ui,
+                    "Заметки в папке story поменяли в другом месте (другая вкладка или \
+                     программа), а здесь есть незаписанные правки.",
+                )
+            })
+            .inner;
+        match choice {
+            Some(true) => {
+                self.dirty.clear();
+                self.reload();
+                self.out.push(
+                    (
+                        TEXT_DIM,
+                        "Сюжет: взяты заметки с диска, свои правки выброшены".to_string(),
+                    )
+                        .into(),
+                );
+            }
+            Some(false) => {
+                self.conflict = false;
+                self.save_dirty();
+            }
+            None => {}
+        }
+    }
+
     /// Сохранить все правки и проверить сюжет заново.
     pub(crate) fn save_dirty(&mut self) {
-        if self.dirty.is_empty() {
+        if self.dirty.is_empty() || self.conflict {
             return;
         }
         let Some(dir) = self.dir.clone() else {
@@ -446,12 +518,13 @@ impl StoryUi {
             let res = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, text));
+                .and_then(|()| crate::editor::disk::write(&path, text));
             if let Err(e) = res {
                 self.out
                     .push((BAD, format!("Сюжет: не записать {rel}: {e}")).into());
             }
         }
+        self.rewatch();
         self.problems = reyvec_story::check::check(&mut self.story);
     }
 
@@ -546,7 +619,7 @@ impl StoryUi {
             if n == 0 {
                 continue;
             }
-            match std::fs::write(path, fixed) {
+            match crate::editor::disk::write(path, fixed) {
                 Ok(()) => {
                     in_scripts += n;
                     files += 1;
@@ -589,12 +662,14 @@ impl StoryUi {
             )
                 .into(),
         );
+        self.rewatch();
     }
 
     /// Рисует всё пространство «Сюжет» на месте `ui`.
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<StoryOut> {
         let now = ui.input(|i| i.time);
         self.keys(ui);
+        self.poll_disk();
         if !self.dirty.is_empty() {
             if now - self.last_edit > AUTOSAVE_S {
                 self.save_dirty();
@@ -654,6 +729,9 @@ impl StoryUi {
             && now - self.scripts_at > 2.0
         {
             self.reload_scripts(now);
+        }
+        if self.conflict {
+            self.conflict_banner(ui, center);
         }
         std::mem::take(&mut self.out)
     }
@@ -3581,6 +3659,45 @@ mod tests {
         assert_eq!(again.story.characters["kuznec"].about, "Новый характер");
         assert_eq!(again.story.vars["derevnya.sgorela"], Value::Bool(false));
         assert!(again.story.quests.contains_key("novoe_zadanie"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// К.1б: заметку поправили в блокноте — без своих правок перечитано, со своими
+    /// запись ждёт выбора на плашке.
+    #[test]
+    fn note_changed_elsewhere_is_reloaded_or_held_back() {
+        let tmp = std::env::temp_dir().join(format!("reyvec-story-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        for (rel, text) in reyvec_story::EXAMPLE {
+            let p = tmp.join("story").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let mut ui = StoryUi::default();
+        ui.sync(Some(&tmp));
+        let item = Item::Character("kuznec".into());
+        let path = tmp.join("story").join(file_of(&ui.story, &item));
+        let mut c = ui.story.characters["kuznec"].clone();
+        c.about = "Поправлено в блокноте".into();
+        std::fs::write(&path, format::write(&c)).unwrap();
+        ui.watch = crate::editor::disk::FolderWatch::default();
+        ui.poll_disk();
+        assert_eq!(ui.story.characters["kuznec"].about, "Поправлено в блокноте");
+        assert!(!ui.conflict);
+        ui.story.characters.get_mut("kuznec").unwrap().about = "Моя правка".into();
+        ui.edited(&item, 0.0);
+        c.about = "Снова в блокноте".into();
+        std::fs::write(&path, format::write(&c)).unwrap();
+        ui.watch = crate::editor::disk::FolderWatch::default();
+        ui.poll_disk();
+        assert!(ui.conflict, "видна плашка");
+        ui.save_dirty();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("Снова в блокноте"),
+            "чужая правка не затёрта"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

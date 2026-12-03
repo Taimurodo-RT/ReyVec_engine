@@ -76,7 +76,7 @@ fn save_favorites(dir: &Path, fav: &[Item]) -> std::io::Result<()> {
         text.push('\n');
     }
     std::fs::create_dir_all(dir)?;
-    std::fs::write(path, text)
+    crate::editor::disk::write(path, text)
 }
 
 /// Пятиконечная звезда: залитая (в избранном) или контуром.
@@ -395,6 +395,7 @@ impl StoryUi {
                     .push((BAD, format!("Сюжет: не убрать файл {rel}: {e}")).into());
             }
         }
+        self.rewatch();
         self.dirty.remove(item);
         let before = self.current();
         self.tabs.retain(|t| t != item);

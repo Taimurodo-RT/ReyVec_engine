@@ -24,6 +24,7 @@ mod convert;
 mod cost;
 mod data_ui;
 mod dialog_graph;
+mod disk;
 mod disk_watch;
 mod doc;
 mod endless;
@@ -239,6 +240,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         simulating: false,
         time_scale: 1.0,
         watcher: None,
+        level_conflict: None,
         controls: Controls::load(&controls_path()),
         own_actions: std::sync::Arc::default(),
         start: Instant::now(),
@@ -354,6 +356,9 @@ struct Editor {
     /// Скорость игры (замедление).
     time_scale: f64,
     watcher: Option<reyvec_scene::SceneWatcher>,
+    /// Файл уровня поменяли в другом месте при несохранённых правках (К.1б): текст с
+    /// диска ждёт выбора на плашке, Ctrl+S уровень не пишет.
+    level_conflict: Option<(PathBuf, String)>,
     /// Клавиши героя из настроек игрока (`controls.ron`), как в песочнице.
     controls: Controls,
     /// Свои действия игры открытой сцены, которым уже назначены клавиши (9.13в, Л.6).
@@ -593,6 +598,38 @@ impl Editor {
         self.level_3d().is_some_and(shapes::ShapeView::dirty)
     }
 
+    /// Несохранённое «Мира» строками для окна «Сохранить правки?» (К.1в).
+    fn unsaved_world(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.doc.as_ref().is_some_and(SceneDoc::dirty) {
+            out.push(format!("сцена «{}»", self.scene_name()));
+        }
+        if let Some(level) = self.level_3d().filter(|l| l.dirty()) {
+            out.push(format!("уровень 3D «{}»", level.name));
+        }
+        out
+    }
+
+    /// Сохранить всё во всех вкладках (Ctrl+Shift+S и «Сохранить» при закрытии, К.1в).
+    /// Ответ — что не записалось.
+    fn save_all(&mut self) -> Vec<String> {
+        let mut failed = self.ui.save_tabs();
+        if let Some(doc) = self.doc.as_mut().filter(|d| d.dirty()) {
+            if self.level_conflict.is_some() {
+                failed.push("сцену поменяли в другом месте — выбери на плашке над сценой".into());
+            } else if let Err(e) = doc.save() {
+                failed.push(format!("сцена не сохранена: {e}"));
+            } else if let Some(p) = &self.config.scene_file {
+                files::drop_autosave(p);
+                self.restore = None;
+            }
+        }
+        if !self.save_level() {
+            failed.push("уровень 3D не сохранён".into());
+        }
+        failed
+    }
+
     /// Сохранить уровень 3D «Мира» (Ctrl+S, Р.13). `false` — не записался.
     fn save_level(&mut self) -> bool {
         let level = if self.shape_in_assets {
@@ -603,6 +640,10 @@ impl Editor {
         let Some(level) = level.filter(|l| l.dirty()) else {
             return true;
         };
+        if self.level_conflict.is_some() {
+            tracing::warn!("Уровень не сохранён: его поменяли в другом месте — выбери на плашке");
+            return false;
+        }
         match level.save() {
             Ok(()) => {
                 files::drop_autosave(&level.path);
@@ -811,6 +852,17 @@ impl Editor {
         let (Some(shape), Some(r)) = (self.shape.as_mut(), self.engine.as_mut()) else {
             return;
         };
+        if !self.shape_in_assets
+            && self.level_conflict.is_none()
+            && let Some(disk) = shape.changed_under_edits()
+        {
+            tracing::warn!(
+                "Уровень {} поменяли на диске, а в редакторе есть несохранённые правки: \
+                 выбери на плашке над сценой",
+                shape.name
+            );
+            self.level_conflict = Some((shape.path.clone(), disk));
+        }
         if shape.changed() {
             if let Some(text) = shape.load() {
                 r.set_space_file_in(&text, Some(shape.root.clone()));
@@ -934,6 +986,9 @@ impl Editor {
     }
 
     fn apply(&mut self, action: Action, event_loop: &ActiveEventLoop) {
+        if let Action::LevelConflict(take) = action {
+            return self.level_conflict_chosen(take);
+        }
         if self.shape.is_some() {
             match action {
                 Action::ShapeText { .. }
@@ -1072,15 +1127,23 @@ impl Editor {
             }
             Action::ForceClose => self.close(event_loop),
             Action::SaveAndClose => {
-                if let Err(e) = self.ui.save_code() {
-                    tracing::warn!("{e}, окно остаётся");
-                    return;
+                let failed = self.save_all();
+                if failed.is_empty() {
+                    self.close(event_loop);
+                } else {
+                    for e in failed {
+                        tracing::warn!("{e}");
+                    }
+                    tracing::warn!("Не всё сохранено, окно остаётся");
                 }
-                let saved = self.doc.as_mut().filter(|d| d.dirty()).map(SceneDoc::save);
-                match saved {
-                    Some(Err(e)) => tracing::warn!("Сцена не сохранена, окно остаётся: {e}"),
-                    _ if !self.save_level() => {}
-                    _ => self.close(event_loop),
+            }
+            Action::SaveAll => {
+                let failed = self.save_all();
+                if failed.is_empty() {
+                    tracing::info!("Сохранено всё");
+                }
+                for e in failed {
+                    tracing::warn!("{e}");
                 }
             }
             Action::DragWindow => {
@@ -1195,6 +1258,7 @@ impl Editor {
             | Action::Undo
             | Action::Redo
             | Action::Save
+            | Action::LevelConflict(_)
             | Action::Copy { .. }
             | Action::Paste { .. }
             | Action::Duplicate(_)
@@ -1224,7 +1288,7 @@ impl Editor {
                     return;
                 };
                 let path = files::new_scene_path(dir);
-                match std::fs::write(&path, files::NEW_SCENE) {
+                match crate::editor::disk::write(&path, files::NEW_SCENE) {
                     Ok(()) => self.open_level(path, false),
                     Err(e) => tracing::warn!("Не создать сцену «{}»: {e}", path.display()),
                 }
@@ -1374,8 +1438,8 @@ impl Editor {
             file = dir.join(format!("{base} {k}.ron"));
             k += 1;
         }
-        let written =
-            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, format!("{text}\n")));
+        let written = std::fs::create_dir_all(&dir)
+            .and_then(|()| crate::editor::disk::write(&file, format!("{text}\n")));
         match written {
             Ok(()) => {
                 tracing::info!("Заготовка записана: {}", file.display());
@@ -1389,6 +1453,7 @@ impl Editor {
         if self.doc.as_ref().is_some_and(SceneDoc::dirty)
             || self.level_dirty()
             || self.ui.code_dirty()
+            || self.ui.tabs_unsaved()
         {
             self.ui.ask_close();
             if let Some(w) = &self.window {
@@ -1408,6 +1473,12 @@ impl Editor {
             return;
         };
         if let Action::Save = action {
+            if self.level_conflict.is_some() {
+                tracing::warn!(
+                    "Сцена не сохранена: её поменяли в другом месте — выбери на плашке над сценой"
+                );
+                return;
+            }
             match doc.save() {
                 Ok(()) => {
                     if let Some(p) = &self.config.scene_file {
@@ -1440,17 +1511,71 @@ impl Editor {
         self.doc_changed(done.now);
     }
 
+    /// Плашка больше не нужна: открыт другой уровень (она была о прежнем) или своих
+    /// правок не осталось (Ctrl+Z до сохранённого) — тогда текст с диска берётся сам.
+    fn settle_level_conflict(&mut self) {
+        let Some((path, _)) = &self.level_conflict else {
+            return;
+        };
+        let current = self
+            .level_3d()
+            .map(|s| s.path.clone())
+            .or_else(|| self.config.scene_file.clone());
+        if current.as_ref() != Some(path) {
+            self.level_conflict = None;
+        } else if !self.level_dirty() && !self.doc.as_ref().is_some_and(SceneDoc::dirty) {
+            self.level_conflict_chosen(true);
+        }
+    }
+
+    /// Выбор на плашке «файл уровня поменяли в другом месте» (К.1б).
+    fn level_conflict_chosen(&mut self, take: bool) {
+        let Some((_, disk)) = self.level_conflict.take() else {
+            return;
+        };
+        if !take {
+            tracing::info!("Оставлены правки редактора: Ctrl+S перезапишет файл уровня");
+            return;
+        }
+        if let Some(shape) = self.shape.as_mut().filter(|_| !self.shape_in_assets) {
+            match shape.take_disk(disk) {
+                Some(text) => {
+                    if let Some(r) = self.engine.as_mut() {
+                        r.set_space_file_in(&text, Some(shape.root.clone()));
+                    }
+                    tracing::info!("Уровень {} взят с диска", shape.name);
+                }
+                None => tracing::warn!(
+                    "Уровень {}: {}",
+                    shape.name,
+                    shape.error.as_deref().unwrap_or("")
+                ),
+            }
+            return;
+        }
+        if let Some(doc) = self.doc.as_mut() {
+            // Своя версия уходит в историю отмены: Ctrl+Z вернёт её.
+            if doc.file_changed(disk) {
+                tracing::info!("Сцена взята с диска (свои правки — в Ctrl+Z)");
+                self.doc_changed(true);
+            }
+        }
+    }
+
     /// Файл сцены поменялся на диске: сохранили в блокноте или это наше же сохранение.
     fn file_saved_outside(&mut self, text: String) {
         let Some(doc) = self.doc.as_mut() else {
             return;
         };
         if doc.dirty() && text != doc.text() {
-            // Свои правки не теряем: файл с диска можно взять через «Файл → Перечитать».
+            // Свои правки не теряем и чужие молча не затираем: плашка над сценой (К.1б).
             tracing::warn!(
-                "Файл сцены поменяли на диске, а в редакторе есть несохранённые правки. \
-                 Оставляю правки редактора; «ReyVec → Файл → Перечитать сцену» возьмёт файл с диска"
+                "Файл сцены поменяли на диске, а в редакторе есть несохранённые правки: \
+                 выбери на плашке над сценой"
             );
+            if let Some(p) = self.config.scene_file.clone() {
+                self.level_conflict = Some((p, text));
+            }
             return;
         }
         if doc.file_changed(text) {
@@ -1478,6 +1603,7 @@ impl Editor {
                 return;
             }
         }
+        self.settle_level_conflict();
         if let Some(watcher) = self.watcher.as_mut() {
             match watcher.poll() {
                 Some(Ok(text)) => self.file_saved_outside(text),
@@ -1514,6 +1640,12 @@ impl Editor {
         let view = self.view();
         let level_3d = self.level_3d().map(|s| s.path.clone());
         let level_dirty = self.level_dirty();
+        let unsaved = self.unsaved_world();
+        let level_conflict_name = self
+            .level_conflict
+            .as_ref()
+            .and_then(|(p, _)| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
         let (Some(window), Some(renderer), Some(state)) =
             (&self.window, &mut self.engine, &mut self.egui_state)
         else {
@@ -1624,6 +1756,7 @@ impl Editor {
             } else {
                 doc.is_some_and(SceneDoc::dirty)
             },
+            unsaved: &unsaved,
             can_undo: doc.is_some_and(SceneDoc::can_undo),
             can_redo: doc.is_some_and(SceneDoc::can_redo),
             can_save: self.config.scene_file.is_some(),
@@ -1658,6 +1791,7 @@ impl Editor {
             shape_in_assets: self.shape_in_assets,
             controls: Some(&self.controls),
             debug: debug.as_ref(),
+            level_conflict: level_conflict_name.as_deref(),
         };
         let input = state.take_egui_input(window);
         note_keys(&input);

@@ -55,6 +55,11 @@ pub(super) struct Bot {
     clipboard: Option<String>,
     /// Зажатые клавиши (Shift, Ctrl) в каждом кадре.
     mods: Modifiers,
+    /// Плашка «уровень поменяли в другом месте» (имя файла) и что на ней выбрали.
+    pub conflict: Option<String>,
+    pub chosen: Option<bool>,
+    /// Сколько раз попросили «Сохранить всё».
+    pub saved_all: usize,
 }
 
 impl Bot {
@@ -78,6 +83,9 @@ impl Bot {
             widgets: Vec::new(),
             clipboard: None,
             mods: Modifiers::NONE,
+            conflict: None,
+            chosen: None,
+            saved_all: 0,
         };
         bot.frame(Vec::new());
         bot.frame(Vec::new());
@@ -91,7 +99,9 @@ impl Bot {
     /// Один кадр редактора с событиями `events`; действия интерфейса применяются к сцене.
     pub fn frame(&mut self, events: Vec<Event>) {
         let file = self.doc.file().cloned();
+        let conflict = self.conflict.clone();
         let info = Info {
+            level_conflict: conflict.as_deref(),
             play: PlayState::Edit,
             maximized: false,
             frameless: true,
@@ -104,6 +114,7 @@ impl Bot {
             error: self.doc.error(),
             view: Some(self.view),
             dirty: self.doc.dirty(),
+            unsaved: &[],
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
             can_save: false,
@@ -145,6 +156,14 @@ impl Bot {
             .map(|u| u.nodes.iter().filter_map(|(_, n)| widget(n)).collect())
             .unwrap_or_default();
         for action in self.ui.take_actions() {
+            if let super::ui::Action::LevelConflict(take) = action {
+                self.chosen = Some(take);
+                continue;
+            }
+            if action == super::ui::Action::SaveAll {
+                self.saved_all += 1;
+                continue;
+            }
             let before = self.doc.file().map(super::shape);
             let Some(done) = super::apply_to_doc(&mut self.doc, action, self.clipboard.as_deref())
             else {
@@ -483,6 +502,58 @@ mod tests {
         } else {
             format!("{}({})", el.type_name, kids.join(" "))
         }
+    }
+
+    /// К.1б: файл уровня поменяли в другом месте при своих правках — над сценой плашка,
+    /// её кнопки доходят до редактора.
+    #[test]
+    fn level_conflict_banner_offers_both_choices() {
+        let dir =
+            std::env::temp_dir().join(format!("reyvec-mouse-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        assert!(
+            bot.all("Взять с диска").is_empty(),
+            "без чужих правок плашки нет"
+        );
+        bot.conflict = Some("empty.ron".into());
+        bot.settle();
+        bot.click("Оставить моё");
+        assert_eq!(bot.chosen, Some(false));
+        bot.click("Взять с диска");
+        assert_eq!(bot.chosen, Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// К.1в: Ctrl+Shift+S и «Файл → Сохранить всё» просят записать всё во всех вкладках —
+    /// и в «Мире», и в «Данных», где у Ctrl+S свой смысл.
+    #[test]
+    fn save_all_from_keys_in_any_tab() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-saveall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        let keys = Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+        };
+        bot.frame(vec![keys.clone()]);
+        assert_eq!(bot.saved_all, 1, "в «Мире»");
+        bot.ui.open_workspace(super::super::layout::DATA_WORKSPACE);
+        bot.settle();
+        bot.frame(vec![keys]);
+        assert_eq!(bot.saved_all, 2, "в «Данных»");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки

@@ -220,7 +220,7 @@ impl StoryUi {
         let res = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, text));
+            .and_then(|()| crate::editor::disk::write(&path, text));
         match res {
             Ok(()) => {
                 self.out

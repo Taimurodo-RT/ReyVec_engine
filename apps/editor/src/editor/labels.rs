@@ -64,7 +64,7 @@ impl Labels {
         }
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(|e| format!("Метки не сохранены: {e}"))?;
-        std::fs::write(&path, text).map_err(|e| format!("Метки не сохранены: {e}"))
+        crate::editor::disk::write(&path, text).map_err(|e| format!("Метки не сохранены: {e}"))
     }
 
     /// Название метки.

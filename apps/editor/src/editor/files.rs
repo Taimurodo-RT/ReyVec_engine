@@ -133,7 +133,7 @@ pub(crate) fn write_autosave(scene: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(p, text)
+    crate::editor::disk::write(p, text)
 }
 
 /// Автосохранение, которое отличается от сцены на диске (правки не дошли до файла).

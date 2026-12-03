@@ -439,7 +439,7 @@ pub(crate) fn move_all(project: &Path, moves: Vec<(PathBuf, PathBuf)>) -> Result
         done.push((from.clone(), to.clone()));
     }
     for e in &refs {
-        if let Err(err) = std::fs::write(&e.file, &e.after) {
+        if let Err(err) = crate::editor::disk::write(&e.file, &e.after) {
             tracing::warn!("Ссылки в «{}» не переписаны: {err}", e.file.display());
         }
     }
@@ -504,7 +504,7 @@ pub(crate) fn create(
     let path = free_name(dir, name);
     let made = match text {
         None => std::fs::create_dir(&path),
-        Some(t) => std::fs::write(&path, t),
+        Some(t) => crate::editor::disk::write(&path, t),
     };
     made.map_err(|e| format!("Не создать «{}»: {e}", file_name(&path)))?;
     Ok((Done::Created(vec![path.clone()]), path))
@@ -531,7 +531,7 @@ pub(crate) fn trash(project: &Path, items: &[PathBuf]) -> Result<Done, String> {
         }
         if let Ok(rel) = item.strip_prefix(project) {
             let rel = rel.to_string_lossy().replace('\\', "/");
-            let _ = std::fs::write(slot.join(FROM), rel);
+            let _ = crate::editor::disk::write(slot.join(FROM), rel);
         }
         gone.push((item.clone(), to));
     }
@@ -698,7 +698,7 @@ pub(crate) fn undo(project: &Path, done: Done) -> Result<(Vec<PathBuf>, Redo), S
             for e in &refs {
                 // Файл после переноса правили руками — его не трогаем.
                 if std::fs::read_to_string(&e.file).is_ok_and(|t| t == e.after) {
-                    let _ = std::fs::write(&e.file, &e.before);
+                    let _ = crate::editor::disk::write(&e.file, &e.before);
                 }
             }
             for (from, to) in moves.iter().rev() {

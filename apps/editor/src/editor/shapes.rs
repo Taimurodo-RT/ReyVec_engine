@@ -396,7 +396,7 @@ impl ShapeView {
     /// как у [`ShapeView::load`]. Не записалось — текст остаётся прежним, ошибка в
     /// [`ShapeView::error`].
     pub(crate) fn write(&mut self, text: &str) -> Option<String> {
-        if let Err(e) = std::fs::write(&self.path, text) {
+        if let Err(e) = crate::editor::disk::write(&self.path, text) {
             self.error = Some(format!("не записать файл: {e}"));
             return None;
         }
@@ -420,10 +420,36 @@ impl ShapeView {
 
     /// Записать правки в файл (Ctrl+S).
     pub(crate) fn save(&mut self) -> Result<(), String> {
-        std::fs::write(&self.path, &self.text).map_err(|e| format!("не записать файл: {e}"))?;
+        crate::editor::disk::write(&self.path, &self.text)
+            .map_err(|e| format!("не записать файл: {e}"))?;
         self.saved.clone_from(&self.text);
         self.modified = modified(&self.path);
         Ok(())
+    }
+
+    /// Файл уровня 3D поменяли в другом месте, пока здесь есть несохранённые правки (К.1б).
+    /// Смотрит не чаще [`CHECK_EVERY`]; ответ — текст с диска (о нём скажут один раз).
+    pub(crate) fn changed_under_edits(&mut self) -> Option<String> {
+        if self.checked.elapsed() < CHECK_EVERY || !self.dirty() {
+            return None;
+        }
+        self.checked = Instant::now();
+        let now = modified(&self.path);
+        if now == self.modified {
+            return None;
+        }
+        self.modified = now;
+        let disk = std::fs::read_to_string(&self.path).ok()?;
+        (disk != self.saved).then_some(disk)
+    }
+
+    /// Взять текст уровня с диска вместо своих правок («Взять с диска» на плашке).
+    /// Ответ — как у [`ShapeView::load`].
+    pub(crate) fn take_disk(&mut self, text: String) -> Option<String> {
+        self.saved.clone_from(&text);
+        self.text = text;
+        self.modified = modified(&self.path);
+        self.rebuild()
     }
 
     /// Сохранили ли файл модели с прошлого чтения (смотрит не чаще [`CHECK_EVERY`]). Пока

@@ -69,40 +69,51 @@ impl DiskWatch {
     /// Плашка, когда файл разошёлся со своими правками.
     pub(crate) fn banner(&mut self, ui: &mut Ui, name: &str) -> Option<Choice> {
         let disk = self.other.clone()?;
-        let mut choice = None;
-        egui::Frame::new()
-            .fill(BAD.gamma_multiply(0.25))
-            .inner_margin(GAP_M)
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "«{name}» поменяли в другом месте (другая вкладка или программа), \
-                             а здесь есть незаписанные правки."
-                        ))
-                        .color(TEXT),
-                    );
-                    if ui
-                        .button("Взять с диска")
-                        .on_hover_text("Свои правки выбросить, показать файл, как он сейчас")
-                        .clicked()
-                    {
-                        choice = Some(Choice::TakeDisk(disk.clone()));
-                    }
-                    if ui
-                        .button("Оставить моё")
-                        .on_hover_text("Следующая запись перезапишет то, что поменяли там")
-                        .clicked()
-                    {
-                        choice = Some(Choice::KeepMine(disk.clone()));
-                    }
-                });
-            });
+        let text = format!(
+            "«{name}» поменяли в другом месте (другая вкладка или программа), \
+             а здесь есть незаписанные правки."
+        );
+        let choice = conflict_banner(ui, &text).map(|take| {
+            if take {
+                Choice::TakeDisk(disk)
+            } else {
+                Choice::KeepMine(disk)
+            }
+        });
         if choice.is_some() {
             self.other = None;
         }
         choice
     }
+}
+
+/// Плашка «поменяли в другом месте»: `Some(true)` — «Взять с диска», `Some(false)` —
+/// «Оставить моё». Общая для всех вкладок (К.1б).
+pub(crate) fn conflict_banner(ui: &mut Ui, text: &str) -> Option<bool> {
+    let mut choice = None;
+    egui::Frame::new()
+        .fill(BAD.gamma_multiply(0.25))
+        .inner_margin(GAP_M)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(text).color(TEXT));
+                if ui
+                    .button("Взять с диска")
+                    .on_hover_text("Свои правки выбросить, показать файл, как он сейчас")
+                    .clicked()
+                {
+                    choice = Some(true);
+                }
+                if ui
+                    .button("Оставить моё")
+                    .on_hover_text("Следующая запись перезапишет то, что поменяли там")
+                    .clicked()
+                {
+                    choice = Some(false);
+                }
+            });
+        });
+    choice
 }
 
 #[cfg(test)]

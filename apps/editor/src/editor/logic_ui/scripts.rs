@@ -195,7 +195,7 @@ pub(crate) fn create_script(dir: &Path, rel: &str, t: &Template) -> Result<PathB
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("папка для {rel}: {e}"))?;
     }
-    std::fs::write(&path, t.text).map_err(|e| format!("{rel} не записан: {e}"))?;
+    crate::editor::disk::write(&path, t.text).map_err(|e| format!("{rel} не записан: {e}"))?;
     Ok(path)
 }
 
