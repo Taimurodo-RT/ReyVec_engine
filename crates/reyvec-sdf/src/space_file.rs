@@ -488,6 +488,10 @@ pub struct TerrainEntry {
     /// Вырезы (10.18): пещеры, туннели, навесы — пустоты под картой высот.
     #[serde(default)]
     pub cuts: Vec<reyvec_terrain::Cut>,
+    /// Вода с волнами (10.19): уровень, материал, ветер, высота и длина волн. Берег — где
+    /// земля выше воды; за краем карты вода тянется до горизонта.
+    #[serde(default)]
+    pub water: Option<reyvec_terrain::SeaDesc>,
 }
 
 /// Слой земли: материал файла там, где высота от `above` до `below`, а наклон (градусы)
@@ -569,11 +573,19 @@ impl SceneTerrain {
                 .map_err(|e| format!("земля, вырез {}: {e}", i + 1))?;
         }
         map.take_dirty();
-        let rays = std::sync::Arc::new(reyvec_terrain::TerrainRays::new(
-            &map,
-            &layer_materials,
-            TERRAIN_WORDS,
-        ));
+        let mut rays = reyvec_terrain::TerrainRays::new(&map, &layer_materials, TERRAIN_WORDS);
+        if let Some(w) = &entry.water {
+            let Some(m) = file_materials.iter().position(|e| e.name == w.material) else {
+                return Err(format!(
+                    "вода: нет материала «{}» (есть: {})",
+                    w.material,
+                    names(file_materials)
+                ));
+            };
+            let sea = reyvec_terrain::Sea::new(w)?;
+            rays.set_sea(Some(&sea), m as u32);
+        }
+        let rays = std::sync::Arc::new(rays);
         Ok(Self { map, rays })
     }
 }
@@ -2422,6 +2434,23 @@ mod tests {
         for want in ["трава", "камень", "снег", "песок", "дорога"] {
             assert!(used.contains(want), "нет «{want}»: {used:?}");
         }
+        // Вода (10.19): низины залиты (сверху вода), вершины сухие, за краем карты — море.
+        let mut wet = 0;
+        for j in 0..64 {
+            for i in 0..64 {
+                let (x, z) = (-126.0 + i as f32 * 4.0, -126.0 + j as f32 * 4.0);
+                let hit = rays
+                    .hit_with_sea([x, 100.0, z], [0.0, -1.0, 0.0], 200.0, 0.0)
+                    .unwrap();
+                wet += usize::from(names[hit.material as usize] == "вода");
+            }
+        }
+        eprintln!("вода в {wet} точках из 4096");
+        assert!(wet > 40 && wet < 2000, "воды {wet} из 4096");
+        let sea = rays
+            .hit_with_sea([200.0, 30.0, 0.0], [0.99, -0.14, 0.0], 3000.0, 0.0)
+            .unwrap();
+        assert_eq!(names[sea.material as usize], "вода");
         // Башня стоит на вершине, валуны — на склонах.
         let file: SpaceFile = ron::Options::default()
             .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)

@@ -14,6 +14,12 @@
 // высот в вырезе — луч идёт по пустоте до стенки (шаг — расстояние до неё): стенка под
 // картой высот — попадание, над ней — луч на воздухе ищет землю дальше.
 //
+// Вода с волнами (10.19): слово 28 — где раздел воды (0 — нет): уровень, материал,
+// наибольшее отклонение от уровня, 5 пустых, 8 волн по 8 слов (направление x и z,
+// волновое число, частота, высота, острота, сдвиг фазы, длина). Сумма волн Герстнера,
+// эталон — crates/reyvec-terrain/src/sea.rs (Sea). Луч глаза видит то, что раньше:
+// землю или воду.
+//
 // Земля стыкуется с формами по глубине так же, как плоскости (7.6и): луч глаза находит
 // её точку формулой, шагает по формам не дальше неё, и если раньше ни во что не попал —
 // пиксель её (march.slang). Тени: доля света земли умножается на долю света форм
@@ -33,6 +39,7 @@ static const uint TERRAIN_YMIN = 24;
 static const uint TERRAIN_YMAX = 25;
 static const uint TERRAIN_CUTS = 26;
 static const uint TERRAIN_CUT_AT = 27;
+static const uint TERRAIN_SEA = 28;
 static const uint TERRAIN_CUT_WORDS = 8;
 static const uint TERRAIN_CUT_ROUNDS = 8; // как rays::CUT_ROUNDS
 static const uint TERRAIN_CUT_STEPS = 64; // как rays::CUT_STEPS
@@ -311,17 +318,162 @@ float3 terrain_normal_at(float3 p)
 }
 
 // Точка земли для луча глаза: x — расстояние (−1 — мимо), y — материал; нормаль в `n`.
+static const uint SEA_WAVES = 8; // как sea::WAVES
+static const uint SEA_WAVE_WORDS = 8;
+static const uint SEA_MARCH = 24; // как sea::SEA_MARCH
+static const uint SEA_REFINE = 10; // как sea::SEA_REFINE
+static const uint SEA_INVERT = 2; // как sea::SEA_INVERT
+static const float SEA_BLUR = 1.0e-3; // как sea::BLUR_PER_METER
+
+float sea_float(uint k)
+{
+    return terrain_float(terrain_word(TERRAIN_SEA) + k);
+}
+
+// Насколько видна волна `w` при размытии `blur` м: 1 — длиной от 8 размытий, 0 — до 4.
+float sea_fade(uint w, float blur)
+{
+    if (blur <= 0.0)
+        return 1.0;
+    float wave_length = sea_float(8 + w * SEA_WAVE_WORDS + 7);
+    return clamp(wave_length / (4.0 * blur) - 1.0, 0.0, 1.0);
+}
+
+float sea_phase(uint w, float2 q, float time)
+{
+    uint b = 8 + w * SEA_WAVE_WORDS;
+    float2 d = float2(sea_float(b), sea_float(b + 1));
+    return sea_float(b + 2) * dot(d, q) - sea_float(b + 3) * time + sea_float(b + 6);
+}
+
+// Точка спокойной воды, которую волны сдвинули в xz.
+float2 sea_source(float2 xz, float time, float blur)
+{
+    float2 q = xz;
+    for (uint r = 0; r < SEA_INVERT; r++)
+    {
+        float2 shift = float2(0.0, 0.0);
+        for (uint w = 0; w < SEA_WAVES; w++)
+        {
+            uint b = 8 + w * SEA_WAVE_WORDS;
+            float c = sea_fade(w, blur) * sea_float(b + 5) * sea_float(b + 4) * cos(sea_phase(w, q, time));
+            shift += c * float2(sea_float(b), sea_float(b + 1));
+        }
+        q = xz - shift;
+    }
+    return q;
+}
+
+float sea_height(float2 xz, float time, float blur)
+{
+    float2 q = sea_source(xz, time, blur);
+    float y = sea_float(0);
+    for (uint w = 0; w < SEA_WAVES; w++)
+        y += sea_fade(w, blur) * sea_float(8 + w * SEA_WAVE_WORDS + 4) * sin(sea_phase(w, q, time));
+    return y;
+}
+
+float3 sea_normal(float2 xz, float time, float blur)
+{
+    float2 q = sea_source(xz, time, blur);
+    float3 n = float3(0.0, 1.0, 0.0);
+    for (uint w = 0; w < SEA_WAVES; w++)
+    {
+        uint b = 8 + w * SEA_WAVE_WORDS;
+        float th = sea_phase(w, q, time);
+        float ka = sea_fade(w, blur) * sea_float(b + 2) * sea_float(b + 4);
+        n.x -= sea_float(b) * ka * cos(th);
+        n.z -= sea_float(b + 1) * ka * cos(th);
+        n.y -= sea_float(b + 5) * ka * sin(th);
+    }
+    return normalize(n);
+}
+
+// Насколько точка луча на расстоянии t над водой (меньше 0 — под водой).
+float sea_above(float3 from, float3 dir, float t, float time)
+{
+    float3 p = from + dir * t;
+    return p.y - sea_height(p.xz, time, SEA_BLUR * t);
+}
+
+// Луч до воды (как Sea::ray): −1 — мимо или глаз под водой.
+float sea_ray(float3 from, float3 dir, float limit, float time)
+{
+    float reach = sea_float(2);
+    float top = sea_float(0) + reach;
+    float bottom = sea_float(0) - reach;
+    float t0;
+    float t1;
+    if (abs(dir.y) < 1e-6)
+    {
+        if (from.y > top || from.y < bottom)
+            return -1.0;
+        t0 = 0.0;
+        t1 = limit;
+    }
+    else
+    {
+        float a = (top - from.y) / dir.y;
+        float b = (bottom - from.y) / dir.y;
+        t0 = max(min(a, b), 0.0);
+        t1 = min(max(a, b), limit);
+    }
+    if (t0 >= t1)
+        return -1.0;
+    if (sea_above(from, dir, t0, time) < 0.0)
+        return -1.0;
+    float lo = t0;
+    float hi = -1.0;
+    for (uint i = 1; i <= SEA_MARCH; i++)
+    {
+        float f = float(i) / float(SEA_MARCH);
+        float t = t0 + (t1 - t0) * f * f;
+        if (sea_above(from, dir, t, time) < 0.0)
+        {
+            hi = t;
+            break;
+        }
+        lo = t;
+    }
+    if (hi < 0.0)
+        return -1.0;
+    for (uint r = 0; r < SEA_REFINE; r++)
+    {
+        float mid = 0.5 * (lo + hi);
+        if (sea_above(from, dir, mid, time) < 0.0)
+            hi = mid;
+        else
+            lo = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+// Попадание луча в землю или в воду, что раньше (как TerrainRays::hit_with_sea):
+// x — расстояние (−1 — мимо), y — материал; нормаль в `n`.
 float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
 {
     n = float3(0.0, 1.0, 0.0);
     if (!terrain_on())
         return float2(-1.0, 0.0);
     float t = terrain_ray(from, dir, limit);
-    if (t < 0.0)
-        return float2(-1.0, 0.0);
-    float3 p = from + dir * t;
-    n = terrain_normal_at(p);
-    return float2(t, float(terrain_material(p, n)));
+    float2 result = float2(-1.0, 0.0);
+    if (t >= 0.0)
+    {
+        float3 p = from + dir * t;
+        n = terrain_normal_at(p);
+        result = float2(t, float(terrain_material(p, n)));
+    }
+    if (terrain_word(TERRAIN_SEA) != 0)
+    {
+        float ts = sea_ray(from, dir, t >= 0.0 ? t : limit, pc.time);
+        if (ts >= 0.0)
+        {
+            float3 p = from + dir * ts;
+            n = sea_normal(p.xz, pc.time, SEA_BLUR * ts);
+            result = float2(ts, float(terrain_word(terrain_word(TERRAIN_SEA) + 1)));
+        }
+    }
+    return result;
 }
 
 // Доля света по направлению `dir` от точки `from`: 1 — земля не заслоняет, 0 —
