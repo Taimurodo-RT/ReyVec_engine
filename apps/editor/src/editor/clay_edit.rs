@@ -348,7 +348,7 @@ impl super::Editor {
     /// Записать файл глины и показать модель с ним на подставке.
     fn write_clay(&mut self, file: &str, bytes: &[u8]) {
         self.clay_written = std::time::Instant::now();
-        let (Some(shape), Some(r)) = (self.shape.as_ref(), self.renderer.as_mut()) else {
+        let (Some(shape), Some(r)) = (self.shape.as_ref(), self.engine.as_mut()) else {
             return;
         };
         let path = match clay_path(&shape.root, file) {

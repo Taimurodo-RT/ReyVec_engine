@@ -27,6 +27,7 @@ mod dialog_graph;
 mod disk_watch;
 mod doc;
 mod endless;
+mod engine;
 mod explorer;
 pub(crate) mod files;
 mod geom;
@@ -117,7 +118,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use reyvec_gpu::{DemoScene, FrameStatus, GpuOptions, RendererOptions, UiFrame, WindowRenderer};
+use reyvec_gpu::{DemoScene, FrameStatus, GpuOptions, UiFrame};
 use reyvec_vector::{Camera2D, Point, Vec2};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -126,6 +127,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
 use doc::SceneDoc;
+use engine::EditorEngine;
 use reyvec_app::for_editor::{Controls, Input, controls_path};
 use reyvec_app::for_editor::{input_of, to_screen};
 use reyvec_app::{AppError, RunSummary};
@@ -224,7 +226,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         ui,
         config,
         window: None,
-        renderer: None,
+        engine: None,
         egui_ctx: egui::Context::default(),
         egui_state: None,
         play: PlayState::Edit,
@@ -329,7 +331,8 @@ struct Editor {
     /// Проект, который открыть после закрытия (перезапуском).
     reopen: Option<PathBuf>,
     ui: EditorUi,
-    renderer: Option<WindowRenderer>,
+    /// Движок: всё, что редактор берёт у графики и игры, идёт через эту дверь (Д.2а).
+    engine: Option<EditorEngine>,
     window: Option<Arc<Window>>,
     egui_ctx: egui::Context,
     egui_state: Option<egui_winit::State>,
@@ -438,7 +441,7 @@ impl Editor {
         if !now && self.engine_sent.elapsed() < PREVIEW_INTERVAL {
             return;
         }
-        let (Some(r), Some(doc)) = (self.renderer.as_mut(), &self.doc) else {
+        let (Some(r), Some(doc)) = (self.engine.as_mut(), &self.doc) else {
             return;
         };
         let camera = r.camera();
@@ -500,7 +503,7 @@ impl Editor {
 
     /// Показать модель или уровень 3D: движок рисует сцену «3D».
     fn show_shape(&mut self, mut shape: shapes::ShapeView) -> bool {
-        let Some(r) = self.renderer.as_mut() else {
+        let Some(r) = self.engine.as_mut() else {
             return false;
         };
         // Вернулись с другой вкладки — из текста в памяти (у уровня там несохранённые
@@ -531,7 +534,7 @@ impl Editor {
 
     /// Снова сцена 2D (модели или уровня 3D на этой стороне нет).
     fn show_scene_2d(&mut self) {
-        if let Some(r) = self.renderer.as_mut() {
+        if let Some(r) = self.engine.as_mut() {
             r.set_scene(DemoScene::File);
             if let Some(on) = self.scene_post_aa.take() {
                 r.set_post_aa(on);
@@ -784,7 +787,7 @@ impl Editor {
 
     /// Записать текст модели в её файл и показать на подставке.
     fn write_shape(&mut self, text: &str) {
-        let (Some(shape), Some(r)) = (self.shape.as_mut(), self.renderer.as_mut()) else {
+        let (Some(shape), Some(r)) = (self.shape.as_mut(), self.engine.as_mut()) else {
             return;
         };
         self.shape_written = Instant::now();
@@ -805,7 +808,7 @@ impl Editor {
         {
             self.write_shape(&t);
         }
-        let (Some(shape), Some(r)) = (self.shape.as_mut(), self.renderer.as_mut()) else {
+        let (Some(shape), Some(r)) = (self.shape.as_mut(), self.engine.as_mut()) else {
             return;
         };
         if shape.changed() {
@@ -825,7 +828,7 @@ impl Editor {
 
     /// Камера сцены в точках интерфейса.
     fn view(&self) -> Option<viewport::View> {
-        let (r, w) = (self.renderer.as_ref()?, self.window.as_ref()?);
+        let (r, w) = (self.engine.as_ref()?, self.window.as_ref()?);
         let size = w.inner_size();
         let ppp = f64::from(self.egui_ctx.pixels_per_point());
         let c = r.camera();
@@ -869,22 +872,14 @@ impl Editor {
                 .and_then(|p| p.parent().map(ToOwned::to_owned)),
             ..Default::default()
         };
-        let mut renderer = WindowRenderer::new(
+        let renderer = EditorEngine::open(
             window.clone(),
             [size.width, size.height],
-            &RendererOptions {
-                gpu: self.config.gpu.clone(),
-                vsync: self.config.vsync,
-                hot_reload: false,
-                files,
-            },
+            self.config.gpu.clone(),
+            self.config.vsync,
+            files,
         )?;
-        self.adapter = renderer.adapter().name.clone();
-        renderer.set_scene(DemoScene::File);
-        let msaa = renderer.msaa_default();
-        renderer.set_msaa(msaa);
-        renderer.set_game_paused(true);
-        renderer.set_follow(true);
+        self.adapter = renderer.adapter_name();
         tracing::info!(
             "Редактор открыт: {}×{}, {}, {}",
             size.width,
@@ -914,7 +909,7 @@ impl Editor {
             Some(winit::window::Theme::Dark),
             Some(4096),
         ));
-        self.renderer = Some(renderer);
+        self.engine = Some(renderer);
         self.window = Some(window);
         self.start = Instant::now();
         self.stats_at = self.start;
@@ -924,7 +919,7 @@ impl Editor {
     /// Сдвигает камеру так, чтобы середина кадра была посередине свободного места.
     fn center_on_viewport(&mut self) {
         let (Some(r), Some(w), Some(view)) =
-            (self.renderer.as_mut(), &self.window, self.ui.viewport())
+            (self.engine.as_mut(), &self.window, self.ui.viewport())
         else {
             return;
         };
@@ -975,7 +970,7 @@ impl Editor {
             }
         }
         let level_open = self.level_3d().is_some();
-        let (Some(r), Some(w)) = (self.renderer.as_mut(), self.window.clone()) else {
+        let (Some(r), Some(w)) = (self.engine.as_mut(), self.window.clone()) else {
             return;
         };
         match action {
@@ -1338,7 +1333,7 @@ impl Editor {
         self.ui.structure_changed();
         self.ui.select(None);
         // Камера встанет на героя новой сцены и потом — серединой в свободное место.
-        if let Some(r) = self.renderer.as_mut() {
+        if let Some(r) = self.engine.as_mut() {
             r.set_follow(true);
             r.set_scene_dir(path.parent().map(Path::to_path_buf));
         }
@@ -1462,7 +1457,7 @@ impl Editor {
             tracing::info!("Файл сцены сохранён, читаю заново");
             if self.play == PlayState::Edit {
                 self.doc_changed(true);
-            } else if let Some(r) = self.renderer.as_mut() {
+            } else if let Some(r) = self.engine.as_mut() {
                 // Во время игры герой остаётся, где был (как в песочнице).
                 r.set_scene_file(doc.text());
             }
@@ -1497,7 +1492,7 @@ impl Editor {
         self.autosave();
         if self.frames >= 2 && !self.centered && self.ui.viewport().is_some() {
             // Камера уже встала на героя: дальше она не идёт за ним, пока не нажмут «Играть».
-            if let Some(r) = self.renderer.as_mut() {
+            if let Some(r) = self.engine.as_mut() {
                 r.set_follow(false);
             }
             self.center_on_viewport();
@@ -1520,7 +1515,7 @@ impl Editor {
         let level_3d = self.level_3d().map(|s| s.path.clone());
         let level_dirty = self.level_dirty();
         let (Some(window), Some(renderer), Some(state)) =
-            (&self.window, &mut self.renderer, &mut self.egui_state)
+            (&self.window, &mut self.engine, &mut self.egui_state)
         else {
             return;
         };
@@ -1860,8 +1855,7 @@ impl Editor {
         }
         let Some(action) = self.controls.action_of(input) else {
             // Своё действие сцены (9.13в, Л.6): «фара» на F.
-            if let (Some(i), Some(r)) = (self.controls.own_action_of(input), self.renderer.as_mut())
-            {
+            if let (Some(i), Some(r)) = (self.controls.own_action_of(input), self.engine.as_mut()) {
                 r.game_custom(i, down);
                 if matches!(input, Input::Wheel(_)) {
                     r.game_custom(i, false);
@@ -1869,7 +1863,7 @@ impl Editor {
             }
             return;
         };
-        let Some(r) = self.renderer.as_mut() else {
+        let Some(r) = self.engine.as_mut() else {
             return;
         };
         let aimed = down
@@ -1924,7 +1918,7 @@ impl ApplicationHandler for Editor {
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             WindowEvent::Resized(size) => {
                 self.minimized = size.width == 0 || size.height == 0;
-                if let Some(r) = &mut self.renderer {
+                if let Some(r) = &mut self.engine {
                     r.resize();
                 }
                 if let (false, Some(w)) = (self.minimized, &self.window) {
@@ -1932,7 +1926,7 @@ impl ApplicationHandler for Editor {
                 }
             }
             WindowEvent::Focused(false) => {
-                if let Some(r) = &mut self.renderer {
+                if let Some(r) = &mut self.engine {
                     r.release_game_input();
                 }
             }
@@ -1949,7 +1943,7 @@ impl ApplicationHandler for Editor {
                 };
                 // Во «Формах» колесо читает само окно подставки (ui.rs).
                 if self.shape.is_none()
-                    && let (Some(r), Some(w)) = (self.renderer.as_mut(), &self.window)
+                    && let (Some(r), Some(w)) = (self.engine.as_mut(), &self.window)
                 {
                     let size = w.inner_size();
                     let at = self
