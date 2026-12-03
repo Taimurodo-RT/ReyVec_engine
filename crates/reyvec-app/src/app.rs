@@ -336,8 +336,8 @@ impl App {
             "2.5D-вид по умолчанию для этой видеокарты рисуется: {}",
             renderer.level_render().title()
         );
-        renderer.set_perceptual_edges(self.config.perceptual_edges);
-        renderer.set_fill(self.config.fill);
+        renderer.settings_mut().perceptual_edges = self.config.perceptual_edges;
+        renderer.settings_mut().fill = self.config.fill;
         renderer.set_zoom(self.config.zoom);
         self.renderer = Some(renderer);
         self.start = Instant::now();
@@ -406,7 +406,7 @@ impl App {
                 }
             }
             PanelAction::PerceptualEdges(on) => {
-                r.set_perceptual_edges(on);
+                r.settings_mut().perceptual_edges = on;
                 tracing::info!(
                     "Края при MSAA: {}",
                     if on {
@@ -417,7 +417,7 @@ impl App {
                 );
             }
             PanelAction::Fill(fill) => {
-                r.set_fill(fill);
+                r.settings_mut().fill = fill;
                 tracing::info!("Заливка векторных фигур: {}", fill.label());
             }
             PanelAction::Zoom(on) => {
@@ -425,7 +425,7 @@ impl App {
                 tracing::info!("Лупа векторной сцены: {}", if on { "×8" } else { "выкл" });
             }
             PanelAction::LightField(on) => {
-                r.set_light_field(on);
+                r.settings_mut().light_field = on;
                 tracing::info!(
                     "Свет: линии фона по {}",
                     if on {
@@ -436,18 +436,18 @@ impl App {
                 );
             }
             PanelAction::Glow(on) => {
-                r.set_glow(on);
+                r.settings_mut().glow = on;
                 tracing::info!(
                     "Свечение и мягкие пересветы: {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::SpaceSmooth(on) => {
-                r.set_space_smooth(on);
+                r.settings_mut().space_smooth = on;
                 tracing::info!("Сглаживание 3D: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::SpaceTriangles(on) => {
-                r.set_space_triangles(on);
+                r.settings_mut().space_triangles = on;
                 tracing::info!(
                     "Режим 3D: {}",
                     if on {
@@ -458,7 +458,7 @@ impl App {
                 );
             }
             PanelAction::PostAa(on) => {
-                r.set_post_aa(on);
+                r.settings_mut().post_aa = on;
                 tracing::info!(
                     "Сглаживание 3D: {}",
                     if on {
@@ -469,33 +469,33 @@ impl App {
                 );
             }
             PanelAction::SpaceFree(on) => {
-                r.set_space_free(on);
+                r.settings_mut().space_free = on;
                 tracing::info!("Длинный шаг в пустоте: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::SpaceRt(on) => {
-                r.set_space_rt(on);
+                r.settings_mut().space_rt = on;
                 tracing::info!("Тени через RT-ядра: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::TensorBench(on, size) => {
-                r.set_tensor_bench(on, size);
+                r.settings_mut().tensor_bench = (on, size);
                 tracing::info!(
                     "Замер фильтра: {}, размер {size}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::ShadowReuse(on) => {
-                r.set_shadow_reuse(on);
+                r.settings_mut().shadow_reuse = on;
                 tracing::info!(
                     "Тени из прошлого кадра: {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::SunCache(on) => {
-                r.set_sun_cache(on);
+                r.settings_mut().sun_cache = on;
                 tracing::info!("Кэш солнца: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::SpaceBoxes(on) => {
-                r.set_space_boxes(on);
+                r.settings_mut().space_boxes = on;
                 tracing::info!(
                     "Сетка отсева 3D: {}",
                     if on {
@@ -506,53 +506,53 @@ impl App {
                 );
             }
             PanelAction::EdgeCreases(on) => {
-                r.set_edge_creases(on);
+                r.settings_mut().edge_creases = on;
                 tracing::info!(
                     "Края 3D: складки без доп. лучей {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::Reflections(on) => {
-                r.set_reflections(on);
+                r.settings_mut().reflections = on;
                 tracing::info!("Отражения 3D {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::Glossy(on) => {
-                r.set_glossy(on);
+                r.settings_mut().glossy = on;
                 tracing::info!("Размытые отражения 3D {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathLive(on) => {
-                r.set_path_live(on);
+                r.settings_mut().path.live = on;
                 tracing::info!("Качество 3D {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathDenoise(on) => {
-                r.set_path_denoise(on);
+                r.settings_mut().path.denoise = on;
                 tracing::info!("Шумодав 3D {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathGi(on) => {
-                r.set_path_gi(on);
+                r.settings_mut().path.gi = on;
                 tracing::info!("ReSTIR GI {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathGiQuarter(on) => {
-                r.set_path_gi_quarter(on);
+                r.settings_mut().path.gi_quarter = on;
                 tracing::info!(
                     "ReSTIR GI: отскок у 1 из 4 {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::PathCache(on) => {
-                r.set_path_cache(on);
+                r.settings_mut().path.cache = on;
                 tracing::info!("Кэш света {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathRestir(on) => {
-                r.set_path_restir(on);
+                r.settings_mut().path.restir = on;
                 tracing::info!("ReSTIR DI {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathRef(on) => {
-                r.set_path_ref(on);
+                r.settings_mut().path.enabled = on;
                 tracing::info!("Эталон 3D {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::ObjectBoxes(on) => {
-                r.set_space_object_boxes(on);
+                r.settings_mut().space_object_boxes = on;
                 tracing::info!(
                     "Коробки предметов в шаге луча {}",
                     if on { "вкл" } else { "выкл" }
@@ -573,63 +573,59 @@ impl App {
                 );
             }
             PanelAction::BrickShadows(on) => {
-                r.set_brick_shadows(on);
+                r.settings_mut().plane_shadows = !on;
                 tracing::info!(
                     "Тени моделей: кирпич поля {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::EdgeShadowReuse(on) => {
-                r.set_edge_shadow_reuse(on);
+                r.settings_mut().edge_shadow_reuse = on;
                 tracing::info!(
                     "Края 3D: точные тени только у границы тени {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::EdgeFar(on) => {
-                r.set_edge_far(on);
+                r.settings_mut().set_edge_far_on(on);
                 tracing::info!(
                     "Края 3D: два луча вдали {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::EdgeProbe(probe) => {
-                r.set_edge_probe(probe);
+                r.settings_mut().edge_probe = probe;
                 tracing::info!("Замер краёв 3D: {}", probe.title());
             }
             PanelAction::SpaceCounters(on) => {
-                r.set_space_counters(on);
+                r.settings_mut().space_counters = on;
                 tracing::info!(
-                    "Счётчики лучей 3D: {}",
-                    if r.space_counters().0 {
-                        "вкл"
-                    } else {
-                        "выкл"
-                    }
+                    "Счётчики лучей 3D: {} (где видеокарта умеет)",
+                    if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::SpaceScale(scale) => {
-                r.set_space_scale(scale);
+                r.settings_mut().space_scale = scale;
                 tracing::info!("Разрешение 3D: {}", scale.title());
             }
             PanelAction::LevelView(on) => {
-                r.set_level_view(on);
+                r.settings_mut().level_view = on;
                 tracing::info!("2.5D-вид уровня: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::LevelRender(render) => {
-                r.set_level_render(render);
+                r.settings_mut().level_render = render;
                 tracing::info!("2.5D рисуется: {}", render.title());
             }
             PanelAction::SpaceField(on) => {
-                r.set_space_field(on);
+                r.settings_mut().space_field = on;
                 tracing::info!("Поле расстояний 3D: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::FieldBench => {
                 if self.field_bench.is_none() {
                     let saved = (r.space_field().0, r.space_ao_field().0);
                     let (field, ao) = crate::field_bench::FieldBench::first_mode();
-                    r.set_space_field(field);
-                    r.set_space_ao_field(ao);
+                    r.settings_mut().space_field = field;
+                    r.settings_mut().space_ao_field = ao;
                     self.field_bench = Some(crate::field_bench::FieldBench::new(
                         self.start.elapsed().as_secs_f32(),
                         saved,
@@ -639,22 +635,22 @@ impl App {
                 }
             }
             PanelAction::SpaceAoField(on) => {
-                r.set_space_ao_field(on);
+                r.settings_mut().space_ao_field = on;
                 tracing::info!("Углы из поля 3D: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::SpaceExtrudeField(on) => {
-                r.set_space_extrude_field(on);
+                r.settings_mut().space_extrude_field = on;
                 tracing::info!(
                     "Выдавливание через поле слоя (опыт): {}",
                     if on { "вкл" } else { "выкл" }
                 );
             }
             PanelAction::Dither(on) => {
-                r.set_dither(on);
+                r.settings_mut().dither = on;
                 tracing::info!("Шум против полос: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::Fountain(on) => {
-                r.set_fountain(on);
+                r.settings_mut().fountain = on;
                 tracing::info!("Фонтан частиц: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::Music(on) => {
@@ -1092,7 +1088,7 @@ impl App {
         // Значки над станками в сцене «3D» (И.9б): точки и стены считает отрисовщик в
         // прошлом кадре.
         let space = renderer.scene() == DemoScene::Space;
-        renderer.set_space_marks(space);
+        renderer.settings_mut().space_marks = space;
         let machines = space.then(|| {
             renderer
                 .space_marks()
@@ -1182,13 +1178,13 @@ impl App {
                     match bench.add(renderer.gpu_timings()) {
                         Step::Continue => {}
                         Step::Switch((field, ao)) => {
-                            renderer.set_space_field(field);
-                            renderer.set_space_ao_field(ao);
+                            renderer.settings_mut().space_field = field;
+                            renderer.settings_mut().space_ao_field = ao;
                         }
                         Step::Done(report) => {
                             let (field, ao) = bench.saved;
-                            renderer.set_space_field(field);
-                            renderer.set_space_ao_field(ao);
+                            renderer.settings_mut().space_field = field;
+                            renderer.settings_mut().space_ao_field = ao;
                             tracing::info!("{report}");
                             self.field_bench_report = Some(report);
                             self.field_bench = None;

@@ -173,7 +173,7 @@ impl EditorEngine {
 
     /// Включает и выключает сглаживание 3D по картинке со следующего кадра.
     pub(crate) fn set_post_aa(&mut self, on: bool) {
-        self.renderer.set_post_aa(on)
+        self.renderer.settings_mut().post_aa = on
     }
 
     /// Ровный фон в окне просмотра вместо сцены (цвет линейный, RGBA): интерфейс игры
@@ -215,12 +215,12 @@ impl EditorEngine {
 
     /// Меняет разрешение сцены «3D» со следующего кадра.
     pub(crate) fn set_space_scale(&mut self, scale: SpaceScale) {
-        self.renderer.set_space_scale(scale)
+        self.renderer.settings_mut().space_scale = scale
     }
 
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub(crate) fn set_space_triangles(&mut self, on: bool) {
-        self.renderer.set_space_triangles(on)
+        self.renderer.settings_mut().space_triangles = on
     }
 
     /// Окно просмотра: кадр сцены рисуется только в прямоугольнике `[x, y, ширина,

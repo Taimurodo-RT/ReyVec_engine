@@ -55,6 +55,8 @@ mod path_ref;
 mod pipeline;
 mod resources;
 mod rt;
+mod settings;
+pub use settings::{PathSettings, RenderSettings};
 mod shaders;
 mod shadow_reuse;
 mod slangc;

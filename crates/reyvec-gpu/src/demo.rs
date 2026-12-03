@@ -2508,7 +2508,6 @@ impl Demo {
     }
 
     /// Сколько отскоков у путей эталона и режима «качество» (тесты: 0 — только прямой свет).
-    #[cfg(test)]
     pub fn set_path_bounces(&mut self, bounces: u32) {
         self.path_ref.bounces = bounces;
     }
@@ -2720,13 +2719,7 @@ impl Demo {
         self.edge_far > 0.0
     }
 
-    /// Включает и выключает 8.11б.
-    pub fn set_edge_far(&mut self, on: bool) {
-        self.edge_far = if on { EDGE_FAR_METERS } else { 0.0 };
-    }
-
     /// 8.11б с другим порогом (метров; 0 — выключено), для подбора порога в тестах.
-    #[cfg(test)]
     pub fn set_edge_far_meters(&mut self, meters: f32) {
         self.edge_far = meters;
     }
