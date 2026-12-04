@@ -328,6 +328,9 @@ pub(crate) struct Info<'a> {
     pub unsaved: &'a [String],
     pub can_undo: bool,
     pub can_redo: bool,
+    /// Что отменит и вернёт «Правка» (К.3): «сдвиг «Ящик»».
+    pub undo_label: Option<&'a str>,
+    pub redo_label: Option<&'a str>,
     /// Сцену есть куда сохранить (это файл, а не встроенный пример).
     pub can_save: bool,
     /// Скрытые в редакторе предметы.
@@ -1343,12 +1346,14 @@ impl EditorUi {
                 }
             });
             ui.menu_button("Правка", |ui| {
-                let undo = egui::Button::new("Отменить").shortcut_text("Ctrl+Z");
+                let undo_text = super::history::menu_text("Отменить", info.undo_label);
+                let undo = egui::Button::new(undo_text).shortcut_text("Ctrl+Z");
                 if ui.add_enabled(info.can_undo, undo).clicked() {
                     actions.push(Action::Undo);
                     ui.close();
                 }
-                let redo = egui::Button::new("Повторить").shortcut_text("Ctrl+Y");
+                let redo_text = super::history::menu_text("Повторить", info.redo_label);
+                let redo = egui::Button::new(redo_text).shortcut_text("Ctrl+Y");
                 if ui.add_enabled(info.can_redo, redo).clicked() {
                     actions.push(Action::Redo);
                     ui.close();
@@ -2718,6 +2723,8 @@ mod tests {
             unsaved: &[],
             can_undo: false,
             can_redo: false,
+            undo_label: None,
+            redo_label: None,
             can_save: true,
             hidden: &NO_HIDDEN,
             can_paste: false,

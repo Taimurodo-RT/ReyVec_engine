@@ -117,6 +117,8 @@ impl Bot {
             unsaved: &[],
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
+            undo_label: self.doc.undo_label(),
+            redo_label: self.doc.redo_label(),
             can_save: false,
             hidden: &NO_HIDDEN,
             can_paste: self.clipboard.is_some(),

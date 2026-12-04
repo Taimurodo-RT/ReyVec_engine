@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use reyvec_scene::SceneFile;
 
+use super::history::Steps;
 use super::ron_edit::{self, EditError};
 
 /// Сколько шагов отмены держать.
@@ -81,8 +82,12 @@ pub(crate) struct SceneDoc {
     saved: String,
     file: Option<SceneFile>,
     error: Option<String>,
-    undo: Vec<String>,
-    redo: Vec<String>,
+    /// Прошлые тексты с подписью действия (К.3).
+    steps: Steps<String>,
+    /// Подпись правки, которая сейчас ляжет в историю.
+    label: String,
+    /// Подпись перетаскивания, которое идёт сейчас.
+    preview_label: String,
     /// Текст до начала перетаскивания: пока тянут ручку, правки идут от него, а в историю
     /// попадает один шаг.
     preview_base: Option<String>,
@@ -98,8 +103,9 @@ impl SceneDoc {
             text,
             file: None,
             error: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            steps: Steps::new(HISTORY),
+            label: String::new(),
+            preview_label: String::new(),
             preview_base: None,
             last: None,
         };
@@ -140,17 +146,54 @@ impl SceneDoc {
     }
 
     pub(crate) fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.steps.can_undo()
     }
 
     pub(crate) fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.steps.can_redo()
+    }
+
+    /// Что отменит Ctrl+Z: «сдвиг «Ящик»».
+    pub(crate) fn undo_label(&self) -> Option<&str> {
+        self.steps.undo_label()
+    }
+
+    /// Что вернёт Ctrl+Y.
+    pub(crate) fn redo_label(&self) -> Option<&str> {
+        self.steps.redo_label()
     }
 
     /// Сколько шагов в истории отмены.
     #[cfg(test)]
     pub(crate) fn history_len(&self) -> usize {
-        self.undo.len()
+        self.steps.len()
+    }
+
+    /// Имя предмета `path` в кавычках для подписи шага («Ящик»), или пусто.
+    pub(crate) fn quoted_name(&self, path: &[usize]) -> String {
+        self.file
+            .as_ref()
+            .and_then(|f| super::outline::node_at(f, path))
+            .map(|n| n.name.trim().to_owned())
+            .filter(|n| !n.is_empty())
+            .map(|n| format!(" «{n}»"))
+            .unwrap_or_default()
+    }
+
+    /// Подпись правки поля: «сдвиг «Ящик»», «цвет «Лампа»», «фон сцены».
+    fn edit_label(&self, edit: &Edit) -> String {
+        let what = match &edit.change {
+            Change::At(_) => "сдвиг".to_owned(),
+            Change::Angle(_) => "поворот".to_owned(),
+            Change::Scale(_) => "размер".to_owned(),
+            Change::Depth(_) => "глубина".to_owned(),
+            Change::Opacity(_) => "прозрачность".to_owned(),
+            Change::Name(_) => "имя".to_owned(),
+            Change::Item { sub, .. } if sub.contains("color") => "цвет".to_owned(),
+            Change::Item { .. } | Change::Field { .. } => "свойство".to_owned(),
+            Change::Scene { .. } => return "свойство сцены".to_owned(),
+        };
+        format!("{what}{}", self.quoted_name(&edit.path))
     }
 
     fn patched(base: &str, edit: &Edit) -> Result<String, EditError> {
@@ -181,6 +224,7 @@ impl SceneDoc {
     /// Правка, которую ещё тянут мышью: видна сразу, в историю попадёт одним шагом при
     /// [`SceneDoc::commit`].
     pub(crate) fn preview(&mut self, edit: &Edit) -> Result<(), EditError> {
+        self.preview_label = self.edit_label(edit);
         let base = self.preview_base.get_or_insert_with(|| self.text.clone());
         self.text = Self::patched(base, edit)?;
         self.reparse();
@@ -196,15 +240,15 @@ impl SceneDoc {
             .unwrap_or_else(|| self.text.clone());
         let text = Self::patched(&base, edit)?;
         let key = edit.change.key();
+        let label = self.edit_label(edit);
         let merge = !dragged
-            && !self.undo.is_empty()
+            && self.steps.can_undo()
             && self
                 .last
                 .as_ref()
                 .is_some_and(|(p, k, at)| *p == edit.path && *k == key && at.elapsed() < MERGE);
         if text != base && !merge {
-            self.push_undo(base);
-            self.redo.clear();
+            self.steps.push(label, base);
         }
         self.last = Some((edit.path.clone(), key, std::time::Instant::now()));
         self.text = text;
@@ -217,8 +261,8 @@ impl SceneDoc {
         if let Some(base) = self.preview_base.take()
             && base != self.text
         {
-            self.push_undo(base);
-            self.redo.clear();
+            self.steps
+                .push(std::mem::take(&mut self.preview_label), base);
         }
     }
 
@@ -229,22 +273,30 @@ impl SceneDoc {
             return Err(EditError(format!("после правки сцена не читается: {e}")));
         }
         self.preview_base = None;
+        let label = std::mem::take(&mut self.label);
         if text != self.text {
             let old = std::mem::replace(&mut self.text, text);
-            self.push_undo(old);
-            self.redo.clear();
+            let label = if label.is_empty() {
+                "правка сцены".to_owned()
+            } else {
+                label
+            };
+            self.steps.push(label, old);
             self.reparse();
         }
         Ok(())
     }
 
     /// Любая правка текста целиком (добавить или убрать часть предмета) — один шаг.
+    /// `label` — подпись шага в меню «Правка».
     pub(crate) fn change(
         &mut self,
+        label: impl Into<String>,
         f: impl FnOnce(&str) -> Result<String, EditError>,
     ) -> Result<(), EditError> {
         let t = f(&self.text)?;
         self.last = None;
+        self.label = label.into();
         self.replace(t)
     }
 
@@ -256,6 +308,7 @@ impl SceneDoc {
     /// Убирает предмет вместе с вложенными.
     pub(crate) fn delete(&mut self, path: &[usize]) -> Result<(), EditError> {
         let t = ron_edit::remove_node(&self.text, path)?;
+        self.label = format!("удаление{}", self.quoted_name(path));
         self.replace(t)
     }
 
@@ -268,6 +321,7 @@ impl SceneDoc {
     ) -> Result<Vec<usize>, EditError> {
         let index = index.min(self.list_len(parent));
         let t = ron_edit::insert_node(&self.text, parent, index, item)?;
+        self.label = "вставка".into();
         self.replace(t)?;
         Ok(child(parent, index))
     }
@@ -287,6 +341,7 @@ impl SceneDoc {
         if !name.is_empty() {
             t = ron_edit::set_field(&t, &new, "name", &ron_edit::string(&next_name(&name)))?;
         }
+        self.label = format!("копия{}", self.quoted_name(path));
         self.replace(t)?;
         Ok(new)
     }
@@ -322,6 +377,7 @@ impl SceneDoc {
         if t == self.text {
             return Ok(from.to_vec());
         }
+        self.label = format!("перенос{}", self.quoted_name(from));
         self.replace(t)?;
         Ok(child(&parent, index))
     }
@@ -334,6 +390,7 @@ impl SceneDoc {
             t = ron_edit::set_field(&t, path, "at", &ron_edit::pair(*at))?;
         }
         self.last = None;
+        self.label = format!("сдвиг: {} шт.", moves.len());
         self.replace(t)
     }
 
@@ -391,6 +448,7 @@ impl SceneDoc {
             t = ron_edit::insert_node(&t, &g, usize::MAX, item)?;
         }
         self.last = None;
+        self.label = format!("группа из {} шт.", idx.len());
         self.replace(t)?;
         Ok(g)
     }
@@ -429,6 +487,7 @@ impl SceneDoc {
             t = ron_edit::insert_node(&t, parent, i + k, item)?;
         }
         self.last = None;
+        self.label = format!("разгруппировка{}", self.quoted_name(path));
         self.replace(t)?;
         Ok(child(parent, i))
     }
@@ -452,30 +511,20 @@ impl SceneDoc {
         }
     }
 
-    fn push_undo(&mut self, text: String) {
-        if self.undo.len() == HISTORY {
-            self.undo.remove(0);
-        }
-        self.undo.push(text);
-    }
-
     pub(crate) fn undo(&mut self) -> bool {
         self.preview_base = None;
-        let Some(prev) = self.undo.pop() else {
+        if self.steps.undo(&mut self.text).is_none() {
             return false;
-        };
-        self.redo.push(std::mem::replace(&mut self.text, prev));
+        }
         self.reparse();
         true
     }
 
     pub(crate) fn redo(&mut self) -> bool {
         self.preview_base = None;
-        let Some(next) = self.redo.pop() else {
+        if self.steps.redo(&mut self.text).is_none() {
             return false;
-        };
-        let prev = std::mem::replace(&mut self.text, next);
-        self.push_undo(prev);
+        }
         self.reparse();
         true
     }
@@ -498,8 +547,7 @@ impl SceneDoc {
             return false;
         }
         let old = std::mem::take(&mut self.text);
-        self.push_undo(old);
-        self.redo.clear();
+        self.steps.push("файл поменяли снаружи", old);
         self.preview_base = None;
         self.saved = text.clone();
         self.text = text;
@@ -551,6 +599,23 @@ mod tests {
         }
     }
 
+    /// К.3: у каждого шага подпись — что сделали и с каким предметом.
+    #[test]
+    fn history_steps_are_labelled() {
+        let mut d = SceneDoc::new(None, TEXT.into());
+        d.commit(&moved(5.0)).unwrap();
+        assert_eq!(d.undo_label(), Some("сдвиг «ящик»"));
+        let copy = d.duplicate(&[0]).unwrap();
+        assert_eq!(d.undo_label(), Some("копия «ящик»"));
+        d.delete(&copy).unwrap();
+        assert_eq!(d.undo_label(), Some("удаление «ящик 2»"));
+        assert!(d.undo());
+        assert_eq!(d.redo_label(), Some("удаление «ящик 2»"));
+        assert_eq!(d.undo_label(), Some("копия «ящик»"));
+        assert!(d.redo());
+        assert_eq!(d.undo_label(), Some("удаление «ящик 2»"));
+    }
+
     #[test]
     fn drag_is_one_undo_step() {
         let mut d = SceneDoc::new(None, TEXT.into());
@@ -595,8 +660,10 @@ mod tests {
         .unwrap();
         assert!(d.text().contains("ambient: \"#202020\""));
         let rect = "Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: \"#ffffff\")";
-        d.change(|t| ron_edit::insert_item(t, &[0], "shapes", 0, rect))
-            .unwrap();
+        d.change("новая часть", |t| {
+            ron_edit::insert_item(t, &[0], "shapes", 0, rect)
+        })
+        .unwrap();
         assert_eq!(d.file().unwrap().nodes[0].shapes.len(), 1);
         d.commit(&Edit {
             path: vec![0],
