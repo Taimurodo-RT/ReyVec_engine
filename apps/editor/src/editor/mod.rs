@@ -36,6 +36,7 @@ mod history;
 pub(crate) mod journal;
 mod labels;
 mod layout;
+mod link;
 mod logic_ui;
 mod luau_text;
 mod model_params;

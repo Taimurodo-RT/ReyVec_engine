@@ -16,6 +16,7 @@ use reyvec_story::rename::{Kind, rename_in_expr};
 use reyvec_story::{Node, Story};
 
 use super::{Item, StoryOut, StoryUi, item_title, muted};
+use crate::editor::link::Link;
 use crate::editor::story_refs::Script;
 use crate::editor::theme::*;
 
@@ -699,8 +700,9 @@ impl StoryUi {
                     self.schema_focus = None;
                 }
                 SNode::Var(_) => self.open(Item::Vars, false),
-                SNode::Script(p) => self.out.push(StoryOut::OpenScript(p, 1)),
-                SNode::Level(p) | SNode::Npc(p, _) => self.out.push(StoryOut::OpenLevel(p)),
+                SNode::Script(p) => self.out.push(StoryOut::Go(Link::file(p))),
+                SNode::Level(p) => self.out.push(StoryOut::Go(Link::file(p))),
+                SNode::Npc(p, who) => self.out.push(StoryOut::Go(Link::named(p, who))),
             }
         }
     }

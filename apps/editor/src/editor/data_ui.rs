@@ -19,6 +19,7 @@ use egui::{
 use reyvec_data::{Data, Kind, Problem, Row, StoryKind, Table, Value, valid_id, write_table};
 
 use super::history::Steps;
+use super::link::{At, Link};
 use super::theme::*;
 
 /// Ширина левой и правой панелей.
@@ -257,6 +258,31 @@ impl DataUi {
         }) {
             self.show(&id);
         }
+    }
+
+    /// Открытая таблица — ссылкой (К.4).
+    pub(crate) fn here(&self) -> Option<Link> {
+        let (dir, id) = (self.dir.as_ref()?, self.open.as_ref()?);
+        Some(Link::file(dir.join(self.data.files.get(id)?)))
+    }
+
+    /// Открыть таблицу по ссылке; `#yabloko` — сразу на этой строке.
+    pub(crate) fn open_link(&mut self, link: &Link) -> bool {
+        if !self.dir.as_ref().is_some_and(|d| link.file.starts_with(d)) {
+            return false;
+        }
+        if self.here().as_ref().is_none_or(|h| !h.same_file(link)) {
+            self.open_path(&link.file);
+        }
+        if let (At::Name(row), Some(t)) = (
+            &link.at,
+            self.open.as_ref().and_then(|id| self.data.tables.get(id)),
+        ) && let Some(i) = t.rows.iter().position(|r| &r.id == row)
+        {
+            self.row = i;
+            self.view = View::Card;
+        }
+        true
     }
 
     fn show(&mut self, id: &str) {

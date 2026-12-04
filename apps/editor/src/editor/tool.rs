@@ -17,22 +17,19 @@ use std::path::{Path, PathBuf};
 use egui::{Color32, Rect, Ui};
 
 use super::layout::Tab;
+use super::link::Link;
 
 /// Просьба вкладки к каркасу.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Request {
     /// Строка в консоль.
     Log(Color32, String),
-    /// Открыть скрипт на строке в редакторе кода.
-    OpenScript(PathBuf, usize),
+    /// Перейти по ссылке «файл + место» (К.4): какая вкладка её покажет, решает каркас
+    /// по виду файла (`link::opens`): уровень — «Мир», скрипт — редактор кода, таблица —
+    /// «Данные», экран — «Интерфейс», заметка — «Сюжет», модель — редактор моделей.
+    Go(Link),
     /// Показать файл в проводнике Windows.
     Reveal(PathBuf),
-    /// Открыть уровень (сцену) в «Мире».
-    OpenLevel(PathBuf),
-    /// Модель формы или уровень 3D — в редактор моделей «Ассетов» (не во время игры).
-    OpenShape(PathBuf),
-    /// Таблицу данных — во вкладку «Данные».
-    OpenTable(PathBuf),
     /// Открыть программой Windows (блокнот, просмотр картинок…).
     OpenFile(PathBuf),
     /// Файлы на диске поменялись: перечитать списки ассетов.
@@ -110,9 +107,24 @@ pub(crate) trait Tool {
     }
     /// Отменить (`back`) или вернуть шаг своей истории — пункт меню «Правка».
     fn step(&mut self, _back: bool) {}
+
+    /// Где вкладка сейчас: её файл и место (для «назад / вперёд», К.4).
+    fn here(&self) -> Option<Link> {
+        None
+    }
+    /// Показать место по ссылке. `false` — такой файл вкладка не показывает.
+    fn open(&mut self, _link: &Link) -> bool {
+        false
+    }
 }
 
 impl Tool for super::story_ui::StoryUi {
+    fn here(&self) -> Option<Link> {
+        Self::here(self)
+    }
+    fn open(&mut self, link: &Link) -> bool {
+        self.open_link(link)
+    }
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
     }
@@ -137,6 +149,12 @@ impl Tool for super::story_ui::StoryUi {
 }
 
 impl Tool for super::data_ui::DataUi {
+    fn here(&self) -> Option<Link> {
+        Self::here(self)
+    }
+    fn open(&mut self, link: &Link) -> bool {
+        self.open_link(link)
+    }
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
     }
@@ -161,6 +179,12 @@ impl Tool for super::data_ui::DataUi {
 }
 
 impl Tool for super::ui_screens::UiScreens {
+    fn here(&self) -> Option<Link> {
+        Self::here(self)
+    }
+    fn open(&mut self, link: &Link) -> bool {
+        self.open_link(link)
+    }
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
     }

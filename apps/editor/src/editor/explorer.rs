@@ -18,6 +18,7 @@ use egui::{
 };
 
 use super::assets::{PREFABS, is_space_scene, kind_of};
+use super::link::Link;
 use super::project_files::{self as pf, Done, NewKind, ROOTS};
 use super::shapes::is_shape;
 use super::theme::*;
@@ -903,25 +904,8 @@ impl Explorer {
         if path.is_dir() {
             return self.go(path.to_path_buf());
         }
-        let name = pf::file_name(path).to_lowercase();
-        let prefab = path.parent().is_some_and(|p| pf::file_name(p) == PREFABS);
-        let table = name.ends_with(".ron")
-            && self
-                .project
-                .as_ref()
-                .is_some_and(|p| path.starts_with(p.join(ROOTS[2])));
-        let out = if table {
-            Out::OpenTable(path.to_path_buf())
-        } else if name.ends_with(".luau") {
-            Out::OpenScript(path.to_path_buf(), 1)
-        } else if is_shape(&name) {
-            Out::OpenShape(path.to_path_buf())
-        } else if name.ends_with(".ron") && !prefab && (is_scene_2d(path) || is_space_scene(path)) {
-            // Уровень (сцена 2D или 3D) открывается во «Мире» вместо прежнего.
-            Out::OpenLevel(path.to_path_buf())
-        } else {
-            Out::OpenFile(path.to_path_buf())
-        };
+        // Какая вкладка покажет файл, решает каркас (К.4): проводник только отдаёт ссылку.
+        let out = Out::Go(Link::file(path));
         self.out.push(out);
     }
 
@@ -1098,6 +1082,11 @@ impl Explorer {
         self.labels_dialog(&ctx);
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
+        // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
+        // следующем, и он нужен сразу, а не когда шевельнут мышью.
+        if self.listed_at.is_none() {
+            ctx.request_repaint();
+        }
         std::mem::take(&mut self.out)
     }
 
@@ -3393,7 +3382,7 @@ mod tests {
             vec![key(Key::Enter, Modifiers::NONE)],
         );
         assert!(
-            outs.contains(&Out::OpenShape(t.0.join("assets/m.shape.ron"))),
+            outs.contains(&Out::Go(Link::file(t.0.join("assets/m.shape.ron")))),
             "{outs:?}"
         );
         ex.go(t.0.join("scenes"));
@@ -3406,7 +3395,7 @@ mod tests {
             vec![key(Key::Enter, Modifiers::NONE)],
         );
         assert!(
-            outs.contains(&Out::OpenLevel(t.0.join("scenes/room.ron"))),
+            outs.contains(&Out::Go(Link::file(t.0.join("scenes/room.ron")))),
             "{outs:?}"
         );
         // Сцена 3D — тоже уровень: во «Мир», а не в редактор моделей.
@@ -3418,7 +3407,7 @@ mod tests {
             vec![key(Key::Enter, Modifiers::NONE)],
         );
         assert!(
-            outs.contains(&Out::OpenLevel(t.0.join("scenes/zal.ron"))),
+            outs.contains(&Out::Go(Link::file(t.0.join("scenes/zal.ron")))),
             "{outs:?}"
         );
         // Назад — снова assets; новая папка сразу ждёт имя.
@@ -3516,7 +3505,7 @@ mod tests {
         let item = Item::read(t.0.join("data/eda.ron")).unwrap();
         assert_eq!(item.kind, "таблица");
         ex.open_item(&t.0.join("data/eda.ron"));
-        assert_eq!(ex.out, vec![Out::OpenTable(t.0.join("data/eda.ron"))]);
+        assert_eq!(ex.out, vec![Out::Go(Link::file(t.0.join("data/eda.ron")))]);
     }
 
     #[test]

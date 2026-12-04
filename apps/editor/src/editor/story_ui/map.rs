@@ -10,6 +10,7 @@ use egui::{Color32, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke, Tex
 
 use super::schema::{Edge, SNode, edges, kind_of};
 use super::{Item, StoryOut, StoryUi, muted};
+use crate::editor::link::Link;
 use crate::editor::theme::*;
 
 /// Группы карты по порядку столбцов (имя группы — как у карточки схемы).
@@ -362,8 +363,9 @@ impl StoryUi {
             match n {
                 SNode::Note(it) => self.open(it, false),
                 SNode::Var(_) => self.open(Item::Vars, false),
-                SNode::Script(p) => self.out.push(StoryOut::OpenScript(p, 1)),
-                SNode::Level(p) | SNode::Npc(p, _) => self.out.push(StoryOut::OpenLevel(p)),
+                SNode::Script(p) => self.out.push(StoryOut::Go(Link::file(p))),
+                SNode::Level(p) => self.out.push(StoryOut::Go(Link::file(p))),
+                SNode::Npc(p, who) => self.out.push(StoryOut::Go(Link::named(p, who))),
             }
         }
     }

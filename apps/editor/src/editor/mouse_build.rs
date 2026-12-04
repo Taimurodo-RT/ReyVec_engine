@@ -591,8 +591,41 @@ mod tests {
         assert!(!bot.all("Персонажи").is_empty(), "дерево сюжета нарисовано");
         assert!(!bot.ui.tabs_unsaved());
         bot.ui
-            .handle_requests_for_test(vec![super::super::tool::Request::OpenLevel(scene.clone())]);
+            .handle_requests_for_test(vec![super::super::tool::Request::Go(
+                super::super::link::Link::file(scene.clone()),
+            )]);
         assert_eq!(bot.ui.workspace_name(), "Мир");
+        bot.settle();
+        // К.4: ссылка на таблицу ведёт в «Данные», на заметку — в «Сюжет»; «назад» и
+        // «вперёд» ходят по этим местам через вкладки.
+        let table = tables[0].path();
+        bot.ui
+            .handle_requests_for_test(vec![super::super::tool::Request::Go(
+                super::super::link::Link::file(table),
+            )]);
+        bot.settle();
+        assert_eq!(bot.ui.workspace_name(), "Данные");
+        let note = std::fs::read_dir(dir.join("story/characters"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .next()
+            .unwrap();
+        bot.ui
+            .handle_requests_for_test(vec![super::super::tool::Request::Go(
+                super::super::link::Link::file(note),
+            )]);
+        bot.settle();
+        assert_eq!(bot.ui.workspace_name(), "Сюжет");
+        bot.click("Шаг назад");
+        bot.settle();
+        assert_eq!(bot.ui.workspace_name(), "Данные");
+        bot.click("Шаг назад");
+        bot.settle();
+        assert_eq!(bot.ui.workspace_name(), "Мир");
+        bot.click("Шаг вперёд");
+        bot.settle();
+        assert_eq!(bot.ui.workspace_name(), "Данные");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
