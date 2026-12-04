@@ -32,6 +32,7 @@ mod engine;
 mod explorer;
 pub(crate) mod files;
 mod geom;
+mod history;
 pub(crate) mod journal;
 mod labels;
 mod layout;
@@ -1307,7 +1308,7 @@ impl Editor {
             }
             Action::RestoreAutosave => {
                 if let (Some(t), Some(doc)) = (self.restore.take(), self.doc.as_mut()) {
-                    match doc.change(|_| Ok(t)) {
+                    match doc.change("правки из автосохранения", |_| Ok(t)) {
                         Ok(()) => {
                             self.hidden.clear();
                             self.ui.structure_changed();
@@ -1760,6 +1761,8 @@ impl Editor {
             unsaved: &unsaved,
             can_undo: doc.is_some_and(SceneDoc::can_undo),
             can_redo: doc.is_some_and(SceneDoc::can_redo),
+            undo_label: doc.and_then(SceneDoc::undo_label),
+            redo_label: doc.and_then(SceneDoc::redo_label),
             can_save: self.config.scene_file.is_some(),
             hidden: &self.hidden,
             can_paste: self.clipboard.is_some(),
@@ -2301,7 +2304,10 @@ pub(crate) fn apply_to_doc(
             true
         }
         Action::AddPart { path, field, item } => {
-            let r = doc.change(|t| ron_edit::insert_item(t, &path, field, usize::MAX, &item));
+            let label = format!("новая часть{}", doc.quoted_name(&path));
+            let r = doc.change(label, |t| {
+                ron_edit::insert_item(t, &path, field, usize::MAX, &item)
+            });
             if let Err(e) = r {
                 tracing::warn!("Часть не добавилась: {e}");
                 return None;
@@ -2309,7 +2315,8 @@ pub(crate) fn apply_to_doc(
             true
         }
         Action::RemovePart { path, field, index } => {
-            if let Err(e) = doc.change(|t| ron_edit::remove_item(t, &path, field, index)) {
+            let label = format!("удаление части{}", doc.quoted_name(&path));
+            if let Err(e) = doc.change(label, |t| ron_edit::remove_item(t, &path, field, index)) {
                 tracing::warn!("Часть не убралась: {e}");
                 return None;
             }
