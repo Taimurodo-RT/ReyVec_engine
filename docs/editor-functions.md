@@ -41,12 +41,13 @@
 |---|---|
 | Дерево заметок нарисовано (Мир, Персонажи, Диалоги, Задания, Переводы) | `full_window_tabs_work_through_the_shell` |
 | Правка заметок и автосохранение, новые задания | `edit_and_autosave_roundtrip` |
+| Отмена в заметке персонажа, задания, мира: буквы поля — один шаг, подпись «правка «Лиса»» | `character_edits_undo_by_field` |
 | Создать, в избранное, переименовать, удалить заметку | `create_favorite_rename_delete`, `favorites_roundtrip` |
 | Переименование правит файлы сюжета и скрипты | `rename_fixes_story_files_and_scripts` |
 | «Ссылки сюда» | `backlinks_of_example` |
 | Поиск с подсветкой строк, нижняя панель | `search_snippets_and_bottom_panel_are_drawn` |
 | Диалог текстом, шаг в шаг с графом | `dialog_as_text_is_drawn_and_kept_in_step` |
-| Граф диалога: добавить, убрать, отменить, повторить, правки полей | `add_remove_undo_redo`, `field_edits_undo_by_field`, `new_nodes_pass_parse_after_write` |
+| Граф диалога: добавить, убрать, отменить, повторить (с подписями «удаление «vopros»»), правки полей | `add_remove_undo_redo`, `field_edits_undo_by_field`, `new_nodes_pass_parse_after_write` |
 | Подсказки модели заменяют строку и добавляют ответы | `model_suggestions_replace_the_line_and_add_answers` |
 | Переводы: ключи как у игрока, таблица наружу и обратно, пометки «машинный» | `translation_keys_match_player`, `new_language_table_out_and_back`, `marks_roundtrip`, `request_body_and_reply` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |

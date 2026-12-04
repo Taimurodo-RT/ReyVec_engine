@@ -31,6 +31,7 @@ mod machine;
 mod map;
 mod schema;
 mod tree;
+mod undo;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
@@ -266,6 +267,10 @@ pub(crate) struct StoryUi {
     /// Папку поменяли в другом месте, а здесь есть незаписанные правки: видна плашка,
     /// запись ждёт выбора.
     conflict: bool,
+    /// Отмена в заметках персонажа, задания, переменных (К.3в).
+    notes_undo: undo::NoteUndo,
+    /// Время кадра (для автосохранения после отмены из меню).
+    now: f64,
 }
 
 impl Default for StoryUi {
@@ -290,6 +295,8 @@ impl Default for StoryUi {
             new_var: (String::new(), 0),
             out: Vec::new(),
             graph: DialogGraph::default(),
+            notes_undo: undo::NoteUndo::default(),
+            now: 0.0,
             player: Player::default(),
             script: false,
             scripts: Vec::new(),
@@ -358,6 +365,7 @@ impl StoryUi {
         self.favorites = tree::load_favorites(&dir);
         self.story = story;
         self.problems = problems;
+        self.notes_undo.clear();
         self.dirty.clear();
         self.conflict = false;
         self.rewatch();
@@ -570,6 +578,9 @@ impl StoryUi {
 
     /// Переименовать во всём сюжете и в скриптах проекта (Сю.8) и сразу сохранить.
     pub(crate) fn rename(&mut self, kind: Kind, old: &str, new: &str) {
+        // Имя меняется во многих заметках сразу: прошлые состояния заметок к нему не
+        // подходят.
+        self.notes_undo.clear();
         self.save_dirty();
         let r = match self.story.rename(kind, old, new) {
             Ok(r) => r,
@@ -660,6 +671,7 @@ impl StoryUi {
     /// Рисует всё пространство «Сюжет» на месте `ui`.
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<StoryOut> {
         let now = ui.input(|i| i.time);
+        self.now = now;
         self.keys(ui);
         self.poll_disk();
         if !self.dirty.is_empty() {
@@ -1165,9 +1177,78 @@ impl StoryUi {
                 .layout(Layout::top_down(Align::Min)),
         );
         n.set_clip_rect(note);
+        self.note_undo_keys(ui.ctx());
         self.note(&mut n, now);
+        self.track_note(ui.ctx(), now);
         self.bottom_panel(ui, panel);
         ui.advance_cursor_after_rect(rest);
+    }
+
+    /// Заметка (персонаж, задание, переменные) нарисована: её правка — шаг отмены (К.3в).
+    fn track_note(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(item) = self
+            .current()
+            .filter(|i| !self.map_open && undo::NoteUndo::covers(i))
+        else {
+            return;
+        };
+        let changed = self.last_edit == now && self.dirty.contains(&item);
+        let focus = ctx.memory(|m| m.focused());
+        let story = &self.story;
+        self.notes_undo.track(story, &item, focus, changed, || {
+            format!("правка «{}»", item_title(story, &item))
+        });
+    }
+
+    /// Ctrl+Z и Ctrl+Y (Ctrl+Shift+Z) в заметке, когда не печатают в поле (буквы в поле
+    /// отменяет само поле).
+    fn note_undo_keys(&mut self, ctx: &egui::Context) {
+        if self.current().is_none_or(|i| !undo::NoteUndo::covers(&i))
+            || self.map_open
+            || ctx.memory(|m| m.focused().is_some())
+        {
+            return;
+        }
+        let (y, z) = ctx.input_mut(|i| {
+            let y = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                || i.consume_key(Modifiers::COMMAND, Key::Y);
+            (y, i.consume_key(Modifiers::COMMAND, Key::Z))
+        });
+        if y {
+            self.step_note(false);
+        } else if z {
+            self.step_note(true);
+        }
+    }
+
+    /// Отменить (`back`) или вернуть правку открытой заметки: диалога — на схеме, остальных
+    /// — в их истории.
+    pub(crate) fn step_note(&mut self, back: bool) {
+        let Some(item) = self.current() else {
+            return;
+        };
+        let changed = match &item {
+            Item::Dialog(id) => match self.story.dialogs.get_mut(id) {
+                Some(d) if back => self.graph.undo(d),
+                Some(d) => self.graph.redo(d),
+                None => false,
+            },
+            _ => self.notes_undo.step(&mut self.story, &item, back),
+        };
+        if changed {
+            let now = self.now;
+            self.edited(&item, now);
+        }
+    }
+
+    /// Что отменит Ctrl+Z и вернёт Ctrl+Y в открытой заметке (меню «Правка»).
+    pub(crate) fn history(&self) -> super::tool::Undo<'_> {
+        let (undo, redo) = match self.current() {
+            Some(Item::Dialog(id)) => self.graph.labels(&id),
+            Some(item) => self.notes_undo.labels(&item),
+            None => (None, None),
+        };
+        super::tool::Undo { undo, redo }
     }
 
     /// Открытая заметка под вкладками.

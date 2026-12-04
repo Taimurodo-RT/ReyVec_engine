@@ -116,6 +116,12 @@ impl Tool for super::story_ui::StoryUi {
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
     }
+    fn history(&self) -> Undo<'_> {
+        Self::history(self)
+    }
+    fn step(&mut self, back: bool) {
+        self.step_note(back);
+    }
     fn draw(&mut self, ui: &mut Ui) -> Vec<Request> {
         Self::draw(self, ui)
     }

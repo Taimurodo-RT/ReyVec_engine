@@ -17,6 +17,7 @@ use egui::{
 use reyvec_story::format::{Change, Choice, Value};
 use reyvec_story::{Dialog, LineSettings, Node, View};
 
+use super::history::Steps;
 use super::theme::*;
 
 /// Ширина карточки реплики и остальных.
@@ -298,8 +299,8 @@ pub(crate) struct DialogGraph {
     pub(crate) playing: Option<String>,
     /// К какой карточке проигрывателя уже сдвигали вид.
     shown_playing: Option<String>,
-    undo: HashMap<String, Vec<Dialog>>,
-    redo: HashMap<String, Vec<Dialog>>,
+    /// История каждого диалога: прошлые состояния с подписью («новая карточка»).
+    steps: HashMap<String, Steps<Dialog>>,
     /// Снимок до начала переноса карточки.
     moving: Option<Dialog>,
     /// Диалог, каким он был после прошлой правки: шаг отмены для правок полей.
@@ -311,14 +312,18 @@ pub(crate) struct DialogGraph {
 }
 
 impl DialogGraph {
-    fn remember(&mut self, d: &Dialog) {
+    fn remember(&mut self, d: &Dialog, label: impl Into<String>) {
         self.pushed = true;
-        let u = self.undo.entry(d.id.clone()).or_default();
-        u.push(d.clone());
-        if u.len() > UNDO_LIMIT {
-            u.remove(0);
-        }
-        self.redo.remove(&d.id);
+        self.steps
+            .entry(d.id.clone())
+            .or_insert_with(|| Steps::new(UNDO_LIMIT))
+            .push(label, d.clone());
+    }
+
+    /// Что отменит Ctrl+Z и вернёт Ctrl+Y в диалоге `id`.
+    pub(crate) fn labels(&self, id: &str) -> (Option<&str>, Option<&str>) {
+        let s = self.steps.get(id);
+        (s.and_then(Steps::undo_label), s.and_then(Steps::redo_label))
     }
 
     /// Ctrl+Z и Ctrl+Y (Ctrl+Shift+Z), если не печатают в поле: в поле буквы отменяет
@@ -349,7 +354,7 @@ impl DialogGraph {
         if changed && !pushed && self.moving.is_none() {
             let same_field = focus.is_some() && focus == self.edit_focus;
             if !same_field && let Some(before) = self.shadow.take() {
-                self.remember(&before);
+                self.remember(&before, edit_label(&before, d));
                 self.pushed = false;
                 self.edit_focus = focus;
             }
@@ -363,33 +368,21 @@ impl DialogGraph {
 
     /// Ctrl+Z: вернуть схему на шаг назад. `true` — что-то вернули.
     pub(crate) fn undo(&mut self, d: &mut Dialog) -> bool {
-        let Some(prev) = self.undo.get_mut(&d.id).and_then(Vec::pop) else {
-            return false;
-        };
-        self.pushed = true;
-        self.redo
-            .entry(d.id.clone())
-            .or_default()
-            .push(std::mem::replace(d, prev));
-        true
+        let done = self.steps.get_mut(&d.id).and_then(|s| s.undo(d));
+        self.pushed |= done.is_some();
+        done.is_some()
     }
 
     /// Ctrl+Y: повторить отменённое.
     pub(crate) fn redo(&mut self, d: &mut Dialog) -> bool {
-        let Some(next) = self.redo.get_mut(&d.id).and_then(Vec::pop) else {
-            return false;
-        };
-        self.pushed = true;
-        self.undo
-            .entry(d.id.clone())
-            .or_default()
-            .push(std::mem::replace(d, next));
-        true
+        let done = self.steps.get_mut(&d.id).and_then(|s| s.redo(d));
+        self.pushed |= done.is_some();
+        done.is_some()
     }
 
     /// Новая карточка в середине видимой части. Возвращает её имя.
     pub(crate) fn add(&mut self, d: &mut Dialog, kind: Kind, who: &str) -> String {
-        self.remember(d);
+        self.remember(d, "новая карточка");
         let id = free_id(d, kind.base_id());
         let c = self.views.get(&d.id).map_or(Pos2::ZERO, |r| r.center());
         let n = d.nodes.len() as f32;
@@ -409,7 +402,7 @@ impl DialogGraph {
     /// «Разложить»: столбцы по шагам от начала, в столбце — сверху вниз. Нужна для диалогов,
     /// где места карточек не заданы (написаны руками или моделью).
     pub(crate) fn arrange(&mut self, d: &mut Dialog) {
-        self.remember(d);
+        self.remember(d, "раскладка карточек");
         let place = arrange(d, &self.rects);
         for n in &mut d.nodes {
             if let Some(&(x, y)) = place.get(n.id()) {
@@ -429,7 +422,7 @@ impl DialogGraph {
 
     /// Удалить карточку; стрелки, что вели в неё, становятся пустыми.
     pub(crate) fn remove(&mut self, d: &mut Dialog, id: &str) {
-        self.remember(d);
+        self.remember(d, format!("удаление «{id}»"));
         d.nodes.retain(|n| n.id() != id);
         for n in &mut d.nodes {
             for p in ports(n) {
@@ -551,7 +544,7 @@ impl DialogGraph {
                 if out.header.drag_stopped()
                     && let Some(before) = self.moving.take()
                 {
-                    self.remember(&before);
+                    self.remember(&before, "перенос карточки");
                     changed = true;
                 }
                 if out.header.clicked() {
@@ -625,7 +618,7 @@ impl DialogGraph {
                 changed = true;
             }
             if let Some(id) = make_start {
-                self.remember(d);
+                self.remember(d, format!("начало — «{id}»"));
                 d.start = id;
                 changed = true;
             }
@@ -643,7 +636,7 @@ impl DialogGraph {
                     .map(|(id, _)| id.clone())
             });
             if to.as_deref() != Some(from.as_str()) || to.is_none() {
-                self.remember(d);
+                self.remember(d, "стрелка");
                 if let Some(n) = d.nodes.iter_mut().find(|n| n.id() == from) {
                     set_target(n, port, to.unwrap_or_default());
                     changed = true;
@@ -1642,6 +1635,21 @@ fn arrange(d: &Dialog, rects: &HashMap<String, Rect>) -> HashMap<String, (f32, f
     out
 }
 
+/// Подпись шага правки полей: «правка «hello»» — карточка, которую поменяли.
+fn edit_label(before: &Dialog, after: &Dialog) -> String {
+    let changed = after.nodes.iter().find(|n| {
+        before
+            .nodes
+            .iter()
+            .find(|b| b.id() == n.id())
+            .is_none_or(|b| format!("{b:?}") != format!("{n:?}"))
+    });
+    match changed {
+        Some(n) => format!("правка «{}»", n.id()),
+        None => "правка диалога".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1700,8 +1708,13 @@ mod tests {
             panic!()
         };
         assert!(next.is_empty());
+        assert_eq!(g.labels(&d.id), (Some("удаление «vopros»"), None));
         assert!(g.undo(&mut d));
         assert!(d.node("vopros").is_some());
+        assert_eq!(
+            g.labels(&d.id),
+            (Some("новая карточка"), Some("удаление «vopros»"))
+        );
         assert!(g.undo(&mut d));
         assert_eq!(format!("{:?}", d.nodes), before);
         assert!(!g.undo(&mut d));
