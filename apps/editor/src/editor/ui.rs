@@ -1158,9 +1158,10 @@ impl EditorUi {
         if save {
             self.actions.push(Action::Save);
         }
-        // В «Сюжете» Ctrl+Z, Delete, копирование — про сюжет: сцену, которой не видно, они
-        // не трогают (раньше Ctrl+Z в диалоге молча отменял правку уровня).
-        if WORKSPACES[self.workspace].name == STORY_WORKSPACE {
+        // Во вкладках со своей историей («Сюжет», «Данные», «Интерфейс») Ctrl+Z, Delete,
+        // копирование — про них: сцену, которой не видно, они не трогают (раньше Ctrl+Z в
+        // диалоге молча отменял правку уровня).
+        if TOOLS.contains(&name) {
             return;
         }
         // Пока печатают в поле, буквы и Ctrl+Z принадлежат полю.
@@ -1260,6 +1261,13 @@ impl EditorUi {
         w.inactive.weak_bg_fill = Color32::TRANSPARENT;
         w.inactive.bg_stroke = Stroke::NONE;
         let mut pick = None;
+        // Меню «Правка» — про вкладку, которую видно (К.3б): у вкладок со своей историей
+        // своя, иначе — сцена «Мира».
+        let own = self.tool(WORKSPACES[self.workspace].name).map(|t| {
+            let h = t.history();
+            (h.undo.map(str::to_owned), h.redo.map(str::to_owned))
+        });
+        let mut own_step = None;
         let actions = &mut self.actions;
         let current = self.workspace;
         let status = &mut self.status;
@@ -1346,16 +1354,33 @@ impl EditorUi {
                 }
             });
             ui.menu_button("Правка", |ui| {
-                let undo_text = super::history::menu_text("Отменить", info.undo_label);
+                let (undo_label, redo_label, can_undo, can_redo) = match &own {
+                    Some((u, r)) => (u.as_deref(), r.as_deref(), u.is_some(), r.is_some()),
+                    None => (
+                        info.undo_label,
+                        info.redo_label,
+                        info.can_undo,
+                        info.can_redo,
+                    ),
+                };
+                let undo_text = super::history::menu_text("Отменить", undo_label);
                 let undo = egui::Button::new(undo_text).shortcut_text("Ctrl+Z");
-                if ui.add_enabled(info.can_undo, undo).clicked() {
-                    actions.push(Action::Undo);
+                if ui.add_enabled(can_undo, undo).clicked() {
+                    if own.is_some() {
+                        own_step = Some(true);
+                    } else {
+                        actions.push(Action::Undo);
+                    }
                     ui.close();
                 }
-                let redo_text = super::history::menu_text("Повторить", info.redo_label);
+                let redo_text = super::history::menu_text("Повторить", redo_label);
                 let redo = egui::Button::new(redo_text).shortcut_text("Ctrl+Y");
-                if ui.add_enabled(info.can_redo, redo).clicked() {
-                    actions.push(Action::Redo);
+                if ui.add_enabled(can_redo, redo).clicked() {
+                    if own.is_some() {
+                        own_step = Some(false);
+                    } else {
+                        actions.push(Action::Redo);
+                    }
                     ui.close();
                 }
             });
@@ -1395,6 +1420,11 @@ impl EditorUi {
                 ui.label("Двойной щелчок по верхней полосе — окно меньше или больше");
             });
         });
+        if let Some(back) = own_step
+            && let Some(t) = self.tool_mut(WORKSPACES[current].name)
+        {
+            t.step(back);
+        }
         if let Some(i) = pick {
             self.workspace = i;
         }
@@ -3009,22 +3039,27 @@ mod tests {
         assert!(ui.viewport().is_none() && ui.scene_hidden());
     }
 
-    /// Ctrl+Z и Delete в «Сюжете» не уходят в сцену, которой там не видно.
+    /// Ctrl+Z и Delete во вкладках со своей историей («Сюжет», «Данные», «Интерфейс») не
+    /// уходят в сцену, которой там не видно; меню «Правка» там про саму вкладку.
     #[test]
     fn story_keys_do_not_touch_scene() {
         let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
         let ctx = new_ctx();
         let mut ui = EditorUi::new(None);
-        ui.open_workspace(STORY_WORKSPACE);
-        let z = key(egui::Key::Z, egui::Modifiers::COMMAND);
-        let del = key(egui::Key::Delete, egui::Modifiers::NONE);
-        frame(
-            &ctx,
-            &mut ui,
-            &info(Some(&file), PlayState::Edit),
-            vec![z, del],
-        );
-        assert!(ui.take_actions().is_empty());
+        for ws in TOOLS {
+            ui.open_workspace(ws);
+            let z = key(egui::Key::Z, egui::Modifiers::COMMAND);
+            let del = key(egui::Key::Delete, egui::Modifiers::NONE);
+            frame(
+                &ctx,
+                &mut ui,
+                &info(Some(&file), PlayState::Edit),
+                vec![z, del],
+            );
+            assert!(ui.take_actions().is_empty(), "{ws}");
+            let h = ui.tool(ws).unwrap().history();
+            assert_eq!(h, tab::Undo::default(), "{ws}: своя пустая история");
+        }
         ui.open_workspace("Мир");
         let z = key(egui::Key::Z, egui::Modifiers::COMMAND);
         frame(&ctx, &mut ui, &info(Some(&file), PlayState::Edit), vec![z]);

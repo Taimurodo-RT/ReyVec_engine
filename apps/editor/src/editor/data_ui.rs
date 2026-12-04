@@ -18,6 +18,7 @@ use egui::{
 };
 use reyvec_data::{Data, Kind, Problem, Row, StoryKind, Table, Value, valid_id, write_table};
 
+use super::history::Steps;
 use super::theme::*;
 
 /// Ширина левой и правой панелей.
@@ -56,9 +57,10 @@ pub(crate) struct DataUi {
     last_edit: f64,
     filter: String,
     out: Vec<DataOut>,
-    /// Отмена: таблица → её прошлые состояния.
-    undo: BTreeMap<String, Vec<Table>>,
-    redo: BTreeMap<String, Vec<Table>>,
+    /// Отмена: таблица → её история правок с подписями (К.3б).
+    steps: BTreeMap<String, Steps<Table>>,
+    /// Время кадра (для автосохранения после отмены из меню).
+    now: f64,
     /// Таблица после прошлой правки и поле, в котором печатают (см. `track`).
     shadow: Option<(String, Table)>,
     edit_focus: Option<Id>,
@@ -184,8 +186,8 @@ impl Default for DataUi {
             last_edit: 0.0,
             filter: String::new(),
             out: Vec::new(),
-            undo: BTreeMap::new(),
-            redo: BTreeMap::new(),
+            steps: BTreeMap::new(),
+            now: 0.0,
             shadow: None,
             edit_focus: None,
             deleting: None,
@@ -458,8 +460,7 @@ impl DataUi {
             }
         }
         // История отмены относится к прежнему имени.
-        self.undo.remove(old);
-        self.redo.remove(old);
+        self.steps.remove(old);
         self.shadow = None;
         if self.open.as_deref() == Some(old) {
             self.open = Some(new.to_string());
@@ -487,12 +488,11 @@ impl DataUi {
         if changed {
             let same_field = focus.is_some() && focus == self.edit_focus;
             if !same_field && let Some((_, before)) = self.shadow.take() {
-                let u = self.undo.entry(id.to_string()).or_default();
-                u.push(before);
-                if u.len() > UNDO_LIMIT {
-                    u.remove(0);
-                }
-                self.redo.remove(id);
+                let label = table_label(&before, t);
+                self.steps
+                    .entry(id.to_string())
+                    .or_insert_with(|| Steps::new(UNDO_LIMIT))
+                    .push(label, before);
             }
             self.edit_focus = focus;
             self.shadow = Some((id.to_string(), t.clone()));
@@ -502,22 +502,39 @@ impl DataUi {
     }
 
     fn step(&mut self, id: &str, back: bool) -> bool {
-        let (from, to) = if back {
-            (&mut self.undo, &mut self.redo)
+        let (Some(steps), Some(cur)) = (self.steps.get_mut(id), self.data.tables.get_mut(id))
+        else {
+            return false;
+        };
+        let done = if back {
+            steps.undo(cur)
         } else {
-            (&mut self.redo, &mut self.undo)
+            steps.redo(cur)
         };
-        let Some(prev) = from.get_mut(id).and_then(Vec::pop) else {
+        if done.is_none() {
             return false;
-        };
-        let Some(cur) = self.data.tables.get_mut(id) else {
-            return false;
-        };
-        to.entry(id.to_string())
-            .or_default()
-            .push(std::mem::replace(cur, prev));
+        }
         self.shadow = Some((id.to_string(), cur.clone()));
         true
+    }
+
+    /// Что отменит Ctrl+Z и вернёт Ctrl+Y в открытой таблице.
+    pub(crate) fn history(&self) -> super::tool::Undo<'_> {
+        let steps = self.open.as_ref().and_then(|id| self.steps.get(id));
+        super::tool::Undo {
+            undo: steps.and_then(Steps::undo_label),
+            redo: steps.and_then(Steps::redo_label),
+        }
+    }
+
+    /// Отменить (`back`) или вернуть правку открытой таблицы (из меню «Правка»).
+    pub(crate) fn step_open(&mut self, back: bool) {
+        let Some(id) = self.open.clone() else {
+            return;
+        };
+        if self.step(&id, back) {
+            self.edited(&id, self.now);
+        }
     }
 
     fn keys(&mut self, ui: &Ui, now: f64) {
@@ -547,6 +564,7 @@ impl DataUi {
     /// Рисует всю вкладку на месте `ui`.
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<DataOut> {
         let now = ui.input(|i| i.time);
+        self.now = now;
         self.keys(ui, now);
         self.poll_disk();
         // Сюжет правят в соседней вкладке: имена перечитываются раз в 3 с.
@@ -1123,6 +1141,85 @@ pub(super) fn card_frame() -> Frame {
         .inner_margin(Margin::symmetric(12, 10))
 }
 
+/// Подпись шага отмены таблицы: что поменялось между `before` и `after` («новая строка
+/// «yabloko»», «yabloko · Лечит»).
+fn table_label(before: &Table, after: &Table) -> String {
+    let col_name = |c: &reyvec_data::Column| {
+        if c.title.is_empty() {
+            c.id.clone()
+        } else {
+            c.title.clone()
+        }
+    };
+    if after.rows.len() > before.rows.len() {
+        let new = after
+            .rows
+            .iter()
+            .find(|r| !before.rows.iter().any(|b| b.id == r.id));
+        return match new {
+            Some(r) => format!("новая строка «{}»", r.id),
+            None => "новая строка".into(),
+        };
+    }
+    if after.rows.len() < before.rows.len() {
+        let gone = before
+            .rows
+            .iter()
+            .find(|r| !after.rows.iter().any(|a| a.id == r.id));
+        return match gone {
+            Some(r) => format!("удаление строки «{}»", r.id),
+            None => "удаление строки".into(),
+        };
+    }
+    if after.columns.len() > before.columns.len() {
+        let c = after.columns.last().map(col_name).unwrap_or_default();
+        return format!("новый столбец «{c}»");
+    }
+    if after.columns.len() < before.columns.len() {
+        let gone = before
+            .columns
+            .iter()
+            .find(|c| !after.columns.iter().any(|a| a.id == c.id));
+        return match gone {
+            Some(c) => format!("удаление столбца «{}»", col_name(c)),
+            None => "удаление столбца".into(),
+        };
+    }
+    if let Some((b, a)) = before
+        .columns
+        .iter()
+        .zip(&after.columns)
+        .find(|(b, a)| b != a)
+    {
+        return format!("столбец «{}»", col_name(if b.id == a.id { a } else { b }));
+    }
+    if before.title != after.title {
+        return "название таблицы".into();
+    }
+    if before.note != after.note {
+        return "описание таблицы".into();
+    }
+    for (b, a) in before.rows.iter().zip(&after.rows) {
+        if b.id != a.id {
+            if before.rows.iter().any(|r| r.id == a.id) {
+                return "порядок строк".into();
+            }
+            return format!("имя строки «{}»", a.id);
+        }
+        if b.values != a.values {
+            let col = after
+                .columns
+                .iter()
+                .find(|c| b.values.get(&c.id) != a.values.get(&c.id));
+            return match col {
+                Some(c) => format!("«{}» · {}", a.id, col_name(c)),
+                None => format!("строка «{}»", a.id),
+            };
+        }
+    }
+    "правка таблицы".into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1241,6 +1338,27 @@ mod tests {
     }
 
     #[test]
+    fn table_steps_say_what_changed() {
+        let before = Table::new("Еда");
+        let mut after = before.clone();
+        after.rows.push(Row {
+            id: "yabloko".into(),
+            values: BTreeMap::new(),
+        });
+        assert_eq!(table_label(&before, &after), "новая строка «yabloko»");
+        assert_eq!(table_label(&after, &before), "удаление строки «yabloko»");
+        let mut named = after.clone();
+        let col = named.columns[0].id.clone();
+        named.rows[0]
+            .values
+            .insert(col, Value::Text("Яблоко".into()));
+        let title = &named.columns[0].title;
+        assert_eq!(table_label(&after, &named), format!("«yabloko» · {title}"));
+        named.title = "Еда и питьё".into();
+        assert_eq!(table_label(&after, &named), "название таблицы");
+    }
+
+    #[test]
     fn create_undo_delete() {
         let tmp = project();
         let mut d = DataUi::default();
@@ -1252,8 +1370,11 @@ mod tests {
         d.track("novaya_tablica", None, false);
         d.data.tables.get_mut("novaya_tablica").unwrap().title = "Враги".into();
         d.track("novaya_tablica", None, true);
+        d.open = Some("novaya_tablica".into());
+        assert_eq!(d.history().undo, Some("название таблицы"));
         assert!(d.step("novaya_tablica", true));
         assert_eq!(d.data.tables["novaya_tablica"].title, "Новая таблица");
+        assert_eq!(d.history().redo, Some("название таблицы"));
         assert!(d.step("novaya_tablica", false));
         assert_eq!(d.data.tables["novaya_tablica"].title, "Враги");
         d.delete("novaya_tablica");

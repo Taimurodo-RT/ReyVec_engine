@@ -15,6 +15,7 @@
 | Плашка «поменяли в другом месте» над сценой «Мира» | `level_conflict_banner_offers_both_choices` |
 | Ctrl+Shift+S — «Сохранить всё» в любой вкладке | `save_all_from_keys_in_any_tab` |
 | Общая история шагов с подписями; «Правка → Отменить: сдвиг «Ящик»» | `undo_redo_keep_labels_and_limit`, `history_steps_are_labelled` |
+| Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
 
 ## «Данные»
@@ -23,6 +24,7 @@
 |---|---|
 | Создать таблицу «+ таблица», файл появляется в `data/` | `full_window_tabs_work_through_the_shell`, `create_undo_delete` |
 | Удалить таблицу (в корзину проекта), отменить удаление | `create_undo_delete` |
+| Отмена правок таблицы с подписью: «новая строка «yabloko»», ««yabloko» · Лечит» | `create_undo_delete`, `table_steps_say_what_changed` |
 | Лист и карточка строки рисуются | `draws_sheet_and_card` |
 | Переименовать строку: ссылки во всех таблицах правятся, файл записан | `rename_row_fixes_refs_and_saves` |
 | Переименовать таблицу: файл переезжает, ссылки на неё правятся | `rename_table_moves_file_and_refs` |
@@ -62,7 +64,7 @@
 | «Открыть»: снимок каждого экрана | `open_dialog_has_shots_of_every_screen` |
 | Вкладки файлов, «Создать», «Импорт» | `tabs_create_and_import` |
 | Каждый блок библиотеки ставится в пустой экран | `every_library_block_goes_into_an_empty_screen` |
-| Правка свойств пишет файл строками, «Отменить» | `edits_go_into_the_file_line_by_line_and_undo` |
+| Правка свойств пишет файл строками, «Отменить» с подписью («свойство «font»», «текст») | `edits_go_into_the_file_line_by_line_and_undo` |
 | Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
