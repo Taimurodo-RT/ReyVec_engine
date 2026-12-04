@@ -6,43 +6,51 @@
 
 ## Карта движка
 
-Движок состоит из частей (в Rust они называются «крейты», по-английски crates). Стрелка показывает, кто кем пользуется: верхние части опираются на нижние.
+Движок состоит из частей (в Rust они называются «крейты», по-английски crates). Стрелка показывает, кто кем пользуется: верхние части опираются на нижние. С разделения движка (Д, 2026-12) части разложены по слоям, и тест `crates/reyvec-app/tests/layers.rs` не даёт им снова спутаться (`docs/engine-modules.md`).
 
 ```mermaid
 flowchart TB
-    sandbox["Песочница<br/>apps/sandbox"]
-    editor["Редактор<br/>apps/editor"]
-    app["Окно, цикл кадра, ввод, панель, консоль<br/>reyvec-app"]
-    game["Игровые системы: персонаж, бой, физика<br/>reyvec-game"]
-    scene["Сцена и данные: файл сцены, мир, загрузка в фоне<br/>reyvec-scene"]
-    script["Скрипты Luau<br/>reyvec-script"]
-    audio["Звук<br/>reyvec-audio"]
-    vector["Векторные фигуры<br/>reyvec-vector"]
-    svg["Рисунки SVG<br/>reyvec-svg"]
-    motif["Морфы из Motif<br/>reyvec-motif"]
-    text["Текст<br/>reyvec-text"]
-    sdf["Поля расстояний 2D и 3D<br/>reyvec-sdf"]
-    gpu["Видеокарта: Vulkan, граф кадра, шейдеры<br/>reyvec-gpu"]
+    subgraph L4["Программы"]
+        sandbox["Песочница и её опыты<br/>apps/sandbox"]
+        editor["Редактор<br/>apps/editor"]
+    end
+    subgraph L3["Хозяин"]
+        app["Окно, цикл кадра, ввод, игра, звук, панель, консоль<br/>reyvec-app"]
+    end
+    subgraph L2["Мир игры"]
+        scene["Сцены 2D и 3D: файлы, логика, скрипты, загрузка<br/>reyvec-scene"]
+    end
+    subgraph L1["Службы"]
+        gpu["Графика: Vulkan, граф кадра, шейдеры<br/>reyvec-gpu"]
+        physics["Физика (Rapier)<br/>reyvec-physics"]
+        game["Герой, бой, анимация<br/>reyvec-game"]
+        space["Сцена «3D»: формы и земля<br/>reyvec-space"]
+        others["Звук, скрипты, сюжет, земля, вода,<br/>интерфейс, текст, SVG, Motif, формы SDF"]
+    end
+    subgraph L0["Основа"]
+        frame["Договор мира и служб: снимок кадра, события<br/>reyvec-frame"]
+        base["Векторные фигуры, данные<br/>reyvec-vector, reyvec-data"]
+    end
 
     sandbox --> app
     editor --> app
-    app --> audio
+    app --> scene
     app --> gpu
-    gpu --> scene
-    gpu --> text
     scene --> game
-    scene --> script
-    scene --> svg
-    scene --> motif
-    scene --> sdf
-    svg --> vector
-    motif --> vector
-    text --> vector
+    scene --> space
+    scene --> others
+    game --> physics
+    gpu --> space
+    gpu --> others
+    gpu --> frame
+    scene --> frame
+    physics --> frame
+    frame --> base
 ```
 
-Схема упрощённая: на ней только главные связи. Например, окно (`reyvec-app`) и видеокарта (`reyvec-gpu`) пользуются векторными фигурами и полями расстояний и напрямую, но эти стрелки не нарисованы, чтобы схема читалась. Полный список связей — в файлах `Cargo.toml` каждой части.
+Главное правило: **служба не знает про мир игры**. Графика (`reyvec-gpu`) не зависит от мира (`reyvec-scene`) и не зовёт игру: перед каждым кадром программа (`reyvec-app`) берёт у игры готовый снимок мира и отдаёт его графике. Схема упрощённая: стрелок между службами и основой больше, полный список — в карте слоёв и в файлах `Cargo.toml`.
 
-Самые нижние части (`reyvec-vector`, `reyvec-sdf`, `reyvec-game`, `reyvec-script`, `reyvec-audio`, а также сюжет `reyvec-story`, которого пока нет на схеме: его подключат редактор (Сю.2) и игра (Сю.7)) ни от кого в движке не зависят. Это чистые расчёты: фигуры, поля, правила игры. Их можно проверять тестами без окна и без видеокарты.
+Нижние части (`reyvec-vector`, `reyvec-data`, `reyvec-frame`, формы `reyvec-sdf`, звук, земля, вода, сюжет) не знают ни про окно, ни про видеокарту. Это чистые расчёты, их проверяют тестами без окна.
 
 ## Как читать
 
