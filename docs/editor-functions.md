@@ -9,6 +9,7 @@
 | Умение | Тест |
 |---|---|
 | Вкладки на всё окно рисуются через общий разъём (`tool.rs`), видимая рисуется, остальные записывают правки | `full_window_tabs_work_through_the_shell` |
+| Вкладка с панелями («Интерфейс») рисует свои вкладки панелей и середину через тот же разъём; незаписанное и «Сбросить вкладку» — через него | `text_mode_writes_only_text_that_parses`, `ui_and_logic_workspaces_with_3d_level` |
 | Просьба вкладки «открыть уровень» уводит в «Мир» | `full_window_tabs_work_through_the_shell` |
 | Файлы пишутся только через службу `disk::write` | `nobody_writes_past_the_service` |
 | Плашка «поменяли в другом месте» над сценой «Мира» | `level_conflict_banner_offers_both_choices` |
@@ -49,6 +50,27 @@
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |
 | Лист персонажа: инициалы, отношения, цвета мест | `initials_and_tagline`, `relation_words_and_place_colors` |
 
+## «Интерфейс»
+
+| Умение | Тест |
+|---|---|
+| Экран игры в рамке размера окна, рамка вписана в окно и держит стороны | `frame_fits_in_the_view_and_keeps_its_sides`, `screen_frame_handles_resize_and_turn` |
+| Экраны видны и с открытым 3D-уровнем, панели знают проект | `ui_and_logic_workspaces_with_3d_level` |
+| Папка `ui/` движка открывается, блоки выбираются щелчком | `engine_ui_folder_opens_and_blocks_are_picked` |
+| Спрятанные и закреплённые блоки щелчок проходит насквозь | `hidden_and_locked_blocks_are_clicked_through` |
+| «Открыть»: снимок каждого экрана | `open_dialog_has_shots_of_every_screen` |
+| Вкладки файлов, «Создать», «Импорт» | `tabs_create_and_import` |
+| Каждый блок библиотеки ставится в пустой экран | `every_library_block_goes_into_an_empty_screen` |
+| Правка свойств пишет файл строками, «Отменить» | `edits_go_into_the_file_line_by_line_and_undo` |
+| Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
+| Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
+| Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
+| «Симуляция»: кнопки нажимаются, реакции в «Консоли», Esc назад | `screen_simulation_presses_buttons_and_logs_reactions` |
+| Текстовый режим: записывается только правильный текст, ошибка видна | `text_mode_writes_only_text_that_parses` |
+| Подсветка текста `.rui` | `rui_text_is_coloured_without_gaps` |
+| «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
+| Настройки просмотра (тема, язык, уровень позади), дерево блоков: глаз, замок, «Переименовать» | руками |
+
 ## Дальше
 
-«Интерфейс», «Ассеты», «Логика», «Мир» выписываются сюда перед своей переделкой.
+«Ассеты», «Логика», «Мир» выписываются сюда перед своей переделкой.

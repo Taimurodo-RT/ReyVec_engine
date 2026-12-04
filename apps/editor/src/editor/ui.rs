@@ -57,8 +57,9 @@ pub(crate) enum PlayState {
     Paused,
 }
 
-/// Пространства, которые рисует вкладка на всё окно с разъёмом [`tab::Tool`] (К.2).
-const FULL_TOOLS: [&str; 2] = [STORY_WORKSPACE, DATA_WORKSPACE];
+/// Пространства, которые рисует вкладка с разъёмом [`tab::Tool`] (К.2): на всё окно или
+/// с общими панелями ([`tab::Tool::panels`]).
+const TOOLS: [&str; 3] = [STORY_WORKSPACE, DATA_WORKSPACE, UI_WORKSPACE];
 
 /// Что попросили сделать в интерфейсе.
 #[derive(Clone, Debug, PartialEq)]
@@ -544,12 +545,13 @@ impl EditorUi {
         WORKSPACES[self.workspace].name
     }
 
-    /// Вкладка на всё окно с разъёмом [`tab::Tool`] по имени пространства (К.2). Новая такая
-    /// вкладка — строка здесь и имя в [`FULL_TOOLS`].
+    /// Вкладка с разъёмом [`tab::Tool`] по имени пространства (К.2). Новая такая вкладка —
+    /// строка здесь и имя в [`TOOLS`].
     pub(crate) fn tool_mut(&mut self, name: &str) -> Option<&mut dyn tab::Tool> {
         match name {
             STORY_WORKSPACE => Some(&mut self.story),
             DATA_WORKSPACE => Some(&mut self.data),
+            UI_WORKSPACE => Some(&mut self.screens),
             _ => None,
         }
     }
@@ -558,14 +560,20 @@ impl EditorUi {
         match name {
             STORY_WORKSPACE => Some(&self.story),
             DATA_WORKSPACE => Some(&self.data),
+            UI_WORKSPACE => Some(&self.screens),
             _ => None,
         }
+    }
+
+    /// «Интерфейс» через разъём (кнопки «Симуляция» в полосе окна).
+    fn screen_tool(&mut self) -> &mut dyn tab::Tool {
+        &mut self.screens
     }
 
     /// Нарисовать вкладку на всё окно, если `name` — такая. Ответ — её просьбы.
     fn draw_tool(&mut self, ui: &mut Ui, name: &str) -> Option<Vec<Request>> {
         let project = self.explorer.project().map(Path::to_path_buf);
-        let tool = self.tool_mut(name)?;
+        let tool = self.tool_mut(name).filter(|t| !t.panels())?;
         tool.sync(project.as_deref());
         let mut out = Vec::new();
         egui::CentralPanel::no_frame().show(ui, |ui| out = tool.draw(ui));
@@ -643,7 +651,7 @@ impl EditorUi {
         let ctx = ui.ctx().clone();
         if let Some((ws, error)) = self.failed.clone() {
             let name = WORKSPACES[ws].name;
-            let resettable = self.tool(name).is_some() || name == UI_WORKSPACE;
+            let resettable = self.tool(name).is_some();
             let mut close = false;
             egui::Modal::new(egui::Id::unique("tab-failed")).show(&ctx, |ui| {
                 ui.set_width(560.0);
@@ -678,9 +686,8 @@ impl EditorUi {
                             .on_hover_text("Открыть её начисто: незаписанные правки в ней пропадут")
                             .clicked()
                     {
-                        match self.tool_mut(name) {
-                            Some(tool) => tool.reset(),
-                            None => self.screens = Default::default(),
+                        if let Some(tool) = self.tool_mut(name) {
+                            tool.reset();
                         }
                         self.workspace = ws;
                         close = true;
@@ -879,25 +886,22 @@ impl EditorUi {
         if let Some(c) = self.code.as_ref().filter(|c| c.dirty()) {
             out.push(format!("скрипт «{}»", pf_name(&c.path)));
         }
-        for name in FULL_TOOLS {
-            if self.tool(name).is_some_and(|t| t.has_unsaved()) {
-                out.push(format!("правки во вкладке «{name}»"));
+        for name in TOOLS {
+            if let Some(t) = self.tool(name).filter(|t| t.has_unsaved()) {
+                out.push(
+                    t.unsaved_note()
+                        .unwrap_or_else(|| format!("правки во вкладке «{name}»")),
+                );
             }
-        }
-        if let Some(name) = self.screens.unsaved_text() {
-            out.push(format!(
-                "текст экрана «{name}» (с ошибкой — не запишется, исправь в «Интерфейсе»)"
-            ));
         }
         out
     }
 
     /// Несохранённое вкладок, о котором «Мир» сам не знает (данные, сюжет, текст экрана).
     pub(crate) fn tabs_unsaved(&self) -> bool {
-        FULL_TOOLS
+        TOOLS
             .iter()
             .any(|n| self.tool(n).is_some_and(|t| t.has_unsaved()))
-            || self.screens.unsaved_text().is_some()
     }
 
     /// Записать правки вкладок (данные, сюжет, скрипт). Ответ — что не записалось.
@@ -906,18 +910,16 @@ impl EditorUi {
         if let Err(e) = self.save_code() {
             failed.push(e);
         }
-        for name in FULL_TOOLS {
+        for name in TOOLS {
             if let Some(tool) = self.tool_mut(name) {
                 tool.save_dirty();
                 if tool.has_unsaved() {
-                    failed.push(format!(
-                        "«{name}»: правки не записаны (см. плашку во вкладке)"
-                    ));
+                    failed.push(match tool.unsaved_note() {
+                        Some(note) => format!("«{name}»: не записан {note}"),
+                        None => format!("«{name}»: правки не записаны (см. плашку во вкладке)"),
+                    });
                 }
             }
-        }
-        if let Some(name) = self.screens.unsaved_text() {
-            failed.push(format!("текст экрана «{name}» с ошибкой — не записан"));
         }
         failed
     }
@@ -973,7 +975,7 @@ impl EditorUi {
         let ws = &WORKSPACES[self.workspace];
         // Вкладки на всё окно (К.2, `tool.rs`): видимая рисуется, остальные только
         // записывают свои правки.
-        for name in FULL_TOOLS {
+        for name in TOOLS {
             if name != ws.name
                 && let Some(tool) = self.tool_mut(name)
             {
@@ -1273,22 +1275,12 @@ impl EditorUi {
         if WORKSPACES[self.workspace].name == DATA_WORKSPACE {
             return;
         }
-        // В «Интерфейсе» Ctrl+Z, Delete и копия — про экран (файл .rui), не про сцену.
-        if WORKSPACES[self.workspace].name == UI_WORKSPACE {
-            if ctx.egui_wants_keyboard_input() {
-                return;
-            }
-            let (redo, undo, del, dup) = ctx.input_mut(|i| {
-                let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
-                    || i.consume_key(Modifiers::COMMAND, Key::Y);
-                (
-                    redo,
-                    i.consume_key(Modifiers::COMMAND, Key::Z),
-                    i.consume_key(Modifiers::NONE, Key::Delete),
-                    i.consume_key(Modifiers::COMMAND, Key::D),
-                )
-            });
-            self.screens.shortcut(undo, redo, del, dup);
+        // Вкладка с панелями забирает свои клавиши правки сама («Интерфейс»: Ctrl+Z, Delete
+        // и копия — про экран, файл .rui, а не про сцену).
+        let name = WORKSPACES[self.workspace].name;
+        if let Some(tool) = self.tool_mut(name).filter(|t| t.panels())
+            && tool.keys(ctx)
+        {
             return;
         }
         let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
@@ -3290,12 +3282,12 @@ impl EditorUi {
         // Справа налево: последняя кнопка в коде — левая на экране.
         match play {
             // «Интерфейс»: «Симуляция» оживляет экран, а не уровень (И.11к).
-            PlayState::Edit if self.in_ui_screens() && self.screens.live() => {
+            PlayState::Edit if self.in_ui_screens() && self.screen_tool().live() => {
                 if icon_button(ui, Icon::Stop, "Стоп", false)
                     .on_hover_text("Вернуться к правке экрана (Esc)")
                     .clicked()
                 {
-                    self.screens.set_live(false);
+                    self.screen_tool().set_live(false);
                 }
             }
             PlayState::Edit if self.in_ui_screens() => {
@@ -3310,7 +3302,7 @@ impl EditorUi {
                     )
                     .clicked()
                 {
-                    self.screens.set_live(true);
+                    self.screen_tool().set_live(true);
                     // Внизу сразу видна «Консоль».
                     let ws = &WORKSPACES[self.workspace];
                     if let Some(i) = ws
@@ -3397,27 +3389,24 @@ impl EditorUi {
     /// Одна область: строка вкладок и открытая вкладка.
     fn area(&mut self, ui: &mut Ui, ws: &Workspace, side: Side, info: &Info) {
         let tabs = ws.tabs(side);
+        let badges: Vec<Option<usize>> = tabs
+            .iter()
+            .map(|t| self.tool(ws.name).and_then(|tool| tool.badge(*t)))
+            .collect();
         let active = &mut self.tabs[self.workspace][side.index()];
         if *active >= tabs.len() {
             *active = 0;
         }
-        let badges: Vec<Option<usize>> = tabs
-            .iter()
-            .map(|t| match t {
-                Tab::UiDebug => Some(self.screens.problem_count()),
-                _ => None,
-            })
-            .collect();
         let bottom = side == Side::Bottom;
-        let closed = &mut self.bottom_closed[self.workspace];
-        let fold = bottom.then_some(*closed);
+        let fold = bottom.then_some(self.bottom_closed[self.workspace]);
         let (picked, strip) = tab_strip(ui, tabs, active, &badges, fold);
-        // «Экран» слева: «Открыть», «Создать», «Импорт» и «Добавить блок» — справа в строке
-        // вкладки, как в Figma.
-        if tabs.get(*active) == Some(&Tab::UiScreens) {
-            self.screens.header(ui, strip);
+        // Значки справа в строке вкладок — у вкладки с панелями свои.
+        let open = tabs.get(*active).copied();
+        if let (Some(tab), Some(tool)) = (open, self.tool_mut(ws.name)) {
+            tool.panel_header(ui, tab, strip);
         }
         let active = &mut self.tabs[self.workspace][side.index()];
+        let closed = &mut self.bottom_closed[self.workspace];
         if let Some(i) = picked {
             // Внизу щелчок по открытой вкладке сворачивает область, по любой — разворачивает.
             if bottom {
@@ -3430,6 +3419,12 @@ impl EditorUi {
         }
         let tab = tabs[self.tabs[self.workspace][side.index()]];
         Frame::NONE.inner_margin(PAD_PANEL).show(ui, |ui| {
+            // Свои вкладки вкладки с панелями («Интерфейс») — у неё.
+            if let Some(tool) = self.tool_mut(ws.name)
+                && tool.panel(ui, tab)
+            {
+                return;
+            }
             // Ассеты прокручивают дерево и плитки сами, профайлер раскладывается в колонки
             // по месту и прокрутки не имеет.
             match tab {
@@ -3440,11 +3435,6 @@ impl EditorUi {
                     return;
                 }
                 Tab::Profiler => return profiler(ui, info, &self.frames),
-                // Свойства «Интерфейса» прокручиваются сами, настройки просмотра под ними
-                // стоят на месте.
-                Tab::UiProps => return self.screens.props(ui),
-                Tab::UiLogic => return self.screens.logic(ui),
-                Tab::UiDebug => return self.screens.debugger(ui),
                 // Редактор кода прокручивает текст сам.
                 Tab::ScriptText => {
                     if !self.code_view(ui) {
@@ -3475,8 +3465,12 @@ impl EditorUi {
                     Tab::Hierarchy => self.hierarchy(ui, info),
                     Tab::Inspector => self.inspector(ui, info),
                     Tab::Console => console(ui, &self.log, self.log_filter),
-                    Tab::Assets | Tab::Profiler | Tab::UiProps | Tab::UiLogic | Tab::UiDebug => {}
-                    Tab::UiScreens => self.screens.list(ui),
+                    Tab::Assets
+                    | Tab::Profiler
+                    | Tab::UiProps
+                    | Tab::UiLogic
+                    | Tab::UiDebug
+                    | Tab::UiScreens => {}
                     Tab::Scripts => {
                         let open = self.code.as_ref().map(|c| c.path.clone());
                         let mut select = None;
@@ -4020,19 +4014,18 @@ impl EditorUi {
         // «Интерфейс» показывает экран игры, даже когда открыт 3D-уровень или модель:
         // иначе в окне был уровень, а панели писали «Проект не открыт».
         let project = self.explorer.project().map(Path::to_path_buf);
-        self.screens.warm(project.as_deref());
-        if WORKSPACES[self.workspace].name == UI_WORKSPACE {
-            // Экран игры отдельно от уровня (на ровном фоне, в рамке размера окна) или
-            // поверх него: щелчок выбирает блок, камера стоит.
-            let full = ui.max_rect();
-            let rect = self.screens.frame_rect(ui, full);
-            self.viewport = Some(rect);
+        for name in TOOLS {
+            if let Some(tool) = self.tool_mut(name) {
+                tool.warm(project.as_deref());
+            }
+        }
+        let name = WORKSPACES[self.workspace].name;
+        if let Some(tool) = self.tool_mut(name).filter(|t| t.panels()) {
+            tool.sync(project.as_deref());
+            let requests = tool.draw(ui);
+            self.viewport = tool.viewport();
             self.viewport_hovered = false;
-            self.screens.sync(project.as_deref());
-            let ppp = ui.ctx().pixels_per_point();
-            self.screens.view(ui, rect, ppp);
-            let said = self.screens.take_said();
-            self.push_log(said);
+            self.handle_requests(requests);
             return;
         }
         if let Some(shape) = &info.shape {
