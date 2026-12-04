@@ -289,7 +289,11 @@ impl WindowRenderer {
         renderer.create_frames()?;
         renderer.resources = Some(GpuResources::new(&renderer.ctx)?);
         renderer.timer = GpuTimer::new(&renderer.ctx, FRAMES_IN_FLIGHT)?;
-        renderer.recreate_swapchain(game, size)?;
+        renderer.recreate_swapchain(size)?;
+        if let Some(demo) = renderer.demo.as_mut() {
+            demo.load_files(game, &renderer.files);
+            demo.use_threads(game);
+        }
         tracing::info!(
             "Вывод в окно: {}×{}, формат {:?}, режим показа {:?}",
             renderer.extent.width,
@@ -1073,13 +1077,39 @@ impl WindowRenderer {
         }
     }
 
+    /// Что кадру в момент `time` нужно от игры (шаг Д.7г). Хозяин берёт это у игры
+    /// ([`crate::GamePort::world`], фигуры кладутся в [`Self::shapes_mut`]) и отдаёт в
+    /// [`Self::render`] — сама графика игру в кадре не зовёт.
+    pub fn world_ask(&mut self, time: f32) -> crate::WorldAsk {
+        let frozen = self.view_rect().is_some() && self.backdrop.is_some();
+        let scene = self.scene;
+        match self.demo.as_mut() {
+            Some(demo) => crate::WorldAsk {
+                freeze_if_idle: frozen && !demo.loading_busy(),
+                ..demo.world_ask(scene, time)
+            },
+            None => crate::WorldAsk::default(),
+        }
+    }
+
+    /// Набор фигур графики: в него игра кладёт формы мира. `None` — кадр ещё не готов.
+    pub fn shapes_mut(&mut self) -> Option<&mut reyvec_vector::ShapeLibrary> {
+        self.demo.as_mut().map(Demo::shapes_mut)
+    }
+
+    /// Рисует кадр в момент `time`; `world` — мир к кадру, взятый у игры по
+    /// [`Self::world_ask`].
     pub fn render(
         &mut self,
-        game: &mut dyn crate::GamePort,
         size: [u32; 2],
         time: f32,
+        world: crate::WorldFeed,
         ui: Option<UiFrame>,
     ) -> Result<FrameStatus, GpuError> {
+        let mut world = world;
+        if let Some(demo) = self.demo.as_mut() {
+            demo.accept_world(world.accepted.take(), world.last_load.take());
+        }
         let mut ui = ui;
         if let Some(ui) = ui.as_mut() {
             self.ui_textures
@@ -1089,7 +1119,7 @@ impl WindowRenderer {
         if size[0] == 0 || size[1] == 0 {
             return Ok(FrameStatus::Skipped);
         }
-        if self.needs_recreate && !self.recreate_swapchain(game, size)? {
+        if self.needs_recreate && !self.recreate_swapchain(size)? {
             return Ok(FrameStatus::Skipped);
         }
         self.apply_settings();
@@ -1235,7 +1265,8 @@ impl WindowRenderer {
             // уровень грузится в фоне, кадр готовится: загрузка не встаёт.
             let scene_frozen = view_rect.is_some()
                 && self.backdrop.is_some()
-                && !self.demo.as_ref().is_some_and(|d| d.loading_busy(game));
+                && !world.loading
+                && !self.demo.as_ref().is_some_and(Demo::loading_busy);
             if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_mut()) {
                 let data = (!scene_frozen).then(|| {
                     demo.prepare(
@@ -1246,7 +1277,7 @@ impl WindowRenderer {
                         time,
                         shader_error,
                         self.scene,
-                        game,
+                        world,
                     )
                 });
                 let demo = &*demo;
@@ -1468,11 +1499,7 @@ impl WindowRenderer {
     }
 
     /// Пересоздаёт swapchain под текущий размер окна. `false`, если окно свёрнуто.
-    fn recreate_swapchain(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        size: [u32; 2],
-    ) -> Result<bool, GpuError> {
+    fn recreate_swapchain(&mut self, size: [u32; 2]) -> Result<bool, GpuError> {
         let pd = self.ctx.physical;
         // SAFETY: поверхность и видеокарта из одного экземпляра.
         let (caps, formats, modes) = unsafe {
@@ -1606,11 +1633,7 @@ impl WindowRenderer {
                         format.format,
                         FRAMES_IN_FLIGHT,
                         &self.files,
-                        game,
                     )?);
-                    if let Some(demo) = self.demo.as_mut() {
-                        demo.use_threads(game);
-                    }
                     // Новый кадр: настройки применятся все в начале рисования.
                     self.applied = None;
                     self.ui = Some(UiRenderer::new(

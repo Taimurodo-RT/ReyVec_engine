@@ -1,15 +1,16 @@
 //! Игра у хозяина (шаг Д.3в, `docs/engine-modules.md`): мир 2D-сцены «из файла» и сцены
 //! «3D» живёт здесь, а не в графике.
 //!
-//! Графика (`reyvec-gpu`) видит игру только через розетку [`GamePort`]: берёт снимок к
-//! кадру, места тел и просит загрузить файл сцены. Всё остальное — ввод, пауза, консоль,
-//! отладочный показ, ошибки файлов — программа делает с игрой напрямую, через
-//! [`GameHost`].
+//! Графика (`reyvec-gpu`) в кадре игру не зовёт (Д.7г): перед кадром программа
+//! спрашивает её, что нужно, берёт это у игры ([`GameHost::feed`]) и отдаёт в кадр.
+//! Розетку [`GamePort`] графика видит только в командах программы: загрузить файл сцены,
+//! взрыв, человечек, кнопка. Всё остальное — ввод, пауза, консоль, отладочный показ,
+//! ошибки файлов — программа делает с игрой напрямую, через [`GameHost`].
 
 use std::path::Path;
 use std::sync::Arc;
 
-use reyvec_gpu::{GamePort, PlayerStats, SPACE_DEBUG_RADIUS, WindowRenderer};
+use reyvec_gpu::{GamePort, PlayerStats, SPACE_DEBUG_RADIUS, WindowRenderer, WorldFeed};
 use reyvec_scene::space_physics::{Event3, SpaceDebug, SpacePhysicsStats};
 use reyvec_scene::{
     Accepted, Game2d, Game3d, PlayScript, PlayStep, Scene, SceneLoadTime, SceneLogic,
@@ -29,6 +30,17 @@ pub struct GameHost {
 impl GameHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Мир к кадру в момент `time`: то, что графика просит
+    /// ([`WindowRenderer::world_ask`]), взятое у игры. Отдаётся в
+    /// [`WindowRenderer::render`].
+    pub fn feed(&mut self, renderer: &mut WindowRenderer, time: f32) -> WorldFeed {
+        let ask = renderer.world_ask(time);
+        match renderer.shapes_mut() {
+            Some(library) => self.world(&ask, library),
+            None => WorldFeed::default(),
+        }
     }
 
     /// Поток логики 2D-сцены (консоль разработчика, 6.11).

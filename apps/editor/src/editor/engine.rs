@@ -115,7 +115,8 @@ impl EditorEngine {
         time: f32,
         ui: Option<UiFrame>,
     ) -> Result<FrameStatus, GpuError> {
-        self.renderer.render(&mut self.game, size, time, ui)
+        let world = self.game.feed(&mut self.renderer, time);
+        self.renderer.render(size, time, world, ui)
     }
 
     /// Попросить снимок кадра: следующий нарисованный кадр (с панелью, как на экране)

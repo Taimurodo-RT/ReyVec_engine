@@ -1180,7 +1180,6 @@ impl Demo {
         format: vk::Format,
         frames_in_flight: usize,
         files: &UserFiles,
-        game: &mut dyn crate::GamePort,
     ) -> Result<Self, GpuError> {
         let checker = res.create_texture_rgba8(
             ctx,
@@ -1464,16 +1463,6 @@ impl Demo {
                 space: reyvec_sdf::SpaceScene::default(),
             },
         };
-        let (text, dir) = files.scene_text(game);
-        demo.set_scene_file(game, text, dir);
-        demo.set_space_file(
-            game,
-            files
-                .space
-                .as_deref()
-                .unwrap_or(reyvec_sdf::space_file::EXAMPLE),
-            files.space_dir.as_deref(),
-        );
         // Если что-то не соберётся, Drop не нужен: destroy() убирает null-конвейеры спокойно.
         let built = (|| {
             demo.basic.triangle = build(
@@ -1755,6 +1744,21 @@ impl Demo {
                 Err(e)
             }
         }
+    }
+
+    /// Первые файлы сцен (из `files` или примеры): хозяин зовёт сразу после
+    /// [`Self::new`], игра принимает их миры.
+    pub fn load_files(&mut self, game: &mut dyn crate::GamePort, files: &UserFiles) {
+        let (text, dir) = files.scene_text(game);
+        self.set_scene_file(game, text, dir);
+        self.set_space_file(
+            game,
+            files
+                .space
+                .as_deref()
+                .unwrap_or(reyvec_sdf::space_file::EXAMPLE),
+            files.space_dir.as_deref(),
+        );
     }
 
     /// Читает текст файла сцены для сцены «из файла». Если в нём ошибка, остаётся прошлая
@@ -3242,15 +3246,24 @@ impl Demo {
         }
     }
 
-    /// Забирает готовое из потоков загрузки: новый мир сцены из файла, фигуры картины
-    /// и уровней детализации.
-    fn poll_loading(&mut self, game: &mut dyn crate::GamePort) {
-        if let Some(accepted) = game.poll(&mut self.vector2d.vector_demo.library) {
+    /// Новый мир сцены из файла, который хозяин забрал у игры из потока загрузки
+    /// ([`crate::WorldFeed::accepted`]). Зовётся до кадра, даже если кадр не рисуется:
+    /// иначе поле 2.5D-вида не узнало бы о другом уровне.
+    pub fn accept_world(
+        &mut self,
+        accepted: Option<reyvec_frame::Accepted>,
+        last_load: Option<reyvec_frame::SceneLoadTime>,
+    ) {
+        if let Some(accepted) = accepted {
             self.on_accepted(accepted);
-            if let Some(load) = game.last_load() {
+            if let Some(load) = last_load {
                 self.loading.note_scene(load);
             }
         }
+    }
+
+    /// Забирает готовое из потоков загрузки: фигуры картины и уровней детализации.
+    fn poll_loading(&mut self) {
         self.loading.poll(&mut self.vector2d.vector_demo.library);
         // Память удалённых фигур (старая картина, ненужные формы сцены) освобождается
         // в потоке загрузки.
@@ -3335,10 +3348,14 @@ impl Demo {
     /// Мир сцены из файла к моменту `time`; шаги по сценарию дают частицы: каждый шаг —
     /// свой шаг расчёта на видеокарте, иначе в кадре через секунду не было бы ни полёта,
     /// ни отскока.
-    fn update_game(&mut self, game: &mut dyn crate::GamePort, time: f32) {
-        let steps = game.update(time, &mut self.vector2d.vector_demo.library);
-        self.scene = game.scene();
-        self.playing = game.playing();
+    fn take_flat(
+        &mut self,
+        scene: std::sync::Arc<reyvec_frame::Scene>,
+        steps: Vec<reyvec_frame::PlayStep>,
+        playing: bool,
+    ) {
+        self.scene = scene;
+        self.playing = playing;
         for step in steps {
             let mut emitted = event_particles(&step.events, &mut self.event_cursor);
             if self.particles2d.fountain {
@@ -4177,12 +4194,15 @@ impl Demo {
         extent: vk::Extent2D,
         time: f32,
         scene: DemoScene,
-        game: &mut dyn crate::GamePort,
+        world: crate::WorldFeed,
     ) -> Result<(), GpuError> {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
-        if scene == DemoScene::File && game.playing() {
+        if scene == DemoScene::File
+            && world.playing
+            && let Some(flat) = world.scene
+        {
             // По сценарию: детали нужны там, где герой будет в момент кадра.
-            self.update_game(game, time);
+            self.take_flat(flat, world.steps, true);
             self.follow_player(time);
         }
         let items = self.scene_items(scene, time, aspect);
@@ -4203,9 +4223,30 @@ impl Demo {
             .upload(ctx, res, &self.vector2d.vector_demo.library)
     }
 
-    /// Уровень ещё грузится в фоне (кадр нужен, чтобы забирать готовое).
-    pub fn loading_busy(&self, game: &dyn crate::GamePort) -> bool {
-        self.loading.busy() || game.loading()
+    /// Картина или уровни детализации ещё грузятся в фоне (кадр нужен, чтобы забирать
+    /// готовое). Мир сцены грузит игра: её [`crate::WorldFeed::loading`].
+    pub fn loading_busy(&self) -> bool {
+        self.loading.busy()
+    }
+
+    /// Что кадру сцены `scene` в момент `time` нужно от игры (шаг Д.7г): хозяин берёт
+    /// это у игры ([`crate::GamePort::world`]) и отдаёт в [`Self::prepare`].
+    pub fn world_ask(&mut self, scene: DemoScene, time: f32) -> crate::WorldAsk {
+        let level = scene == DemoScene::File && self.level25d.level_view;
+        crate::WorldAsk {
+            time,
+            poll: self.loading.is_background(),
+            flat: scene == DemoScene::File,
+            // Пока копит эталон 3D, сцена стоит (то же время берёт и кадр).
+            space_time: (scene == DemoScene::Space && !level)
+                .then(|| self.space3d.path_ref.time(time)),
+            freeze_if_idle: false,
+        }
+    }
+
+    /// Набор фигур: в него игра кладёт формы мира, когда грузит файл или шагает.
+    pub fn shapes_mut(&mut self) -> &mut reyvec_vector::ShapeLibrary {
+        &mut self.vector2d.vector_demo.library
     }
 
     /// Готовит данные кадра: пишет спрайты в буфер `slot` (номер кадра в работе).
@@ -4220,17 +4261,28 @@ impl Demo {
         time: f32,
         shader_error: bool,
         scene: DemoScene,
-        game: &mut dyn crate::GamePort,
+        world: crate::WorldFeed,
     ) -> FrameData {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
         // Буфер кусков прошлого кадра уже отдан на удаление.
         self.level25d.level_patch = None;
+        // Новый мир уже принят до кадра (`accept_world`); здесь — шаги и места тел.
+        self.accept_world(world.accepted, world.last_load);
+        let crate::WorldFeed {
+            scene: flat,
+            steps,
+            playing,
+            space: mut space_motion,
+            ..
+        } = world;
         if self.loading.is_background() {
             let _zone = crate::cpu_zone!("готовое из загрузки");
-            self.poll_loading(game);
+            self.poll_loading();
         }
         if scene == DemoScene::File {
-            self.update_game(game, time);
+            if let Some(flat) = flat {
+                self.take_flat(flat, steps, playing);
+            }
             self.follow_player(time);
         }
         // 2.5D-вид (7.9): мир уровня обновлён как обычно, а рисуется он объёмом — дальше
@@ -4428,7 +4480,7 @@ impl Demo {
                 });
                 // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр и
                 // замедление — тоже. Здесь только места между двумя шагами.
-                let frame = match game.space_motion(time) {
+                let frame = match space_motion.take() {
                     Some(game) => {
                         // Правки земли из скриптов (10.17): поток уже перестроил свою
                         // физику, рисование повторяет их у себя.

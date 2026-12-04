@@ -1166,7 +1166,9 @@ impl App {
         if let Err(e) = renderer.set_world_ui(&list) {
             tracing::warn!("экраны в мире не загрузились на видеокарту: {e}");
         }
-        match renderer.render(&mut self.game, [size.width, size.height], time, ui) {
+        // Мир к кадру (Д.7г): графика говорит, что ей нужно, программа берёт это у игры.
+        let world = self.game.feed(renderer, time);
+        match renderer.render([size.width, size.height], time, world, ui) {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
                 if let Some(image) = renderer.take_snapshot()
