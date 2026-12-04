@@ -15,8 +15,13 @@ use reyvec_scene::space_physics::{Event3, SpaceDebug, SpacePhysicsStats};
 use reyvec_scene::{
     Accepted, Game2d, Game3d, PlayScript, PlayStep, Scene, SceneLoadTime, SceneLogic,
 };
-use reyvec_sdf::{SpaceMotion, SpaceScene, TerrainEdit};
+use reyvec_sdf::{SpaceMotion, SpaceScene};
 use reyvec_vector::ShapeLibrary;
+
+/// Пример 2D-сцены, когда своего файла нет: «первая комната».
+fn example() -> (&'static str, &'static Path) {
+    (reyvec_scene::EXAMPLE, Path::new(reyvec_scene::EXAMPLE_DIR))
+}
 
 /// Игра программы: 2D-сцена «из файла» и сцена «3D».
 #[derive(Default)]
@@ -68,10 +73,132 @@ impl GameHost {
         self.space.stats()
     }
 
+    /// Первые файлы сцен из настроек окна (или примеры) и потоки: зовётся сразу после
+    /// [`WindowRenderer::new`]. Файлы читает игра, графика получает готовое (Д.7в).
+    pub fn start(&mut self, renderer: &mut WindowRenderer) {
+        let files = renderer.files().clone();
+        let (text, dir) = files.scene_text(example());
+        self.load_scene(renderer, text, dir, false);
+        let (text, dir) = files.space_text();
+        if let Some(space) = self.space.load(text, dir) {
+            renderer.set_space(space);
+        }
+        // Окно: файл сцены режется в потоке загрузки, логика шагает в своём потоке.
+        renderer.use_threads();
+        if let Some(library) = renderer.shapes_mut() {
+            self.flat.use_threads(library);
+        }
+    }
+
+    fn load_scene(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        text: &str,
+        dir: Option<&Path>,
+        switch: bool,
+    ) {
+        let Some(library) = renderer.shapes_mut() else {
+            return;
+        };
+        let accepted = if switch {
+            self.flat.switch_file(text, dir, library)
+        } else {
+            self.flat.set_file(text, dir, library)
+        };
+        renderer.accept_world(accepted);
+    }
+
+    /// Новый текст файла 2D-сцены (после сохранения файла). Ошибка — в
+    /// [`Self::scene_error`], рисуется прошлая сцена.
+    pub fn set_scene_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
+        renderer.note_scene_file(text);
+        let dir = renderer.files().scene_dir.clone();
+        self.load_scene(renderer, text, dir.as_deref(), false);
+    }
+
+    /// Другой файл 2D-сцены той же папки (N, 6.13): герой встаёт на место из нового
+    /// файла.
+    pub fn switch_scene_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
+        renderer.note_scene_file(text);
+        let dir = renderer.files().scene_dir.clone();
+        self.load_scene(renderer, text, dir.as_deref(), true);
+    }
+
+    /// Новый текст файла сцены «3D» (после сохранения файла). Ошибка — в
+    /// [`Self::space_error`], рисуется прошлая сцена.
+    pub fn set_space_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
+        renderer.note_space_file(text);
+        let dir = renderer.files().space_dir.clone();
+        if let Some(space) = self.space.load(text, dir.as_deref()) {
+            renderer.set_space(space);
+        }
+    }
+
+    /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
+    /// редактор показывает модель формы на подставке (М.2).
+    pub fn set_space_file_in(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        text: &str,
+        dir: Option<std::path::PathBuf>,
+    ) {
+        renderer.set_space_dir(dir);
+        self.set_space_file(renderer, text);
+    }
+
+    /// Взрыв в сцене «3D» перед камерой (9.15, Y), с воронкой, если взгляд встретил
+    /// землю (10.17). Сколько тел задело; `None` — в сцене нет ни физики, ни земли.
+    pub fn space_blast(&mut self, renderer: &mut WindowRenderer) -> Option<usize> {
+        let spot = renderer.space_blast_spot()?;
+        let Some(crater) = spot.crater else {
+            return self.space.blast(spot.at, spot.radius, spot.speed);
+        };
+        if renderer.space_edit_terrain(&crater) {
+            self.space.edit_terrain(crater);
+        }
+        Some(
+            self.space
+                .blast(spot.at, spot.radius, spot.speed)
+                .unwrap_or(0),
+        )
+    }
+
+    /// Мир столкновений сцены «3D» есть: сцене без тел он строится по запросу.
+    fn space_ensure(&mut self, renderer: &WindowRenderer) -> Result<(), String> {
+        let space = renderer
+            .space_scene()
+            .ok_or_else(|| "сцена не готова".to_string())?;
+        self.space.ensure(space, renderer.space_time())
+    }
+
+    /// Человечек в сцене «3D» (9.17, U): встать там, где камера, или уйти в полёт.
+    /// `Ok(true)` — ходим; ошибка — мир столкновений не построился.
+    pub fn space_walk_toggle(&mut self, renderer: &WindowRenderer) -> Result<bool, String> {
+        if self.space.walking() {
+            self.space.stop_walk();
+            return Ok(false);
+        }
+        self.space_ensure(renderer)?;
+        self.space
+            .start_walk(renderer.space_camera().eye.to_array());
+        Ok(true)
+    }
+
+    /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
+    pub fn space_press(&mut self, renderer: &WindowRenderer) -> Option<String> {
+        let c = renderer.space_camera();
+        self.space.press(c.eye.to_array(), c.forward().to_array())
+    }
+
+    /// Где глаза человечка (9.17); `None` — не ходим.
+    pub fn space_walker_eye(&self, renderer: &WindowRenderer) -> Option<[f32; 3]> {
+        self.space.walker_eye(renderer.space_time()?)
+    }
+
     /// Отладочный показ сцены «3D» (9.19) около камеры; сцене без тел мир столкновений
     /// строится при первом вызове.
     pub fn space_debug(&mut self, renderer: &mut WindowRenderer) -> Result<SpaceDebug, String> {
-        renderer.space_ensure_physics(self)?;
+        self.space_ensure(renderer)?;
         let eye = renderer.space_camera().eye.to_array();
         self.space.debug_view(eye, SPACE_DEBUG_RADIUS)
     }
@@ -89,7 +216,7 @@ impl GameHost {
 
 impl GamePort for GameHost {
     fn example_file(&self) -> (&'static str, &'static Path) {
-        (reyvec_scene::EXAMPLE, Path::new(reyvec_scene::EXAMPLE_DIR))
+        example()
     }
     fn set_play(&mut self, script: PlayScript) {
         self.flat.set_play(script);
@@ -101,17 +228,6 @@ impl GamePort for GameHost {
         library: &mut ShapeLibrary,
     ) -> Option<Accepted> {
         self.flat.set_file(text, dir, library)
-    }
-    fn switch_file(
-        &mut self,
-        text: &str,
-        dir: Option<&Path>,
-        library: &mut ShapeLibrary,
-    ) -> Option<Accepted> {
-        self.flat.switch_file(text, dir, library)
-    }
-    fn use_threads(&mut self, library: &ShapeLibrary) {
-        self.flat.use_threads(library);
     }
     fn poll(&mut self, library: &mut ShapeLibrary) -> Option<Accepted> {
         self.flat.poll(library)
@@ -131,38 +247,11 @@ impl GamePort for GameHost {
     fn playing(&self) -> bool {
         self.flat.playing()
     }
-    fn space_accept(&mut self, space: &SpaceScene) -> bool {
-        self.space.accept(space)
-    }
-    fn space_reject(&mut self, error: String) {
-        self.space.reject(error);
-    }
     fn space_motion(&mut self, time: f32) -> Option<SpaceMotion> {
         self.space.frame(time)
     }
-    fn space_ensure(&mut self, space: &SpaceScene, time: Option<f32>) -> Result<(), String> {
-        self.space.ensure(space, time)
-    }
-    fn space_blast(&mut self, at: [f32; 3], radius: f32, speed: f32) -> Option<usize> {
-        self.space.blast(at, radius, speed)
-    }
-    fn space_edit_terrain(&mut self, edit: TerrainEdit) {
-        self.space.edit_terrain(edit);
-    }
-    fn space_walking(&self) -> bool {
-        self.space.walking()
-    }
-    fn space_start_walk(&mut self, eye: [f32; 3]) {
-        self.space.start_walk(eye);
-    }
-    fn space_stop_walk(&mut self) {
-        self.space.stop_walk();
-    }
-    fn space_press(&mut self, eye: [f32; 3], dir: [f32; 3]) -> Option<String> {
-        self.space.press(eye, dir)
-    }
-    fn space_walker_eye(&self, time: f32) -> Option<[f32; 3]> {
-        self.space.walker_eye(time)
+    fn space_load(&mut self, text: &str, dir: Option<&Path>) -> Option<SpaceScene> {
+        self.space.load(text, dir)
     }
 }
 

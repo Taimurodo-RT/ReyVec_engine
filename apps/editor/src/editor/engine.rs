@@ -44,8 +44,8 @@ impl EditorEngine {
                 hot_reload: false,
                 files,
             },
-            &mut game,
         )?;
+        game.start(&mut renderer);
         renderer.set_scene(DemoScene::File);
         let msaa = renderer.msaa_default();
         renderer.set_msaa(msaa);
@@ -186,7 +186,7 @@ impl EditorEngine {
 
     /// Папка, от которой считаются пути сцены «из файла» (скрипты, картинки): редактор
     /// открывает сцену из другой папки проекта. Действует со следующего
-    /// [`WindowRenderer::switch_scene_file`] или [`WindowRenderer::set_scene_file`].
+    /// [`GameHost::switch_scene_file`] или [`GameHost::set_scene_file`].
     pub(crate) fn set_scene_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.renderer.set_scene_dir(dir)
     }
@@ -194,7 +194,7 @@ impl EditorEngine {
     /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
     /// ошибка, рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::scene_error`].
     pub(crate) fn set_scene_file(&mut self, text: &str) {
-        self.renderer.set_scene_file(&mut self.game, text)
+        self.game.set_scene_file(&mut self.renderer, text)
     }
 
     /// Переключает сцену песочницы со следующего кадра.
@@ -209,9 +209,9 @@ impl EditorEngine {
 
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
     /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
-    /// [`WindowRenderer::set_space_file`].
+    /// [`GameHost::set_space_file`].
     pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
-        self.renderer.set_space_file_in(&mut self.game, text, dir)
+        self.game.set_space_file_in(&mut self.renderer, text, dir)
     }
 
     /// Меняет разрешение сцены «3D» со следующего кадра.
@@ -255,7 +255,7 @@ impl EditorEngine {
     /// Другой файл сцены той же папки (N в сцене из файла, 6.13): персонаж встаёт на
     /// место из нового файла.
     pub(crate) fn switch_scene_file(&mut self, text: &str) {
-        self.renderer.switch_scene_file(&mut self.game, text)
+        self.game.switch_scene_file(&mut self.renderer, text)
     }
 
     /// Готовый снимок кадра, если он есть (каждый снимок отдаётся один раз).

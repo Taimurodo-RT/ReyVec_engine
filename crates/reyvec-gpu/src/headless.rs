@@ -440,9 +440,20 @@ fn render(
         )?);
         // Шахматка меняет клетки со временем: загружаем ту, что нужна в момент scene.time.
         if let (Some(demo), Some(gpu)) = (r.demo.as_mut(), r.gpu.as_mut()) {
-            demo.load_files(game, &scene.files);
+            // Первые файлы сцен: их читает игра, графика берёт готовое.
+            let (text, dir) = scene.files.scene_text(game.example_file());
+            let accepted = game.set_file(text, dir, demo.shapes_mut());
+            demo.accept_world(accepted, None);
+            let (text, dir) = scene.files.space_text();
+            if let Some(space) = game.space_load(text, dir) {
+                demo.set_space(space);
+            }
             if let Some(play) = play {
-                demo.set_play(game, play.clone());
+                demo.set_fountain(play.fountain);
+                game.set_play(reyvec_frame::PlayScript {
+                    start: play.start,
+                    inputs: play.inputs.clone(),
+                });
             }
             demo.update(ctx, gpu, scene.time)?;
             demo.set_msaa(ctx, gpu, &ShaderLibrary::new(false), scene.msaa)?;

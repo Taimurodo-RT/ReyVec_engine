@@ -24,6 +24,29 @@ impl Game3d {
         Self::default()
     }
 
+    /// Читает файл сцены «3D» (пути к моделям — от папки `dir`) и принимает его
+    /// ([`Self::accept`]): сцена для рисования, если всё прочлось и физика собралась.
+    /// Иначе `None` (рисуется прежняя), текст ошибки в [`Self::error`]. Шаг Д.7в: файл
+    /// читает мир, графика получает готовую сцену.
+    pub fn load(&mut self, text: &str, dir: Option<&std::path::Path>) -> Option<SpaceScene> {
+        let space = match SpaceScene::parse_in(text, dir) {
+            Ok(space) => space,
+            Err(e) => {
+                self.reject(e);
+                return None;
+            }
+        };
+        tracing::info!(
+            "Сцена 3D из файла: предметов {}, моделей {}",
+            space.object_count(),
+            space.mesh_count()
+        );
+        for note in &space.notes {
+            tracing::info!("Сцена 3D: {note}");
+        }
+        self.accept(&space).then_some(space)
+    }
+
     /// Новая сцена из файла: физика заново, предметы с телом снова на местах из файла.
     /// Ошибка — старая игра остаётся, текст ошибки в [`Self::error`]; вернёт `false`.
     pub fn accept(&mut self, space: &SpaceScene) -> bool {

@@ -261,7 +261,7 @@ impl App {
                 .map_err(|e| AppError::Window(e.to_string()))?,
         );
         let size = window.inner_size();
-        let renderer = WindowRenderer::new(
+        let mut renderer = WindowRenderer::new(
             window.clone(),
             [size.width, size.height],
             &RendererOptions {
@@ -270,8 +270,9 @@ impl App {
                 hot_reload: self.config.hot_reload,
                 files: self.config.files.clone(),
             },
-            &mut self.game,
         )?;
+        // Первые файлы сцен читает игра, графика получает готовое (Д.7в).
+        self.game.start(&mut renderer);
         self.stats.adapter = renderer.adapter().name.clone();
         self.stats.mode = renderer.present_mode_name();
         tracing::info!(
@@ -384,7 +385,7 @@ impl App {
                         }
                         self.space_file_now = Some(i);
                         self.fly.release();
-                        r.set_space_file(&mut self.game, &text);
+                        self.game.set_space_file(r, &text);
                         r.set_scene(DemoScene::Space);
                     }
                     Err(e) => tracing::warn!("Не прочитать {}: {e}", path.display()),
@@ -714,12 +715,12 @@ impl App {
                 _ => {
                     let mut camera = renderer.space_camera();
                     let input = self.fly.take();
-                    if renderer.space_walker_eye(&self.game).is_some() {
+                    if self.game.space_walker_eye(renderer).is_some() {
                         // Ходим (9.17): мышь крутит голову, клавиши ведут человечка, глаза
                         // камеры — его глаза (место с последнего шага физики).
                         let (wish, jump) = crate::fly::walk_wish(&mut camera, &input, dt);
                         self.game.space.walk(wish, jump);
-                        if let Some(eye) = renderer.space_walker_eye(&self.game) {
+                        if let Some(eye) = self.game.space_walker_eye(renderer) {
                             camera.eye = glam::Vec3::from(eye);
                         }
                     } else {
@@ -801,7 +802,7 @@ impl App {
             match watcher.poll() {
                 Some(Ok(text)) => {
                     tracing::info!("Файл сцены сохранён, читаю заново");
-                    renderer.set_scene_file(&mut self.game, &text);
+                    self.game.set_scene_file(renderer, &text);
                 }
                 Some(Err(e)) => tracing::warn!("Файл сцены: {e}"),
                 None => {}
@@ -811,7 +812,7 @@ impl App {
             match watcher.poll() {
                 Some(Ok(text)) => {
                     tracing::info!("Файл сцены 3D сохранён, читаю заново");
-                    renderer.set_space_file(&mut self.game, &text);
+                    self.game.set_space_file(renderer, &text);
                 }
                 Some(Err(e)) => tracing::warn!("Файл сцены 3D: {e}"),
                 None => {}
@@ -1360,12 +1361,12 @@ impl App {
                     && self
                         .renderer
                         .as_ref()
-                        .is_some_and(|r| r.space_walker_eye(&self.game).is_some())
+                        .is_some_and(|r| self.game.space_walker_eye(r).is_some())
                 {
                     if down
                         && !*repeat
                         && let Some(r) = self.renderer.as_mut()
-                        && let Some(name) = r.space_press(&mut self.game)
+                        && let Some(name) = self.game.space_press(r)
                     {
                         self.game_ui.toast(&format!("Нажата «{name}»"), false);
                     }
@@ -1483,7 +1484,7 @@ impl App {
             Err(e) => tracing::warn!("Не удалось следить за файлом {}: {e}", next.display()),
         }
         if let Some(r) = self.renderer.as_mut() {
-            r.switch_scene_file(&mut self.game, &text);
+            self.game.switch_scene_file(r, &text);
             r.set_follow(true);
         }
     }
@@ -1740,7 +1741,7 @@ impl ApplicationHandler for App {
             {
                 // Взрыв в сцене «3D» (9.15): перед камерой.
                 if let Some(r) = self.renderer.as_mut()
-                    && r.space_blast(&mut self.game).is_none()
+                    && self.game.space_blast(r).is_none()
                 {
                     self.game_ui
                         .toast("В этой сцене 3D нет тел физики (body)", true);
@@ -2010,7 +2011,7 @@ impl ApplicationHandler for App {
             {
                 // Человечек в сцене «3D» (9.17): ходить или летать.
                 if let Some(r) = self.renderer.as_mut() {
-                    match r.space_walk_toggle(&mut self.game) {
+                    match self.game.space_walk_toggle(r) {
                         Ok(true) => self.game_ui.toast(crate::fly::WALK_HINT, false),
                         Ok(false) => self.game_ui.toast("Полёт камерой", false),
                         Err(e) => self
