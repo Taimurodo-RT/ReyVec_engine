@@ -121,11 +121,11 @@ impl EditorUi {
     /// Файл глины, которую сейчас лепят: кисть включена, открыта модель (не сцена),
     /// выбрана глиняная деталь.
     pub(super) fn clay_file(&self, shape: &ShapeInfo) -> Option<String> {
-        if !self.clay.on || shape.scene || !shape.preview.is_empty() {
+        if !self.world.clay.on || shape.scene || !shape.preview.is_empty() {
             return None;
         }
         let root = shape_edit::parse(shape.text).ok()?;
-        clay_edit::file_of(shape.text, root.at(&self.shape_selected)?)
+        clay_edit::file_of(shape.text, root.at(&self.world.shape_selected)?)
     }
 
     /// Карточка глины у выбранной детали: у глины — кисть, у остальных — «Превратить».
@@ -143,7 +143,7 @@ impl EditorUi {
             );
         };
         if let Some(file) = clay_edit::file_of(text, part) {
-            let c = &mut self.clay;
+            let c = &mut self.world.clay;
             let mut grow = false;
             card(ui, "Лепка", |ui| {
                 ui.checkbox(&mut c.on, "Лепить кистью").on_hover_text(
@@ -207,7 +207,7 @@ impl EditorUi {
             if grow {
                 self.actions.push(Action::ClayGrow {
                     file,
-                    room: self.clay.room,
+                    room: self.world.clay.room,
                 });
             }
             return;
@@ -216,7 +216,7 @@ impl EditorUi {
             return;
         }
         let mut turn = false;
-        let room = &mut self.clay.room;
+        let room = &mut self.world.clay.room;
         card(ui, "Глина", |ui| {
             room_slider(ui, room);
             turn = ui
@@ -230,7 +230,7 @@ impl EditorUi {
         if turn {
             self.actions.push(Action::ToClay {
                 path: path.to_vec(),
-                room: self.clay.room,
+                room: self.world.clay.room,
             });
         }
     }
@@ -239,7 +239,7 @@ impl EditorUi {
     fn clay_spot(&self, ui: &Ui, shape: &ShapeInfo, file: &str, pos: Pos2) -> Option<Spot> {
         let (o, d) = self.scene_ray(ui, shape, pos);
         let p = shapes::hit(shape.text, shape.hidden, o, d, shape.camera.far)?;
-        let frame = shapes::part_frame(shape.text, &self.shape_selected)?;
+        let frame = shapes::part_frame(shape.text, &self.world.shape_selected)?;
         let brick = clay_edit::brick(file)?;
         let local = frame.inverse().transform_point3(p);
         // Попали не в эту глину, а в другую деталь.
@@ -250,7 +250,7 @@ impl EditorUi {
         Some(Spot {
             model: p,
             local,
-            radius: self.clay.size * brick.0.cell(),
+            radius: self.world.clay.size * brick.0.cell(),
             scale,
         })
     }
@@ -258,8 +258,8 @@ impl EditorUi {
     /// Мышь на подставке, пока лепят. Ответ — мышь занята кистью (выбор и ручки ждут).
     pub(super) fn clay_pointer(&mut self, ui: &Ui, response: &Response, shape: &ShapeInfo) -> bool {
         let Some(file) = self.clay_file(shape) else {
-            if self.clay.stroke {
-                self.clay.stroke = false;
+            if self.world.clay.stroke {
+                self.world.clay.stroke = false;
                 self.actions.push(Action::ClayEnd);
             }
             return false;
@@ -268,7 +268,8 @@ impl EditorUi {
         if response.hovered() && ui.input(|i| i.modifiers.alt) {
             let steps = ui.input(super::wheel_steps);
             if steps != 0.0 {
-                self.clay.size = (self.clay.size * 1.15f32.powf(steps)).clamp(1.5, 16.0);
+                self.world.clay.size =
+                    (self.world.clay.size * 1.15f32.powf(steps)).clamp(1.5, 16.0);
             }
         }
         let held = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
@@ -280,23 +281,24 @@ impl EditorUi {
             self.clay_ring(ui, shape, s);
         }
         if !held {
-            if self.clay.stroke {
-                self.clay.stroke = false;
-                self.clay.last = None;
+            if self.world.clay.stroke {
+                self.world.clay.stroke = false;
+                self.world.clay.last = None;
                 self.actions.push(Action::ClayEnd);
             }
             return spot.is_some();
         }
-        if !self.clay.stroke {
+        if !self.world.clay.stroke {
             // Нажали мимо глины — это не лепка: выбор и ручки как обычно.
             if spot.is_none() {
                 return false;
             }
-            self.clay.stroke = true;
-            self.clay.last = None;
+            self.world.clay.stroke = true;
+            self.world.clay.last = None;
         }
         if let Some(s) = spot {
             let far = self
+                .world
                 .clay
                 .last
                 .is_none_or(|l| (l - s.local).length() > s.radius * 0.3);
@@ -305,22 +307,22 @@ impl EditorUi {
                     if i.modifiers.shift {
                         Brush::Smooth
                     } else if i.modifiers.command {
-                        match self.clay.brush {
+                        match self.world.clay.brush {
                             Brush::Add => Brush::Push,
                             Brush::Push => Brush::Add,
                             Brush::Smooth => Brush::Smooth,
                         }
                     } else {
-                        self.clay.brush
+                        self.world.clay.brush
                     }
                 });
-                self.clay.last = Some(s.local);
+                self.world.clay.last = Some(s.local);
                 self.actions.push(Action::ClayDab(Dab {
                     file,
                     kind,
                     at: s.local,
                     radius: s.radius,
-                    strength: self.clay.strength,
+                    strength: self.world.clay.strength,
                 }));
             }
         }
@@ -352,7 +354,7 @@ impl EditorUi {
             return;
         };
         let r = (e - c).length().max(3.0);
-        let color = match self.clay.brush {
+        let color = match self.world.clay.brush {
             Brush::Add => GOOD,
             Brush::Push => BAD,
             Brush::Smooth => ACCENT,

@@ -376,8 +376,6 @@ pub(crate) struct EditorUi {
     tabs: Vec<[usize; 3]>,
     /// Нижняя область пространства свёрнута до строки вкладок (И.11г).
     bottom_closed: Vec<bool>,
-    selected: Option<Vec<usize>>,
-    open: HashSet<Vec<usize>>,
     log: VecDeque<(Color32, String)>,
     assets: Assets,
     /// Проводник «Ассетов» на всё окно (Э.1).
@@ -396,68 +394,22 @@ pub(crate) struct EditorUi {
     frames: VecDeque<f32>,
     /// Ширина вкладок пространств в прошлом кадре: по ней они ставятся в середину полосы.
     tabs_width: f32,
-    /// Инструменты и ручки окна сцены.
-    vp: Viewport,
-    /// Имя предмета, которое сейчас печатают в инспекторе.
-    name_edit: Option<(Vec<usize>, String)>,
-    /// Закреплённые предметы: мышью в сцене их не выбрать и не сдвинуть.
-    locked: HashSet<Vec<usize>>,
-    /// Поиск в иерархии.
-    search: String,
-    /// Переименование в строке иерархии (F2): путь и текст.
-    renaming: Option<(Vec<usize>, String)>,
-    /// Предмет, который тянут в иерархии.
-    dragging: Option<Vec<usize>>,
-    /// Куда бросят предмет, который тянут в иерархии.
-    drop_target: Option<(Vec<usize>, Drop)>,
-    /// Режим просмотра, метки и закладки камеры.
-    ov: Overlay,
     /// Спросить, сохранить ли правки перед закрытием.
     asking_close: bool,
     /// Открыть этот уровень, когда ответят, что делать с правками сцены (Р.12).
     asking_open: Option<PathBuf>,
-    /// Ещё выбранные, кроме главного (Ctrl+щелчок в иерархии, Shift+щелчок в сцене).
-    more: Vec<Vec<usize>>,
-    /// Инспектор закреплён на этом предмете: выбор других его не меняет.
-    pinned: Option<Vec<usize>>,
-    /// Линейка: откуда и докуда (точки сцены).
-    ruler: Option<([f64; 2], [f64; 2])>,
     /// Какие сообщения показывает консоль.
     log_filter: LogFilter,
-    /// Выбранная часть модели во «Формах» (путь в дереве частей).
-    shape_selected: Vec<usize>,
-    /// Скопированная деталь модели или предмет сцены 3D (текст из файла).
-    shape_clipboard: Option<String>,
     /// Идёт ли игра (из прошлого `draw`): окну сцены 3D, у которого нет `Info`.
     play_now: PlayState,
-    /// Как новая деталь из палитры складывается с выбранной.
-    shape_combine: shape_edit::Combine,
-    /// Свёрнутые части в дереве модели.
-    shape_closed: HashSet<Vec<usize>>,
-    /// Закреплённые части модели: их не правят и не выбирают на подставке.
-    shape_locked: HashSet<Vec<usize>>,
-    /// Тянут стрелку детали на подставке (М.4).
-    gizmo_drag: Option<GizmoDrag>,
-    /// Что делают ручки детали: двигать, повернуть, размер.
-    gizmo_mode: GizmoMode,
-    /// Окно контура выдавливания и выточки (М.5).
-    contour: ContourUi,
-    /// Карточка «Ручки модели» (М.6).
-    params: ParamsUi,
-    /// Имя предмета сцены 3D в поле правки (скобка предмета, текст), М.8.
-    object_name: Option<(usize, String)>,
-    /// Деталь под правой кнопкой: для неё меню на подставке.
-    shape_menu: Option<Vec<usize>>,
-    /// Лампы, материалы и новые предметы сцены 3D (М.8б).
-    space: space::SceneUi,
-    /// Лепка глины (М.9б).
-    clay: clay::ClayUi,
     /// Пространство «Сюжет» (Сю.2).
     story: super::story_ui::StoryUi,
     /// Вкладка «Данные» (Д.1).
     data: super::data_ui::DataUi,
     /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
     screens: super::ui_screens::UiScreens,
+    /// «Мир»: выбор, ручки, камера окна сцены, дерево, модель (К.2д2, `world.rs`).
+    world: world::World,
 }
 
 /// Фильтр консоли.
@@ -494,8 +446,6 @@ impl EditorUi {
             workspace: START_WORKSPACE,
             tabs: vec![[0; 3]; WORKSPACES.len()],
             bottom_closed: WORKSPACES.iter().map(|w| w.name == UI_WORKSPACE).collect(),
-            selected: None,
-            open: HashSet::new(),
             log: VecDeque::new(),
             assets: Assets::scan(project),
             explorer: Explorer::new(project),
@@ -507,39 +457,16 @@ impl EditorUi {
             status: [true; STATUS_ITEMS.len()],
             tabs_width: 0.0,
             frames: VecDeque::new(),
-            vp: Viewport::default(),
-            name_edit: None,
-            locked: HashSet::new(),
-            search: String::new(),
-            renaming: None,
-            dragging: None,
-            drop_target: None,
-            ov: Overlay::default(),
             asking_close: false,
             asking_open: None,
-            more: Vec::new(),
-            pinned: None,
-            ruler: None,
             log_filter: LogFilter::All,
-            shape_selected: Vec::new(),
-            shape_clipboard: None,
             play_now: PlayState::Edit,
-            shape_combine: shape_edit::Combine::Add,
-            shape_closed: HashSet::new(),
-            shape_locked: HashSet::new(),
-            gizmo_drag: None,
-            gizmo_mode: GizmoMode::Move,
-            contour: ContourUi::default(),
-            params: ParamsUi::default(),
-            object_name: None,
-            shape_menu: None,
-            space: space::SceneUi::default(),
-            clay: clay::ClayUi::default(),
             story: super::story_ui::StoryUi::default(),
             data: super::data_ui::DataUi::default(),
             screens: super::ui_screens::UiScreens::default(),
             failed: None,
             last_crash: None,
+            world: world::World::new(),
         }
     }
 
@@ -788,8 +715,9 @@ impl EditorUi {
     /// Что показывать поверх сцены во время игры (Л.7): провода и состояния деталей
     /// (только в «Логике») и формы физики.
     pub(crate) fn debug_wanted(&self) -> (bool, bool) {
-        let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE && self.ov.show.play_logic;
-        (logic, self.ov.show.play_physics && !self.files_shown)
+        let logic =
+            WORKSPACES[self.workspace].name == LOGIC_WORKSPACE && self.world.ov.show.play_logic;
+        (logic, self.world.ov.show.play_physics && !self.files_shown)
     }
 
     /// Открыто пространство «Интерфейс»: движок рисует экран игры в окне просмотра.
@@ -862,46 +790,6 @@ impl EditorUi {
         }
     }
 
-    /// Выбрать предмет (после вставки или переноса).
-    pub(crate) fn select(&mut self, path: Option<Vec<usize>>) {
-        if let Some(p) = &path {
-            for k in 1..p.len() {
-                self.open.insert(p[..k].to_vec());
-            }
-        }
-        self.selected = path;
-        self.more.clear();
-    }
-
-    /// Все выбранные: главный первым.
-    fn selection(&self) -> Vec<Vec<usize>> {
-        self.selected.iter().chain(&self.more).cloned().collect()
-    }
-
-    /// Добавить к выбору или убрать из него (Ctrl/Shift+щелчок).
-    fn toggle_select(&mut self, p: Vec<usize>) {
-        if self.selected.as_ref() == Some(&p) {
-            self.selected = self.more.pop();
-        } else if let Some(i) = self.more.iter().position(|x| *x == p) {
-            self.more.remove(i);
-        } else {
-            if let Some(s) = self.selected.take() {
-                self.more.push(s);
-            }
-            self.selected = Some(p);
-        }
-    }
-
-    /// Предметы добавили, убрали или переставили: старые номера больше не те.
-    pub(crate) fn structure_changed(&mut self) {
-        self.more.clear();
-        self.pinned = None;
-        self.locked.clear();
-        self.open.clear();
-        self.renaming = None;
-        self.name_edit = None;
-    }
-
     /// Всё несохранённое во всех вкладках, строками для окна «Сохранить правки?» (К.1в).
     pub(crate) fn unsaved(&self, info: &Info) -> Vec<String> {
         let mut out = info.unsaved.to_vec();
@@ -949,15 +837,6 @@ impl EditorUi {
     /// Окно просят закрыть, а правки не сохранены.
     pub(crate) fn ask_close(&mut self) {
         self.asking_close = true;
-    }
-
-    /// Файл сцены перечитан: выбранный предмет мог пропасть.
-    pub(crate) fn scene_changed(&mut self, file: Option<&SceneFile>) {
-        if let (Some(path), Some(file)) = (&self.selected, file)
-            && outline::node_at(file, path).is_none()
-        {
-            self.selected = None;
-        }
     }
 
     /// Раскладывает и рисует весь интерфейс.
@@ -1285,166 +1164,7 @@ impl EditorUi {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (redo, undo) = ctx.input_mut(|i| {
-            let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
-                || i.consume_key(Modifiers::COMMAND, Key::Y);
-            (redo, i.consume_key(Modifiers::COMMAND, Key::Z))
-        });
-        if redo {
-            self.actions.push(Action::Redo);
-        } else if undo {
-            self.actions.push(Action::Undo);
-        }
-        // Ctrl+C, X, V приходят от окна событиями «копировать», «вырезать», «вставить».
-        let (copy, cut, paste, dup, del, f2) = ctx.input_mut(|i| {
-            let ev =
-                |i: &egui::InputState, want: fn(&egui::Event) -> bool| i.events.iter().any(want);
-            let paste_text = i.events.iter().find_map(|e| match e {
-                egui::Event::Paste(t) if t.trim_start().starts_with('(') => Some(t.clone()),
-                _ => None,
-            });
-            let copy = ev(i, |e| matches!(e, egui::Event::Copy));
-            let cut = ev(i, |e| matches!(e, egui::Event::Cut));
-            // В буфере Windows картинка, а не текст: окно шлёт «вставить картинку» —
-            // вставляем предмет из своего буфера, как и при чужом тексте.
-            let paste = ev(i, |e| {
-                matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_))
-            });
-            let mut cmd = |key| i.consume_key(Modifiers::COMMAND, key);
-            let (c, x, v, d) = (cmd(Key::C), cmd(Key::X), cmd(Key::V), cmd(Key::D));
-            (
-                copy || c,
-                cut || x,
-                (paste || v).then_some(paste_text),
-                d,
-                i.consume_key(Modifiers::NONE, Key::Delete),
-                i.consume_key(Modifiers::NONE, Key::F2),
-            )
-        });
-        // Во «Формах» клавиши — для деталей модели, а не для предметов сцены.
-        if let Some(shape) = &info.shape {
-            let f = ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::F));
-            // W, E, R — двигать, повернуть, размер (в полёте и с зажатой правой кнопкой эти
-            // буквы ведут камеру).
-            let looking = ctx.input(|i| i.pointer.secondary_down());
-            if !shape.free && !looking {
-                for (key, m) in [
-                    (Key::W, GizmoMode::Move),
-                    (Key::E, GizmoMode::Turn),
-                    (Key::R, GizmoMode::Size),
-                ] {
-                    if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(key)) {
-                        self.gizmo_mode = m;
-                    }
-                }
-            }
-            // Выбрана лампа сцены 3D — Delete убирает её.
-            let del = del && !(shape.scene && self.lamp_delete(shape.text));
-            for (on, cmd) in [
-                (f, PartCmd::Focus),
-                (copy && !cut, PartCmd::Copy),
-                (cut, PartCmd::Cut),
-                (paste.is_some(), PartCmd::Paste),
-                (dup, PartCmd::Duplicate),
-                (del, PartCmd::Remove),
-            ] {
-                if on {
-                    self.shape_command(shape.text, cmd);
-                }
-            }
-            return;
-        }
-        if let Some(text) = paste {
-            self.actions.push(Action::Paste {
-                after: self.selected.clone(),
-                text,
-            });
-        }
-        if let Some(path) = self.selected.clone() {
-            if copy || cut {
-                self.actions.push(Action::Copy {
-                    path: path.clone(),
-                    cut,
-                });
-            }
-            if dup {
-                self.actions.push(Action::Duplicate(path.clone()));
-            }
-            if del {
-                self.actions.push(Action::Delete(path.clone()));
-            }
-            if f2
-                && let Some(file) = info.scene
-                && let Some(n) = outline::node_at(file, &path)
-            {
-                self.renaming = Some((path, n.name.clone()));
-            }
-        }
-        // Ctrl+Shift+G раньше Ctrl+G: иначе её съест более короткое сочетание.
-        let (ungroup, group) = ctx.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::G),
-                i.consume_key(Modifiers::COMMAND, Key::G),
-            )
-        });
-        if ungroup && let Some(p) = self.selected.clone() {
-            self.actions.push(Action::Ungroup(p));
-        } else if group && !self.more.is_empty() {
-            self.actions.push(Action::Group(self.selection()));
-        }
-        let (q, w, e, r, t, f) = ctx.input(|i| {
-            let k = |key| i.modifiers.is_none() && i.key_pressed(key);
-            (
-                k(Key::Q),
-                k(Key::W),
-                k(Key::E),
-                k(Key::R),
-                k(Key::T),
-                k(Key::F),
-            )
-        });
-        for (on, tool) in [
-            (q, Tool::Select),
-            (w, Tool::Move),
-            (e, Tool::Rotate),
-            (r, Tool::Scale),
-            (t, Tool::Measure),
-        ] {
-            if on {
-                self.vp.tool = tool;
-            }
-        }
-        if f {
-            self.focus_selected(info);
-        }
-        // Закладки камеры: Ctrl+цифра — запомнить, цифра — вернуться.
-        const DIGITS: [Key; 9] = [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Num4,
-            Key::Num5,
-            Key::Num6,
-            Key::Num7,
-            Key::Num8,
-            Key::Num9,
-        ];
-        for (k, key) in DIGITS.into_iter().enumerate() {
-            let (save, go) = ctx.input_mut(|i| {
-                (
-                    i.consume_key(Modifiers::COMMAND, key),
-                    i.consume_key(Modifiers::NONE, key),
-                )
-            });
-            if save && let Some(v) = info.view {
-                self.ov.bookmarks[k] = Some((v.center, v.zoom));
-            } else if go && let Some((center, zoom)) = self.ov.bookmarks[k] {
-                self.actions.push(Action::SetCamera { center, zoom });
-            }
-        }
-        if esc && self.vp.drag.is_none() {
-            self.selected = None;
-        }
+        self.world_keys(ctx, info, esc);
     }
 
     /// Числа выбранной части модели (М.3) по сворачиваемым карточкам: размеры, место,
@@ -3089,7 +2809,7 @@ mod tests {
         let ctx = new_ctx();
         let mut ui = EditorUi::new(None);
         let hero = file.nodes.iter().position(|n| n.player.is_some()).unwrap();
-        ui.selected = Some(vec![hero]);
+        ui.world.selected = Some(vec![hero]);
         frame(
             &ctx,
             &mut ui,
@@ -3097,10 +2817,13 @@ mod tests {
             Vec::new(),
         );
         ui.scene_changed(Some(&file));
-        assert_eq!(ui.selected, Some(vec![hero]));
+        assert_eq!(ui.world.selected, Some(vec![hero]));
         let empty = SceneFile::parse("(format: \"reyvec-scene\", version: 1)").unwrap();
         ui.scene_changed(Some(&empty));
-        assert_eq!(ui.selected, None, "пропавший предмет больше не выбран");
+        assert_eq!(
+            ui.world.selected, None,
+            "пропавший предмет больше не выбран"
+        );
     }
 
     #[test]
@@ -3350,7 +3073,7 @@ mod tests {
                 .contains(&Action::ShapeCamera(ShapeCam::Zoom(1.0)))
         );
         // F — выбранная деталь крупно; Ctrl+D — копия рядом, она и выбрана.
-        ui.shape_selected = vec![1];
+        ui.world.shape_selected = vec![1];
         let f = key(egui::Key::F, egui::Modifiers::NONE);
         frame(&ctx, &mut ui, &shape_info, vec![f]);
         assert!(
@@ -3358,16 +3081,16 @@ mod tests {
                 .contains(&Action::ShapeCamera(ShapeCam::Focus(vec![1])))
         );
         ui.shape_command(text, PartCmd::Duplicate);
-        assert_eq!(ui.shape_selected, vec![2]);
+        assert_eq!(ui.world.shape_selected, vec![2]);
         let Some(Action::ShapeText { text: t, commit }) = ui.take_actions().pop() else {
             panic!("нет правки");
         };
         assert!(commit && t.matches("Box(").count() == 2, "{t}");
-        ui.shape_selected = vec![1];
+        ui.world.shape_selected = vec![1];
         ui.shape_command(text, PartCmd::Up);
-        assert_eq!(ui.shape_selected, vec![0]);
+        assert_eq!(ui.world.shape_selected, vec![0]);
         ui.take_actions();
-        ui.shape_selected = vec![0];
+        ui.world.shape_selected = vec![0];
         ui.shape_command(text, PartCmd::Up);
         assert!(ui.take_actions().is_empty(), "первую выше не поднять");
     }
@@ -3421,7 +3144,7 @@ mod tests {
         );
         let acts = ui.take_actions();
         assert_eq!(
-            ui.gizmo_mode,
+            ui.world.gizmo_mode,
             GizmoMode::Move,
             "E с правой кнопкой — не ручки"
         );
@@ -3438,7 +3161,7 @@ mod tests {
             &shape_info,
             vec![key(egui::Key::E, egui::Modifiers::NONE)],
         );
-        assert_eq!(ui.gizmo_mode, GizmoMode::Turn);
+        assert_eq!(ui.world.gizmo_mode, GizmoMode::Turn);
     }
 
     #[test]
@@ -3473,21 +3196,21 @@ mod tests {
         // Середина экрана — шар (камера смотрит на него).
         let mid = ui.viewport().unwrap().center();
         assert!(ui.viewport().unwrap().contains(mid));
-        ui.shape_selected = vec![1];
+        ui.world.shape_selected = vec![1];
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(false)));
-        assert_eq!(ui.shape_selected, vec![0]);
+        assert_eq!(ui.world.shape_selected, vec![0]);
         // Щелчок мимо модели — выбрана вся модель.
         let empty = ui.viewport().unwrap().left_bottom() + vec2(20.0, -20.0);
         frame(&ctx, &mut ui, &shape_info, pointer(empty, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(empty, Some(false)));
-        assert!(ui.shape_selected.is_empty());
+        assert!(ui.world.shape_selected.is_empty());
         // Закреплённый шар щелчком не выбирается.
-        ui.shape_locked.insert(vec![0]);
+        ui.world.shape_locked.insert(vec![0]);
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(false)));
-        assert!(ui.shape_selected.is_empty());
-        ui.shape_locked.clear();
+        assert!(ui.world.shape_selected.is_empty());
+        ui.world.shape_locked.clear();
         // Правый щелчок по шару — выбран и для него меню.
         let right = |pressed| egui::Event::PointerButton {
             pos: mid,
@@ -3502,9 +3225,9 @@ mod tests {
             vec![egui::Event::PointerMoved(mid), right(true)],
         );
         frame(&ctx, &mut ui, &shape_info, vec![right(false)]);
-        assert_eq!(ui.shape_menu, Some(vec![0]));
-        assert_eq!(ui.shape_selected, vec![0]);
-        ui.shape_menu = None;
+        assert_eq!(ui.world.shape_menu, Some(vec![0]));
+        assert_eq!(ui.world.shape_selected, vec![0]);
+        ui.world.shape_menu = None;
         ui.take_actions();
         // Стрелка X: тянем вправо — шар уезжает по X (обёрнут в сдвиг), отпустили — конец
         // правки.
@@ -3591,7 +3314,7 @@ mod tests {
         // Щелчок по глине выбирает её, пока она не выбрана.
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(false)));
-        assert_eq!(ui.shape_selected, vec![0]);
+        assert_eq!(ui.world.shape_selected, vec![0]);
         ui.take_actions();
         // Глина выбрана: левая кнопка лепит, по мазку на каждый заметный сдвиг мыши.
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
@@ -3629,7 +3352,7 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, Action::ShapeText { .. }))
         );
-        assert_eq!(ui.shape_selected, vec![0]);
+        assert_eq!(ui.world.shape_selected, vec![0]);
         // Ctrl — наоборот: вдавить.
         let ctrl = egui::Modifiers::COMMAND;
         let press = |pressed| egui::Event::PointerButton {
@@ -3656,7 +3379,7 @@ mod tests {
         let empty = ui.viewport().unwrap().left_bottom() + vec2(20.0, -20.0);
         frame(&ctx, &mut ui, &shape_info, pointer(empty, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(empty, Some(false)));
-        assert!(ui.shape_selected.is_empty());
+        assert!(ui.world.shape_selected.is_empty());
     }
 
     #[test]
@@ -3853,10 +3576,10 @@ mod tests {
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         ui.take_actions();
-        ui.shape_selected = vec![0];
+        ui.world.shape_selected = vec![0];
         frame(&ctx, &mut ui, &shape_info, vec![egui::Event::Copy]);
         assert!(ui.take_actions().is_empty(), "копия файл не меняет");
-        assert!(ui.shape_clipboard.is_some(), "скопировано");
+        assert!(ui.world.shape_clipboard.is_some(), "скопировано");
         frame(
             &ctx,
             &mut ui,
@@ -3868,11 +3591,11 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(pasted.matches("\"ящик\"").count(), 2, "{pasted}");
-        assert_eq!(ui.shape_selected, vec![1]);
+        assert_eq!(ui.world.shape_selected, vec![1]);
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&pasted).unwrap();
         assert_eq!(file.objects.len(), 3);
         // Вырезать — копия в буфере, предмета в файле нет.
-        ui.shape_selected = vec![1];
+        ui.world.shape_selected = vec![1];
         frame(&ctx, &mut ui, &shape_info, vec![egui::Event::Cut]);
         let cut = match ui.take_actions().as_slice() {
             [Action::ShapeText { text, .. }] => text.clone(),
@@ -3880,7 +3603,8 @@ mod tests {
         };
         assert!(!cut.contains("\"шар\""));
         assert!(
-            ui.shape_clipboard
+            ui.world
+                .shape_clipboard
                 .as_deref()
                 .is_some_and(|c| c.contains("\"шар\""))
         );
@@ -3945,7 +3669,7 @@ mod tests {
             !acts.iter().any(|a| matches!(a, Action::ShapeText { .. })),
             "{acts:?}"
         );
-        assert!(ui.shape_selected.is_empty(), "в игре не выбирают");
+        assert!(ui.world.shape_selected.is_empty(), "в игре не выбирают");
         let esc = key(egui::Key::Escape, egui::Modifiers::NONE);
         frame(&ctx, &mut ui, &shape_info, vec![esc]);
         assert_eq!(ui.take_actions(), vec![Action::Stop]);
@@ -3993,8 +3717,8 @@ mod tests {
         // Щелчок по кружку лампы выбирает её.
         frame(&ctx, &mut ui, &shape_info, pointer(at, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(at, Some(false)));
-        assert_eq!(ui.space.lamp, Some(0));
-        assert!(ui.shape_selected.is_empty());
+        assert_eq!(ui.world.space.lamp, Some(0));
+        assert!(ui.world.shape_selected.is_empty());
         ui.take_actions();
         // У выбранной лампы своя карточка в инспекторе: окно сцены могло сдвинуться.
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -4024,7 +3748,7 @@ mod tests {
                 } => Some(text.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.space.lamp));
+            .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.world.space.lamp));
         assert!(acts.contains(&Action::EndEdit));
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&moved).unwrap();
         let now = glam::Vec3::from(file.lamps[0].at);
@@ -4046,7 +3770,7 @@ mod tests {
         };
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&t).unwrap();
         assert!(file.lamps.is_empty() && file.objects.len() == 1);
-        assert_eq!(ui.space.lamp, None);
+        assert_eq!(ui.world.space.lamp, None);
     }
 
     #[test]
@@ -4134,21 +3858,21 @@ mod tests {
         assert!(vp.contains(origin), "герой в окне сцены: {origin:?} {vp:?}");
 
         // Щелчок по пустому месту снимает выбор, по герою — выбирает его.
-        ui.selected = Some(vec![0]);
+        ui.world.selected = Some(vec![0]);
         let empty = vp.left_top() + vec2(4.0, 4.0);
         frame(&ctx, &mut ui, &info, pointer(empty, Some(true)));
         frame(&ctx, &mut ui, &info, pointer(empty, Some(false)));
         let picked = geom::pick(&placed, view.to_scene(empty), false);
-        assert_eq!(ui.selected, picked);
+        assert_eq!(ui.world.selected, picked);
         frame(&ctx, &mut ui, &info, pointer(origin, Some(true)));
         frame(&ctx, &mut ui, &info, pointer(origin, Some(false)));
         let at_hero = geom::pick(&placed, view.to_scene(origin), false);
         assert!(at_hero.is_some());
-        assert_eq!(ui.selected, at_hero);
+        assert_eq!(ui.world.selected, at_hero);
         ui.take_actions();
 
         // Стрелка x: тянем на 100 точек вправо.
-        ui.selected = Some(vec![hero]);
+        ui.world.selected = Some(vec![hero]);
         let grab = origin + vec2(50.0, 0.0);
         frame(&ctx, &mut ui, &info, pointer(grab, None));
         frame(&ctx, &mut ui, &info, pointer(grab, Some(true)));
@@ -4199,7 +3923,7 @@ mod tests {
             vec![key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT)],
         );
         frame(&ctx, &mut ui, &info, vec![key(Key::E, Modifiers::NONE)]);
-        assert_eq!(ui.vp.tool, Tool::Rotate);
+        assert_eq!(ui.world.vp.tool, Tool::Rotate);
         frame(&ctx, &mut ui, &info, vec![key(Key::F, Modifiers::NONE)]);
         let actions = ui.take_actions();
         assert_eq!(actions[..3], [Action::Save, Action::Undo, Action::Redo]);
@@ -4226,10 +3950,10 @@ mod tests {
         let info = info(Some(&file), PlayState::Edit);
         // Каждый предмет примера: карточка «Части» рисуется, сама ничего не правит.
         for i in 0..file.nodes.len() {
-            ui.selected = Some(vec![i]);
+            ui.world.selected = Some(vec![i]);
             frame(&ctx, &mut ui, &info, Vec::new());
         }
-        ui.selected = None;
+        ui.world.selected = None;
         frame(&ctx, &mut ui, &info, Vec::new());
         assert!(ui.take_actions().is_empty());
         assert_eq!(top_of(Some(&[2, 0, 1])), Some(vec![2]));
@@ -4267,14 +3991,14 @@ mod tests {
         );
         // T — линейка; закреплённый инспектор не меняется вместе с выбором.
         frame(&ctx, &mut ui, &info, vec![key(Key::T, Modifiers::NONE)]);
-        assert_eq!(ui.vp.tool, Tool::Measure);
-        ui.ruler = Some(([0.0, 0.0], [0.3, 0.4]));
-        ui.pinned = Some(vec![0]);
+        assert_eq!(ui.world.vp.tool, Tool::Measure);
+        ui.world.ruler = Some(([0.0, 0.0], [0.3, 0.4]));
+        ui.world.pinned = Some(vec![0]);
         ui.select(Some(vec![1]));
         frame(&ctx, &mut ui, &info, Vec::new());
-        assert_eq!(ui.pinned, Some(vec![0]));
+        assert_eq!(ui.world.pinned, Some(vec![0]));
         ui.structure_changed();
-        assert!(ui.pinned.is_none() && ui.more.is_empty());
+        assert!(ui.world.pinned.is_none() && ui.world.more.is_empty());
         assert!(log_shown(LogFilter::Errors, reyvec_app::for_editor::RED));
         assert!(!log_shown(LogFilter::Warnings, TEXT_DIM));
     }
@@ -4290,7 +4014,7 @@ mod tests {
         // Без выбранного — только вставка в конец сцены.
         frame(&ctx, &mut ui, &info, vec![egui::Event::Copy]);
         assert!(ui.take_actions().is_empty());
-        ui.selected = Some(vec![1]);
+        ui.world.selected = Some(vec![1]);
         frame(&ctx, &mut ui, &info, vec![egui::Event::Copy]);
         frame(&ctx, &mut ui, &info, vec![egui::Event::Cut]);
         let pasted = "(name: \"ящик\")".to_owned();
@@ -4328,9 +4052,12 @@ mod tests {
         );
         // F2 — переименование в строке иерархии; поиск, скрытые и окно «сохранить?» рисуются.
         frame(&ctx, &mut ui, &info, vec![key(Key::F2, Modifiers::NONE)]);
-        assert_eq!(ui.renaming.as_ref().map(|r| r.0.clone()), Some(vec![1]));
-        ui.renaming = None;
-        ui.search = "нога".into();
+        assert_eq!(
+            ui.world.renaming.as_ref().map(|r| r.0.clone()),
+            Some(vec![1])
+        );
+        ui.world.renaming = None;
+        ui.world.search = "нога".into();
         let hidden: HashSet<Vec<usize>> = [vec![0]].into();
         info.hidden = &hidden;
         info.dirty = true;
@@ -4374,11 +4101,11 @@ mod tests {
             (ACCENT, "Файл сцены сохранён, читаю заново".to_owned()),
         ]);
         let hero = file.nodes.iter().position(|n| n.player.is_some()).unwrap();
-        ui.selected = Some(vec![hero]);
-        ui.open.insert(vec![hero]);
+        ui.world.selected = Some(vec![hero]);
+        ui.world.open.insert(vec![hero]);
         // Один предмет скрыт, другой закреплён: в иерархии видны глаз и замок.
         let hidden: HashSet<Vec<usize>> = [vec![4]].into();
-        ui.locked.insert(vec![5]);
+        ui.world.locked.insert(vec![5]);
         let (w, h) = (1600usize, 900usize);
         let mut textures: HashMap<egui::TextureId, (usize, usize, Vec<Color32>)> = HashMap::new();
         // Время только растёт: egui считает по нему анимации и частоту кадров.
@@ -4408,21 +4135,21 @@ mod tests {
             (START_WORKSPACE, PlayState::Edit, true, false),
             (START_WORKSPACE, PlayState::Edit, false, true),
         ] {
-            ui.shape_selected = vec![3, 0];
+            ui.world.shape_selected = vec![3, 0];
             // «Формы» — с ручками размера по осям у выбранной части (М.4г).
-            ui.gizmo_mode = GizmoMode::Size;
+            ui.world.gizmo_mode = GizmoMode::Size;
             if play == PlayState::Paused {
                 ui.tabs[ws][Side::Bottom.index()] = 2;
             }
             // Пауза — заодно режим «Физика» со сводкой, игра — «Контуры» с метками.
-            ui.ov.mode = match play {
+            ui.world.ov.mode = match play {
                 PlayState::Edit => ViewMode::Lit,
                 PlayState::Paused => ViewMode::Physics,
                 PlayState::Playing => ViewMode::Outlines,
             };
-            ui.ov.show.stats = play != PlayState::Edit;
-            ui.ov.show.lights = play == PlayState::Playing;
-            ui.ov.show.bones = play == PlayState::Playing;
+            ui.world.ov.show.stats = play != PlayState::Edit;
+            ui.world.ov.show.lights = play == PlayState::Playing;
+            ui.world.ov.show.bones = play == PlayState::Playing;
             ui.workspace = ws;
             // С меню — другой выбранный: ящик, у него в инспекторе видны части.
             let pick = if menu {
@@ -4433,9 +4160,9 @@ mod tests {
             } else {
                 hero
             };
-            ui.selected = Some(vec![pick]);
+            ui.world.selected = Some(vec![pick]);
             // В первой картинке выбраны ещё две монеты: видна полоса выравнивания.
-            ui.more = if ws == START_WORKSPACE && play == PlayState::Edit && !menu {
+            ui.world.more = if ws == START_WORKSPACE && play == PlayState::Edit && !menu {
                 file.nodes
                     .iter()
                     .enumerate()

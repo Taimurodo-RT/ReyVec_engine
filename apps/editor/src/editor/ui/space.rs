@@ -119,7 +119,7 @@ impl EditorUi {
 
     /// Подсказка в окне на несколько секунд.
     fn scene_note(&mut self, text: impl Into<String>) {
-        self.space.note = Some((text.into(), Instant::now()));
+        self.world.space.note = Some((text.into(), Instant::now()));
     }
 
     /// Правка сцены: в файл или подсказкой, почему нельзя.
@@ -174,8 +174,8 @@ impl EditorUi {
         let at = space_edit::rounded(self.scene_point(ui, shape, pos));
         match space_edit::add_model(shape.text, &model, at) {
             Ok((text, i)) => {
-                self.shape_selected = vec![i];
-                self.space.lamp = None;
+                self.world.shape_selected = vec![i];
+                self.world.space.lamp = None;
                 self.actions.push(Action::ShapeText { text, commit: true });
             }
             Err(e) => self.scene_note(format!("Модель не встала: {}", e.0)),
@@ -201,7 +201,7 @@ impl EditorUi {
                 screen.left() + (n.x * 0.5 + 0.5) * screen.width(),
                 screen.top() + (0.5 - n.y * 0.5) * screen.height(),
             );
-            let selected = self.space.lamp == Some(i) && self.shape_selected.is_empty();
+            let selected = self.world.space.lamp == Some(i) && self.world.shape_selected.is_empty();
             let ring = if selected { ACCENT } else { TEXT };
             // Лучики, кружок цвета лампы и обводка.
             for k in 0..8 {
@@ -232,7 +232,7 @@ impl EditorUi {
         shape: &ShapeInfo,
         dots: &[(usize, Pos2)],
     ) -> bool {
-        if let Some(drag) = &self.space.drag {
+        if let Some(drag) = &self.world.space.drag {
             if response.dragged_by(egui::PointerButton::Primary) {
                 if let Some(pos) = response.interact_pointer_pos() {
                     let (o, d) = self.scene_ray(ui, shape, pos);
@@ -244,7 +244,7 @@ impl EditorUi {
                 }
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             } else {
-                self.space.drag = None;
+                self.world.space.drag = None;
                 self.actions.push(Action::EndEdit);
             }
             return true;
@@ -270,16 +270,16 @@ impl EditorUi {
             let vertical = ui.input(|i| i.modifiers.shift);
             let (o, d) = self.scene_ray(ui, shape, pos);
             let drag = LampDrag::new(i, shape.text.to_owned(), Vec3::from(l.at), vertical, o, d);
-            self.space.lamp = Some(i);
-            self.shape_selected.clear();
-            self.space.drag = Some(drag);
+            self.world.space.lamp = Some(i);
+            self.world.shape_selected.clear();
+            self.world.space.drag = Some(drag);
             return true;
         }
         if response.clicked_by(egui::PointerButton::Primary)
             && let Some(i) = under(response.interact_pointer_pos())
         {
-            self.space.lamp = Some(i);
-            self.shape_selected.clear();
+            self.world.space.lamp = Some(i);
+            self.world.shape_selected.clear();
             return true;
         }
         false
@@ -287,9 +287,9 @@ impl EditorUi {
 
     /// Подсказка в углу окна сцены, пока не устарела.
     pub(super) fn scene_note_chip(&mut self, painter: &egui::Painter, at: Pos2) {
-        if let Some((text, when)) = &self.space.note {
+        if let Some((text, when)) = &self.world.space.note {
             if when.elapsed() > NOTE {
-                self.space.note = None;
+                self.world.space.note = None;
             } else {
                 chip(painter, at, text, ACCENT);
             }
@@ -305,22 +305,22 @@ impl EditorUi {
         ui.add_space(GAP_M);
         ui.label(RichText::new("Лампы").color(MUTED).size(FONT_SMALL));
         for i in 0..lamps.len() {
-            let on = self.space.lamp == Some(i) && self.shape_selected.is_empty();
+            let on = self.world.space.lamp == Some(i) && self.world.shape_selected.is_empty();
             if ui
                 .selectable_label(on, format!("    Лампа {}", i + 1))
                 .on_hover_text("Выбрать лампу (её кружок в окне тянут мышью)")
                 .clicked()
             {
-                self.space.lamp = Some(i);
-                self.shape_selected.clear();
+                self.world.space.lamp = Some(i);
+                self.world.shape_selected.clear();
             }
         }
     }
 
     /// Инспектор всей сцены: новый предмет, материалы, лампы.
     pub(super) fn scene_inspector(&mut self, ui: &mut Ui, shape: &ShapeInfo, root: &Part) {
-        if self.shape_selected.is_empty()
-            && let Some(i) = self.space.lamp
+        if self.world.shape_selected.is_empty()
+            && let Some(i) = self.world.space.lamp
             && i < space_edit::lamps(shape.text).len()
         {
             self.lamp_inspector(ui, shape, i);
@@ -366,7 +366,7 @@ impl EditorUi {
             let shape_text = shape_edit::part_shape(kind, 0.2);
             match space_edit::add_object(shape.text, shape_edit::label(kind), &shape_text, at) {
                 Ok((text, i)) => {
-                    self.shape_selected = vec![i];
+                    self.world.shape_selected = vec![i];
                     self.actions.push(Action::ShapeText { text, commit: true });
                 }
                 Err(e) => self.scene_note(e.0),
@@ -403,14 +403,14 @@ impl EditorUi {
             }
         });
         if let Some(i) = pick {
-            self.space.lamp = Some(i);
+            self.world.space.lamp = Some(i);
         }
         if add && let Some(rect) = self.viewport {
             let mut p = self.scene_point(ui, shape, rect.center());
             p.y = p.y.max(0.0) + 1.5;
             let r = space_edit::add_lamp(shape.text, space_edit::rounded(p));
             if r.is_ok() {
-                self.space.lamp = Some(lamps.len());
+                self.world.space.lamp = Some(lamps.len());
             }
             self.scene_send(r, true);
         }
@@ -419,7 +419,7 @@ impl EditorUi {
     /// Карточка «Материалы»: имя, цвет, свечение, сетка; новый и убрать.
     fn materials_card(&mut self, ui: &mut Ui, text: &str) {
         let all = space_edit::materials(text);
-        let naming = &mut self.space.material_name;
+        let naming = &mut self.world.space.material_name;
         let mut out: Vec<(Result<String, EditError>, bool)> = Vec::new();
         let mut end = false;
         let mut add = false;
@@ -593,10 +593,10 @@ impl EditorUi {
             .clicked()
         {
             out.push((space_edit::remove_lamp(text, i), true));
-            self.space.lamp = None;
+            self.world.space.lamp = None;
         }
         if ui.button("← Вся сцена").clicked() {
-            self.space.lamp = None;
+            self.world.space.lamp = None;
         }
         if let Some((r, commit)) = out.pop() {
             self.scene_send(r, commit);
@@ -608,11 +608,16 @@ impl EditorUi {
 
     /// Delete при выбранной лампе: убрать её. `true` — клавиша ушла лампе.
     pub(super) fn lamp_delete(&mut self, text: &str) -> bool {
-        let Some(i) = self.space.lamp.filter(|_| self.shape_selected.is_empty()) else {
+        let Some(i) = self
+            .world
+            .space
+            .lamp
+            .filter(|_| self.world.shape_selected.is_empty())
+        else {
             return false;
         };
         let r = space_edit::remove_lamp(text, i);
-        self.space.lamp = None;
+        self.world.space.lamp = None;
         self.scene_send(r, true);
         true
     }

@@ -16,8 +16,8 @@ impl EditorUi {
                 return;
             }
         };
-        if root.at(&self.shape_selected).is_none() {
-            self.shape_selected.clear();
+        if root.at(&self.world.shape_selected).is_none() {
+            self.world.shape_selected.clear();
         }
         let materials = shape_edit::materials(shape.text);
         ui.label(
@@ -30,30 +30,30 @@ impl EditorUi {
         let mut tree = ShapeTree {
             text: shape.text,
             root: &root,
-            selected: &self.shape_selected,
-            closed: &self.shape_closed,
+            selected: &self.world.shape_selected,
+            closed: &self.world.shape_closed,
             hidden: shape.hidden,
-            locked: &self.shape_locked,
+            locked: &self.world.shape_locked,
             materials: &materials,
             out: &mut out,
         };
         tree.rows(ui, &root, &mut Vec::new());
         if let Some(p) = out.toggle
-            && !self.shape_closed.remove(&p)
+            && !self.world.shape_closed.remove(&p)
         {
-            self.shape_closed.insert(p);
+            self.world.shape_closed.insert(p);
         }
         if let Some(p) = out.lock
-            && !self.shape_locked.remove(&p)
+            && !self.world.shape_locked.remove(&p)
         {
-            self.shape_locked.insert(p);
+            self.world.shape_locked.insert(p);
         }
         if let Some((p, hide)) = out.hide {
             self.actions.push(Action::ShapeHide(p, hide));
         }
         if let Some(p) = out.pick {
-            self.shape_selected = p;
-            self.space.lamp = None;
+            self.world.shape_selected = p;
+            self.world.space.lamp = None;
         }
         if let Some(cmd) = out.cmd {
             self.shape_command(shape.text, cmd);
@@ -68,7 +68,7 @@ impl EditorUi {
         let Ok(root) = shape_edit::parse(text) else {
             return;
         };
-        let path = self.shape_selected.clone();
+        let path = self.world.shape_selected.clone();
         if cmd == PartCmd::Focus {
             self.actions
                 .push(Action::ShapeCamera(ShapeCam::Focus(path)));
@@ -80,7 +80,7 @@ impl EditorUi {
         let Some(part) = root.at(&path) else { return };
         if cmd == PartCmd::Copy {
             if part.removable {
-                self.shape_clipboard = Some(text[part.outer.clone()].to_owned());
+                self.world.shape_clipboard = Some(text[part.outer.clone()].to_owned());
             }
             return;
         }
@@ -106,7 +106,7 @@ impl EditorUi {
             PartCmd::Focus | PartCmd::Copy | PartCmd::Paste => return,
             PartCmd::Cut => {
                 if part.removable {
-                    self.shape_clipboard = Some(text[part.outer.clone()].to_owned());
+                    self.world.shape_clipboard = Some(text[part.outer.clone()].to_owned());
                 }
                 let mut p = path.clone();
                 p.pop();
@@ -142,7 +142,7 @@ impl EditorUi {
         };
         match result {
             Ok(text) => {
-                self.shape_selected = select;
+                self.world.shape_selected = select;
                 self.actions.push(Action::ShapeText { text, commit: true });
             }
             Err(e) => tracing::warn!("Модель не правится: {e}"),
@@ -157,7 +157,7 @@ impl EditorUi {
         root: &shape_edit::Part,
         path: &[usize],
     ) {
-        let Some(item) = self.shape_clipboard.clone() else {
+        let Some(item) = self.world.shape_clipboard.clone() else {
             return;
         };
         // У сцены 3D список предметов — сама верхняя часть.
@@ -180,7 +180,7 @@ impl EditorUi {
         select.push(index);
         match crate::editor::ron_edit::insert_item_at(text, open, index, &item) {
             Ok(text) => {
-                self.shape_selected = select;
+                self.world.shape_selected = select;
                 self.actions.push(Action::ShapeText { text, commit: true });
             }
             Err(e) => tracing::warn!("Не вставить: {e}"),
@@ -203,7 +203,7 @@ impl EditorUi {
         ui: &mut Ui,
         shape: &ShapeInfo,
     ) -> Option<Gizmo> {
-        let path = self.shape_selected.clone();
+        let path = self.world.shape_selected.clone();
         // У сцены 3D вся сцена ручек не имеет: двигают её предметы.
         if shape.scene && path.is_empty() {
             return None;
@@ -264,8 +264,8 @@ impl EditorUi {
         let len = (extent * 0.55).max(0.02);
         let o = to_screen(origin)?;
         let hover = ui.ctx().pointer_hover_pos();
-        let active = self.gizmo_drag.as_ref().map(|g| g.handle);
-        let mode = self.gizmo_mode;
+        let active = self.world.gizmo_drag.as_ref().map(|g| g.handle);
+        let mode = self.world.gizmo_mode;
         let mut handles: Vec<GizmoHandle> = Vec::new();
         let colors = [BAD, GOOD, SELECT];
         let lit_color = |h: Handle, near: bool, color: Color32| {
@@ -421,7 +421,7 @@ impl EditorUi {
             && let Some(h) = g.hot
             && let Some(a) = g.handles.iter().find(|a| a.handle == h)
         {
-            self.gizmo_drag = Some(GizmoDrag {
+            self.world.gizmo_drag = Some(GizmoDrag {
                 handle: h,
                 path: g.path.clone(),
                 text: shape.text.to_owned(),
@@ -433,7 +433,7 @@ impl EditorUi {
                 moved: Vec2::ZERO,
             });
         }
-        if let Some(g) = self.gizmo_drag.as_mut() {
+        if let Some(g) = self.world.gizmo_drag.as_mut() {
             if response.dragged_by(egui::PointerButton::Primary) {
                 g.moved += response.drag_delta();
                 // Поворот идёт по углу курсора вокруг детали: курсор не переносится.
@@ -453,7 +453,7 @@ impl EditorUi {
                 }
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             } else {
-                self.gizmo_drag = None;
+                self.world.gizmo_drag = None;
                 self.actions.push(Action::EndEdit);
             }
             return;
@@ -462,21 +462,21 @@ impl EditorUi {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
         if response.clicked_by(egui::PointerButton::Primary) {
-            self.space.lamp = None;
+            self.world.space.lamp = None;
             match pick(response.interact_pointer_pos()) {
-                Some(p) if !self.part_locked(&p) => self.shape_selected = p,
+                Some(p) if !self.part_locked(&p) => self.world.shape_selected = p,
                 Some(_) => {}
-                None => self.shape_selected.clear(),
+                None => self.world.shape_selected.clear(),
             }
         }
         if response.secondary_clicked() {
-            self.shape_menu =
+            self.world.shape_menu =
                 pick(response.interact_pointer_pos()).filter(|p| !self.part_locked(p));
-            if let Some(p) = &self.shape_menu {
-                self.shape_selected = p.clone();
+            if let Some(p) = &self.world.shape_menu {
+                self.world.shape_selected = p.clone();
             }
         }
-        let Some(path) = self.shape_menu.clone() else {
+        let Some(path) = self.world.shape_menu.clone() else {
             return;
         };
         let Ok(root) = shape_edit::parse(shape.text) else {
@@ -488,10 +488,10 @@ impl EditorUi {
         let mut tree = ShapeTree {
             text: shape.text,
             root: &root,
-            selected: &self.shape_selected,
-            closed: &self.shape_closed,
+            selected: &self.world.shape_selected,
+            closed: &self.world.shape_closed,
             hidden: shape.hidden,
-            locked: &self.shape_locked,
+            locked: &self.world.shape_locked,
             materials: &materials,
             out: &mut out,
         };
@@ -503,7 +503,7 @@ impl EditorUi {
 
     /// Закреплена ли деталь (она сама или часть, в которой она лежит).
     pub(in crate::editor::ui) fn part_locked(&self, path: &[usize]) -> bool {
-        (0..=path.len()).any(|n| self.shape_locked.contains(&path[..n]))
+        (0..=path.len()).any(|n| self.world.shape_locked.contains(&path[..n]))
     }
 
     /// Инспектор «Логики», когда открыт 3D-уровень или модель: проводов мышью для 3D
@@ -552,10 +552,10 @@ impl EditorUi {
                 .name
                 .clone()
                 .unwrap_or_else(|| format!("предмет {}", i + 1));
-            let selected = self.shape_selected == [i];
+            let selected = self.world.shape_selected == [i];
             let text = format!("{name} · {}", kinds.join(", "));
             if ui.selectable_label(selected, text).clicked() {
-                self.shape_selected = vec![i];
+                self.world.shape_selected = vec![i];
             }
         }
         if !any {
@@ -570,7 +570,7 @@ impl EditorUi {
             ui.label(RichText::new("Модель не разобрать: правьте файл в блокноте").color(BAD));
             return;
         };
-        let path = self.shape_selected.clone();
+        let path = self.world.shape_selected.clone();
         let Some(part) = root.at(&path) else { return };
         let parent = path.split_last().and_then(|(_, up)| root.at(up));
         let materials = shape_edit::materials(text);
@@ -606,7 +606,14 @@ impl EditorUi {
         );
         ui.add_space(GAP_M);
         if object && let Some(o) = part.moved {
-            object_card(ui, &mut self.object_name, text, o, &materials, &mut send);
+            object_card(
+                ui,
+                &mut self.world.object_name,
+                text,
+                o,
+                &materials,
+                &mut send,
+            );
         }
         if part.kind == "Use" {
             use_card(ui, text, part, shape.root, &mut send, &mut end);
@@ -695,7 +702,7 @@ impl EditorUi {
                 "Контур (выдавливается по Z)"
             };
             let mut edit = None;
-            let st = &mut self.contour;
+            let st = &mut self.world.contour;
             card(ui, title, |ui| {
                 edit = contour_card(ui, st, &profile, revolve)
             });
@@ -769,9 +776,9 @@ impl EditorUi {
                 self.object_tail(ui, text, part);
                 return;
             }
-            self.shape_combine = shape_edit::Combine::Add;
+            self.world.shape_combine = shape_edit::Combine::Add;
         }
-        let combine = &mut self.shape_combine;
+        let combine = &mut self.world.shape_combine;
         card(ui, "Новая деталь", |ui| {
             ui.horizontal(|ui| {
                 use shape_edit::Combine;
@@ -804,18 +811,18 @@ impl EditorUi {
             });
         });
         // Новая деталь там же, где выбранная (в своём списке части — в её середине).
-        let at = if shape_edit::goes_inside(part, self.shape_combine) {
+        let at = if shape_edit::goes_inside(part, self.world.shape_combine) {
             [0.0; 3]
         } else {
             shape_edit::read_vec3(text, part.moved, "at", [0.0; 3])
         };
         if let Some(kind) = new {
             let item = shape_edit::new_part(kind, 0.2, at);
-            match shape_edit::combine(text, part, parent, self.shape_combine, &item) {
+            match shape_edit::combine(text, part, parent, self.world.shape_combine, &item) {
                 Ok(t) => {
                     // Новая деталь — последняя в списке, куда легла: выбрать её.
                     if let Ok(r) = shape_edit::parse(&t) {
-                        self.shape_selected = newest(&root, &r, &path);
+                        self.world.shape_selected = newest(&root, &r, &path);
                     }
                     self.actions.push(Action::ShapeText {
                         text: t,
@@ -978,7 +985,7 @@ impl EditorUi {
         use std::collections::BTreeMap;
         let text = shape.text;
         let params = model_params::read(text);
-        let st = &mut self.params;
+        let st = &mut self.world.params;
         if st.teach.as_ref().is_some_and(|t| t.model != shape.name) {
             st.teach = None;
         }
@@ -1249,7 +1256,7 @@ impl EditorUi {
         ui.painter()
             .hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(LINE, BORDER));
         let actions = &mut self.actions;
-        let selected = &self.shape_selected;
+        let selected = &self.world.shape_selected;
         let cam = |c| Action::ShapeCamera(c);
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -1369,21 +1376,21 @@ impl EditorUi {
                     // Пока лепят глину (М.9б), в столбике — кисти, а не ручки.
                     if sculpting {
                         for b in clay::BRUSHES {
-                            if clay::brush_button(ui, b, self.clay.brush == b)
+                            if clay::brush_button(ui, b, self.world.clay.brush == b)
                                 .on_hover_text(clay::brush_hint(b))
                                 .clicked()
                             {
-                                self.clay.brush = b;
+                                self.world.clay.brush = b;
                             }
                         }
                         return;
                     }
                     for m in GizmoMode::ALL {
-                        if gizmo_button(ui, m, self.gizmo_mode == m)
+                        if gizmo_button(ui, m, self.world.gizmo_mode == m)
                             .on_hover_text(m.hint())
                             .clicked()
                         {
-                            self.gizmo_mode = m;
+                            self.world.gizmo_mode = m;
                         }
                     }
                 },
@@ -1406,7 +1413,7 @@ impl EditorUi {
         };
         let lamp_busy = shape.scene
             && !playing
-            && self.gizmo_drag.is_none()
+            && self.world.gizmo_drag.is_none()
             && self.lamp_pointer(ui, &response, shape, &dots);
         let clay_busy = !lamp_busy && !playing && self.clay_pointer(ui, &response, shape);
         if !lamp_busy && !clay_busy && !playing {

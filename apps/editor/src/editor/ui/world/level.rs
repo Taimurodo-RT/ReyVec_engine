@@ -4,13 +4,239 @@
 use super::super::*;
 
 impl EditorUi {
+    /// Клавиши «Мира» и «Логики»: отмена, удаление, копия, группа, инструменты, закладки
+    /// камеры, Esc (зовёт каркас из `hotkeys`, когда клавиши не забрало поле ввода; `esc` —
+    /// Esc уже прочитан каркасом).
+    pub(in crate::editor::ui) fn world_keys(
+        &mut self,
+        ctx: &egui::Context,
+        info: &Info,
+        esc: bool,
+    ) {
+        use egui::{Key, Modifiers};
+        let (redo, undo) = ctx.input_mut(|i| {
+            let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                || i.consume_key(Modifiers::COMMAND, Key::Y);
+            (redo, i.consume_key(Modifiers::COMMAND, Key::Z))
+        });
+        if redo {
+            self.actions.push(Action::Redo);
+        } else if undo {
+            self.actions.push(Action::Undo);
+        }
+        // Ctrl+C, X, V приходят от окна событиями «копировать», «вырезать», «вставить».
+        let (copy, cut, paste, dup, del, f2) = ctx.input_mut(|i| {
+            let ev =
+                |i: &egui::InputState, want: fn(&egui::Event) -> bool| i.events.iter().any(want);
+            let paste_text = i.events.iter().find_map(|e| match e {
+                egui::Event::Paste(t) if t.trim_start().starts_with('(') => Some(t.clone()),
+                _ => None,
+            });
+            let copy = ev(i, |e| matches!(e, egui::Event::Copy));
+            let cut = ev(i, |e| matches!(e, egui::Event::Cut));
+            // В буфере Windows картинка, а не текст: окно шлёт «вставить картинку» —
+            // вставляем предмет из своего буфера, как и при чужом тексте.
+            let paste = ev(i, |e| {
+                matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+            });
+            let mut cmd = |key| i.consume_key(Modifiers::COMMAND, key);
+            let (c, x, v, d) = (cmd(Key::C), cmd(Key::X), cmd(Key::V), cmd(Key::D));
+            (
+                copy || c,
+                cut || x,
+                (paste || v).then_some(paste_text),
+                d,
+                i.consume_key(Modifiers::NONE, Key::Delete),
+                i.consume_key(Modifiers::NONE, Key::F2),
+            )
+        });
+        // Во «Формах» клавиши — для деталей модели, а не для предметов сцены.
+        if let Some(shape) = &info.shape {
+            let f = ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::F));
+            // W, E, R — двигать, повернуть, размер (в полёте и с зажатой правой кнопкой эти
+            // буквы ведут камеру).
+            let looking = ctx.input(|i| i.pointer.secondary_down());
+            if !shape.free && !looking {
+                for (key, m) in [
+                    (Key::W, GizmoMode::Move),
+                    (Key::E, GizmoMode::Turn),
+                    (Key::R, GizmoMode::Size),
+                ] {
+                    if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(key)) {
+                        self.world.gizmo_mode = m;
+                    }
+                }
+            }
+            // Выбрана лампа сцены 3D — Delete убирает её.
+            let del = del && !(shape.scene && self.lamp_delete(shape.text));
+            for (on, cmd) in [
+                (f, PartCmd::Focus),
+                (copy && !cut, PartCmd::Copy),
+                (cut, PartCmd::Cut),
+                (paste.is_some(), PartCmd::Paste),
+                (dup, PartCmd::Duplicate),
+                (del, PartCmd::Remove),
+            ] {
+                if on {
+                    self.shape_command(shape.text, cmd);
+                }
+            }
+            return;
+        }
+        if let Some(text) = paste {
+            self.actions.push(Action::Paste {
+                after: self.world.selected.clone(),
+                text,
+            });
+        }
+        if let Some(path) = self.world.selected.clone() {
+            if copy || cut {
+                self.actions.push(Action::Copy {
+                    path: path.clone(),
+                    cut,
+                });
+            }
+            if dup {
+                self.actions.push(Action::Duplicate(path.clone()));
+            }
+            if del {
+                self.actions.push(Action::Delete(path.clone()));
+            }
+            if f2
+                && let Some(file) = info.scene
+                && let Some(n) = outline::node_at(file, &path)
+            {
+                self.world.renaming = Some((path, n.name.clone()));
+            }
+        }
+        // Ctrl+Shift+G раньше Ctrl+G: иначе её съест более короткое сочетание.
+        let (ungroup, group) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::G),
+                i.consume_key(Modifiers::COMMAND, Key::G),
+            )
+        });
+        if ungroup && let Some(p) = self.world.selected.clone() {
+            self.actions.push(Action::Ungroup(p));
+        } else if group && !self.world.more.is_empty() {
+            self.actions.push(Action::Group(self.selection()));
+        }
+        let (q, w, e, r, t, f) = ctx.input(|i| {
+            let k = |key| i.modifiers.is_none() && i.key_pressed(key);
+            (
+                k(Key::Q),
+                k(Key::W),
+                k(Key::E),
+                k(Key::R),
+                k(Key::T),
+                k(Key::F),
+            )
+        });
+        for (on, tool) in [
+            (q, Tool::Select),
+            (w, Tool::Move),
+            (e, Tool::Rotate),
+            (r, Tool::Scale),
+            (t, Tool::Measure),
+        ] {
+            if on {
+                self.world.vp.tool = tool;
+            }
+        }
+        if f {
+            self.focus_selected(info);
+        }
+        // Закладки камеры: Ctrl+цифра — запомнить, цифра — вернуться.
+        const DIGITS: [Key; 9] = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        for (k, key) in DIGITS.into_iter().enumerate() {
+            let (save, go) = ctx.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::COMMAND, key),
+                    i.consume_key(Modifiers::NONE, key),
+                )
+            });
+            if save && let Some(v) = info.view {
+                self.world.ov.bookmarks[k] = Some((v.center, v.zoom));
+            } else if go && let Some((center, zoom)) = self.world.ov.bookmarks[k] {
+                self.actions.push(Action::SetCamera { center, zoom });
+            }
+        }
+        if esc && self.world.vp.drag.is_none() {
+            self.world.selected = None;
+        }
+    }
+
+    /// Выбрать предмет (после вставки или переноса).
+    pub(crate) fn select(&mut self, path: Option<Vec<usize>>) {
+        if let Some(p) = &path {
+            for k in 1..p.len() {
+                self.world.open.insert(p[..k].to_vec());
+            }
+        }
+        self.world.selected = path;
+        self.world.more.clear();
+    }
+
+    /// Все выбранные: главный первым.
+    pub(in crate::editor::ui) fn selection(&self) -> Vec<Vec<usize>> {
+        self.world
+            .selected
+            .iter()
+            .chain(&self.world.more)
+            .cloned()
+            .collect()
+    }
+
+    /// Добавить к выбору или убрать из него (Ctrl/Shift+щелчок).
+    pub(in crate::editor::ui) fn toggle_select(&mut self, p: Vec<usize>) {
+        if self.world.selected.as_ref() == Some(&p) {
+            self.world.selected = self.world.more.pop();
+        } else if let Some(i) = self.world.more.iter().position(|x| *x == p) {
+            self.world.more.remove(i);
+        } else {
+            if let Some(s) = self.world.selected.take() {
+                self.world.more.push(s);
+            }
+            self.world.selected = Some(p);
+        }
+    }
+
+    /// Предметы добавили, убрали или переставили: старые номера больше не те.
+    pub(crate) fn structure_changed(&mut self) {
+        self.world.more.clear();
+        self.world.pinned = None;
+        self.world.locked.clear();
+        self.world.open.clear();
+        self.world.renaming = None;
+        self.world.name_edit = None;
+    }
+
+    /// Файл сцены перечитан: выбранный предмет мог пропасть.
+    pub(crate) fn scene_changed(&mut self, file: Option<&SceneFile>) {
+        if let (Some(path), Some(file)) = (&self.world.selected, file)
+            && outline::node_at(file, path).is_none()
+        {
+            self.world.selected = None;
+        }
+    }
+
     /// Камера на выбранный предмет (или на всю сцену, если ничего не выбрано).
     pub(in crate::editor::ui) fn focus_selected(&mut self, info: &Info) {
         let (Some(file), Some(view), Some(rect)) = (info.scene, info.view, self.viewport) else {
             return;
         };
         let placed = geom::place_all(file);
-        let bounds = match &self.selected {
+        let bounds = match &self.world.selected {
             Some(path) => geom::find(&placed, path).map(|p| p.all),
             None => placed
                 .iter()
@@ -44,18 +270,18 @@ impl EditorUi {
                 ui.horizontal(|ui| {
                     paint_search(ui);
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.search)
+                        egui::TextEdit::singleline(&mut self.world.search)
                             .hint_text("Поиск")
                             .frame(Frame::NONE)
                             .desired_width(ui.available_width() - 24.0),
                     );
-                    if !self.search.is_empty()
+                    if !self.world.search.is_empty()
                         && ui
                             .small_button("×")
                             .on_hover_text("Сбросить поиск")
                             .clicked()
                     {
-                        self.search.clear();
+                        self.world.search.clear();
                     }
                 });
             });
@@ -78,9 +304,9 @@ impl EditorUi {
             });
         });
         ui.spacing_mut().item_spacing.y = 1.0;
-        let query = self.search.trim().to_owned();
+        let query = self.world.search.trim().to_owned();
         let rows = if query.is_empty() {
-            outline::rows(file, &self.open)
+            outline::rows(file, &self.world.open)
         } else {
             outline::rows_matching(file, &query)
         };
@@ -90,8 +316,8 @@ impl EditorUi {
         let pointer = ui.ctx().pointer_interact_pos();
         let mut drop: Option<(Rect, Drop)> = None;
         for row in &rows {
-            let selected =
-                self.selected.as_ref() == Some(&row.path) || self.more.contains(&row.path);
+            let selected = self.world.selected.as_ref() == Some(&row.path)
+                || self.world.more.contains(&row.path);
             let hidden = covered(&row.path, info.hidden);
             let sense = if editing {
                 Sense::click_and_drag()
@@ -119,7 +345,7 @@ impl EditorUi {
             let indent = rect.left() + GAP_M + row.depth as f32 * INDENT;
             let arrow = Rect::from_min_size(pos2(indent, rect.top()), vec2(14.0, rect.height()));
             if row.has_children {
-                let open = !query.is_empty() || self.open.contains(&row.path);
+                let open = !query.is_empty() || self.world.open.contains(&row.path);
                 let icon = if open {
                     Icon::ChevronDown
                 } else {
@@ -143,13 +369,13 @@ impl EditorUi {
             );
             let lock = eye.translate(vec2(-22.0, 0.0));
             let text_x = dot.right() + 8.0;
-            let renaming = matches!(&self.renaming, Some((p, _)) if *p == row.path);
+            let renaming = matches!(&self.world.renaming, Some((p, _)) if *p == row.path);
             if renaming {
                 let r = Rect::from_min_max(
                     pos2(text_x - 4.0, rect.top() + 2.0),
                     pos2(lock.left() - 4.0, rect.bottom() - 2.0),
                 );
-                if let Some((_, text)) = self.renaming.as_mut() {
+                if let Some((_, text)) = self.world.renaming.as_mut() {
                     let edit = ui.put(
                         r,
                         egui::TextEdit::singleline(text)
@@ -161,7 +387,7 @@ impl EditorUi {
                     }
                     if edit.lost_focus() {
                         let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        if let Some((path, text)) = self.renaming.take()
+                        if let Some((path, text)) = self.world.renaming.take()
                             && !esc
                             && outline::node_at(file, &path).is_some_and(|n| n.name != text)
                         {
@@ -192,7 +418,7 @@ impl EditorUi {
                 );
             }
             let own_hidden = info.hidden.contains(&row.path);
-            let own_locked = self.locked.contains(&row.path);
+            let own_locked = self.world.locked.contains(&row.path);
             let hover_eye = response.hovered() && pointer.is_some_and(|p| eye.contains(p));
             let hover_lock = response.hovered() && pointer.is_some_and(|p| lock.contains(p));
             if editing && (response.hovered() || own_hidden || own_locked) {
@@ -224,12 +450,12 @@ impl EditorUi {
                 if editing && on(eye) {
                     self.actions.push(Action::ToggleHidden(row.path.clone()));
                 } else if editing && on(lock) {
-                    if !self.locked.remove(&row.path) {
-                        self.locked.insert(row.path.clone());
+                    if !self.world.locked.remove(&row.path) {
+                        self.world.locked.insert(row.path.clone());
                     }
                 } else if row.has_children && on(arrow.expand2(vec2(4.0, 0.0))) {
-                    if !self.open.remove(&row.path) {
-                        self.open.insert(row.path.clone());
+                    if !self.world.open.remove(&row.path) {
+                        self.world.open.insert(row.path.clone());
                     }
                 } else if ui.input(|i| i.modifiers.command) {
                     self.toggle_select(row.path.clone());
@@ -237,18 +463,18 @@ impl EditorUi {
                     self.select(Some(row.path.clone()));
                 }
             }
-            if response.double_clicked() && row.has_children && !self.open.remove(&row.path) {
-                self.open.insert(row.path.clone());
+            if response.double_clicked() && row.has_children && !self.world.open.remove(&row.path) {
+                self.world.open.insert(row.path.clone());
             }
             if response.drag_started() && !renaming {
-                self.dragging = Some(row.path.clone());
+                self.world.dragging = Some(row.path.clone());
             }
-            if let (Some(from), Some(p)) = (&self.dragging, pointer)
+            if let (Some(from), Some(p)) = (&self.world.dragging, pointer)
                 && rect.contains(p)
                 && !row.path.starts_with(from)
             {
                 let y = (p.y - rect.top()) / rect.height();
-                let open_parent = row.has_children && self.open.contains(&row.path);
+                let open_parent = row.has_children && self.world.open.contains(&row.path);
                 let d = if y < 0.25 {
                     Drop::Before
                 } else if y > 0.75 && !open_parent {
@@ -257,17 +483,17 @@ impl EditorUi {
                     Drop::Into
                 };
                 drop = Some((rect, d));
-                self.drop_target = Some((row.path.clone(), d));
+                self.world.drop_target = Some((row.path.clone(), d));
             }
             if editing {
                 let path = row.path.clone();
                 response.context_menu(|ui| {
-                    self.selected = Some(path.clone());
+                    self.world.selected = Some(path.clone());
                     self.node_menu(ui, &path, file, info);
                 });
             }
         }
-        if self.dragging.is_some() {
+        if self.world.dragging.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             match drop {
                 Some((r, d)) => {
@@ -285,10 +511,11 @@ impl EditorUi {
                         }
                     }
                 }
-                None => self.drop_target = None,
+                None => self.world.drop_target = None,
             }
             if !ui.input(|i| i.pointer.any_down()) {
-                if let (Some(from), Some((to, d))) = (self.dragging.take(), self.drop_target.take())
+                if let (Some(from), Some((to, d))) =
+                    (self.world.dragging.take(), self.world.drop_target.take())
                     && let Some((parent, index)) = drop_place(&to, d)
                 {
                     self.actions.push(Action::Move {
@@ -297,7 +524,7 @@ impl EditorUi {
                         index,
                     });
                 }
-                self.dragging = None;
+                self.world.dragging = None;
             }
         }
     }
@@ -316,7 +543,7 @@ impl EditorUi {
             for (name, hint, template) in parts::CATALOG {
                 if ui.button(*name).on_hover_text(*hint).clicked() {
                     self.actions.push(Action::Paste {
-                        after: top_of(self.selected.as_deref()),
+                        after: top_of(self.world.selected.as_deref()),
                         text: Some(parts::catalog_item(template, at)),
                     });
                     ui.close();
@@ -343,7 +570,7 @@ impl EditorUi {
         let p = path.to_vec();
         if item(ui, "Переименовать", "F2") {
             if let Some(n) = outline::node_at(file, path) {
-                self.renaming = Some((p.clone(), n.name.clone()));
+                self.world.renaming = Some((p.clone(), n.name.clone()));
             }
             ui.close();
         }
@@ -384,7 +611,7 @@ impl EditorUi {
         }
         ui.separator();
         if item(ui, "Показать в сцене", "F") {
-            self.selected = Some(p.clone());
+            self.world.selected = Some(p.clone());
             self.focus_selected(info);
             ui.close();
         }
@@ -398,7 +625,7 @@ impl EditorUi {
             self.actions.push(Action::ToggleHidden(p.clone()));
             ui.close();
         }
-        let locked = self.locked.contains(path);
+        let locked = self.world.locked.contains(path);
         if item(
             ui,
             if locked {
@@ -408,13 +635,13 @@ impl EditorUi {
             },
             "",
         ) {
-            if !self.locked.remove(path) {
-                self.locked.insert(p.clone());
+            if !self.world.locked.remove(path) {
+                self.world.locked.insert(p.clone());
             }
             ui.close();
         }
         ui.separator();
-        let many = !self.more.is_empty();
+        let many = !self.world.more.is_empty();
         if ui
             .add_enabled(
                 many,
@@ -457,23 +684,28 @@ impl EditorUi {
         };
         let editing = info.play == PlayState::Edit;
         if self
+            .world
             .pinned
             .as_ref()
             .is_some_and(|p| outline::node_at(file, p).is_none())
         {
-            self.pinned = None;
+            self.world.pinned = None;
         }
-        let shown = self.pinned.clone().or_else(|| self.selected.clone());
+        let shown = self
+            .world
+            .pinned
+            .clone()
+            .or_else(|| self.world.selected.clone());
         let node = shown
             .as_ref()
             .and_then(|p| outline::node_at(file, p).map(|n| (p, n)));
         if let Some((path, _)) = node {
             // Замок: инспектор остаётся на этом предмете, даже если выбрать другой.
             ui.horizontal(|ui| {
-                let pinned = self.pinned.is_some();
+                let pinned = self.world.pinned.is_some();
                 let note = if pinned {
                     "Инспектор закреплён"
-                } else if !self.more.is_empty() {
+                } else if !self.world.more.is_empty() {
                     "Выбрано несколько: здесь главный"
                 } else {
                     ""
@@ -495,7 +727,7 @@ impl EditorUi {
                         "Закрепить инспектор на этом предмете"
                     };
                     if resp.on_hover_text(hint).clicked() {
-                        self.pinned = if pinned { None } else { Some(path.clone()) };
+                        self.world.pinned = if pinned { None } else { Some(path.clone()) };
                     }
                 });
             });
@@ -507,7 +739,7 @@ impl EditorUi {
                 node,
                 editing,
                 (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
-                &mut self.name_edit,
+                &mut self.world.name_edit,
                 &mut self.actions,
             ),
             None => parts::scene_settings(ui, file, info.scene_name, editing, &mut self.actions),
@@ -579,7 +811,7 @@ impl EditorUi {
         ui.painter()
             .hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(LINE, BORDER));
         let mut focus = false;
-        let vp = &mut self.vp;
+        let vp = &mut self.world.vp;
         let actions = &mut self.actions;
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -598,7 +830,7 @@ impl EditorUi {
                         )
                         .on_hover_text("Приближение камеры: колесо мыши над сценой");
                     }
-                    let ov = &mut self.ov;
+                    let ov = &mut self.world.ov;
                     let flat = |t: &str| {
                         egui::Button::new(RichText::new(t).size(FONT_CHIP).color(TEXT_DIM))
                             .fill(Color32::TRANSPARENT)
@@ -689,13 +921,13 @@ impl EditorUi {
             self.actions.push(Action::DropAsset {
                 file: f.0.clone(),
                 at,
-                after: top_of(self.selected.as_deref()),
+                after: top_of(self.world.selected.as_deref()),
             });
         }
         let mut busy = false;
         if let (Some(file), Some(view)) = (info.scene, info.view) {
             let all = geom::place_all(file);
-            self.ov.draw(&overlay::Ctx {
+            self.world.ov.draw(&overlay::Ctx {
                 painter: &painter,
                 view,
                 rect,
@@ -718,11 +950,11 @@ impl EditorUi {
             }
             // Провода (Л.3): в «Логике» все, в остальных — только выбранного предмета.
             let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE;
-            if info.debug.is_none() && (logic || self.selected.is_some()) {
+            if info.debug.is_none() && (logic || self.world.selected.is_some()) {
                 let only = if logic {
                     None
                 } else {
-                    self.selected.as_deref()
+                    self.world.selected.as_deref()
                 };
                 crate::editor::logic_ui::wires::draw(
                     &painter,
@@ -734,7 +966,7 @@ impl EditorUi {
                     only,
                 );
             }
-            if self.ov.show.stats {
+            if self.world.ov.show.stats {
                 let on_screen = all
                     .iter()
                     .filter(|p| {
@@ -743,6 +975,7 @@ impl EditorUi {
                     })
                     .count();
                 let selected = self
+                    .world
                     .selected
                     .as_ref()
                     .and_then(|p| outline::node_at(file, p))
@@ -769,16 +1002,16 @@ impl EditorUi {
             // Скрытые и закреплённые мышью в сцене не выбираются.
             let placed: Vec<geom::Placed> = all
                 .iter()
-                .filter(|p| !covered(&p.path, info.hidden) && !covered(&p.path, &self.locked))
+                .filter(|p| !covered(&p.path, info.hidden) && !covered(&p.path, &self.world.locked))
                 .cloned()
                 .collect();
-            self.vp.grid(&painter, &view, rect);
+            self.world.vp.grid(&painter, &view, rect);
             let pointer = response.hover_pos();
             // Предмет под мышью подсвечивается тонкой рамкой.
-            if self.vp.drag.is_none()
+            if self.world.vp.drag.is_none()
                 && let Some(m) = pointer
                 && let Some(path) = geom::pick(&placed, view.to_scene(m), false)
-                && Some(&path) != self.selected.as_ref()
+                && Some(&path) != self.world.selected.as_ref()
                 && let Some(p) = geom::find(&placed, &path)
             {
                 let r = Rect::from_two_pos(view.to_ui(p.all.min), view.to_ui(p.all.max));
@@ -789,35 +1022,40 @@ impl EditorUi {
                     egui::StrokeKind::Middle,
                 );
             }
-            let sel = self
-                .selected
-                .as_ref()
-                .and_then(|path| Some((geom::find(&all, path)?, outline::node_at(file, path)?)));
+            let sel =
+                self.world.selected.as_ref().and_then(|path| {
+                    Some((geom::find(&all, path)?, outline::node_at(file, path)?))
+                });
             if let Some((p, node)) = sel {
-                self.vp.selection(&painter, &view, p);
+                self.world.vp.selection(&painter, &view, p);
                 viewport::label(&painter, &view, p, file);
-                let locked = covered(&p.path, &self.locked) || covered(&p.path, info.hidden);
+                let locked = covered(&p.path, &self.world.locked) || covered(&p.path, info.hidden);
                 busy = !locked
                     && ui
                         .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                             ui.set_clip_rect(rect);
-                            self.vp.gizmo(ui, &view, p, node, &mut self.actions)
+                            self.world.vp.gizmo(ui, &view, p, node, &mut self.actions)
                         })
                         .inner;
-            } else if self.vp.drag.take().is_some() {
+            } else if self.world.vp.drag.take().is_some() {
                 // Предмет пропал, пока его тянули.
                 self.actions.push(Action::CancelEdit);
             }
             // Остальные выбранные — рамкой; над сценой полоса выравнивания.
-            for p in self.more.iter().filter_map(|path| geom::find(&all, path)) {
-                self.vp.selection(&painter, &view, p);
+            for p in self
+                .world
+                .more
+                .iter()
+                .filter_map(|path| geom::find(&all, path))
+            {
+                self.world.vp.selection(&painter, &view, p);
             }
-            if !self.more.is_empty() {
+            if !self.world.more.is_empty() {
                 let pick = egui::Area::new(ui.scope_id().with("align-bar"))
                     .order(egui::Order::Foreground)
                     .fixed_pos(pos2(rect.center().x, rect.top() + GAP_M))
                     .pivot(Align2::CENTER_TOP)
-                    .show(ui.ctx(), |ui| arrange::bar(ui, self.more.len() + 1))
+                    .show(ui.ctx(), |ui| arrange::bar(ui, self.world.more.len() + 1))
                     .inner;
                 let chosen = arrange::roots(&self.selection());
                 match pick {
@@ -845,20 +1083,20 @@ impl EditorUi {
                 }
             }
             // Линейка: тянут мышью — длина и угол; остаётся, пока выбрана линейка.
-            if self.vp.tool == viewport::Tool::Measure {
+            if self.world.vp.tool == viewport::Tool::Measure {
                 busy = true;
                 if let Some(m) = response.interact_pointer_pos() {
                     let at = view.to_scene(m);
                     if response.drag_started_by(egui::PointerButton::Primary) {
                         let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(m);
-                        self.ruler = Some((view.to_scene(from), at));
+                        self.world.ruler = Some((view.to_scene(from), at));
                     } else if response.dragged_by(egui::PointerButton::Primary)
-                        && let Some((_, end)) = self.ruler.as_mut()
+                        && let Some((_, end)) = self.world.ruler.as_mut()
                     {
                         *end = at;
                     }
                 }
-                if let Some((a, b)) = self.ruler {
+                if let Some((a, b)) = self.world.ruler {
                     arrange::draw_ruler(&painter, &view, a, b);
                 }
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
@@ -883,13 +1121,13 @@ impl EditorUi {
                 && let Some(m) = response.interact_pointer_pos()
                 && let Some(path) = geom::pick(&placed, view.to_scene(m), false)
             {
-                self.selected = Some(path);
+                self.world.selected = Some(path);
             }
-            if let Some(path) = self.selected.clone() {
+            if let Some(path) = self.world.selected.clone() {
                 response.context_menu(|ui| self.node_menu(ui, &path, file, info));
             }
         }
-        if (editing || info.ejected) && !busy && self.vp.drag.is_none() {
+        if (editing || info.ejected) && !busy && self.world.vp.drag.is_none() {
             let pan = response.dragged_by(egui::PointerButton::Primary)
                 || response.dragged_by(egui::PointerButton::Middle)
                 || response.dragged_by(egui::PointerButton::Secondary);
@@ -899,12 +1137,14 @@ impl EditorUi {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
         }
-        if self.ov.show.map
+        if self.world.ov.show.map
             && (editing || info.ejected)
             && let (Some(file), Some(view)) = (info.scene, info.view)
         {
             let all = geom::place_all(file);
-            if let Some(center) = overlay::minimap(ui, rect, view, &all, self.selected.as_deref()) {
+            if let Some(center) =
+                overlay::minimap(ui, rect, view, &all, self.world.selected.as_deref())
+            {
                 // Середина окна сцены — не середина всего окна (панели по бокам).
                 let mid = view.to_scene(rect.center());
                 self.actions.push(Action::SetCamera {
