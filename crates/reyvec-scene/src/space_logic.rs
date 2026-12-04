@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use glam::{EulerRot, Quat, Vec3};
 use reyvec_game::physics3d::STEP;
-use reyvec_sdf::ObjectPlace;
+use reyvec_space::ObjectPlace;
 
 use crate::space_physics::{Event3, SpaceDebug, SpacePhysics, SpacePhysicsStats};
 
@@ -412,7 +412,7 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_sdf::SpaceScene;
+    use reyvec_space::SpaceScene;
     use std::time::Instant;
 
     fn scene() -> SpaceScene {

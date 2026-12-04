@@ -988,7 +988,7 @@ pub(crate) mod tests {
         let img = render_headless(&options, &scene).expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
         let field = img.field.expect("поле считалось");
-        let frame = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE)
+        let frame = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE)
             .unwrap()
             .frame(time);
         let programs = crate::space::field_programs(&frame);

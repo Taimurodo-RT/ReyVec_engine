@@ -22,8 +22,8 @@
 //! (другая сцена, правка в редакторе), карта печётся заново.
 
 use ash::vk;
-use reyvec_sdf::SpaceFrame;
 use reyvec_sdf::shape3d::Material3;
+use reyvec_space::SpaceFrame;
 
 use crate::bindless::Bindless;
 use crate::context::GpuContext;
@@ -476,7 +476,7 @@ impl SunCache {
 /// полутень от самого высокого неподвижного может дотянуться дальше него.
 fn envelope_passes(matrix: glam::Mat4, side: u32) -> (u32, f32) {
     let inverse = matrix.inverse();
-    let sun = reyvec_sdf::view3d::SUN;
+    let sun = reyvec_space::view3d::SUN;
     let depth = |z: f32| {
         -inverse
             .project_point3(glam::Vec3::new(0.0, 0.0, z))
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn envelope_reaches_the_tallest_penumbra() {
         let matrix = glam::Mat4::orthographic_rh(-5.0, 5.0, -5.0, 5.0, 1.0, 4.0)
-            * glam::Mat4::look_at_rh(glam::Vec3::ZERO, -reyvec_sdf::view3d::SUN, glam::Vec3::Y);
+            * glam::Mat4::look_at_rh(glam::Vec3::ZERO, -reyvec_space::view3d::SUN, glam::Vec3::Y);
         let (passes, cone_texel) = envelope_passes(matrix, 4096);
         let texel = 10.0 / 4096.0;
         assert!((cone_texel - CONE * texel).abs() < 1e-6);

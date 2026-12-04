@@ -509,14 +509,14 @@ impl WindowRenderer {
 
     /// Новая сцена «3D» для рисования: её прочёл и принял мир игры
     /// (`reyvec_scene::Game3d::load`).
-    pub fn set_space(&mut self, space: reyvec_sdf::SpaceScene) {
+    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
         if let Some(demo) = self.demo.as_mut() {
             demo.set_space(space);
         }
     }
 
     /// Сцена «3D», которая рисуется. `None` — кадр ещё не готов.
-    pub fn space_scene(&self) -> Option<&reyvec_sdf::SpaceScene> {
+    pub fn space_scene(&self) -> Option<&reyvec_space::SpaceScene> {
         self.demo.as_ref().map(Demo::space_scene)
     }
 

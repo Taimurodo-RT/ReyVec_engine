@@ -15,7 +15,7 @@ use reyvec_scene::space_physics::{Event3, SpaceDebug, SpacePhysicsStats};
 use reyvec_scene::{
     Accepted, Game2d, Game3d, PlayScript, PlayStep, Scene, SceneLoadTime, SceneLogic,
 };
-use reyvec_sdf::{SpaceMotion, SpaceScene};
+use reyvec_space::{SpaceMotion, SpaceScene};
 use reyvec_vector::ShapeLibrary;
 
 /// Пример 2D-сцены, когда своего файла нет: «первая комната».

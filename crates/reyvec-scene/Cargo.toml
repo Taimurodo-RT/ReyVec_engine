@@ -22,6 +22,7 @@ reyvec-story.workspace = true
 # Таблицы данных игры (Д.3) для `data.*` в скриптах.
 reyvec-data.workspace = true
 reyvec-sdf.workspace = true
+reyvec-space.workspace = true
 # Вода (10.5): способы, вопрос «глубина и течение в точке».
 reyvec-water.workspace = true
 reyvec-terrain.workspace = true

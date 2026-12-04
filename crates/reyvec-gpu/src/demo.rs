@@ -358,7 +358,7 @@ impl UserFiles {
         (
             self.space
                 .as_deref()
-                .unwrap_or(reyvec_sdf::space_file::EXAMPLE),
+                .unwrap_or(reyvec_space::space_file::EXAMPLE),
             self.space_dir.as_deref(),
         )
     }
@@ -1079,7 +1079,7 @@ pub(crate) struct Space3dPass {
     /// Камера сцены «3D».
     space_camera: reyvec_sdf::Camera3D,
     /// Отсев по взгляду в последнем кадре сцены «3D» (7.6к).
-    space_view: reyvec_sdf::view3d::ViewCullStats,
+    space_view: reyvec_space::view3d::ViewCullStats,
     /// Сетка отсева последнего кадра сцены «3D» (`None` — сетки не было).
     space_grid: Option<crate::space::GridStats>,
     /// Был ли в последнем кадре сцены «3D» отсев по взгляду (у уровня — всегда).
@@ -1093,7 +1093,7 @@ pub(crate) struct Space3dPass {
     space_buffers: Vec<BufferId>,
     /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
     /// последнего сохранения файла (если была).
-    space: reyvec_sdf::SpaceScene,
+    space: reyvec_space::SpaceScene,
 }
 
 pub(crate) struct Demo {
@@ -1467,7 +1467,7 @@ impl Demo {
                 space_culled: true,
                 space_stats: None,
                 space_buffers,
-                space: reyvec_sdf::SpaceScene::default(),
+                space: reyvec_space::SpaceScene::default(),
             },
         };
         // Если что-то не соберётся, Drop не нужен: destroy() убирает null-конвейеры спокойно.
@@ -1755,7 +1755,7 @@ impl Demo {
 
     /// Новая сцена «3D» для рисования (7.5): её прочёл и принял мир игры
     /// (`reyvec_scene::Game3d::load`, шаг Д.7в), графика её только рисует.
-    pub fn set_space(&mut self, space: reyvec_sdf::SpaceScene) {
+    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
         // Камера из файла ставится, когда её запись поменялась (или появилась): правка
         // остального файла не сбивает полёт.
         if space.camera != self.space3d.space.camera {
@@ -1770,7 +1770,7 @@ impl Demo {
     }
 
     /// Сцена «3D», которая рисуется.
-    pub fn space_scene(&self) -> &reyvec_sdf::SpaceScene {
+    pub fn space_scene(&self) -> &reyvec_space::SpaceScene {
         &self.space3d.space
     }
 
@@ -2114,7 +2114,7 @@ impl Demo {
         &self,
         screen: [f32; 2],
         aspect: f32,
-    ) -> Option<reyvec_sdf::ScreenFace> {
+    ) -> Option<reyvec_space::ScreenFace> {
         let time = self.space3d.space_time?;
         let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
         let hit = self.space3d.space.screen_at(time, origin, dir)?;
@@ -2342,7 +2342,7 @@ impl Demo {
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
-        frame: &mut reyvec_sdf::SpaceFrame,
+        frame: &mut reyvec_space::SpaceFrame,
     ) {
         use reyvec_sdf::Shape3;
         if self.space3d.field_textures_stale || !self.space3d.space_extrude_field {
@@ -3124,7 +3124,7 @@ impl Demo {
 
     /// Отсев по взгляду в последнем кадре сцены «3D»: сколько объектов осталось из
     /// скольких (`None` — выключен, `view_culling: false`).
-    pub fn space_in_view(&self) -> Option<reyvec_sdf::view3d::ViewCullStats> {
+    pub fn space_in_view(&self) -> Option<reyvec_space::view3d::ViewCullStats> {
         self.space3d
             .space_view_culled
             .then_some(self.space3d.space_view)
@@ -4373,7 +4373,7 @@ impl Demo {
                 let time = self.space3d.path_ref.time(time);
                 self.space3d.space_time = Some(time);
                 let c = &self.space3d.space_camera;
-                self.space3d.space.set_hand(reyvec_sdf::Hand {
+                self.space3d.space.set_hand(reyvec_space::Hand {
                     eye: c.eye,
                     turn: glam::Mat3::from_cols(c.right(), c.up(), -c.forward()),
                     lift: self.space3d.space_hand[0],
@@ -4506,7 +4506,7 @@ impl Demo {
                     &[]
                 };
                 self.space3d.space_view =
-                    reyvec_sdf::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
+                    reyvec_space::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
             }
             space_reflect = self.space3d.reflections
                 && self.space3d.space_reflect != vk::Pipeline::null()
@@ -4621,7 +4621,7 @@ impl Demo {
                 // Места сеток: сначала видимые глазу, за ними — видимые солнцу и лампам.
                 let mut words = Vec::new();
                 let mut lists = |view: glam::Mat4| {
-                    let frustum = reyvec_sdf::view3d::Frustum::new(view);
+                    let frustum = reyvec_space::view3d::Frustum::new(view);
                     let mut by_mesh = vec![Vec::new(); buffer.ranges.len()];
                     for (index, place) in &shape_places {
                         let Some(&(c, r)) = buffer.bounds.get(*index) else {
@@ -7936,8 +7936,8 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
 /// заводе 96 значков стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок
 /// прячется за стеной с опозданием до трёх кадров.
 fn space_marks(
-    space: &reyvec_sdf::SpaceScene,
-    frame: &reyvec_sdf::SpaceFrame,
+    space: &reyvec_space::SpaceScene,
+    frame: &reyvec_space::SpaceFrame,
     camera: &reyvec_sdf::Camera3D,
     time: f32,
     aspect: f32,

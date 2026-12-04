@@ -15,7 +15,7 @@ pub use crate::game_host::GameHost;
 pub use crate::panel::fonts;
 /// Правка земли 3D (10.17): кисти «поднять, опустить, сгладить, выкопать, насыпать» и
 /// воронка. Применяют `WindowRenderer::space_edit_terrain` (у рисования) и `Game3d::edit_terrain` (в потоке физики).
-pub use reyvec_sdf::{Brush as TerrainBrush, TerrainEdit};
+pub use reyvec_space::{Brush as TerrainBrush, TerrainEdit};
 
 /// Клавиши и кнопки мыши, которые можно назначить своему действию сцены (Л.6), — их
 /// имена для поля `keys` в файле сцены (как в меню управления: «F», «Пробел»).

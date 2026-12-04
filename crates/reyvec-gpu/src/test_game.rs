@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use reyvec_frame::{Accepted, PlayScript, PlayStep, Scene, SceneLoadTime};
 use reyvec_scene::{Game2d, Game3d};
-use reyvec_sdf::{SpaceMotion, SpaceScene};
+use reyvec_space::{SpaceMotion, SpaceScene};
 use reyvec_vector::ShapeLibrary;
 
 #[derive(Default)]

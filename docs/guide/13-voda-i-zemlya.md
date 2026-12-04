@@ -70,7 +70,7 @@ flowchart LR
 | Шлюзы, насосы, датчики: `apply_gates`, `pump`, `wet_share` | `crates/reyvec-scene/src/world/water.rs` |
 | Сцена «Шлюзы» (собрана скриптом) | `scenes/sluices.py` → `scenes/sluices.ron` |
 | Карта высот 3D: `HeightMap`, `HeightDesc`, `LayerRule` | `crates/reyvec-terrain/src/height.rs` |
-| Земля в файле 3D-сцены: `TerrainEntry`, `SpaceScene::terrain` | `crates/reyvec-sdf/src/space_file.rs` |
+| Земля в файле 3D-сцены: `TerrainEntry`, `SpaceScene::terrain` | `crates/reyvec-space/src/space_file.rs` |
 | Сцена «Холмы» | `scenes/3d/hills.ron` |
 
 **Вопрос в точке.** `Water::sample([x, y, z])` → `Option<Sample { surface, depth, flow }>`: высота поверхности над точкой, глубина точки под ней и скорость течения, м/с. В 2D `z` не важна. Тело спрашивает воду в 4–8 точках своей формы (10.11, 10.22).

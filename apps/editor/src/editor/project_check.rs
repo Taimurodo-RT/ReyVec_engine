@@ -76,7 +76,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
             continue;
         };
         let err = if level.three_d {
-            reyvec_sdf::space_file::SpaceScene::parse_in(&text, p.parent()).err()
+            reyvec_space::space_file::SpaceScene::parse_in(&text, p.parent()).err()
         } else {
             reyvec_scene::SceneFile::parse_in(&text, p.parent())
                 .err()

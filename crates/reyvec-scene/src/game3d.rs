@@ -5,7 +5,7 @@
 //! то, что рисует, — описание сцены [`SpaceScene`], — и каждый кадр берёт у игры места
 //! предметов, правки земли и карту воды ([`SpaceMotion`]).
 
-use reyvec_sdf::{SpaceMotion, SpaceScene};
+use reyvec_space::{SpaceMotion, SpaceScene};
 use reyvec_terrain::TerrainEdit;
 
 use crate::space_logic::SpaceLogic;

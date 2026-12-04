@@ -16,7 +16,7 @@ use glam::Vec3;
 use reyvec_sdf::Shape3;
 use reyvec_sdf::shape_model::{ModelFile, Resolver};
 use reyvec_sdf::shape3d::compile_with;
-use reyvec_sdf::space_file::{MaterialEntry, SpaceFile};
+use reyvec_space::space_file::{MaterialEntry, SpaceFile};
 
 use super::shapes::{child_mut, model_of};
 
