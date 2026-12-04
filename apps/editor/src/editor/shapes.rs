@@ -13,8 +13,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use glam::Vec3;
 use reyvec_sdf::shape_model::{ModelFile, Resolver};
-use reyvec_sdf::space_file::SpaceFile;
-use reyvec_sdf::{Camera3D, Shape3, SpaceScene};
+use reyvec_sdf::{Camera3D, Shape3};
+use reyvec_space::SpaceScene;
+use reyvec_space::space_file::SpaceFile;
 
 /// Окончание файла модели формы.
 pub(crate) const EXTENSION: &str = ".shape.ron";

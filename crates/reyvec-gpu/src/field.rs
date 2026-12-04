@@ -402,7 +402,7 @@ mod tests {
     use reyvec_sdf::shape3d::compile;
 
     fn programs() -> Vec<Program> {
-        let scene = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
         scene
             .frame(2.0)
             .shapes

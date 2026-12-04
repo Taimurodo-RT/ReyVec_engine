@@ -331,7 +331,7 @@ pub struct UserFiles {
     /// Текст файла сцены (RON) для сцены «из файла». Без него — пример «первая комната».
     pub scene: Option<std::sync::Arc<str>>,
     /// Папка файла сцены: от неё считаются пути к рисункам SVG и файлам Motif в сцене.
-    /// Для встроенного примера не нужна (её даёт игра, [`crate::GamePort::example_file`]).
+    /// Для встроенного примера не нужна (её даёт игра).
     pub scene_dir: Option<std::path::PathBuf>,
     /// Текст файла объёмной сцены «3D» (RON, этап 7.5). Без него — пример `scenes/3d/space.ron`.
     pub space: Option<std::sync::Arc<str>>,
@@ -342,18 +342,25 @@ pub struct UserFiles {
 
 impl UserFiles {
     /// Текст сцены «из файла» и папка, от которой считать пути в нём.
-    /// Своего файла нет — пример игры (`game`, обычно «первая комната»).
+    /// Своего файла нет — пример игры (`example`: текст и папка, обычно «первая комната»).
     pub fn scene_text<'a>(
         &'a self,
-        game: &dyn crate::GamePort,
+        example: (&'a str, &'a std::path::Path),
     ) -> (&'a str, Option<&'a std::path::Path>) {
         match &self.scene {
             Some(text) => (text, self.scene_dir.as_deref()),
-            None => {
-                let (text, dir) = game.example_file();
-                (text, Some(dir))
-            }
+            None => (example.0, Some(example.1)),
         }
+    }
+
+    /// Текст сцены «3D» и папка моделей. Своего файла нет — пример `space.ron`.
+    pub fn space_text(&self) -> (&str, Option<&std::path::Path>) {
+        (
+            self.space
+                .as_deref()
+                .unwrap_or(reyvec_space::space_file::EXAMPLE),
+            self.space_dir.as_deref(),
+        )
     }
 }
 
@@ -1072,7 +1079,7 @@ pub(crate) struct Space3dPass {
     /// Камера сцены «3D».
     space_camera: reyvec_sdf::Camera3D,
     /// Отсев по взгляду в последнем кадре сцены «3D» (7.6к).
-    space_view: reyvec_sdf::view3d::ViewCullStats,
+    space_view: reyvec_space::view3d::ViewCullStats,
     /// Сетка отсева последнего кадра сцены «3D» (`None` — сетки не было).
     space_grid: Option<crate::space::GridStats>,
     /// Был ли в последнем кадре сцены «3D» отсев по взгляду (у уровня — всегда).
@@ -1086,7 +1093,7 @@ pub(crate) struct Space3dPass {
     space_buffers: Vec<BufferId>,
     /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
     /// последнего сохранения файла (если была).
-    space: reyvec_sdf::SpaceScene,
+    space: reyvec_space::SpaceScene,
 }
 
 pub(crate) struct Demo {
@@ -1180,7 +1187,6 @@ impl Demo {
         format: vk::Format,
         frames_in_flight: usize,
         files: &UserFiles,
-        game: &mut dyn crate::GamePort,
     ) -> Result<Self, GpuError> {
         let checker = res.create_texture_rgba8(
             ctx,
@@ -1461,19 +1467,9 @@ impl Demo {
                 space_culled: true,
                 space_stats: None,
                 space_buffers,
-                space: reyvec_sdf::SpaceScene::default(),
+                space: reyvec_space::SpaceScene::default(),
             },
         };
-        let (text, dir) = files.scene_text(game);
-        demo.set_scene_file(game, text, dir);
-        demo.set_space_file(
-            game,
-            files
-                .space
-                .as_deref()
-                .unwrap_or(reyvec_sdf::space_file::EXAMPLE),
-            files.space_dir.as_deref(),
-        );
         // Если что-то не соберётся, Drop не нужен: destroy() убирает null-конвейеры спокойно.
         let built = (|| {
             demo.basic.triangle = build(
@@ -1757,58 +1753,30 @@ impl Demo {
         }
     }
 
-    /// Читает текст файла сцены для сцены «из файла». Если в нём ошибка, остаётся прошлая
-    /// сцена, а ошибка видна через [`Demo::scene_error`]. Новые формы фигур нарезаются
-    /// здесь же и едут на видеокарту в следующем кадре.
-    pub fn set_scene_file(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        text: &str,
-        dir: Option<&std::path::Path>,
-    ) {
-        let _zone = crate::cpu_zone!("файл сцены");
-        let accepted = game.set_file(text, dir, &mut self.vector2d.vector_demo.library);
-        if let Some(accepted) = accepted {
-            self.on_accepted(accepted);
+    /// Новая сцена «3D» для рисования (7.5): её прочёл и принял мир игры
+    /// (`reyvec_scene::Game3d::load`, шаг Д.7в), графика её только рисует.
+    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
+        // Камера из файла ставится, когда её запись поменялась (или появилась): правка
+        // остального файла не сбивает полёт.
+        if space.camera != self.space3d.space.camera {
+            self.space3d.space_camera = space.home_camera();
         }
+        self.space3d.space = space;
+        // Сетки форм — заново, когда понадобятся (режим «треугольники»).
+        self.space3d.space_meshes = None;
+        self.space3d.space_meshes_job = None;
+        self.space3d.space_meshes_stale = true;
+        self.space3d.field_textures_stale = true;
     }
 
-    /// Читает текст файла сцены «3D» (7.5); пути к моделям glTF — от папки `dir`. Если в
-    /// нём ошибка, остаётся прошлая сцена, а ошибка видна через [`Demo::space_error`].
-    pub fn set_space_file(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        text: &str,
-        dir: Option<&std::path::Path>,
-    ) {
-        match reyvec_sdf::SpaceScene::parse_in(text, dir) {
-            Ok(space) => {
-                tracing::info!(
-                    "Сцена 3D из файла: предметов {}, моделей {}",
-                    space.object_count(),
-                    space.mesh_count()
-                );
-                for note in &space.notes {
-                    tracing::info!("Сцена 3D: {note}");
-                }
-                // Камера из файла ставится, когда её запись поменялась (или появилась):
-                // правка остального файла не сбивает полёт.
-                if space.camera != self.space3d.space.camera {
-                    self.space3d.space_camera = space.home_camera();
-                }
-                // Физика (9.15) — заново: предметы с телом снова на местах из файла.
-                if !game.space_accept(&space) {
-                    return;
-                }
-                self.space3d.space = space;
-                // Сетки форм — заново, когда понадобятся (режим «треугольники»).
-                self.space3d.space_meshes = None;
-                self.space3d.space_meshes_job = None;
-                self.space3d.space_meshes_stale = true;
-                self.space3d.field_textures_stale = true;
-            }
-            Err(e) => game.space_reject(e),
-        }
+    /// Сцена «3D», которая рисуется.
+    pub fn space_scene(&self) -> &reyvec_space::SpaceScene {
+        &self.space3d.space
+    }
+
+    /// Время сцены «3D» в последнем кадре; `None` — «3D» не рисовалась.
+    pub fn space_time(&self) -> Option<f32> {
+        self.space3d.space_time
     }
 
     /// Запускает в фоне постройку сеток форм сцены (8.20а), если они нужны (включён режим
@@ -2074,11 +2042,10 @@ impl Demo {
         self.space3d.space_plane_shadows = on;
     }
 
-    /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Если камера
-    /// смотрит на землю картой высот не дальше [`BLAST_REACH`] (10.17), взрыв — там, где
-    /// взгляд встретил землю, и оставляет воронку. Возвращает, сколько тел задело
-    /// (`None` — в сцене нет ни физики, ни земли).
-    pub fn space_blast(&mut self, game: &mut dyn crate::GamePort) -> Option<usize> {
+    /// Взрыв в сцене «3D» (9.15, клавиша Y): где он будет. В двух метрах перед камерой;
+    /// если камера смотрит на землю картой высот не дальше [`BLAST_REACH`] (10.17) —
+    /// там, где взгляд встретил землю, и с воронкой. Сам взрыв делает программа у игры.
+    pub fn space_blast_spot(&self) -> crate::BlastSpot {
         let c = &self.space3d.space_camera;
         let (eye, dir) = (c.eye, c.forward());
         let ground = self
@@ -2088,69 +2055,32 @@ impl Demo {
             .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
         let Some(t) = ground else {
             let at = eye + dir * 2.0;
-            return game.space_blast(at.to_array(), 2.0, 8.0);
+            return crate::BlastSpot {
+                at: at.to_array(),
+                radius: 2.0,
+                speed: 8.0,
+                crater: None,
+            };
         };
         let at = eye + dir * t;
-        self.space_edit_terrain(
-            game,
-            reyvec_terrain::TerrainEdit::Crater {
+        // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
+        let from = at + glam::Vec3::Y * 0.5;
+        crate::BlastSpot {
+            at: from.to_array(),
+            radius: CRATER_RADIUS * 1.6,
+            speed: 8.0,
+            crater: Some(reyvec_terrain::TerrainEdit::Crater {
                 at: [at.x, at.z],
                 radius: CRATER_RADIUS,
                 depth: CRATER_DEPTH,
-            },
-        );
-        // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
-        let from = at + glam::Vec3::Y * 0.5;
-        Some(
-            game.space_blast(from.to_array(), CRATER_RADIUS * 1.6, 8.0)
-                .unwrap_or(0),
-        )
-    }
-
-    /// Правка земли сцены «3D» (10.17): у себя (лучи — только задетые куски) и в потоке
-    /// физики. Возвращает, изменилась ли земля.
-    pub fn space_edit_terrain(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        edit: reyvec_terrain::TerrainEdit,
-    ) -> bool {
-        if !self.space3d.space.edit_terrain(&edit) {
-            return false;
+            }),
         }
-        game.space_edit_terrain(edit);
-        true
     }
 
-    /// Человечек в сцене «3D» (9.17, клавиша U): встать там, где камера, или уйти в
-    /// полёт. Сцене без тел физика строится тут же (неподвижный мир из форм). Возвращает,
-    /// ходим ли теперь; ошибка — мир столкновений не построился.
-    pub fn space_walk_toggle(&mut self, game: &mut dyn crate::GamePort) -> Result<bool, String> {
-        if game.space_walking() {
-            game.space_stop_walk();
-            return Ok(false);
-        }
-        game.space_ensure(&self.space3d.space, self.space3d.space_time)?;
-        game.space_start_walk(self.space3d.space_camera.eye.to_array());
-        Ok(true)
-    }
-
-    /// Мир столкновений сцены «3D» есть: сцене без тел он строится по запросу (9.19,
-    /// отладочный показ F6). Показ собирает хозяин у игры около
-    /// [`Self::space_camera`] не дальше [`SPACE_DEBUG_RADIUS`].
-    pub fn space_ensure_physics(&mut self, game: &mut dyn crate::GamePort) -> Result<(), String> {
-        game.space_ensure(&self.space3d.space, self.space3d.space_time)
-    }
-
-    /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
-    pub fn space_press(&mut self, game: &mut dyn crate::GamePort) -> Option<String> {
-        let c = &self.space3d.space_camera;
-        let (eye, dir) = (c.eye.to_array(), c.forward().to_array());
-        game.space_press(eye, dir)
-    }
-
-    /// Где глаза человечка (9.17); `None` — не ходим.
-    pub fn space_walker_eye(&self, game: &dyn crate::GamePort) -> Option<[f32; 3]> {
-        game.space_walker_eye(self.space3d.space_time?)
+    /// Правка земли сцены «3D» у рисования (10.17; лучи — только задетые куски).
+    /// Возвращает, изменилась ли земля: тогда программа повторяет правку у игры.
+    pub fn space_edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
+        self.space3d.space.edit_terrain(edit)
     }
 
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
@@ -2184,7 +2114,7 @@ impl Demo {
         &self,
         screen: [f32; 2],
         aspect: f32,
-    ) -> Option<reyvec_sdf::ScreenFace> {
+    ) -> Option<reyvec_space::ScreenFace> {
         let time = self.space3d.space_time?;
         let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
         let hit = self.space3d.space.screen_at(time, origin, dir)?;
@@ -2412,7 +2342,7 @@ impl Demo {
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
-        frame: &mut reyvec_sdf::SpaceFrame,
+        frame: &mut reyvec_space::SpaceFrame,
     ) {
         use reyvec_sdf::Shape3;
         if self.space3d.field_textures_stale || !self.space3d.space_extrude_field {
@@ -3194,7 +3124,7 @@ impl Demo {
 
     /// Отсев по взгляду в последнем кадре сцены «3D»: сколько объектов осталось из
     /// скольких (`None` — выключен, `view_culling: false`).
-    pub fn space_in_view(&self) -> Option<reyvec_sdf::view3d::ViewCullStats> {
+    pub fn space_in_view(&self) -> Option<reyvec_space::view3d::ViewCullStats> {
         self.space3d
             .space_view_culled
             .then_some(self.space3d.space_view)
@@ -3215,20 +3145,6 @@ impl Demo {
         )
     }
 
-    /// Другой файл сцены (N в песочнице, 6.13): как [`Self::set_scene_file`], но персонаж
-    /// встаёт на место из нового файла, а не остаётся там, где был.
-    pub fn switch_scene_file(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        text: &str,
-        dir: Option<&std::path::Path>,
-    ) {
-        let accepted = game.switch_file(text, dir, &mut self.vector2d.vector_demo.library);
-        if let Some(accepted) = accepted {
-            self.on_accepted(accepted);
-        }
-    }
-
     /// Новый мир сцены из файла принят: поле 2.5D-вида перепекается целиком (другой
     /// уровень) или считает выходы плит заново (правка того же файла).
     fn on_accepted(&mut self, accepted: reyvec_frame::Accepted) {
@@ -3242,15 +3158,24 @@ impl Demo {
         }
     }
 
-    /// Забирает готовое из потоков загрузки: новый мир сцены из файла, фигуры картины
-    /// и уровней детализации.
-    fn poll_loading(&mut self, game: &mut dyn crate::GamePort) {
-        if let Some(accepted) = game.poll(&mut self.vector2d.vector_demo.library) {
+    /// Новый мир сцены из файла, который хозяин забрал у игры из потока загрузки
+    /// ([`crate::WorldFeed::accepted`]). Зовётся до кадра, даже если кадр не рисуется:
+    /// иначе поле 2.5D-вида не узнало бы о другом уровне.
+    pub fn accept_world(
+        &mut self,
+        accepted: Option<reyvec_frame::Accepted>,
+        last_load: Option<reyvec_frame::SceneLoadTime>,
+    ) {
+        if let Some(accepted) = accepted {
             self.on_accepted(accepted);
-            if let Some(load) = game.last_load() {
+            if let Some(load) = last_load {
                 self.loading.note_scene(load);
             }
         }
+    }
+
+    /// Забирает готовое из потоков загрузки: фигуры картины и уровней детализации.
+    fn poll_loading(&mut self) {
         self.loading.poll(&mut self.vector2d.vector_demo.library);
         // Память удалённых фигур (старая картина, ненужные формы сцены) освобождается
         // в потоке загрузки.
@@ -3261,9 +3186,9 @@ impl Demo {
     /// сглаживает движение между шагами; файл сцены, картина и уровни детализации
     /// режутся в потоках загрузки. Без этого (снимки, тесты) всё делается прямо в кадре,
     /// чтобы кадр был повторяемым.
-    pub fn use_threads(&mut self, game: &mut dyn crate::GamePort) {
+    /// Мир игры хозяин переводит на потоки сам (`Game2d::use_threads`).
+    pub fn use_threads(&mut self) {
         self.loading.start(&mut self.vector2d.vector_demo.library);
-        game.use_threads(&self.vector2d.vector_demo.library);
     }
 
     /// Проверка загрузки (5.4): новая тяжёлая картина на стене сцены «из файла». В фоне
@@ -3322,23 +3247,17 @@ impl Demo {
         self.follow_time = None;
     }
 
-    /// Сценарий игры для кадров без окна: герой встаёт в `play.start`, нажатия идут по
-    /// времени, мир шагает шагами логики до момента кадра.
-    pub fn set_play(&mut self, game: &mut dyn crate::GamePort, play: crate::HeadlessPlay) {
-        self.particles2d.fountain = play.fountain;
-        game.set_play(reyvec_frame::PlayScript {
-            start: play.start,
-            inputs: play.inputs,
-        });
-    }
-
     /// Мир сцены из файла к моменту `time`; шаги по сценарию дают частицы: каждый шаг —
     /// свой шаг расчёта на видеокарте, иначе в кадре через секунду не было бы ни полёта,
     /// ни отскока.
-    fn update_game(&mut self, game: &mut dyn crate::GamePort, time: f32) {
-        let steps = game.update(time, &mut self.vector2d.vector_demo.library);
-        self.scene = game.scene();
-        self.playing = game.playing();
+    fn take_flat(
+        &mut self,
+        scene: std::sync::Arc<reyvec_frame::Scene>,
+        steps: Vec<reyvec_frame::PlayStep>,
+        playing: bool,
+    ) {
+        self.scene = scene;
+        self.playing = playing;
         for step in steps {
             let mut emitted = event_particles(&step.events, &mut self.event_cursor);
             if self.particles2d.fountain {
@@ -4177,12 +4096,15 @@ impl Demo {
         extent: vk::Extent2D,
         time: f32,
         scene: DemoScene,
-        game: &mut dyn crate::GamePort,
+        world: crate::WorldFeed,
     ) -> Result<(), GpuError> {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
-        if scene == DemoScene::File && game.playing() {
+        if scene == DemoScene::File
+            && world.playing
+            && let Some(flat) = world.scene
+        {
             // По сценарию: детали нужны там, где герой будет в момент кадра.
-            self.update_game(game, time);
+            self.take_flat(flat, world.steps, true);
             self.follow_player(time);
         }
         let items = self.scene_items(scene, time, aspect);
@@ -4203,9 +4125,30 @@ impl Demo {
             .upload(ctx, res, &self.vector2d.vector_demo.library)
     }
 
-    /// Уровень ещё грузится в фоне (кадр нужен, чтобы забирать готовое).
-    pub fn loading_busy(&self, game: &dyn crate::GamePort) -> bool {
-        self.loading.busy() || game.loading()
+    /// Картина или уровни детализации ещё грузятся в фоне (кадр нужен, чтобы забирать
+    /// готовое). Мир сцены грузит игра: её [`crate::WorldFeed::loading`].
+    pub fn loading_busy(&self) -> bool {
+        self.loading.busy()
+    }
+
+    /// Что кадру сцены `scene` в момент `time` нужно от игры (шаг Д.7г): хозяин берёт
+    /// это у игры ([`crate::GamePort::world`]) и отдаёт в [`Self::prepare`].
+    pub fn world_ask(&mut self, scene: DemoScene, time: f32) -> crate::WorldAsk {
+        let level = scene == DemoScene::File && self.level25d.level_view;
+        crate::WorldAsk {
+            time,
+            poll: self.loading.is_background(),
+            flat: scene == DemoScene::File,
+            // Пока копит эталон 3D, сцена стоит (то же время берёт и кадр).
+            space_time: (scene == DemoScene::Space && !level)
+                .then(|| self.space3d.path_ref.time(time)),
+            freeze_if_idle: false,
+        }
+    }
+
+    /// Набор фигур: в него игра кладёт формы мира, когда грузит файл или шагает.
+    pub fn shapes_mut(&mut self) -> &mut reyvec_vector::ShapeLibrary {
+        &mut self.vector2d.vector_demo.library
     }
 
     /// Готовит данные кадра: пишет спрайты в буфер `slot` (номер кадра в работе).
@@ -4220,17 +4163,28 @@ impl Demo {
         time: f32,
         shader_error: bool,
         scene: DemoScene,
-        game: &mut dyn crate::GamePort,
+        world: crate::WorldFeed,
     ) -> FrameData {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
         // Буфер кусков прошлого кадра уже отдан на удаление.
         self.level25d.level_patch = None;
+        // Новый мир уже принят до кадра (`accept_world`); здесь — шаги и места тел.
+        self.accept_world(world.accepted, world.last_load);
+        let crate::WorldFeed {
+            scene: flat,
+            steps,
+            playing,
+            space: mut space_motion,
+            ..
+        } = world;
         if self.loading.is_background() {
             let _zone = crate::cpu_zone!("готовое из загрузки");
-            self.poll_loading(game);
+            self.poll_loading();
         }
         if scene == DemoScene::File {
-            self.update_game(game, time);
+            if let Some(flat) = flat {
+                self.take_flat(flat, steps, playing);
+            }
             self.follow_player(time);
         }
         // 2.5D-вид (7.9): мир уровня обновлён как обычно, а рисуется он объёмом — дальше
@@ -4419,7 +4373,7 @@ impl Demo {
                 let time = self.space3d.path_ref.time(time);
                 self.space3d.space_time = Some(time);
                 let c = &self.space3d.space_camera;
-                self.space3d.space.set_hand(reyvec_sdf::Hand {
+                self.space3d.space.set_hand(reyvec_space::Hand {
                     eye: c.eye,
                     turn: glam::Mat3::from_cols(c.right(), c.up(), -c.forward()),
                     lift: self.space3d.space_hand[0],
@@ -4428,7 +4382,7 @@ impl Demo {
                 });
                 // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр и
                 // замедление — тоже. Здесь только места между двумя шагами.
-                let frame = match game.space_motion(time) {
+                let frame = match space_motion.take() {
                     Some(game) => {
                         // Правки земли из скриптов (10.17): поток уже перестроил свою
                         // физику, рисование повторяет их у себя.
@@ -4552,7 +4506,7 @@ impl Demo {
                     &[]
                 };
                 self.space3d.space_view =
-                    reyvec_sdf::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
+                    reyvec_space::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
             }
             space_reflect = self.space3d.reflections
                 && self.space3d.space_reflect != vk::Pipeline::null()
@@ -4667,7 +4621,7 @@ impl Demo {
                 // Места сеток: сначала видимые глазу, за ними — видимые солнцу и лампам.
                 let mut words = Vec::new();
                 let mut lists = |view: glam::Mat4| {
-                    let frustum = reyvec_sdf::view3d::Frustum::new(view);
+                    let frustum = reyvec_space::view3d::Frustum::new(view);
                     let mut by_mesh = vec![Vec::new(); buffer.ranges.len()];
                     for (index, place) in &shape_places {
                         let Some(&(c, r)) = buffer.bounds.get(*index) else {
@@ -7982,8 +7936,8 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
 /// заводе 96 значков стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок
 /// прячется за стеной с опозданием до трёх кадров.
 fn space_marks(
-    space: &reyvec_sdf::SpaceScene,
-    frame: &reyvec_sdf::SpaceFrame,
+    space: &reyvec_space::SpaceScene,
+    frame: &reyvec_space::SpaceFrame,
     camera: &reyvec_sdf::Camera3D,
     time: f32,
     aspect: f32,

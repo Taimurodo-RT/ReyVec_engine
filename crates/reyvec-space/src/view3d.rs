@@ -23,8 +23,8 @@
 
 use glam::{Mat4, Vec3, Vec4};
 
-use crate::shape3d::{Lamp3, Material3, SHADOW_LAMPS, Shape3};
 use crate::space_file::SpaceFrame;
+use reyvec_sdf::shape3d::{Lamp3, Material3, SHADOW_LAMPS, Shape3};
 
 /// Направление на солнце — как SUN в `include/space.slang`.
 pub const SUN: Vec3 = Vec3::new(0.4969, 0.7950, 0.3478);
@@ -133,7 +133,7 @@ impl Mirrors {
                         out.reach.push((c, r + REFLECT_FAR + SUN_FAR));
                     }
                 }
-                None => match crate::shape3d::compile(s).ok().and_then(|p| p.plane()) {
+                None => match reyvec_sdf::shape3d::compile(s).ok().and_then(|p| p.plane()) {
                     Some(plane) => out.planes.push(plane),
                     None => out.all = true,
                 },
@@ -296,7 +296,7 @@ fn lowest_visible(frame: &SpaceFrame) -> Option<f32> {
         match s.bounds() {
             Some((c, r)) => low = low.min(c.y - r),
             None => {
-                let program = crate::shape3d::compile(s).ok()?;
+                let program = reyvec_sdf::shape3d::compile(s).ok()?;
                 let (n, d) = program.plane()?;
                 if n.y < 0.9999 {
                     return None;
@@ -312,8 +312,9 @@ fn lowest_visible(frame: &SpaceFrame) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shape3d::{Program, compile};
-    use crate::{Camera3D, SpaceScene};
+    use crate::SpaceScene;
+    use reyvec_sdf::Camera3D;
+    use reyvec_sdf::shape3d::{Program, compile};
 
     #[test]
     fn frustum_sees_what_the_camera_sees() {
@@ -493,7 +494,7 @@ mod tests {
                     for l in &lamps {
                         let to = Vec3::from(l.at) - from;
                         let dir = to.normalize();
-                        if crate::shape3d::lamp_falloff(l, to.length()) * n.dot(dir) > 0.003 {
+                        if reyvec_sdf::shape3d::lamp_falloff(l, to.length()) * n.dot(dir) > 0.003 {
                             lights.push((dir, to.length() - 0.35, LAMP_HARDNESS));
                         }
                     }

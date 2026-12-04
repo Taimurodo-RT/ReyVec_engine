@@ -16,6 +16,7 @@ reyvec-motif.workspace = true
 reyvec-text.workspace = true
 reyvec-ui.workspace = true
 reyvec-sdf.workspace = true
+reyvec-space.workspace = true
 reyvec-terrain.workspace = true
 glam.workspace = true
 reyvec-frame.workspace = true

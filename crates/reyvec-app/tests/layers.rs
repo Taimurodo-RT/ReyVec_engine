@@ -37,6 +37,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-story", 1, &["reyvec-data"]),
     ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
     ("reyvec-sdf", 1, &[]),
+    // Сцена «3D»: файл сцены и кадр из форм и земли (Д.7в).
+    ("reyvec-space", 1, &["reyvec-sdf", "reyvec-terrain"]),
     (
         "reyvec-gpu",
         1,
@@ -47,6 +49,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-text",
             "reyvec-ui",
             "reyvec-sdf",
+            "reyvec-space",
             "reyvec-terrain",
             "reyvec-frame",
         ],
@@ -65,6 +68,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-script",
             "reyvec-story",
             "reyvec-sdf",
+            "reyvec-space",
             "reyvec-water",
             "reyvec-terrain",
         ],
@@ -82,6 +86,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-script",
             "reyvec-story",
             "reyvec-sdf",
+            "reyvec-space",
             "reyvec-text",
             "reyvec-ui",
             "reyvec-vector",
@@ -99,6 +104,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-scene",
             "reyvec-script",
             "reyvec-sdf",
+            "reyvec-space",
             "reyvec-story",
             "reyvec-text",
             "reyvec-ui",
@@ -108,11 +114,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
 ];
 
 /// Связи, которые нарушают карту сейчас: (кто, от кого, в каком шаге уходит).
-const TEMPORARY: &[(&str, &str, &str)] = &[(
-    "reyvec-sdf",
-    "reyvec-terrain",
-    "Д.7: файл сцены 3D переезжает в мир вместе со снимком 3D",
-)];
+const TEMPORARY: &[(&str, &str, &str)] = &[];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

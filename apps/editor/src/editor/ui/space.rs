@@ -91,7 +91,7 @@ impl LampDrag {
     }
 }
 
-fn lamp_color(l: &reyvec_sdf::space_file::LampEntry) -> Color32 {
+fn lamp_color(l: &reyvec_space::space_file::LampEntry) -> Color32 {
     let [r, g, b] = space_edit::srgb(&l.color);
     Color32::from_rgb(r, g, b)
 }

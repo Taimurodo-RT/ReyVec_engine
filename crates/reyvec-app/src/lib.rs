@@ -8,13 +8,14 @@ mod close_up;
 mod console;
 mod controls;
 mod debug_view;
-mod field_bench;
 mod fly;
 pub mod for_editor;
 mod game_host;
 mod game_ui;
 pub use game_host::{GameHost, render_headless, render_headless_play};
 mod gamepad;
+mod lab;
+pub use lab::Lab;
 mod logging;
 mod panel;
 mod rui_demo;
@@ -22,13 +23,19 @@ pub mod snapshot;
 mod sound;
 mod story_window;
 
-pub use app::{AppConfig, AppError, RunSummary, run};
+pub use app::{AppConfig, AppError, RunSummary, run, run_with};
 pub use logging::{LogGuard, init_logging, init_logging_to};
 pub use reyvec_gpu::{
     AdapterInfo, CLEAR_COLOR, DemoScene, FillMode, FrameImage, GpuOptions, HeadlessImage,
     HeadlessPlay, HeadlessScene, LIGHT_VECTOR_TOP, LevelFieldStatus, LevelRender, Msaa, PlayInput,
     UserFiles, list_adapters, validation_error_count,
 };
+/// Для опытов песочницы ([`Lab`]): окно, его настройки и замеры видеокарты.
+pub use reyvec_gpu::{
+    GpuFrameTimings, GpuTimingAverage, PassTiming, RenderSettings, WindowRenderer,
+};
+/// Клавиши (для [`Lab::scene_for_key`]).
+pub use winit::keyboard::KeyCode;
 
 /// Название движка.
 pub const ENGINE_NAME: &str = "ReyVec";

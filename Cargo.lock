@@ -3455,6 +3455,7 @@ dependencies = [
  "reyvec-scene",
  "reyvec-script",
  "reyvec-sdf",
+ "reyvec-space",
  "reyvec-story",
  "reyvec-text",
  "reyvec-ui",
@@ -3505,6 +3506,7 @@ dependencies = [
  "reyvec-scene",
  "reyvec-script",
  "reyvec-sdf",
+ "reyvec-space",
  "reyvec-story",
  "reyvec-text",
  "reyvec-ui",
@@ -3553,6 +3555,7 @@ dependencies = [
  "reyvec-motif",
  "reyvec-scene",
  "reyvec-sdf",
+ "reyvec-space",
  "reyvec-svg",
  "reyvec-terrain",
  "reyvec-text",
@@ -3605,6 +3608,7 @@ dependencies = [
  "reyvec-motif",
  "reyvec-script",
  "reyvec-sdf",
+ "reyvec-space",
  "reyvec-story",
  "reyvec-svg",
  "reyvec-terrain",
@@ -3634,10 +3638,20 @@ dependencies = [
  "gltf",
  "image",
  "kurbo",
- "reyvec-terrain",
  "ron",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "reyvec-space"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "reyvec-sdf",
+ "reyvec-terrain",
+ "ron",
+ "serde",
 ]
 
 [[package]]

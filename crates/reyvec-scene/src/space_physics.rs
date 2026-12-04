@@ -17,9 +17,10 @@
 use glam::{EulerRot, Mat3, Quat, Vec3};
 use reyvec_game::debug_view::{DebugKind, DebugLines, Line3};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
+use reyvec_sdf::Shape3;
 use reyvec_sdf::shape_mesh::{MeshSettings, mesh_program};
-use reyvec_sdf::space_file::ObjectEntry;
-use reyvec_sdf::{Button3Mode, ObjectPlace, Shape3, Signal3, SpaceScene, Wire3Action};
+use reyvec_space::space_file::ObjectEntry;
+use reyvec_space::{Button3Mode, ObjectPlace, Signal3, SpaceScene, Wire3Action};
 
 /// Тяжесть, м/с².
 pub const GRAVITY: f32 = 9.81;
@@ -1052,7 +1053,7 @@ pub struct SpacePhysicsStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_sdf::ObjectPlace;
+    use reyvec_space::ObjectPlace;
 
     fn scene(objects: &str) -> SpaceScene {
         let text = format!(

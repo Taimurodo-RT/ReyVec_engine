@@ -18,7 +18,7 @@
 
 use glam::Vec3;
 use reyvec_script::{Actor, ActorIn, HeroIn, SceneCommand, ScriptEvent, Scripts, ViewItem};
-use reyvec_sdf::{ObjectPlace, SpaceScene};
+use reyvec_space::{ObjectPlace, SpaceScene};
 
 use super::{PartKind, SpacePhysics, Target};
 
@@ -287,18 +287,18 @@ impl SpacePhysics {
                         continue;
                     };
                     let action = match open {
-                        Some(true) => reyvec_sdf::Wire3Action::Open,
-                        Some(false) => reyvec_sdf::Wire3Action::Close,
-                        None => reyvec_sdf::Wire3Action::Toggle,
+                        Some(true) => reyvec_space::Wire3Action::Open,
+                        Some(false) => reyvec_space::Wire3Action::Close,
+                        None => reyvec_space::Wire3Action::Toggle,
                     };
                     // Лента и мотор понимают Start/Stop: открыть — включить.
                     let action = match (&self.parts[k].kind, action) {
                         (PartKind::Door { .. }, a) => a,
-                        (_, reyvec_sdf::Wire3Action::Open) => reyvec_sdf::Wire3Action::Start,
-                        (_, reyvec_sdf::Wire3Action::Close) => reyvec_sdf::Wire3Action::Stop,
+                        (_, reyvec_space::Wire3Action::Open) => reyvec_space::Wire3Action::Start,
+                        (_, reyvec_space::Wire3Action::Close) => reyvec_space::Wire3Action::Stop,
                         (_, a) => a,
                     };
-                    self.act(Target::Part(k), action, k, reyvec_sdf::Signal3::Pressed);
+                    self.act(Target::Part(k), action, k, reyvec_space::Signal3::Pressed);
                 }
                 SceneCommand::Push { id, vel } => {
                     if let Some(&(_, body)) = self.bodies.iter().find(|(o, _)| *o as u64 == id) {

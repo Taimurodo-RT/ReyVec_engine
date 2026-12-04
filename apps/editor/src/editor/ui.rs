@@ -7611,7 +7611,7 @@ mod tests {
             t.contains(r#"Use(model: "завод/конвейер", params: {"длина": 2.4})"#),
             "{t}"
         );
-        let file: reyvec_sdf::space_file::SpaceFile = ron::from_str(&t).unwrap();
+        let file: reyvec_space::space_file::SpaceFile = ron::from_str(&t).unwrap();
         let reyvec_sdf::Shape3::Use { params, .. } = &file.objects[0].shape else {
             panic!()
         };
@@ -7671,7 +7671,7 @@ mod tests {
         };
         assert_eq!(pasted.matches("\"ящик\"").count(), 2, "{pasted}");
         assert_eq!(ui.shape_selected, vec![1]);
-        let file: reyvec_sdf::space_file::SpaceFile = ron::from_str(&pasted).unwrap();
+        let file: reyvec_space::space_file::SpaceFile = ron::from_str(&pasted).unwrap();
         assert_eq!(file.objects.len(), 3);
         // Вырезать — копия в буфере, предмета в файле нет.
         ui.shape_selected = vec![1];
@@ -7828,7 +7828,7 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.space.lamp));
         assert!(acts.contains(&Action::EndEdit));
-        let file: reyvec_sdf::space_file::SpaceFile = ron::from_str(&moved).unwrap();
+        let file: reyvec_space::space_file::SpaceFile = ron::from_str(&moved).unwrap();
         let now = glam::Vec3::from(file.lamps[0].at);
         assert!((now.y - lamp.y).abs() < 2e-3, "{now} {lamp}");
         assert!(now.x > lamp.x + 0.05, "{now} {lamp}");
@@ -7846,7 +7846,7 @@ mod tests {
         else {
             panic!("лампа не убралась");
         };
-        let file: reyvec_sdf::space_file::SpaceFile = ron::from_str(&t).unwrap();
+        let file: reyvec_space::space_file::SpaceFile = ron::from_str(&t).unwrap();
         assert!(file.lamps.is_empty() && file.objects.len() == 1);
         assert_eq!(ui.space.lamp, None);
     }

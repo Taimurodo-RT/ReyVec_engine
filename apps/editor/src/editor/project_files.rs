@@ -1129,7 +1129,7 @@ mod tests {
     #[test]
     fn new_asset_texts_parse() {
         reyvec_scene::SceneFile::parse(NewKind::Scene2D.text().unwrap()).unwrap();
-        reyvec_sdf::space_file::SpaceScene::parse(NEW_SPACE).unwrap();
+        reyvec_space::space_file::SpaceScene::parse(NEW_SPACE).unwrap();
         reyvec_sdf::shape_model::ModelFile::parse(NEW_SHAPE).unwrap();
     }
 }
