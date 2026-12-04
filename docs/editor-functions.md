@@ -110,6 +110,31 @@
 | «Логика» с 3D-уровнем: свои подсказки и двери | `ui_and_logic_workspaces_with_3d_level` |
 | Провода видны поверх сцены, наведение подсвечивает | руками |
 
+## «Мир»
+
+Код «Мира» вынесен из `ui.rs` в `apps/editor/src/editor/ui/world/` (К.2д1): `level.rs` — уровень 2D (дерево, свойства, окно сцены), `shape.rs` — вид на 3D-уровень и модель (он же редактор моделей «Ассетов»). Следующий шаг — свой разъём «вид на сцену» с ручкой к движку (`engine.rs`), им будет пользоваться и «Логика».
+
+| Умение | Тест |
+|---|---|
+| Окно любого размера, все вкладки раскладываются, края окна без рамки | `tiny_window_does_not_panic`, `every_workspace_lays_out`, `window_edges` |
+| Выбор предмета виден и переживает перечитывание файла | `selection_shows_node_and_survives_reload` |
+| Щелчок выбирает, ручка двигает; несколько выбранных, группа, выравнивание | `click_selects_and_handle_moves`, `several_selected_group_and_tools`, `align_and_spread`, `nested_follow_parent` |
+| Клавиши правки, буфер обмена, дерево | `edit_hotkeys`, `clipboard_keys_and_hierarchy`, `scene_objects_copy_cut_and_paste` |
+| Дерево сцены: поиск, раскрытие, пути | `search_keeps_parents`, `rows_follow_open_nodes`, `node_paths_point_to_nodes`, `example_has_hero_with_parts` |
+| Карточки деталей у каждого предмета, шаблоны деталей | `parts_card_for_every_node`, `templates_are_valid_scene_text` |
+| F5 — играть и стоп; анимация стоит при правке; спрятанное не уходит в движок | `f5_plays_and_stops`, `scene_animation_stands_still_while_editing`, `hidden_nodes_leave_engine_text` |
+| Камера окна: туда и обратно, фокус, шаги ручек | `view_round_trip`, `focus_centers_bounds_in_viewport`, `move_along_axis_snaps_only_that_axis`, `rotate_and_scale_snap` |
+| Клавиши «Сюжета» не трогают сцену | `story_keys_do_not_touch_scene` |
+| Уровень 3D: игра с полётом без правки, лампы выбираются, тянутся, удаляются | `level_3d_play_flies_and_does_not_edit`, `scene_lamps_are_picked_dragged_and_deleted`, `lamp_moves_along_the_floor_or_up`, `lamps_are_added_moved_recoloured_and_removed` |
+| Уровень 3D: новые предметы с именами и материалом, материалы, модели из других папок | `new_objects_get_unique_names_and_a_material`, `materials_are_added_renamed_and_kept_while_used`, `models_from_other_folders_do_not_go_into_the_scene` |
+| Модель: правой кнопкой с WASD — полёт, щелчок по подставке, меню части | `right_button_with_wasd_flies_the_camera_without_switching_handles`, `click_on_the_stand_selects_a_part_and_right_click_opens_its_menu` |
+| Модель: части, их дерево, объединение, вырезание, повтор, растяжение | `tree_merges_move_and_paint`, `edits_keep_comments_and_parse`, `combine_adds_cuts_and_intersects`, `real_models_parse`, `tree_actions_duplicate_swap_wrap_unwrap`, `split_repeat_makes_separate_parts_in_the_same_places`, `stretch_scales_sizes_places_and_steps_along_axes` |
+| Модель: глина и кисть | `part_turns_into_clay_and_brush_changes_it`, `forge_billet_is_clay_on_the_stand`, `brush_on_clay_dabs_and_click_beside_selects` |
+| Параметры копии модели пишутся в `Use` | `copy_params_are_written_into_use` |
+| Контуры и тела вращения: точки мышью, новые части читаются и тянутся | `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
+| Формы физики видны контуром | `shapes_have_closed_outlines` |
+| Качество картинки, плашка «поменяли в другом месте» над сценой | `level_conflict_banner_offers_both_choices`, руками |
+
 ## Дальше
 
-«Мир» выписывается сюда перед своей переделкой.
+После «Мира» у каждой вкладки свой список здесь; новое умение — строка с тестом.
