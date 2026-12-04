@@ -1031,8 +1031,26 @@ mod tests {
                 .any(|w| w.value.starts_with("Не записано") || w.label.starts_with("Не записано")),
             "нет строки ошибки"
         );
+        // Каркас (К.2б) знает о незаписанном тексте только через разъём вкладки.
+        assert!(bot.ui.tabs_unsaved());
+        assert!(
+            bot.ui
+                .save_tabs()
+                .iter()
+                .any(|l| l.contains("текст экрана «new_screen.rui»")),
+            "{:?}",
+            bot.ui.save_tabs()
+        );
         bot.click("Визуальный");
         bot.find("Добавить кнопку");
+        // «Сбросить вкладку» после ошибки — тоже через разъём: вкладка начисто.
+        bot.ui
+            .tool_mut(super::super::layout::UI_WORKSPACE)
+            .unwrap()
+            .reset();
+        assert!(!bot.ui.tabs_unsaved());
+        bot.settle();
+        bot.find("Добавить блок");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

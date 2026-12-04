@@ -314,6 +314,8 @@ enum Handle {
 
 #[derive(Default)]
 pub(crate) struct UiScreens {
+    /// Где в прошлом кадре была рамка экрана (окно просмотра движка).
+    shown: Option<Rect>,
     /// Папка проекта.
     project: Option<PathBuf>,
     /// Папка `ui/` проекта: стандартная для новых и перенесённых файлов.
@@ -683,7 +685,13 @@ impl UiScreens {
             );
         }
         self.file_tabs(ui, bar);
+        self.shown = Some(rect);
         rect
+    }
+
+    /// Рамка экрана в прошлом кадре.
+    pub(crate) fn shown_rect(&self) -> Option<Rect> {
+        self.shown
     }
 
     /// Вкладки открытых файлов: щелчок — показать, «×» или средняя кнопка — закрыть.
