@@ -142,24 +142,24 @@ impl Default for Hinge3Entry {
     }
 }
 
-/// Как нажимается кнопка 3D (9.17б).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum Button3Mode {
-    /// E — сигнал `Pressed`.
-    #[default]
-    Push,
-    /// E — `Pressed`, ещё раз E — `Released`.
-    Switch,
-    /// Нажимная плита: `Pressed`, когда на неё встали или положили тело, `Released`,
-    /// когда ушли.
-    Plate,
-}
+/// Как нажимается кнопка 3D (9.17б): те же слова, что на листе (шаг С.2). `Push` — E
+/// даёт `Pressed`; `Switch` — E по очереди `Pressed` и `Released`; `Plate` — нажимная
+/// плита. В объёме по умолчанию `Push`.
+pub type Button3Mode = reyvec_frame::ButtonMode;
 
 /// Кнопка 3D.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Button3Entry {
     pub mode: Button3Mode,
+}
+
+impl Default for Button3Entry {
+    fn default() -> Self {
+        Self {
+            mode: Button3Mode::Push,
+        }
+    }
 }
 
 /// Дверь 3D: насколько сдвигается открытая, за сколько секунд, открыта ли с начала.
@@ -306,7 +306,10 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                 w.on
             ));
         }
-        if !ACTIONS3.contains(&w.action) {
+        // Провод за границу объёма (С.2, `лист/имя`): цель и её действия проверяет лист,
+        // когда придёт письмо.
+        let far = reyvec_frame::split_name(&w.to).0.is_some();
+        if !far && !ACTIONS3.contains(&w.action) {
             return Err(format!(
                 "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal",
                 w.action
@@ -325,6 +328,12 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                 "{label}: провод на {:?}, а у предмета нет {need}",
                 w.on
             ));
+        }
+        if !(w.after.is_finite() && w.after >= 0.0) {
+            return Err(format!("{label}: провод: after не меньше нуля"));
+        }
+        if far {
+            continue;
         }
         let targets: Vec<&ObjectEntry> = all.iter().filter(|t| t.name == w.to).collect();
         match targets.as_slice() {
@@ -373,9 +382,6 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                     w.to
                 ));
             }
-        }
-        if !(w.after.is_finite() && w.after >= 0.0) {
-            return Err(format!("{label}: провод: after не меньше нуля"));
         }
     }
     Ok(())

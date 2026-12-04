@@ -59,6 +59,8 @@ pub struct Game2d {
     /// нажатия до такого снимка, мс (6.3).
     seen_press: u64,
     press_to_frame_ms: Option<f64>,
+    /// Ящик листа на почте частей мира (шаг С.2): его получает каждый новый мир.
+    mail: Option<crate::bridge::Mailbox>,
 }
 
 impl Game2d {
@@ -182,7 +184,17 @@ impl Game2d {
         self.last_load
     }
 
+    /// Ящик листа на почте частей мира (шаг С.2): провода к объёму и другим листам.
+    /// Действует для миров, принятых после вызова.
+    pub fn set_mailbox(&mut self, mail: crate::bridge::Mailbox) {
+        if let Some(world) = self.world.as_mut() {
+            world.set_mailbox(Some(mail.clone()));
+        }
+        self.mail = Some(mail);
+    }
+
     fn accept(&mut self, mut world: SceneWorld, library: &mut ShapeLibrary) -> Accepted {
+        world.set_mailbox(self.mail.clone());
         // Формы и рисунки, которые спрашивал только старый мир, больше не нужны (5.5б).
         // Снимок старого мира, если он ещё рисуется, удалённые фигуры пропустит.
         self.shapes.release_unused(library);

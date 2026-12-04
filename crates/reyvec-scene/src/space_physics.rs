@@ -63,6 +63,11 @@ pub struct SpacePhysics {
     /// Отложенные провода: сколько осталось секунд, куда, что сделать, от какой детали
     /// и на какой сигнал (для скрипта).
     pending: Vec<(f32, Target, Wire3Action, usize, Signal3)>,
+    /// Провода за границу объёма (С.2): часть мира и имя предмета в ней, по номеру в
+    /// [`Target::Far`].
+    far: Vec<(String, String)>,
+    /// Ящик объёма на почте частей мира (С.2); `None` — объём играет один.
+    mail: Option<crate::bridge::Mailbox>,
     /// Скрипты Luau предметов (10.4); `None` — в сцене их нет.
     scripts: Option<scripts::ScriptSys>,
     events: Vec<Event3>,
@@ -139,6 +144,8 @@ impl SpacePhysics {
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
+            far: Vec::new(),
+            mail: None,
             scripts: None,
             flash: Vec::new(),
             events: Vec::new(),
@@ -303,7 +310,11 @@ impl SpacePhysics {
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
         for (k, part) in out.parts.iter().enumerate() {
             for w in &scene.objects()[part.object].wires {
-                let target = if w.action == Wire3Action::Signal {
+                let target = if let (Some(sheet), name) = reyvec_frame::split_name(&w.to) {
+                    // За границу объёма (С.2): цель найдёт та часть мира.
+                    out.far.push((sheet.to_owned(), name.to_owned()));
+                    Some(Target::Far(out.far.len() - 1))
+                } else if w.action == Wire3Action::Signal {
                     out.scripts
                         .as_ref()
                         .and_then(|s| s.by_name(&w.to))

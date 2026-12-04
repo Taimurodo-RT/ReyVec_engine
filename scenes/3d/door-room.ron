@@ -18,6 +18,10 @@
 //   door: (by: (x, y, z), time: секунды, open: false) — открытая сдвигается на by;
 //   wires: [(on: Pressed, to: "имя двери", do: Open | Close | Toggle, after: секунды)].
 // У двери тоже есть сигналы: Opened и Closed, когда она доехала.
+//
+// Провод может вести за границу объёма (шаг С.2): `to: "лист/имя"` — предмет листа из
+// файла уровня (scenes/worlds/door-room.ron). Здесь плита гасит лампу листа «комната»,
+// пока на плите кто-то стоит. Без файла уровня такой провод молчит.
 (
     format: "reyvec-space",
     version: 1,
@@ -64,6 +68,8 @@
             wires: [
                 (on: Pressed, to: "дверь 2", do: Open),
                 (on: Released, to: "дверь 2", do: Close, after: 0.5),
+                (on: Pressed, to: "комната/лампа", do: Hide),
+                (on: Released, to: "комната/лампа", do: Show),
             ]),
         (name: "бочка", material: "бочка", at: (1.4, 0.22, -2.0), shape: Union(shapes: [Cylinder(height: 0.44, radius: 0.2, round: 0.02), Paint(material: 7, shape: Repeat(count: 2, step: (0.0, 0.26, 0.0), shape: Move(at: (0.0, -0.13, 0.0), shape: Torus(radius: 0.2, thickness: 0.012))))]), body: (density: 400.0)),
 

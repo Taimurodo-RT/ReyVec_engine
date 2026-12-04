@@ -11,12 +11,13 @@ use reyvec_space::{Button3Mode, Signal3, Wire3Action};
 use super::SpacePhysics;
 use super::shapes::*;
 
-/// Куда идёт провод: к детали (номер в `parts`) или к скрипту предмета (номер в
-/// списке скриптов, 10.4).
+/// Куда идёт провод: к детали (номер в `parts`), к скрипту предмета (номер в списке
+/// скриптов, 10.4) или за границу объёма — на лист (номер в `far`, шаг С.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Part(usize),
     Script(usize),
+    Far(usize),
 }
 
 /// Кнопка или дверь 3D (9.17б).
@@ -125,6 +126,7 @@ impl SpacePhysics {
         for f in &mut self.flash {
             *f = (*f - dt).max(0.0);
         }
+        self.receive_far();
         for k in 0..self.parts.len() {
             if let PartKind::Button {
                 mode: Button3Mode::Plate,
@@ -256,7 +258,18 @@ impl SpacePhysics {
                 }
                 return;
             }
+            Target::Far(k) => {
+                if let (Some(mail), Some((part, to))) = (&self.mail, self.far.get(k)) {
+                    mail.send(part, to, action, signal, &self.parts[from].name);
+                }
+                return;
+            }
         };
+        self.act_on(target, action);
+    }
+
+    /// Действие провода с деталью `target`: дверь, лента, мотор.
+    fn act_on(&mut self, target: usize, action: Wire3Action) {
         let id = self.parts[target].id;
         let switch = |on: bool| match action {
             Wire3Action::Open | Wire3Action::Start => true,
@@ -273,6 +286,57 @@ impl SpacePhysics {
             }
             PartKind::Motor { on, .. } => *on = switch(*on),
             PartKind::Button { .. } => {}
+        }
+    }
+
+    /// Ящик объёма на почте частей мира (шаг С.2): провода к листам и обратно.
+    pub fn set_mailbox(&mut self, mail: Option<crate::bridge::Mailbox>) {
+        self.mail = mail;
+    }
+
+    /// Письма объёму (С.2): провода с листов делают с деталями и скриптами объёма то же,
+    /// что провода внутри него.
+    fn receive_far(&mut self) {
+        let Some(mail) = self.mail.clone() else {
+            return;
+        };
+        for far in mail.take() {
+            if far.action == Wire3Action::Signal {
+                let script = self.scripts.as_mut().and_then(|s| {
+                    let k = s.by_name(&far.to)?;
+                    Some((s, k))
+                });
+                match script {
+                    Some((s, k)) => s.send(k, &format!("{:?}", far.signal), &far.from),
+                    None => mail.problem(&far, "в объёме нет предмета со скриптом"),
+                }
+                continue;
+            }
+            let Some(k) = self.parts.iter().position(|p| p.name == far.to) else {
+                mail.problem(
+                    &far,
+                    "в объёме нет кнопки, двери, ленты или мотора с таким именем",
+                );
+                continue;
+            };
+            let fits = matches!(
+                (&self.parts[k].kind, far.action),
+                (
+                    PartKind::Door { .. },
+                    Wire3Action::Open | Wire3Action::Close | Wire3Action::Toggle,
+                ) | (
+                    PartKind::Belt { .. } | PartKind::Motor { .. },
+                    Wire3Action::Start | Wire3Action::Stop | Wire3Action::Toggle,
+                )
+            );
+            if fits {
+                self.act_on(k, far.action);
+            } else {
+                mail.problem(
+                    &far,
+                    "в объёме двери понимают Open, Close, Toggle; ленты и моторы — Start, Stop, Toggle",
+                );
+            }
         }
     }
 
@@ -309,6 +373,8 @@ impl SpacePhysics {
         for (n, w) in self.wires.iter().enumerate() {
             let to = match w.2 {
                 Target::Part(k) => at(k),
+                // Провод на лист: его конец рисует вид листа, а не объём.
+                Target::Far(_) => None,
                 Target::Script(k) => self.scripts.as_ref().and_then(|s| {
                     let object = s.object_of(k)?;
                     Some(self.object_now(object).0.to_array())

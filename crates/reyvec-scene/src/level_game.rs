@@ -19,6 +19,8 @@ pub struct Game {
     sheet: Sheet,
     /// Файл уровня, если мир открыт из него (а не из отдельных файлов сцен).
     world: Option<WorldFile>,
+    /// Почта частей мира (шаг С.2): провода между листом и объёмом.
+    post: std::sync::Arc<crate::bridge::Post>,
 }
 
 impl Game {
@@ -42,6 +44,24 @@ impl Game {
             );
         }
         self.world = Some(world);
+        self.connect_mail();
+    }
+
+    /// Ящики листа и объёма на общей почте (шаг С.2): провода `объём/имя` с листа и
+    /// `лист/имя` из объёма. Зовётся, когда лист получил имя (файл уровня), до загрузки
+    /// файлов сцен: ящик получают миры, принятые после.
+    pub fn connect_mail(&mut self) {
+        use crate::bridge::Mailbox;
+        self.flat
+            .set_mailbox(Mailbox::new(&self.sheet.name, self.post.clone()));
+        self.space
+            .set_mailbox(Mailbox::new(reyvec_frame::SPACE_NAME, self.post.clone()));
+    }
+
+    /// Провода через границу листа и объёма, которые не сработали (нет предмета, не то
+    /// действие), с начала игры.
+    pub fn wire_problems(&self) -> Vec<String> {
+        self.post.problems()
     }
 
     /// Где лист стоит в объёме. Без файла уровня — как 2.5D-вид ставил уровень всегда.
