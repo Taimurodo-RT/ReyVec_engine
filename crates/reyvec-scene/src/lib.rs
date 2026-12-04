@@ -3038,6 +3038,7 @@ impl SceneWatcher {
 mod assets;
 mod game2d;
 mod game3d;
+mod level_game;
 mod loader;
 mod logic;
 mod physics_desc;
@@ -3057,6 +3058,7 @@ mod world;
 mod world_file;
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use game3d::Game3d;
+pub use level_game::Game;
 pub use loader::{LoadJob, LoadResult, Loaded, Loader};
 pub use logic::{STEP, SceneLogic, TIME_SCALE};
 /// Игровые системы (этап 6): ввод и контроллер персонажа.

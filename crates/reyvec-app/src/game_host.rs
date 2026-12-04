@@ -12,9 +12,7 @@ use std::sync::Arc;
 
 use reyvec_gpu::{GamePort, PlayerStats, SPACE_DEBUG_RADIUS, WindowRenderer, WorldFeed};
 use reyvec_scene::space_physics::{Event3, SpaceDebug, SpacePhysicsStats};
-use reyvec_scene::{
-    Accepted, Game2d, Game3d, PlayScript, PlayStep, Scene, SceneLoadTime, SceneLogic,
-};
+use reyvec_scene::{Accepted, Game, PlayScript, PlayStep, Scene, SceneLoadTime, SceneLogic};
 use reyvec_space::{SpaceMotion, SpaceScene};
 use reyvec_vector::ShapeLibrary;
 
@@ -23,18 +21,30 @@ fn example() -> (&'static str, &'static Path) {
     (reyvec_scene::EXAMPLE, Path::new(reyvec_scene::EXAMPLE_DIR))
 }
 
-/// Игра программы: 2D-сцена «из файла» и сцена «3D».
+/// Игра программы: один мир уровня ([`Game`], шаг С.1) — лист (`flat`) и объём (`space`)
+/// достаются прямо с хозяина.
 #[derive(Default)]
 pub struct GameHost {
-    /// Мир 2D-сцены «из файла».
-    pub flat: Game2d,
-    /// Физика и логика сцены «3D».
-    pub space: Game3d,
+    /// Мир уровня.
+    pub world: Game,
+}
+
+impl std::ops::Deref for GameHost {
+    type Target = Game;
+    fn deref(&self) -> &Game {
+        &self.world
+    }
+}
+
+impl std::ops::DerefMut for GameHost {
+    fn deref_mut(&mut self) -> &mut Game {
+        &mut self.world
+    }
 }
 
 impl GameHost {
     pub fn new() -> Self {
-        Self::default()
+        Self { world: Game::new() }
     }
 
     /// Мир к кадру в момент `time`: то, что графика просит

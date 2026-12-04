@@ -1,0 +1,94 @@
+//! Один мир уровня (шаг С.1, `docs/world-merge.md`): объём и листы в одной игре.
+//!
+//! Пока это две прежние игры под одной крышей: [`Game2d`] играет лист, [`Game3d`] —
+//! объём, и друг друга они ещё не чувствуют (это шаги С.2 и С.3). Но хозяин уже держит
+//! один мир и знает, где лист стоит в объёме.
+
+use reyvec_frame::Sheet;
+
+use crate::{Game2d, Game3d, WorldFile};
+
+/// Игра уровня: лист ([`Self::flat`]) и объём ([`Self::space`]).
+#[derive(Default)]
+pub struct Game {
+    /// Мир листа: плоская сцена «из файла».
+    pub flat: Game2d,
+    /// Физика и логика объёма: сцена «3D».
+    pub space: Game3d,
+    /// Где лист стоит в объёме.
+    sheet: Sheet,
+    /// Файл уровня, если мир открыт из него (а не из отдельных файлов сцен).
+    world: Option<WorldFile>,
+}
+
+impl Game {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Мир открыт из файла уровня: лист встаёт на место из него. Листов в файле может
+    /// быть несколько, но играет пока первый (остальные — с шага С.3).
+    pub fn set_world(&mut self, world: WorldFile) {
+        self.sheet = world
+            .sheets
+            .first()
+            .map(crate::SheetEntry::sheet)
+            .unwrap_or_default();
+        if world.sheets.len() > 1 {
+            tracing::warn!(
+                "Уровень: листов {}, пока играет только первый («{}»)",
+                world.sheets.len(),
+                self.sheet.name
+            );
+        }
+        self.world = Some(world);
+    }
+
+    /// Где лист стоит в объёме. Без файла уровня — как 2.5D-вид ставил уровень всегда.
+    pub fn sheet(&self) -> &Sheet {
+        &self.sheet
+    }
+
+    /// Файл уровня, из которого открыт мир.
+    pub fn world(&self) -> Option<&WorldFile> {
+        self.world.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_world_file_puts_the_sheet_in_its_place() {
+        let mut game = Game::new();
+        assert_eq!(game.sheet(), &Sheet::default());
+        let world = WorldFile::parse(
+            r#"(format: "reyvec-world", version: 1, space: "a.ron",
+                sheets: [(name: "цех", file: "b.ron", at: (1.0, 2.0, 3.0), scale: 2.0)])"#,
+        )
+        .expect("уровень");
+        game.set_world(world);
+        assert_eq!(game.sheet().name, "цех");
+        assert_eq!(game.sheet().at, [1.0, 2.0, 3.0]);
+        assert_eq!(game.sheet().scale, 2.0);
+        assert!(game.world().is_some());
+    }
+
+    /// Уровень-пример из `scenes/worlds` читается, и его части — настоящие файлы сцен.
+    #[test]
+    fn the_example_world_and_its_parts_read() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
+        let text = std::fs::read_to_string(dir.join("door-room.ron")).expect("файл уровня");
+        let world = WorldFile::parse_in(&text, Some(&dir)).expect("уровень");
+        let space = world.space_path().expect("объём");
+        let space_text = std::fs::read_to_string(&space).expect("файл объёма");
+        reyvec_space::SpaceScene::parse_in(&space_text, space.parent()).expect("объём читается");
+        for sheet in &world.sheets {
+            let path = world.path_of(&sheet.file);
+            let sheet_text = std::fs::read_to_string(&path).expect("файл листа");
+            crate::SceneFile::parse_in(&sheet_text, path.parent()).expect("лист читается");
+        }
+    }
+}
