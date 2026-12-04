@@ -30,7 +30,10 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-audio", 1, &[]),
     ("reyvec-water", 1, &[]),
     ("reyvec-terrain", 1, &[]),
-    ("reyvec-game", 1, &["reyvec-frame"]),
+    // Физика: твёрдые тела и столкновения на Rapier (Д.5).
+    ("reyvec-physics", 1, &["reyvec-frame"]),
+    // Игровые системы поверх физики: герой, бой, анимация, ввод.
+    ("reyvec-game", 1, &["reyvec-frame", "reyvec-physics"]),
     ("reyvec-story", 1, &["reyvec-data"]),
     ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
     ("reyvec-sdf", 1, &[]),
@@ -106,7 +109,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
 const TEMPORARY: &[(&str, &str, &str)] = &[(
     "reyvec-sdf",
     "reyvec-terrain",
-    "Д.5: файл сцены 3D переезжает в мир",
+    "Д.7: файл сцены 3D переезжает в мир вместе со снимком 3D",
 )];
 
 fn root() -> PathBuf {

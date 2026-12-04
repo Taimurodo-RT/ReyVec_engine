@@ -410,7 +410,9 @@ fn mouse_drags_a_box_and_blast_throws_it() {
 /// пролетали сквозь полку: пули друг друга не проверяют.
 #[test]
 fn bodies_added_later_land_on_a_thin_welded_shelf() {
-    let mut w = Physics::new(crate::Tuning::default().gravity());
+    let mut w = Physics::new(
+        2.0 * 0.55 / (0.36 * 0.36), /* сила тяжести героя по умолчанию (Tuning в reyvec-game) */
+    );
     let shelf = w.add(
         [0.25, -0.25],
         0.0,

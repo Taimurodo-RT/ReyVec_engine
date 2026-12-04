@@ -304,6 +304,8 @@ App (каждый кадр окна):
 
 `reyvec-physics` = `reyvec-game/src/{physics, physics3d, physics3d.rs, space.rs, form.rs}` (Rapier 2D/3D, `Space`/`Surface`, `Form`). В `reyvec-game` остаются `controller.rs`, `combat.rs`, `anim.rs`, `input.rs`, `obstacle.rs`. Копия Rapier в `third_party` не меняется. `reyvec-sdf/src/space_file.rs` (файл сцены 3D, тянет `reyvec-terrain`) переезжает в `reyvec-scene`, и `reyvec-sdf` становится чистой математикой форм.
 
+**Как вышло на деле (Д.5а, 2026-12-03).** В `reyvec-physics` ушли и `obstacle.rs` (препятствия для частиц — это та же геометрия столкновений, она зависит от `space.rs`) и `debug_view.rs`. В `reyvec-game` остались `controller.rs`, `combat.rs`, `anim.rs`, `input.rs`; старые пути к физике он отдаёт через `pub use`. Проверка мягких тел с героем переехала в `crates/reyvec-game/tests/hero_soft.rs`. Перенос файла сцены 3D (`space_file.rs`) в мир отложен до Д.7: из файла собирается `SpaceScene` — описание сцены для рисования с лучами земли, и его держит графика (`reyvec-gpu` не может зависеть от мира). Переезжать он будет вместе со снимком 3D, который графика станет получать от программы. Временная связь `reyvec-sdf → reyvec-terrain` в карте слоёв теперь подписана «Д.7».
+
 ### Редактор и новый движок
 
 Просьба Романа (2026-12-03): «Если переделка движка затрагивает работу редактора, то составь то, как редактору правильно работать с обновленным движком».
