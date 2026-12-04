@@ -32,6 +32,7 @@ reyvec-gpu.workspace = true
 reyvec-scene.workspace = true
 reyvec-script.workspace = true
 reyvec-sdf.workspace = true
+reyvec-space.workspace = true
 # Сюжет (Сю.2): персонажи, диалоги, задания из папки story/ проекта.
 reyvec-story.workspace = true
 # Экраны интерфейса игры (И.5): разбор .rui и раскладка, атлас букв.

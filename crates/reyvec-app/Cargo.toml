@@ -20,6 +20,7 @@ reyvec-scene.workspace = true
 reyvec-script.workspace = true
 reyvec-story.workspace = true
 reyvec-sdf.workspace = true
+reyvec-space.workspace = true
 reyvec-text.workspace = true
 reyvec-ui.workspace = true
 reyvec-vector.workspace = true

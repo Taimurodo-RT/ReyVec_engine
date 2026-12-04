@@ -312,6 +312,18 @@ fn read_bench(
     Ok(Some((plain, tensor, (w, h))))
 }
 
+/// Мир к кадру без окна: здесь хозяин — сама проверка, она и спрашивает игру (как
+/// программа перед [`crate::WindowRenderer::render`]).
+fn world_for(
+    demo: &mut Demo,
+    game: &mut dyn crate::GamePort,
+    scene: DemoScene,
+    time: f32,
+) -> crate::WorldFeed {
+    let ask = demo.world_ask(scene, time);
+    game.world(&ask, demo.shapes_mut())
+}
+
 fn render(
     ctx: &GpuContext,
     scene: &HeadlessScene,
@@ -425,12 +437,23 @@ fn render(
             FORMAT,
             1,
             &scene.files,
-            game,
         )?);
         // Шахматка меняет клетки со временем: загружаем ту, что нужна в момент scene.time.
         if let (Some(demo), Some(gpu)) = (r.demo.as_mut(), r.gpu.as_mut()) {
+            // Первые файлы сцен: их читает игра, графика берёт готовое.
+            let (text, dir) = scene.files.scene_text(game.example_file());
+            let accepted = game.set_file(text, dir, demo.shapes_mut());
+            demo.accept_world(accepted, None);
+            let (text, dir) = scene.files.space_text();
+            if let Some(space) = game.space_load(text, dir) {
+                demo.set_space(space);
+            }
             if let Some(play) = play {
-                demo.set_play(game, play.clone());
+                demo.set_fountain(play.fountain);
+                game.set_play(reyvec_frame::PlayScript {
+                    start: play.start,
+                    inputs: play.inputs.clone(),
+                });
             }
             demo.update(ctx, gpu, scene.time)?;
             demo.set_msaa(ctx, gpu, &ShaderLibrary::new(false), scene.msaa)?;
@@ -498,12 +521,24 @@ fn render(
                 &ShaderLibrary::new(false),
                 tests::SPACE_COUNTERS.get(),
             )?;
-            demo.settle_details(ctx, gpu, extent, scene.time, scene.scene, game)?;
+            // По сценарию детали нужны там, где герой будет в момент кадра.
+            let world = if scene.scene == DemoScene::File && game.playing() {
+                let ask = crate::WorldAsk {
+                    time: scene.time,
+                    flat: true,
+                    ..crate::WorldAsk::default()
+                };
+                game.world(&ask, demo.shapes_mut())
+            } else {
+                crate::WorldFeed::default()
+            };
+            demo.settle_details(ctx, gpu, extent, scene.time, scene.scene, world)?;
             // Перепекание поля на месте (7.18г): кадр до правки (поле печётся целиком),
             // потом правка снимка — и снимаемый кадр перепекает поле кусками.
             #[cfg(test)]
             {
                 if tests::LEVEL_WARM.get() {
+                    let world = world_for(demo, game, scene.scene, scene.time);
                     let _ = demo.prepare(
                         ctx,
                         gpu,
@@ -512,7 +547,7 @@ fn render(
                         scene.time,
                         scene.shader_error,
                         scene.scene,
-                        game,
+                        world,
                     );
                 }
                 demo.set_level_edit(tests::LEVEL_EDIT.get());
@@ -675,16 +710,12 @@ fn render(
             .ctx("запись команд")?;
             let gpu = r.gpu.as_mut().expect("ресурсы созданы выше");
             let demo = r.demo.as_mut().expect("сцена создана выше");
-            let data = demo.prepare(
-                ctx,
-                gpu,
-                0,
-                extent,
+            let (time, warm) = (
                 scene.time - if tests::SHADOW_REUSE.get() { 0.05 } else { 0.0 },
-                scene.shader_error,
                 tests::WARM_SCENE.get().unwrap_or(scene.scene),
-                game,
             );
+            let world = world_for(demo, game, warm, time);
+            let data = demo.prepare(ctx, gpu, 0, extent, time, scene.shader_error, warm, world);
             let mut graph = RenderGraph::new();
             let target = graph.import(
                 "картинка теста",
@@ -716,6 +747,7 @@ fn render(
         .ctx("запись команд")?;
         let gpu = r.gpu.as_mut().expect("ресурсы созданы выше");
         let demo = r.demo.as_mut().expect("сцена создана выше");
+        let world = world_for(demo, game, scene.scene, scene.time);
         let data = demo.prepare(
             ctx,
             gpu,
@@ -724,7 +756,7 @@ fn render(
             scene.time,
             scene.shader_error,
             scene.scene,
-            game,
+            world,
         );
         let demo = &*demo;
         #[cfg(test)]
@@ -956,7 +988,7 @@ pub(crate) mod tests {
         let img = render_headless(&options, &scene).expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
         let field = img.field.expect("поле считалось");
-        let frame = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE)
+        let frame = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE)
             .unwrap()
             .frame(time);
         let programs = crate::space::field_programs(&frame);

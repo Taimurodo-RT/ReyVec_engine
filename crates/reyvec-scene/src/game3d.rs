@@ -5,7 +5,7 @@
 //! то, что рисует, — описание сцены [`SpaceScene`], — и каждый кадр берёт у игры места
 //! предметов, правки земли и карту воды ([`SpaceMotion`]).
 
-use reyvec_sdf::{SpaceMotion, SpaceScene};
+use reyvec_space::{SpaceMotion, SpaceScene};
 use reyvec_terrain::TerrainEdit;
 
 use crate::space_logic::SpaceLogic;
@@ -22,6 +22,29 @@ pub struct Game3d {
 impl Game3d {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Читает файл сцены «3D» (пути к моделям — от папки `dir`) и принимает его
+    /// ([`Self::accept`]): сцена для рисования, если всё прочлось и физика собралась.
+    /// Иначе `None` (рисуется прежняя), текст ошибки в [`Self::error`]. Шаг Д.7в: файл
+    /// читает мир, графика получает готовую сцену.
+    pub fn load(&mut self, text: &str, dir: Option<&std::path::Path>) -> Option<SpaceScene> {
+        let space = match SpaceScene::parse_in(text, dir) {
+            Ok(space) => space,
+            Err(e) => {
+                self.reject(e);
+                return None;
+            }
+        };
+        tracing::info!(
+            "Сцена 3D из файла: предметов {}, моделей {}",
+            space.object_count(),
+            space.mesh_count()
+        );
+        for note in &space.notes {
+            tracing::info!("Сцена 3D: {note}");
+        }
+        self.accept(&space).then_some(space)
     }
 
     /// Новая сцена из файла: физика заново, предметы с телом снова на местах из файла.

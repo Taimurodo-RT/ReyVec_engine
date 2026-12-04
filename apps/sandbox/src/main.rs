@@ -38,6 +38,9 @@
 
 use std::process::ExitCode;
 
+mod field_bench;
+mod lab;
+
 const GIT_COMMIT: &str = env!("REYVEC_GIT_COMMIT");
 
 const HELP: &str = "\
@@ -471,7 +474,7 @@ fn main() -> ExitCode {
         max_seconds: args.seconds,
     };
 
-    let result = reyvec_app::run(config);
+    let result = reyvec_app::run_with(config, Some(Box::new(lab::SandboxLab::default())));
     let errors = reyvec_app::validation_error_count();
     match result {
         Ok(summary) => {

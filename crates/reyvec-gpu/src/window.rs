@@ -204,12 +204,12 @@ pub struct WindowRenderer {
 
 impl WindowRenderer {
     /// Создаёт Vulkan, выбирает видеокарту и готовит вывод в окно размера `size` (в пикселях).
-    /// `game` — игра хозяина: в неё сразу грузятся файлы сцен из `options`.
+    /// Файлы сцен из `options` программа сразу отдаёт игре ([`Self::files`]): графика
+    /// игру не видит (шаг Д.7в).
     pub fn new(
         window: Arc<dyn WindowTarget>,
         size: [u32; 2],
         options: &RendererOptions,
-        game: &mut dyn crate::GamePort,
     ) -> Result<Self, GpuError> {
         let display = window
             .display_handle()
@@ -289,7 +289,7 @@ impl WindowRenderer {
         renderer.create_frames()?;
         renderer.resources = Some(GpuResources::new(&renderer.ctx)?);
         renderer.timer = GpuTimer::new(&renderer.ctx, FRAMES_IN_FLIGHT)?;
-        renderer.recreate_swapchain(game, size)?;
+        renderer.recreate_swapchain(size)?;
         tracing::info!(
             "Вывод в окно: {}×{}, формат {:?}, режим показа {:?}",
             renderer.extent.width,
@@ -470,82 +470,80 @@ impl WindowRenderer {
         }
     }
 
-    /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
-    /// ошибка, рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::scene_error`].
-    pub fn set_scene_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
+    /// Файлы сцен программы: тексты и папки, от которых считаются пути в них.
+    pub fn files(&self) -> &crate::UserFiles {
+        &self.files
+    }
+
+    /// Запоминает текст файла сцены «из файла»: его читает игра у программы
+    /// (`GameHost::set_scene_file`), а новый мир графика получает через
+    /// [`Self::accept_world`] или кадр.
+    pub fn note_scene_file(&mut self, text: &str) {
         self.files.scene = Some(text.into());
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_scene_file(game, text, self.files.scene_dir.as_deref());
-        }
     }
 
-    /// Новый текст файла сцены «3D» (7.5, после сохранения файла). Если в нём ошибка,
-    /// рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::space_error`].
-    pub fn set_space_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
+    /// Запоминает текст файла сцены «3D» (сцену из него собирает игра у программы и
+    /// отдаёт в [`Self::set_space`]).
+    pub fn note_space_file(&mut self, text: &str) {
         self.files.space = Some(text.into());
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_file(game, text, self.files.space_dir.as_deref());
-        }
-    }
-
-    /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
-    /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
-    /// [`WindowRenderer::set_space_file`].
-    pub fn set_space_file_in(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        text: &str,
-        dir: Option<std::path::PathBuf>,
-    ) {
-        self.files.space_dir = dir;
-        self.set_space_file(game, text);
     }
 
     /// Папка, от которой считаются пути сцены «из файла» (скрипты, картинки): редактор
-    /// открывает сцену из другой папки проекта. Действует со следующего
-    /// [`WindowRenderer::switch_scene_file`] или [`WindowRenderer::set_scene_file`].
+    /// открывает сцену из другой папки проекта.
     pub fn set_scene_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.files.scene_dir = dir;
     }
 
-    /// Другой файл сцены той же папки (N в сцене из файла, 6.13): персонаж встаёт на
-    /// место из нового файла.
-    pub fn switch_scene_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
-        self.files.scene = Some(text.into());
+    /// Папка сцены «3D»: там ищутся `models/` и файлы моделей (М.2).
+    pub fn set_space_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.files.space_dir = dir;
+    }
+
+    /// Новый мир 2D-сцены, который игра приняла сразу (файл прочёлся без потока
+    /// загрузки): поле 2.5D-вида перепекается или считает выходы плит заново.
+    pub fn accept_world(&mut self, accepted: Option<reyvec_frame::Accepted>) {
         if let Some(demo) = self.demo.as_mut() {
-            demo.switch_scene_file(game, text, self.files.scene_dir.as_deref());
+            demo.accept_world(accepted, None);
         }
     }
 
-    /// Взрыв в сцене «3D» перед камерой (9.15). `None` — в сцене нет тел физики.
-    pub fn space_blast(&mut self, game: &mut dyn crate::GamePort) -> Option<usize> {
-        self.demo.as_mut().and_then(|d| d.space_blast(game))
+    /// Новая сцена «3D» для рисования: её прочёл и принял мир игры
+    /// (`reyvec_scene::Game3d::load`).
+    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.set_space(space);
+        }
     }
 
-    /// Человечек в сцене «3D» (9.17): встать или уйти в полёт. `Ok(true)` — ходим.
-    pub fn space_walk_toggle(&mut self, game: &mut dyn crate::GamePort) -> Result<bool, String> {
+    /// Сцена «3D», которая рисуется. `None` — кадр ещё не готов.
+    pub fn space_scene(&self) -> Option<&reyvec_space::SpaceScene> {
+        self.demo.as_ref().map(Demo::space_scene)
+    }
+
+    /// Время сцены «3D» в последнем кадре; `None` — «3D» не рисовалась.
+    pub fn space_time(&self) -> Option<f32> {
+        self.demo.as_ref().and_then(Demo::space_time)
+    }
+
+    /// Окно: картина и уровни детализации режутся в потоке загрузки (мир игры программа
+    /// переводит на потоки сама).
+    pub fn use_threads(&mut self) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.use_threads();
+        }
+    }
+
+    /// Где и какой будет взрыв в сцене «3D» (9.15, Y). `None` — кадр ещё не готов.
+    pub fn space_blast_spot(&self) -> Option<crate::BlastSpot> {
+        self.demo.as_ref().map(Demo::space_blast_spot)
+    }
+
+    /// Правка земли сцены «3D» у рисования. `true` — земля изменилась (правку надо
+    /// повторить у игры).
+    pub fn space_edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
         self.demo
             .as_mut()
-            .map_or(Ok(false), |d| d.space_walk_toggle(game))
-    }
-
-    /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
-    pub fn space_press(&mut self, game: &mut dyn crate::GamePort) -> Option<String> {
-        self.demo.as_mut().and_then(|d| d.space_press(game))
-    }
-
-    /// Мир столкновений сцены «3D» есть (9.19, отладочный показ): сцене без тел он
-    /// строится по запросу. Сам показ хозяин берёт у игры около [`Self::space_camera`].
-    pub fn space_ensure_physics(&mut self, game: &mut dyn crate::GamePort) -> Result<(), String> {
-        self.demo
-            .as_mut()
-            .ok_or_else(|| "сцена не готова".to_string())?
-            .space_ensure_physics(game)
-    }
-
-    /// Где глаза человечка (9.17); `None` — не ходим.
-    pub fn space_walker_eye(&self, game: &dyn crate::GamePort) -> Option<[f32; 3]> {
-        self.demo.as_ref().and_then(|d| d.space_walker_eye(game))
+            .is_some_and(|d| d.space_edit_terrain(edit))
     }
 
     /// Физика сцены из файла для панели (6.13).
@@ -1073,13 +1071,39 @@ impl WindowRenderer {
         }
     }
 
+    /// Что кадру в момент `time` нужно от игры (шаг Д.7г). Хозяин берёт это у игры
+    /// ([`crate::GamePort::world`], фигуры кладутся в [`Self::shapes_mut`]) и отдаёт в
+    /// [`Self::render`] — сама графика игру в кадре не зовёт.
+    pub fn world_ask(&mut self, time: f32) -> crate::WorldAsk {
+        let frozen = self.view_rect().is_some() && self.backdrop.is_some();
+        let scene = self.scene;
+        match self.demo.as_mut() {
+            Some(demo) => crate::WorldAsk {
+                freeze_if_idle: frozen && !demo.loading_busy(),
+                ..demo.world_ask(scene, time)
+            },
+            None => crate::WorldAsk::default(),
+        }
+    }
+
+    /// Набор фигур графики: в него игра кладёт формы мира. `None` — кадр ещё не готов.
+    pub fn shapes_mut(&mut self) -> Option<&mut reyvec_vector::ShapeLibrary> {
+        self.demo.as_mut().map(Demo::shapes_mut)
+    }
+
+    /// Рисует кадр в момент `time`; `world` — мир к кадру, взятый у игры по
+    /// [`Self::world_ask`].
     pub fn render(
         &mut self,
-        game: &mut dyn crate::GamePort,
         size: [u32; 2],
         time: f32,
+        world: crate::WorldFeed,
         ui: Option<UiFrame>,
     ) -> Result<FrameStatus, GpuError> {
+        let mut world = world;
+        if let Some(demo) = self.demo.as_mut() {
+            demo.accept_world(world.accepted.take(), world.last_load.take());
+        }
         let mut ui = ui;
         if let Some(ui) = ui.as_mut() {
             self.ui_textures
@@ -1089,7 +1113,7 @@ impl WindowRenderer {
         if size[0] == 0 || size[1] == 0 {
             return Ok(FrameStatus::Skipped);
         }
-        if self.needs_recreate && !self.recreate_swapchain(game, size)? {
+        if self.needs_recreate && !self.recreate_swapchain(size)? {
             return Ok(FrameStatus::Skipped);
         }
         self.apply_settings();
@@ -1235,7 +1259,8 @@ impl WindowRenderer {
             // уровень грузится в фоне, кадр готовится: загрузка не встаёт.
             let scene_frozen = view_rect.is_some()
                 && self.backdrop.is_some()
-                && !self.demo.as_ref().is_some_and(|d| d.loading_busy(game));
+                && !world.loading
+                && !self.demo.as_ref().is_some_and(Demo::loading_busy);
             if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_mut()) {
                 let data = (!scene_frozen).then(|| {
                     demo.prepare(
@@ -1246,7 +1271,7 @@ impl WindowRenderer {
                         time,
                         shader_error,
                         self.scene,
-                        game,
+                        world,
                     )
                 });
                 let demo = &*demo;
@@ -1468,11 +1493,7 @@ impl WindowRenderer {
     }
 
     /// Пересоздаёт swapchain под текущий размер окна. `false`, если окно свёрнуто.
-    fn recreate_swapchain(
-        &mut self,
-        game: &mut dyn crate::GamePort,
-        size: [u32; 2],
-    ) -> Result<bool, GpuError> {
+    fn recreate_swapchain(&mut self, size: [u32; 2]) -> Result<bool, GpuError> {
         let pd = self.ctx.physical;
         // SAFETY: поверхность и видеокарта из одного экземпляра.
         let (caps, formats, modes) = unsafe {
@@ -1606,11 +1627,7 @@ impl WindowRenderer {
                         format.format,
                         FRAMES_IN_FLIGHT,
                         &self.files,
-                        game,
                     )?);
-                    if let Some(demo) = self.demo.as_mut() {
-                        demo.use_threads(game);
-                    }
                     // Новый кадр: настройки применятся все в начале рисования.
                     self.applied = None;
                     self.ui = Some(UiRenderer::new(

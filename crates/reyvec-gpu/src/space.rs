@@ -1,4 +1,4 @@
-//! Сцена «3D» (этап 7): предметы из файла сцены (`reyvec_sdf::SpaceScene`, 7.5). Каждый
+//! Сцена «3D» (этап 7): предметы из файла сцены (`reyvec_space::SpaceScene`, 7.5). Каждый
 //! кадр формы собираются заново (они двигаются), превращаются в программы для видеокарты
 //! и едут в буфер кадра одним списком слов (`reyvec_sdf::shape3d::pack_scene`) вместе с
 //! материалами и лампами (7.4).
@@ -6,11 +6,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec3;
-use reyvec_sdf::SpaceFrame;
 use reyvec_sdf::grid3d::GridOptions;
 use reyvec_sdf::shape3d::{
     MAX_MATERIALS, MAX_OBJECTS, Material3, Program, Shape3, compile, pack_scene, pack_scene_cached,
 };
+use reyvec_space::SpaceFrame;
 
 /// Сколько слов помещается в буфер сцены кадра (8 МБ: треугольники 2.5D-вида, 7.9б; с
 /// 8.10б — ещё мелкая сетка отсева большого мира, с ней город занимает до 1 М слов).
@@ -344,7 +344,7 @@ pub(crate) fn pack_with(
 #[derive(Default)]
 pub(crate) struct PackCache {
     pub grid: reyvec_sdf::grid3d::GridCache,
-    meshes: Vec<(reyvec_sdf::space_file::MeshFrame, Vec<u32>)>,
+    meshes: Vec<(reyvec_space::space_file::MeshFrame, Vec<u32>)>,
     programs: ProgramCache,
     /// С какими границами частей (М.1) собраны запомненные программы.
     part_bounds: bool,
@@ -877,7 +877,7 @@ pub(crate) fn sun_view_proj(
     side: u32,
 ) -> glam::Mat4 {
     use glam::{Mat4, Vec3};
-    let sun = reyvec_sdf::view3d::SUN;
+    let sun = reyvec_space::view3d::SUN;
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let view = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let (f, r, u) = (camera.forward(), camera.right(), camera.up());
@@ -979,7 +979,7 @@ pub(crate) fn dirty_tiles(
     let across = half.0.div_ceil(DIRTY_TILE);
     let down = half.1.div_ceil(DIRTY_TILE);
     let mut bits = vec![0u32; (across * down).div_ceil(32) as usize];
-    let sun = reyvec_sdf::view3d::SUN;
+    let sun = reyvec_space::view3d::SUN;
     // Затенение в углах дотягивается на 0,4 м (пробы ambient_occlusion), запас — до метра.
     const NEAR: f32 = 1.0;
     let corners = |a: Vec3, b: Vec3| {
@@ -1116,7 +1116,7 @@ pub(crate) fn same_still(frame: &SpaceFrame, still: &SpaceFrame) -> bool {
 /// запасом в метр. `None` — таких предметов нет или у одного нет границы.
 pub(crate) fn sun_cache_view_proj(programs: &[Program]) -> Option<glam::Mat4> {
     use glam::Mat4;
-    let sun = reyvec_sdf::view3d::SUN;
+    let sun = reyvec_space::view3d::SUN;
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let view = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let boxes = ray_boxes(programs)?;
@@ -1236,7 +1236,7 @@ mod tests {
                 p.x.abs() < 0.9 && p.y.abs() < 0.9 && (0.0..=1.0).contains(&p.z),
                 "{p}"
             );
-            let above = m.project_point3(mid + reyvec_sdf::view3d::SUN * 20.0);
+            let above = m.project_point3(mid + reyvec_space::view3d::SUN * 20.0);
             assert!(above.z > p.z && above.z <= 1.0, "{above} {p}");
             // Сдвиг камеры меньше точки карты матрицу не меняет.
             let mut moved = camera;
@@ -1249,7 +1249,7 @@ mod tests {
     /// сцены, которая не поместилась (раздела нет), не пишется ничего — ни он, ни матрицы.
     #[test]
     fn counters_address_goes_to_mesh_header() {
-        let scene = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
         let words = pack(&scene.frame(1.0), &scene.materials, true).words;
         let at = words[7] as usize;
         assert!(at > 0);
@@ -1329,7 +1329,7 @@ mod tests {
             for to in tos {
                 let bad = text.replacen(from, to, 1);
                 // Отказ с сообщением — тоже хороший ответ; главное — не паника.
-                let Ok(scene) = reyvec_sdf::SpaceScene::parse_in(&bad, Some(dir)) else {
+                let Ok(scene) = reyvec_space::SpaceScene::parse_in(&bad, Some(dir)) else {
                     continue;
                 };
                 let mut cache = PackCache::default();
@@ -1358,7 +1358,7 @@ mod tests {
     #[test]
     fn world_pack_times() {
         let text = include_str!("../../../scenes/3d/world.ron");
-        let scene = reyvec_sdf::SpaceScene::parse_in(text, None).unwrap();
+        let scene = reyvec_space::SpaceScene::parse_in(text, None).unwrap();
         let mut cache = PackCache::default();
         for k in 0..5 {
             let frame = scene.frame(1.0 + k as f32 / 60.0);
@@ -1398,7 +1398,7 @@ mod tests {
                         glam::Vec3::new(-11.4, 1.5, 177.8),
                         glam::Vec3::new(-25.0 + k as f32 * 2.0, 4.7, 163.9),
                     );
-                    reyvec_sdf::view3d::cull_frame(
+                    reyvec_space::view3d::cull_frame(
                         &mut frame,
                         cam.view_proj(16.0 / 9.0),
                         true,
@@ -1441,7 +1441,7 @@ mod tests {
                 include_str!("../../../scenes/3d/warehouse.ron"),
             ),
         ] {
-            let scene = reyvec_sdf::SpaceScene::parse_in(text, Some(dir)).unwrap();
+            let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir)).unwrap();
             let mut cache = PackCache::default();
             for k in 0..4 {
                 let frame = scene.frame(1.0 + k as f32 / 60.0);
@@ -1490,7 +1490,7 @@ mod tests {
             ),
         ];
         for (name, text) in scenes {
-            let scene = reyvec_sdf::SpaceScene::parse_in(text, Some(dir)).unwrap();
+            let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir)).unwrap();
             let frame = scene.frame(1.0);
             let split = programs_with(&frame, true).len();
             let whole = programs_with(&frame, false).len();
@@ -1504,7 +1504,7 @@ mod tests {
 
     #[test]
     fn example_scene_compiles_and_fits() {
-        let scene = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
         let frame = scene.frame(1.0);
         let words = pack(&frame, &scene.materials, true).words;
         assert_eq!(words[0] as usize, frame.shapes.len(), "все формы собрались");
@@ -1520,7 +1520,7 @@ mod tests {
     #[test]
     fn grid_stats_match_the_grid() {
         let text = include_str!("../../../scenes/3d/stress.ron");
-        let scene = reyvec_sdf::SpaceScene::parse(text).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         let frame = scene.frame(1.0);
         let grid = reyvec_sdf::grid3d::Grid::build(&programs(&frame));
         let stats = pack(&frame, &scene.materials, true).grid.unwrap();
@@ -1539,7 +1539,7 @@ mod tests {
     fn stress_scene_compiles_and_fits() {
         // Сцена-нагрузка 7.6: 200 предметов, помещается в буфер.
         let text = include_str!("../../../scenes/3d/stress.ron");
-        let scene = reyvec_sdf::SpaceScene::parse(text).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         assert_eq!(scene.object_count(), 200);
         let frame = scene.frame(1.0);
         let packed = pack(&frame, &scene.materials, true);
@@ -1592,7 +1592,7 @@ mod tests {
                 "{c}"
             );
         }
-        let sun = reyvec_sdf::view3d::SUN;
+        let sun = reyvec_space::view3d::SUN;
         let near = m * (Vec3::new(0.0, 0.5, 0.0) + sun * 0.4).extend(1.0);
         let far = m * (Vec3::new(0.0, 0.5, 0.0) - sun * 0.4).extend(1.0);
         assert!(near.z > far.z);
@@ -1627,7 +1627,7 @@ mod tests {
     /// узнаёт, сколько не рисуется (7.18б). Раньше шейдер резал список молча.
     #[test]
     fn too_many_objects_are_dropped_with_a_count() {
-        let scene = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
         let mut frame = scene.frame(1.0);
         frame.shapes.clear();
         for i in 0..(MAX_OBJECTS + 5) {
@@ -1646,12 +1646,12 @@ mod tests {
     /// говорила только строка в журнале.
     #[test]
     fn overflow_is_reported() {
-        let scene = reyvec_sdf::SpaceScene::parse(reyvec_sdf::space_file::EXAMPLE).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
         let mut frame = scene.frame(1.0);
         // Один треугольник — 15 слов; столько треугольников точно не поместится.
         let triangles = MAX_WORDS / (3 * VERTEX_WORDS) + 1;
         let t = [glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y];
-        frame.meshes.push(reyvec_sdf::space_file::MeshFrame {
+        frame.meshes.push(reyvec_space::space_file::MeshFrame {
             triangles: vec![t; triangles],
             material: 0,
             ..Default::default()
@@ -1666,7 +1666,7 @@ mod tests {
     fn vector_scene_compiles_and_fits() {
         // 7.7: выдавленные и повёрнутые контуры, поле фигуры идёт в программе формы.
         let text = include_str!("../../../scenes/3d/vector.ron");
-        let scene = reyvec_sdf::SpaceScene::parse(text).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         let frame = scene.frame(0.0);
         let words = pack(&frame, &scene.materials, true).words;
         assert!(words.len() < MAX_WORDS);
@@ -1690,7 +1690,7 @@ mod tests {
     fn mixed_scene_packs_meshes_and_proxies() {
         // Опыт совмещения 7.6ж: модели и их невидимые заменители для теней.
         let text = include_str!("../../../scenes/3d/mixed.ron");
-        let scene = reyvec_sdf::SpaceScene::parse(text).unwrap();
+        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         assert_eq!(scene.mesh_count(), 7);
         let frame = scene.frame(1.0);
         assert_eq!(frame.proxies.len(), 7);

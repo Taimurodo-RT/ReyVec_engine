@@ -14,7 +14,6 @@ gltf.workspace = true
 image = { workspace = true, features = ["png", "jpeg"] }
 kurbo.workspace = true
 ron.workspace = true
-reyvec-terrain.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

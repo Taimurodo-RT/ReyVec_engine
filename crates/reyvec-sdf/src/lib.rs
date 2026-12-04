@@ -18,6 +18,7 @@ pub mod field3d;
 pub mod grid3d;
 pub mod layer_bake;
 pub mod layer_field;
+pub mod material_file;
 pub mod mesh3d;
 pub mod mesh_simplify;
 pub mod model3d;
@@ -26,17 +27,8 @@ pub mod shape3d;
 pub mod shape_mesh;
 pub mod shape_model;
 pub mod shape_param;
-pub mod space_file;
-pub mod view3d;
 pub use camera3d::{Camera3D, FlyInput, Projection};
-/// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
-pub use reyvec_terrain::{Brush, TerrainEdit};
 pub use shape3d::{Lamp3, Material3, Program, Shape3};
-pub use space_file::{
-    Belt3Entry, BodyEntry, Button3Entry, Button3Mode, Door3Entry, Hand, Hinge3Entry, ModelTop,
-    Motor3Entry, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight, Signal3, SpaceFrame,
-    SpaceMotion, SpaceScene, Wire3Action, Wire3Entry,
-};
 
 /// Точка или вектор на плоскости. Y смотрит вверх (соглашение движка).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

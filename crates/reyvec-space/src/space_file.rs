@@ -12,70 +12,15 @@ use std::path::Path;
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
 
-use crate::brick3d::{Brick, BrickRef};
-use crate::mesh3d::{MAX_TRIANGLES, Mesh3};
-use crate::shape3d::{
+use reyvec_sdf::brick3d::{Brick, BrickRef};
+pub use reyvec_sdf::material_file::{Color3, MaterialEntry};
+use reyvec_sdf::mesh3d::{MAX_TRIANGLES, Mesh3};
+use reyvec_sdf::shape3d::{
     Bob, Circle, Lamp3, MAX_MATERIALS, Material3, Shape3, compile, motion_offset, rotation,
 };
 
 /// Встроенный пример: тот же текст, что `scenes/3d/space.ron` в папке проекта.
 pub const EXAMPLE: &str = include_str!("../../../scenes/3d/space.ron");
-
-/// Цвет: `"#rrggbb"` (как в редакторах, переводится в линейный) или три числа 0…1
-/// (уже линейные).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum Color3 {
-    Hex(String),
-    Linear([f32; 3]),
-}
-
-impl Color3 {
-    /// Линейный цвет или ошибка с понятным текстом.
-    pub fn linear(&self) -> Result<[f32; 3], String> {
-        match self {
-            Self::Linear(c) => Ok(*c),
-            Self::Hex(text) => {
-                let hex = text.strip_prefix('#').unwrap_or(text);
-                let byte = |i: usize| {
-                    hex.get(i..i + 2)
-                        .and_then(|h| u8::from_str_radix(h, 16).ok())
-                };
-                match (hex.len(), byte(0), byte(2), byte(4)) {
-                    (6, Some(r), Some(g), Some(b)) => Ok([r, g, b].map(srgb_to_linear)),
-                    _ => Err(format!("цвет «{text}» не похож на \"#rrggbb\"")),
-                }
-            }
-        }
-    }
-}
-
-fn srgb_to_linear(v: u8) -> f32 {
-    let c = f32::from(v) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// Материал в файле.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MaterialEntry {
-    pub name: String,
-    pub color: Color3,
-    #[serde(default)]
-    pub glow: f32,
-    #[serde(default)]
-    pub grid: bool,
-    /// Блеск (Л1): 0 — не отражает, 1 — зеркало.
-    #[serde(default)]
-    pub shine: f32,
-    /// Шероховатость блеска (Л2): 0 — резкое отражение, 1 — сильно размытое.
-    #[serde(default)]
-    pub rough: f32,
-}
 
 /// Лампа в файле. `bulb` — радиус светящегося шарика на месте лампы (0 — без шарика).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -770,12 +715,12 @@ pub struct SpaceScene {
     /// Заметки о чтении файла для журнала (например, у каких кусков моделей нет тени).
     pub notes: Vec<String>,
     /// Текстуры цвета моделей (8.14б2): на них ссылаются материалы (`Material3::texture`).
-    pub textures: Vec<std::sync::Arc<crate::model3d::ModelTexture>>,
+    pub textures: Vec<std::sync::Arc<reyvec_sdf::model3d::ModelTexture>>,
     /// Экраны интерфейса в мире (И.7): у каждого своя текстура в [`Self::textures`] —
     /// заглушка, вместо которой видеокарта ставит картинку экрана.
     pub screens: Vec<WorldScreen>,
     /// Кирпичи поля моделей (8.15): видеокарта загружает их картинки и ставит номера
-    /// ([`crate::brick3d::Brick::set_texture`]). Одна модель одного размера — один кирпич.
+    /// ([`reyvec_sdf::brick3d::Brick::set_texture`]). Одна модель одного размера — один кирпич.
     pub bricks: Vec<BrickRef>,
     /// Тени моделей от плоскостей граней, как до 8.15 (для сравнения на панели); обычно
     /// (false) — от кирпичей поля.
@@ -846,7 +791,7 @@ pub struct SpaceFrame {
     pub glows: Vec<Shape3>,
     /// Неподвижен ли предмет (8.8б): по одному на `shapes`, потом по одному на `proxies`.
     /// Пусто — не известно (всё считается движущимся). Неподвижное сетка отсева
-    /// раскладывает один раз ([`crate::grid3d::GridCache`]).
+    /// раскладывает один раз ([`reyvec_sdf::grid3d::GridCache`]).
     pub still: Vec<bool>,
     /// Земля картой высот для лучей (10.14): раздел сцены для видеокарты, один на все кадры.
     pub terrain: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
@@ -996,7 +941,7 @@ impl SpaceScene {
         }
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
-        let mut resolver = crate::shape_model::Resolver::new(dir, &mut file.materials);
+        let mut resolver = reyvec_sdf::shape_model::Resolver::new(dir, &mut file.materials);
         for (i, o) in file.objects.iter_mut().enumerate() {
             let label = object_label(o, i);
             resolver
@@ -1102,8 +1047,8 @@ impl SpaceScene {
             let (parts, proxies) = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
                     let full = dir.map_or_else(|| Path::new(path).to_path_buf(), |d| d.join(path));
-                    let model =
-                        crate::model3d::load(&full, *scale).map_err(|e| format!("{label}: {e}"))?;
+                    let model = reyvec_sdf::model3d::load(&full, *scale)
+                        .map_err(|e| format!("{label}: {e}"))?;
                     let mut parts = Vec::new();
                     let mut all = Vec::new();
                     for part in model.parts {
@@ -1156,14 +1101,14 @@ impl SpaceScene {
                         });
                     }
                     let (proxies, skipped) = if m.shadow {
-                        crate::model3d::convex_proxies(&all)
+                        reyvec_sdf::model3d::convex_proxies(&all)
                     } else {
                         (Vec::new(), 0)
                     };
                     if skipped > 0 {
                         notes.push(format!(
                             "{label}: {skipped} кусков без тени (невыпуклые, плоские или больше {})",
-                            crate::model3d::MAX_PROXIES
+                            reyvec_sdf::model3d::MAX_PROXIES
                         ));
                     }
                     (parts, proxies)
@@ -1194,7 +1139,7 @@ impl SpaceScene {
                         pixels.map(|p| p.clamp(1, MAX_SCREEN_PIXELS))
                     };
                     // Заглушка: тёмный экран, пока картинки нет.
-                    textures.push(std::sync::Arc::new(crate::model3d::ModelTexture {
+                    textures.push(std::sync::Arc::new(reyvec_sdf::model3d::ModelTexture {
                         image: usize::MAX - screens.len(),
                         width: 1,
                         height: 1,
@@ -1388,9 +1333,9 @@ impl SpaceScene {
     }
 
     /// Камера при открытии сцены и по R: из файла или вид по умолчанию.
-    pub fn home_camera(&self) -> crate::Camera3D {
-        self.camera.map_or_else(crate::Camera3D::default, |c| {
-            crate::Camera3D::looking_at(Vec3::from(c.eye), Vec3::from(c.look_at))
+    pub fn home_camera(&self) -> reyvec_sdf::Camera3D {
+        self.camera.map_or_else(reyvec_sdf::Camera3D::default, |c| {
+            reyvec_sdf::Camera3D::looking_at(Vec3::from(c.eye), Vec3::from(c.look_at))
         })
     }
 
@@ -1636,7 +1581,7 @@ impl SpaceScene {
             let near = Vec3::new(
                 0.0,
                 0.0,
-                -tall * 0.5 / (crate::camera3d::DEFAULT_FOV_Y * 0.5).tan(),
+                -tall * 0.5 / (reyvec_sdf::camera3d::DEFAULT_FOV_Y * 0.5).tan(),
             );
             let k = h.face.min(1.0);
             let q = glam::Quat::IDENTITY.slerp(glam::Quat::from_mat3(&rs.transpose()), k);
@@ -1951,7 +1896,7 @@ mod tests {
         assert!(scene.has_held_screen());
         assert!(scene.bricks.is_empty(), "в руке — без тени");
         let camera =
-            crate::Camera3D::looking_at(Vec3::new(2.0, 1.6, 3.0), Vec3::new(0.0, 1.6, 0.0));
+            reyvec_sdf::Camera3D::looking_at(Vec3::new(2.0, 1.6, 3.0), Vec3::new(0.0, 1.6, 0.0));
         let hand = |lift, face| Hand {
             eye: camera.eye,
             turn: glam::Mat3::from_cols(camera.right(), camera.up(), -camera.forward()),
@@ -2186,7 +2131,7 @@ mod tests {
         assert_eq!(scene.bricks.len(), 4);
         // Кирпич станка: середина корпуса в тени-заменителе, точка над корпусом — нет.
         let machine = &frame.proxies[0];
-        let world = |v: Vec3| crate::shape3d::rotation([0.0, -20.0, 0.0]) * v;
+        let world = |v: Vec3| reyvec_sdf::shape3d::rotation([0.0, -20.0, 0.0]) * v;
         assert!(machine.distance(world(Vec3::new(-0.25, 0.6, 0.0))) < 0.0);
         assert!(machine.distance(world(Vec3::new(-0.25, 1.05, 0.0))) > 0.0);
         // Как до 8.15: 6 кусков станка, 6 малого, ящик и коробка.
@@ -2225,7 +2170,7 @@ mod tests {
         assert_eq!(frame.proxies.len(), 96);
         let total = frame.shapes.len() + frame.proxies.len() + frame.glows.len();
         assert!(
-            total > 1000 && total <= crate::shape3d::MAX_OBJECTS,
+            total > 1000 && total <= reyvec_sdf::shape3d::MAX_OBJECTS,
             "{total}"
         );
     }
@@ -2303,7 +2248,7 @@ mod tests {
                 .any(|n| n == "кузница/наковальня/железо")
         );
         for shape in &scene.frame(0.0).shapes {
-            crate::shape3d::compile(shape).unwrap();
+            reyvec_sdf::shape3d::compile(shape).unwrap();
         }
     }
 
@@ -2311,7 +2256,7 @@ mod tests {
     fn warehouse_racks_skip_far_parts() {
         // М.1: стеллаж из 59 деталей; границы частей не меняют расстояние и материал,
         // но возле стеллажа считается меньше деталей.
-        use crate::shape3d::compile_with;
+        use reyvec_sdf::shape3d::compile_with;
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/warehouse.ron");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
@@ -2349,7 +2294,7 @@ mod tests {
         // Стеллаж делится на 59 деталей-предметов: наименьшее из деталей — то же
         // расстояние и тот же материал, что у целой формы; каждая деталь внутри своих шара
         // и коробки (по ним сетка отсева решает, где деталь не нужна).
-        use crate::shape3d::{compile_parts, compile_with};
+        use reyvec_sdf::shape3d::{compile_parts, compile_with};
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/warehouse.ron");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();

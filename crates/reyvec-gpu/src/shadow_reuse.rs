@@ -12,8 +12,8 @@
 //! свою картинку теней.
 
 use ash::vk;
-use reyvec_sdf::SpaceFrame;
 use reyvec_sdf::shape3d::Lamp3;
+use reyvec_space::SpaceFrame;
 
 use crate::context::GpuContext;
 use crate::resources::{GpuResources, TextureId};

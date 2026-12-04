@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use reyvec_sdf::space_file::{Color3, LampEntry, MaterialEntry};
+use reyvec_space::space_file::{Color3, LampEntry, MaterialEntry};
 
 use super::ron_edit::{
     EditError, fields, insert_item, items, num, remove_item, set_field_at, set_item_field, skip_ws,
@@ -303,7 +303,7 @@ pub(crate) fn rounded(p: glam::Vec3) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_sdf::space_file::SpaceFile;
+    use reyvec_space::space_file::SpaceFile;
 
     const SCENE: &str = r##"// Пример.
 (
