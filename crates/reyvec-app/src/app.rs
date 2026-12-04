@@ -118,6 +118,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         debug_on: false,
         save_reply: None,
         own_actions: std::sync::Arc::default(),
+        sound_events: reyvec_frame::EventCursor::default(),
         scene_watcher: None,
         scene_file_label: None,
         space_watcher: None,
@@ -198,6 +199,9 @@ struct App {
     save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Свои действия игры, клавиши которых уже назначены (9.13в): меняются со сценой.
     own_actions: std::sync::Arc<Vec<reyvec_scene::GameActionDesc>>,
+    /// Докуда звук и интерфейс прочитали события игры (Д.6): берёт их из снимка мира
+    /// сам, у частиц в графике свой счёт.
+    sound_events: reyvec_frame::EventCursor,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     scene_file_label: Option<String>,
@@ -832,7 +836,8 @@ impl App {
         self.audio.poll();
         let camera = renderer.camera();
         let aspect = f64::from(size.width) / f64::from(size.height.max(1));
-        for event in renderer.take_game_events() {
+        let events = self.sound_events.fresh(&self.game.flat.scene().events);
+        for (_, _, event) in events {
             self.game_ui.on_event(&event);
             let Some((sound, decibels, at)) = crate::sound::sound_for(&event) else {
                 continue;
