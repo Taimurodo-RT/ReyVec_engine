@@ -67,7 +67,7 @@ flowchart LR
 ### Замеры
 
 - Метки времени видеокарты после каждого прохода (`crates/reyvec-gpu/src/timing.rs`), первые 32 прохода кадра; сумма проходов = кадр.
-- Панель: `crates/reyvec-app/src/panel.rs` (egui 0.37; `show_panels` — два окна с `ScrollArea` не выше окна, ширина `COUNTERS_WIDTH` / `CONTROLS_WIDTH`, разделы `section` на `CollapsingHeader`; тест `panel_lays_out_with_cyrillic_fonts` проверяет, что всё раскрытое влезает в 1280×720 и панели не наезжают), свой рисовальщик `crates/reyvec-gpu/src/ui.rs` + `ui.slang`, проход «панель» виден в замерах.
+- Панель: `crates/reyvec-app/src/panel/` (Д.7а: `mod.rs` — окна и счётчики слева, `controls.rs` — настройки справа по разделу на службу (`picture`, `level_sound`, `space`, `space_experiments`), `text.rs` — строки счётчиков по функции на службу, `space_stats.rs` — лучи и края 3D; egui 0.37; `show_panels` — два окна с `ScrollArea` не выше окна, ширина `COUNTERS_WIDTH` / `CONTROLS_WIDTH`, разделы `section` на `CollapsingHeader`; тест `panel_lays_out_with_cyrillic_fonts` проверяет, что всё раскрытое влезает в 1280×720 и панели не наезжают), свой рисовальщик `crates/reyvec-gpu/src/ui.rs` + `ui.slang`, проход «панель» виден в замерах.
 - Tracy 0.14.1 ↔ `tracy-client` 0.19.0 (версии закреплены точно: протокол меняется). Функции `manual-lifetime`, `ondemand`, `only-localhost`. Зоны процессора — `reyvec_gpu::cpu_zone!("имя")`, зоны видеокарты — контекст «видеокарта».
 
 ### Снимки и эталоны
