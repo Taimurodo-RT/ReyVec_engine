@@ -44,6 +44,7 @@ use reyvec_ui::model::{Element, Kind};
 use reyvec_ui::{QuadKind, Texts, UiAction, UiDraw, UiEvent, UiKey, UiScreen};
 
 use super::explorer::{Glyph, chevron, named_icon};
+use super::history::Steps;
 use super::theme::*;
 use super::ui::{paint_eye, paint_lock};
 use super::ui_text::RuiText;
@@ -255,10 +256,9 @@ struct Open {
     drawn: Option<Instant>,
     /// Правка, которая ждёт, пока ползунок перестанут тянуть.
     pending: Option<(Edit, reyvec_ui::Pos, Instant)>,
-    /// Текст файла до каждой правки, для «Отменить».
-    undo: Vec<String>,
-    /// Отменённые правки, для «Повторить» (Ctrl+Y, Ctrl+Shift+Z).
-    redo: Vec<String>,
+    /// Текст файла до каждой правки с подписью, что сделали: для «Отменить» и
+    /// «Повторить» (Ctrl+Y, Ctrl+Shift+Z).
+    steps: Steps<String>,
     /// Поле текста блока, пока его набирают: для какого блока и что набрано.
     typing: Option<(Vec<usize>, String)>,
     /// Текст файла экрана, каким его прочитали в последний раз.
@@ -526,8 +526,7 @@ impl UiScreens {
             closed: HashSet::new(),
             drawn: None,
             pending: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            steps: Steps::new(UNDO),
             typing: None,
             src: String::new(),
             note: None,
@@ -1012,7 +1011,7 @@ impl UiScreens {
                 }
                 return;
             }
-            match self.write(text.clone()) {
+            match self.write("правка текста", text.clone()) {
                 Ok(()) => {
                     if let Some(t) = self.text.as_mut() {
                         t.written = text;
@@ -1850,7 +1849,7 @@ impl UiScreens {
     fn block_props(&mut self, ui: &mut Ui) {
         // «Отменить» видно и без выбранного блока: после «Убрать» выбора уже нет.
         if let Some(open) = self.open.as_ref() {
-            let can = !open.undo.is_empty();
+            let can = open.steps.can_undo();
             if named_icon(
                 ui,
                 Glyph::Undo,
@@ -2635,7 +2634,8 @@ impl UiScreens {
                     })
                 }
             };
-            let result = done.and_then(|(text, at)| self.write(text).map(|()| at));
+            let label = op_label(&op);
+            let result = done.and_then(|(text, at)| self.write(label, text).map(|()| at));
             let Some(open) = self.open.as_mut() else {
                 return;
             };
@@ -2673,7 +2673,7 @@ impl UiScreens {
     }
 
     /// Записать новый текст файла открытого экрана (прежний — в «Отменить») и перечитать.
-    fn write(&mut self, text: String) -> Result<(), String> {
+    fn write(&mut self, label: &str, text: String) -> Result<(), String> {
         let Some(open) = self.open.as_mut() else {
             return Err("файл не открыт".into());
         };
@@ -2684,11 +2684,7 @@ impl UiScreens {
         }
         crate::editor::disk::write(&path, &text)
             .map_err(|e| format!("Не записать {}: {e}", path.display()))?;
-        open.undo.push(old);
-        open.redo.clear();
-        if open.undo.len() > UNDO {
-            open.undo.remove(0);
-        }
+        open.steps.push(label, old);
         self.reload();
         Ok(())
     }
@@ -2720,11 +2716,10 @@ impl UiScreens {
             Ok(out) if out == src => {}
             Ok(out) => match crate::editor::disk::write(&path, &out) {
                 Ok(()) => {
-                    open.undo.push(src);
-                    open.redo.clear();
-                    if open.undo.len() > UNDO {
-                        open.undo.remove(0);
-                    }
+                    let label = edits
+                        .first()
+                        .map_or_else(|| "правка блока".into(), edit_label);
+                    open.steps.push(label, src);
                     open.note = None;
                     self.reload();
                 }
@@ -2745,27 +2740,43 @@ impl UiScreens {
         let Some(open) = self.open.as_mut() else {
             return;
         };
-        let old = if back {
-            open.undo.pop()
-        } else {
-            open.redo.pop()
-        };
-        let Some(old) = old else {
-            return;
-        };
         let path = Self::path_of(open);
-        let now = std::fs::read_to_string(&path).unwrap_or_default();
-        match crate::editor::disk::write(&path, &old) {
-            Ok(()) => {
-                let to = if back { &mut open.redo } else { &mut open.undo };
-                to.push(now);
-                self.reload();
-            }
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        let done = if back {
+            open.steps.undo(&mut text)
+        } else {
+            open.steps.redo(&mut text)
+        };
+        if done.is_none() {
+            return;
+        }
+        match crate::editor::disk::write(&path, &text) {
+            Ok(()) => self.reload(),
             Err(e) => {
-                let from = if back { &mut open.undo } else { &mut open.redo };
-                from.push(old);
+                // Не записалось: шаг обратно в свой список.
+                if back {
+                    open.steps.redo(&mut text);
+                } else {
+                    open.steps.undo(&mut text);
+                }
                 open.note = Some(format!("Не записать {}: {e}", path.display()));
             }
+        }
+    }
+
+    /// Что отменит Ctrl+Z и вернёт Ctrl+Y в открытом экране (К.3б).
+    pub(crate) fn history(&self) -> super::tool::Undo<'_> {
+        let steps = self.open.as_ref().map(|o| &o.steps);
+        super::tool::Undo {
+            undo: steps.and_then(Steps::undo_label),
+            redo: steps.and_then(Steps::redo_label),
+        }
+    }
+
+    /// Отменить (`back`) или вернуть правку экрана — из меню «Правка».
+    pub(crate) fn step(&mut self, back: bool) {
+        if self.live.is_none() {
+            self.step_back(back);
         }
     }
 
@@ -3016,7 +3027,7 @@ impl UiScreens {
         let own = selected
             .as_ref()
             .is_some_and(|p| !p.is_empty() && !inside_button(screen, p));
-        let can_undo = !open.undo.is_empty();
+        let can_undo = open.steps.can_undo();
         const ADD: [(&str, &str, &str); 5] = [
             ("Text", "Текст", "Добавить текст"),
             ("Button", "Кнопка", "Добавить кнопку"),
@@ -4827,6 +4838,29 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// Подпись шага отмены для правки строения экрана.
+fn op_label(op: &Op) -> &'static str {
+    match op {
+        Op::Insert(..) => "новый блок",
+        Op::Move(..) => "перенос блока",
+        Op::Remove(_) => "удаление блока",
+        Op::Duplicate(_) => "копия блока",
+        Op::Rename(..) => "имя блока",
+        Op::NewScreen => "новый экран",
+    }
+}
+
+/// Подпись шага отмены для правки выбранного блока.
+fn edit_label(edit: &Edit) -> String {
+    match edit {
+        Edit::Set(name, _) => format!("свойство «{name}»"),
+        Edit::Remove(name) => format!("без «{name}»"),
+        Edit::Text(_) => "текст".into(),
+        Edit::Size(..) => "размер".into(),
+        Edit::Actions(_) => "действия кнопки".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4886,8 +4920,10 @@ mod tests {
             open.screen.as_ref().unwrap().element(&[0, 0]).unwrap().font,
             30.0
         );
-        assert_eq!(open.undo.len(), 2);
+        assert_eq!(open.steps.len(), 2);
+        assert_eq!(s.history().undo, Some("текст"));
         s.undo();
+        assert_eq!(s.history().undo, Some("свойство «font»"));
         s.undo();
         assert_eq!(
             std::fs::read_to_string(ui_dir.join("main.rui")).unwrap(),

@@ -15,6 +15,8 @@
 | Плашка «поменяли в другом месте» над сценой «Мира» | `level_conflict_banner_offers_both_choices` |
 | Ctrl+Shift+S — «Сохранить всё» в любой вкладке | `save_all_from_keys_in_any_tab` |
 | Общая история шагов с подписями; «Правка → Отменить: сдвиг «Ящик»» | `undo_redo_keep_labels_and_limit`, `history_steps_are_labelled` |
+| Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
+| Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
 
 ## «Данные»
@@ -23,6 +25,7 @@
 |---|---|
 | Создать таблицу «+ таблица», файл появляется в `data/` | `full_window_tabs_work_through_the_shell`, `create_undo_delete` |
 | Удалить таблицу (в корзину проекта), отменить удаление | `create_undo_delete` |
+| Отмена правок таблицы с подписью: «новая строка «yabloko»», ««yabloko» · Лечит» | `create_undo_delete`, `table_steps_say_what_changed` |
 | Лист и карточка строки рисуются | `draws_sheet_and_card` |
 | Переименовать строку: ссылки во всех таблицах правятся, файл записан | `rename_row_fixes_refs_and_saves` |
 | Переименовать таблицу: файл переезжает, ссылки на неё правятся | `rename_table_moves_file_and_refs` |
@@ -38,12 +41,13 @@
 |---|---|
 | Дерево заметок нарисовано (Мир, Персонажи, Диалоги, Задания, Переводы) | `full_window_tabs_work_through_the_shell` |
 | Правка заметок и автосохранение, новые задания | `edit_and_autosave_roundtrip` |
+| Отмена в заметке персонажа, задания, мира: буквы поля — один шаг, подпись «правка «Лиса»» | `character_edits_undo_by_field` |
 | Создать, в избранное, переименовать, удалить заметку | `create_favorite_rename_delete`, `favorites_roundtrip` |
 | Переименование правит файлы сюжета и скрипты | `rename_fixes_story_files_and_scripts` |
 | «Ссылки сюда» | `backlinks_of_example` |
 | Поиск с подсветкой строк, нижняя панель | `search_snippets_and_bottom_panel_are_drawn` |
 | Диалог текстом, шаг в шаг с графом | `dialog_as_text_is_drawn_and_kept_in_step` |
-| Граф диалога: добавить, убрать, отменить, повторить, правки полей | `add_remove_undo_redo`, `field_edits_undo_by_field`, `new_nodes_pass_parse_after_write` |
+| Граф диалога: добавить, убрать, отменить, повторить (с подписями «удаление «vopros»»), правки полей | `add_remove_undo_redo`, `field_edits_undo_by_field`, `new_nodes_pass_parse_after_write` |
 | Подсказки модели заменяют строку и добавляют ответы | `model_suggestions_replace_the_line_and_add_answers` |
 | Переводы: ключи как у игрока, таблица наружу и обратно, пометки «машинный» | `translation_keys_match_player`, `new_language_table_out_and_back`, `marks_roundtrip`, `request_body_and_reply` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
@@ -62,7 +66,7 @@
 | «Открыть»: снимок каждого экрана | `open_dialog_has_shots_of_every_screen` |
 | Вкладки файлов, «Создать», «Импорт» | `tabs_create_and_import` |
 | Каждый блок библиотеки ставится в пустой экран | `every_library_block_goes_into_an_empty_screen` |
-| Правка свойств пишет файл строками, «Отменить» | `edits_go_into_the_file_line_by_line_and_undo` |
+| Правка свойств пишет файл строками, «Отменить» с подписью («свойство «font»», «текст») | `edits_go_into_the_file_line_by_line_and_undo` |
 | Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
@@ -81,6 +85,7 @@
 | Дерево проекта, хлебные крошки, цвета видов файлов | `project_tree_has_scenes_and_assets`, `crumbs_follow_path`, `file_kinds_have_their_own_colours` |
 | Плитки, выделение рамкой, подписи, размеры и порядок | `band_selects_tiles`, `words_sizes_and_order` |
 | Клавиши: переименовать, удалить, отменить, открыть | `keys_rename_delete_undo_and_open` |
+| Подписи шагов отмены: «переименование «a.svg» → «a2.svg»», «удаление «a.svg»» | `labels_follow_files` |
 | Открыть: модель — в редактор моделей, сцену — в «Мир», таблицу — в «Данные» | `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
 | Открытую сцену не перенести, корень на месте | `open_scene_cannot_move_and_root_is_fixed` |
 | Перенос и переименование правят ссылки в сценах, моделях, глине; отмена | `rename_svg_rewrites_scene_and_undo_restores`, `moving_model_folder_fixes_use_and_clay`, `moving_scene_keeps_its_own_links` |

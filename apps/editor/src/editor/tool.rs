@@ -39,6 +39,14 @@ pub(crate) enum Request {
     FilesChanged,
 }
 
+/// Что отменит Ctrl+Z и что вернёт Ctrl+Y во вкладке (К.3б): подписи шагов истории,
+/// `None` — шага нет.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Undo<'a> {
+    pub undo: Option<&'a str>,
+    pub redo: Option<&'a str>,
+}
+
 impl From<(Color32, String)> for Request {
     fn from((c, t): (Color32, String)) -> Self {
         Request::Log(c, t)
@@ -95,11 +103,24 @@ pub(crate) trait Tool {
     }
     /// Начать или кончить «Симуляцию».
     fn set_live(&mut self, _on: bool) {}
+
+    /// Своя история правок для меню «Правка» (пока вкладку видно; у сцены «Мира» — своя).
+    fn history(&self) -> Undo<'_> {
+        Undo::default()
+    }
+    /// Отменить (`back`) или вернуть шаг своей истории — пункт меню «Правка».
+    fn step(&mut self, _back: bool) {}
 }
 
 impl Tool for super::story_ui::StoryUi {
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
+    }
+    fn history(&self) -> Undo<'_> {
+        Self::history(self)
+    }
+    fn step(&mut self, back: bool) {
+        self.step_note(back);
     }
     fn draw(&mut self, ui: &mut Ui) -> Vec<Request> {
         Self::draw(self, ui)
@@ -118,6 +139,12 @@ impl Tool for super::story_ui::StoryUi {
 impl Tool for super::data_ui::DataUi {
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
+    }
+    fn history(&self) -> Undo<'_> {
+        Self::history(self)
+    }
+    fn step(&mut self, back: bool) {
+        self.step_open(back);
     }
     fn draw(&mut self, ui: &mut Ui) -> Vec<Request> {
         Self::draw(self, ui)
@@ -218,6 +245,12 @@ impl Tool for super::ui_screens::UiScreens {
     fn live(&self) -> bool {
         Self::live(self)
     }
+    fn history(&self) -> Undo<'_> {
+        Self::history(self)
+    }
+    fn step(&mut self, back: bool) {
+        Self::step(self, back);
+    }
     fn set_live(&mut self, on: bool) {
         Self::set_live(self, on);
     }
@@ -233,6 +266,12 @@ impl Tool for super::explorer::Explorer {
     fn save_dirty(&mut self) {}
     fn has_unsaved(&self) -> bool {
         false
+    }
+    fn history(&self) -> Undo<'_> {
+        Self::history(self)
+    }
+    fn step(&mut self, back: bool) {
+        self.step_history(back);
     }
     fn reset(&mut self) {
         let project = self.project().map(Path::to_path_buf);

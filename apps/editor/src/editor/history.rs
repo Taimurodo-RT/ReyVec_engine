@@ -52,6 +52,34 @@ impl<T> Steps<T> {
         Some(label)
     }
 
+    /// Взять шаг отмены, чтобы вернуть его самому: для истории, где «как вернуть» знает
+    /// сам шаг (модель: текст или глина, проводник: перенос файлов). Обратный шаг —
+    /// в [`Self::put_redo`].
+    pub(crate) fn take_undo(&mut self) -> Option<(String, T)> {
+        self.undo.pop()
+    }
+
+    /// Взять отменённый шаг, чтобы повторить его самому; обратный — в [`Self::put_undo`].
+    pub(crate) fn take_redo(&mut self) -> Option<(String, T)> {
+        self.redo.pop()
+    }
+
+    /// Положить шаг в отмену, не стирая повтор (после повтора или неудачной отмены).
+    pub(crate) fn put_undo(&mut self, label: String, step: T) {
+        self.keep(label, step);
+    }
+
+    /// Положить шаг в повтор (после отмены).
+    pub(crate) fn put_redo(&mut self, label: String, step: T) {
+        self.redo.push((label, step));
+    }
+
+    /// Забыть всю историю (открыли другой файл).
+    pub(crate) fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
     pub(crate) fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -113,5 +141,23 @@ mod tests {
         assert!(!s.can_redo(), "новая правка стирает повтор");
         assert_eq!(menu_text("Отменить", s.undo_label()), "Отменить: четыре");
         assert_eq!(menu_text("Повторить", s.redo_label()), "Повторить");
+    }
+
+    /// Шаг, который возвращает себя сам (модель, проводник): взять, вернуть, положить
+    /// обратный шаг с той же подписью.
+    #[test]
+    fn steps_taken_out_keep_their_labels() {
+        let mut s: Steps<&str> = Steps::new(10);
+        s.push("лепка глины", "до");
+        let (label, step) = s.take_undo().unwrap();
+        assert_eq!(step, "до");
+        s.put_redo(label, "после");
+        assert_eq!(s.redo_label(), Some("лепка глины"));
+        let (label, step) = s.take_redo().unwrap();
+        assert_eq!(step, "после");
+        s.put_undo(label, "до");
+        assert_eq!(s.undo_label(), Some("лепка глины"));
+        s.clear();
+        assert!(!s.can_undo() && !s.can_redo());
     }
 }
