@@ -85,6 +85,14 @@ pub enum AppError {
 
 /// Открывает окно и рисует кадры, пока окно не закроют (или не будет нарисовано `max_frames`).
 pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
+    run_with(config, None)
+}
+
+/// Как [`run`], но с опытами песочницы (шаг Д.7б): клавиши демо-сцен, замеры.
+pub fn run_with(
+    config: AppConfig,
+    lab: Option<Box<dyn crate::Lab>>,
+) -> Result<RunSummary, AppError> {
     if config.tracy {
         // Клиент Tracy живёт до конца процесса: остановить его безопасно нельзя, пока
         // хоть один поток пишет замеры. Он ждёт подключения только с этого компьютера.
@@ -135,8 +143,7 @@ pub fn run(config: AppConfig) -> Result<RunSummary, AppError> {
         close_up: None,
         hand: crate::close_up::Hand::default(),
         last_frame: Instant::now(),
-        field_bench: None,
-        field_bench_report: None,
+        lab,
     };
     event_loop
         .run_app(&mut app)
@@ -230,8 +237,8 @@ struct App {
     hand: crate::close_up::Hand,
     last_frame: Instant,
     /// Идущее сравнение поля расстояний (7.10) и отчёт последнего.
-    field_bench: Option<crate::field_bench::FieldBench>,
-    field_bench_report: Option<String>,
+    /// Опыты песочницы (Д.7б): у игры их нет.
+    lab: Option<Box<dyn crate::Lab>>,
 }
 
 impl App {
@@ -626,17 +633,8 @@ impl App {
                 tracing::info!("Поле расстояний 3D: {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::FieldBench => {
-                if self.field_bench.is_none() {
-                    let saved = (r.space_field().0, r.space_ao_field().0);
-                    let (field, ao) = crate::field_bench::FieldBench::first_mode();
-                    r.settings_mut().space_field = field;
-                    r.settings_mut().space_ao_field = ao;
-                    self.field_bench = Some(crate::field_bench::FieldBench::new(
-                        self.start.elapsed().as_secs_f32(),
-                        saved,
-                    ));
-                    self.field_bench_report = None;
-                    tracing::info!("Сравнение поля расстояний: начато");
+                if let Some(lab) = self.lab.as_mut() {
+                    lab.start_bench(r, self.start.elapsed().as_secs_f32());
                 }
             }
             PanelAction::SpaceAoField(on) => {
@@ -821,14 +819,11 @@ impl App {
         let size = window.inner_size();
         // На сравнение поля время сцены замирает: все три замера видят один кадр.
         let time = self
-            .field_bench
+            .lab
             .as_ref()
-            .map_or_else(|| self.start.elapsed().as_secs_f32(), |b| b.time);
-        let field_bench_text = self
-            .field_bench
-            .as_ref()
-            .map(crate::field_bench::FieldBench::status)
-            .or_else(|| self.field_bench_report.clone());
+            .and_then(|l| l.frozen_time())
+            .unwrap_or_else(|| self.start.elapsed().as_secs_f32());
+        let field_bench_text = self.lab.as_ref().and_then(|l| l.bench_text());
         let msaa_options: Vec<Msaa> = [Msaa::Off, Msaa::X2, Msaa::X4, Msaa::X8]
             .into_iter()
             .filter(|m| renderer.msaa_supported(*m) == *m)
@@ -993,7 +988,7 @@ impl App {
                 space_ao_field: renderer.space_ao_field(),
                 space_extrude_field: renderer.space_extrude_field(),
                 field_bench: field_bench_text.as_deref(),
-                field_bench_running: self.field_bench.is_some(),
+                field_bench_running: self.lab.as_ref().is_none_or(|l| l.bench_running()),
                 gamepad: self.gamepads.name(),
                 follow: renderer.follow(),
                 particles: renderer.particle_stats(),
@@ -1181,24 +1176,8 @@ impl App {
                 if let Some(client) = tracy_client::Client::running() {
                     client.frame_mark();
                 }
-                if let Some(bench) = self.field_bench.as_mut() {
-                    use crate::field_bench::Step;
-                    match bench.add(renderer.gpu_timings()) {
-                        Step::Continue => {}
-                        Step::Switch((field, ao)) => {
-                            renderer.settings_mut().space_field = field;
-                            renderer.settings_mut().space_ao_field = ao;
-                        }
-                        Step::Done(report) => {
-                            let (field, ao) = bench.saved;
-                            renderer.settings_mut().space_field = field;
-                            renderer.settings_mut().space_ao_field = ao;
-                            tracing::info!("{report}");
-                            self.field_bench_report = Some(report);
-                            self.field_bench = None;
-                            // Время сцены идёт дальше с того места, где замерло.
-                        }
-                    }
+                if let Some(lab) = self.lab.as_mut() {
+                    lab.frame_shown(renderer);
                 }
                 if let Some(t) = renderer.gpu_timings() {
                     self.stats.gpu.add(t);
@@ -1283,22 +1262,20 @@ fn space_text(c: &reyvec_sdf::Camera3D, speed: f32) -> String {
     )
 }
 
-/// Клавиша выбора сцены песочницы. Клавиши по месту на клавиатуре, поэтому раскладка
-/// не важна. Ранних опытов, убранных из списка панели, здесь тоже нет.
-fn scene_for_key(code: KeyCode) -> Option<DemoScene> {
+/// Клавиша сцены игры: «из файла» (N) и «3D» (I). Клавиши по месту на клавиатуре,
+/// поэтому раскладка не важна. Демо-сцены песочницы — у опытов ([`crate::Lab`]).
+fn game_scene_for_key(code: KeyCode) -> Option<DemoScene> {
     match code {
-        KeyCode::Digit1 | KeyCode::Numpad1 => Some(DemoScene::Vector),
-        KeyCode::Digit2 | KeyCode::Numpad2 => Some(DemoScene::Svg),
-        KeyCode::Digit3 | KeyCode::Numpad3 => Some(DemoScene::Motif),
-        KeyCode::Digit4 | KeyCode::Numpad4 => Some(DemoScene::Text),
-        KeyCode::Digit5 | KeyCode::Numpad5 => Some(DemoScene::Stress),
-        // Сцены этапа 4 и дальше — буквами: цифры заняты сценами этапов 2–3.
-        KeyCode::KeyK => Some(DemoScene::Lamps),
-        KeyCode::KeyJ => Some(DemoScene::Blobs),
-        KeyCode::KeyH => Some(DemoScene::Lab),
         KeyCode::KeyN => Some(DemoScene::File),
         KeyCode::KeyI => Some(DemoScene::Space),
         _ => None,
+    }
+}
+
+impl App {
+    /// Сцена по клавише: сцены игры или демо-сцены опытов песочницы.
+    fn scene_for_key(&self, code: KeyCode) -> Option<DemoScene> {
+        game_scene_for_key(code).or_else(|| self.lab.as_ref()?.scene_for_key(code))
     }
 }
 
@@ -1770,8 +1747,8 @@ impl ApplicationHandler for App {
                         ..
                     },
                 ..
-            } if scene_for_key(code).is_some() => {
-                if let Some(scene) = scene_for_key(code) {
+            } if self.scene_for_key(code).is_some() => {
+                if let Some(scene) = self.scene_for_key(code) {
                     self.apply(PanelAction::Scene(scene));
                 }
             }

@@ -2,7 +2,7 @@
 //! поля». Время сцены «3D» на сравнение замирает, чтобы предметы не двигались и все три
 //! замера видели одну картинку; камеру в это время трогать нельзя.
 
-use reyvec_gpu::{GpuFrameTimings, GpuTimingAverage};
+use reyvec_app::{GpuFrameTimings, GpuTimingAverage};
 
 /// Кадров после переключения, которые не считаются: поле пересчитывается целиком, а
 /// замеры видеокарты приходят с опозданием на кадры в полёте.
@@ -113,7 +113,7 @@ fn report(results: &[GpuFrameTimings]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_gpu::PassTiming;
+    use reyvec_app::PassTiming;
 
     fn frame(shadows: f64) -> GpuFrameTimings {
         GpuFrameTimings {
