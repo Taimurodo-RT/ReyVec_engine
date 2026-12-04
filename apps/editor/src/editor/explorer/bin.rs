@@ -93,8 +93,8 @@ impl Explorer {
             Done::Trashed(g) => g.iter().any(|(_, at)| gone.contains(at.as_path())),
             _ => false,
         };
-        self.undo.retain(|d| !lost(d));
-        self.redo.retain(|r| match r {
+        self.undo.retain(|(_, d)| !lost(d));
+        self.redo.retain(|(_, r)| match r {
             pf::Redo::Restore(g) => !g.iter().any(|(_, at)| gone.contains(at.as_path())),
             _ => true,
         });

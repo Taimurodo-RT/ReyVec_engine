@@ -171,9 +171,10 @@ pub(crate) struct Explorer {
     pub(crate) search: String,
     /// Переименование: файл, текст, первый ли кадр (тогда выделить имя без окончания).
     renaming: Option<(PathBuf, String, bool)>,
-    undo: Vec<Done>,
+    /// Сделанное с файлами, с подписью («перенос «ящик.svg»»), для Ctrl+Z.
+    undo: Vec<(String, Done)>,
     /// Отменённое, которое можно повторить (Ctrl+Y); новое действие его стирает.
-    redo: Vec<pf::Redo>,
+    redo: Vec<(String, pf::Redo)>,
     /// Окно «Создать»: куда, имя и вид.
     pub(crate) creating: Option<Creating>,
     /// Рамка выделения мышью: откуда тянут (точка экрана) и выбранное до неё (с Ctrl).
@@ -450,10 +451,15 @@ impl Explorer {
 
     /// Запомнить для отмены, не трогая повтор.
     fn remember(&mut self, done: Done) {
+        let label = done_label(&done);
+        self.remember_as(label, done);
+    }
+
+    fn remember_as(&mut self, label: String, done: Done) {
         if matches!(done, Done::Moved { .. }) {
             self.thumbs.forget();
         }
-        self.undo.push(done);
+        self.undo.push((label, done));
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }
@@ -829,7 +835,7 @@ impl Explorer {
 
     /// Повторить отменённое (Ctrl+Y).
     fn redo(&mut self) {
-        let (Some(again), Some(project)) = (self.redo.pop(), self.project.clone()) else {
+        let (Some((label, again)), Some(project)) = (self.redo.pop(), self.project.clone()) else {
             return self.say("Повторять нечего", false);
         };
         match pf::redo(&project, again) {
@@ -839,8 +845,8 @@ impl Explorer {
                     Done::Created(paths) => paths.clone(),
                     Done::Trashed(_) => Vec::new(),
                 };
-                self.remember(done);
-                self.say("Повторено", false);
+                self.remember_as(label.clone(), done);
+                self.say(format!("Повторено: {label}"), false);
                 self.show(select);
                 self.out.push(Out::FilesChanged);
                 self.refresh();
@@ -864,14 +870,27 @@ impl Explorer {
         self.scroll_to = true;
     }
 
+    /// Что отменит Ctrl+Z и вернёт Ctrl+Y (для меню «Правка», К.3б).
+    pub(crate) fn history(&self) -> super::tool::Undo<'_> {
+        super::tool::Undo {
+            undo: self.undo.last().map(|(l, _)| l.as_str()),
+            redo: self.redo.last().map(|(l, _)| l.as_str()),
+        }
+    }
+
+    /// Отменить (`back`) или повторить — из меню «Правка».
+    pub(crate) fn step_history(&mut self, back: bool) {
+        if back { self.undo() } else { self.redo() }
+    }
+
     fn undo(&mut self) {
-        let (Some(done), Some(project)) = (self.undo.pop(), self.project.clone()) else {
+        let (Some((label, done)), Some(project)) = (self.undo.pop(), self.project.clone()) else {
             return self.say("Отменять нечего", false);
         };
         match pf::undo(&project, done) {
             Ok((back, again)) => {
-                self.say("Отменено", false);
-                self.redo.push(again);
+                self.say(format!("Отменено: {label}"), false);
+                self.redo.push((label, again));
                 self.show(back);
                 self.out.push(Out::FilesChanged);
                 self.refresh();
@@ -3015,6 +3034,28 @@ fn toggle(ui: &mut Ui, g: Glyph, hint: &str, on: bool) -> egui::Response {
     r.on_hover_text(hint)
 }
 
+/// Подпись шага отмены проводника: «переименование «a.svg» → «b.svg»», «перенос: 3 шт.».
+fn done_label(done: &Done) -> String {
+    let name = |p: &Path| format!("«{}»", pf::file_name(p));
+    match done {
+        Done::Moved { moves, .. } => match moves.as_slice() {
+            [(from, to)] if from.parent() == to.parent() => {
+                format!("переименование {} → {}", name(from), name(to))
+            }
+            [(from, _)] => format!("перенос {}", name(from)),
+            many => format!("перенос: {} шт.", many.len()),
+        },
+        Done::Created(paths) => match paths.as_slice() {
+            [p] => format!("создание {}", name(p)),
+            many => format!("создание: {} шт.", many.len()),
+        },
+        Done::Trashed(items) => match items.as_slice() {
+            [(p, _)] => format!("удаление {}", name(p)),
+            many => format!("удаление: {} шт.", many.len()),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3183,13 +3224,20 @@ mod tests {
         let a2 = t.0.join("assets/a2.svg");
         assert_eq!(ex.marks(&a2), vec![3]);
         assert!(ex.marks(&a).is_empty());
+        assert_eq!(
+            ex.history().undo,
+            Some("переименование «a.svg» → «a2.svg»"),
+            "подпись шага для меню «Правка»"
+        );
         ex.undo();
         assert_eq!(ex.marks(&a), vec![3]);
+        assert_eq!(ex.history().redo, Some("переименование «a.svg» → «a2.svg»"));
 
         // В корзину и обратно.
         ex.delete_items(vec![a.clone()], &busy);
         assert!(ex.marks(&a).is_empty());
         assert_eq!(ex.labels.counts()[3], 1, "в корзине не считается");
+        assert_eq!(ex.history().undo, Some("удаление «a.svg»"));
         ex.undo();
         assert_eq!(ex.marks(&a), vec![3]);
 

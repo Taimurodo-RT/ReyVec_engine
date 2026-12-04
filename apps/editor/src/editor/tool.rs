@@ -261,6 +261,12 @@ impl Tool for super::explorer::Explorer {
     fn has_unsaved(&self) -> bool {
         false
     }
+    fn history(&self) -> Undo<'_> {
+        Self::history(self)
+    }
+    fn step(&mut self, back: bool) {
+        self.step_history(back);
+    }
     fn reset(&mut self) {
         let project = self.project().map(Path::to_path_buf);
         *self = Self::new(project.as_deref());

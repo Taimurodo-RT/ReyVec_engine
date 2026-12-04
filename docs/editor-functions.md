@@ -16,6 +16,7 @@
 | Ctrl+Shift+S — «Сохранить всё» в любой вкладке | `save_all_from_keys_in_any_tab` |
 | Общая история шагов с подписями; «Правка → Отменить: сдвиг «Ящик»» | `undo_redo_keep_labels_and_limit`, `history_steps_are_labelled` |
 | Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
+| Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
 
 ## «Данные»
@@ -83,6 +84,7 @@
 | Дерево проекта, хлебные крошки, цвета видов файлов | `project_tree_has_scenes_and_assets`, `crumbs_follow_path`, `file_kinds_have_their_own_colours` |
 | Плитки, выделение рамкой, подписи, размеры и порядок | `band_selects_tiles`, `words_sizes_and_order` |
 | Клавиши: переименовать, удалить, отменить, открыть | `keys_rename_delete_undo_and_open` |
+| Подписи шагов отмены: «переименование «a.svg» → «a2.svg»», «удаление «a.svg»» | `labels_follow_files` |
 | Открыть: модель — в редактор моделей, сцену — в «Мир», таблицу — в «Данные» | `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
 | Открытую сцену не перенести, корень на месте | `open_scene_cannot_move_and_root_is_fixed` |
 | Перенос и переименование правят ссылки в сценах, моделях, глине; отмена | `rename_svg_rewrites_scene_and_undo_restores`, `moving_model_folder_fixes_use_and_clay`, `moving_scene_keeps_its_own_links` |

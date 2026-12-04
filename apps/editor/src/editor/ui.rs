@@ -1263,10 +1263,23 @@ impl EditorUi {
         let mut pick = None;
         // Меню «Правка» — про вкладку, которую видно (К.3б): у вкладок со своей историей
         // своя, иначе — сцена «Мира».
-        let own = self.tool(WORKSPACES[self.workspace].name).map(|t| {
-            let h = t.history();
-            (h.undo.map(str::to_owned), h.redo.map(str::to_owned))
-        });
+        // Проводник «Ассетов» — со своей историей переносов файлов; в редакторе кода Ctrl+Z
+        // у поля, меню там не про сцену.
+        let explorer = self.files_mode(info) && self.code.is_none();
+        let code = self.files_mode(info) && self.code.is_some();
+        let own = if code {
+            Some((None, None))
+        } else {
+            let t: Option<&dyn tab::Tool> = if explorer {
+                Some(&self.explorer)
+            } else {
+                self.tool(WORKSPACES[self.workspace].name)
+            };
+            t.map(|t| {
+                let h = t.history();
+                (h.undo.map(str::to_owned), h.redo.map(str::to_owned))
+            })
+        };
         let mut own_step = None;
         let actions = &mut self.actions;
         let current = self.workspace;
@@ -1420,10 +1433,13 @@ impl EditorUi {
                 ui.label("Двойной щелчок по верхней полосе — окно меньше или больше");
             });
         });
-        if let Some(back) = own_step
-            && let Some(t) = self.tool_mut(WORKSPACES[current].name)
-        {
-            t.step(back);
+        if let Some(back) = own_step {
+            if explorer {
+                // Просьбы («файлы поменялись») проводник отдаст в следующем кадре.
+                tab::Tool::step(&mut self.explorer, back);
+            } else if let Some(t) = self.tool_mut(WORKSPACES[current].name) {
+                t.step(back);
+            }
         }
         if let Some(i) = pick {
             self.workspace = i;

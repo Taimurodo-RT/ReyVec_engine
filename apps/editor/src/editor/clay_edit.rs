@@ -269,6 +269,7 @@ impl super::Editor {
         }
         tracing::info!("Деталь стала глиной: {}", turned.file);
         put(&turned.file, turned.brick);
+        self.shape_label = Some("деталь в глину".into());
         self.shape_action(super::ui::Action::ShapeText {
             text: turned.text,
             commit: true,
@@ -291,11 +292,13 @@ impl super::Editor {
         let bytes = wide.to_clay_bytes();
         put(file, wide);
         self.write_clay(file, &bytes);
-        self.shape_undo.push(ShapeStep::Clay {
-            file: file.to_owned(),
-            bytes: old.0.to_clay_bytes(),
-        });
-        self.shape_redo.clear();
+        self.shape_steps.push(
+            "глина шире",
+            ShapeStep::Clay {
+                file: file.to_owned(),
+                bytes: old.0.to_clay_bytes(),
+            },
+        );
     }
 
     /// Мазок кисти: глина в памяти сразу новая, в файл и движку — не чаще
@@ -337,11 +340,13 @@ impl super::Editor {
             return;
         };
         if stroke.bytes() != stroke.before {
-            self.shape_undo.push(ShapeStep::Clay {
-                file: stroke.file,
-                bytes: stroke.before,
-            });
-            self.shape_redo.clear();
+            self.shape_steps.push(
+                "лепка глины",
+                ShapeStep::Clay {
+                    file: stroke.file,
+                    bytes: stroke.before,
+                },
+            );
         }
     }
 

@@ -131,6 +131,7 @@ use winit::window::{Window, WindowId};
 
 use doc::SceneDoc;
 use engine::EditorEngine;
+use history::Steps;
 use reyvec_app::for_editor::{Controls, Input, controls_path};
 use reyvec_app::for_editor::{input_of, to_screen};
 use reyvec_app::{AppError, RunSummary};
@@ -146,6 +147,8 @@ const HIDDEN_SCENE_PX: u32 = 64;
 const HIDDEN_BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// Пока тянут ручку, сцена в движке пересобирается не чаще этого.
 const PREVIEW_INTERVAL: Duration = Duration::from_millis(60);
+/// Сколько шагов правки модели помнит отмена.
+const SHAPE_STEPS: usize = 200;
 /// Как часто перечитывать список уровней проекта (их могли создать в проводнике).
 const LEVELS_EVERY: Duration = Duration::from_secs(3);
 
@@ -276,8 +279,8 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         parked: None,
         shape_in_assets: false,
         levels_at: Instant::now(),
-        shape_undo: Vec::new(),
-        shape_redo: Vec::new(),
+        shape_steps: Steps::new(SHAPE_STEPS),
+        shape_label: None,
         clay_stroke: None,
         clay_written: Instant::now(),
         shape_drag: None,
@@ -310,8 +313,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
 /// Модель или уровень 3D, отложенные, пока открыта другая вкладка: с их историей правок.
 struct ShapeSlot {
     view: shapes::ShapeView,
-    undo: Vec<clay_edit::ShapeStep>,
-    redo: Vec<clay_edit::ShapeStep>,
+    steps: Steps<clay_edit::ShapeStep>,
 }
 
 /// Папка уровней проекта: `scenes` проекта, иначе папка открытой сцены.
@@ -414,9 +416,10 @@ struct Editor {
     parked: Option<ShapeSlot>,
     /// `shape` — модель «Ассетов» (иначе — уровень 3D «Мира»).
     shape_in_assets: bool,
-    /// История правок модели (М.3): тексты файла до правки.
-    shape_undo: Vec<clay_edit::ShapeStep>,
-    shape_redo: Vec<clay_edit::ShapeStep>,
+    /// История правок модели (М.3, К.3б): тексты файла или глина до правки, с подписью.
+    shape_steps: Steps<clay_edit::ShapeStep>,
+    /// Подпись следующего шага модели, если правку назвали заранее («деталь в глину»).
+    shape_label: Option<String>,
     /// Проход кистью по глине, который ещё тянут (М.9б).
     clay_stroke: Option<clay_edit::Stroke>,
     clay_written: Instant,
@@ -494,8 +497,7 @@ impl Editor {
     fn put_shape(&mut self, shape: shapes::ShapeView) {
         self.flush_shape();
         self.shape = None;
-        self.shape_undo.clear();
-        self.shape_redo.clear();
+        self.shape_steps.clear();
         if self.show_shape(shape) {
             let s = self.shape.as_ref().map(|s| (s.scene, s.name.clone()));
             if let Some((scene, name)) = s {
@@ -569,16 +571,14 @@ impl Editor {
         self.flush_shape();
         let current = self.shape.take().map(|view| ShapeSlot {
             view,
-            undo: std::mem::take(&mut self.shape_undo),
-            redo: std::mem::take(&mut self.shape_redo),
+            steps: std::mem::replace(&mut self.shape_steps, Steps::new(SHAPE_STEPS)),
         });
         let had = current.is_some();
         let next = std::mem::replace(&mut self.parked, current);
         self.shape_in_assets = assets;
         match next {
             Some(slot) => {
-                self.shape_undo = slot.undo;
-                self.shape_redo = slot.redo;
+                self.shape_steps = slot.steps;
                 self.show_shape(slot.view);
             }
             None if had => self.show_scene_2d(),
@@ -703,8 +703,7 @@ impl Editor {
                 // Прежний уровень 3D уступает место сцене 2D.
                 self.flush_shape();
                 self.shape = None;
-                self.shape_undo.clear();
-                self.shape_redo.clear();
+                self.shape_steps.clear();
                 self.show_scene_2d();
             }
         }
@@ -744,6 +743,26 @@ impl Editor {
         }
     }
 
+    /// Подпись шага истории модели: названная заранее или «правка модели «Стеллаж»».
+    fn shape_step_label(&mut self) -> String {
+        self.shape_label.take().unwrap_or_else(|| {
+            let Some(shape) = self.shape.as_ref() else {
+                return "правка модели".into();
+            };
+            let what = if shape.scene {
+                "уровня"
+            } else {
+                "модели"
+            };
+            let name = shape.name.rsplit('/').next().unwrap_or_default();
+            if name.is_empty() {
+                format!("правка {what}")
+            } else {
+                format!("правка {what} «{name}»")
+            }
+        })
+    }
+
     /// Правка модели из инспектора «Форм», её отмена и повтор (М.3). Правка сразу
     /// пишется в файл модели: подставка показывает её, блокнот видит её.
     fn shape_action(&mut self, action: Action) {
@@ -770,17 +789,18 @@ impl Editor {
                 self.shape_pending.take()
             }
             Action::ShapeText { text, commit: true } => {
-                self.shape_undo.push(clay_edit::ShapeStep::Text(
-                    self.shape_drag.take().unwrap_or(current),
-                ));
-                self.shape_redo.clear();
+                let label = self.shape_step_label();
+                let before = self.shape_drag.take().unwrap_or(current);
+                self.shape_steps
+                    .push(label, clay_edit::ShapeStep::Text(before));
                 self.shape_pending = None;
                 Some(text)
             }
             Action::EndEdit => match self.shape_drag.take() {
                 Some(before) => {
-                    self.shape_undo.push(clay_edit::ShapeStep::Text(before));
-                    self.shape_redo.clear();
+                    let label = self.shape_step_label();
+                    self.shape_steps
+                        .push(label, clay_edit::ShapeStep::Text(before));
                     self.shape_pending.take()
                 }
                 None => None,
@@ -790,19 +810,19 @@ impl Editor {
                 self.shape_drag.take()
             }
             Action::Undo => {
-                let Some(before) = self.shape_undo.pop() else {
+                let Some((label, before)) = self.shape_steps.take_undo() else {
                     return;
                 };
                 let back = self.shape_step(before, current);
-                self.shape_redo.push(back);
+                self.shape_steps.put_redo(label, back);
                 None
             }
             Action::Redo => {
-                let Some(after) = self.shape_redo.pop() else {
+                let Some((label, after)) = self.shape_steps.take_redo() else {
                     return;
                 };
                 let back = self.shape_step(after, current);
-                self.shape_undo.push(back);
+                self.shape_steps.put_undo(label, back);
                 None
             }
             Action::ToClay { path, room } => {
@@ -1169,8 +1189,7 @@ impl Editor {
                     return;
                 }
                 self.flush_shape();
-                self.shape_undo.clear();
-                self.shape_redo.clear();
+                self.shape_steps.clear();
                 if self.shape.take().is_some() {
                     self.show_scene_2d();
                     tracing::info!("Формы закрыты, снова проводник");
@@ -1759,10 +1778,27 @@ impl Editor {
                 doc.is_some_and(SceneDoc::dirty)
             },
             unsaved: &unsaved,
-            can_undo: doc.is_some_and(SceneDoc::can_undo),
-            can_redo: doc.is_some_and(SceneDoc::can_redo),
-            undo_label: doc.and_then(SceneDoc::undo_label),
-            redo_label: doc.and_then(SceneDoc::redo_label),
+            // Открыта модель или уровень 3D — Ctrl+Z про них (К.3б), иначе про сцену 2D.
+            can_undo: if self.shape.is_some() {
+                self.shape_steps.can_undo()
+            } else {
+                doc.is_some_and(SceneDoc::can_undo)
+            },
+            can_redo: if self.shape.is_some() {
+                self.shape_steps.can_redo()
+            } else {
+                doc.is_some_and(SceneDoc::can_redo)
+            },
+            undo_label: if self.shape.is_some() {
+                self.shape_steps.undo_label()
+            } else {
+                doc.and_then(SceneDoc::undo_label)
+            },
+            redo_label: if self.shape.is_some() {
+                self.shape_steps.redo_label()
+            } else {
+                doc.and_then(SceneDoc::redo_label)
+            },
             can_save: self.config.scene_file.is_some(),
             hidden: &self.hidden,
             can_paste: self.clipboard.is_some(),
