@@ -39,26 +39,8 @@ const SEARCH_LIMIT: usize = 500;
 const TILE: egui::Vec2 = vec2(104.0, 104.0);
 const THUMB_H: f32 = 70.0;
 
-/// Что проводник просит у редактора.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Out {
-    /// Модель формы или сцену 3D — в редактор моделей.
-    OpenShape(PathBuf),
-    /// Сцену 2D — в «Мир».
-    OpenScene(PathBuf),
-    /// Скрипт Luau — в редактор кода (С.1).
-    OpenScript(PathBuf),
-    /// Таблицу данных (`data/*.ron`) — во вкладку «Данные» (Д.1).
-    OpenTable(PathBuf),
-    /// Открыть программой Windows (блокнот, просмотр картинок…).
-    OpenFile(PathBuf),
-    /// Показать в проводнике Windows.
-    Reveal(PathBuf),
-    /// Строка в консоль.
-    Log(Color32, String),
-    /// Файлы на диске поменялись: перечитать нижнюю панель «Ассеты» в «Мире».
-    Changed,
-}
+/// Что проводник просит у редактора: общие просьбы вкладок к каркасу (К.2в, `tool.rs`).
+pub(crate) use super::tool::Request as Out;
 
 /// Что сейчас открыто в редакторе: такие файлы не переносят и не удаляют.
 #[derive(Clone, Copy, Debug, Default)]
@@ -227,6 +209,9 @@ pub(crate) struct Explorer {
     /// Сведения о звуке или картинке выбранного: для какого файла и что прочитано.
     about: Option<(PathBuf, Option<String>)>,
     out: Vec<Out>,
+    /// Что открыто в редакторе сейчас (сцена «Мира» и есть ли в ней правки): каркас
+    /// сообщает перед кадром ([`Explorer::set_busy`]).
+    busy_now: (Option<PathBuf>, bool),
     /// Итог «Проверить проект» (окно открыто, пока `Some`).
     check: Option<Vec<super::project_check::Finding>>,
 }
@@ -283,6 +268,7 @@ impl Explorer {
             converting_job: None,
             about: None,
             out: Vec::new(),
+            busy_now: (None, false),
             check: None,
         }
     }
@@ -471,7 +457,7 @@ impl Explorer {
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }
-        self.out.push(Out::Changed);
+        self.out.push(Out::FilesChanged);
         self.refresh();
     }
 
@@ -856,7 +842,7 @@ impl Explorer {
                 self.remember(done);
                 self.say("Повторено", false);
                 self.show(select);
-                self.out.push(Out::Changed);
+                self.out.push(Out::FilesChanged);
                 self.refresh();
             }
             Err(e) => self.say(e, true),
@@ -887,7 +873,7 @@ impl Explorer {
                 self.say("Отменено", false);
                 self.redo.push(again);
                 self.show(back);
-                self.out.push(Out::Changed);
+                self.out.push(Out::FilesChanged);
                 self.refresh();
             }
             Err(e) => self.say(e, true),
@@ -908,12 +894,12 @@ impl Explorer {
         let out = if table {
             Out::OpenTable(path.to_path_buf())
         } else if name.ends_with(".luau") {
-            Out::OpenScript(path.to_path_buf())
+            Out::OpenScript(path.to_path_buf(), 1)
         } else if is_shape(&name) {
             Out::OpenShape(path.to_path_buf())
         } else if name.ends_with(".ron") && !prefab && (is_scene_2d(path) || is_space_scene(path)) {
             // Уровень (сцена 2D или 3D) открывается во «Мире» вместо прежнего.
-            Out::OpenScene(path.to_path_buf())
+            Out::OpenLevel(path.to_path_buf())
         } else {
             Out::OpenFile(path.to_path_buf())
         };
@@ -968,6 +954,22 @@ impl Explorer {
     }
 
     /// Рисует проводник на всё место `ui`; возвращает просьбы к редактору.
+    /// Что открыто в редакторе: сцена «Мира» и есть ли в ней несохранённые правки (такие
+    /// файлы проводник не переносит и не переписывает).
+    pub(crate) fn set_busy(&mut self, scene: Option<&Path>, dirty: bool) {
+        self.busy_now = (scene.map(Path::to_path_buf), dirty);
+    }
+
+    /// Кадр проводника с тем, что каркас сообщил в [`Explorer::set_busy`].
+    pub(crate) fn draw_now(&mut self, ui: &mut Ui) -> Vec<Out> {
+        let (scene, dirty) = self.busy_now.clone();
+        let busy = Busy {
+            scene: scene.as_deref(),
+            scene_dirty: dirty,
+        };
+        self.draw(ui, &busy)
+    }
+
     pub(crate) fn draw(&mut self, ui: &mut Ui, busy: &Busy) -> Vec<Out> {
         let now = ui.input(|i| i.time);
         if self.project.is_none() {
@@ -3315,7 +3317,7 @@ mod tests {
         );
         frame(&ctx, &mut ex, &mut time, vec![]);
         assert!(t.0.join("assets/b.svg").is_file(), "{outs:?}");
-        assert!(outs.contains(&Out::Changed));
+        assert!(outs.contains(&Out::FilesChanged));
         let scene = std::fs::read_to_string(t.0.join("scenes/room.ron")).unwrap();
         assert!(scene.contains("\"../assets/b.svg\""), "{scene}");
         // Delete уносит в корзину, Ctrl+Z возвращает.
@@ -3356,7 +3358,7 @@ mod tests {
             vec![key(Key::Enter, Modifiers::NONE)],
         );
         assert!(
-            outs.contains(&Out::OpenScene(t.0.join("scenes/room.ron"))),
+            outs.contains(&Out::OpenLevel(t.0.join("scenes/room.ron"))),
             "{outs:?}"
         );
         // Сцена 3D — тоже уровень: во «Мир», а не в редактор моделей.
@@ -3368,7 +3370,7 @@ mod tests {
             vec![key(Key::Enter, Modifiers::NONE)],
         );
         assert!(
-            outs.contains(&Out::OpenScene(t.0.join("scenes/zal.ron"))),
+            outs.contains(&Out::OpenLevel(t.0.join("scenes/zal.ron"))),
             "{outs:?}"
         );
         // Назад — снова assets; новая папка сразу ждёт имя.

@@ -67,7 +67,7 @@ impl Explorer {
                     format!("Возвращено: {} (Ctrl+Z унесёт обратно)", things_word(n)),
                     false,
                 );
-                self.out.push(Out::Changed);
+                self.out.push(Out::FilesChanged);
                 self.refresh();
                 self.reload_bin();
             }
