@@ -26,6 +26,7 @@ use super::layout::{
     ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab,
     UI_WORKSPACE, WORKSPACES, Workspace,
 };
+use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::model_params;
 use super::outline::{self, Kind};
 use super::overlay::{self, Overlay, ViewMode};
@@ -62,6 +63,8 @@ pub(crate) enum PlayState {
 
 /// Пространства, которые рисует вкладка с разъёмом [`tab::Tool`] (К.2): на всё окно или
 /// с общими панелями ([`tab::Tool::panels`]).
+/// Размер кнопок «назад / вперёд» в верхней полосе.
+const NAV_ICON: f32 = 22.0;
 const TOOLS: [&str; 3] = [STORY_WORKSPACE, DATA_WORKSPACE, UI_WORKSPACE];
 
 /// Что попросили сделать в интерфейсе.
@@ -405,6 +408,10 @@ pub(crate) struct EditorUi {
     log_filter: LogFilter,
     /// Идёт ли игра (из прошлого `draw`): окну сцены 3D, у которого нет `Info`.
     play_now: PlayState,
+    /// «Назад / вперёд» по местам, где был (К.4).
+    nav: Nav,
+    /// Открытый уровень «Мира» (из прошлого `draw`): чтобы не открывать его заново.
+    level_now: Option<PathBuf>,
     /// Пространство «Сюжет» (Сю.2).
     story: super::story_ui::StoryUi,
     /// Вкладка «Данные» (Д.1).
@@ -464,6 +471,8 @@ impl EditorUi {
             asking_open: None,
             log_filter: LogFilter::All,
             play_now: PlayState::Edit,
+            nav: Nav::default(),
+            level_now: None,
             story: super::story_ui::StoryUi::default(),
             data: super::data_ui::DataUi::default(),
             screens: super::ui_screens::UiScreens::default(),
@@ -529,41 +538,108 @@ impl EditorUi {
             match r {
                 Request::Log(c, t) => logs.push((c, t)),
                 Request::Reveal(path) => super::open_in_system(&path, true),
-                // Уровень (например, со схемы сюжета) — в «Мире».
-                Request::OpenLevel(path) => {
-                    self.actions.push(Action::OpenScene(path));
-                    self.open_workspace("Мир");
-                }
-                // Скрипт на строке — в редакторе кода «Ассетов».
-                // Модель — в редактор моделей; во время игры ассет не открыть.
-                Request::OpenShape(path) => {
-                    if self.play_now == PlayState::Edit {
-                        self.actions.push(Action::OpenShape(path));
-                    } else {
-                        logs.push((BAD, "Во время игры ассет не открыть: сначала «Стоп»".into()));
+                Request::Go(link) => {
+                    if let Some(e) = self.open_link(&link) {
+                        logs.push((BAD, e));
                     }
-                }
-                Request::OpenTable(path) => {
-                    let project = self.explorer.project().map(Path::to_path_buf);
-                    self.data.sync(project.as_deref());
-                    self.data.open_path(&path);
-                    self.open_workspace(DATA_WORKSPACE);
                 }
                 Request::OpenFile(path) => self.actions.push(Action::OpenFile(path)),
                 Request::FilesChanged => {
                     let project = self.explorer.project().map(Path::to_path_buf);
                     self.assets.rescan(project.as_deref());
                 }
-                Request::OpenScript(path, line) => {
-                    self.open_code(&path);
-                    if let Some(c) = self.code.as_mut() {
-                        c.go_line(line);
-                    }
-                    self.open_workspace(ASSETS_WORKSPACE);
-                }
             }
         }
         self.push_log(logs);
+    }
+
+    /// Открыть место по ссылке (К.4) во вкладке, которая показывает такой файл. Ответ —
+    /// почему не открылось.
+    fn open_link(&mut self, link: &Link) -> Option<String> {
+        let project = self.explorer.project().map(Path::to_path_buf);
+        match link::opens(&link.file, project.as_deref()) {
+            Opens::Level => {
+                // Тот же уровень не открывается заново (правки сцены не спрашиваются зря).
+                if self.level_now.as_deref() != Some(link.file.as_path()) {
+                    self.actions.push(Action::OpenScene(link.file.clone()));
+                }
+                self.open_workspace("Мир");
+            }
+            Opens::Shape => {
+                if self.play_now != PlayState::Edit {
+                    return Some("Во время игры ассет не открыть: сначала «Стоп»".into());
+                }
+                self.actions.push(Action::OpenShape(link.file.clone()));
+            }
+            Opens::Script => {
+                if self.code.as_ref().is_none_or(|c| c.path != link.file) {
+                    self.open_code(&link.file);
+                }
+                if let (Some(c), At::Line(n)) = (self.code.as_mut(), &link.at) {
+                    c.go_line(*n);
+                }
+                self.open_workspace(ASSETS_WORKSPACE);
+            }
+            Opens::Table | Opens::Screen | Opens::Story => {
+                let ws = match link::opens(&link.file, project.as_deref()) {
+                    Opens::Table => DATA_WORKSPACE,
+                    Opens::Screen => UI_WORKSPACE,
+                    _ => STORY_WORKSPACE,
+                };
+                let tool = self.tool_mut(ws)?;
+                tool.sync(project.as_deref());
+                if !tool.open(link) {
+                    return Some(format!("Не открыть {}", link.text(project.as_deref())));
+                }
+                self.open_workspace(ws);
+            }
+            Opens::System => self.actions.push(Action::OpenFile(link.file.clone())),
+        }
+        None
+    }
+
+    /// Где редактор сейчас: вкладка и её файл (для «назад / вперёд»).
+    fn here(&self, info: &Info) -> Spot {
+        let name = WORKSPACES[self.workspace].name;
+        let link = if let Some(t) = self.tool(name) {
+            t.here()
+        } else if name == ASSETS_WORKSPACE {
+            // Скрипт в редакторе кода; модель и проводник — просто «Ассеты».
+            self.code.as_ref().map(|c| Link::file(c.path.clone()))
+        } else {
+            info.level.map(Link::file)
+        };
+        Spot {
+            workspace: self.workspace,
+            link,
+        }
+    }
+
+    /// Вернуться на место из истории «назад / вперёд».
+    fn go_spot(&mut self, spot: Option<Spot>) {
+        let Some(spot) = spot else {
+            return;
+        };
+        self.workspace = spot.workspace;
+        if let Some(link) = spot.link
+            && let Some(e) = self.open_link(&link)
+        {
+            self.push_log([(BAD, e)]);
+        }
+        // Ссылка могла увести в другую вкладку (уровень — в «Мир»): место — то, что помнили.
+        self.workspace = spot.workspace;
+    }
+
+    /// Назад (Alt+←, боковая кнопка мыши).
+    pub(crate) fn nav_back(&mut self) {
+        let spot = self.nav.back();
+        self.go_spot(spot);
+    }
+
+    /// Вперёд (Alt+→).
+    pub(crate) fn nav_forward(&mut self) {
+        let spot = self.nav.forward();
+        self.go_spot(spot);
     }
 
     /// Окна и края окна поверх любой вкладки.
@@ -846,7 +922,10 @@ impl EditorUi {
     pub(crate) fn draw(&mut self, ui: &mut Ui, info: &Info) {
         let ctx = ui.ctx().clone();
         self.play_now = info.play;
+        self.level_now = info.level.map(Path::to_path_buf);
         self.hotkeys(&ctx, info);
+        let here = self.here(info);
+        self.nav.observe(here);
         if self.frames.len() == FRAME_HISTORY {
             self.frames.pop_front();
         }
@@ -1128,6 +1207,20 @@ impl EditorUi {
             self.actions.push(Action::CloseShape);
             return;
         }
+        // «Назад / вперёд» (К.4) — во всех вкладках: Alt+← / Alt+→ и боковые кнопки мыши.
+        let (back, forward) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::ALT, Key::ArrowLeft)
+                    || i.pointer.button_pressed(egui::PointerButton::Extra1),
+                i.consume_key(Modifiers::ALT, Key::ArrowRight)
+                    || i.pointer.button_pressed(egui::PointerButton::Extra2),
+            )
+        });
+        if back {
+            self.nav_back();
+        } else if forward {
+            self.nav_forward();
+        }
         // В проводнике свои клавиши (Ctrl+C, Delete, F2…): они про файлы, а не про сцену.
         if self.files_mode(info) {
             return;
@@ -1222,6 +1315,7 @@ impl EditorUi {
             ui.spacing_mut().item_spacing.x = GAP_S;
             logo(ui);
             ui.scope(|ui| self.menus(ui, info));
+            self.nav_buttons(ui);
             left = ui.min_rect().right();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1443,6 +1537,33 @@ impl EditorUi {
         }
         if let Some(i) = pick {
             self.workspace = i;
+        }
+    }
+
+    /// Кнопки «назад / вперёд» за меню (К.4).
+    fn nav_buttons(&mut self, ui: &mut Ui) {
+        use super::explorer::{Glyph, named_icon};
+        let back = named_icon(
+            ui,
+            Glyph::Back,
+            NAV_ICON,
+            "Шаг назад",
+            "Туда, где были до этого (Alt+←, боковая кнопка мыши)",
+            self.nav.can_back(),
+        );
+        if back.clicked() {
+            self.nav_back();
+        }
+        let forward = named_icon(
+            ui,
+            Glyph::Forward,
+            NAV_ICON,
+            "Шаг вперёд",
+            "Обратно, откуда вернулись «назад» (Alt+→)",
+            self.nav.can_forward(),
+        );
+        if forward.clicked() {
+            self.nav_forward();
         }
     }
 

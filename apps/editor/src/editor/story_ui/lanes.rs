@@ -15,6 +15,7 @@ use reyvec_story::rename::{Kind, luau_lines};
 use reyvec_story::{Node, Story};
 
 use super::{Item, StoryOut, StoryUi, item_title};
+use crate::editor::link::Link;
 use crate::editor::story_refs::Script;
 use crate::editor::theme::*;
 
@@ -396,7 +397,7 @@ impl StoryUi {
                 self.open(Item::Dialog(d), false);
                 self.scroll_to = Some(n);
             }
-            Some(Src::Script(p, line)) => self.out.push(StoryOut::OpenScript(p, line)),
+            Some(Src::Script(p, line)) => self.out.push(StoryOut::Go(Link::line(p, line))),
             None => {}
         }
     }

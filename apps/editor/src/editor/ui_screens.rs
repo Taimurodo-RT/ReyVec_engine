@@ -45,6 +45,7 @@ use reyvec_ui::{QuadKind, Texts, UiAction, UiDraw, UiEvent, UiKey, UiScreen};
 
 use super::explorer::{Glyph, chevron, named_icon};
 use super::history::Steps;
+use super::link::Link;
 use super::theme::*;
 use super::ui::{paint_eye, paint_lock};
 use super::ui_text::RuiText;
@@ -447,6 +448,23 @@ impl UiScreens {
         if let Some(dir) = self.dir.clone() {
             self.open_at(&dir, file);
         }
+    }
+
+    /// Открытый экран — ссылкой (К.4).
+    pub(crate) fn here(&self) -> Option<Link> {
+        self.open.as_ref().map(|o| Link::file(Self::path_of(o)))
+    }
+
+    /// Открыть файл экрана по ссылке (файл из папки `ui/` проекта или движка).
+    pub(crate) fn open_link(&mut self, link: &Link) -> bool {
+        let (Some(dir), Some(file)) = (link.file.parent(), link.file.file_name()) else {
+            return false;
+        };
+        if !link.file.extension().is_some_and(|e| e == "rui") {
+            return false;
+        }
+        self.open_at(dir, &file.to_string_lossy());
+        true
     }
 
     /// Путь файла вкладки.

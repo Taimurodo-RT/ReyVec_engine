@@ -19,6 +19,7 @@ use reyvec_story::format::{self, Change, Choice, Goal, Stage, Value, VarsFile};
 use reyvec_story::{Character, Dialog, LineSettings, Node, Problem, Quest, Story, View};
 
 use super::dialog_graph::{Around, DialogGraph, KINDS as NODE_KINDS, Speaker, change_row};
+use super::link::Link;
 use super::story_play::Player;
 use super::story_refs::{self, Rename, RenameAnswer, Script};
 use super::theme::*;
@@ -381,6 +382,35 @@ impl StoryUi {
     /// Открытая заметка.
     fn current(&self) -> Option<Item> {
         self.tabs.get(self.active).cloned()
+    }
+
+    /// Открытая заметка — ссылкой (К.4).
+    pub(crate) fn here(&self) -> Option<Link> {
+        let item = self.current()?;
+        Some(Link::file(
+            self.dir.as_ref()?.join(file_of(&self.story, &item)),
+        ))
+    }
+
+    /// Открыть заметку по ссылке на её файл; `#имя` у диалога — к этой карточке.
+    pub(crate) fn open_link(&mut self, link: &Link) -> bool {
+        let Some(rel) = self
+            .dir
+            .as_ref()
+            .and_then(|d| link.file.strip_prefix(d).ok())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+        else {
+            return false;
+        };
+        let Some(item) = item_of_file(&self.story, &rel) else {
+            return false;
+        };
+        self.map_open = false;
+        self.open(item, false);
+        if let super::link::At::Name(name) = &link.at {
+            self.scroll_to = Some(name.clone());
+        }
+        true
     }
 
     /// Открыть заметку: уже открытую — сделать активной, иначе заменить текущую вкладку
@@ -2552,7 +2582,8 @@ impl StoryUi {
                     .size(FONT_SMALL),
             );
             if r.clicked() {
-                self.out.push(StoryOut::OpenScript(u.path.clone(), u.line));
+                self.out
+                    .push(StoryOut::Go(Link::line(u.path.clone(), u.line)));
             }
         }
     }
