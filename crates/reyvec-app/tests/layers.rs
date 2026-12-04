@@ -38,7 +38,11 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
     ("reyvec-sdf", 1, &[]),
     // Сцена «3D»: файл сцены и кадр из форм и земли (Д.7в).
-    ("reyvec-space", 1, &["reyvec-sdf", "reyvec-terrain"]),
+    (
+        "reyvec-space",
+        1,
+        &["reyvec-sdf", "reyvec-terrain", "reyvec-frame"],
+    ),
     (
         "reyvec-gpu",
         1,

@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+glam.workspace = true
 reyvec-vector.workspace = true
 serde.workspace = true
 

@@ -181,34 +181,32 @@ impl Default for Door3Entry {
     }
 }
 
-/// Сигнал предмета 3D (9.17б): имена те же, что в 2D.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum Signal3 {
-    /// Кнопку нажали.
-    Pressed,
-    /// Кнопку отпустили (переключатель выключили, с плиты ушли).
-    Released,
-    /// Дверь открылась до конца.
-    Opened,
-    /// Дверь закрылась до конца.
-    Closed,
-}
+/// Сигнал предмета 3D (9.17б): те же слова, что в 2D (шаг С.0, `docs/world-merge.md`).
+/// В объёме пока бывают `Pressed`, `Released` (кнопка), `Opened`, `Closed` (дверь);
+/// остальные чтение файла не принимает.
+pub type Signal3 = reyvec_frame::Signal;
 
-/// Что провод делает с дверью, лентой или мотором.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub enum Wire3Action {
-    Open,
-    Close,
-    /// Открыть закрытую дверь, закрыть открытую; включить стоящую ленту или мотор,
-    /// выключить работающие.
-    Toggle,
-    /// Включить ленту или мотор (9.18).
-    Start,
-    /// Выключить ленту или мотор (9.18).
-    Stop,
-    /// Сигнал скрипту предмета (10.4): его `on_signal(me, имя сигнала, от кого)`.
-    Signal,
-}
+/// Что провод делает с дверью, лентой, мотором или скриптом: те же слова, что в 2D. В
+/// объёме пока бывают `Open`, `Close`, `Toggle`, `Start`, `Stop`, `Signal`.
+pub type Wire3Action = reyvec_frame::WireAction;
+
+/// Сигналы, которые в объёме бывают.
+const SIGNALS3: [Signal3; 4] = [
+    Signal3::Pressed,
+    Signal3::Released,
+    Signal3::Opened,
+    Signal3::Closed,
+];
+
+/// Действия проводов, которые в объёме бывают.
+const ACTIONS3: [Wire3Action; 6] = [
+    Wire3Action::Open,
+    Wire3Action::Close,
+    Wire3Action::Toggle,
+    Wire3Action::Start,
+    Wire3Action::Stop,
+    Wire3Action::Signal,
+];
 
 /// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -302,9 +300,21 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
         return Err(format!("{label}: door: time больше нуля, by — числа"));
     }
     for w in &o.wires {
+        if !SIGNALS3.contains(&w.on) {
+            return Err(format!(
+                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed",
+                w.on
+            ));
+        }
+        if !ACTIONS3.contains(&w.action) {
+            return Err(format!(
+                "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal",
+                w.action
+            ));
+        }
         let from_ok = match w.on {
             Signal3::Pressed | Signal3::Released => o.button.is_some(),
-            Signal3::Opened | Signal3::Closed => o.door.is_some(),
+            _ => o.door.is_some(),
         };
         if !from_ok {
             let need = match w.on {
