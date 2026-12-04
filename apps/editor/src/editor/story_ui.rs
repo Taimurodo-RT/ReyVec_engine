@@ -126,16 +126,8 @@ const FONT_H2: f32 = 18.0;
 /// Основной текст заметки — чуть крупнее, чем у панелей: с ним работают подолгу.
 const FONT_NOTE: f32 = 15.0;
 
-/// Что попросили у окна редактора.
-pub(crate) enum StoryOut {
-    Log(Color32, String),
-    /// Открыть скрипт на строке (из «Ссылок» и поиска, Сю.8).
-    OpenScript(PathBuf, usize),
-    /// Показать файл в проводнике (таблица для переводчика).
-    Reveal(PathBuf),
-    /// Открыть уровень (сцену) в «Мире» — со схемы сюжета.
-    OpenLevel(PathBuf),
-}
+/// Что попросили у окна редактора: общий разъём вкладок (К.2, `tool.rs`).
+pub(crate) use super::tool::Request as StoryOut;
 
 /// Заметка: что можно открыть во вкладке.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -2560,12 +2552,6 @@ impl StoryUi {
         } else {
             self.switch_new_tab = false;
         }
-    }
-}
-
-impl From<(Color32, String)> for StoryOut {
-    fn from((c, t): (Color32, String)) -> Self {
-        StoryOut::Log(c, t)
     }
 }
 
