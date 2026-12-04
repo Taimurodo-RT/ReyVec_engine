@@ -1,6 +1,101 @@
 //! «Мир» (К.2д, `docs/editor-growth.md`): уровень 2D и вид на 3D-уровень и модель.
-//! Шаг первый — код «Мира» вынесен из `ui.rs` в свою папку как есть; каркасу остаётся
-//! рамка окна, полосы, вкладки, панели и диалоги.
+//!
+//! Код «Мира» — здесь (`level.rs`, `shape.rs`), его состояние — [`World`] (поле
+//! `EditorUi::world`). Каркасу (`ui.rs`) остаются рамка окна, полосы, вкладки, панели и
+//! диалоги; в «Мир» он заходит через методы отсюда: панели (`hierarchy`, `inspector`,
+//! `shape_tree`…), окно сцены (`scene_view`), клавиши (`world_keys`), выбор (`select`,
+//! `selection`, `scene_changed`, `structure_changed`). Этим же пользуется «Логика».
 
 pub(crate) mod level;
 pub(crate) mod shape;
+
+use super::*;
+
+/// Состояние «Мира» (К.2д2): что выбрано на уровне и в модели, ручки, камера окна
+/// сцены, дерево, поиск, лампы и глина. Каркас его не трогает — только код `world/`
+/// и связка вкладок в `ui.rs`.
+pub(crate) struct World {
+    pub(in crate::editor::ui) selected: Option<Vec<usize>>,
+    pub(in crate::editor::ui) open: HashSet<Vec<usize>>,
+    /// Инструменты и ручки окна сцены.
+    pub(in crate::editor::ui) vp: Viewport,
+    /// Имя предмета, которое сейчас печатают в инспекторе.
+    pub(in crate::editor::ui) name_edit: Option<(Vec<usize>, String)>,
+    /// Закреплённые предметы: мышью в сцене их не выбрать и не сдвинуть.
+    pub(in crate::editor::ui) locked: HashSet<Vec<usize>>,
+    /// Поиск в иерархии.
+    pub(in crate::editor::ui) search: String,
+    /// Переименование в строке иерархии (F2): путь и текст.
+    pub(in crate::editor::ui) renaming: Option<(Vec<usize>, String)>,
+    /// Предмет, который тянут в иерархии.
+    pub(in crate::editor::ui) dragging: Option<Vec<usize>>,
+    /// Куда бросят предмет, который тянут в иерархии.
+    pub(in crate::editor::ui) drop_target: Option<(Vec<usize>, Drop)>,
+    /// Режим просмотра, метки и закладки камеры.
+    pub(in crate::editor::ui) ov: Overlay,
+    /// Ещё выбранные, кроме главного (Ctrl+щелчок в иерархии, Shift+щелчок в сцене).
+    pub(in crate::editor::ui) more: Vec<Vec<usize>>,
+    /// Инспектор закреплён на этом предмете: выбор других его не меняет.
+    pub(in crate::editor::ui) pinned: Option<Vec<usize>>,
+    /// Линейка: откуда и докуда (точки сцены).
+    pub(in crate::editor::ui) ruler: Option<([f64; 2], [f64; 2])>,
+    /// Выбранная часть модели во «Формах» (путь в дереве частей).
+    pub(in crate::editor::ui) shape_selected: Vec<usize>,
+    /// Скопированная деталь модели или предмет сцены 3D (текст из файла).
+    pub(in crate::editor::ui) shape_clipboard: Option<String>,
+    /// Как новая деталь из палитры складывается с выбранной.
+    pub(in crate::editor::ui) shape_combine: shape_edit::Combine,
+    /// Свёрнутые части в дереве модели.
+    pub(in crate::editor::ui) shape_closed: HashSet<Vec<usize>>,
+    /// Закреплённые части модели: их не правят и не выбирают на подставке.
+    pub(in crate::editor::ui) shape_locked: HashSet<Vec<usize>>,
+    /// Тянут стрелку детали на подставке (М.4).
+    pub(in crate::editor::ui) gizmo_drag: Option<GizmoDrag>,
+    /// Что делают ручки детали: двигать, повернуть, размер.
+    pub(in crate::editor::ui) gizmo_mode: GizmoMode,
+    /// Окно контура выдавливания и выточки (М.5).
+    pub(in crate::editor::ui) contour: ContourUi,
+    /// Карточка «Ручки модели» (М.6).
+    pub(in crate::editor::ui) params: ParamsUi,
+    /// Имя предмета сцены 3D в поле правки (скобка предмета, текст), М.8.
+    pub(in crate::editor::ui) object_name: Option<(usize, String)>,
+    /// Деталь под правой кнопкой: для неё меню на подставке.
+    pub(in crate::editor::ui) shape_menu: Option<Vec<usize>>,
+    /// Лампы, материалы и новые предметы сцены 3D (М.8б).
+    pub(in crate::editor::ui) space: space::SceneUi,
+    /// Лепка глины (М.9б).
+    pub(in crate::editor::ui) clay: clay::ClayUi,
+}
+
+impl World {
+    pub(crate) fn new() -> Self {
+        Self {
+            selected: None,
+            open: HashSet::new(),
+            vp: Viewport::default(),
+            name_edit: None,
+            locked: HashSet::new(),
+            search: String::new(),
+            renaming: None,
+            dragging: None,
+            drop_target: None,
+            ov: Overlay::default(),
+            more: Vec::new(),
+            pinned: None,
+            ruler: None,
+            shape_selected: Vec::new(),
+            shape_clipboard: None,
+            shape_combine: shape_edit::Combine::Add,
+            shape_closed: HashSet::new(),
+            shape_locked: HashSet::new(),
+            gizmo_drag: None,
+            gizmo_mode: GizmoMode::Move,
+            contour: ContourUi::default(),
+            params: ParamsUi::default(),
+            object_name: None,
+            shape_menu: None,
+            space: space::SceneUi::default(),
+            clay: clay::ClayUi::default(),
+        }
+    }
+}
