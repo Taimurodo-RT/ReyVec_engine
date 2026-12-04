@@ -107,6 +107,7 @@ mod story_refs;
 mod story_ui;
 mod theme;
 mod thumbs;
+mod tool;
 mod ui;
 mod ui_actions;
 mod ui_debug;

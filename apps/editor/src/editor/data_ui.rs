@@ -28,10 +28,8 @@ const AUTOSAVE_S: f64 = 1.0;
 /// Сколько шагов отмены помнить у таблицы.
 const UNDO_LIMIT: usize = 100;
 
-/// Что вкладка просит у редактора.
-pub(crate) enum DataOut {
-    Log(Color32, String),
-}
+/// Что вкладка просит у редактора: общий разъём вкладок (К.2, `tool.rs`).
+pub(crate) use super::tool::Request as DataOut;
 
 /// Как показана таблица.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -34,6 +34,7 @@ use super::ron_edit;
 use super::shape_edit;
 use super::shapes::ShapeAngle;
 use super::theme::*;
+use super::tool::{self as tab, Request};
 use super::viewport::{self, TOOLBAR_HEIGHT, Tool, View, Viewport};
 
 mod clay;
@@ -55,6 +56,9 @@ pub(crate) enum PlayState {
     /// Игра на паузе.
     Paused,
 }
+
+/// Пространства, которые рисует вкладка на всё окно с разъёмом [`tab::Tool`] (К.2).
+const FULL_TOOLS: [&str; 2] = [STORY_WORKSPACE, DATA_WORKSPACE];
 
 /// Что попросили сделать в интерфейсе.
 #[derive(Clone, Debug, PartialEq)]
@@ -540,6 +544,80 @@ impl EditorUi {
         WORKSPACES[self.workspace].name
     }
 
+    /// Вкладка на всё окно с разъёмом [`tab::Tool`] по имени пространства (К.2). Новая такая
+    /// вкладка — строка здесь и имя в [`FULL_TOOLS`].
+    pub(crate) fn tool_mut(&mut self, name: &str) -> Option<&mut dyn tab::Tool> {
+        match name {
+            STORY_WORKSPACE => Some(&mut self.story),
+            DATA_WORKSPACE => Some(&mut self.data),
+            _ => None,
+        }
+    }
+
+    fn tool(&self, name: &str) -> Option<&dyn tab::Tool> {
+        match name {
+            STORY_WORKSPACE => Some(&self.story),
+            DATA_WORKSPACE => Some(&self.data),
+            _ => None,
+        }
+    }
+
+    /// Нарисовать вкладку на всё окно, если `name` — такая. Ответ — её просьбы.
+    fn draw_tool(&mut self, ui: &mut Ui, name: &str) -> Option<Vec<Request>> {
+        let project = self.explorer.project().map(Path::to_path_buf);
+        let tool = self.tool_mut(name)?;
+        tool.sync(project.as_deref());
+        let mut out = Vec::new();
+        egui::CentralPanel::no_frame().show(ui, |ui| out = tool.draw(ui));
+        // Сцены и панелей нет.
+        self.files_shown = true;
+        self.viewport = None;
+        self.viewport_hovered = false;
+        Some(out)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handle_requests_for_test(&mut self, requests: Vec<Request>) {
+        self.handle_requests(requests);
+    }
+
+    /// Выполнить просьбы вкладки.
+    fn handle_requests(&mut self, requests: Vec<Request>) {
+        let mut logs = Vec::new();
+        for r in requests {
+            match r {
+                Request::Log(c, t) => logs.push((c, t)),
+                Request::Reveal(path) => super::open_in_system(&path, true),
+                // Уровень (например, со схемы сюжета) — в «Мире».
+                Request::OpenLevel(path) => {
+                    self.actions.push(Action::OpenScene(path));
+                    self.open_workspace("Мир");
+                }
+                // Скрипт на строке — в редакторе кода «Ассетов».
+                Request::OpenScript(path, line) => {
+                    self.open_code(&path);
+                    if let Some(c) = self.code.as_mut() {
+                        c.go_line(line);
+                    }
+                    self.open_workspace(ASSETS_WORKSPACE);
+                }
+            }
+        }
+        self.push_log(logs);
+    }
+
+    /// Окна и края окна поверх любой вкладки.
+    fn overlays(&mut self, ctx: &egui::Context, info: &Info) {
+        if info.frameless && !info.maximized {
+            self.window_edges(ctx);
+        }
+        if self.asking_close {
+            self.close_dialog(ctx, info);
+        }
+        self.projects_dialog(ctx, info);
+        self.open_dialog(ctx, info);
+    }
+
     /// Во вкладке случилась ошибка: уйти из неё на соседнюю и показать плашку.
     pub(crate) fn tab_failed(&mut self, error: String) {
         let name = self.workspace_name();
@@ -565,7 +643,7 @@ impl EditorUi {
         let ctx = ui.ctx().clone();
         if let Some((ws, error)) = self.failed.clone() {
             let name = WORKSPACES[ws].name;
-            let resettable = matches!(name, STORY_WORKSPACE | DATA_WORKSPACE | UI_WORKSPACE);
+            let resettable = self.tool(name).is_some() || name == UI_WORKSPACE;
             let mut close = false;
             egui::Modal::new(egui::Id::unique("tab-failed")).show(&ctx, |ui| {
                 ui.set_width(560.0);
@@ -600,10 +678,9 @@ impl EditorUi {
                             .on_hover_text("Открыть её начисто: незаписанные правки в ней пропадут")
                             .clicked()
                     {
-                        match name {
-                            STORY_WORKSPACE => self.story = Default::default(),
-                            DATA_WORKSPACE => self.data = Default::default(),
-                            _ => self.screens = Default::default(),
+                        match self.tool_mut(name) {
+                            Some(tool) => tool.reset(),
+                            None => self.screens = Default::default(),
                         }
                         self.workspace = ws;
                         close = true;
@@ -802,11 +879,10 @@ impl EditorUi {
         if let Some(c) = self.code.as_ref().filter(|c| c.dirty()) {
             out.push(format!("скрипт «{}»", pf_name(&c.path)));
         }
-        if self.data.has_unsaved() {
-            out.push("таблицы «Данных»".into());
-        }
-        if self.story.has_unsaved() {
-            out.push("заметки «Сюжета»".into());
+        for name in FULL_TOOLS {
+            if self.tool(name).is_some_and(|t| t.has_unsaved()) {
+                out.push(format!("правки во вкладке «{name}»"));
+            }
         }
         if let Some(name) = self.screens.unsaved_text() {
             out.push(format!(
@@ -818,7 +894,10 @@ impl EditorUi {
 
     /// Несохранённое вкладок, о котором «Мир» сам не знает (данные, сюжет, текст экрана).
     pub(crate) fn tabs_unsaved(&self) -> bool {
-        self.data.has_unsaved() || self.story.has_unsaved() || self.screens.unsaved_text().is_some()
+        FULL_TOOLS
+            .iter()
+            .any(|n| self.tool(n).is_some_and(|t| t.has_unsaved()))
+            || self.screens.unsaved_text().is_some()
     }
 
     /// Записать правки вкладок (данные, сюжет, скрипт). Ответ — что не записалось.
@@ -827,13 +906,15 @@ impl EditorUi {
         if let Err(e) = self.save_code() {
             failed.push(e);
         }
-        self.data.save_dirty();
-        if self.data.has_unsaved() {
-            failed.push("таблицы «Данных» не записаны (см. плашку в «Данных»)".into());
-        }
-        self.story.save_dirty();
-        if self.story.has_unsaved() {
-            failed.push("заметки «Сюжета» не записаны (см. плашку в «Сюжете»)".into());
+        for name in FULL_TOOLS {
+            if let Some(tool) = self.tool_mut(name) {
+                tool.save_dirty();
+                if tool.has_unsaved() {
+                    failed.push(format!(
+                        "«{name}»: правки не записаны (см. плашку во вкладке)"
+                    ));
+                }
+            }
         }
         if let Some(name) = self.screens.unsaved_text() {
             failed.push(format!("текст экрана «{name}» с ошибкой — не записан"));
@@ -890,82 +971,20 @@ impl EditorUi {
             self.open_workspace("Мир");
         }
         let ws = &WORKSPACES[self.workspace];
-        if ws.name == STORY_WORKSPACE {
-            // «Сюжет» (Сю.2) — своё окно на всё место, как у Obsidian: сцены и панелей нет.
-            self.files_shown = true;
-            self.viewport = None;
-            self.viewport_hovered = false;
-            let project = self.explorer.project().map(Path::to_path_buf);
-            self.story.sync(project.as_deref());
-            let mut logs = Vec::new();
-            let mut open_script = None;
-            let mut open_level = None;
-            egui::CentralPanel::no_frame().show(ui, |ui| {
-                for out in self.story.draw(ui) {
-                    match out {
-                        super::story_ui::StoryOut::Log(c, t) => logs.push((c, t)),
-                        super::story_ui::StoryOut::OpenScript(path, line) => {
-                            open_script = Some((path, line));
-                        }
-                        super::story_ui::StoryOut::Reveal(path) => {
-                            super::open_in_system(&path, true);
-                        }
-                        super::story_ui::StoryOut::OpenLevel(path) => open_level = Some(path),
-                    }
-                }
-            });
-            self.push_log(logs);
-            // Уровень со схемы сюжета — в «Мире».
-            if let Some(path) = open_level {
-                self.actions.push(Action::OpenScene(path));
-                self.open_workspace("Мир");
+        // Вкладки на всё окно (К.2, `tool.rs`): видимая рисуется, остальные только
+        // записывают свои правки.
+        for name in FULL_TOOLS {
+            if name != ws.name
+                && let Some(tool) = self.tool_mut(name)
+            {
+                tool.save_dirty();
             }
-            // Ссылка «в скриптах» (Сю.8): скрипт в редакторе кода «Ассетов», на строке.
-            if let Some((path, line)) = open_script {
-                self.open_code(&path);
-                if let Some(c) = self.code.as_mut() {
-                    c.go_line(line);
-                }
-                self.open_workspace(ASSETS_WORKSPACE);
-            }
-            if info.frameless && !info.maximized {
-                self.window_edges(&ctx);
-            }
-            if self.asking_close {
-                self.close_dialog(&ctx, info);
-            }
-            self.projects_dialog(&ctx, info);
-            self.open_dialog(&ctx, info);
+        }
+        if let Some(requests) = self.draw_tool(ui, ws.name) {
+            self.handle_requests(requests);
+            self.overlays(&ctx, info);
             return;
         }
-        self.story.save_dirty();
-        if ws.name == DATA_WORKSPACE {
-            // «Данные» (Д.1) — тоже своё окно на всё место: таблицы, без сцены и панелей.
-            self.files_shown = true;
-            self.viewport = None;
-            self.viewport_hovered = false;
-            let project = self.explorer.project().map(Path::to_path_buf);
-            self.data.sync(project.as_deref());
-            let mut logs = Vec::new();
-            egui::CentralPanel::no_frame().show(ui, |ui| {
-                for out in self.data.draw(ui) {
-                    match out {
-                        super::data_ui::DataOut::Log(c, t) => logs.push((c, t)),
-                    }
-                }
-            });
-            self.push_log(logs);
-            if info.frameless && !info.maximized {
-                self.window_edges(&ctx);
-            }
-            if self.asking_close {
-                self.close_dialog(&ctx, info);
-            }
-            self.projects_dialog(&ctx, info);
-            self.open_dialog(&ctx, info);
-            return;
-        }
-        self.data.save_dirty();
         if info.play == PlayState::Edit && self.in_assets() != info.shape_in_assets {
             // Вкладку только что переключили между «Ассетами» и остальными: модель «Ассетов»
             // и уровень «Мира» поменяются местами к следующему кадру. Этот кадр пустой,
@@ -985,14 +1004,7 @@ impl EditorUi {
             self.viewport = None;
             self.viewport_hovered = false;
             egui::CentralPanel::no_frame().show(ui, |ui| self.files(ui, info));
-            if info.frameless && !info.maximized {
-                self.window_edges(&ctx);
-            }
-            if self.asking_close {
-                self.close_dialog(&ctx, info);
-            }
-            self.projects_dialog(&ctx, info);
-            self.open_dialog(&ctx, info);
+            self.overlays(&ctx, info);
             return;
         }
         let panel_frame = Frame::NONE.fill(PANEL);

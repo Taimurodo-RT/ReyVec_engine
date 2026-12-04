@@ -556,6 +556,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// К.2: вкладки на всё окно («Данные», «Сюжет») рисуются через общий разъём: таблица
+    /// создаётся мышью и записывается, заметки видны деревом, просьба «открыть уровень»
+    /// уводит в «Мир».
+    #[test]
+    fn full_window_tabs_work_through_the_shell() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        for (rel, text) in reyvec_story::EXAMPLE {
+            let p = dir.join("story").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene.clone(), text);
+        bot.ui.open_workspace(super::super::layout::DATA_WORKSPACE);
+        bot.settle();
+        bot.click("+ таблица");
+        bot.settle();
+        let tables: Vec<_> = std::fs::read_dir(dir.join("data"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "ron"))
+            .collect();
+        assert_eq!(tables.len(), 1, "новая таблица записана");
+        bot.ui.open_workspace(super::super::layout::STORY_WORKSPACE);
+        bot.settle();
+        assert!(!bot.all("Персонажи").is_empty(), "дерево сюжета нарисовано");
+        assert!(!bot.ui.tabs_unsaved());
+        bot.ui
+            .handle_requests_for_test(vec![super::super::tool::Request::OpenLevel(scene.clone())]);
+        assert_eq!(bot.ui.workspace_name(), "Мир");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
     /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
     #[test]
