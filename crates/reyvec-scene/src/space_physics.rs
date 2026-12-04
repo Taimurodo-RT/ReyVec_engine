@@ -702,7 +702,8 @@ impl SpacePhysics {
         let switch = |on: bool| match action {
             Wire3Action::Open | Wire3Action::Start => true,
             Wire3Action::Close | Wire3Action::Stop => false,
-            Wire3Action::Toggle | Wire3Action::Signal => !on,
+            // Других действий в объёме нет: их не принимает чтение файла.
+            _ => !on,
         };
         match &mut self.parts[target].kind {
             PartKind::Door { opening, .. } => *opening = switch(*opening),
@@ -1946,6 +1947,15 @@ mod tests {
             r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Signal)])"#,
         );
         assert!(e.contains("нет скрипта"), "{e}");
+        // Слова логики общие с 2D (С.0), но объём пока умеет не все.
+        let e = bad(
+            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Touched, to: "к", do: Open)])"#,
+        );
+        assert!(e.contains("в 3D пока есть Pressed"), "{e}");
+        let e = bad(
+            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Hide)])"#,
+        );
+        assert!(e.contains("в 3D пока есть Open"), "{e}");
     }
 
     #[test]

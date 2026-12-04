@@ -52,7 +52,7 @@ use reyvec_vector::{
 };
 
 /// Во сколько раз уровень больше в объёме, чем на плоскости.
-pub(crate) const LEVEL_SCALE: f32 = 4.0;
+pub(crate) const LEVEL_SCALE: f32 = reyvec_frame::SHEET_SCALE;
 /// Передний и задний края твёрдого, метры по Z.
 pub(crate) const SOLID_FRONT: f32 = 1.0;
 pub(crate) const SOLID_BACK: f32 = -0.6;

@@ -600,89 +600,7 @@ pub struct WireDesc {
     pub after: f64,
 }
 
-/// Сигнал предмета (9.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum Signal {
-    /// Кнопку нажали.
-    Pressed,
-    /// Кнопку отпустили.
-    Released,
-    /// Герой начал касаться предмета (прямоугольник `touch` или фигур).
-    Touched,
-    /// Герой вошёл в зону предмета.
-    Entered,
-    /// Герой вышел из зоны.
-    Left,
-    /// Враг разбит.
-    Broken,
-    /// Сработал таймер.
-    Timer,
-    /// Платформа по пути доехала до точки (9.11).
-    Arrived,
-    /// Герой коснулся контрольной точки, и она стала текущей (9.11).
-    Reached,
-    /// Счётчик набрал сколько нужно (9.11).
-    Unlocked,
-    /// Счётчик снова меньше нужного (9.11).
-    Locked,
-    /// Дверь открылась до конца (9.14).
-    Opened,
-    /// Дверь закрылась до конца (9.14).
-    Closed,
-    /// Герой поднял предмет или взялся его тянуть (9.14).
-    Taken,
-    /// Датчик залило водой (10.12).
-    Flooded,
-    /// Вода с датчика ушла (10.12).
-    Drained,
-}
-
-impl Signal {
-    pub const ALL: [Signal; 16] = [
-        Self::Pressed,
-        Self::Released,
-        Self::Touched,
-        Self::Entered,
-        Self::Left,
-        Self::Broken,
-        Self::Timer,
-        Self::Arrived,
-        Self::Reached,
-        Self::Unlocked,
-        Self::Locked,
-        Self::Opened,
-        Self::Closed,
-        Self::Taken,
-        Self::Flooded,
-        Self::Drained,
-    ];
-
-    /// Имя, как в файле сцены и в сюжете (`Pressed`).
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Pressed => "Pressed",
-            Self::Released => "Released",
-            Self::Touched => "Touched",
-            Self::Entered => "Entered",
-            Self::Left => "Left",
-            Self::Broken => "Broken",
-            Self::Timer => "Timer",
-            Self::Arrived => "Arrived",
-            Self::Reached => "Reached",
-            Self::Unlocked => "Unlocked",
-            Self::Locked => "Locked",
-            Self::Opened => "Opened",
-            Self::Closed => "Closed",
-            Self::Taken => "Taken",
-            Self::Flooded => "Flooded",
-            Self::Drained => "Drained",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Signal> {
-        Self::ALL.into_iter().find(|s| s.name() == name)
-    }
-}
+pub use reyvec_frame::{Signal, WireAction};
 
 /// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
 /// делается `do`, снова неверным — `else` (если есть). `(when: "quest.dver.state ==
@@ -695,55 +613,6 @@ pub struct StoryLinkDesc {
     pub action: WireAction,
     #[serde(default, rename = "else")]
     pub otherwise: Option<WireAction>,
-}
-
-/// Что провод делает с предметом (9.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub enum WireAction {
-    /// Открыть дверь.
-    Open,
-    /// Закрыть дверь.
-    Close,
-    /// Открыть закрытую, закрыть открытую.
-    Toggle,
-    /// Показать предмет (и его твёрдое).
-    Show,
-    /// Спрятать предмет: не виден и не твёрдый.
-    Hide,
-    /// Сказать скрипту предмета (9.10): его `on_signal(me, сигнал, от кого)`.
-    Signal,
-    /// Платформа по пути поехала (9.11).
-    Start,
-    /// Платформа по пути встала, где была (9.11).
-    Stop,
-    /// Счётчику плюс один (9.11).
-    Count,
-    /// Счётчику минус один (9.11).
-    Uncount,
-    /// Счётчик снова с начального числа (9.11).
-    Reset,
-    /// Начать разговор предмета (Л.4): его диалог из `talk`.
-    Talk,
-}
-
-impl WireAction {
-    /// Действие только для двери.
-    pub fn needs_door(self) -> bool {
-        matches!(self, Self::Open | Self::Close | Self::Toggle)
-    }
-
-    /// Чего это действие требует у цели: имя поля в файле, если что-то нужно.
-    pub fn needs(self) -> Option<&'static str> {
-        match self {
-            Self::Open | Self::Close | Self::Toggle => Some("door"),
-            Self::Signal => Some("script"),
-            // Платформа по пути или насос (10.12).
-            Self::Start | Self::Stop => Some("path"),
-            Self::Count | Self::Uncount | Self::Reset => Some("counter"),
-            Self::Talk => Some("talk"),
-            Self::Show | Self::Hide => None,
-        }
-    }
 }
 
 /// Значение свойства предмета (9.8).
