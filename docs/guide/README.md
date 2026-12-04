@@ -92,7 +92,7 @@ flowchart TB
 | Где | Что там |
 | --- | --- |
 | `docs/guide` (здесь) | Как движок устроен сейчас, по частям |
-| [`docs/roadmap.md`](../roadmap.md) | Этапы и задачи: что сделано и что дальше |
+| [`docs/roadmap.md`](../roadmap.md) | Этапы: статус и оглавление; задачи по направлениям — в [`docs/roadmap/`](../roadmap/) |
 | [`docs/decisions`](../decisions/README.md) | Почему выбрали именно так: каждое важное решение отдельно |
 | `docs/stage-*-summary.md` | Итоги этапов с замерами на ПК |
 | [`docs/setup-windows.md`](../setup-windows.md) | Установка программ на ПК |
