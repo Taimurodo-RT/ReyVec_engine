@@ -13,6 +13,7 @@ pub mod for_editor;
 mod game_host;
 mod game_ui;
 pub use game_host::{GameHost, render_headless, render_headless_play};
+pub use reyvec_scene::WorldFile;
 mod gamepad;
 mod lab;
 pub use lab::Lab;

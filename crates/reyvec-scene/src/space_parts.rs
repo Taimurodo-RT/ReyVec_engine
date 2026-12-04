@@ -1,0 +1,353 @@
+//! Детали логики сцены «3D» (9.17б, 9.18): кнопки, двери, ленты, моторы, провода между
+//! ними и отладочный показ. Вынесено из `space_physics.rs` (шаг С.1в,
+//! `docs/world-merge.md`): шаг С.2 сводит эту логику с логикой листа, и телам физики
+//! она мешать не должна.
+
+use glam::Vec3;
+use reyvec_game::debug_view::{DebugKind, DebugLines, Line3};
+use reyvec_game::physics3d::BodyId3;
+use reyvec_space::{Button3Mode, Signal3, Wire3Action};
+
+use super::SpacePhysics;
+use super::shapes::*;
+
+/// Куда идёт провод: к детали (номер в `parts`) или к скрипту предмета (номер в
+/// списке скриптов, 10.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Part(usize),
+    Script(usize),
+}
+
+/// Кнопка или дверь 3D (9.17б).
+#[derive(Clone, Debug)]
+pub(super) enum PartKind {
+    Button {
+        mode: Button3Mode,
+        pressed: bool,
+    },
+    Door {
+        home: Vec3,
+        by: Vec3,
+        time: f32,
+        /// Насколько открыта: 0 — закрыта, 1 — открыта.
+        amount: f32,
+        /// Куда едет: открываться или закрываться.
+        opening: bool,
+    },
+    /// Лента (9.18): скорость груза, когда включена.
+    Belt {
+        velocity: Vec3,
+        on: bool,
+    },
+    /// Мотор (9.18): где стоит, градусы в секунду и нынешний поворот.
+    Motor {
+        home: Vec3,
+        spin: Vec3,
+        turn: Vec3,
+        on: bool,
+    },
+}
+
+/// Предмет-деталь логики: номер предмета, тело, что это.
+#[derive(Clone, Debug)]
+pub(super) struct Part {
+    pub(super) object: usize,
+    pub(super) name: String,
+    pub(super) turn: [f32; 3],
+    pub(super) id: BodyId3,
+    pub(super) kind: PartKind,
+}
+
+impl Part {
+    /// Место и поворот для кадра — у тех, кто двигается (дверь, мотор).
+    pub(super) fn place(&self) -> Option<(Vec3, [f32; 3])> {
+        match self.kind {
+            PartKind::Door {
+                home, by, amount, ..
+            } => Some((home + by * amount, self.turn)),
+            PartKind::Motor { home, turn, .. } => Some((home, turn.to_array())),
+            PartKind::Button { .. } | PartKind::Belt { .. } => None,
+        }
+    }
+
+    /// Состояние для подписи отладочного показа.
+    pub(super) fn state(&self) -> &'static str {
+        match self.kind {
+            PartKind::Button { pressed: true, .. } => "нажата",
+            PartKind::Button { .. } => "отпущена",
+            PartKind::Door { amount, .. } if amount >= 1.0 => "открыта",
+            PartKind::Door { amount, .. } if amount <= 0.0 => "закрыта",
+            PartKind::Door { opening: true, .. } => "открывается",
+            PartKind::Door { .. } => "закрывается",
+            PartKind::Belt { on: true, .. } => "едет",
+            PartKind::Belt { .. } => "стоит",
+            PartKind::Motor { on: true, .. } => "крутится",
+            PartKind::Motor { .. } => "стоит",
+        }
+    }
+
+    pub(super) fn moving(&self) -> bool {
+        match self.kind {
+            PartKind::Door {
+                amount, opening, ..
+            } => (opening && amount < 1.0) || (!opening && amount > 0.0),
+            PartKind::Motor { spin, on, .. } => on && spin != Vec3::ZERO,
+            PartKind::Button { .. } | PartKind::Belt { .. } => false,
+        }
+    }
+}
+
+/// Сигнал детали логики 3D: имя предмета и что случилось (для подсказок и проверок).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event3 {
+    pub name: String,
+    pub signal: Signal3,
+}
+
+/// Сколько секунд провод светится после сигнала в отладочном показе (9.19).
+pub const WIRE_FLASH: f32 = 1.0;
+
+/// Отладочный показ сцены «3D» (9.19): отрезки физики и проводов, подписи деталей.
+#[derive(Clone, Debug, Default)]
+pub struct SpaceDebug {
+    pub lines: DebugLines<Line3>,
+    /// Над деталью логики: где (м) и что написать — имя и состояние.
+    pub labels: Vec<([f32; 3], String)>,
+}
+
+/// Как далеко дотягивается E (9.17б), м от глаз.
+pub const REACH: f32 = 2.5;
+
+impl SpacePhysics {
+    /// Логика кадра (9.17б): плиты, отложенные провода, двери.
+    pub(super) fn logic(&mut self, dt: f32) {
+        for f in &mut self.flash {
+            *f = (*f - dt).max(0.0);
+        }
+        for k in 0..self.parts.len() {
+            if let PartKind::Button {
+                mode: Button3Mode::Plate,
+                pressed,
+            } = self.parts[k].kind
+            {
+                let on = self.world.anything_on(self.parts[k].id);
+                if on != pressed {
+                    self.parts[k].kind = PartKind::Button {
+                        mode: Button3Mode::Plate,
+                        pressed: on,
+                    };
+                    self.signal(
+                        k,
+                        if on {
+                            Signal3::Pressed
+                        } else {
+                            Signal3::Released
+                        },
+                    );
+                }
+            }
+        }
+        let mut due = Vec::new();
+        self.pending
+            .retain_mut(|(left, target, action, from, signal)| {
+                *left -= dt;
+                if *left <= 0.0 {
+                    due.push((*target, *action, *from, *signal));
+                    false
+                } else {
+                    true
+                }
+            });
+        for (target, action, from, signal) in due {
+            self.act(target, action, from, signal);
+        }
+        for part in &mut self.parts {
+            if let PartKind::Motor {
+                home,
+                spin,
+                turn,
+                on: true,
+            } = &mut part.kind
+                && *spin != Vec3::ZERO
+            {
+                // Градусы держим в пределах круга: за долгую игру не растут.
+                *turn = (*turn + *spin * dt).map(|a| a.rem_euclid(360.0));
+                let (at, t) = (*home, *turn);
+                self.world
+                    .move_kinematic_turned(part.id, at.to_array(), xyzw(quat(t.to_array())));
+            }
+        }
+        for k in 0..self.parts.len() {
+            let part = &mut self.parts[k];
+            let PartKind::Door {
+                time,
+                amount,
+                opening,
+                ..
+            } = &mut part.kind
+            else {
+                continue;
+            };
+            let was = *amount;
+            let step = dt / time.max(1e-3);
+            *amount = if *opening {
+                (*amount + step).min(1.0)
+            } else {
+                (*amount - step).max(0.0)
+            };
+            if *amount == was {
+                continue;
+            }
+            let done = match (*opening, *amount) {
+                (true, a) if a >= 1.0 => Some(Signal3::Opened),
+                (false, a) if a <= 0.0 => Some(Signal3::Closed),
+                _ => None,
+            };
+            if let Some((at, _)) = part.place() {
+                let id = part.id;
+                self.world.move_kinematic(id, at.to_array());
+            }
+            if let Some(signal) = done {
+                self.signal(k, signal);
+            }
+        }
+        self.run_scripts(dt);
+    }
+
+    /// Деталь `k` подала сигнал: провода с него.
+    pub(super) fn signal(&mut self, k: usize, signal: Signal3) {
+        self.events.push(Event3 {
+            name: self.parts[k].name.clone(),
+            signal,
+        });
+        self.flash.resize(self.wires.len(), 0.0);
+        let wires: Vec<_> = self
+            .wires
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.0 == k && w.1 == signal)
+            .map(|(n, w)| (n, w.2, w.3, w.4))
+            .collect();
+        for (n, target, action, after) in wires {
+            self.flash[n] = WIRE_FLASH;
+            if after > 0.0 {
+                self.pending.push((after, target, action, k, signal));
+            } else {
+                self.act(target, action, k, signal);
+            }
+        }
+    }
+
+    /// Провод делает `action` с деталью или скриптом `target`.
+    pub(super) fn act(
+        &mut self,
+        target: Target,
+        action: Wire3Action,
+        from: usize,
+        signal: Signal3,
+    ) {
+        let target = match target {
+            Target::Part(k) => k,
+            Target::Script(k) => {
+                let from = self.parts[from].name.clone();
+                if let Some(s) = self.scripts.as_mut() {
+                    s.send(k, &format!("{signal:?}"), &from);
+                }
+                return;
+            }
+        };
+        let id = self.parts[target].id;
+        let switch = |on: bool| match action {
+            Wire3Action::Open | Wire3Action::Start => true,
+            Wire3Action::Close | Wire3Action::Stop => false,
+            // Других действий в объёме нет: их не принимает чтение файла.
+            _ => !on,
+        };
+        match &mut self.parts[target].kind {
+            PartKind::Door { opening, .. } => *opening = switch(*opening),
+            PartKind::Belt { velocity, on } => {
+                *on = switch(*on);
+                let v = if *on { *velocity } else { Vec3::ZERO };
+                self.world.set_belt(id, v.to_array());
+            }
+            PartKind::Motor { on, .. } => *on = switch(*on),
+            PartKind::Button { .. } => {}
+        }
+    }
+
+    /// E (9.17б): нажать кнопку, на которую смотрят глаза `eye` по `dir`, не дальше
+    /// [`REACH`]. Возвращает имя нажатой кнопки; плиту рукой не нажать.
+    pub fn press(&mut self, eye: [f32; 3], dir: [f32; 3]) -> Option<String> {
+        let (id, _) = self.world.cast_ray(eye, dir, REACH)?;
+        let k = self.parts.iter().position(|p| p.id == id)?;
+        let PartKind::Button { mode, pressed } = self.parts[k].kind else {
+            return None;
+        };
+        let signal = match mode {
+            Button3Mode::Plate => return None,
+            Button3Mode::Push => Signal3::Pressed,
+            Button3Mode::Switch if pressed => Signal3::Released,
+            Button3Mode::Switch => Signal3::Pressed,
+        };
+        if mode == Button3Mode::Switch {
+            self.parts[k].kind = PartKind::Button {
+                mode,
+                pressed: !pressed,
+            };
+        }
+        self.signal(k, signal);
+        Some(self.parts[k].name.clone())
+    }
+
+    /// Отладочный показ (9.19): формы тел ближе `radius` к `eye`, касания, человечек,
+    /// провода логики (только что сработавший светится [`WIRE_FLASH`] секунд) и
+    /// подписи деталей с их состоянием.
+    pub fn debug_view(&self, eye: [f32; 3], radius: f32) -> SpaceDebug {
+        let mut lines = self.world.debug_lines(eye, radius);
+        let at = |k: usize| self.world.place(self.parts[k].id).map(|(p, _)| p);
+        for (n, w) in self.wires.iter().enumerate() {
+            let to = match w.2 {
+                Target::Part(k) => at(k),
+                Target::Script(k) => self.scripts.as_ref().and_then(|s| {
+                    let object = s.object_of(k)?;
+                    Some(self.object_now(object).0.to_array())
+                }),
+            };
+            let (Some(a), Some(b)) = (at(w.0), to) else {
+                continue;
+            };
+            let live = self.flash.get(n).is_some_and(|&f| f > 0.0);
+            lines.lines.push(Line3 {
+                a,
+                b,
+                kind: if live {
+                    DebugKind::WireLive
+                } else {
+                    DebugKind::Wire
+                },
+            });
+        }
+        let labels = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(k, p)| {
+                let a = at(k)?;
+                let near = Vec3::from_array(a).distance(Vec3::from_array(eye)) <= radius;
+                near.then(|| {
+                    (
+                        [a[0], a[1] + 0.25, a[2]],
+                        format!("{}: {}", p.name, p.state()),
+                    )
+                })
+            })
+            .collect();
+        SpaceDebug { lines, labels }
+    }
+
+    /// Сигналы деталей с прошлого вызова.
+    pub fn take_events(&mut self) -> Vec<Event3> {
+        std::mem::take(&mut self.events)
+    }
+}

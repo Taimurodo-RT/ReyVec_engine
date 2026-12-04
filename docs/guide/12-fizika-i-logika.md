@@ -80,7 +80,9 @@ flowchart TB
 | Детали и провода 2D | `world/signals.rs`, `world/props.rs` |
 | Скрипты в сцене, `scene.*` | `world/scripts.rs`, `world/script_api.rs` |
 | Сохранение | `world/save.rs` |
-| Детали и физика 3D-сцены | `crates/reyvec-scene/src/space_physics.rs` |
+| Физика 3D-сцены: тела, человечек, земля, вода | `crates/reyvec-scene/src/space_physics.rs` |
+| Детали логики 3D-сцены: кнопки, двери, ленты, моторы, провода, отладочный показ (С.1в) | `crates/reyvec-scene/src/space_parts.rs` |
+| Форма столкновения из формы предмета 3D (С.1в) | `crates/reyvec-scene/src/space_shapes.rs` |
 | Скрипты Luau в 3D-сцене | `crates/reyvec-scene/src/space_scripts.rs` |
 | Скрипты Luau | `crates/reyvec-script` |
 | Rapier 2D и 3D своей копией | `third_party/`, решение [0016](../decisions/0016-physics-rapier-local.md) |
