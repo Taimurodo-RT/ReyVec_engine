@@ -19,7 +19,7 @@ use egui::{Color32, Rect, Ui};
 use super::layout::Tab;
 
 /// Просьба вкладки к каркасу.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Request {
     /// Строка в консоль.
     Log(Color32, String),
@@ -29,6 +29,14 @@ pub(crate) enum Request {
     Reveal(PathBuf),
     /// Открыть уровень (сцену) в «Мире».
     OpenLevel(PathBuf),
+    /// Модель формы или уровень 3D — в редактор моделей «Ассетов» (не во время игры).
+    OpenShape(PathBuf),
+    /// Таблицу данных — во вкладку «Данные».
+    OpenTable(PathBuf),
+    /// Открыть программой Windows (блокнот, просмотр картинок…).
+    OpenFile(PathBuf),
+    /// Файлы на диске поменялись: перечитать списки ассетов.
+    FilesChanged,
 }
 
 impl From<(Color32, String)> for Request {
@@ -212,5 +220,22 @@ impl Tool for super::ui_screens::UiScreens {
     }
     fn set_live(&mut self, on: bool) {
         Self::set_live(self, on);
+    }
+}
+
+/// Проводник «Ассетов» (К.2в): рисуется на всё место, пока в «Ассетах» не открыт
+/// редактор модели или скрипта. Проект он не открывает сам: папку проекта ведёт каркас.
+impl Tool for super::explorer::Explorer {
+    fn sync(&mut self, _project: Option<&Path>) {}
+    fn draw(&mut self, ui: &mut Ui) -> Vec<Request> {
+        self.draw_now(ui)
+    }
+    fn save_dirty(&mut self) {}
+    fn has_unsaved(&self) -> bool {
+        false
+    }
+    fn reset(&mut self) {
+        let project = self.project().map(Path::to_path_buf);
+        *self = Self::new(project.as_deref());
     }
 }

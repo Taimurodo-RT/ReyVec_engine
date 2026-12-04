@@ -71,6 +71,30 @@
 | «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
 | Настройки просмотра (тема, язык, уровень позади), дерево блоков: глаз, замок, «Переименовать» | руками |
 
+## «Ассеты»
+
+Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). Редактор кода и редактор моделей пока внутри каркаса: редактор кода общий с «Логикой», редактор моделей работает через движок и переедет вместе с «Миром».
+
+| Умение | Тест |
+|---|---|
+| Дерево проекта, хлебные крошки, цвета видов файлов | `project_tree_has_scenes_and_assets`, `crumbs_follow_path`, `file_kinds_have_their_own_colours` |
+| Плитки, выделение рамкой, подписи, размеры и порядок | `band_selects_tiles`, `words_sizes_and_order` |
+| Клавиши: переименовать, удалить, отменить, открыть | `keys_rename_delete_undo_and_open` |
+| Открыть: модель — в редактор моделей, сцену — в «Мир», таблицу — в «Данные» | `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
+| Открытую сцену не перенести, корень на месте | `open_scene_cannot_move_and_root_is_fixed` |
+| Перенос и переименование правят ссылки в сценах, моделях, глине; отмена | `rename_svg_rewrites_scene_and_undo_restores`, `moving_model_folder_fixes_use_and_clay`, `moving_scene_keeps_its_own_links` |
+| Копия, корзина проекта, конфликты имён, восстановление | `copy_trash_undo_and_conflicts`, `trash_lists_restores_and_erases`, `bin_restores_undoes_and_erases` |
+| Метки файлов едут за файлами | `labels_follow_files`, `set_follow_copy_and_erase` |
+| Новые ассеты по шаблонам читаются | `new_asset_texts_parse`, `names_split_and_check` |
+| Конвертер звука, отмена | `convert_sound_and_undo`, `kbps_table` |
+| Миниатюры моделей и сцен | `rack_thumbnail_has_model_in_middle`, `forge_billet_lists_clay_and_scene_renders`, `saved_thumbnail_is_fresh_until_file_changes`, `old_size_thumbnail_is_stale`, `half_keeps_colour_at_edges` |
+| «Проверить проект» | `example_is_clean_and_breakage_is_found` |
+| Где используется (один проход для карты сюжета) | `users_by_ext_matches_used_in_in_one_pass` |
+| Редактор кода: проверка типов, подсказки, сохранение, закрытие, пары скобок, поиск, переход к строке | `type_check_complete_save_and_close`, `pairs_comment_find_goto_and_warnings`, `luau_text.rs` (9 тестов) |
+| Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
+| Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
+| Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
+
 ## Дальше
 
-«Ассеты», «Логика», «Мир» выписываются сюда перед своей переделкой.
+«Логика», «Мир» выписываются сюда перед своей переделкой.

@@ -20,7 +20,7 @@ use super::assets::{AssetFile, Assets};
 use super::code::{CodeEditor, CodeOut};
 use super::contour;
 use super::doc::{Change, Edit};
-use super::explorer::{self, Explorer};
+use super::explorer::Explorer;
 use super::geom;
 use super::layout::{
     ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab,
@@ -602,6 +602,25 @@ impl EditorUi {
                     self.open_workspace("Мир");
                 }
                 // Скрипт на строке — в редакторе кода «Ассетов».
+                // Модель — в редактор моделей; во время игры ассет не открыть.
+                Request::OpenShape(path) => {
+                    if self.play_now == PlayState::Edit {
+                        self.actions.push(Action::OpenShape(path));
+                    } else {
+                        logs.push((BAD, "Во время игры ассет не открыть: сначала «Стоп»".into()));
+                    }
+                }
+                Request::OpenTable(path) => {
+                    let project = self.explorer.project().map(Path::to_path_buf);
+                    self.data.sync(project.as_deref());
+                    self.data.open_path(&path);
+                    self.open_workspace(DATA_WORKSPACE);
+                }
+                Request::OpenFile(path) => self.actions.push(Action::OpenFile(path)),
+                Request::FilesChanged => {
+                    let project = self.explorer.project().map(Path::to_path_buf);
+                    self.assets.rescan(project.as_deref());
+                }
                 Request::OpenScript(path, line) => {
                     self.open_code(&path);
                     if let Some(c) = self.code.as_mut() {
@@ -1123,42 +1142,9 @@ impl EditorUi {
         if self.code_view(ui) {
             return;
         }
-        let busy = explorer::Busy {
-            scene: info.scene_path,
-            scene_dirty: info.dirty,
-        };
-        for out in self.explorer.draw(ui, &busy) {
-            match out {
-                explorer::Out::OpenShape(p) => {
-                    if info.play == PlayState::Edit {
-                        self.actions.push(Action::OpenShape(p));
-                    } else {
-                        self.push_log([(
-                            BAD,
-                            "Во время игры ассет не открыть: сначала «Стоп»".to_owned(),
-                        )]);
-                    }
-                }
-                explorer::Out::OpenScene(p) => {
-                    self.actions.push(Action::OpenScene(p));
-                    self.open_workspace("Мир");
-                }
-                explorer::Out::OpenScript(p) => self.open_code(&p),
-                explorer::Out::OpenTable(p) => {
-                    let project = self.explorer.project().map(Path::to_path_buf);
-                    self.data.sync(project.as_deref());
-                    self.data.open_path(&p);
-                    self.open_workspace(DATA_WORKSPACE);
-                }
-                explorer::Out::OpenFile(p) => self.actions.push(Action::OpenFile(p)),
-                explorer::Out::Reveal(p) => self.actions.push(Action::ShowInFolder(p)),
-                explorer::Out::Log(c, t) => self.push_log([(c, t)]),
-                explorer::Out::Changed => {
-                    let project = self.explorer.project().map(Path::to_path_buf);
-                    self.assets.rescan(project.as_deref());
-                }
-            }
-        }
+        self.explorer.set_busy(info.scene_path, info.dirty);
+        let requests = tab::Tool::draw(&mut self.explorer, ui);
+        self.handle_requests(requests);
     }
 
     /// «Сохранить правки перед закрытием?»
@@ -8246,7 +8232,7 @@ mod tests {
                 // конвейер — справа его крупная миниатюра и в какой сцене он используется.
                 let dir = root.join("scenes/3d/models/завод");
                 ui.explorer.go(dir.clone());
-                ui.explorer.view = explorer::ViewKind::Tiles;
+                ui.explorer.view = super::super::explorer::ViewKind::Tiles;
                 ui.explorer.selected = vec![dir.join("конвейер.shape.ron")];
             }
             if ws == 0 {
