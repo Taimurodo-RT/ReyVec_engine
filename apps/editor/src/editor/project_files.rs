@@ -7,6 +7,7 @@
 //! или перенесли, такие пути во всех `.ron` проекта переписываются, чтобы сцены не
 //! сломались; отмена возвращает и их.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 /// Папки проекта, которые видит проводник. `data` — таблицы данных игры (Д.1): их файл
@@ -407,6 +408,39 @@ pub(crate) fn used_in(project: &Path, target: &Path) -> Vec<(PathBuf, usize)> {
         }
     }
     out
+}
+
+/// Кто ссылается на файлы с окончанием `ext` (без точки): для каждого такого файла —
+/// файлы проекта, где он упомянут. Один проход по проекту; на диске проверяются только
+/// строки, которые сами кончаются на `.ext` (быстро и на больших сценах).
+pub(crate) fn users_by_ext(project: &Path, ext: &str) -> BTreeMap<String, Vec<PathBuf>> {
+    let dot = format!(".{}", ext.to_ascii_lowercase());
+    let mut out: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for file in text_files(project) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let mut bases_once = None;
+        for (a, b) in quoted(&text) {
+            let s = &text[a..b];
+            if !s.to_ascii_lowercase().ends_with(&dot) {
+                continue;
+            }
+            let bases = bases_once.get_or_insert_with(|| bases(&file, project));
+            if let Some((_, t, _)) = resolve(s, bases) {
+                let list = out.entry(key(&t)).or_default();
+                if !list.contains(&file) {
+                    list.push(file.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Ключ пути для [`users_by_ext`]: одинаковый для разных написаний одного файла.
+pub(crate) fn path_key(p: &Path) -> String {
+    key(p)
 }
 
 /// Перенести или переименовать файлы и папки, переписав ссылки на них.
@@ -909,6 +943,36 @@ mod tests {
             relative(Path::new("/p/s/m/завод/a"), Path::new("/p/s/m")),
             "завод/a"
         );
+    }
+
+    #[test]
+    fn users_by_ext_matches_used_in_in_one_pass() {
+        let t = Tmp::new(&[
+            (
+                "scenes/room.ron",
+                "(script: \"../scripts/door.luau\", name: \"door.luau\", svg: \"../assets/svg/a.svg\")\n",
+            ),
+            (
+                "scenes/sub/hall.ron",
+                "(a: \"../../scripts/door.luau\", b: \"../../scripts/DOOR.luau\", c: \"../../scripts/lamp.luau\")\n",
+            ),
+            ("scenes/empty.ron", "(name: \"x\")\n"),
+            ("scripts/door.luau", "-- дверь"),
+            ("scripts/lamp.luau", "-- лампа"),
+            ("scripts/unused.luau", "-- никто"),
+            ("assets/svg/a.svg", "<svg/>"),
+        ]);
+        let users = users_by_ext(&t.0, "luau");
+        for s in [
+            "scripts/door.luau",
+            "scripts/lamp.luau",
+            "scripts/unused.luau",
+        ] {
+            let fast = users.get(&path_key(&t.p(s))).cloned().unwrap_or_default();
+            let slow: Vec<PathBuf> = used_in(&t.0, &t.p(s)).into_iter().map(|(f, _)| f).collect();
+            assert_eq!(fast, slow, "{s}");
+        }
+        assert_eq!(users[&path_key(&t.p("scripts/door.luau"))].len(), 2);
     }
 
     #[test]

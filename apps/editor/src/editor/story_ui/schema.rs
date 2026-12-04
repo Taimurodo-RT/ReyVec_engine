@@ -267,14 +267,23 @@ pub(super) fn edges(
 
 /// Сцены проекта, которые подключают скрипт (по пути в кавычках).
 pub(super) fn script_levels(project: &Path, scripts: &[Script]) -> BTreeMap<PathBuf, Vec<PathBuf>> {
+    // Один проход по сценам на все скрипты: раньше каждый скрипт заново обходил все
+    // сцены и проверял на диске каждую строку в кавычках — на больших сценах редактор
+    // замирал на карте сюжета.
+    use crate::editor::project_files::{path_key, users_by_ext};
+    let users = users_by_ext(project, "luau");
     scripts
         .iter()
         .map(|(p, _)| {
-            let scenes = crate::editor::project_files::used_in(project, p)
-                .into_iter()
-                .map(|(f, _)| f)
-                .filter(|f| f.extension().is_some_and(|e| e == "ron"))
-                .collect();
+            let scenes = users
+                .get(&path_key(p))
+                .map(|l| {
+                    l.iter()
+                        .filter(|f| f.extension().is_some_and(|e| e == "ron"))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
             (p.clone(), scenes)
         })
         .collect()
