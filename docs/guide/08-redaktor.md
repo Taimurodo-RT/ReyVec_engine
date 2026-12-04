@@ -10,7 +10,7 @@
 
 > 🧱 Как добавлять новые инструменты и не сломать редактор: [editor-growth.md](../editor-growth.md).
 
-> 🚧 Редактор идёт параллельно этапам. Задачи Р.1–Р.10 сделаны в коде, но в `docs/roadmap.md` ещё не отмечены проверенными на твоём ПК.
+> 🚧 Редактор идёт параллельно этапам. Задачи Р.1–Р.10 сделаны в коде, но в `docs/roadmap.md` ещё не отмечены проверенными на твоём ПК (`docs/roadmap/redaktor.md`).
 
 ## Схема
 
@@ -99,7 +99,7 @@ flowchart LR
 
 - Программа: `apps/editor`, запуск `editor.bat` → `scripts/editor.ps1`.
 - Код: `apps/editor/src/editor/` — весь редактор в своей папке, отдельно от движка (решение 0021).
-- Связь с движком: `reyvec_app::for_editor` (`crates/reyvec-app/src/for_editor.rs` — ввод окна, клавиши героя, шрифты, журнал консоли), `reyvec_gpu::WindowRenderer` (кадр; сцена «3D» подставки — `set_space_file_in`) — только через одну дверь `editor/engine.rs` (`EditorEngine`, шаг Д.2а в `docs/engine-modules.md`: остальной редактор графику и идущую игру напрямую не зовёт, а `engine.rs` не зависит от `ui.rs`), `reyvec_scene` (файлы сцен), `reyvec_sdf` (камера 3D и чтение модели для размеров подставки), `reyvec_app::snapshot`. Больше редактор из движка ничего не берёт.
+- Связь с движком: `reyvec_app::for_editor` (`crates/reyvec-app/src/for_editor.rs` — ввод окна, клавиши героя, шрифты, журнал консоли), `reyvec_gpu::WindowRenderer` (кадр; сцена «3D» подставки — `set_space_file_in`) и игра `for_editor::GameHost` (Д.3в: мир сцен, ввод, пауза, консоль) — только через одну дверь `editor/engine.rs` (`EditorEngine`, шаг Д.2а в `docs/engine-modules.md`: остальной редактор графику и идущую игру напрямую не зовёт, а `engine.rs` не зависит от `ui.rs`), `reyvec_scene` (файлы сцен), `reyvec_sdf` (камера 3D и чтение модели для размеров подставки), `reyvec_app::snapshot`. Больше редактор из движка ничего не берёт.
 - Предпросмотр панелей без видеокарты: `cargo test -p reyvec-editor editor_preview -- --ignored` → `target/editor-preview/*.png`.
 
 | Файл | Что |
@@ -188,7 +188,7 @@ flowchart LR
 
 - [0017. Редактор](../decisions/0017-editor.md)
 - [0021. Редактор отдельно от движка](../decisions/0021-editor-separate.md)
-- Задачи Р.1–Р.10 в [`docs/roadmap.md`](../roadmap.md)
+- Задачи Р.1–Р.10 в [`docs/roadmap/redaktor.md`](../roadmap/redaktor.md)
 
 ## Заметки Романа
 

@@ -1,7 +1,8 @@
-//! Проверки 9.4: герой и мягкие тела в одном мире столкновений.
+//! Проверки 9.4: герой и мягкие тела в одном мире столкновений. Герой — из
+//! `reyvec-game`, мягкие тела — из службы физики, поэтому проверка живёт здесь (Д.5).
 
-use super::*;
-use crate::{Body, Intent, Space, Tuning};
+use reyvec_game::physics::*;
+use reyvec_game::{Aabb, Body, Collider, Intent, Space, Surface, Tuning};
 
 const DT: f64 = 1.0 / 60.0;
 const FLOOR: f64 = -0.8;

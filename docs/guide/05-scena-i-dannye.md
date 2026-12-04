@@ -85,6 +85,18 @@ ambient: "#3c4048",        // тусклый свет, который есть �
 - Фигуры: `Rect`, `Circle`, `Polygon`, `Line`, `Path` (запись SVG, y вверх); `stroke` — только контур.
 - 3D-сцены — отдельные файлы `scenes/3d/*.ron` (раздел 7). Заготовки для редактора — `assets/prefabs/*.ron`.
 
+### Игра 2D: `Game2d` и розетка графики (шаги Д.3а, Д.3в)
+
+Всё, что раньше графика (`Demo` в `reyvec-gpu`) делала сама с 2D-игрой, теперь в одном месте: `Game2d` (`crates/reyvec-scene/src/game2d.rs`). Она держит последний снимок, формы сборки (`ShapeCache`), мир без окна (`SceneWorld`) или поток логики (`SceneLogic`), ошибку файла и сценарий прогона без окна (`PlayScript`, бывший `PlayState` графики). Набор фигур (`ShapeLibrary`) по-прежнему принадлежит графике: `Game2d` получает его ссылкой в `set_file`, `poll` и `update` и пишет в него фигуры сцены и выкопанную землю.
+
+- Загрузка: `set_file` (сразу, без потоков) или свой поток загрузки (`use_threads`, затем `poll` каждый кадр). Принятый мир возвращается как `Accepted { fresh, old_generation }` — по нему графика решает, перерисовать ли поле уровня с нуля или только поправить (`Demo::on_accepted`). Сломанный файл оставляет старый мир и кладёт текст ошибки в `error()`.
+- Кадр: `update(time, &mut library)` — новый снимок; по сценарию возвращает шаги логики (`PlayStep`: время, события, место героя), из них графика делает частицы.
+- Ввод и консоль: `action`, `custom_action`, `pointer`, `blast`, `release_all`, `set_paused`, `logic()`; замер «нажатие → кадр» — `input_ms()`.
+
+Картинки, детали и поле уровня грузит свой загрузчик графики (`crates/reyvec-gpu/src/loader.rs`, `demo_load.rs`), файл сцены — загрузчик мира (`crates/reyvec-scene/src/loader.rs`): потоков загрузки два. То же для 3D сделал шаг Д.3б: `Game3d` (`crates/reyvec-scene/src/game3d.rs`, путеводитель 07).
+
+**Кто кем владеет (Д.3в).** Обе игры держит программа: `GameHost { flat: Game2d, space: Game3d }` (`crates/reyvec-app/src/game_host.rs`; у редактора — в `apps/editor/src/editor/engine.rs`). Графика (`reyvec-gpu`) больше не зависит от `reyvec-scene`: она знает только договор `reyvec-frame` и розетку `GamePort` (`crates/reyvec-gpu/src/game_port.rs`), которую `GameHost` реализует. Ссылку на игру графика получает в `WindowRenderer::new`, `render` и в вызовах, где игре нужен набор фигур или камера: `set_scene_file`, `switch_scene_file`, `set_space_file(_in)`, `space_blast`, `space_walk_toggle`, `space_press`, `space_ensure_physics`, `space_walker_eye`. В кадре `Demo` спрашивает у неё `poll`, `update` и снимок (`GamePort::scene` → `Arc<Scene>`, без копии) и держит его до следующего кадра; из него берутся панели (`file_player`, `file_solids`, `physics_stats`…). Ввод, пауза, консоль, ошибки файлов, отладочный показ 3D, сигналы и числа 3D программа берёт у `GameHost` напрямую. Пример «первая комната», когда своего файла нет, даёт игра (`GamePort::example_file`). Действия игрока `Action`, сценарий `PlayScript`/`PlayInput`/`PlayStep`, `Accepted`, `SceneLoadTime` и пределы `MAX_LIGHTS`/`MAX_OBJECTS`/`MAX_PARTS` переехали в `reyvec-frame` (старые имена остались через `pub use`). Кадры без окна: `reyvec_app::render_headless(_play)` собирает `GameHost` сама; тесты графики берут такую же игру из `crates/reyvec-gpu/src/test_game.rs` (`reyvec-scene` у графики только в `[dev-dependencies]`).
+
 ### Слежка за файлом
 
 `SceneWatcher` следит за папкой (редакторы сохраняют через новый файл и переименование); текст читается, когда запись стихла на 120 мс. Файл: `--scene-file`, иначе `scenes/first-room.ron` рядом с `dist`, иначе встроенная копия без слежки.

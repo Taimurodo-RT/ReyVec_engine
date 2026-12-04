@@ -103,10 +103,10 @@ impl SdfObject {
 
 // Файл сцены (5.1) проверяет те же пределы, что у видеокарты.
 const _: () =
-    assert!(reyvec_scene::MAX_OBJECTS == MAX_OBJECTS && reyvec_scene::MAX_PARTS == MAX_BLOBS);
+    assert!(reyvec_frame::MAX_OBJECTS == MAX_OBJECTS && reyvec_frame::MAX_PARTS == MAX_BLOBS);
 
-impl From<&reyvec_scene::SceneObject> for SdfObject {
-    fn from(o: &reyvec_scene::SceneObject) -> Self {
+impl From<&reyvec_frame::SceneObject> for SdfObject {
+    fn from(o: &reyvec_frame::SceneObject) -> Self {
         Self {
             blobs: o
                 .parts

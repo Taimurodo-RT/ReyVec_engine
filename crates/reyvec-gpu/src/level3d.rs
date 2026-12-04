@@ -732,7 +732,7 @@ impl Level3d {
     /// `render` — формами SDF, плитки и бруски треугольниками или неподвижное полем.
     pub fn frame(
         &mut self,
-        scene: &reyvec_scene::Scene,
+        scene: &reyvec_frame::Scene,
         library: &ShapeLibrary,
         render: LevelRender,
     ) -> LevelFrame {
@@ -997,7 +997,7 @@ impl Level3d {
         let lights: Vec<[f32; 2]> = scene
             .lights
             .iter()
-            .filter(|l| l.kind == reyvec_scene::LightKind::Local)
+            .filter(|l| l.kind == reyvec_frame::LightKind::Local)
             .map(|l| [(l.a[0] + l.b[0]) * 0.5, (l.a[1] + l.b[1]) * 0.5])
             .collect();
         let mut glows = Vec::new();
@@ -1526,12 +1526,12 @@ impl Level3d {
 }
 
 /// Лампы уровня: ближние к `target` (середине вида) первыми — у первых двух тени.
-pub(crate) fn lamps(scene: &reyvec_scene::Scene, target: [f32; 2]) -> Vec<Lamp3> {
+pub(crate) fn lamps(scene: &reyvec_frame::Scene, target: [f32; 2]) -> Vec<Lamp3> {
     let s = LEVEL_SCALE;
     let mut lamps: Vec<(f32, Lamp3)> = scene
         .lights
         .iter()
-        .filter(|l| l.kind == reyvec_scene::LightKind::Local)
+        .filter(|l| l.kind == reyvec_frame::LightKind::Local)
         .filter_map(|l| {
             let at = [(l.a[0] + l.b[0]) * 0.5, (l.a[1] + l.b[1]) * 0.5];
             let strength = l.color.iter().copied().fold(0.0f32, f32::max);
@@ -1593,7 +1593,7 @@ pub(crate) fn camera(center: [f64; 2], zoom: f64, orbit: [f32; 2]) -> Camera3D {
 
 /// Контур бруска твёрдого на плоскости (единицы 2D), против часовой стрелки:
 /// прямоугольник или у склона четырёхугольник со скошенным верхом.
-fn solid_outline(c: &reyvec_scene::game::Collider) -> Option<Vec<[f32; 2]>> {
+fn solid_outline(c: &reyvec_frame::Collider) -> Option<Vec<[f32; 2]>> {
     let (lo, hi) = (c.aabb.min, c.aabb.max);
     if hi[0] <= lo[0] || hi[1] <= lo[1] {
         return None;
@@ -1645,7 +1645,7 @@ fn plate_placed(flat: &Flat, transform: Affine, material: u32) -> Option<Placed2
 }
 
 /// Брусок твёрдого для поля уровня: тот же контур, что у [`solid_shapes`], в метрах.
-fn solid_placed(c: &reyvec_scene::game::Collider) -> Option<Placed2> {
+fn solid_placed(c: &reyvec_frame::Collider) -> Option<Placed2> {
     let s = LEVEL_SCALE;
     let (lo, hi) = (c.aabb.min, c.aabb.max);
     let (w, h) = ((hi[0] - lo[0]) as f32, (hi[1] - lo[1]) as f32);
@@ -1671,7 +1671,7 @@ fn solid_placed(c: &reyvec_scene::game::Collider) -> Option<Placed2> {
 }
 
 /// Поле склона: верх идёт от одного верхнего угла вниз на |slope| у другого края.
-fn slope_profile(c: &reyvec_scene::game::Collider) -> Option<Profile> {
+fn slope_profile(c: &reyvec_frame::Collider) -> Option<Profile> {
     let (lo, hi) = (c.aabb.min, c.aabb.max);
     let drop = c.slope.abs().min(hi[1] - lo[1]);
     let (left_top, right_top) = if c.slope > 0.0 {
@@ -1696,7 +1696,7 @@ fn slope_profile(c: &reyvec_scene::game::Collider) -> Option<Profile> {
 const SOLID_PIECE: f32 = 2.0;
 
 /// Бруски твёрдого: коробка (длинная — кусками) или у склона выдавленный многоугольник.
-fn solid_shapes(c: &reyvec_scene::game::Collider) -> Vec<Shape3> {
+fn solid_shapes(c: &reyvec_frame::Collider) -> Vec<Shape3> {
     let s = LEVEL_SCALE;
     let (lo, hi) = (c.aabb.min, c.aabb.max);
     let (w, h) = ((hi[0] - lo[0]) as f32, (hi[1] - lo[1]) as f32);
@@ -1950,7 +1950,7 @@ fn plate(flat: &Flat, transform: Affine, front: f32) -> Option<Shape3> {
 }
 
 /// SDF-объект: плавное объединение капсул, цвет и свечение.
-fn object_shape(o: &reyvec_scene::SceneObject, z: f32) -> Option<(Shape3, [f32; 3], f32)> {
+fn object_shape(o: &reyvec_frame::SceneObject, z: f32) -> Option<(Shape3, [f32; 3], f32)> {
     if o.parts.is_empty() || o.color[3] < 0.05 {
         return None;
     }
@@ -2150,7 +2150,7 @@ mod tests {
         // A, B далеко от A, C накрывает A, D накрывает C, но не A, E далеко от всех.
         let places = [(0.0, 0.0), (5.0, 0.0), (0.6, 0.0), (1.05, 0.0), (5.0, 2.0)];
         let want_layers = [0u32, 0, 1, 2, 0];
-        let mut scene = reyvec_scene::Scene::default();
+        let mut scene = reyvec_frame::Scene::default();
         for (i, (x, y)) in places.iter().enumerate() {
             let color = Color::linear(0.2 + 0.15 * i as f32, 0.5, 0.5, 1.0);
             let id = library
@@ -2339,7 +2339,7 @@ mod tests {
         assert!(same * 100 >= hits * 97, "тот же цвет у {same} из {hits}");
         // Новый мир с тем же неподвижным (уровень загружен заново) — поле то же, без
         // запекания и без кусков.
-        let other = reyvec_scene::Scene {
+        let other = reyvec_frame::Scene {
             generation: scene.generation + 1,
             ..scene.clone()
         };
@@ -2375,7 +2375,7 @@ mod tests {
             ))
         };
         // Подвижная M, потом неподвижные B, C (накрывает B) и D (далеко от всех).
-        let scene_with = |m: f64| reyvec_scene::Scene {
+        let scene_with = |m: f64| reyvec_frame::Scene {
             generation: 1,
             items: vec![
                 SceneItem::BeginDynamic,
@@ -2385,7 +2385,7 @@ mod tests {
                 put(ids[2], 0.6),
                 put(ids[3], 5.0),
             ],
-            ..reyvec_scene::Scene::default()
+            ..reyvec_frame::Scene::default()
         };
         let mut level = Level3d::default();
         let bake_and_install = |level: &mut Level3d| {
@@ -2527,7 +2527,7 @@ mod tests {
     /// поверх камня. `tint` — оттенок камня, `swap` — трава рисуется раньше камня.
     fn stack_scene(
         library: &mut ShapeLibrary,
-    ) -> impl Fn(Color, bool) -> reyvec_scene::Scene + use<> {
+    ) -> impl Fn(Color, bool) -> reyvec_frame::Scene + use<> {
         let rect = |w: f64, h: f64| kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, w, h), 0.1);
         let mut shape = |w: f64, h: f64, r: f32| {
             library
@@ -2556,10 +2556,10 @@ mod tests {
             } else {
                 items.extend([a, b]);
             }
-            reyvec_scene::Scene {
+            reyvec_frame::Scene {
                 generation: 1,
                 items,
-                ..reyvec_scene::Scene::default()
+                ..reyvec_frame::Scene::default()
             }
         }
     }
@@ -2581,7 +2581,7 @@ mod tests {
     /// Готовое поле `level` — то же, что полное запекание сцены `scene` (байт в байт).
     fn assert_field_is_full_bake(
         level: &Level3d,
-        scene: &reyvec_scene::Scene,
+        scene: &reyvec_frame::Scene,
         library: &ShapeLibrary,
     ) {
         let mut fresh = Level3d::default();
@@ -2746,10 +2746,10 @@ mod tests {
             if let Some(t) = big_tint {
                 items.push(put(big, 0.5, 0.3, t));
             }
-            reyvec_scene::Scene {
+            reyvec_frame::Scene {
                 generation: 1,
                 items,
-                ..reyvec_scene::Scene::default()
+                ..reyvec_frame::Scene::default()
             }
         };
         // Плиту перекрашивают каждый кадр.
@@ -2818,7 +2818,7 @@ mod tests {
                 instance.tint = Color::linear(tint, 1.0, 1.0, 1.0);
                 SceneItem::Shape(instance)
             };
-            reyvec_scene::Scene {
+            reyvec_frame::Scene {
                 generation: 1,
                 items: vec![
                     put(floor, 0.0, 0.0, 1.0),
@@ -2826,7 +2826,7 @@ mod tests {
                     put(small, 0.6, 0.4, tint),
                     put(big, 0.5, 0.3, 1.0),
                 ],
-                ..reyvec_scene::Scene::default()
+                ..reyvec_frame::Scene::default()
             }
         };
         let mut level = Level3d::default();
@@ -2888,7 +2888,7 @@ mod tests {
                     .unwrap()
             })
             .collect();
-        let scene_with = |m: f64| reyvec_scene::Scene {
+        let scene_with = |m: f64| reyvec_frame::Scene {
             generation: 1,
             items: vec![
                 SceneItem::BeginDynamic,
@@ -2899,7 +2899,7 @@ mod tests {
                 SceneItem::EndDynamic,
                 SceneItem::Shape(reyvec_vector::Instance::new(ids[1], Affine::IDENTITY)),
             ],
-            ..reyvec_scene::Scene::default()
+            ..reyvec_frame::Scene::default()
         };
         let (far, under) = (scene_with(-10.0), scene_with(0.0));
         let mut level = Level3d::default();
@@ -2993,7 +2993,7 @@ mod tests {
                     .unwrap()
             })
             .collect();
-        let scene_with = |m: f64| reyvec_scene::Scene {
+        let scene_with = |m: f64| reyvec_frame::Scene {
             generation: 1,
             items: vec![
                 SceneItem::BeginDynamic,
@@ -3008,7 +3008,7 @@ mod tests {
                     Affine::translate((3.0, 0.0)),
                 )),
             ],
-            ..reyvec_scene::Scene::default()
+            ..reyvec_frame::Scene::default()
         };
         let (far, under) = (scene_with(-10.0), scene_with(0.0));
         let mut level = Level3d::default();
@@ -3072,14 +3072,14 @@ mod tests {
         let put = |id: ShapeId, x: f64, y: f64| {
             SceneItem::Shape(reyvec_vector::Instance::new(id, Affine::translate((x, y))))
         };
-        let scene_with = |crate_x: f64, barrel_x: f64| reyvec_scene::Scene {
+        let scene_with = |crate_x: f64, barrel_x: f64| reyvec_frame::Scene {
             generation: 1,
             items: vec![
                 put(floor, 0.0, 0.0),
                 put(crate_, crate_x, 0.2),
                 put(barrel, barrel_x, 0.2),
             ],
-            ..reyvec_scene::Scene::default()
+            ..reyvec_frame::Scene::default()
         };
         let bake_and_install = |level: &mut Level3d| {
             let (ticket, bake) = level.take_field_request().expect("запрос на запекание");

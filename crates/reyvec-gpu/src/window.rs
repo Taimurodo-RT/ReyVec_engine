@@ -158,6 +158,10 @@ pub struct WindowRenderer {
     scene: DemoScene,
     /// Какое сглаживание просили (видеокарта может уметь меньше).
     msaa_wanted: Msaa,
+    /// Как рисовать кадр: переключатели панели и опытов (Д.4а). Кадр применяет их сам.
+    settings: crate::RenderSettings,
+    /// Что из настроек кадр уже применил (`None` — ещё ничего, применить всё).
+    applied: Option<crate::RenderSettings>,
     /// Просили ли компактный кадр сцены (видеокарта может не уметь).
     compact_scene_wanted: bool,
     ui: Option<UiRenderer>,
@@ -200,10 +204,12 @@ pub struct WindowRenderer {
 
 impl WindowRenderer {
     /// Создаёт Vulkan, выбирает видеокарту и готовит вывод в окно размера `size` (в пикселях).
+    /// `game` — игра хозяина: в неё сразу грузятся файлы сцен из `options`.
     pub fn new(
         window: Arc<dyn WindowTarget>,
         size: [u32; 2],
         options: &RendererOptions,
+        game: &mut dyn crate::GamePort,
     ) -> Result<Self, GpuError> {
         let display = window
             .display_handle()
@@ -253,6 +259,8 @@ impl WindowRenderer {
             files: options.files.clone(),
             scene: DemoScene::default(),
             msaa_wanted: Msaa::for_adapter(ctx.adapter.kind),
+            settings: crate::RenderSettings::for_adapter(ctx.adapter.kind),
+            applied: None,
             compact_scene_wanted: true,
             ui: None,
             game_ui: None,
@@ -281,7 +289,7 @@ impl WindowRenderer {
         renderer.create_frames()?;
         renderer.resources = Some(GpuResources::new(&renderer.ctx)?);
         renderer.timer = GpuTimer::new(&renderer.ctx, FRAMES_IN_FLIGHT)?;
-        renderer.recreate_swapchain(size)?;
+        renderer.recreate_swapchain(game, size)?;
         tracing::info!(
             "Вывод в окно: {}×{}, формат {:?}, режим показа {:?}",
             renderer.extent.width,
@@ -304,6 +312,17 @@ impl WindowRenderer {
     /// Видеокарта, на которой идёт рисование.
     pub fn adapter(&self) -> &AdapterInfo {
         &self.ctx.adapter
+    }
+
+    /// Желаемые настройки кадра (что просили; что видеокарта на деле делает, отвечают
+    /// отдельные функции, например [`Self::space_rt`]).
+    pub fn settings(&self) -> &crate::RenderSettings {
+        &self.settings
+    }
+
+    /// Настройки кадра для правки: поменянное применится в начале следующего кадра.
+    pub fn settings_mut(&mut self) -> &mut crate::RenderSettings {
+        &mut self.settings
     }
 
     /// Какая сцена песочницы рисуется.
@@ -329,24 +348,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(Demo::perceptual_edges)
     }
 
-    /// Как сводить края при MSAA со следующего кадра: `true` как в редакторах (Illustrator,
-    /// браузеры), `false` физически точно (в линейном цвете).
-    pub fn set_perceptual_edges(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_perceptual_edges(on);
-        }
-    }
-
     /// Как рисуются залитые векторные фигуры.
     pub fn fill(&self) -> crate::FillMode {
         self.demo.as_ref().map_or_else(Default::default, Demo::fill)
-    }
-
-    /// Способ рисования залитых векторных фигур со следующего кадра.
-    pub fn set_fill(&mut self, fill: crate::FillMode) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_fill(fill);
-        }
     }
 
     /// Включена ли лупа векторной сцены.
@@ -402,35 +406,14 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(Demo::light_field)
     }
 
-    /// Линии фона сцены «свет» по полю из картинки (jump flooding, 4.2), а не точному.
-    pub fn set_light_field(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_light_field(on);
-        }
-    }
-
     /// Свечение и мягкий переход к белому в сцене «лампы и тени» (4.4).
     pub fn glow(&self) -> bool {
         self.demo.as_ref().is_some_and(Demo::glow)
     }
 
-    /// Включает свечение и мягкий переход к белому со следующего кадра.
-    pub fn set_glow(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_glow(on);
-        }
-    }
-
     /// Лёгкий шум при выводе против полос на плавных переходах (4.4).
     pub fn dither(&self) -> bool {
         self.demo.as_ref().is_some_and(Demo::dither)
-    }
-
-    /// Включает шум против полос со следующего кадра.
-    pub fn set_dither(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_dither(on);
-        }
     }
 
     /// Лупа векторной сцены (увеличение в 8 раз у края сердца) со следующего кадра.
@@ -489,28 +472,33 @@ impl WindowRenderer {
 
     /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
     /// ошибка, рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::scene_error`].
-    pub fn set_scene_file(&mut self, text: &str) {
+    pub fn set_scene_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
         self.files.scene = Some(text.into());
         if let Some(demo) = self.demo.as_mut() {
-            demo.set_scene_file(text, self.files.scene_dir.as_deref());
+            demo.set_scene_file(game, text, self.files.scene_dir.as_deref());
         }
     }
 
     /// Новый текст файла сцены «3D» (7.5, после сохранения файла). Если в нём ошибка,
     /// рисуется прошлая сцена, а ошибка видна в [`WindowRenderer::space_error`].
-    pub fn set_space_file(&mut self, text: &str) {
+    pub fn set_space_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
         self.files.space = Some(text.into());
         if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_file(text, self.files.space_dir.as_deref());
+            demo.set_space_file(game, text, self.files.space_dir.as_deref());
         }
     }
 
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
     /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
     /// [`WindowRenderer::set_space_file`].
-    pub fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
+    pub fn set_space_file_in(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        text: &str,
+        dir: Option<std::path::PathBuf>,
+    ) {
         self.files.space_dir = dir;
-        self.set_space_file(text);
+        self.set_space_file(game, text);
     }
 
     /// Папка, от которой считаются пути сцены «из файла» (скрипты, картинки): редактор
@@ -522,96 +510,56 @@ impl WindowRenderer {
 
     /// Другой файл сцены той же папки (N в сцене из файла, 6.13): персонаж встаёт на
     /// место из нового файла.
-    pub fn switch_scene_file(&mut self, text: &str) {
+    pub fn switch_scene_file(&mut self, game: &mut dyn crate::GamePort, text: &str) {
         self.files.scene = Some(text.into());
         if let Some(demo) = self.demo.as_mut() {
-            demo.switch_scene_file(text, self.files.scene_dir.as_deref());
-        }
-    }
-
-    /// Мышь для физики (6.13): точка в координатах сцены и держат ли кнопку захвата.
-    pub fn physics_pointer(&mut self, at: [f64; 2], held: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.physics_pointer(at, held);
-        }
-    }
-
-    /// Взрыв в точке сцены `at` (6.13).
-    pub fn physics_blast(&mut self, at: [f64; 2]) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.physics_blast(at);
+            demo.switch_scene_file(game, text, self.files.scene_dir.as_deref());
         }
     }
 
     /// Взрыв в сцене «3D» перед камерой (9.15). `None` — в сцене нет тел физики.
-    pub fn space_blast(&mut self) -> Option<usize> {
-        self.demo.as_mut().and_then(|d| d.space_blast())
+    pub fn space_blast(&mut self, game: &mut dyn crate::GamePort) -> Option<usize> {
+        self.demo.as_mut().and_then(|d| d.space_blast(game))
     }
 
     /// Человечек в сцене «3D» (9.17): встать или уйти в полёт. `Ok(true)` — ходим.
-    pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
+    pub fn space_walk_toggle(&mut self, game: &mut dyn crate::GamePort) -> Result<bool, String> {
         self.demo
             .as_mut()
-            .map_or(Ok(false), |d| d.space_walk_toggle())
-    }
-
-    /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
-    pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
-        if let Some(d) = self.demo.as_mut() {
-            d.space_walk(wish, jump);
-        }
+            .map_or(Ok(false), |d| d.space_walk_toggle(game))
     }
 
     /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
-    pub fn space_press(&mut self) -> Option<String> {
-        self.demo.as_mut().and_then(|d| d.space_press())
+    pub fn space_press(&mut self, game: &mut dyn crate::GamePort) -> Option<String> {
+        self.demo.as_mut().and_then(|d| d.space_press(game))
     }
 
-    /// Сигналы кнопок и дверей с прошлого вызова (9.17б).
-    pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
-        self.demo
-            .as_mut()
-            .map(|d| d.space_events())
-            .unwrap_or_default()
-    }
-
-    /// Отладочный показ сцены «3D» (9.19); ошибка — мир столкновений не построился.
-    pub fn space_debug(&mut self) -> Result<reyvec_scene::space_physics::SpaceDebug, String> {
+    /// Мир столкновений сцены «3D» есть (9.19, отладочный показ): сцене без тел он
+    /// строится по запросу. Сам показ хозяин берёт у игры около [`Self::space_camera`].
+    pub fn space_ensure_physics(&mut self, game: &mut dyn crate::GamePort) -> Result<(), String> {
         self.demo
             .as_mut()
             .ok_or_else(|| "сцена не готова".to_string())?
-            .space_debug()
-    }
-
-    /// Отладочный показ сцены «3D» выключен (10.2): поток логики 3D его не собирает.
-    pub fn space_debug_off(&mut self) {
-        if let Some(d) = self.demo.as_mut() {
-            d.space_debug_off();
-        }
+            .space_ensure_physics(game)
     }
 
     /// Где глаза человечка (9.17); `None` — не ходим.
-    pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
-        self.demo.as_ref().and_then(|d| d.space_walker_eye())
-    }
-
-    /// Числа физики сцены «3D» (9.15), если в ней есть тела.
-    pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
-        self.demo.as_ref().and_then(|d| d.space_physics_stats())
+    pub fn space_walker_eye(&self, game: &dyn crate::GamePort) -> Option<[f32; 3]> {
+        self.demo.as_ref().and_then(|d| d.space_walker_eye(game))
     }
 
     /// Физика сцены из файла для панели (6.13).
-    pub fn physics_stats(&self) -> Option<reyvec_scene::game::physics::PhysicsStats> {
+    pub fn physics_stats(&self) -> Option<reyvec_frame::PhysicsStats> {
         self.demo.as_ref().and_then(Demo::physics_stats)
     }
 
     /// Земля сцены из файла для панели (10.7).
-    pub fn earth_stats(&self) -> Option<reyvec_scene::EarthInfo> {
+    pub fn earth_stats(&self) -> Option<reyvec_frame::EarthInfo> {
         self.demo.as_ref().and_then(Demo::earth_stats)
     }
 
     /// Вода сцены из файла для панели (10.5).
-    pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
+    pub fn water_stats(&self) -> Option<reyvec_frame::WaterInfo> {
         self.demo.as_ref().and_then(Demo::water_stats)
     }
 
@@ -633,40 +581,12 @@ impl WindowRenderer {
         }
     }
 
-    /// Действие игрока нажато или отпущено (6.1, сцена «из файла»).
-    pub fn game_action(&mut self, action: reyvec_scene::game::Action, down: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.game_action(action, down);
-        }
-    }
-
-    /// Своё действие игры номер `i` нажато или отпущено (9.13в).
-    pub fn game_custom(&mut self, i: usize, down: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.game_custom(i, down);
-        }
-    }
-
     /// Свои действия игры сцены из файла (9.13в); без сцены — пусто.
-    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
+    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_frame::GameActionDesc>> {
         self.demo
             .as_ref()
             .map(|d| d.file_actions())
             .unwrap_or_default()
-    }
-
-    /// Всё отпущено (окно потеряло фокус).
-    pub fn release_game_input(&mut self) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.release_game_input();
-        }
-    }
-
-    /// Пауза игры (6.10б, открыто меню).
-    pub fn set_game_paused(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_game_paused(on);
-        }
     }
 
     /// Камера идёт за персонажем игрока.
@@ -687,33 +607,13 @@ impl WindowRenderer {
         (self.scene() == DemoScene::File).then(|| demo.particle_stats())
     }
 
-    /// Новые события игры с прошлого вызова: по ним играет звук.
-    pub fn take_game_events(&mut self) -> Vec<reyvec_scene::GameEvent> {
-        self.demo
-            .as_mut()
-            .map(Demo::take_game_events)
-            .unwrap_or_default()
-    }
-
-    /// Включает фонтан частиц для замера.
-    pub fn set_fountain(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_fountain(on);
-        }
-    }
-
-    /// Персонаж игрока и задержки ввода.
-    pub fn player_stats(&self) -> Option<crate::PlayerStats> {
-        self.demo.as_ref().and_then(Demo::player_stats)
-    }
-
-    /// Поток логики сцены из файла (для консоли разработчика, 6.11).
-    pub fn scene_logic(&self) -> Option<&reyvec_scene::SceneLogic> {
-        self.demo.as_ref().and_then(Demo::scene_logic)
+    /// Герой сцены из файла в рисуемом кадре.
+    pub fn file_player(&self) -> Option<reyvec_frame::PlayerView> {
+        self.demo.as_ref().and_then(Demo::file_player)
     }
 
     /// Твёрдое сцены из файла в рисуемом кадре.
-    pub fn file_solids(&self) -> &[reyvec_scene::game::Collider] {
+    pub fn file_solids(&self) -> &[reyvec_frame::Collider] {
         self.demo.as_ref().map_or(&[], Demo::file_solids)
     }
 
@@ -724,32 +624,13 @@ impl WindowRenderer {
     }
 
     /// Цели и враги сцены из файла в рисуемом кадре (И.9).
-    pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
+    pub fn file_targets(&self) -> &[reyvec_frame::TargetView] {
         self.demo.as_ref().map_or(&[], Demo::file_targets)
     }
 
     /// Скрипты сцены из файла (6.9).
-    pub fn script_info(&self) -> Option<reyvec_scene::ScriptInfo> {
+    pub fn script_info(&self) -> Option<reyvec_frame::ScriptInfo> {
         self.demo.as_ref().and_then(Demo::script_info)
-    }
-
-    /// Логика сцены из файла: сколько шагов сделано и среднее время шага, мс.
-    pub fn logic_stats(&self) -> Option<(u64, f64)> {
-        self.demo.as_ref().and_then(Demo::logic_stats)
-    }
-
-    /// Ошибка в последнем сохранении файла сцены.
-    pub fn scene_error(&self) -> Option<String> {
-        self.demo
-            .as_ref()
-            .and_then(|d| d.scene_error().map(ToOwned::to_owned))
-    }
-
-    /// Ошибка в последнем сохранении файла сцены «3D».
-    pub fn space_error(&self) -> Option<String> {
-        self.demo
-            .as_ref()
-            .and_then(|d| d.space_error().map(ToOwned::to_owned))
     }
 
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя (`ui` у `Screen`) и размер картинки.
@@ -820,13 +701,6 @@ impl WindowRenderer {
         }
     }
 
-    /// Считать ли значки над моделями сцены «3D» (И.9б) со следующего кадра.
-    pub fn set_space_marks(&mut self, on: bool) {
-        if let Some(d) = self.demo.as_mut() {
-            d.set_space_marks(on);
-        }
-    }
-
     /// Значки над моделями сцены «3D» в последнем кадре (И.9б): где точка над каждой
     /// моделью на экране и видна ли она из камеры. Пусто вне сцены «3D».
     pub fn space_marks(&self) -> &[crate::SpaceMark] {
@@ -864,13 +738,6 @@ impl WindowRenderer {
         self.demo.as_ref().map_or((false, false), Demo::space_field)
     }
 
-    /// Включает или выключает запечённое поле сцены «3D» со следующего кадра.
-    pub fn set_space_field(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_field(on);
-        }
-    }
-
     /// Затенение в углах из поля (7.10г): включено ли и можно ли.
     pub fn space_ao_field(&self) -> (bool, bool) {
         self.demo
@@ -878,42 +745,14 @@ impl WindowRenderer {
             .map_or((false, false), Demo::space_ao_field)
     }
 
-    /// Дальние пробы затенения в углах берут число поля вместо расчёта форм.
-    pub fn set_space_ao_field(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_ao_field(on);
-        }
-    }
-
-    /// Включает или выключает сглаживание краёв форм сцены «3D» со следующего кадра.
-    pub fn set_space_smooth(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_smooth(on);
-        }
-    }
-
     /// Режим 3D «треугольники» (8.20б).
     pub fn space_triangles(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.space_triangles())
     }
 
-    /// Включает и выключает режим «треугольники» со следующего кадра.
-    pub fn set_space_triangles(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_triangles(on);
-        }
-    }
-
     /// Сглаживание 3D по картинке вместо лучей краёв (8.12а).
     pub fn post_aa(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.post_aa())
-    }
-
-    /// Включает и выключает сглаживание 3D по картинке со следующего кадра.
-    pub fn set_post_aa(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_post_aa(on);
-        }
     }
 
     /// Счётчики лучей 3D (7.18д2): включены ли и умеет ли видеокарта.
@@ -930,23 +769,9 @@ impl WindowRenderer {
             .map_or(crate::EdgeProbe::Off, |d| d.edge_probe())
     }
 
-    /// Выбирает, что проход «края 3D» пропускает для замера (со следующего кадра).
-    pub fn set_edge_probe(&mut self, probe: crate::EdgeProbe) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_edge_probe(probe);
-        }
-    }
-
     /// Складки без доп. лучей в «краях 3D» (8.2).
     pub fn edge_creases(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.edge_creases())
-    }
-
-    /// Включает и выключает складки без доп. лучей.
-    pub fn set_edge_creases(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_edge_creases(on);
-        }
     }
 
     /// Точные тени краёв только у границы тени (8.2б).
@@ -954,23 +779,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.edge_shadow_reuse())
     }
 
-    /// Включает и выключает 8.2б.
-    pub fn set_edge_shadow_reuse(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_edge_shadow_reuse(on);
-        }
-    }
-
     /// Края: два луча вдали (8.11б).
     pub fn edge_far(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.edge_far())
-    }
-
-    /// Включает и выключает 8.11б.
-    pub fn set_edge_far(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_edge_far(on);
-        }
     }
 
     /// Тени моделей от кирпичей поля (8.15): включено ли.
@@ -978,35 +789,14 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| !d.plane_shadows())
     }
 
-    /// Включает тени моделей от кирпичей поля (выключено — от плоскостей граней).
-    pub fn set_brick_shadows(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_plane_shadows(!on);
-        }
-    }
-
     /// Длинный шаг в пустоте (7.18д4): включён ли.
     pub fn space_free(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.space_free())
     }
 
-    /// Включает или выключает длинный шаг в пустоте со следующего кадра.
-    pub fn set_space_free(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_free(on);
-        }
-    }
-
     /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет, иначе включены ли.
     pub fn space_rt(&self) -> Option<bool> {
         self.demo.as_ref().and_then(|d| d.space_rt())
-    }
-
-    /// Включает или выключает тени через RT-ядра со следующего кадра.
-    pub fn set_space_rt(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_rt(on);
-        }
     }
 
     /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, размер картинки (номер в
@@ -1017,23 +807,9 @@ impl WindowRenderer {
             .map_or((false, 0, false), |d| d.tensor_bench())
     }
 
-    /// Включает или выключает замер фильтра и выбирает размер картинки.
-    pub fn set_tensor_bench(&mut self, on: bool, size: usize) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_tensor_bench(on, size);
-        }
-    }
-
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3): включены ли.
     pub fn shadow_reuse(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.shadow_reuse())
-    }
-
-    /// Включает или выключает тени из прошлого кадра со следующего кадра.
-    pub fn set_shadow_reuse(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_shadow_reuse(on);
-        }
     }
 
     /// Кэш солнца (опыт Р2): `None` — не умеет, иначе включён ли.
@@ -1041,23 +817,9 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(|d| d.sun_cache())
     }
 
-    /// Включает или выключает кэш солнца со следующего кадра.
-    pub fn set_sun_cache(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_sun_cache(on);
-        }
-    }
-
     /// Сетка отсева по плотным коробкам предметов (8.8а): включена ли.
     pub fn space_boxes(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.space_boxes())
-    }
-
-    /// Сетка отсева по коробкам (`true`) или по шарам, как до 8.8а, со следующего кадра.
-    pub fn set_space_boxes(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_boxes(on);
-        }
     }
 
     /// Отражения у блестящих материалов сцены «3D» (Л1): включены ли.
@@ -1065,23 +827,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.reflections())
     }
 
-    /// Включает и выключает отражения (Л1).
-    pub fn set_reflections(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_reflections(on);
-        }
-    }
-
     /// Эталон 3D (трассировка путей с накоплением): включён ли.
     pub fn path_ref(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.path_ref())
-    }
-
-    /// Включает и выключает эталон 3D.
-    pub fn set_path_ref(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_ref(on);
-        }
     }
 
     /// Режим «качество» (трассировка путей каждый кадр): включён ли.
@@ -1089,23 +837,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.path_live())
     }
 
-    /// Включает и выключает режим «качество».
-    pub fn set_path_live(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_live(on);
-        }
-    }
-
     /// ReSTIR GI режима «качество»: включён ли.
     pub fn path_gi(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.path_gi())
-    }
-
-    /// Включает и выключает ReSTIR GI режима «качество».
-    pub fn set_path_gi(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_gi(on);
-        }
     }
 
     /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
@@ -1113,23 +847,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.path_gi_quarter())
     }
 
-    /// Включает и выключает отскок ReSTIR GI у одного пикселя из 4.
-    pub fn set_path_gi_quarter(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_gi_quarter(on);
-        }
-    }
-
     /// Кэш света режима «качество»: включён ли.
     pub fn path_cache(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.path_cache())
-    }
-
-    /// Включает и выключает кэш света режима «качество».
-    pub fn set_path_cache(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_cache(on);
-        }
     }
 
     /// Шумодав режима «качество»: включён ли.
@@ -1137,23 +857,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.path_denoise())
     }
 
-    /// Включает и выключает шумодав режима «качество».
-    pub fn set_path_denoise(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_denoise(on);
-        }
-    }
-
     /// ReSTIR DI в режиме «качество»: включён ли.
     pub fn path_restir(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.path_restir())
-    }
-
-    /// Включает и выключает ReSTIR DI.
-    pub fn set_path_restir(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_path_restir(on);
-        }
     }
 
     /// Сколько кадров накопил эталон 3D; `None` — выключен.
@@ -1166,34 +872,9 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.glossy())
     }
 
-    /// Включает и выключает размытые отражения (Л2).
-    pub fn set_glossy(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_glossy(on);
-        }
-    }
-
     /// Шаг луча отсеивает предметы и по коробке (М.1в): включено ли.
     pub fn space_object_boxes(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.space_object_boxes())
-    }
-
-    /// Коробки предметов в шаге луча (`true`) или только шары, как до М.1в.
-    pub fn set_space_object_boxes(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_object_boxes(on);
-        }
-    }
-
-    /// Включает или выключает счётчики лучей 3D со следующего кадра (при первом включении
-    /// собираются шейдеры со счётчиками). Ошибка пишется в журнал, счётчики остаются
-    /// выключенными.
-    pub fn set_space_counters(&mut self, on: bool) {
-        if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_ref())
-            && let Err(e) = demo.set_space_counters(&self.ctx, res, &self.shaders, on)
-        {
-            tracing::error!("счётчики лучей 3D не включились: {e}");
-        }
     }
 
     /// Выдавливание через поле слоя в сцене «3D» (опыт 7.18б): включено ли и есть ли в
@@ -1204,23 +885,9 @@ impl WindowRenderer {
             .map_or((false, false), Demo::space_extrude_field)
     }
 
-    /// Включает или выключает выдавливание через поле слоя со следующего кадра.
-    pub fn set_space_extrude_field(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_extrude_field(on);
-        }
-    }
-
     /// 2.5D-вид уровня из файла (7.9): включён ли.
     pub fn level_view(&self) -> bool {
         self.demo.as_ref().is_some_and(Demo::level_view)
-    }
-
-    /// Включает или выключает 2.5D-вид уровня со следующего кадра. Игра не меняется.
-    pub fn set_level_view(&mut self, on: bool) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_level_view(on);
-        }
     }
 
     /// Облёт 2.5D-вида мышью: ещё `yaw` градусов влево-вправо и `pitch` вверх-вниз.
@@ -1244,13 +911,6 @@ impl WindowRenderer {
             .map_or_else(Default::default, Demo::level_field_status)
     }
 
-    /// Меняет способ рисования 2.5D-вида со следующего кадра.
-    pub fn set_level_render(&mut self, render: crate::LevelRender) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_level_render(render);
-        }
-    }
-
     /// Возвращает 2.5D-вид из облёта к обычному.
     pub fn reset_level_orbit(&mut self) {
         if let Some(demo) = self.demo.as_mut() {
@@ -1263,13 +923,6 @@ impl WindowRenderer {
         self.demo
             .as_ref()
             .map_or_else(Default::default, Demo::space_scale)
-    }
-
-    /// Меняет разрешение сцены «3D» со следующего кадра.
-    pub fn set_space_scale(&mut self, scale: crate::SpaceScale) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space_scale(scale);
-        }
     }
 
     /// Лучи сцены «3D» вычислительным шейдером: попросил ли файл и шли ли так лучи.
@@ -1403,8 +1056,26 @@ impl WindowRenderer {
 
     /// Рисует один кадр. `size`: текущий размер окна в пикселях, `time`: секунды с запуска,
     /// `ui`: панель egui поверх кадра (если есть).
+    /// Применяет поменявшиеся настройки кадра ([`Self::settings_mut`]).
+    fn apply_settings(&mut self) {
+        if self.applied.as_ref() == Some(&self.settings) {
+            return;
+        }
+        if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_ref()) {
+            demo.apply_settings(
+                &self.settings,
+                self.applied.as_ref(),
+                &self.ctx,
+                res,
+                &self.shaders,
+            );
+            self.applied = Some(self.settings);
+        }
+    }
+
     pub fn render(
         &mut self,
+        game: &mut dyn crate::GamePort,
         size: [u32; 2],
         time: f32,
         ui: Option<UiFrame>,
@@ -1418,9 +1089,10 @@ impl WindowRenderer {
         if size[0] == 0 || size[1] == 0 {
             return Ok(FrameStatus::Skipped);
         }
-        if self.needs_recreate && !self.recreate_swapchain(size)? {
+        if self.needs_recreate && !self.recreate_swapchain(game, size)? {
             return Ok(FrameStatus::Skipped);
         }
+        self.apply_settings();
         let changed = self.shaders.poll();
         if !changed.is_empty()
             && let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_ref())
@@ -1563,7 +1235,7 @@ impl WindowRenderer {
             // уровень грузится в фоне, кадр готовится: загрузка не встаёт.
             let scene_frozen = view_rect.is_some()
                 && self.backdrop.is_some()
-                && !self.demo.as_ref().is_some_and(|d| d.loading_busy());
+                && !self.demo.as_ref().is_some_and(|d| d.loading_busy(game));
             if let (Some(demo), Some(res)) = (self.demo.as_mut(), self.resources.as_mut()) {
                 let data = (!scene_frozen).then(|| {
                     demo.prepare(
@@ -1574,6 +1246,7 @@ impl WindowRenderer {
                         time,
                         shader_error,
                         self.scene,
+                        game,
                     )
                 });
                 let demo = &*demo;
@@ -1795,7 +1468,11 @@ impl WindowRenderer {
     }
 
     /// Пересоздаёт swapchain под текущий размер окна. `false`, если окно свёрнуто.
-    fn recreate_swapchain(&mut self, size: [u32; 2]) -> Result<bool, GpuError> {
+    fn recreate_swapchain(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        size: [u32; 2],
+    ) -> Result<bool, GpuError> {
         let pd = self.ctx.physical;
         // SAFETY: поверхность и видеокарта из одного экземпляра.
         let (caps, formats, modes) = unsafe {
@@ -1929,10 +1606,13 @@ impl WindowRenderer {
                         format.format,
                         FRAMES_IN_FLIGHT,
                         &self.files,
+                        game,
                     )?);
                     if let Some(demo) = self.demo.as_mut() {
-                        demo.use_threads();
+                        demo.use_threads(game);
                     }
+                    // Новый кадр: настройки применятся все в начале рисования.
+                    self.applied = None;
                     self.ui = Some(UiRenderer::new(
                         &self.ctx,
                         res,

@@ -23,6 +23,7 @@ reyvec-text = { path = "crates/reyvec-text" }
 reyvec-sdf = { path = "crates/reyvec-sdf" }
 reyvec-scene = { path = "crates/reyvec-scene" }
 reyvec-game = { path = "crates/reyvec-game" }
+reyvec-physics = { path = "crates/reyvec-physics" }
 reyvec-audio = { path = "crates/reyvec-audio" }
 reyvec-script = { path = "crates/reyvec-script" }
 reyvec-ui = { path = "crates/reyvec-ui" }

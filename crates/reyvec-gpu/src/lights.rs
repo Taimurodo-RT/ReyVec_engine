@@ -100,14 +100,14 @@ impl Light {
 }
 
 // Файл сцены (5.1) проверяет то же число источников, что берёт видеокарта.
-const _: () = assert!(reyvec_scene::MAX_LIGHTS == MAX_LIGHTS);
+const _: () = assert!(reyvec_frame::MAX_LIGHTS == MAX_LIGHTS);
 
-impl From<&reyvec_scene::SceneLight> for Light {
-    fn from(l: &reyvec_scene::SceneLight) -> Self {
+impl From<&reyvec_frame::SceneLight> for Light {
+    fn from(l: &reyvec_frame::SceneLight) -> Self {
         Self {
             kind: match l.kind {
-                reyvec_scene::LightKind::Local => LightKind::Local,
-                reyvec_scene::LightKind::Directional => LightKind::Directional,
+                reyvec_frame::LightKind::Local => LightKind::Local,
+                reyvec_frame::LightKind::Directional => LightKind::Directional,
             },
             a: l.a,
             b: l.b,

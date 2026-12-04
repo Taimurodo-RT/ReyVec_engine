@@ -18,7 +18,7 @@ reyvec-ui.workspace = true
 reyvec-sdf.workspace = true
 reyvec-terrain.workspace = true
 glam.workspace = true
-reyvec-scene.workspace = true
+reyvec-frame.workspace = true
 ash.workspace = true
 ash-window.workspace = true
 gpu-allocator.workspace = true
@@ -28,6 +28,10 @@ thiserror.workspace = true
 tracy-client.workspace = true
 tracy-client-sys.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+reyvec-scene.workspace = true
+kurbo.workspace = true
 
 [lints]
 workspace = true

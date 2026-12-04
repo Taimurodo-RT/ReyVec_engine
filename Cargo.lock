@@ -3450,6 +3450,7 @@ dependencies = [
  "png",
  "resvg",
  "reyvec-audio",
+ "reyvec-frame",
  "reyvec-gpu",
  "reyvec-scene",
  "reyvec-script",
@@ -3531,6 +3532,7 @@ dependencies = [
  "rapier2d",
  "rapier3d",
  "reyvec-frame",
+ "reyvec-physics",
  "ron",
  "serde",
 ]
@@ -3544,8 +3546,10 @@ dependencies = [
  "egui",
  "glam 0.30.10",
  "gpu-allocator",
+ "kurbo",
  "notify",
  "raw-window-handle",
+ "reyvec-frame",
  "reyvec-motif",
  "reyvec-scene",
  "reyvec-sdf",
@@ -3569,6 +3573,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "reyvec-physics"
+version = "0.1.0"
+dependencies = [
+ "rapier2d",
+ "rapier3d",
+ "reyvec-frame",
 ]
 
 [[package]]

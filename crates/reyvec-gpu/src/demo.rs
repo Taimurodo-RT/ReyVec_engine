@@ -331,7 +331,7 @@ pub struct UserFiles {
     /// Текст файла сцены (RON) для сцены «из файла». Без него — пример «первая комната».
     pub scene: Option<std::sync::Arc<str>>,
     /// Папка файла сцены: от неё считаются пути к рисункам SVG и файлам Motif в сцене.
-    /// Для встроенного примера не нужна (берётся `reyvec_scene::EXAMPLE_DIR`).
+    /// Для встроенного примера не нужна (её даёт игра, [`crate::GamePort::example_file`]).
     pub scene_dir: Option<std::path::PathBuf>,
     /// Текст файла объёмной сцены «3D» (RON, этап 7.5). Без него — пример `scenes/3d/space.ron`.
     pub space: Option<std::sync::Arc<str>>,
@@ -342,19 +342,23 @@ pub struct UserFiles {
 
 impl UserFiles {
     /// Текст сцены «из файла» и папка, от которой считать пути в нём.
-    pub fn scene_text(&self) -> (&str, Option<&std::path::Path>) {
+    /// Своего файла нет — пример игры (`game`, обычно «первая комната»).
+    pub fn scene_text<'a>(
+        &'a self,
+        game: &dyn crate::GamePort,
+    ) -> (&'a str, Option<&'a std::path::Path>) {
         match &self.scene {
             Some(text) => (text, self.scene_dir.as_deref()),
-            None => (
-                reyvec_scene::EXAMPLE,
-                Some(std::path::Path::new(reyvec_scene::EXAMPLE_DIR)),
-            ),
+            None => {
+                let (text, dir) = game.example_file();
+                (text, Some(dir))
+            }
         }
     }
 }
 
 /// Отладочный показ 3D берёт тела не дальше стольких метров от камеры (9.19).
-const SPACE_DEBUG_RADIUS: f32 = 25.0;
+pub const SPACE_DEBUG_RADIUS: f32 = 25.0;
 
 /// Взрыв Y (10.17): как далеко взгляд ищет землю, радиус и глубина воронки, м.
 const BLAST_REACH: f32 = 120.0;
@@ -766,10 +770,113 @@ struct LevelPatch {
     images: Vec<(vk::Image, Vec<vk::BufferImageCopy>)>,
 }
 
-pub(crate) struct Demo {
+/// Проход «2.5D-вид уровня» (Д.4б): уровень из файла объёмом.
+pub(crate) struct Level25dPass {
+    /// 2.5D-вид уровня из файла (7.9): та же игра, нарисованная объёмом.
+    level_view: bool,
+    /// Облёт 2.5D-вида: влево-вправо и вверх-вниз от обычного вида, градусы.
+    level_orbit: [f32; 2],
+    /// Как рисуется 2.5D-вид: формами SDF или треугольниками (7.9б).
+    level_render: crate::level3d::LevelRender,
+    level: crate::level3d::Level3d,
+    /// Картинки полей уровня (7.18в) по номеру запроса: значения и номера материалов.
+    /// Остаются только у готового поля, остальные удаляются (отложенно).
+    level_field_textures: Vec<(u64, [TextureId; 2])>,
+    /// Куски поля уровня, перепечённые в этом кадре (7.18г): буфер-источник (удаляется,
+    /// когда видеокарта закончит кадр) и области копий в обе картинки поля.
+    level_patch: Option<LevelPatch>,
+    /// Принят другой уровень, а кадры ещё рисуют прежний (поток логики берёт новый мир на
+    /// следующем шаге): поле сбрасывается на первом снимке нового мира, а не печёт прежний.
+    /// Здесь — номер прежнего мира.
+    level_clear_from: Option<u64>,
+    /// Правка снимка мира перед 2.5D-видом (тесты перепекания поля 7.18г).
+    #[cfg(test)]
+    level_edit: Option<fn(&mut reyvec_frame::Scene)>,
+    /// Поле уровня считается до перебора объектов (7.18д3); `false` — как раньше, в общем
+    /// переборе (только для сравнения в тестах).
+    level_field_apart: bool,
+}
+
+/// Проход «частицы» (Д.4б): частицы сцены из файла и фонтан.
+pub(crate) struct ParticlesPass {
+    /// Частицы (6.6): кольцо на видеокарте, расчёт и рисование, шаги расчёта этого кадра.
+    particles: crate::particles::ParticleSystem,
+    particle_update: vk::Pipeline,
+    particle_draw: vk::Pipeline,
+    /// Светящиеся частицы (искры) поверх освещённого кадра, в проходе «вывод».
+    particle_glow: vk::Pipeline,
+    particle_steps: Vec<crate::particles::ParticleFrame>,
+    /// Препятствий для частиц у экрана в последнем кадре и сколько не влезло (9.5).
+    particle_obstacles: (u32, u32),
+    /// Новые частицы по шагам логики, пока мир шагает по сценарию без окна.
+    particle_queue: Vec<(f64, f32, Vec<crate::particles::Particle>)>,
+    /// Фонтан для замера скорости частиц (около 100 000 живых).
+    fountain: bool,
+    /// Время прошлого кадра с частицами (в окне шаг расчёта — время между кадрами).
+    particle_time: Option<f64>,
+}
+
+/// Проход «свет 2D» (Д.4б): поле расстояний, лампы, тени, свечение.
+pub(crate) struct Light2dPass {
+    /// Поле расстояний сцены «свет» (4.2): маска теней и проходы jump flooding.
+    field: FieldPipelines,
+    /// Линии фона сцены «свет» по полю из картинки (jump flooding), а не точному.
+    light_field: bool,
+    /// Во сколько раз поле расстояний меньше кадра по каждой стороне (по видеокарте).
+    field_downscale: u32,
+    /// Свет сцены «лампы и тени» (4.3): проход «свет» и источники каждого кадра.
+    light: vk::Pipeline,
+    light_buffers: Vec<BufferId>,
+    /// Объекты из SDF (4.5): в кадр сцены и в маску теней; буферы объектов и частей.
+    object: vk::Pipeline,
+    object_mask: vk::Pipeline,
+    object_buffers: Vec<BufferId>,
+    /// Свечение ярких мест (4.4): шаги вниз и вверх по цепочке уменьшенных картинок.
+    bloom_down: vk::Pipeline,
+    bloom_up: vk::Pipeline,
+    /// Свечение и мягкий переход к белому в сцене «лампы и тени».
+    glow: bool,
+    /// Лёгкий шум при выводе против полос на плавных переходах.
+    dither: bool,
+}
+
+/// Проход «вектор 2D» (Д.4б): векторные фигуры, заливка, камера векторных сцен.
+pub(crate) struct Vector2dPass {
+    vector: VectorRenderer,
+    vector_demo: VectorDemo,
+    /// Время процессора на подготовку векторного кадра, мс (сглаженное).
+    vector_cpu: VectorCpu,
+    /// Векторных фигур и блоков текста в последнем кадре и сколько из них нарисовано
+    /// (остальные за краем экрана).
+    vector_items: usize,
+    vector_drawn: usize,
+    /// Сводить MSAA «как в редакторах» (в цвете экрана), а не в линейном цвете.
+    perceptual_edges: bool,
+    /// Формат трафарета прохода сцены (нужен заливке через трафарет).
+    stencil_format: vk::Format,
+    /// Камера векторных сцен (сдвиг и приближение). Лупа — одно её положение.
+    camera: reyvec_vector::Camera2D,
+}
+
+/// Простые сцены песочницы (Д.4б): треугольник, SDF-фигуры, спрайты.
+pub(crate) struct BasicScenes {
     triangle: vk::Pipeline,
     /// Сцена «свет»: SDF-фигуры одним треугольником на весь экран (`sdf_demo.slang`).
     sdf: vk::Pipeline,
+    sprites: vk::Pipeline,
+    checker: TextureId,
+    /// Какой вариант шахматки сейчас загружен (меняется каждые 2 секунды).
+    checker_phase: u32,
+    disk: TextureId,
+    /// Белая точка 1×1: из неё рисуются одноцветные прямоугольники (рамка ошибки шейдера).
+    white: TextureId,
+    /// Свой буфер спрайтов на каждый кадр в работе: пока видеокарта читает один,
+    /// процессор пишет в другой.
+    instance_buffers: Vec<BufferId>,
+}
+
+/// Проход «3D» (Д.4б): лучи, треугольники, края, тени, отражения, эталон путей и всё, что к ним.
+pub(crate) struct Space3dPass {
     /// Сцена «3D» (7.3): шагание лучей в буфер геометрии (`raymarch.slang`)…
     space_march: vk::Pipeline,
     /// Полигональные модели сцены «3D» (7.6ж, `mesh3d.slang`) в свой буфер геометрии.
@@ -875,9 +982,6 @@ pub(crate) struct Demo {
     space_denoise: vk::Pipeline,
     /// Счётчики лучей 3D включены (флажок на панели, 7.18д2).
     space_counters_on: bool,
-    /// Поле уровня считается до перебора объектов (7.18д3); `false` — как раньше, в общем
-    /// переборе (только для сравнения в тестах).
-    level_field_apart: bool,
     /// Длинный шаг в пустоте (7.18д4, флажок на панели).
     space_free: bool,
     /// Сетка отсева по плотным коробкам (8.8а, флажок на панели).
@@ -957,26 +1061,6 @@ pub(crate) struct Demo {
     /// в картинку [`SPACE_COLOR_FORMAT`] (`space_shade_small`), а «сцена» растягивает её
     /// на весь кадр (`raymarch_upscale.slang`).
     space_scale: SpaceScale,
-    /// 2.5D-вид уровня из файла (7.9): та же игра, нарисованная объёмом.
-    level_view: bool,
-    /// Облёт 2.5D-вида: влево-вправо и вверх-вниз от обычного вида, градусы.
-    level_orbit: [f32; 2],
-    /// Как рисуется 2.5D-вид: формами SDF или треугольниками (7.9б).
-    level_render: crate::level3d::LevelRender,
-    level: crate::level3d::Level3d,
-    /// Картинки полей уровня (7.18в) по номеру запроса: значения и номера материалов.
-    /// Остаются только у готового поля, остальные удаляются (отложенно).
-    level_field_textures: Vec<(u64, [TextureId; 2])>,
-    /// Куски поля уровня, перепечённые в этом кадре (7.18г): буфер-источник (удаляется,
-    /// когда видеокарта закончит кадр) и области копий в обе картинки поля.
-    level_patch: Option<LevelPatch>,
-    /// Принят другой уровень, а кадры ещё рисуют прежний (поток логики берёт новый мир на
-    /// следующем шаге): поле сбрасывается на первом снимке нового мира, а не печёт прежний.
-    /// Здесь — номер прежнего мира.
-    level_clear_from: Option<u64>,
-    /// Правка снимка мира перед 2.5D-видом (тесты перепекания поля 7.18г).
-    #[cfg(test)]
-    level_edit: Option<fn(&mut reyvec_scene::Scene)>,
     space_shade_small: vk::Pipeline,
     space_upscale: vk::Pipeline,
     /// Тот же шейдер растяжения, но прямо в окно (формат окна, без MSAA): кадр, где нет
@@ -998,110 +1082,40 @@ pub(crate) struct Demo {
     /// Счётчики последнего кадра сцены «3D» или 2.5D-вида (7.18б); `None` — кадр был
     /// не объёмный.
     space_stats: Option<SpaceStats>,
-    /// Поле расстояний сцены «свет» (4.2): маска теней и проходы jump flooding.
-    field: FieldPipelines,
-    /// Линии фона сцены «свет» по полю из картинки (jump flooding), а не точному.
-    light_field: bool,
-    /// Во сколько раз поле расстояний меньше кадра по каждой стороне (по видеокарте).
-    field_downscale: u32,
-    /// Свет сцены «лампы и тени» (4.3): проход «свет» и источники каждого кадра.
-    light: vk::Pipeline,
-    light_buffers: Vec<BufferId>,
-    /// Объекты из SDF (4.5): в кадр сцены и в маску теней; буферы объектов и частей.
-    object: vk::Pipeline,
-    object_mask: vk::Pipeline,
-    object_buffers: Vec<BufferId>,
     /// Сцена «3D» (7.2): список слов сцены на каждый кадр в работе.
     space_buffers: Vec<BufferId>,
+    /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
+    /// последнего сохранения файла (если была).
+    space: reyvec_sdf::SpaceScene,
+}
+
+pub(crate) struct Demo {
     blob_buffers: Vec<BufferId>,
-    /// Свечение ярких мест (4.4): шаги вниз и вверх по цепочке уменьшенных картинок.
-    bloom_down: vk::Pipeline,
-    bloom_up: vk::Pipeline,
-    /// Свечение и мягкий переход к белому в сцене «лампы и тени».
-    glow: bool,
-    /// Лёгкий шум при выводе против полос на плавных переходах.
-    dither: bool,
-    sprites: vk::Pipeline,
-    /// Частицы (6.6): кольцо на видеокарте, расчёт и рисование, шаги расчёта этого кадра.
-    particles: crate::particles::ParticleSystem,
-    particle_update: vk::Pipeline,
-    particle_draw: vk::Pipeline,
-    /// Светящиеся частицы (искры) поверх освещённого кадра, в проходе «вывод».
-    particle_glow: vk::Pipeline,
-    particle_steps: Vec<crate::particles::ParticleFrame>,
-    /// Препятствий для частиц у экрана в последнем кадре и сколько не влезло (9.5).
-    particle_obstacles: (u32, u32),
-    /// Новые частицы по шагам логики, пока мир шагает по сценарию без окна.
-    particle_queue: Vec<(f64, f32, Vec<crate::particles::Particle>)>,
-    /// Последний шаг логики, события которого уже дали частицы.
-    seen_event_step: u64,
-    /// Новые события игры, которые ещё не забрал звук (6.7).
-    fresh_events: Vec<reyvec_scene::GameEvent>,
-    /// Фонтан для замера скорости частиц (около 100 000 живых).
-    fountain: bool,
-    /// Время прошлого кадра с частицами (в окне шаг расчёта — время между кадрами).
-    particle_time: Option<f64>,
+    /// Докуда частицы прочитали события игры (у звука свой счёт в программе, Д.6).
+    event_cursor: reyvec_frame::EventCursor,
     /// Копирует кадр сцены в окно; зависит от формата окна.
     present: vk::Pipeline,
     /// Сводит картинку MSAA в обычный кадр сцены.
     resolve: vk::Pipeline,
     /// Формат картинки, в которую выводится кадр (окно или картинка теста).
     format: vk::Format,
-    checker: TextureId,
-    /// Какой вариант шахматки сейчас загружен (меняется каждые 2 секунды).
-    checker_phase: u32,
-    disk: TextureId,
-    /// Белая точка 1×1: из неё рисуются одноцветные прямоугольники (рамка ошибки шейдера).
-    white: TextureId,
-    /// Свой буфер спрайтов на каждый кадр в работе: пока видеокарта читает один,
-    /// процессор пишет в другой.
-    instance_buffers: Vec<BufferId>,
-    vector: VectorRenderer,
-    vector_demo: VectorDemo,
     /// Копирования новых фигур на видеокарту в начале этого кадра.
     uploads: Uploads,
     /// Сглаживание, под которое собраны конвейеры сцены.
     msaa: Msaa,
     /// Какие числа точек на пиксель видеокарта умеет для кадра сцены.
     msaa_counts: vk::SampleCountFlags,
-    /// Сводить MSAA «как в редакторах» (в цвете экрана), а не в линейном цвете.
-    perceptual_edges: bool,
-    /// Формат трафарета прохода сцены (нужен заливке через трафарет).
-    stencil_format: vk::Format,
     /// Формат кадра сцены: компактный ([`COMPACT_SCENE_FORMAT`]) или [`LAYER_FORMAT`].
     scene_format: vk::Format,
     /// Видеокарта умеет компактный кадр сцены ([`pick_scene_format`]).
     compact_supported: bool,
-    /// Камера векторных сцен (сдвиг и приближение). Лупа — одно её положение.
-    camera: reyvec_vector::Camera2D,
-    /// Время процессора на подготовку векторного кадра, мс (сглаженное).
-    vector_cpu: VectorCpu,
-    /// Векторных фигур и блоков текста в последнем кадре и сколько из них нарисовано
-    /// (остальные за краем экрана).
-    vector_items: usize,
-    vector_drawn: usize,
-    /// Сцена «из файла» (5.1): последняя сцена, которая прочиталась без ошибок, готовые
-    /// формы её фигур и ошибка последнего сохранения файла (если была).
-    file_scene: reyvec_scene::Scene,
+    /// Игра сцены «из файла» (5.1, Д.3а): файл, мир, поток логики, последний снимок.
+    /// Последний снимок 2D-мира (Д.3в): игрой владеет хозяин, кадр берёт снимок у неё.
+    scene: std::sync::Arc<reyvec_frame::Scene>,
+    /// Идёт сценарий без окна: частицы шагают по шагам логики.
+    playing: bool,
     /// Отсечение света и объектов в прошлом кадре (5.5в).
     cull: crate::CullStats,
-    file_shapes: reyvec_scene::ShapeCache,
-    scene_error: Option<String>,
-    /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
-    /// последнего сохранения файла (если была).
-    space: reyvec_sdf::SpaceScene,
-    space_error: Option<String>,
-    /// Физика сцены «3D» (9.15), если в ней есть предметы с телом, и время сцены, до
-    /// которого она дошагала.
-    /// Физика и логика сцены «3D» в своём потоке (10.2).
-    space_physics: Option<reyvec_scene::space_logic::SpaceLogic>,
-    /// Мир сцены из файла (5.3): в окне он шагает в своём потоке логики, без окна
-    /// (снимки, тесты) — прямо в кадре в заданный момент, чтобы кадр был повторяемым.
-    file_world: Option<reyvec_scene::SceneWorld>,
-    file_logic: Option<reyvec_scene::SceneLogic>,
-    /// Следующий принятый мир — другой файл сцены: персонаж не переносится (6.13).
-    fresh_scene: bool,
-    logic_thread: bool,
     /// Загрузка в фоне (5.4): файл сцены, уровни детализации, проверочная картина.
     loading: crate::demo_load::DemoLoading,
     /// Камера идёт за персонажем игрока (6.1). Мышь выключает, R включает снова.
@@ -1110,19 +1124,24 @@ pub(crate) struct Demo {
     follow_time: Option<f32>,
     /// Сдвиг камеры от тряски в этом кадре (6.5): перед следующим кадром снимается.
     shake_offset: [f64; 2],
-    /// Сценарий игры для кадров без окна (проверка в движении): мир шагает по 1/60 с
-    /// с этими нажатиями до момента кадра.
-    play: Option<PlayState>,
-    /// Последнее нажатие, ответ на которое уже был в кадре, и сколько в среднем от
-    /// нажатия до такого кадра, мс (6.3).
-    seen_press: u64,
-    press_to_frame_ms: Option<f64>,
+    /// Проход «2.5D-вид уровня» (Д.4б): уровень из файла объёмом.
+    level25d: Level25dPass,
+    /// Проход «частицы» (Д.4б): частицы сцены из файла и фонтан.
+    particles2d: ParticlesPass,
+    /// Проход «свет 2D» (Д.4б): поле расстояний, лампы, тени, свечение.
+    light2d: Light2dPass,
+    /// Проход «вектор 2D» (Д.4б): векторные фигуры, заливка, камера векторных сцен.
+    vector2d: Vector2dPass,
+    /// Простые сцены песочницы (Д.4б): треугольник, SDF-фигуры, спрайты.
+    basic: BasicScenes,
+    /// Проход «3D» (Д.4б): лучи, треугольники, края, тени, отражения, эталон путей и всё, что к ним.
+    space3d: Space3dPass,
 }
 
 /// Персонаж игрока для панели (6.1, 6.3).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerStats {
-    pub view: reyvec_scene::PlayerView,
+    pub view: reyvec_frame::PlayerView,
     /// Сколько нажатие в среднем ждёт шага логики, мс.
     pub input_ms: Option<f64>,
     /// Сколько от нажатия до кадра, в котором уже виден ответ (до отправки кадра
@@ -1161,6 +1180,7 @@ impl Demo {
         format: vk::Format,
         frames_in_flight: usize,
         files: &UserFiles,
+        game: &mut dyn crate::GamePort,
     ) -> Result<Self, GpuError> {
         let checker = res.create_texture_rgba8(
             ctx,
@@ -1263,189 +1283,191 @@ impl Demo {
             return Err(e);
         }
         let mut demo = Self {
-            triangle: vk::Pipeline::null(),
-            sdf: vk::Pipeline::null(),
-            space_march: vk::Pipeline::null(),
-            space_mesh: vk::Pipeline::null(),
-            space_mesh_ms: [vk::Pipeline::null(); 2],
-            space_mesh_color: [vk::Pipeline::null(); 3],
-            space_textures: Vec::new(),
-            world_screens: Vec::new(),
-            space_time: None,
-            space_hand: [0.0; 2],
-            space_marks_on: false,
-            space_marks: Vec::new(),
-            space_mark_turn: 0,
-            space_bricks: Vec::new(),
-            space_plane_shadows: false,
-            mesh_counts,
-            space_mesh_shadow: vk::Pipeline::null(),
-            space_cone: vk::Pipeline::null(),
-            space_shadow: vk::Pipeline::null(),
-            space_shadow_rt: vk::Pipeline::null(),
-            ray_boxes: None,
-            space_rt: false,
-            sun_cache: crate::sun_cache::SunCache::new(),
-            shadow_reuse: crate::shadow_reuse::ShadowReuse::new(),
-            tensor_bench: crate::tensor_bench::TensorBench::new(),
-            bench_plain: vk::Pipeline::null(),
-            bench_tensor: vk::Pipeline::null(),
-            space_sun_bake: vk::Pipeline::null(),
-            space_sun_envelope: vk::Pipeline::null(),
-            space_march_compute: vk::Pipeline::null(),
-            space_compute_running: false,
-            space_edge_find: vk::Pipeline::null(),
-            space_edges: vk::Pipeline::null(),
-            space_edge_shadows: vk::Pipeline::null(),
-            space_edge_shadow_rays: vk::Pipeline::null(),
-            space_edge_lists: vec![None; frames_in_flight],
-            space_edge_counts: vec![None; frames_in_flight],
-            space_smooth: true,
-            post_aa: false,
-            space_post_aa: vk::Pipeline::null(),
-            reflections: true,
-            space_reflect: vk::Pipeline::null(),
-            glossy: true,
-            space_reflect_blur: vk::Pipeline::null(),
-            path_ref: crate::path_ref::PathRef::new(),
-            space_path: vk::Pipeline::null(),
-            space_restir: vk::Pipeline::null(),
-            space_denoise: vk::Pipeline::null(),
-            space_counters_on: false,
-            level_field_apart: true,
-            space_free: true,
-            space_boxes: true,
-            space_object_boxes: true,
-            space_pack_cache: Default::default(),
-            edge_probe: EdgeProbe::Off,
-            edge_creases: true,
-            edge_shadow_reuse: true,
-            edge_far: 0.0,
-            #[cfg(test)]
-            full_normal: false,
-            #[cfg(test)]
-            no_shadow_maps: false,
-            #[cfg(test)]
-            exact_near_ao: false,
-            #[cfg(test)]
-            no_mesh_msaa: false,
-            #[cfg(test)]
-            no_direct: false,
-            space_counted: None,
-            space_counter_buffers: vec![None; frames_in_flight],
-            space_counted_slots: vec![false; frames_in_flight],
-            space_extrude_field: false,
-            field_textures: std::collections::HashMap::new(),
-            field_textures_stale: false,
-            space_meshes: None,
-            space_meshes_job: None,
-            space_meshes_stale: false,
-            space_triangles: space_triangles_for_adapter(ctx.adapter.kind),
-            space_meshes_generation: 0,
-            shape_buffer: None,
-            shape_draws: Vec::new(),
-            sun_draws: Vec::new(),
-            lamp_draws: Vec::new(),
-            field_shapes: (0, 0),
-            space_field: crate::field::SpaceField::new(
-                frames_in_flight,
-                reyvec_sdf::field3d::FIELD_SIZE,
-            ),
-            space_field_bake: vk::Pipeline::null(),
-            space_shade: vk::Pipeline::null(),
-            space_scale: SpaceScale::for_adapter(ctx.adapter.kind),
-            level_view: false,
-            level_orbit: [0.0, 0.0],
-            level_render: crate::level3d::LevelRender::for_adapter(ctx.adapter.kind),
-            level: {
-                let mut level = crate::level3d::Level3d::default();
-                level.set_field_limit(limits.max_image_dimension2_d);
-                level
-            },
-            level_field_textures: Vec::new(),
-            level_patch: None,
-            level_clear_from: None,
-            #[cfg(test)]
-            level_edit: None,
-            space_shade_small: vk::Pipeline::null(),
-            space_upscale: vk::Pipeline::null(),
-            space_present: vk::Pipeline::null(),
-            space_shade_present: vk::Pipeline::null(),
-            space_camera: reyvec_sdf::Camera3D::default(),
-            space_view: Default::default(),
-            space_grid: None,
-            space_view_culled: false,
-            space_culled: true,
-            space_stats: None,
-            field: FieldPipelines::default(),
-            light_field: false,
-            file_scene: reyvec_scene::Scene::default(),
+            scene: std::sync::Arc::default(),
+            playing: false,
             cull: crate::CullStats::default(),
-            file_shapes: reyvec_scene::ShapeCache::new(),
-            scene_error: None,
-            space: reyvec_sdf::SpaceScene::default(),
-            space_error: None,
-            space_physics: None,
-            file_world: None,
-            file_logic: None,
-            fresh_scene: false,
-            logic_thread: false,
             loading: crate::demo_load::DemoLoading::default(),
             follow: true,
             follow_time: None,
             shake_offset: [0.0, 0.0],
-            play: None,
-            seen_press: 0,
-            press_to_frame_ms: None,
-            field_downscale: field_downscale_for(ctx.adapter.kind),
-            light: vk::Pipeline::null(),
-            light_buffers,
-            object: vk::Pipeline::null(),
-            object_mask: vk::Pipeline::null(),
-            object_buffers,
-            space_buffers,
             blob_buffers,
-            bloom_down: vk::Pipeline::null(),
-            bloom_up: vk::Pipeline::null(),
-            glow: true,
-            dither: true,
-            sprites: vk::Pipeline::null(),
-            particles,
-            particle_update: vk::Pipeline::null(),
-            particle_draw: vk::Pipeline::null(),
-            particle_glow: vk::Pipeline::null(),
-            particle_steps: Vec::new(),
-            particle_obstacles: (0, 0),
-            particle_queue: Vec::new(),
-            seen_event_step: 0,
-            fresh_events: Vec::new(),
-            fountain: false,
-            particle_time: None,
+            event_cursor: Default::default(),
             present: vk::Pipeline::null(),
             resolve: vk::Pipeline::null(),
             format: vk::Format::UNDEFINED,
-            checker,
-            checker_phase: 0,
-            disk,
-            white,
-            instance_buffers,
-            vector,
-            vector_demo,
             uploads: Uploads::default(),
             msaa: Msaa::Off,
             msaa_counts,
-            perceptual_edges: false,
-            stencil_format,
             scene_format,
             compact_supported: scene_format == COMPACT_SCENE_FORMAT,
-            camera: reyvec_vector::Camera2D::default(),
-            vector_cpu: VectorCpu::default(),
-            vector_items: 0,
-            vector_drawn: 0,
+            level25d: Level25dPass {
+                level_view: false,
+                level_orbit: [0.0, 0.0],
+                level_render: crate::level3d::LevelRender::for_adapter(ctx.adapter.kind),
+                level: {
+                    let mut level = crate::level3d::Level3d::default();
+                    level.set_field_limit(limits.max_image_dimension2_d);
+                    level
+                },
+                level_field_textures: Vec::new(),
+                level_patch: None,
+                level_clear_from: None,
+                #[cfg(test)]
+                level_edit: None,
+                level_field_apart: true,
+            },
+            particles2d: ParticlesPass {
+                particles,
+                particle_update: vk::Pipeline::null(),
+                particle_draw: vk::Pipeline::null(),
+                particle_glow: vk::Pipeline::null(),
+                particle_steps: Vec::new(),
+                particle_obstacles: (0, 0),
+                particle_queue: Vec::new(),
+                fountain: false,
+                particle_time: None,
+            },
+            light2d: Light2dPass {
+                field: FieldPipelines::default(),
+                light_field: false,
+                field_downscale: field_downscale_for(ctx.adapter.kind),
+                light: vk::Pipeline::null(),
+                light_buffers,
+                object: vk::Pipeline::null(),
+                object_mask: vk::Pipeline::null(),
+                object_buffers,
+                bloom_down: vk::Pipeline::null(),
+                bloom_up: vk::Pipeline::null(),
+                glow: true,
+                dither: true,
+            },
+            vector2d: Vector2dPass {
+                vector,
+                vector_demo,
+                vector_cpu: VectorCpu::default(),
+                vector_items: 0,
+                vector_drawn: 0,
+                perceptual_edges: false,
+                stencil_format,
+                camera: reyvec_vector::Camera2D::default(),
+            },
+            basic: BasicScenes {
+                triangle: vk::Pipeline::null(),
+                sdf: vk::Pipeline::null(),
+                sprites: vk::Pipeline::null(),
+                checker,
+                checker_phase: 0,
+                disk,
+                white,
+                instance_buffers,
+            },
+            space3d: Space3dPass {
+                space_march: vk::Pipeline::null(),
+                space_mesh: vk::Pipeline::null(),
+                space_mesh_ms: [vk::Pipeline::null(); 2],
+                space_mesh_color: [vk::Pipeline::null(); 3],
+                space_textures: Vec::new(),
+                world_screens: Vec::new(),
+                space_time: None,
+                space_hand: [0.0; 2],
+                space_marks_on: false,
+                space_marks: Vec::new(),
+                space_mark_turn: 0,
+                space_bricks: Vec::new(),
+                space_plane_shadows: false,
+                mesh_counts,
+                space_mesh_shadow: vk::Pipeline::null(),
+                space_cone: vk::Pipeline::null(),
+                space_shadow: vk::Pipeline::null(),
+                space_shadow_rt: vk::Pipeline::null(),
+                ray_boxes: None,
+                space_rt: false,
+                sun_cache: crate::sun_cache::SunCache::new(),
+                space_sun_bake: vk::Pipeline::null(),
+                space_sun_envelope: vk::Pipeline::null(),
+                shadow_reuse: crate::shadow_reuse::ShadowReuse::new(),
+                tensor_bench: crate::tensor_bench::TensorBench::new(),
+                bench_plain: vk::Pipeline::null(),
+                bench_tensor: vk::Pipeline::null(),
+                space_march_compute: vk::Pipeline::null(),
+                space_compute_running: false,
+                space_edge_find: vk::Pipeline::null(),
+                space_edges: vk::Pipeline::null(),
+                space_edge_shadows: vk::Pipeline::null(),
+                space_edge_shadow_rays: vk::Pipeline::null(),
+                space_edge_lists: vec![None; frames_in_flight],
+                space_edge_counts: vec![None; frames_in_flight],
+                space_smooth: true,
+                post_aa: false,
+                space_post_aa: vk::Pipeline::null(),
+                reflections: true,
+                space_reflect: vk::Pipeline::null(),
+                glossy: true,
+                space_reflect_blur: vk::Pipeline::null(),
+                path_ref: crate::path_ref::PathRef::new(),
+                space_path: vk::Pipeline::null(),
+                space_restir: vk::Pipeline::null(),
+                space_denoise: vk::Pipeline::null(),
+                space_counters_on: false,
+                space_free: true,
+                space_boxes: true,
+                space_object_boxes: true,
+                space_pack_cache: Default::default(),
+                edge_probe: EdgeProbe::Off,
+                edge_creases: true,
+                edge_shadow_reuse: true,
+                edge_far: 0.0,
+                #[cfg(test)]
+                full_normal: false,
+                #[cfg(test)]
+                no_shadow_maps: false,
+                #[cfg(test)]
+                exact_near_ao: false,
+                #[cfg(test)]
+                no_mesh_msaa: false,
+                #[cfg(test)]
+                no_direct: false,
+                space_counted: None,
+                space_counter_buffers: vec![None; frames_in_flight],
+                space_counted_slots: vec![false; frames_in_flight],
+                space_extrude_field: false,
+                field_textures: std::collections::HashMap::new(),
+                field_textures_stale: false,
+                space_meshes: None,
+                space_meshes_job: None,
+                space_meshes_stale: false,
+                space_triangles: space_triangles_for_adapter(ctx.adapter.kind),
+                space_meshes_generation: 0,
+                shape_buffer: None,
+                shape_draws: Vec::new(),
+                sun_draws: Vec::new(),
+                lamp_draws: Vec::new(),
+                field_shapes: (0, 0),
+                space_field: crate::field::SpaceField::new(
+                    frames_in_flight,
+                    reyvec_sdf::field3d::FIELD_SIZE,
+                ),
+                space_field_bake: vk::Pipeline::null(),
+                space_shade: vk::Pipeline::null(),
+                space_scale: SpaceScale::for_adapter(ctx.adapter.kind),
+                space_shade_small: vk::Pipeline::null(),
+                space_upscale: vk::Pipeline::null(),
+                space_present: vk::Pipeline::null(),
+                space_shade_present: vk::Pipeline::null(),
+                space_camera: reyvec_sdf::Camera3D::default(),
+                space_view: Default::default(),
+                space_grid: None,
+                space_view_culled: false,
+                space_culled: true,
+                space_stats: None,
+                space_buffers,
+                space: reyvec_sdf::SpaceScene::default(),
+            },
         };
-        let (text, dir) = files.scene_text();
-        demo.set_scene_file(text, dir);
+        let (text, dir) = files.scene_text(game);
+        demo.set_scene_file(game, text, dir);
         demo.set_space_file(
+            game,
             files
                 .space
                 .as_deref()
@@ -1454,7 +1476,7 @@ impl Demo {
         );
         // Если что-то не соберётся, Drop не нужен: destroy() убирает null-конвейеры спокойно.
         let built = (|| {
-            demo.triangle = build(
+            demo.basic.triangle = build(
                 ctx,
                 res,
                 shaders,
@@ -1463,7 +1485,7 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.sprites = build(
+            demo.basic.sprites = build(
                 ctx,
                 res,
                 shaders,
@@ -1472,7 +1494,7 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.sdf = build(
+            demo.basic.sdf = build(
                 ctx,
                 res,
                 shaders,
@@ -1481,7 +1503,7 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.space_shade = build(
+            demo.space3d.space_shade = build(
                 ctx,
                 res,
                 shaders,
@@ -1490,7 +1512,7 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.space_shade_small = build(
+            demo.space3d.space_shade_small = build(
                 ctx,
                 res,
                 shaders,
@@ -1499,7 +1521,7 @@ impl Demo {
                 Msaa::Off,
                 None,
             )?;
-            demo.space_post_aa = build(
+            demo.space3d.space_post_aa = build(
                 ctx,
                 res,
                 shaders,
@@ -1508,7 +1530,7 @@ impl Demo {
                 Msaa::Off,
                 None,
             )?;
-            demo.space_upscale = build(
+            demo.space3d.space_upscale = build(
                 ctx,
                 res,
                 shaders,
@@ -1517,7 +1539,7 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.space_march = build(
+            demo.space3d.space_march = build(
                 ctx,
                 res,
                 shaders,
@@ -1526,7 +1548,7 @@ impl Demo {
                 Msaa::Off,
                 None,
             )?;
-            demo.space_mesh = build(
+            demo.space3d.space_mesh = build(
                 ctx,
                 res,
                 shaders,
@@ -1536,8 +1558,8 @@ impl Demo {
                 Some(MESH_DEPTH_FORMAT),
             )?;
             for (slot, msaa) in [Msaa::X2, Msaa::X4].into_iter().enumerate() {
-                if demo.mesh_counts.contains(msaa.samples()) {
-                    demo.space_mesh_ms[slot] = build(
+                if demo.space3d.mesh_counts.contains(msaa.samples()) {
+                    demo.space3d.space_mesh_ms[slot] = build(
                         ctx,
                         res,
                         shaders,
@@ -1549,11 +1571,12 @@ impl Demo {
                 }
             }
             for (slot, msaa) in [Msaa::Off, Msaa::X2, Msaa::X4].into_iter().enumerate() {
-                if msaa == Msaa::Off || demo.mesh_counts.contains(msaa.samples()) {
-                    demo.space_mesh_color[slot] = build_mesh_color(ctx, res, shaders, msaa)?;
+                if msaa == Msaa::Off || demo.space3d.mesh_counts.contains(msaa.samples()) {
+                    demo.space3d.space_mesh_color[slot] =
+                        build_mesh_color(ctx, res, shaders, msaa)?;
                 }
             }
-            demo.space_mesh_shadow = build(
+            demo.space3d.space_mesh_shadow = build(
                 ctx,
                 res,
                 shaders,
@@ -1562,7 +1585,7 @@ impl Demo {
                 Msaa::Off,
                 Some(MESH_DEPTH_FORMAT),
             )?;
-            demo.space_cone = build(
+            demo.space3d.space_cone = build(
                 ctx,
                 res,
                 shaders,
@@ -1571,7 +1594,7 @@ impl Demo {
                 Msaa::Off,
                 None,
             )?;
-            demo.space_shadow = build(
+            demo.space3d.space_shadow = build(
                 ctx,
                 res,
                 shaders,
@@ -1581,7 +1604,7 @@ impl Demo {
                 None,
             )?;
             if ctx.ray_query {
-                demo.space_shadow_rt = build(
+                demo.space3d.space_shadow_rt = build(
                     ctx,
                     res,
                     shaders,
@@ -1590,7 +1613,7 @@ impl Demo {
                     Msaa::Off,
                     None,
                 )?;
-                demo.ray_boxes = crate::rt::RayBoxes::new(
+                demo.space3d.ray_boxes = crate::rt::RayBoxes::new(
                     ctx,
                     frames_in_flight,
                     reyvec_sdf::shape3d::MAX_OBJECTS as u32,
@@ -1598,11 +1621,11 @@ impl Demo {
             }
             demo.resolve = build(ctx, res, shaders, "resolve", scene_format, Msaa::Off, None)?;
             for name in FIELD_SHADERS {
-                *demo.field.slot(name) =
+                *demo.light2d.field.slot(name) =
                     build(ctx, res, shaders, name, field_format(name), Msaa::Off, None)?;
             }
-            demo.light = build(ctx, res, shaders, "light", LIGHT_FORMAT, Msaa::Off, None)?;
-            demo.object = build(
+            demo.light2d.light = build(ctx, res, shaders, "light", LIGHT_FORMAT, Msaa::Off, None)?;
+            demo.light2d.object = build(
                 ctx,
                 res,
                 shaders,
@@ -1611,8 +1634,8 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.object_mask = build_object_mask(ctx, res, shaders)?;
-            demo.particle_draw = build(
+            demo.light2d.object_mask = build_object_mask(ctx, res, shaders)?;
+            demo.particles2d.particle_draw = build(
                 ctx,
                 res,
                 shaders,
@@ -1621,27 +1644,27 @@ impl Demo {
                 Msaa::Off,
                 Some(stencil_format),
             )?;
-            demo.particle_update = crate::pipeline::compute_pipeline(
+            demo.particles2d.particle_update = crate::pipeline::compute_pipeline(
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("particles"),
             )?;
-            demo.space_field_bake = crate::pipeline::compute_pipeline(
+            demo.space3d.space_field_bake = crate::pipeline::compute_pipeline(
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("field_bake"),
             )?;
-            demo.space_sun_bake = crate::pipeline::compute_pipeline(
+            demo.space3d.space_sun_bake = crate::pipeline::compute_pipeline(
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("sun_bake"),
             )?;
-            demo.space_sun_envelope = crate::pipeline::compute_pipeline(
+            demo.space3d.space_sun_envelope = crate::pipeline::compute_pipeline(
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("sun_envelope"),
             )?;
-            demo.bench_plain = crate::pipeline::compute_pipeline(
+            demo.space3d.bench_plain = crate::pipeline::compute_pipeline(
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("filter_plain"),
@@ -1653,7 +1676,7 @@ impl Demo {
                 _ => None,
             };
             if let Some(name) = tensor_shader {
-                demo.bench_tensor = crate::pipeline::compute_pipeline(
+                demo.space3d.bench_tensor = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     res.bindless.pipeline_layout,
                     shaders.compute(name),
@@ -1661,58 +1684,58 @@ impl Demo {
             }
             if res.bindless.storage_images {
                 let layout = res.bindless.pipeline_layout;
-                demo.space_march_compute = crate::pipeline::compute_pipeline(
+                demo.space3d.space_march_compute = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch"),
                 )?;
-                demo.space_edge_find = crate::pipeline::compute_pipeline(
+                demo.space3d.space_edge_find = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_edge_find"),
                 )?;
-                demo.space_edges = crate::pipeline::compute_pipeline(
+                demo.space3d.space_edges = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_edges"),
                 )?;
-                demo.space_edge_shadows = crate::pipeline::compute_pipeline(
+                demo.space3d.space_edge_shadows = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_edge_shadows"),
                 )?;
-                demo.space_edge_shadow_rays = crate::pipeline::compute_pipeline(
+                demo.space3d.space_edge_shadow_rays = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_edge_shadow_rays"),
                 )?;
-                demo.space_reflect = crate::pipeline::compute_pipeline(
+                demo.space3d.space_reflect = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_reflect"),
                 )?;
-                demo.space_reflect_blur = crate::pipeline::compute_pipeline(
+                demo.space3d.space_reflect_blur = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_reflect_blur"),
                 )?;
-                demo.space_path = crate::pipeline::compute_pipeline(
+                demo.space3d.space_path = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_path"),
                 )?;
-                demo.space_restir = crate::pipeline::compute_pipeline(
+                demo.space3d.space_restir = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_restir"),
                 )?;
-                demo.space_denoise = crate::pipeline::compute_pipeline(
+                demo.space3d.space_denoise = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_denoise"),
                 )?;
             }
-            demo.bloom_down = build(
+            demo.light2d.bloom_down = build(
                 ctx,
                 res,
                 shaders,
@@ -1721,7 +1744,8 @@ impl Demo {
                 Msaa::Off,
                 None,
             )?;
-            demo.bloom_up = build(ctx, res, shaders, "bloom_up", BLOOM_FORMAT, Msaa::Off, None)?;
+            demo.light2d.bloom_up =
+                build(ctx, res, shaders, "bloom_up", BLOOM_FORMAT, Msaa::Off, None)?;
             demo.set_format(ctx, res, shaders, format)
         })();
         match built {
@@ -1736,34 +1760,27 @@ impl Demo {
     /// Читает текст файла сцены для сцены «из файла». Если в нём ошибка, остаётся прошлая
     /// сцена, а ошибка видна через [`Demo::scene_error`]. Новые формы фигур нарезаются
     /// здесь же и едут на видеокарту в следующем кадре.
-    pub fn set_scene_file(&mut self, text: &str, dir: Option<&std::path::Path>) {
-        // В окне файл разбирается и режется в фоне, а мир придёт в одном из следующих
-        // кадров ([`Self::poll_loading`]).
-        if self.loading.submit_scene(text, dir, &self.file_shapes) {
-            return;
-        }
+    pub fn set_scene_file(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        text: &str,
+        dir: Option<&std::path::Path>,
+    ) {
         let _zone = crate::cpu_zone!("файл сцены");
-        let started = std::time::Instant::now();
-        let built = reyvec_scene::SceneFile::parse_in(text, dir).and_then(|f| {
-            reyvec_scene::SceneWorld::new(&f, &mut self.vector_demo.library, &mut self.file_shapes)
-        });
-        match built {
-            Ok(world) => {
-                tracing::info!(
-                    "Сцена из файла: сущностей {}, разных форм {} ({:.2} мс)",
-                    world.entity_count(),
-                    self.file_shapes.len(),
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
-                self.accept_world(world);
-            }
-            Err(e) => self.reject_scene(e.to_string()),
+        let accepted = game.set_file(text, dir, &mut self.vector2d.vector_demo.library);
+        if let Some(accepted) = accepted {
+            self.on_accepted(accepted);
         }
     }
 
     /// Читает текст файла сцены «3D» (7.5); пути к моделям glTF — от папки `dir`. Если в
     /// нём ошибка, остаётся прошлая сцена, а ошибка видна через [`Demo::space_error`].
-    pub fn set_space_file(&mut self, text: &str, dir: Option<&std::path::Path>) {
+    pub fn set_space_file(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        text: &str,
+        dir: Option<&std::path::Path>,
+    ) {
         match reyvec_sdf::SpaceScene::parse_in(text, dir) {
             Ok(space) => {
                 tracing::info!(
@@ -1776,40 +1793,21 @@ impl Demo {
                 }
                 // Камера из файла ставится, когда её запись поменялась (или появилась):
                 // правка остального файла не сбивает полёт.
-                if space.camera != self.space.camera {
-                    self.space_camera = space.home_camera();
+                if space.camera != self.space3d.space.camera {
+                    self.space3d.space_camera = space.home_camera();
                 }
                 // Физика (9.15) — заново: предметы с телом снова на местах из файла.
-                let physics = match reyvec_scene::space_physics::SpacePhysics::new(&space) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        tracing::warn!("Файл сцены 3D не принят: {e}");
-                        self.space_error = Some(e);
-                        return;
-                    }
-                };
-                if let Some(p) = &physics {
-                    let st = p.stats();
-                    tracing::info!(
-                        "Физика 3D: тел {}, неподвижных частей {} (сеток {})",
-                        st.bodies,
-                        st.fixed,
-                        st.meshes
-                    );
+                if !game.space_accept(&space) {
+                    return;
                 }
-                self.space_physics = physics.map(reyvec_scene::space_logic::SpaceLogic::start);
-                self.space = space;
+                self.space3d.space = space;
                 // Сетки форм — заново, когда понадобятся (режим «треугольники»).
-                self.space_meshes = None;
-                self.space_meshes_job = None;
-                self.space_meshes_stale = true;
-                self.space_error = None;
-                self.field_textures_stale = true;
+                self.space3d.space_meshes = None;
+                self.space3d.space_meshes_job = None;
+                self.space3d.space_meshes_stale = true;
+                self.space3d.field_textures_stale = true;
             }
-            Err(e) => {
-                tracing::warn!("Файл сцены 3D не принят: {e}");
-                self.space_error = Some(e);
-            }
+            Err(e) => game.space_reject(e),
         }
     }
 
@@ -1818,15 +1816,15 @@ impl Demo {
     /// секунды работы всех ядер процессора. Прежняя постройка, если не закончилась, просто
     /// досчитает и будет забыта.
     fn start_space_meshes(&mut self) {
-        if !self.space_triangles || !self.space_meshes_stale {
+        if !self.space3d.space_triangles || !self.space3d.space_meshes_stale {
             return;
         }
-        self.space_meshes_stale = false;
-        let shapes = self.space.frame(0.0).shapes;
+        self.space3d.space_meshes_stale = false;
+        let shapes = self.space3d.space.frame(0.0).shapes;
         // Меняющиеся во времени формы (8.20е) остаются лучам: сетка строится один раз.
-        let skip = self.space.morphing();
-        self.space_meshes = None;
-        self.space_meshes_job = std::thread::Builder::new()
+        let skip = self.space3d.space.morphing();
+        self.space3d.space_meshes = None;
+        self.space3d.space_meshes_job = std::thread::Builder::new()
             .name("сетки 3D".into())
             .spawn(move || {
                 let started = std::time::Instant::now();
@@ -1850,15 +1848,16 @@ impl Demo {
     fn poll_space_meshes(&mut self) {
         self.start_space_meshes();
         if self
+            .space3d
             .space_meshes_job
             .as_ref()
             .is_some_and(std::thread::JoinHandle::is_finished)
-            && let Some(job) = self.space_meshes_job.take()
+            && let Some(job) = self.space3d.space_meshes_job.take()
         {
             match job.join() {
                 Ok(meshes) => {
-                    self.space_meshes = Some(meshes);
-                    self.space_meshes_generation += 1;
+                    self.space3d.space_meshes = Some(meshes);
+                    self.space3d.space_meshes_generation += 1;
                 }
                 Err(_) => tracing::warn!("Сетки 3D: постройка упала"),
             }
@@ -1868,30 +1867,31 @@ impl Demo {
     /// Режим «треугольники» для 3D (8.20б). По умолчанию — по видеокарте
     /// ([`space_triangles_for_adapter`], 8.20д).
     pub fn space_triangles(&self) -> bool {
-        self.space_triangles
+        self.space3d.space_triangles
     }
 
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub fn set_space_triangles(&mut self, on: bool) {
-        self.space_triangles = on;
+        self.space3d.space_triangles = on;
     }
 
     /// Буфер сеток из форм на видеокарте: убирает прежний, если сетки сменились, и
     /// грузит новые, когда они построены.
     fn sync_shape_buffer(&mut self, ctx: &GpuContext, res: &mut GpuResources) {
         let current = self
+            .space3d
             .space_meshes
             .as_ref()
-            .map(|_| self.space_meshes_generation);
-        if self.shape_buffer.as_ref().map(|b| b.source) != current
-            && let Some(old) = self.shape_buffer.take()
+            .map(|_| self.space3d.space_meshes_generation);
+        if self.space3d.shape_buffer.as_ref().map(|b| b.source) != current
+            && let Some(old) = self.space3d.shape_buffer.take()
         {
             res.destroy_buffer(old.id);
         }
-        let Some(meshes) = self.space_meshes.as_ref() else {
+        let Some(meshes) = self.space3d.space_meshes.as_ref() else {
             return;
         };
-        if self.shape_buffer.is_some() || meshes.meshes.is_empty() {
+        if self.space3d.shape_buffer.is_some() || meshes.meshes.is_empty() {
             return;
         }
         let (words, ranges) = crate::space::shape_mesh_words(&meshes.meshes);
@@ -1927,7 +1927,7 @@ impl Demo {
                         (c, (hi - c).length())
                     })
                     .collect();
-                self.shape_buffer = Some(ShapeBuffer {
+                self.space3d.shape_buffer = Some(ShapeBuffer {
                     id,
                     ranges,
                     bounds,
@@ -1937,31 +1937,31 @@ impl Demo {
             Err(e) => {
                 tracing::warn!("Сетки 3D: буфер не создан: {e}");
                 // Не пытаться каждый кадр: сетки забываются до следующей сцены.
-                self.space_meshes = None;
+                self.space3d.space_meshes = None;
             }
         }
     }
 
     /// Идёт ли режим «треугольники»: включён и сетки сцены на видеокарте.
     fn triangles_on(&self) -> bool {
-        self.space_triangles && self.shape_buffer.is_some()
+        self.space3d.space_triangles && self.space3d.shape_buffer.is_some()
     }
 
     /// Ждёт фоновую постройку сеток (тесты: кадр снимается сразу после чтения файла).
     #[cfg(test)]
     pub(crate) fn wait_space_meshes(&mut self) {
         self.start_space_meshes();
-        if let Some(job) = self.space_meshes_job.take()
+        if let Some(job) = self.space3d.space_meshes_job.take()
             && let Ok(meshes) = job.join()
         {
-            self.space_meshes = Some(meshes);
-            self.space_meshes_generation += 1;
+            self.space3d.space_meshes = Some(meshes);
+            self.space3d.space_meshes_generation += 1;
         }
     }
 
     /// Сетки форм сцены «3D», если уже построены.
     pub fn space_meshes(&self) -> Option<&reyvec_sdf::shape_mesh::SceneMeshes> {
-        self.space_meshes.as_ref()
+        self.space3d.space_meshes.as_ref()
     }
 
     /// Загружает текстуры моделей сцены «3D» (8.14б2), если сцена сменилась, и убирает
@@ -1972,19 +1972,20 @@ impl Demo {
         ctx: &GpuContext,
         res: &mut GpuResources,
     ) -> Vec<Option<u32>> {
-        let same = self.space_textures.len() == self.space.textures.len()
+        let same = self.space3d.space_textures.len() == self.space3d.space.textures.len()
             && self
+                .space3d
                 .space_textures
                 .iter()
-                .zip(&self.space.textures)
+                .zip(&self.space3d.space.textures)
                 .all(|((old, _), new)| std::sync::Arc::ptr_eq(old, new));
         if !same {
-            for (_, id) in self.space_textures.drain(..) {
+            for (_, id) in self.space3d.space_textures.drain(..) {
                 if let Some(id) = id {
                     res.destroy_texture(id);
                 }
             }
-            for (k, t) in self.space.textures.iter().enumerate() {
+            for (k, t) in self.space3d.space.textures.iter().enumerate() {
                 let name = format!("текстура модели {}", k + 1);
                 let id = match res
                     .create_texture_levels(ctx, t.width, t.height, &t.levels, true, &name)
@@ -1995,10 +1996,11 @@ impl Demo {
                         None
                     }
                 };
-                self.space_textures.push((t.clone(), id));
+                self.space3d.space_textures.push((t.clone(), id));
             }
         }
-        self.space_textures
+        self.space3d
+            .space_textures
             .iter()
             .map(|(_, id)| id.map(|id| id.0))
             .collect()
@@ -2009,21 +2011,22 @@ impl Demo {
     /// программа читает номер при сборке кадра. Не загрузился — модель без тени, причина
     /// в журнале.
     fn sync_space_bricks(&mut self, ctx: &GpuContext, res: &mut GpuResources) {
-        let same = self.space_bricks.len() == self.space.bricks.len()
+        let same = self.space3d.space_bricks.len() == self.space3d.space.bricks.len()
             && self
+                .space3d
                 .space_bricks
                 .iter()
-                .zip(&self.space.bricks)
+                .zip(&self.space3d.space.bricks)
                 .all(|((old, _), new)| old == new);
         if same {
             return;
         }
-        for (_, id) in self.space_bricks.drain(..) {
+        for (_, id) in self.space3d.space_bricks.drain(..) {
             if let Some(id) = id {
                 res.destroy_texture(id);
             }
         }
-        for (k, brick) in self.space.bricks.iter().enumerate() {
+        for (k, brick) in self.space3d.space.bricks.iter().enumerate() {
             let b = &brick.0;
             let (width, height) = b.image_size();
             let [nx, ny, nz] = b.size();
@@ -2057,160 +2060,103 @@ impl Demo {
                     None
                 }
             };
-            self.space_bricks.push((brick.clone(), id));
+            self.space3d.space_bricks.push((brick.clone(), id));
         }
     }
 
     /// Тени моделей от плоскостей граней, как до 8.15 (для сравнения с кирпичами поля).
     pub fn plane_shadows(&self) -> bool {
-        self.space_plane_shadows
+        self.space3d.space_plane_shadows
     }
 
     /// Включает тени моделей от плоскостей граней (выключено — от кирпичей поля).
     pub fn set_plane_shadows(&mut self, on: bool) {
-        self.space_plane_shadows = on;
-    }
-
-    /// Ошибка в последнем сохранении файла сцены «3D» (рисуется прошлая сцена).
-    pub fn space_error(&self) -> Option<&str> {
-        self.space_error.as_deref()
+        self.space3d.space_plane_shadows = on;
     }
 
     /// Взрыв в сцене «3D» (9.15, клавиша Y): в двух метрах перед камерой. Если камера
     /// смотрит на землю картой высот не дальше [`BLAST_REACH`] (10.17), взрыв — там, где
     /// взгляд встретил землю, и оставляет воронку. Возвращает, сколько тел задело
     /// (`None` — в сцене нет ни физики, ни земли).
-    pub fn space_blast(&mut self) -> Option<usize> {
-        let c = &self.space_camera;
+    pub fn space_blast(&mut self, game: &mut dyn crate::GamePort) -> Option<usize> {
+        let c = &self.space3d.space_camera;
         let (eye, dir) = (c.eye, c.forward());
         let ground = self
+            .space3d
             .space
             .terrain_rays()
             .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
         let Some(t) = ground else {
-            let physics = self.space_physics.as_ref()?;
             let at = eye + dir * 2.0;
-            return Some(physics.blast(at.to_array(), 2.0, 8.0));
+            return game.space_blast(at.to_array(), 2.0, 8.0);
         };
         let at = eye + dir * t;
-        self.space_edit_terrain(reyvec_terrain::TerrainEdit::Crater {
-            at: [at.x, at.z],
-            radius: CRATER_RADIUS,
-            depth: CRATER_DEPTH,
-        });
+        self.space_edit_terrain(
+            game,
+            reyvec_terrain::TerrainEdit::Crater {
+                at: [at.x, at.z],
+                radius: CRATER_RADIUS,
+                depth: CRATER_DEPTH,
+            },
+        );
         // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
         let from = at + glam::Vec3::Y * 0.5;
         Some(
-            self.space_physics
-                .as_ref()
-                .map_or(0, |p| p.blast(from.to_array(), CRATER_RADIUS * 1.6, 8.0)),
+            game.space_blast(from.to_array(), CRATER_RADIUS * 1.6, 8.0)
+                .unwrap_or(0),
         )
     }
 
     /// Правка земли сцены «3D» (10.17): у себя (лучи — только задетые куски) и в потоке
     /// физики. Возвращает, изменилась ли земля.
-    pub fn space_edit_terrain(&mut self, edit: reyvec_terrain::TerrainEdit) -> bool {
-        if !self.space.edit_terrain(&edit) {
+    pub fn space_edit_terrain(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        edit: reyvec_terrain::TerrainEdit,
+    ) -> bool {
+        if !self.space3d.space.edit_terrain(&edit) {
             return false;
         }
-        if let Some(p) = self.space_physics.as_ref() {
-            p.edit_terrain(edit);
-        }
+        game.space_edit_terrain(edit);
         true
     }
 
     /// Человечек в сцене «3D» (9.17, клавиша U): встать там, где камера, или уйти в
     /// полёт. Сцене без тел физика строится тут же (неподвижный мир из форм). Возвращает,
     /// ходим ли теперь; ошибка — мир столкновений не построился.
-    pub fn space_walk_toggle(&mut self) -> Result<bool, String> {
-        if let Some(p) = self.space_physics.as_ref()
-            && p.walking()
-        {
-            p.stop_walk();
+    pub fn space_walk_toggle(&mut self, game: &mut dyn crate::GamePort) -> Result<bool, String> {
+        if game.space_walking() {
+            game.space_stop_walk();
             return Ok(false);
         }
-        self.ensure_space_physics()?;
-        let eye = self.space_camera.eye.to_array();
-        if let Some(p) = self.space_physics.as_ref() {
-            p.start_walk(eye);
-        }
+        game.space_ensure(&self.space3d.space, self.space3d.space_time)?;
+        game.space_start_walk(self.space3d.space_camera.eye.to_array());
         Ok(true)
     }
 
-    /// Физика сцены «3D» есть; сцене без тел она строится тут же (неподвижный мир из
-    /// форм) — для ходьбы и отладочного показа.
-    fn ensure_space_physics(&mut self) -> Result<(), String> {
-        if self.space_physics.is_none() {
-            let started = std::time::Instant::now();
-            let p = reyvec_scene::space_physics::SpacePhysics::build(&self.space)?;
-            let st = p.stats();
-            tracing::info!(
-                "Физика 3D по запросу: неподвижных частей {} (сеток {}), {:.0} мс",
-                st.fixed,
-                st.meshes,
-                started.elapsed().as_secs_f64() * 1000.0
-            );
-            let logic = reyvec_scene::space_logic::SpaceLogic::start(p);
-            if let Some(time) = self.space_time {
-                logic.set_clock(f64::from(time));
-            }
-            self.space_physics = Some(logic);
-        }
-        Ok(())
-    }
-
-    /// Отладочный показ сцены «3D» (9.19, F6): формы физики ближе 25 м к камере,
-    /// касания, провода и подписи. Сцене без тел физика строится при первом вызове.
-    pub fn space_debug(&mut self) -> Result<reyvec_scene::space_physics::SpaceDebug, String> {
-        self.ensure_space_physics()?;
-        let eye = self.space_camera.eye.to_array();
-        let p = self.space_physics.as_ref().ok_or("нет физики")?;
-        Ok(p.debug_view(eye, SPACE_DEBUG_RADIUS))
-    }
-
-    /// Отладочный показ сцены «3D» выключен: поток логики перестаёт его собирать.
-    pub fn space_debug_off(&mut self) {
-        if let Some(p) = self.space_physics.as_ref() {
-            p.debug_off();
-        }
-    }
-
-    /// Куда идёт человечек (м/с вдоль земли) и прыгнуть ли (9.17).
-    pub fn space_walk(&mut self, wish: [f32; 3], jump: bool) {
-        if let Some(p) = self.space_physics.as_ref() {
-            p.walk(wish, jump);
-        }
+    /// Мир столкновений сцены «3D» есть: сцене без тел он строится по запросу (9.19,
+    /// отладочный показ F6). Показ собирает хозяин у игры около
+    /// [`Self::space_camera`] не дальше [`SPACE_DEBUG_RADIUS`].
+    pub fn space_ensure_physics(&mut self, game: &mut dyn crate::GamePort) -> Result<(), String> {
+        game.space_ensure(&self.space3d.space, self.space3d.space_time)
     }
 
     /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
-    pub fn space_press(&mut self) -> Option<String> {
-        let c = &self.space_camera;
+    pub fn space_press(&mut self, game: &mut dyn crate::GamePort) -> Option<String> {
+        let c = &self.space3d.space_camera;
         let (eye, dir) = (c.eye.to_array(), c.forward().to_array());
-        self.space_physics.as_ref()?.press(eye, dir)
-    }
-
-    /// Сигналы кнопок и дверей с прошлого вызова (9.17б), для журнала.
-    pub fn space_events(&mut self) -> Vec<reyvec_scene::space_physics::Event3> {
-        self.space_physics
-            .as_ref()
-            .map(|p| p.take_events())
-            .unwrap_or_default()
+        game.space_press(eye, dir)
     }
 
     /// Где глаза человечка (9.17); `None` — не ходим.
-    pub fn space_walker_eye(&self) -> Option<[f32; 3]> {
-        let time = f64::from(self.space_time?);
-        self.space_physics.as_ref()?.walker_eye(time)
-    }
-
-    /// Числа физики сцены «3D» (9.15), если в ней есть тела.
-    pub fn space_physics_stats(&self) -> Option<reyvec_scene::space_physics::SpacePhysicsStats> {
-        self.space_physics.as_ref().map(|p| p.stats())
+    pub fn space_walker_eye(&self, game: &dyn crate::GamePort) -> Option<[f32; 3]> {
+        game.space_walker_eye(self.space3d.space_time?)
     }
 
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
     pub fn space_screens(&self) -> Vec<(String, [u32; 2])> {
-        self.space
+        self.space3d
+            .space
             .screens
             .iter()
             .map(|s| (s.ui.clone(), s.pixels))
@@ -2221,10 +2167,10 @@ impl Demo {
     /// y вверх; И.7б): имя экрана и точка на его картинке в пикселях. `aspect` —
     /// ширина картинки сцены, делённая на высоту.
     pub fn space_screen_at(&self, screen: [f32; 2], aspect: f32) -> Option<(String, [f32; 2])> {
-        let time = self.space_time?;
-        let (origin, dir) = self.space_camera.ray(screen, aspect);
-        let hit = self.space.screen_at(time, origin, dir)?;
-        let s = &self.space.screens[hit.screen];
+        let time = self.space3d.space_time?;
+        let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
+        let hit = self.space3d.space.screen_at(time, origin, dir)?;
+        let s = &self.space3d.space.screens[hit.screen];
         let px = [
             hit.uv[0] * s.pixels[0] as f32,
             hit.uv[1] * s.pixels[1] as f32,
@@ -2239,25 +2185,25 @@ impl Demo {
         screen: [f32; 2],
         aspect: f32,
     ) -> Option<reyvec_sdf::ScreenFace> {
-        let time = self.space_time?;
-        let (origin, dir) = self.space_camera.ray(screen, aspect);
-        let hit = self.space.screen_at(time, origin, dir)?;
-        self.space.screen_face(hit.screen, time)
+        let time = self.space3d.space_time?;
+        let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
+        let hit = self.space3d.space.screen_at(time, origin, dir)?;
+        self.space3d.space.screen_face(hit.screen, time)
     }
 
     /// Считать ли значки над моделями сцены «3D» (И.9б) со следующего кадра.
     pub fn set_space_marks(&mut self, on: bool) {
-        self.space_marks_on = on;
+        self.space3d.space_marks_on = on;
         if !on {
-            self.space_marks.clear();
+            self.space3d.space_marks.clear();
         }
     }
 
     /// Значки над моделями сцены «3D» в последнем кадре (И.9б), по одному на модель в
     /// порядке файла. Пусто — не просили или кадр был не сценой «3D».
     pub fn space_marks(&self) -> &[SpaceMark] {
-        if self.space_time.is_some() {
-            &self.space_marks
+        if self.space3d.space_time.is_some() {
+            &self.space3d.space_marks
         } else {
             &[]
         }
@@ -2266,23 +2212,23 @@ impl Demo {
     /// То, что в руке, в сцене «3D» (И.7г): `lift` — насколько достано (0 — убрано),
     /// `face` — насколько поднесено к лицу; оба от 0 до 1, со следующего кадра.
     pub fn set_space_hand(&mut self, lift: f32, face: f32) {
-        self.space_hand = [lift, face];
+        self.space3d.space_hand = [lift, face];
     }
 
     /// Есть ли в сцене «3D» экран в руке (И.7г).
     pub fn space_has_held_screen(&self) -> bool {
-        self.space.has_held_screen()
+        self.space3d.space.has_held_screen()
     }
 
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
-        self.space.object_count()
+        self.space3d.space.object_count()
     }
 
     /// Включена ли сетка отсева в последнем объёмном кадре: в сцене «3D» её выключает
     /// `culling: false` в файле, у 2.5D-вида она есть всегда.
     pub fn space_culling(&self) -> bool {
-        self.space_culled
+        self.space3d.space_culled
     }
 
     /// Список пикселей краёв (7.6о) кадра `slot` для кадра размера `extent`: создаётся
@@ -2302,7 +2248,7 @@ impl Demo {
         let size = EDGE_HEADER as u64 * 4
             + 2 * u64::from(extent.width) * u64::from(extent.height) * 4
             + 8 * u64::from(MAX_EDGE_PIXELS) * 4;
-        let entry = self.space_edge_lists.get_mut(slot)?;
+        let entry = self.space3d.space_edge_lists.get_mut(slot)?;
         if entry.is_some_and(|(_, have)| have < size)
             && let Some((id, _)) = entry.take()
         {
@@ -2327,7 +2273,7 @@ impl Demo {
             }
         }
         let (id, _) = (*entry)?;
-        let count = self.space_edge_counts.get_mut(slot)?;
+        let count = self.space3d.space_edge_counts.get_mut(slot)?;
         if count.is_none() {
             match res.create_buffer(
                 ctx,
@@ -2378,7 +2324,7 @@ impl Demo {
 
     /// Слово `index` начала списка краёв, скопированного для процессора.
     fn edge_word(&self, res: &GpuResources, slot: usize, index: usize) -> Option<u32> {
-        let id = (*self.space_edge_counts.get(slot)?)?;
+        let id = (*self.space3d.space_edge_counts.get(slot)?)?;
         let bytes = res.read_buffer(id, EDGE_HEADER * 4)?;
         Some(u32::from_ne_bytes(
             bytes.get(index * 4..index * 4 + 4)?.try_into().ok()?,
@@ -2388,62 +2334,71 @@ impl Demo {
     /// Счётчики последнего кадра сцены «3D» или 2.5D-вида для панели (7.18б); `None` —
     /// последний кадр был не объёмный.
     pub fn space_stats(&self) -> Option<SpaceStats> {
-        self.space_stats
+        self.space3d.space_stats
     }
 
     /// Запечённое поле расстояний сцены «3D» (7.10б): включено ли и умеет ли видеокарта.
     pub fn space_field(&self) -> (bool, bool) {
         (
-            self.space_field.enabled,
-            self.space_field_bake != vk::Pipeline::null(),
+            self.space3d.space_field.enabled,
+            self.space3d.space_field_bake != vk::Pipeline::null(),
         )
     }
 
     /// Включает или выключает запечённое поле со следующего кадра (включённое
     /// считается заново целиком).
     pub fn set_space_field(&mut self, on: bool) {
-        self.space_field.enabled = on;
-        self.space_field.window.reset();
-        self.space_field.skip();
+        self.space3d.space_field.enabled = on;
+        self.space3d.space_field.window.reset();
+        self.space3d.space_field.skip();
     }
 
     /// Затенение в углах из поля (7.10г): включено ли и можно ли (поле включено).
     pub fn space_ao_field(&self) -> (bool, bool) {
         let (on, can) = self.space_field();
-        (self.space_field.ao_from_field, on && can)
+        (self.space3d.space_field.ao_from_field, on && can)
     }
 
     /// Дальние пробы затенения в углах берут число поля вместо расчёта форм.
     pub fn set_space_ao_field(&mut self, on: bool) {
-        self.space_field.ao_from_field = on;
+        self.space3d.space_field.ao_from_field = on;
     }
 
     /// Буфер запечённого поля (для проверки в тестах: читается после кадра).
     pub(crate) fn space_field_buffer(
         &self,
     ) -> Option<(BufferId, reyvec_sdf::field3d::FieldWindow)> {
-        Some((self.space_field.buffer()?, self.space_field.window.clone()))
+        Some((
+            self.space3d.space_field.buffer()?,
+            self.space3d.space_field.window.clone(),
+        ))
     }
 
     /// Сглаживание краёв форм сцены «3D» (7.6о): включено ли и умеет ли видеокарта.
     pub fn space_smooth(&self) -> (bool, bool) {
-        (self.space_smooth, self.space_edges != vk::Pipeline::null())
+        (
+            self.space3d.space_smooth,
+            self.space3d.space_edges != vk::Pipeline::null(),
+        )
     }
 
     /// Выдавливание через поле слоя в сцене «3D» (опыт 7.18б): включено ли и есть ли в
     /// кадре выдавленные фигуры верхнего уровня, которые подменяются.
     pub fn space_extrude_field(&self) -> (bool, bool) {
-        (self.space_extrude_field, self.field_shapes.1 > 0)
+        (
+            self.space3d.space_extrude_field,
+            self.space3d.field_shapes.1 > 0,
+        )
     }
 
     /// Включает или выключает выдавливание через поле слоя со следующего кадра.
     pub fn set_space_extrude_field(&mut self, on: bool) {
-        self.space_extrude_field = on;
+        self.space3d.space_extrude_field = on;
     }
 
     /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя (7.18б).
     pub fn field_shapes(&self) -> usize {
-        self.field_shapes.0
+        self.space3d.field_shapes.0
     }
 
     /// Опыт 7.18б: выдавленные фигуры верхнего уровня сцены «3D» (`Paint{Move{Extrude}}`,
@@ -2460,11 +2415,11 @@ impl Demo {
         frame: &mut reyvec_sdf::SpaceFrame,
     ) {
         use reyvec_sdf::Shape3;
-        if self.field_textures_stale || !self.space_extrude_field {
-            for (id, _) in self.field_textures.drain().map(|(_, v)| v) {
+        if self.space3d.field_textures_stale || !self.space3d.space_extrude_field {
+            for (id, _) in self.space3d.field_textures.drain().map(|(_, v)| v) {
                 res.destroy_texture(id);
             }
-            self.field_textures_stale = false;
+            self.space3d.field_textures_stale = false;
         }
         let (mut swapped, mut candidates) = (0, 0);
         for shape in &mut frame.shapes {
@@ -2483,7 +2438,7 @@ impl Demo {
                 continue;
             };
             candidates += 1;
-            if !self.space_extrude_field {
+            if !self.space3d.space_extrude_field {
                 continue;
             }
             let (depth, round) = (*depth, *round);
@@ -2497,7 +2452,7 @@ impl Demo {
             };
             swapped += 1;
         }
-        self.field_shapes = (swapped, candidates);
+        self.space3d.field_shapes = (swapped, candidates);
     }
 
     /// Поле слоя для профиля (7.18б): из кэша или новая картинка R16G16_SFLOAT на сетке
@@ -2512,7 +2467,7 @@ impl Demo {
         use reyvec_sdf::shape3d::FieldRef;
         // Один контур с другой клеткой — другие слова: в ключе и контур, и шаг.
         let key = (profile.path().to_owned(), profile.words()[2]);
-        if let Some((_, field)) = self.field_textures.get(&key) {
+        if let Some((_, field)) = self.space3d.field_textures.get(&key) {
             return Some(field.clone());
         }
         let mut field = LayerField::from_profile(profile, EXTRUDE_FIELD_BAND);
@@ -2549,12 +2504,12 @@ impl Demo {
             Ok(id) => {
                 field.set_texture(id.0);
                 let field = FieldRef(std::sync::Arc::new(field));
-                self.field_textures.insert(key, (id, field.clone()));
+                self.space3d.field_textures.insert(key, (id, field.clone()));
                 Some(field)
             }
             Err(e) => {
                 tracing::warn!("поле слоя не создано, выдавливание через поле выключено: {e}");
-                self.space_extrude_field = false;
+                self.space3d.space_extrude_field = false;
                 None
             }
         }
@@ -2562,190 +2517,191 @@ impl Demo {
 
     /// Включает или выключает сглаживание краёв форм сцены «3D».
     pub fn set_space_smooth(&mut self, on: bool) {
-        self.space_smooth = on;
+        self.space3d.space_smooth = on;
     }
 
     /// Сглаживание 3D по картинке вместо лучей краёв (8.12а).
     pub fn post_aa(&self) -> bool {
-        self.post_aa
+        self.space3d.post_aa
     }
 
     /// Включает и выключает 8.12а.
     pub fn set_post_aa(&mut self, on: bool) {
-        self.post_aa = on;
+        self.space3d.post_aa = on;
     }
 
     /// Отражения у блестящих материалов (Л1).
     pub fn reflections(&self) -> bool {
-        self.reflections
+        self.space3d.reflections
     }
 
     /// Включает и выключает отражения (Л1).
     pub fn set_reflections(&mut self, on: bool) {
-        self.reflections = on;
+        self.space3d.reflections = on;
     }
 
     /// Размытые отражения шероховатых материалов (Л2).
     pub fn glossy(&self) -> bool {
-        self.glossy
+        self.space3d.glossy
     }
 
     /// Включает и выключает размытые отражения (Л2): выключенные — везде резкие.
     pub fn set_glossy(&mut self, on: bool) {
-        self.glossy = on;
+        self.space3d.glossy = on;
     }
 
     /// Эталон 3D (трассировка путей с накоплением) включён.
     pub fn path_ref(&self) -> bool {
-        self.path_ref.enabled
+        self.space3d.path_ref.enabled
     }
 
     /// Включает и выключает эталон 3D.
     pub fn set_path_ref(&mut self, on: bool) {
-        self.path_ref.enabled = on && self.space_path != vk::Pipeline::null();
+        self.space3d.path_ref.enabled = on && self.space3d.space_path != vk::Pipeline::null();
     }
 
     /// Режим «качество» (трассировка путей каждый кадр) включён.
     pub fn path_live(&self) -> bool {
-        self.path_ref.live
+        self.space3d.path_ref.live
     }
 
     /// Включает и выключает режим «качество».
     pub fn set_path_live(&mut self, on: bool) {
-        self.path_ref.live = on && self.space_path != vk::Pipeline::null();
+        self.space3d.path_ref.live = on && self.space3d.space_path != vk::Pipeline::null();
     }
 
     /// Сколько отскоков у путей эталона и режима «качество» (тесты: 0 — только прямой свет).
-    #[cfg(test)]
     pub fn set_path_bounces(&mut self, bounces: u32) {
-        self.path_ref.bounces = bounces;
+        self.space3d.path_ref.bounces = bounces;
     }
 
     /// Шумодав режима «качество» включён.
     pub fn path_denoise(&self) -> bool {
-        self.path_ref.denoise
+        self.space3d.path_ref.denoise
     }
 
     /// Включает и выключает шумодав режима «качество».
     pub fn set_path_denoise(&mut self, on: bool) {
-        self.path_ref.denoise = on;
+        self.space3d.path_ref.denoise = on;
     }
 
     /// ReSTIR DI в режиме «качество» включён.
     pub fn path_restir(&self) -> bool {
-        self.path_ref.restir
+        self.space3d.path_ref.restir
     }
 
     /// Включает и выключает ReSTIR DI.
     pub fn set_path_restir(&mut self, on: bool) {
-        self.path_ref.restir = on;
+        self.space3d.path_ref.restir = on;
     }
 
     /// ReSTIR GI в режиме «качество» включён.
     pub fn path_gi(&self) -> bool {
-        self.path_ref.gi
+        self.space3d.path_ref.gi
     }
 
     /// Включает и выключает ReSTIR GI.
     pub fn set_path_gi(&mut self, on: bool) {
-        self.path_ref.gi = on;
+        self.space3d.path_ref.gi = on;
     }
 
     /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
     pub fn path_gi_quarter(&self) -> bool {
-        self.path_ref.gi_quarter
+        self.space3d.path_ref.gi_quarter
     }
 
     /// Включает и выключает отскок ReSTIR GI у одного пикселя из 4.
     pub fn set_path_gi_quarter(&mut self, on: bool) {
-        self.path_ref.gi_quarter = on;
+        self.space3d.path_ref.gi_quarter = on;
     }
 
     /// Кэш света в режиме «качество» включён.
     pub fn path_cache(&self) -> bool {
-        self.path_ref.cache
+        self.space3d.path_ref.cache
     }
 
     /// Включает и выключает кэш света.
     pub fn set_path_cache(&mut self, on: bool) {
-        self.path_ref.cache = on;
+        self.space3d.path_ref.cache = on;
     }
 
     /// Сколько кадров эталон 3D уже накопил; `None` — он выключен.
     pub fn path_samples(&self) -> Option<u32> {
-        self.path_ref.samples()
+        self.space3d.path_ref.samples()
     }
 
     /// Идёт ли в кадре сглаживание по картинке: включено и шейдер собран.
     fn post_aa_on(&self) -> bool {
-        self.space_smooth && self.post_aa && self.space_post_aa != vk::Pipeline::null()
+        self.space3d.space_smooth
+            && self.space3d.post_aa
+            && self.space3d.space_post_aa != vk::Pipeline::null()
     }
 
     /// Поле уровня до перебора объектов (7.18д3) или, для сравнения, в общем переборе.
     #[cfg(test)]
     pub(crate) fn set_level_field_apart(&mut self, on: bool) {
-        self.level_field_apart = on;
+        self.level25d.level_field_apart = on;
     }
 
     /// Длинный шаг в пустоте (7.18д4): у клеток сетки отсева своё свободное расстояние.
     pub fn space_free(&self) -> bool {
-        self.space_free
+        self.space3d.space_free
     }
 
     /// Включает или выключает длинный шаг в пустоте (выключенный — как до 7.18д4, для
     /// сравнения картинки и времени).
     pub fn set_space_free(&mut self, on: bool) {
-        self.space_free = on;
+        self.space3d.space_free = on;
     }
 
     /// Сетка отсева по плотным коробкам предметов (8.8а).
     pub fn space_boxes(&self) -> bool {
-        self.space_boxes
+        self.space3d.space_boxes
     }
 
     /// Сетка по коробкам или по шарам, как до 8.8а (для сравнения времени).
     pub fn set_space_boxes(&mut self, on: bool) {
-        self.space_boxes = on;
+        self.space3d.space_boxes = on;
     }
 
     /// Шаг луча отсеивает предметы и по коробке (М.1в).
     pub fn space_object_boxes(&self) -> bool {
-        self.space_object_boxes
+        self.space3d.space_object_boxes
     }
 
     /// Коробки предметов в шаге луча или только шары, как до М.1в (для сравнения).
     pub fn set_space_object_boxes(&mut self, on: bool) {
-        self.space_object_boxes = on;
+        self.space3d.space_object_boxes = on;
     }
 
     /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет, иначе включены ли.
     pub fn space_rt(&self) -> Option<bool> {
-        self.rt_ready().then_some(self.space_rt)
+        self.rt_ready().then_some(self.space3d.space_rt)
     }
 
     /// Включает или выключает тени через RT-ядра со следующего кадра (без RT-ядер — ничего).
     pub fn set_space_rt(&mut self, on: bool) {
-        self.space_rt = on && self.rt_ready();
+        self.space3d.space_rt = on && self.rt_ready();
     }
 
     fn rt_ready(&self) -> bool {
-        self.ray_boxes.is_some() && self.space_shadow_rt != vk::Pipeline::null()
+        self.space3d.ray_boxes.is_some() && self.space3d.space_shadow_rt != vk::Pipeline::null()
     }
 
     /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, какой размер картинки
     /// (номер в [`crate::tensor_bench::BENCH_SIZES`]) и есть ли тензорные ядра.
     pub fn tensor_bench(&self) -> (bool, usize, bool) {
         (
-            self.tensor_bench.enabled,
-            self.tensor_bench.size,
-            self.bench_tensor != vk::Pipeline::null(),
+            self.space3d.tensor_bench.enabled,
+            self.space3d.tensor_bench.size,
+            self.space3d.bench_tensor != vk::Pipeline::null(),
         )
     }
 
     /// Включает или выключает замер фильтра и выбирает размер картинки.
     pub fn set_tensor_bench(&mut self, on: bool, size: usize) {
-        self.tensor_bench.enabled = on && self.bench_plain != vk::Pipeline::null();
-        self.tensor_bench.size = size.min(crate::tensor_bench::BENCH_SIZES.len() - 1);
+        self.space3d.tensor_bench.enabled = on && self.space3d.bench_plain != vk::Pipeline::null();
+        self.space3d.tensor_bench.size = size.min(crate::tensor_bench::BENCH_SIZES.len() - 1);
     }
 
     /// Буферы ответов замера фильтра (обычные и тензорные ядра) и размер (для теста).
@@ -2757,127 +2713,122 @@ impl Demo {
         crate::resources::BufferId,
         (u32, u32),
     )> {
-        self.tensor_bench.answers()
+        self.space3d.tensor_bench.answers()
     }
 
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3): включены ли.
     pub fn shadow_reuse(&self) -> bool {
-        self.shadow_reuse.enabled
+        self.space3d.shadow_reuse.enabled
     }
 
     /// Включает или выключает тени из прошлого кадра со следующего кадра.
     pub fn set_shadow_reuse(&mut self, on: bool) {
-        self.shadow_reuse.enabled = on;
+        self.space3d.shadow_reuse.enabled = on;
     }
 
     /// Кэш солнца (опыт Р2): `None` — конвейера печи нет, иначе включён ли.
     pub fn sun_cache(&self) -> Option<bool> {
-        (self.space_sun_bake != vk::Pipeline::null()).then_some(self.sun_cache.enabled)
+        (self.space3d.space_sun_bake != vk::Pipeline::null())
+            .then_some(self.space3d.sun_cache.enabled)
     }
 
     /// Включает или выключает кэш солнца со следующего кадра (включённый печётся заново,
     /// у выключенного картинка и буферы освобождаются).
     pub fn set_sun_cache(&mut self, on: bool) {
-        self.sun_cache.enabled = on && self.space_sun_bake != vk::Pipeline::null();
+        self.space3d.sun_cache.enabled = on && self.space3d.space_sun_bake != vk::Pipeline::null();
         // Тесты рисуют один кадр: карта меньше и печётся в нём целиком.
         #[cfg(test)]
         {
-            self.sun_cache.side = 2048;
-            self.sun_cache.per_frame = 16;
+            self.space3d.sun_cache.side = 2048;
+            self.space3d.sun_cache.per_frame = 16;
         }
     }
 
     /// Замер «краёв 3D» по частям (8.1).
     pub fn edge_probe(&self) -> EdgeProbe {
-        self.edge_probe
+        self.space3d.edge_probe
     }
 
     /// Картинки экранов интерфейса в мире (И.7) для следующих кадров: имя экрана (`ui`
     /// у `Screen` в файле сцены) и номер картинки в общем списке текстур.
     pub fn set_world_screens(&mut self, screens: Vec<(String, u32)>) {
-        self.world_screens = screens;
+        self.space3d.world_screens = screens;
     }
 
     /// Выбирает, что проход «края 3D» пропускает для замера (со следующего кадра).
     pub fn set_edge_probe(&mut self, probe: EdgeProbe) {
-        self.edge_probe = probe;
+        self.space3d.edge_probe = probe;
     }
 
     /// Складки без доп. лучей в «краях 3D» (8.2).
     pub fn edge_creases(&self) -> bool {
-        self.edge_creases
+        self.space3d.edge_creases
     }
 
     /// Включает и выключает складки без доп. лучей (выключено — как до 8.2).
     pub fn set_edge_creases(&mut self, on: bool) {
-        self.edge_creases = on;
+        self.space3d.edge_creases = on;
     }
 
     /// Точные тени краёв только у границы тени (8.2б).
     pub fn edge_shadow_reuse(&self) -> bool {
-        self.edge_shadow_reuse
+        self.space3d.edge_shadow_reuse
     }
 
     /// Включает и выключает 8.2б (выключено — точные тени у всех ненадёжных краёв).
     pub fn set_edge_shadow_reuse(&mut self, on: bool) {
-        self.edge_shadow_reuse = on;
+        self.space3d.edge_shadow_reuse = on;
     }
 
     /// Края: два луча вдали (8.11б).
     pub fn edge_far(&self) -> bool {
-        self.edge_far > 0.0
-    }
-
-    /// Включает и выключает 8.11б.
-    pub fn set_edge_far(&mut self, on: bool) {
-        self.edge_far = if on { EDGE_FAR_METERS } else { 0.0 };
+        self.space3d.edge_far > 0.0
     }
 
     /// 8.11б с другим порогом (метров; 0 — выключено), для подбора порога в тестах.
-    #[cfg(test)]
     pub fn set_edge_far_meters(&mut self, meters: f32) {
-        self.edge_far = meters;
+        self.space3d.edge_far = meters;
     }
 
     /// Нормаль всегда по всей сцене (7.18д5) — для сравнения с обычной.
     #[cfg(test)]
     pub(crate) fn set_full_normal(&mut self, on: bool) {
-        self.full_normal = on;
+        self.space3d.full_normal = on;
     }
 
     /// Кадр треугольниками без карт теней ламп (7.18е) — где они дают тень.
     #[cfg(test)]
     pub(crate) fn set_no_shadow_maps(&mut self, on: bool) {
-        self.no_shadow_maps = on;
+        self.space3d.no_shadow_maps = on;
     }
 
     /// Ближняя проба затенения в углах по формам и треугольниками (8.20г) — для сравнения.
     #[cfg(test)]
     pub(crate) fn set_exact_near_ao(&mut self, on: bool) {
-        self.exact_near_ao = on;
+        self.space3d.exact_near_ao = on;
     }
 
     /// Картинка полигонов без образцов MSAA (7.18е2) — для сравнения.
     #[cfg(test)]
     pub(crate) fn set_no_mesh_msaa(&mut self, on: bool) {
-        self.no_mesh_msaa = on;
+        self.space3d.no_mesh_msaa = on;
     }
 
     /// Кадр «3D» через картинку сцены, как до 7.20а, — для сравнения.
     #[cfg(test)]
     pub(crate) fn set_no_direct(&mut self, on: bool) {
-        self.no_direct = on;
+        self.space3d.no_direct = on;
     }
 
     /// Образцы картинки полигонов, которые видеокарта умеет (7.18е2).
     #[cfg(test)]
     pub(crate) fn mesh_counts(&self) -> vk::SampleCountFlags {
-        self.mesh_counts
+        self.space3d.mesh_counts
     }
 
     /// Счётчики лучей 3D (7.18д2): включены ли и умеет ли видеокарта.
     pub fn space_counters(&self, ctx: &GpuContext) -> (bool, bool) {
-        (self.space_counters_on, ctx.ray_counters)
+        (self.space3d.space_counters_on, ctx.ray_counters)
     }
 
     /// Включает или выключает счётчики лучей 3D со следующего кадра. Конвейеры со
@@ -2890,10 +2841,10 @@ impl Demo {
         shaders: &ShaderLibrary,
         on: bool,
     ) -> Result<(), GpuError> {
-        if on && ctx.ray_counters && self.space_counted.is_none() {
-            self.space_counted = Some(CountedPipelines::build(ctx, res, shaders)?);
+        if on && ctx.ray_counters && self.space3d.space_counted.is_none() {
+            self.space3d.space_counted = Some(CountedPipelines::build(ctx, res, shaders)?);
         }
-        self.space_counters_on = on && ctx.ray_counters;
+        self.space3d.space_counters_on = on && ctx.ray_counters;
         Ok(())
     }
 
@@ -2905,7 +2856,7 @@ impl Demo {
         res: &mut GpuResources,
         slot: usize,
     ) -> Option<(vk::DeviceAddress, vk::Buffer, vk::Buffer)> {
-        let entry = self.space_counter_buffers.get_mut(slot)?;
+        let entry = self.space3d.space_counter_buffers.get_mut(slot)?;
         if entry.is_none() {
             let size = crate::counters::COUNTER_BYTES;
             let gpu = res.create_buffer(
@@ -2957,24 +2908,30 @@ impl Demo {
         [crate::counters::RayCounts; crate::counters::RAY_PASSES],
         crate::counters::EdgeCounts,
     )> {
-        if !self.space_counted_slots.get(slot).copied().unwrap_or(false) {
+        if !self
+            .space3d
+            .space_counted_slots
+            .get(slot)
+            .copied()
+            .unwrap_or(false)
+        {
             return None;
         }
-        let (_, host) = (*self.space_counter_buffers.get(slot)?)?;
+        let (_, host) = (*self.space3d.space_counter_buffers.get(slot)?)?;
         let bytes = res.read_buffer(host, crate::counters::COUNTER_BYTES as usize)?;
         Some(crate::counters::sum_bytes(&bytes))
     }
 
     /// 2.5D-вид уровня из файла (7.9): включён ли.
     pub fn level_view(&self) -> bool {
-        self.level_view
+        self.level25d.level_view
     }
 
     /// Облёт 2.5D-вида для осмотра: повернуть ещё на `yaw` градусов влево-вправо и
     /// `pitch` вверх-вниз. Наклон держится между видом прямо сбоку снизу и почти сверху.
     pub fn orbit_level(&mut self, yaw: f32, pitch: f32) {
-        let [y, p] = self.level_orbit;
-        self.level_orbit = [
+        let [y, p] = self.level25d.level_orbit;
+        self.level25d.level_orbit = [
             (y + yaw).clamp(-LEVEL_ORBIT_YAW, LEVEL_ORBIT_YAW),
             (p + pitch).clamp(-LEVEL_ORBIT_DOWN, LEVEL_ORBIT_UP),
         ];
@@ -2982,22 +2939,22 @@ impl Demo {
 
     /// Как рисуется 2.5D-вид (7.9б).
     pub fn level_render(&self) -> crate::level3d::LevelRender {
-        self.level_render
+        self.level25d.level_render
     }
 
     /// Меняет способ рисования 2.5D-вида со следующего кадра.
     pub fn set_level_render(&mut self, render: crate::level3d::LevelRender) {
-        self.level_render = render;
+        self.level25d.level_render = render;
     }
 
     /// Возвращает 2.5D-вид из облёта к обычному.
     pub fn reset_level_orbit(&mut self) {
-        self.level_orbit = [0.0, 0.0];
+        self.level25d.level_orbit = [0.0, 0.0];
     }
 
     /// Поле уровня 2.5D-вида для панели (7.18в).
     pub fn level_field_status(&self) -> crate::level3d::LevelFieldStatus {
-        self.level.field_status()
+        self.level25d.level.field_status()
     }
 
     /// Готовое поле уровня — на видеокарту и в 2.5D-вид (7.18в). Если запрос устарел
@@ -3011,11 +2968,11 @@ impl Demo {
         took: std::time::Duration,
     ) {
         let Some(baked) = result else {
-            self.level.field_failed(ticket, None);
+            self.level25d.level.field_failed(ticket, None);
             return;
         };
         // Устаревшее поле (мир сменился, вид выключен, набор уже другой) не грузится.
-        if !self.level.field_pending(ticket) {
+        if !self.level25d.level.field_pending(ticket) {
             return;
         }
         let (mut field, stats) = *baked;
@@ -3052,8 +3009,8 @@ impl Demo {
                 field.set_material_texture(m.0);
                 let field = reyvec_sdf::shape3d::FieldRef(std::sync::Arc::new(field));
                 let ms = took.as_secs_f64() * 1000.0;
-                if self.level.install_field(ticket, field, stats, ms) {
-                    self.level_field_textures.push((ticket, [a, m]));
+                if self.level25d.level.install_field(ticket, field, stats, ms) {
+                    self.level25d.level_field_textures.push((ticket, [a, m]));
                 } else {
                     res.destroy_texture(a);
                     res.destroy_texture(m);
@@ -3064,7 +3021,8 @@ impl Demo {
                 for id in made {
                     res.destroy_texture(id);
                 }
-                self.level
+                self.level25d
+                    .level
                     .field_failed(ticket, Some("видеокарта не дала картинку поля"));
             }
         }
@@ -3078,22 +3036,22 @@ impl Demo {
         ctx: &GpuContext,
         res: &mut GpuResources,
     ) -> (crate::level3d::LevelFrame, std::time::Duration) {
-        if let Some(old) = self.level_clear_from
-            && self.file_scene.generation != old
+        if let Some(old) = self.level25d.level_clear_from
+            && self.scene.generation != old
         {
-            self.level_clear_from = None;
-            self.level.clear();
+            self.level25d.level_clear_from = None;
+            self.level25d.level.clear();
         }
         for (ticket, result, took) in self.loading.take_level_fields() {
             self.install_level_field(ctx, res, ticket, result, took);
         }
-        let mut made = self.level.frame(
-            &self.file_scene,
-            &self.vector_demo.library,
-            self.level_render,
+        let mut made = self.level25d.level.frame(
+            &self.scene,
+            &self.vector2d.vector_demo.library,
+            self.level25d.level_render,
         );
         let mut inline = std::time::Duration::ZERO;
-        if let Some((ticket, bake)) = self.level.take_field_request()
+        if let Some((ticket, bake)) = self.level25d.level.take_field_request()
             && let Err(bake) = self.loading.submit_level_field(ticket, bake)
         {
             // Первый кадр больше не нужен; поле в нём держало бы готовое поле, и следующий
@@ -3105,15 +3063,15 @@ impl Demo {
             let took = started.elapsed();
             self.install_level_field(ctx, res, ticket, result, took);
             inline = started.elapsed();
-            made = self.level.frame(
-                &self.file_scene,
-                &self.vector_demo.library,
-                self.level_render,
+            made = self.level25d.level.frame(
+                &self.scene,
+                &self.vector2d.vector_demo.library,
+                self.level25d.level_render,
             );
         }
         // Картинки полей, которые больше не готовы (новый мир, новое поле), — удалить.
-        let keep = self.level.baked_ticket();
-        self.level_field_textures.retain(|(ticket, ids)| {
+        let keep = self.level25d.level.baked_ticket();
+        self.level25d.level_field_textures.retain(|(ticket, ids)| {
             let kept = Some(*ticket) == keep;
             if !kept {
                 for id in ids {
@@ -3123,15 +3081,15 @@ impl Demo {
             kept
         });
         // Куски, перепечённые на месте (7.18г), — в картинки готового поля до проходов 3D.
-        let patches = self.level.take_field_patches();
+        let patches = self.level25d.level.take_field_patches();
         if !patches.is_empty() && !self.patch_level_field(ctx, res, &patches) {
             // Картинка разошлась бы с полем: кадр без поля, оно печётся заново.
             tracing::warn!("куски поля уровня не загружены, поле печётся заново");
-            self.level.drop_field();
-            made = self.level.frame(
-                &self.file_scene,
-                &self.vector_demo.library,
-                self.level_render,
+            self.level25d.level.drop_field();
+            made = self.level25d.level.frame(
+                &self.scene,
+                &self.vector2d.vector_demo.library,
+                self.level25d.level_render,
             );
         }
         (made, inline)
@@ -3145,7 +3103,7 @@ impl Demo {
         res: &mut GpuResources,
         patches: &[crate::level3d::FieldPatch],
     ) -> bool {
-        let Some(ticket) = self.level.baked_ticket() else {
+        let Some(ticket) = self.level25d.level.baked_ticket() else {
             return true;
         };
         let areas: Vec<[u32; 4]> = patches
@@ -3157,8 +3115,11 @@ impl Demo {
             return true;
         }
         let (Some(field), Some((_, [a, m]))) = (
-            self.level.baked_field(),
-            self.level_field_textures.iter().find(|(t, _)| *t == ticket),
+            self.level25d.level.baked_field(),
+            self.level25d
+                .level_field_textures
+                .iter()
+                .find(|(t, _)| *t == ticket),
         ) else {
             return false;
         };
@@ -3196,7 +3157,7 @@ impl Demo {
         };
         // Удаляется, когда видеокарта закончит этот кадр.
         res.destroy_buffer(staging);
-        self.level_patch = Some(LevelPatch {
+        self.level25d.level_patch = Some(LevelPatch {
             src,
             images: vec![
                 (field_image, field_regions),
@@ -3208,136 +3169,108 @@ impl Demo {
 
     /// Правка снимка мира перед каждым кадром 2.5D-вида (тесты перепекания поля).
     #[cfg(test)]
-    pub(crate) fn set_level_edit(&mut self, edit: Option<fn(&mut reyvec_scene::Scene)>) {
-        self.level_edit = edit;
+    pub(crate) fn set_level_edit(&mut self, edit: Option<fn(&mut reyvec_frame::Scene)>) {
+        self.level25d.level_edit = edit;
     }
 
     /// Включает или выключает 2.5D-вид уровня со следующего кадра. Игра не меняется.
     pub fn set_level_view(&mut self, on: bool) {
-        if on && !self.level_view {
-            self.level.clear();
-            self.level_clear_from = None;
+        if on && !self.level25d.level_view {
+            self.level25d.level.clear();
+            self.level25d.level_clear_from = None;
         }
-        self.level_view = on;
+        self.level25d.level_view = on;
     }
 
     /// Разрешение сцены «3D» (7.14).
     pub fn space_scale(&self) -> SpaceScale {
-        self.space_scale
+        self.space3d.space_scale
     }
 
     /// Меняет разрешение сцены «3D» со следующего кадра.
     pub fn set_space_scale(&mut self, scale: SpaceScale) {
-        self.space_scale = scale;
+        self.space3d.space_scale = scale;
     }
 
     /// Отсев по взгляду в последнем кадре сцены «3D»: сколько объектов осталось из
     /// скольких (`None` — выключен, `view_culling: false`).
     pub fn space_in_view(&self) -> Option<reyvec_sdf::view3d::ViewCullStats> {
-        self.space_view_culled.then_some(self.space_view)
+        self.space3d
+            .space_view_culled
+            .then_some(self.space3d.space_view)
     }
 
     /// Сетка отсева последнего кадра сцены «3D»: клетка, размеры, длины списков
     /// (`None` — сетки не было).
     pub fn space_grid(&self) -> Option<crate::space::GridStats> {
-        self.space_grid
+        self.space3d.space_grid
     }
 
     /// Лучи сцены «3D» вычислительным шейдером (опыт 7.6м): попросил ли файл
     /// (нет `compute: false`) и шли ли так лучи последнего кадра.
     pub fn space_compute(&self) -> (bool, bool) {
-        (self.space.compute, self.space_compute_running)
+        (
+            self.space3d.space.compute,
+            self.space3d.space_compute_running,
+        )
     }
 
     /// Другой файл сцены (N в песочнице, 6.13): как [`Self::set_scene_file`], но персонаж
     /// встаёт на место из нового файла, а не остаётся там, где был.
-    pub fn switch_scene_file(&mut self, text: &str, dir: Option<&std::path::Path>) {
-        self.fresh_scene = true;
-        self.set_scene_file(text, dir);
+    pub fn switch_scene_file(
+        &mut self,
+        game: &mut dyn crate::GamePort,
+        text: &str,
+        dir: Option<&std::path::Path>,
+    ) {
+        let accepted = game.switch_file(text, dir, &mut self.vector2d.vector_demo.library);
+        if let Some(accepted) = accepted {
+            self.on_accepted(accepted);
+        }
     }
 
-    fn accept_world(&mut self, world: reyvec_scene::SceneWorld) {
-        // Новый мир принят: формы и рисунки, которые спрашивал только старый, больше не
-        // нужны (5.5б). Снимок старого мира, если он ещё рисуется, удалённые фигуры
-        // просто пропустит.
-        self.file_shapes
-            .release_unused(&mut self.vector_demo.library);
-        let mut world = world;
-        let fresh = std::mem::take(&mut self.fresh_scene);
-        if fresh {
+    /// Новый мир сцены из файла принят: поле 2.5D-вида перепекается целиком (другой
+    /// уровень) или считает выходы плит заново (правка того же файла).
+    fn on_accepted(&mut self, accepted: reyvec_frame::Accepted) {
+        if accepted.fresh {
             // Другой уровень: поле прежнего не правится по кускам, а печётся заново — с
             // первого снимка нового мира.
-            self.level_clear_from = Some(self.file_scene.generation);
+            self.level25d.level_clear_from = Some(accepted.old_generation);
         } else {
             // Правка файла: прежние выходы плит из поля — не мигание, счёт заново.
-            self.level.scene_edited();
+            self.level25d.level.scene_edited();
         }
-        if !fresh && let Some(body) = self.file_world.as_mut().and_then(|w| w.player_body()) {
-            world.set_player_body(body);
-        }
-        match &self.file_logic {
-            Some(logic) if fresh => logic.switch(world),
-            Some(logic) => logic.replace(world),
-            None if self.logic_thread => {
-                self.file_logic = Some(reyvec_scene::SceneLogic::start(world, 0.0));
-            }
-            None => {
-                if let Some(mut old) = self.file_world.replace(world) {
-                    old.take_all_shape_mail()
-                        .post(&mut self.vector_demo.library);
-                }
-            }
-        }
-        self.scene_error = None;
     }
 
-    fn reject_scene(&mut self, error: String) {
-        self.fresh_scene = false;
-        tracing::warn!("Файл сцены не принят: {error}");
-        self.scene_error = Some(error);
-    }
-
-    /// Забирает готовое из потока загрузки: кладёт фигуры в набор, принимает новый мир
-    /// сцены из файла.
-    fn poll_loading(&mut self) {
-        let loaded = self
-            .loading
-            .poll(&mut self.vector_demo.library, &mut self.file_shapes);
-        match loaded {
-            Some(crate::demo_load::SceneLoad::World(world)) => {
-                tracing::info!(
-                    "Сцена из файла: сущностей {}, разных форм {}",
-                    world.entity_count(),
-                    self.file_shapes.len()
-                );
-                self.accept_world(*world);
+    /// Забирает готовое из потоков загрузки: новый мир сцены из файла, фигуры картины
+    /// и уровней детализации.
+    fn poll_loading(&mut self, game: &mut dyn crate::GamePort) {
+        if let Some(accepted) = game.poll(&mut self.vector2d.vector_demo.library) {
+            self.on_accepted(accepted);
+            if let Some(load) = game.last_load() {
+                self.loading.note_scene(load);
             }
-            Some(crate::demo_load::SceneLoad::Error(e)) => self.reject_scene(e),
-            None => {}
         }
+        self.loading.poll(&mut self.vector2d.vector_demo.library);
         // Память удалённых фигур (старая картина, ненужные формы сцены) освобождается
         // в потоке загрузки.
-        self.loading.discard(&mut self.vector_demo.library);
+        self.loading.discard(&mut self.vector2d.vector_demo.library);
     }
 
     /// Окно: логика сцены из файла шагает в своём потоке 60 раз в секунду, а кадр
     /// сглаживает движение между шагами; файл сцены, картина и уровни детализации
-    /// режутся в потоке загрузки. Без этого (снимки, тесты) всё делается прямо в кадре,
+    /// режутся в потоках загрузки. Без этого (снимки, тесты) всё делается прямо в кадре,
     /// чтобы кадр был повторяемым.
-    pub fn use_threads(&mut self) {
-        self.logic_thread = true;
-        if let Some(world) = self.file_world.take() {
-            self.file_logic = Some(reyvec_scene::SceneLogic::start(world, 0.0));
-            tracing::info!("Логика сцены из файла: свой поток, 60 шагов в секунду");
-        }
-        self.loading.start(&mut self.vector_demo.library);
+    pub fn use_threads(&mut self, game: &mut dyn crate::GamePort) {
+        self.loading.start(&mut self.vector2d.vector_demo.library);
+        game.use_threads(&self.vector2d.vector_demo.library);
     }
 
     /// Проверка загрузки (5.4): новая тяжёлая картина на стене сцены «из файла». В фоне
     /// (`background`) или, для сравнения, прямо в кадре.
     pub fn load_picture(&mut self, background: bool) {
         self.loading
-            .load_picture(&mut self.vector_demo.library, background);
+            .load_picture(&mut self.vector2d.vector_demo.library, background);
     }
 
     /// Свет и SDF-объекты прошлого кадра: сколько в сцене и сколько ушло в кадр (5.5в).
@@ -3347,92 +3280,35 @@ impl Demo {
 
     /// Что показывает строка «Загрузка» на панели.
     pub fn load_stats(&self) -> crate::demo_load::LoadStats {
-        let library = &self.vector_demo.library;
+        let library = &self.vector2d.vector_demo.library;
         crate::demo_load::LoadStats {
             memory: crate::demo_load::ShapeMemory {
                 live: library.live(),
                 removed: library.removed_count(),
-                gpu: self.vector.mesh_memory(),
+                gpu: self.vector2d.vector.mesh_memory(),
             },
             ..self.loading.stats()
         }
     }
 
-    /// Действие игрока нажато или отпущено (6.1): уходит в поток логики сцены из файла.
-    pub fn game_action(&mut self, action: reyvec_scene::game::Action, down: bool) {
-        if let Some(logic) = &self.file_logic {
-            logic.set_action(action, down);
-        }
-    }
-
-    /// Своё действие игры номер `i` нажато или отпущено (9.13в).
-    pub fn game_custom(&mut self, i: usize, down: bool) {
-        if let Some(logic) = &self.file_logic {
-            logic.set_game_action(i, down);
-        }
-    }
-
     /// Свои действия игры сцены из файла, которая рисуется сейчас (9.13в).
-    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
-        self.file_scene.actions.clone()
-    }
-
-    /// Мышь для физики сцены из файла (6.13): точка в координатах сцены и держат ли
-    /// кнопку захвата.
-    pub fn physics_pointer(&mut self, at: [f64; 2], held: bool) {
-        if let Some(logic) = &self.file_logic {
-            logic.set_pointer(at, held);
-        } else if let Some(w) = &mut self.file_world {
-            w.set_pointer(reyvec_scene::Pointer {
-                at,
-                held,
-                blast: false,
-            });
-        }
-    }
-
-    /// Взрыв в точке `at` (координаты сцены).
-    pub fn physics_blast(&mut self, at: [f64; 2]) {
-        if let Some(logic) = &self.file_logic {
-            logic.blast(at);
-        } else if let Some(w) = &mut self.file_world {
-            w.set_pointer(reyvec_scene::Pointer {
-                at,
-                held: false,
-                blast: true,
-            });
-        }
+    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_frame::GameActionDesc>> {
+        self.scene.actions.clone()
     }
 
     /// Физика сцены из файла для панели (6.13), если в сцене есть тела.
-    pub fn physics_stats(&self) -> Option<reyvec_scene::game::physics::PhysicsStats> {
-        self.file_scene.physics
+    pub fn physics_stats(&self) -> Option<reyvec_frame::PhysicsStats> {
+        self.scene.physics
     }
 
     /// Земля сцены из файла для панели (10.7), если в сцене есть земля.
-    pub fn earth_stats(&self) -> Option<reyvec_scene::EarthInfo> {
-        self.file_scene.earth
+    pub fn earth_stats(&self) -> Option<reyvec_frame::EarthInfo> {
+        self.scene.earth
     }
 
     /// Вода сцены из файла для панели (10.5), если в сцене есть водоёмы.
-    pub fn water_stats(&self) -> Option<reyvec_scene::WaterInfo> {
-        self.file_scene.water
-    }
-
-    /// Всё отпущено (окно потеряло фокус).
-    pub fn release_game_input(&mut self) {
-        if let Some(logic) = &self.file_logic {
-            logic.release_all();
-        }
-    }
-
-    /// Пауза игры (6.10б): мир сцены из файла не шагает.
-    pub fn set_game_paused(&mut self, on: bool) {
-        if let Some(logic) = &self.file_logic
-            && logic.paused() != on
-        {
-            logic.set_paused(on);
-        }
+    pub fn water_stats(&self) -> Option<reyvec_frame::WaterInfo> {
+        self.scene.water
     }
 
     /// Камера идёт за персонажем игрока.
@@ -3446,71 +3322,34 @@ impl Demo {
         self.follow_time = None;
     }
 
-    /// Персонаж игрока сцены из файла и задержки ввода.
-    pub fn player_stats(&self) -> Option<PlayerStats> {
-        Some(PlayerStats {
-            view: self.file_scene.player?,
-            input_ms: self.file_logic.as_ref().and_then(|l| l.input_ms()),
-            frame_ms: self.press_to_frame_ms,
-        })
-    }
-
     /// Сценарий игры для кадров без окна: герой встаёт в `play.start`, нажатия идут по
     /// времени, мир шагает шагами логики до момента кадра.
-    pub fn set_play(&mut self, play: crate::HeadlessPlay) {
-        self.fountain = play.fountain;
-        self.play = Some(PlayState {
-            script: play,
-            time: 0.0,
-            held: Vec::new(),
-            started: false,
+    pub fn set_play(&mut self, game: &mut dyn crate::GamePort, play: crate::HeadlessPlay) {
+        self.particles2d.fountain = play.fountain;
+        game.set_play(reyvec_frame::PlayScript {
+            start: play.start,
+            inputs: play.inputs,
         });
     }
 
-    /// Мир по сценарию до момента `time` (только вперёд).
-    fn advance_play(&mut self, time: f32) {
-        let (Some(play), Some(world)) = (self.play.as_mut(), self.file_world.as_mut()) else {
-            return;
-        };
-        if !play.started {
-            play.started = true;
-            if let (Some(at), Some(_)) = (play.script.start, world.player_body()) {
-                world.set_player_body(reyvec_scene::game::Body::new(at));
+    /// Мир сцены из файла к моменту `time`; шаги по сценарию дают частицы: каждый шаг —
+    /// свой шаг расчёта на видеокарте, иначе в кадре через секунду не было бы ни полёта,
+    /// ни отскока.
+    fn update_game(&mut self, game: &mut dyn crate::GamePort, time: f32) {
+        let steps = game.update(time, &mut self.vector2d.vector_demo.library);
+        self.scene = game.scene();
+        self.playing = game.playing();
+        for step in steps {
+            let mut emitted = event_particles(&step.events, &mut self.event_cursor);
+            if self.particles2d.fountain {
+                let at = fountain_at(step.player, self.vector2d.camera);
+                let seed = (step.time * 1000.0) as u64;
+                emitted.extend(crate::particles::fountain(at, step.dt, seed));
             }
+            self.particles2d
+                .particle_queue
+                .push((step.time, step.dt, emitted));
         }
-        let end = f64::from(time);
-        let step = reyvec_scene::STEP.as_secs_f64();
-        while play.time + step <= end + 1e-9 {
-            let next = play.time + step;
-            let mut pressed = Vec::new();
-            for input in &play.script.inputs {
-                if input.at > play.time - 1e-9 && input.at <= next - 1e-9 {
-                    play.held.retain(|a| *a != input.action);
-                    if input.down {
-                        play.held.push(input.action);
-                        pressed.push(input.action);
-                    }
-                }
-            }
-            world.set_input(reyvec_scene::game::InputFrame::new(&play.held, &pressed));
-            world.update_at(next);
-            world.exchange_shapes(&mut self.vector_demo.library);
-            play.time = next;
-            // Частицы шагают вместе с логикой: каждый шаг — свой шаг расчёта на
-            // видеокарте, иначе в кадре через секунду не было бы ни полёта, ни отскока.
-            let mut emitted = event_particles(
-                &world.events(),
-                &mut self.seen_event_step,
-                &mut self.fresh_events,
-            );
-            if self.fountain {
-                let at = fountain_at(world.player_body().map(|b| b.pos), self.camera);
-                let seed = (next * 1000.0) as u64;
-                emitted.extend(crate::particles::fountain(at, step as f32, seed));
-            }
-            self.particle_queue.push((next, step as f32, emitted));
-        }
-        self.file_scene = world.snapshot();
     }
 
     /// Шаги расчёта частиц этого кадра (6.6): новые частицы из событий игры и фонтана,
@@ -3524,138 +3363,137 @@ impl Demo {
         aspect: f32,
     ) {
         if scene != DemoScene::File {
-            self.particle_steps.clear();
-            self.particle_queue.clear();
-            self.particle_time = None;
+            self.particles2d.particle_steps.clear();
+            self.particles2d.particle_queue.clear();
+            self.particles2d.particle_time = None;
             return;
         }
         let now = f64::from(time);
-        let steps = if self.play.is_some() {
-            std::mem::take(&mut self.particle_queue)
+        let steps = if self.playing {
+            std::mem::take(&mut self.particles2d.particle_queue)
         } else {
             // В окне: один шаг на кадр длиной в время между кадрами.
             let dt = self
+                .particles2d
                 .particle_time
                 .map_or(0.0, |t| (now - t).clamp(0.0, 0.1)) as f32;
-            let mut emitted = event_particles(
-                &self.file_scene.events,
-                &mut self.seen_event_step,
-                &mut self.fresh_events,
-            );
-            if self.fountain {
+            let mut emitted = event_particles(&self.scene.events, &mut self.event_cursor);
+            if self.particles2d.fountain {
                 let at = fountain_at(
-                    self.file_scene
+                    self.scene
                         .player
                         .map(|p| [f64::from(p.at[0]), f64::from(p.at[1])]),
-                    self.camera,
+                    self.vector2d.camera,
                 );
                 emitted.extend(crate::particles::fountain(at, dt, (now * 1000.0) as u64));
             }
             vec![(now, dt, emitted)]
         };
-        self.particle_time = Some(now);
+        self.particles2d.particle_time = Some(now);
         // Препятствия для частиц (9.5): только то, что рядом с экраном (с запасом на
         // полёт), по клеткам сетки.
         let view = crate::cull::ViewRect::new(
-            [self.camera.center.x as f32, self.camera.center.y as f32],
-            self.camera.zoom as f32,
+            [
+                self.vector2d.camera.center.x as f32,
+                self.vector2d.camera.center.y as f32,
+            ],
+            self.vector2d.camera.zoom as f32,
             aspect,
         );
         let margin = 0.5;
         let world = crate::particle_world::ParticleWorld::build(
-            &self.file_scene.obstacles,
+            &self.scene.obstacles,
             [view.lo[0] - margin, view.lo[1] - margin],
             [view.hi[0] + margin, view.hi[1] + margin],
         );
-        self.particle_obstacles = (world.len() as u32, world.dropped as u32);
-        self.particle_steps =
-            self.particles
+        self.particles2d.particle_obstacles = (world.len() as u32, world.dropped as u32);
+        self.particles2d.particle_steps =
+            self.particles2d
+                .particles
                 .prepare(res, slot, steps, &world, crate::particles::GRAVITY);
     }
 
     /// Частицы в работе (для панели и проверок).
     pub fn particle_stats(&self) -> crate::ParticleStats {
         crate::ParticleStats {
-            live: self.particle_steps.last().map_or(0, |f| f.span.count),
-            dropped: self.particles.dropped,
-            fountain: self.fountain,
-            obstacles: self.particle_obstacles.0,
-            obstacles_dropped: self.particle_obstacles.1,
+            live: self
+                .particles2d
+                .particle_steps
+                .last()
+                .map_or(0, |f| f.span.count),
+            dropped: self.particles2d.particles.dropped,
+            fountain: self.particles2d.fountain,
+            obstacles: self.particles2d.particle_obstacles.0,
+            obstacles_dropped: self.particles2d.particle_obstacles.1,
         }
-    }
-
-    /// Новые события игры с прошлого вызова (для звука).
-    pub fn take_game_events(&mut self) -> Vec<reyvec_scene::GameEvent> {
-        std::mem::take(&mut self.fresh_events)
     }
 
     /// Включает фонтан частиц со следующего кадра.
     pub fn set_fountain(&mut self, on: bool) {
-        self.fountain = on;
+        self.particles2d.fountain = on;
     }
 
     /// Где камера: середина и приближение (для проверок кадров без окна).
     pub fn camera_view(&self) -> ([f64; 2], f64) {
         (
-            [self.camera.center.x, self.camera.center.y],
-            self.camera.zoom,
+            [self.vector2d.camera.center.x, self.vector2d.camera.center.y],
+            self.vector2d.camera.zoom,
         )
     }
 
     /// Скрипты сцены из файла (6.9), если они есть.
-    pub fn script_info(&self) -> Option<reyvec_scene::ScriptInfo> {
-        let s = &self.file_scene.scripts;
+    pub fn script_info(&self) -> Option<reyvec_frame::ScriptInfo> {
+        let s = &self.scene.scripts;
         (s.files > 0).then(|| s.clone())
     }
 
-    /// Поток логики сцены из файла (для консоли разработчика, 6.11).
-    pub fn scene_logic(&self) -> Option<&reyvec_scene::SceneLogic> {
-        self.file_logic.as_ref()
-    }
-
     /// Твёрдое сцены из файла в рисуемом кадре (показ столкновений в консоли).
-    pub fn file_solids(&self) -> &[reyvec_scene::game::Collider] {
-        &self.file_scene.solids
+    pub fn file_solids(&self) -> &[reyvec_frame::Collider] {
+        &self.scene.solids
     }
 
     /// Точка уровня `at` (единицы сцены) на экране (И.9): x, y от -1 до 1, y вверх, при
     /// соотношении сторон `aspect` — в плоском виде через камеру, в 2.5D-виде (7.9) через
     /// его камеру на передней плоскости твёрдого. `None` — позади камеры.
     pub fn level_point(&self, at: [f32; 2], aspect: f32) -> Option<[f32; 2]> {
-        let center = [self.camera.center.x, self.camera.center.y];
-        if self.level_view {
+        let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
+        if self.level25d.level_view {
             let s = crate::level3d::LEVEL_SCALE;
-            let cam = crate::level3d::camera(center, self.camera.zoom, self.level_orbit);
+            let cam = crate::level3d::camera(
+                center,
+                self.vector2d.camera.zoom,
+                self.level25d.level_orbit,
+            );
             let p = cam.project(
                 glam::Vec3::new(at[0] * s, at[1] * s, crate::level3d::SOLID_FRONT),
                 aspect,
             )?;
             return Some([p.x, p.y]);
         }
-        let zoom = self.camera.zoom;
+        let zoom = self.vector2d.camera.zoom;
         let sx = ((f64::from(at[0]) - center[0]) * zoom) as f32;
         let sy = ((f64::from(at[1]) - center[1]) * zoom) as f32;
         Some([sx / aspect.max(1e-6), sy])
     }
 
     /// Цели и враги сцены из файла в рисуемом кадре (И.9): плашки над ними.
-    pub fn file_targets(&self) -> &[reyvec_scene::TargetView] {
-        &self.file_scene.targets
+    pub fn file_targets(&self) -> &[reyvec_frame::TargetView] {
+        &self.scene.targets
     }
 
     /// Снимок сцены из файла, который рисуется сейчас.
-    pub fn file_player(&self) -> Option<reyvec_scene::PlayerView> {
-        self.file_scene.player
+    pub fn file_player(&self) -> Option<reyvec_frame::PlayerView> {
+        self.scene.player
     }
 
     /// Камера за персонажем: пока он в рамке посередине экрана, камера стоит; вышел —
     /// камера плавно догоняет, чтобы он снова был у края рамки.
     fn follow_player(&mut self, time: f32) {
         // Тряска прошлого кадра снимается: камера догоняет героя от своего места.
-        self.camera.center.x -= self.shake_offset[0];
-        self.camera.center.y -= self.shake_offset[1];
+        self.vector2d.camera.center.x -= self.shake_offset[0];
+        self.vector2d.camera.center.y -= self.shake_offset[1];
         self.shake_offset = [0.0, 0.0];
-        let Some(p) = self.file_scene.player.filter(|_| self.follow) else {
+        let Some(p) = self.scene.player.filter(|_| self.follow) else {
             self.follow_time = None;
             return;
         };
@@ -3664,8 +3502,8 @@ impl Demo {
             .follow_time
             .map_or(1.0, |t| f64::from((time - t).clamp(0.0, 0.1)));
         self.follow_time = Some(time);
-        let z = self.camera.zoom;
-        let c = self.camera.center;
+        let z = self.vector2d.camera.zoom;
+        let c = self.vector2d.camera.center;
         let (px, py) = (f64::from(p.at[0]), f64::from(p.at[1]));
         let target = |c: f64, p: f64, below: f64, above: f64| {
             if p < c - below / z {
@@ -3679,26 +3517,16 @@ impl Demo {
         let tx = target(c.x, px, FOLLOW_X, FOLLOW_X);
         let ty = target(c.y, py, FOLLOW_BELOW, FOLLOW_ABOVE);
         let k = 1.0 - (-FOLLOW_RATE * dt).exp();
-        self.camera.center.x += (tx - c.x) * k;
-        self.camera.center.y += (ty - c.y) * k;
+        self.vector2d.camera.center.x += (tx - c.x) * k;
+        self.vector2d.camera.center.y += (ty - c.y) * k;
         // Тряска от попадания (6.5): быстрые колебания с затухающим размахом.
-        let amp = f64::from(self.file_scene.shake);
+        let amp = f64::from(self.scene.shake);
         if amp > 0.0 {
             let t = f64::from(time);
             self.shake_offset = [amp * (t * 71.0).sin(), amp * (t * 53.0 + 1.3).cos()];
-            self.camera.center.x += self.shake_offset[0];
-            self.camera.center.y += self.shake_offset[1];
+            self.vector2d.camera.center.x += self.shake_offset[0];
+            self.vector2d.camera.center.y += self.shake_offset[1];
         }
-    }
-
-    /// Логика сцены из файла: сколько шагов сделано и среднее время шага, мс.
-    pub fn logic_stats(&self) -> Option<(u64, f64)> {
-        self.file_logic.as_ref().map(|l| (l.steps(), l.step_ms()))
-    }
-
-    /// Ошибка в последнем сохранении файла сцены (рисуется прошлая сцена).
-    pub fn scene_error(&self) -> Option<&str> {
-        self.scene_error.as_deref()
     }
 
     /// Сглаживание, с которым рисуется сцена.
@@ -3708,23 +3536,23 @@ impl Demo {
 
     /// Как рисуются залитые векторные фигуры.
     pub fn fill(&self) -> FillMode {
-        self.vector.fill()
+        self.vector2d.vector.fill()
     }
 
     /// Способ рисования залитых фигур со следующего кадра.
     pub fn set_fill(&mut self, fill: FillMode) {
-        self.vector.set_fill(fill);
+        self.vector2d.vector.set_fill(fill);
     }
 
     /// Камера стоит в положении лупы.
     pub fn zoom(&self) -> bool {
-        self.camera == lens()
+        self.vector2d.camera == lens()
     }
 
     /// Лупа векторной сцены: камера с увеличением в [`ZOOM`] раз у края сердца, чтобы были
     /// видны изгибы кривых. Выключение возвращает камеру в начало.
     pub fn set_zoom(&mut self, on: bool) {
-        self.camera = if on {
+        self.vector2d.camera = if on {
             lens()
         } else {
             reyvec_vector::Camera2D::default()
@@ -3733,57 +3561,57 @@ impl Demo {
 
     /// Линии фона сцены «свет» по полю из картинки (jump flooding), а не точному.
     pub fn light_field(&self) -> bool {
-        self.light_field
+        self.light2d.light_field
     }
 
     /// Включает линии фона сцены «свет» по полю из картинки.
     pub fn set_light_field(&mut self, on: bool) {
-        self.light_field = on;
+        self.light2d.light_field = on;
     }
 
     /// Свечение ярких мест и мягкий переход к белому в сцене «лампы и тени» (4.4).
     pub fn glow(&self) -> bool {
-        self.glow
+        self.light2d.glow
     }
 
     /// Включает свечение и мягкий переход к белому со следующего кадра.
     pub fn set_glow(&mut self, on: bool) {
-        self.glow = on;
+        self.light2d.glow = on;
     }
 
     /// Лёгкий шум при выводе против полос на плавных переходах (4.4).
     pub fn dither(&self) -> bool {
-        self.dither
+        self.light2d.dither
     }
 
     /// Включает шум против полос со следующего кадра.
     pub fn set_dither(&mut self, on: bool) {
-        self.dither = on;
+        self.light2d.dither = on;
     }
 
     /// Камера векторных сцен.
     pub fn camera(&self) -> reyvec_vector::Camera2D {
-        self.camera
+        self.vector2d.camera
     }
 
     /// Ставит камеру векторных сцен со следующего кадра.
     pub fn set_camera(&mut self, camera: reyvec_vector::Camera2D) {
-        self.camera = camera;
+        self.vector2d.camera = camera;
     }
 
     /// Камера сцены «3D».
     pub fn space_camera(&self) -> reyvec_sdf::Camera3D {
-        self.space_camera
+        self.space3d.space_camera
     }
 
     /// Камера сцены «3D» по R: из файла сцены или вид по умолчанию.
     pub fn space_home_camera(&self) -> reyvec_sdf::Camera3D {
-        self.space.home_camera()
+        self.space3d.space.home_camera()
     }
 
     /// Ставит камеру сцены «3D» со следующего кадра.
     pub fn set_space_camera(&mut self, camera: reyvec_sdf::Camera3D) {
-        self.space_camera = camera;
+        self.space3d.space_camera = camera;
     }
 
     /// Сколько процессор тратит на подготовку векторного кадра (раскладка фигур, запись
@@ -3791,20 +3619,20 @@ impl Demo {
     /// сколько из них нарисовано (остальные целиком за краем экрана).
     pub fn vector_cpu(&self) -> VectorCpu {
         VectorCpu {
-            shapes: self.vector_items,
-            drawn: self.vector_drawn,
-            ..self.vector_cpu
+            shapes: self.vector2d.vector_items,
+            drawn: self.vector2d.vector_drawn,
+            ..self.vector2d.vector_cpu
         }
     }
 
     /// Края сводятся «как в редакторах» (`true`) или физически точно.
     pub fn perceptual_edges(&self) -> bool {
-        self.perceptual_edges
+        self.vector2d.perceptual_edges
     }
 
     /// Как сводить края при MSAA, см. `resolve.slang`.
     pub fn set_perceptual_edges(&mut self, on: bool) {
-        self.perceptual_edges = on;
+        self.vector2d.perceptual_edges = on;
     }
 
     /// Что получится, если попросить `wanted`: видеокарта может уметь меньше.
@@ -3880,7 +3708,7 @@ impl Demo {
         msaa: Msaa,
         format: vk::Format,
     ) -> Result<(), GpuError> {
-        let stencil = Some(self.stencil_format);
+        let stencil = Some(self.vector2d.stencil_format);
         let mut made: Vec<vk::Pipeline> = Vec::new();
         let result = (|| {
             for (name, samples, stencil) in [
@@ -3895,7 +3723,9 @@ impl Demo {
             ] {
                 made.push(build(ctx, res, shaders, name, format, samples, stencil)?);
             }
-            self.vector.set_targets(ctx, res, shaders, msaa, format)
+            self.vector2d
+                .vector
+                .set_targets(ctx, res, shaders, msaa, format)
         })();
         if let Err(e) = result {
             // SAFETY: конвейеры только что созданы и нигде не используются.
@@ -3906,23 +3736,25 @@ impl Demo {
         }
         // SAFETY: видеокарта простаивает (условие функции).
         unsafe {
-            ctx.device.destroy_pipeline(self.triangle, None);
-            ctx.device.destroy_pipeline(self.sprites, None);
+            ctx.device.destroy_pipeline(self.basic.triangle, None);
+            ctx.device.destroy_pipeline(self.basic.sprites, None);
             ctx.device.destroy_pipeline(self.resolve, None);
-            ctx.device.destroy_pipeline(self.sdf, None);
-            ctx.device.destroy_pipeline(self.object, None);
-            ctx.device.destroy_pipeline(self.particle_draw, None);
-            ctx.device.destroy_pipeline(self.space_shade, None);
-            ctx.device.destroy_pipeline(self.space_upscale, None);
+            ctx.device.destroy_pipeline(self.basic.sdf, None);
+            ctx.device.destroy_pipeline(self.light2d.object, None);
+            ctx.device
+                .destroy_pipeline(self.particles2d.particle_draw, None);
+            ctx.device.destroy_pipeline(self.space3d.space_shade, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_upscale, None);
         }
-        self.triangle = made[0];
-        self.sprites = made[1];
+        self.basic.triangle = made[0];
+        self.basic.sprites = made[1];
         self.resolve = made[2];
-        self.sdf = made[3];
-        self.object = made[4];
-        self.particle_draw = made[5];
-        self.space_shade = made[6];
-        self.space_upscale = made[7];
+        self.basic.sdf = made[3];
+        self.light2d.object = made[4];
+        self.particles2d.particle_draw = made[5];
+        self.space3d.space_shade = made[6];
+        self.space3d.space_upscale = made[7];
         self.msaa = msaa;
         self.scene_format = format;
         Ok(())
@@ -3962,14 +3794,17 @@ impl Demo {
         // SAFETY: условие функции; null допустим.
         unsafe {
             ctx.device.destroy_pipeline(self.present, None);
-            ctx.device.destroy_pipeline(self.particle_glow, None);
-            ctx.device.destroy_pipeline(self.space_present, None);
-            ctx.device.destroy_pipeline(self.space_shade_present, None);
+            ctx.device
+                .destroy_pipeline(self.particles2d.particle_glow, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_present, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_shade_present, None);
         }
         self.present = made[0];
-        self.particle_glow = made[1];
-        self.space_present = made[2];
-        self.space_shade_present = made[3];
+        self.particles2d.particle_glow = made[1];
+        self.space3d.space_present = made[2];
+        self.space3d.space_shade_present = made[3];
         self.format = format;
         Ok(())
     }
@@ -3984,31 +3819,41 @@ impl Demo {
         shaders: &mut ShaderLibrary,
         names: &[String],
     ) {
-        self.vector.reload(ctx, res, shaders, names);
+        self.vector2d.vector.reload(ctx, res, shaders, names);
         // Счётчики лучей (7.18д2): собранный набор — заново целиком.
-        if let Some(old) = self.space_counted
+        if let Some(old) = self.space3d.space_counted
             && names.iter().any(|n| n.ends_with("_counted"))
         {
             match CountedPipelines::build(ctx, res, shaders) {
                 Ok(new) => {
                     old.destroy(ctx);
-                    self.space_counted = Some(new);
+                    self.space3d.space_counted = Some(new);
                 }
                 Err(e) => shaders.set_error("raymarch_counted", e.to_string()),
             }
         }
         for name in names {
-            let stencil = Some(self.stencil_format);
+            let stencil = Some(self.vector2d.stencil_format);
             let (slot, format, msaa, stencil) = match name.as_str() {
-                "triangle" => (&mut self.triangle, self.scene_format, self.msaa, stencil),
-                "sprite" => (&mut self.sprites, self.scene_format, self.msaa, stencil),
+                "triangle" => (
+                    &mut self.basic.triangle,
+                    self.scene_format,
+                    self.msaa,
+                    stencil,
+                ),
+                "sprite" => (
+                    &mut self.basic.sprites,
+                    self.scene_format,
+                    self.msaa,
+                    stencil,
+                ),
                 "present" => (&mut self.present, self.format, Msaa::Off, None),
                 "resolve" => (&mut self.resolve, self.scene_format, Msaa::Off, None),
-                "sdf_demo" => (&mut self.sdf, self.scene_format, self.msaa, stencil),
+                "sdf_demo" => (&mut self.basic.sdf, self.scene_format, self.msaa, stencil),
                 "raymarch_shade" => {
                     for (slot, format) in [
-                        (&mut self.space_shade_small, SPACE_COLOR_FORMAT),
-                        (&mut self.space_shade_present, self.format),
+                        (&mut self.space3d.space_shade_small, SPACE_COLOR_FORMAT),
+                        (&mut self.space3d.space_shade_present, self.format),
                     ] {
                         match build(ctx, res, shaders, name, format, Msaa::Off, None) {
                             Ok(new) => {
@@ -4019,33 +3864,46 @@ impl Demo {
                             Err(e) => shaders.set_error(name, e.to_string()),
                         }
                     }
-                    (&mut self.space_shade, self.scene_format, self.msaa, stencil)
+                    (
+                        &mut self.space3d.space_shade,
+                        self.scene_format,
+                        self.msaa,
+                        stencil,
+                    )
                 }
                 "raymarch_upscale" => {
                     match build(ctx, res, shaders, name, self.format, Msaa::Off, None) {
                         Ok(new) => {
-                            let old = std::mem::replace(&mut self.space_present, new);
+                            let old = std::mem::replace(&mut self.space3d.space_present, new);
                             // SAFETY: видеокарта простаивает (условие функции).
                             unsafe { ctx.device.destroy_pipeline(old, None) };
                         }
                         Err(e) => shaders.set_error(name, e.to_string()),
                     }
                     (
-                        &mut self.space_upscale,
+                        &mut self.space3d.space_upscale,
                         self.scene_format,
                         self.msaa,
                         stencil,
                     )
                 }
-                "raymarch" => (&mut self.space_march, GBUFFER_FORMAT, Msaa::Off, None),
-                "raymarch_post_aa" => {
-                    (&mut self.space_post_aa, SPACE_COLOR_FORMAT, Msaa::Off, None)
-                }
-                "raymarch_cone" => (&mut self.space_cone, CONE_FORMAT, Msaa::Off, None),
+                "raymarch" => (
+                    &mut self.space3d.space_march,
+                    GBUFFER_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
+                "raymarch_post_aa" => (
+                    &mut self.space3d.space_post_aa,
+                    SPACE_COLOR_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
+                "raymarch_cone" => (&mut self.space3d.space_cone, CONE_FORMAT, Msaa::Off, None),
                 "mesh3d" => {
                     // Варианты с образцами MSAA (7.18е2) — те же шейдеры.
                     for (slot, msaa) in [Msaa::X2, Msaa::X4].into_iter().enumerate() {
-                        if !self.mesh_counts.contains(msaa.samples()) {
+                        if !self.space3d.mesh_counts.contains(msaa.samples()) {
                             continue;
                         }
                         let built = build(
@@ -4059,7 +3917,8 @@ impl Demo {
                         );
                         match built {
                             Ok(new) => {
-                                let old = std::mem::replace(&mut self.space_mesh_ms[slot], new);
+                                let old =
+                                    std::mem::replace(&mut self.space3d.space_mesh_ms[slot], new);
                                 // SAFETY: видеокарта простаивает (условие функции).
                                 unsafe { ctx.device.destroy_pipeline(old, None) };
                             }
@@ -4067,7 +3926,7 @@ impl Demo {
                         }
                     }
                     (
-                        &mut self.space_mesh,
+                        &mut self.space3d.space_mesh,
                         MESH_FORMAT,
                         Msaa::Off,
                         Some(MESH_DEPTH_FORMAT),
@@ -4075,12 +3934,15 @@ impl Demo {
                 }
                 "mesh3d_color" => {
                     for (slot, msaa) in [Msaa::Off, Msaa::X2, Msaa::X4].into_iter().enumerate() {
-                        if msaa != Msaa::Off && !self.mesh_counts.contains(msaa.samples()) {
+                        if msaa != Msaa::Off && !self.space3d.mesh_counts.contains(msaa.samples()) {
                             continue;
                         }
                         match build_mesh_color(ctx, res, shaders, msaa) {
                             Ok(new) => {
-                                let old = std::mem::replace(&mut self.space_mesh_color[slot], new);
+                                let old = std::mem::replace(
+                                    &mut self.space3d.space_mesh_color[slot],
+                                    new,
+                                );
                                 // SAFETY: видеокарта простаивает (условие функции).
                                 unsafe { ctx.device.destroy_pipeline(old, None) };
                             }
@@ -4090,47 +3952,60 @@ impl Demo {
                     continue;
                 }
                 "mesh_shadow" => (
-                    &mut self.space_mesh_shadow,
+                    &mut self.space3d.space_mesh_shadow,
                     SHADOW_MAP_FORMAT,
                     Msaa::Off,
                     Some(MESH_DEPTH_FORMAT),
                 ),
-                "raymarch_shadow" => (&mut self.space_shadow, SHADOW3D_FORMAT, Msaa::Off, None),
-                "raymarch_shadow_rt" if ctx.ray_query => {
-                    (&mut self.space_shadow_rt, SHADOW3D_FORMAT, Msaa::Off, None)
-                }
+                "raymarch_shadow" => (
+                    &mut self.space3d.space_shadow,
+                    SHADOW3D_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
+                "raymarch_shadow_rt" if ctx.ray_query => (
+                    &mut self.space3d.space_shadow_rt,
+                    SHADOW3D_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
                 "particles" => {
                     match build(ctx, res, shaders, name, self.format, Msaa::Off, None) {
                         Ok(new) => {
-                            let old = std::mem::replace(&mut self.particle_glow, new);
+                            let old = std::mem::replace(&mut self.particles2d.particle_glow, new);
                             // SAFETY: видеокарта простаивает (условие функции).
                             unsafe { ctx.device.destroy_pipeline(old, None) };
                         }
                         Err(e) => shaders.set_error(name, e.to_string()),
                     }
                     (
-                        &mut self.particle_draw,
+                        &mut self.particles2d.particle_draw,
                         self.scene_format,
                         self.msaa,
                         stencil,
                     )
                 }
-                "light" => (&mut self.light, LIGHT_FORMAT, Msaa::Off, None),
+                "light" => (&mut self.light2d.light, LIGHT_FORMAT, Msaa::Off, None),
                 "sdf_object" => {
                     match build_object_mask(ctx, res, shaders) {
                         Ok(new) => {
-                            let old = std::mem::replace(&mut self.object_mask, new);
+                            let old = std::mem::replace(&mut self.light2d.object_mask, new);
                             // SAFETY: видеокарта простаивает (условие функции).
                             unsafe { ctx.device.destroy_pipeline(old, None) };
                         }
                         Err(e) => shaders.set_error(name, e.to_string()),
                     }
-                    (&mut self.object, self.scene_format, self.msaa, stencil)
+                    (
+                        &mut self.light2d.object,
+                        self.scene_format,
+                        self.msaa,
+                        stencil,
+                    )
                 }
-                "bloom_down" => (&mut self.bloom_down, BLOOM_FORMAT, Msaa::Off, None),
-                "bloom_up" => (&mut self.bloom_up, BLOOM_FORMAT, Msaa::Off, None),
+                "bloom_down" => (&mut self.light2d.bloom_down, BLOOM_FORMAT, Msaa::Off, None),
+                "bloom_up" => (&mut self.light2d.bloom_up, BLOOM_FORMAT, Msaa::Off, None),
                 n if FIELD_SHADERS.contains(&n) => {
-                    (self.field.slot(n), field_format(n), Msaa::Off, None)
+                    (self.light2d.field.slot(n), field_format(n), Msaa::Off, None)
                 }
                 _ => continue,
             };
@@ -4155,15 +4030,15 @@ impl Demo {
         time: f32,
     ) -> Result<(), GpuError> {
         let phase = (time / 2.0) as u32 % CHECKER_CELLS.len() as u32;
-        if phase == self.checker_phase {
+        if phase == self.basic.checker_phase {
             return Ok(());
         }
         let cell = CHECKER_CELLS[phase as usize];
         let new =
             res.create_texture_rgba8(ctx, 128, 128, &checker_pixels(128, cell), true, "шахматка")?;
-        res.destroy_texture(self.checker);
-        self.checker = new;
-        self.checker_phase = phase;
+        res.destroy_texture(self.basic.checker);
+        self.basic.checker = new;
+        self.basic.checker_phase = phase;
         Ok(())
     }
 
@@ -4181,7 +4056,7 @@ impl Demo {
             self.stage2_sprites(time, &mut out);
         }
         if shader_error {
-            error_frame(aspect, self.white, &mut out);
+            error_frame(aspect, self.basic.white, &mut out);
         }
         out
     }
@@ -4192,7 +4067,7 @@ impl Demo {
             size: [0.7, 0.7],
             tint: [1.0, 1.0, 1.0, 1.0],
             rotation: -time * 0.3,
-            texture: self.checker.0,
+            texture: self.basic.checker.0,
             sampler: SamplerKind::Nearest as u32,
             pad: 0,
         });
@@ -4202,7 +4077,7 @@ impl Demo {
             size: [0.7 * pulse, 0.7 * pulse],
             tint: [1.0, 0.75, 0.2, 1.0],
             rotation: 0.0,
-            texture: self.disk.0,
+            texture: self.basic.disk.0,
             sampler: SamplerKind::Linear as u32,
             pad: 0,
         });
@@ -4215,7 +4090,7 @@ impl Demo {
                 size: [0.12, 0.12],
                 tint: [r, g, b, 0.9],
                 rotation: 0.0,
-                texture: self.disk.0,
+                texture: self.basic.disk.0,
                 sampler: SamplerKind::Linear as u32,
                 pad: 0,
             });
@@ -4231,33 +4106,36 @@ impl Demo {
     ) -> Vec<reyvec_vector::SceneItem> {
         match scene {
             DemoScene::Morph => self
+                .vector2d
                 .vector_demo
                 .morph_instances(time)
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            DemoScene::Layers => self.vector_demo.layer_items(time),
-            DemoScene::Masks => self.vector_demo.mask_items(time),
-            DemoScene::Svg => self.vector_demo.svg_items(aspect),
-            DemoScene::Motif => self.vector_demo.motif_items(time, aspect),
-            DemoScene::Stream => self.vector_demo.stream_items(time, aspect),
-            DemoScene::Text => self.vector_demo.text_items(time, aspect),
+            DemoScene::Layers => self.vector2d.vector_demo.layer_items(time),
+            DemoScene::Masks => self.vector2d.vector_demo.mask_items(time),
+            DemoScene::Svg => self.vector2d.vector_demo.svg_items(aspect),
+            DemoScene::Motif => self.vector2d.vector_demo.motif_items(time, aspect),
+            DemoScene::Stream => self.vector2d.vector_demo.stream_items(time, aspect),
+            DemoScene::Text => self.vector2d.vector_demo.text_items(time, aspect),
             DemoScene::Light | DemoScene::Lamps | DemoScene::Blobs => {
-                self.vector_demo.light_items(time)
+                self.vector2d.vector_demo.light_items(time)
             }
-            DemoScene::Lab => self.vector_demo.lab.items(time),
+            DemoScene::Lab => self.vector2d.vector_demo.lab.items(time),
             DemoScene::File => {
-                let mut items = self.file_scene.items.clone();
+                let mut items = self.scene.items.clone();
                 items.extend(self.loading.picture_items());
                 items
             }
             DemoScene::Stress | DemoScene::StressMorph => self
+                .vector2d
                 .vector_demo
                 .stress_instances(time, aspect, scene == DemoScene::StressMorph)
                 .into_iter()
                 .map(Into::into)
                 .collect(),
             _ => self
+                .vector2d
                 .vector_demo
                 .instances(time)
                 .into_iter()
@@ -4270,18 +4148,18 @@ impl Demo {
     /// `budget_ms` (хотя бы один). Построенные уровни загрузит следующий кадр; до тех пор
     /// фигура рисуется ближайшим готовым уровнем.
     fn build_details(&mut self, budget_ms: f64) {
-        let requests = self.vector.detail_requests().to_vec();
+        let requests = self.vector2d.vector.detail_requests().to_vec();
         if requests.is_empty()
             || self
                 .loading
-                .submit_details(&self.vector_demo.library, &requests)
+                .submit_details(&self.vector2d.vector_demo.library, &requests)
         {
             return;
         }
         let _zone = crate::cpu_zone!("уровни детализации");
         let started = std::time::Instant::now();
         for (id, level) in requests {
-            if let Err(e) = self.vector_demo.library.build_detail(id, level) {
+            if let Err(e) = self.vector2d.vector_demo.library.build_detail(id, level) {
                 tracing::warn!("уровень детализации {level} фигуры {}: {e}", id.0);
             }
             if started.elapsed().as_secs_f64() * 1000.0 > budget_ms {
@@ -4299,27 +4177,35 @@ impl Demo {
         extent: vk::Extent2D,
         time: f32,
         scene: DemoScene,
+        game: &mut dyn crate::GamePort,
     ) -> Result<(), GpuError> {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
-        if scene == DemoScene::File && self.play.is_some() {
+        if scene == DemoScene::File && game.playing() {
             // По сценарию: детали нужны там, где герой будет в момент кадра.
-            self.advance_play(time);
+            self.update_game(game, time);
             self.follow_player(time);
         }
         let items = self.scene_items(scene, time, aspect);
-        self.vector.upload(ctx, res, &self.vector_demo.library)?;
-        let requests = self.vector.plan_details(&items, extent, self.camera.view());
+        self.vector2d
+            .vector
+            .upload(ctx, res, &self.vector2d.vector_demo.library)?;
+        let requests =
+            self.vector2d
+                .vector
+                .plan_details(&items, extent, self.vector2d.camera.view());
         for (id, level) in requests {
-            if let Err(e) = self.vector_demo.library.build_detail(id, level) {
+            if let Err(e) = self.vector2d.vector_demo.library.build_detail(id, level) {
                 tracing::warn!("уровень детализации {level} фигуры {}: {e}", id.0);
             }
         }
-        self.vector.upload(ctx, res, &self.vector_demo.library)
+        self.vector2d
+            .vector
+            .upload(ctx, res, &self.vector2d.vector_demo.library)
     }
 
     /// Уровень ещё грузится в фоне (кадр нужен, чтобы забирать готовое).
-    pub fn loading_busy(&self) -> bool {
-        self.loading.busy()
+    pub fn loading_busy(&self, game: &dyn crate::GamePort) -> bool {
+        self.loading.busy() || game.loading()
     }
 
     /// Готовит данные кадра: пишет спрайты в буфер `slot` (номер кадра в работе).
@@ -4334,41 +4220,22 @@ impl Demo {
         time: f32,
         shader_error: bool,
         scene: DemoScene,
+        game: &mut dyn crate::GamePort,
     ) -> FrameData {
         let aspect = extent.width as f32 / extent.height.max(1) as f32;
         // Буфер кусков прошлого кадра уже отдан на удаление.
-        self.level_patch = None;
+        self.level25d.level_patch = None;
         if self.loading.is_background() {
             let _zone = crate::cpu_zone!("готовое из загрузки");
-            self.poll_loading();
+            self.poll_loading(game);
         }
         if scene == DemoScene::File {
-            if let Some(logic) = &self.file_logic {
-                // Выкопанная земля (10.7): нарезанные логикой фигуры — в набор.
-                logic.exchange_shapes(&mut self.vector_demo.library);
-                self.file_scene = logic.frame(std::time::Instant::now());
-                // Первый кадр со снимком, где логика уже взяла нажатие: замер задержки.
-                let stamp = self.file_scene.input_stamp;
-                if stamp != 0 && stamp != self.seen_press {
-                    self.seen_press = stamp;
-                    let ms = logic.press_age_ms(stamp);
-                    self.press_to_frame_ms = Some(
-                        self.press_to_frame_ms
-                            .map_or(ms, |old| old * 0.8 + ms * 0.2),
-                    );
-                }
-            } else if self.play.is_some() {
-                self.advance_play(time);
-            } else if let Some(world) = self.file_world.as_mut() {
-                world.update_at(f64::from(time));
-                world.exchange_shapes(&mut self.vector_demo.library);
-                self.file_scene = world.snapshot();
-            }
+            self.update_game(game, time);
             self.follow_player(time);
         }
         // 2.5D-вид (7.9): мир уровня обновлён как обычно, а рисуется он объёмом — дальше
         // кадр готовится как кадр сцены «3D».
-        let level = scene == DemoScene::File && self.level_view;
+        let level = scene == DemoScene::File && self.level25d.level_view;
         let scene = if level { DemoScene::Space } else { scene };
         self.prepare_particles(res, slot, time, scene, aspect);
         // Загрузки прошлого кадра уже выполнены, а их временные буферы могут быть удалены
@@ -4378,7 +4245,7 @@ impl Demo {
         self.uploads = Uploads::default();
         let vector = match scene {
             DemoScene::Gpu | DemoScene::Space => {
-                self.vector_items = 0;
+                self.vector2d.vector_items = 0;
                 None
             }
             _ => {
@@ -4388,10 +4255,12 @@ impl Demo {
                 let built = std::time::Instant::now();
                 // Фигуры, добавленные с прошлого кадра, едут на видеокарту в этом же
                 // кадре (копирование в начале кадра, без ожидания).
-                self.uploads = match self
-                    .vector
-                    .stream(ctx, res, slot, &self.vector_demo.library)
-                {
+                self.uploads = match self.vector2d.vector.stream(
+                    ctx,
+                    res,
+                    slot,
+                    &self.vector2d.vector_demo.library,
+                ) {
                     Ok(u) => u,
                     Err(e) => {
                         tracing::error!("загрузка новых векторных фигур: {e}");
@@ -4403,46 +4272,55 @@ impl Demo {
                         "внутри кадра загружено фигур: {} ({} КБ), всего на видеокарте {}",
                         self.uploads.shapes,
                         self.uploads.bytes / 1024,
-                        self.vector.uploaded_shapes()
+                        self.vector2d.vector.uploaded_shapes()
                     );
                 }
-                let data = self
-                    .vector
-                    .prepare(res, slot, &items, extent, self.camera.view());
+                let data = self.vector2d.vector.prepare(
+                    res,
+                    slot,
+                    &items,
+                    extent,
+                    self.vector2d.camera.view(),
+                );
                 self.build_details(DETAIL_BUDGET_MS);
                 let scene_ms = (built - started).as_secs_f64() * 1000.0;
                 let engine_ms = built.elapsed().as_secs_f64() * 1000.0;
                 // Сглаживание: число на панели не прыгает от кадра к кадру.
                 let smooth = |old: f64, new: f64| {
-                    if self.vector_items == 0 {
+                    if self.vector2d.vector_items == 0 {
                         new
                     } else {
                         old * 0.9 + new * 0.1
                     }
                 };
-                self.vector_cpu.scene_ms = smooth(self.vector_cpu.scene_ms, scene_ms);
-                self.vector_cpu.engine_ms = smooth(self.vector_cpu.engine_ms, engine_ms);
-                self.vector_items = items.len();
-                self.vector_drawn = self.vector.drawn() as usize;
+                self.vector2d.vector_cpu.scene_ms =
+                    smooth(self.vector2d.vector_cpu.scene_ms, scene_ms);
+                self.vector2d.vector_cpu.engine_ms =
+                    smooth(self.vector2d.vector_cpu.engine_ms, engine_ms);
+                self.vector2d.vector_items = items.len();
+                self.vector2d.vector_drawn = self.vector2d.vector.drawn() as usize;
                 data
             }
         };
         let sprites = self.sprites_at(scene, time, aspect, shader_error);
         let count = sprites.len().min(MAX_SPRITES);
         let bytes: Vec<u8> = sprites[..count].iter().flat_map(|s| s.to_bytes()).collect();
-        let buffer = self.instance_buffers[slot];
+        let buffer = self.basic.instance_buffers[slot];
         res.write_buffer(buffer, 0, &bytes);
         let lights = match scene {
             DemoScene::Lamps => crate::lights::demo_lights(time),
             DemoScene::Blobs => crate::blobs::demo_lights(time),
             DemoScene::Lab => crate::lab::lights(time),
-            DemoScene::File => self.file_scene.lights.iter().map(Into::into).collect(),
+            DemoScene::File => self.scene.lights.iter().map(Into::into).collect(),
             _ => Vec::new(),
         };
         // Отсечение (5.5в): в кадр только свет и объекты, которые что-то меняют на экране.
         let view = crate::cull::ViewRect::new(
-            [self.camera.center.x as f32, self.camera.center.y as f32],
-            self.camera.zoom as f32,
+            [
+                self.vector2d.camera.center.x as f32,
+                self.vector2d.camera.center.y as f32,
+            ],
+            self.vector2d.camera.zoom as f32,
             aspect,
         );
         let mut cull = crate::cull::CullStats::default();
@@ -4452,21 +4330,22 @@ impl Demo {
             .iter()
             .flat_map(|l| l.to_bytes())
             .collect();
-        let light_buffer = self.light_buffers[slot];
+        let light_buffer = self.light2d.light_buffers[slot];
         res.write_buffer(light_buffer, 0, &light_bytes);
         let objects = match scene {
             DemoScene::Blobs => crate::blobs::demo_objects(time),
             DemoScene::Lab => crate::lab::objects(time),
-            DemoScene::File => self.file_scene.objects.iter().map(Into::into).collect(),
+            DemoScene::File => self.scene.objects.iter().map(Into::into).collect(),
             _ => Vec::new(),
         };
         let objects = crate::cull::objects(objects, &view, &mut cull);
         self.cull = cull;
         let (object_bytes, blob_bytes, object_count) = crate::blobs::pack(&objects);
-        let (object_buffer, blob_buffer) = (self.object_buffers[slot], self.blob_buffers[slot]);
+        let (object_buffer, blob_buffer) =
+            (self.light2d.object_buffers[slot], self.blob_buffers[slot]);
         res.write_buffer(object_buffer, 0, &object_bytes);
         res.write_buffer(blob_buffer, 0, &blob_bytes);
-        let space_buffer = self.space_buffers[slot];
+        let space_buffer = self.space3d.space_buffers[slot];
         let mut space_vertices = 0;
         let mut space_textured = false;
         let mut space_reflect = false;
@@ -4478,27 +4357,27 @@ impl Demo {
         let mut space_sun = None;
         let mut space_reuse = None;
         let space_bench = if scene == DemoScene::Space {
-            self.tensor_bench.prepare(ctx, res)
+            self.space3d.tensor_bench.prepare(ctx, res)
         } else {
             None
         };
-        let space_compute =
-            (level || self.space.compute) && self.space_march_compute != vk::Pipeline::null();
+        let space_compute = (level || self.space3d.space.compute)
+            && self.space3d.space_march_compute != vk::Pipeline::null();
         if scene == DemoScene::Space {
-            self.space_compute_running = space_compute;
+            self.space3d.space_compute_running = space_compute;
         }
         // Со сглаживанием по картинке (8.12а) лучей краёв нет.
         let space_edges = if scene == DemoScene::Space
-            && self.space_smooth
+            && self.space3d.space_smooth
             && !self.post_aa_on()
-            && self.space_edges != vk::Pipeline::null()
+            && self.space3d.space_edges != vk::Pipeline::null()
         {
-            self.edge_list(ctx, res, slot, self.space_scale.apply(extent))
+            self.edge_list(ctx, res, slot, self.space3d.space_scale.apply(extent))
         } else {
             None
         };
         let mut space_field = None;
-        let mut space_camera = self.space_camera;
+        let mut space_camera = self.space3d.space_camera;
         if scene == DemoScene::Space {
             // Счётчики для панели (7.18б): число краёв — из прошлого кадра этой ячейки
             // (он закончен: его забор дождались перед подготовкой), времена — отсюда.
@@ -4513,65 +4392,67 @@ impl Demo {
             let mut baked_inline = std::time::Duration::ZERO;
             let (mut frame, level_materials) = if level {
                 let _zone = crate::cpu_zone!("уровень в объёме");
-                let center = [self.camera.center.x, self.camera.center.y];
-                space_camera = crate::level3d::camera(center, self.camera.zoom, self.level_orbit);
+                let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
+                space_camera = crate::level3d::camera(
+                    center,
+                    self.vector2d.camera.zoom,
+                    self.level25d.level_orbit,
+                );
                 #[cfg(test)]
-                if let Some(edit) = self.level_edit {
-                    edit(&mut self.file_scene);
+                if let Some(edit) = self.level25d.level_edit {
+                    edit(std::sync::Arc::make_mut(&mut self.scene));
                 }
-                self.space_time = None;
+                self.space3d.space_time = None;
                 let (made, inline) = self.level_frame(ctx, res);
                 baked_inline = inline;
                 let mut frame = made.frame;
                 frame.lamps =
-                    crate::level3d::lamps(&self.file_scene, [center[0] as f32, center[1] as f32]);
+                    crate::level3d::lamps(&self.scene, [center[0] as f32, center[1] as f32]);
                 (frame, Some(made.materials))
             } else {
                 // Кирпичи поля (8.15) — до сборки кадра: их программы берут номера картинок.
                 self.sync_space_bricks(ctx, res);
                 self.poll_space_meshes();
                 self.sync_shape_buffer(ctx, res);
-                self.space.plane_shadows = self.space_plane_shadows;
+                self.space3d.space.plane_shadows = self.space3d.space_plane_shadows;
                 // Пока копит эталон 3D, сцена стоит: иначе сумма сбрасывалась бы каждый кадр.
-                let time = self.path_ref.time(time);
-                self.space_time = Some(time);
-                let c = &self.space_camera;
-                self.space.set_hand(reyvec_sdf::Hand {
+                let time = self.space3d.path_ref.time(time);
+                self.space3d.space_time = Some(time);
+                let c = &self.space3d.space_camera;
+                self.space3d.space.set_hand(reyvec_sdf::Hand {
                     eye: c.eye,
                     turn: glam::Mat3::from_cols(c.right(), c.up(), -c.forward()),
-                    lift: self.space_hand[0],
-                    face: self.space_hand[1],
+                    lift: self.space3d.space_hand[0],
+                    face: self.space3d.space_hand[1],
                     aspect: extent.width as f32 / extent.height.max(1) as f32,
                 });
-                let frame = match &self.space_physics {
-                    Some(physics) => {
-                        // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр
-                        // и замедление — тоже. Здесь только места между двумя шагами.
-                        physics.set_clock(f64::from(time));
+                // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр и
+                // замедление — тоже. Здесь только места между двумя шагами.
+                let frame = match game.space_motion(time) {
+                    Some(game) => {
                         // Правки земли из скриптов (10.17): поток уже перестроил свою
                         // физику, рисование повторяет их у себя.
-                        for edit in physics.take_terrain_edits() {
-                            self.space.edit_terrain(&edit);
+                        for edit in &game.terrain_edits {
+                            self.space3d.space.edit_terrain(edit);
                         }
-                        let places = physics.places(f64::from(time));
-                        let mut frame = self.space.frame_with(time, &places);
+                        let mut frame = self.space3d.space.frame_with(time, &game.places);
                         // Текущая вода (10.20): последняя карта верха воды от потока.
-                        frame.flow = physics.flow();
+                        frame.flow = game.flow;
                         frame
                     }
-                    None => self.space.frame(time),
+                    None => self.space3d.space.frame(time),
                 };
-                self.space_marks = if self.space_marks_on {
+                self.space3d.space_marks = if self.space3d.space_marks_on {
                     let _zone = crate::cpu_zone!("значки над моделями");
                     let aspect = extent.width as f32 / extent.height.max(1) as f32;
-                    self.space_mark_turn = self.space_mark_turn.wrapping_add(1);
+                    self.space3d.space_mark_turn = self.space3d.space_mark_turn.wrapping_add(1);
                     space_marks(
-                        &self.space,
+                        &self.space3d.space,
                         &frame,
-                        &self.space_camera,
+                        &self.space3d.space_camera,
                         time,
                         aspect,
-                        (&self.space_marks, self.space_mark_turn),
+                        (&self.space3d.space_marks, self.space3d.space_mark_turn),
                     )
                 } else {
                     Vec::new()
@@ -4579,7 +4460,7 @@ impl Demo {
                 (frame, None)
             };
             if level {
-                self.field_shapes = (0, 0);
+                self.space3d.field_shapes = (0, 0);
             } else {
                 self.swap_extrudes(ctx, res, &mut frame);
             }
@@ -4588,7 +4469,7 @@ impl Demo {
             let mut shape_places = Vec::new();
             if !level
                 && self.triangles_on()
-                && let Some(meshes) = self.space_meshes.as_ref()
+                && let Some(meshes) = self.space3d.space_meshes.as_ref()
                 && meshes.instances.len() == frame.shapes.len()
             {
                 let hide: Vec<bool> = meshes.instances.iter().map(Option::is_some).collect();
@@ -4602,18 +4483,22 @@ impl Demo {
             }
             // Кэш солнца (опыт Р2) — по всему неподвижному, до отсева по взгляду. В режиме
             // «треугольники» у солнца свои карты.
-            if !level && shape_places.is_empty() && self.space_sun_bake != vk::Pipeline::null() {
-                space_sun = self
-                    .sun_cache
-                    .prepare(ctx, res, &frame, &self.space.materials);
+            if !level
+                && shape_places.is_empty()
+                && self.space3d.space_sun_bake != vk::Pipeline::null()
+            {
+                space_sun =
+                    self.space3d
+                        .sun_cache
+                        .prepare(ctx, res, &frame, &self.space3d.space.materials);
             }
             // Тени из прошлого кадра (опыт Р3): неподвижное сверяется до отсева.
-            let path_on = self.path_ref.enabled && !level;
+            let path_on = self.space3d.path_ref.enabled && !level;
             let reuse_on =
-                self.shadow_reuse.enabled && !level && shape_places.is_empty() && !path_on;
-            let reuse_still = reuse_on && self.shadow_reuse.same_still(&frame);
+                self.space3d.shadow_reuse.enabled && !level && shape_places.is_empty() && !path_on;
+            let reuse_still = reuse_on && self.space3d.shadow_reuse.same_still(&frame);
             if !reuse_on {
-                self.shadow_reuse.forget(res);
+                self.space3d.shadow_reuse.forget(res);
             }
             let built = std::time::Instant::now();
             let frame_counts = FrameCounts {
@@ -4625,94 +4510,106 @@ impl Demo {
             // Поле расстояний — только у сцены «3D»: у уровня почти всё движется вместе
             // с камерой и героем, пересчёт стоил бы дороже, чем экономит (7.12).
             if level {
-                self.space_field.skip();
-            } else if self.space_field_bake != vk::Pipeline::null() {
+                self.space3d.space_field.skip();
+            } else if self.space3d.space_field_bake != vk::Pipeline::null() {
                 // Поле — по всем предметам, до отсева по взгляду.
                 // Выключенному полю (7.12) формы не нужны: раньше они всё равно собирались
                 // каждый кадр (в городе — 2–3 мс процессора впустую).
-                let programs = if self.space_field.enabled {
+                let programs = if self.space3d.space_field.enabled {
                     crate::space::field_programs(&frame)
                 } else {
                     Vec::new()
                 };
-                space_field = self
-                    .space_field
-                    .prepare(ctx, res, slot, space_camera.eye, programs);
+                space_field =
+                    self.space3d
+                        .space_field
+                        .prepare(ctx, res, slot, space_camera.eye, programs);
             }
             // Соотношение сторон — картинки лучей 3D, а не окна: при уменьшенном
             // разрешении 3D с нечётным размером окна (div_ceil) они чуть расходятся, и
             // образцы картинки полигонов сдвинулись бы от лучей края к бокам экрана (7.18е2).
-            let ray_extent = self.space_scale.apply(extent);
+            let ray_extent = self.space3d.space_scale.apply(extent);
             let ray_aspect = ray_extent.width as f32 / ray_extent.height.max(1) as f32;
             let view_proj = space_camera.view_proj(ray_aspect);
-            let materials = level_materials.as_deref().unwrap_or(&self.space.materials);
+            let materials = level_materials
+                .as_deref()
+                .unwrap_or(&self.space3d.space.materials);
             // Большой мир (в прошлом кадре у сетки отсева была мелкая сетка, 8.10б) по
             // взгляду не отсеивается: сетке всё равно, сколько предметов за кадром, а
             // готовое с прошлого кадра (программы форм, списки клеток) годится, только
             // пока набор предметов тот же. С отсевом каждый поворот камеры пересобирал
             // сетку города — 6–12 мс процессора вместо 2.
-            let big_world = !level && self.space_grid.is_some_and(|g| g.fine.is_some());
-            self.space_view_culled = level || !(self.space.view_culling_off || big_world);
-            if self.space_view_culled {
+            let big_world = !level && self.space3d.space_grid.is_some_and(|g| g.fine.is_some());
+            self.space3d.space_view_culled =
+                level || !(self.space3d.space.view_culling_off || big_world);
+            if self.space3d.space_view_culled {
                 // У уровня солнца нет: его заслонки не держим, иначе в кадр комнаты
                 // тянулся бы коридор (разбор 2026-11-07).
                 // Без прохода отражений зеркал нет: блеск материалов отсеву не важен.
-                let mirrors: &[_] = if self.reflections { materials } else { &[] };
-                self.space_view =
+                let mirrors: &[_] = if self.space3d.reflections {
+                    materials
+                } else {
+                    &[]
+                };
+                self.space3d.space_view =
                     reyvec_sdf::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
             }
-            space_reflect = self.reflections
-                && self.space_reflect != vk::Pipeline::null()
+            space_reflect = self.space3d.reflections
+                && self.space3d.space_reflect != vk::Pipeline::null()
                 && materials.iter().any(|m| m.shine > 0.0);
             space_rough = space_reflect
-                && self.glossy
-                && self.space_reflect_blur != vk::Pipeline::null()
+                && self.space3d.glossy
+                && self.space3d.space_reflect_blur != vk::Pipeline::null()
                 && materials.iter().any(|m| m.shine > 0.0 && m.rough > 0.0);
-            let culling = level || !self.space.culling_off;
-            self.space_culled = culling;
+            let culling = level || !self.space3d.space.culling_off;
+            self.space3d.space_culled = culling;
             let mut packed = crate::space::pack_cached(
                 &frame,
                 materials,
                 culling,
-                self.level_field_apart,
+                self.level25d.level_field_apart,
                 reyvec_sdf::grid3d::GridOptions {
-                    free: self.space_free,
-                    boxes: self.space_boxes,
-                    object_boxes: self.space_object_boxes,
+                    free: self.space3d.space_free,
+                    boxes: self.space3d.space_boxes,
+                    object_boxes: self.space3d.space_object_boxes,
                 },
-                &mut self.space_pack_cache,
+                &mut self.space3d.space_pack_cache,
             );
-            self.space_grid = packed.grid;
+            self.space3d.space_grid = packed.grid;
             // Эталон 3D сверяет сцену по словам до адресов кадра (они у ячеек кадров разные).
             let mut restir_prev = None;
             if path_on {
-                self.path_ref.forget_live(res);
-                space_path = self
-                    .path_ref
-                    .prepare(ctx, res, view_proj, ray_extent, &packed.words);
+                self.space3d.path_ref.forget_live(res);
+                space_path =
+                    self.space3d
+                        .path_ref
+                        .prepare(ctx, res, view_proj, ray_extent, &packed.words);
             } else {
-                self.path_ref.forget(res);
-                if self.path_ref.live
+                self.space3d.path_ref.forget(res);
+                if self.space3d.path_ref.live
                     && !level
-                    && self.space_restir != vk::Pipeline::null()
-                    && self.space_denoise != vk::Pipeline::null()
+                    && self.space3d.space_restir != vk::Pipeline::null()
+                    && self.space3d.space_denoise != vk::Pipeline::null()
                 {
-                    let (frame, prev) = self.path_ref.live_frame(ctx, res, view_proj, ray_extent);
+                    let (frame, prev) = self
+                        .space3d
+                        .path_ref
+                        .live_frame(ctx, res, view_proj, ray_extent);
                     space_path = Some(frame);
                     restir_prev = prev;
                 } else {
-                    self.path_ref.forget_live(res);
+                    self.space3d.path_ref.forget_live(res);
                 }
             }
             crate::space::set_prev_view_proj(&mut packed.words, restir_prev);
             crate::space::set_view_proj(&mut packed.words, view_proj);
             if !level {
-                crate::space::set_haze(&mut packed.words, self.space.haze);
+                crate::space::set_haze(&mut packed.words, self.space3d.space.haze);
             }
             crate::space::set_field(
                 &mut packed.words,
-                space_field.map(|f| (f.field, &self.space_field.window)),
-                self.space_field.ao_from_field,
+                space_field.map(|f| (f.field, &self.space3d.space_field.window)),
+                self.space3d.space_field.ao_from_field,
             );
             crate::space::set_terrain(
                 &mut packed.words,
@@ -4720,20 +4617,20 @@ impl Demo {
                 frame.flow.as_deref(),
             );
             space_vertices = packed.vertices;
-            self.shape_draws.clear();
-            self.sun_draws.clear();
-            self.lamp_draws.clear();
+            self.space3d.shape_draws.clear();
+            self.space3d.sun_draws.clear();
+            self.space3d.lamp_draws.clear();
             // Карта теней солнца (8.20в): в режиме «треугольники» тени солнца вблизи — по
             // сеткам, растеризацией.
             #[cfg(not(test))]
             let sun_on = true;
             #[cfg(test)]
-            let sun_on = !self.no_shadow_maps;
+            let sun_on = !self.space3d.no_shadow_maps;
             // Карты по кускам взгляда: ближняя подробная, дальняя грубая.
             let sun_maps: Vec<glam::Mat4> = if !level
                 && sun_on
                 && !shape_places.is_empty()
-                && self.space_mesh_shadow != vk::Pipeline::null()
+                && self.space3d.space_mesh_shadow != vk::Pipeline::null()
             {
                 crate::space::SUN_SPLITS
                     .windows(2)
@@ -4762,6 +4659,7 @@ impl Demo {
                     .collect()
             };
             if let Some(buffer) = self
+                .space3d
                 .shape_buffer
                 .as_ref()
                 .filter(|_| !shape_places.is_empty())
@@ -4799,24 +4697,24 @@ impl Demo {
                     res.buffer_address(buffer.id),
                     &words,
                 ) {
-                    self.shape_draws = draws;
+                    self.space3d.shape_draws = draws;
                     // Затенение в углах без расчёта форм (8.20г): формы видны сетками, и
                     // ближняя проба тоже берётся из поля.
                     #[cfg(not(test))]
                     let field_ao = true;
                     #[cfg(test)]
-                    let field_ao = !self.exact_near_ao;
+                    let field_ao = !self.space3d.exact_near_ao;
                     if field_ao {
                         crate::space::set_ao_field_only(&mut packed.words);
                     }
                     if sun_draws.iter().any(|d| !d.is_empty()) {
                         crate::space::set_sun_maps(&mut packed.words, &sun_maps);
-                        self.sun_draws = sun_draws;
+                        self.space3d.sun_draws = sun_draws;
                         if !lamp_maps.is_empty() {
                             crate::space::set_shadow_maps(&mut packed.words, &lamp_maps);
                             crate::space::set_lamp_maps_down(&mut packed.words);
                             space_shadow_maps = lamp_maps.len() as u32;
-                            self.lamp_draws = lamp_draws;
+                            self.space3d.lamp_draws = lamp_draws;
                         }
                     }
                 }
@@ -4825,9 +4723,12 @@ impl Demo {
             if !level {
                 let mut slots = self.sync_space_textures(ctx, res);
                 // Экраны в мире (И.7): вместо заглушки — картинка экрана, если она есть.
-                for screen in &self.space.screens {
-                    if let Some((_, slot)) =
-                        self.world_screens.iter().find(|(n, _)| *n == screen.ui)
+                for screen in &self.space3d.space.screens {
+                    if let Some((_, slot)) = self
+                        .space3d
+                        .world_screens
+                        .iter()
+                        .find(|(n, _)| *n == screen.ui)
                         && let Some(at) = slots.get_mut(screen.texture as usize - 1)
                     {
                         *at = Some(*slot);
@@ -4836,7 +4737,7 @@ impl Demo {
                 crate::space::set_texture_slots(&mut packed.words, &slots);
                 space_textured = space_vertices > 0
                     && crate::space::has_textures(&packed.words)
-                    && self.space_mesh_color[0] != vk::Pipeline::null();
+                    && self.space3d.space_mesh_color[0] != vk::Pipeline::null();
             }
             if level {
                 crate::space::set_no_sun(&mut packed.words);
@@ -4844,8 +4745,11 @@ impl Demo {
                 #[cfg(not(test))]
                 let maps_on = true;
                 #[cfg(test)]
-                let maps_on = !self.no_shadow_maps;
-                if maps_on && space_vertices > 0 && self.space_mesh_shadow != vk::Pipeline::null() {
+                let maps_on = !self.space3d.no_shadow_maps;
+                if maps_on
+                    && space_vertices > 0
+                    && self.space3d.space_mesh_shadow != vk::Pipeline::null()
+                {
                     let maps: Vec<glam::Mat4> = frame
                         .lamps
                         .iter()
@@ -4857,12 +4761,12 @@ impl Demo {
                 }
             }
             #[cfg(test)]
-            if self.full_normal {
+            if self.space3d.full_normal {
                 crate::space::set_full_normal(&mut packed.words);
             }
             // Счётчики лучей (7.18д2): адрес их буфера — в слова сцены, иначе 0 (не считать).
-            space_counters = match self.space_counted {
-                Some(pipelines) if self.space_counters_on => self
+            space_counters = match self.space3d.space_counted {
+                Some(pipelines) if self.space3d.space_counters_on => self
                     .counter_buffers(ctx, res, slot)
                     .map(|(address, gpu, host)| (pipelines, address, gpu, host)),
                 _ => None,
@@ -4872,8 +4776,8 @@ impl Demo {
             // Тени через RT-ядра (опыт Р1): коробки предметов в конец слов сцены, деревья
             // строятся из них в начале кадра. Без коробок (поле уровня, слова не влезли) —
             // тени по сетке отсева.
-            if self.space_rt
-                && let Some(rt) = self.ray_boxes.as_ref()
+            if self.space3d.space_rt
+                && let Some(rt) = self.space3d.ray_boxes.as_ref()
                 && let Some(boxes) = packed.ray_boxes.as_ref()
                 && boxes.len() <= rt.max_boxes() as usize
                 && let Some(at) =
@@ -4890,15 +4794,15 @@ impl Demo {
                 let full = (ray_extent.width, ray_extent.height);
                 // Всё, кроме камеры, ламп и неподвижного, от чего зависят тени.
                 let bits = [
-                    self.space_free,
-                    self.space_boxes,
-                    self.space_plane_shadows,
+                    self.space3d.space_free,
+                    self.space3d.space_boxes,
+                    self.space3d.space_plane_shadows,
                     space_ray.is_some(),
                     space_sun.is_some_and(|s| s.ready),
                     space_counters.is_some(),
                     space_field.is_some(),
                     culling,
-                    self.space_view_culled,
+                    self.space3d.space_view_culled,
                 ];
                 let settings = bits
                     .iter()
@@ -4910,7 +4814,7 @@ impl Demo {
                     lamps: frame.lamps.len(),
                     settings,
                 };
-                let lamps_moved = self.shadow_reuse.moved_lamps(&frame.lamps);
+                let lamps_moved = self.space3d.shadow_reuse.moved_lamps(&frame.lamps);
                 let dirty = packed.movers.as_deref().and_then(|m| {
                     crate::space::dirty_tiles(
                         m,
@@ -4929,7 +4833,7 @@ impl Demo {
                     width: full.0.div_ceil(2),
                     height: full.1.div_ceil(2),
                 };
-                space_reuse = self.shadow_reuse.prepare(
+                space_reuse = self.space3d.shadow_reuse.prepare(
                     ctx,
                     res,
                     key,
@@ -4946,9 +4850,9 @@ impl Demo {
             let pack_ms = built.elapsed().as_secs_f64() * 1000.0;
             // Сглаживание, как у векторного кадра: числа на панели не прыгают.
             let smooth = |old: Option<f64>, new: f64| old.map_or(new, |o| o * 0.9 + new * 0.1);
-            let prev = self.space_stats;
-            let space_extent = self.space_scale.apply(extent);
-            self.space_stats = Some(SpaceStats {
+            let prev = self.space3d.space_stats;
+            let space_extent = self.space3d.space_scale.apply(extent);
+            self.space3d.space_stats = Some(SpaceStats {
                 build_ms: smooth(prev.map(|p| p.build_ms), build_ms),
                 pack_ms: smooth(prev.map(|p| p.pack_ms), pack_ms),
                 objects: packed.objects,
@@ -4962,36 +4866,40 @@ impl Demo {
                 rays,
                 edge_kinds,
                 frame: frame_counts,
-                moving: if level { 0 } else { self.space.moving_count() },
+                moving: if level {
+                    0
+                } else {
+                    self.space3d.space.moving_count()
+                },
                 shape_meshes: self.space_meshes().map(|m| (m.unique, m.triangles)),
                 shadow_tiles: space_reuse
                     .filter(|r| r.reuse)
-                    .and(self.shadow_reuse.last_counts),
+                    .and(self.space3d.shadow_reuse.last_counts),
             });
-            self.space_pack_cache.recycle(packed.words);
+            self.space3d.space_pack_cache.recycle(packed.words);
         } else {
-            self.space_field.skip();
-            self.space_stats = None;
-            self.path_ref.forget(res);
-            self.path_ref.forget_live(res);
+            self.space3d.space_field.skip();
+            self.space3d.space_stats = None;
+            self.space3d.path_ref.forget(res);
+            self.space3d.path_ref.forget_live(res);
         }
-        if let Some(counted) = self.space_counted_slots.get_mut(slot) {
+        if let Some(counted) = self.space3d.space_counted_slots.get_mut(slot) {
             *counted = space_counters.is_some();
         }
         FrameData {
             scene,
             msaa: self.msaa,
-            perceptual_edges: self.perceptual_edges,
+            perceptual_edges: self.vector2d.perceptual_edges,
             vector,
             sprites_address: res.buffer_address(buffer),
             sprite_count: count as u32,
             space_address: res.buffer_address(space_buffer),
             space_vertices,
             space_textured,
-            space_shapes: scene == DemoScene::Space && !self.shape_draws.is_empty(),
+            space_shapes: scene == DemoScene::Space && !self.space3d.shape_draws.is_empty(),
             space_shadow_maps,
             space_sun_maps: if scene == DemoScene::Space {
-                self.sun_draws.len() as u32
+                self.space3d.sun_draws.len() as u32
             } else {
                 0
             },
@@ -5012,18 +4920,18 @@ impl Demo {
             blobs_address: res.buffer_address(blob_buffer),
             object_count,
             ambient: if scene == DemoScene::File {
-                self.file_scene.ambient
+                self.scene.ambient
             } else {
                 crate::lights::AMBIENT
             },
             lab_backdrop: scene == DemoScene::Lab
                 || (scene == DemoScene::File
-                    && self.file_scene.background == reyvec_scene::Background::Lab),
+                    && self.scene.background == reyvec_frame::Background::Lab),
             time,
             aspect,
             extent,
             space_extent: if scene == DemoScene::Space {
-                self.space_scale.apply(extent)
+                self.space3d.space_scale.apply(extent)
             } else {
                 extent
             },
@@ -5063,7 +4971,7 @@ impl Demo {
             let (_, _, _, color, _, _) =
                 self.add_space_passes(graph, bindless, frame, Some(target));
             if let Some(color) = color {
-                let bloom = (frame.scene == DemoScene::Space && self.glow)
+                let bloom = (frame.scene == DemoScene::Space && self.light2d.glow)
                     .then(|| self.add_bloom_passes(graph, bindless, frame, color, None));
                 self.add_direct_output(graph, bindless, frame, color, bloom, target);
             }
@@ -5091,7 +4999,7 @@ impl Demo {
         let stencil = graph.create_multisampled(
             "трафарет сцены",
             frame.extent,
-            self.stencil_format,
+            self.vector2d.stencil_format,
             frame.msaa.samples(),
         );
         // Слои векторных фигур: каждый рисуется своим проходом в свою картинку
@@ -5102,8 +5010,11 @@ impl Demo {
         // видеокарте это главная цена слоя.
         let mut layers: Vec<LayerImage> = Vec::new();
         if let Some(vector) = frame.vector {
-            for &layer in self.vector.layer_order(&vector) {
-                let rect = self.vector.layer_rect(&vector, layer, frame.extent);
+            for &layer in self.vector2d.vector.layer_order(&vector) {
+                let rect = self
+                    .vector2d
+                    .vector
+                    .layer_rect(&vector, layer, frame.extent);
                 let size = layer_image_size(rect.extent, frame.extent);
                 let image = graph.create("слой", size, LAYER_FORMAT);
                 let ms = (frame.msaa != Msaa::Off).then(|| {
@@ -5118,7 +5029,7 @@ impl Demo {
                 }
                 let children = layer_images(
                     &layers,
-                    &self.vector.layer_children(&vector, layer as usize),
+                    &self.vector2d.vector.layer_children(&vector, layer as usize),
                 );
                 uses.extend(children.iter().map(|l| (l.image, Access::Sampled)));
                 graph.add_pass("слой", &uses, move |p| {
@@ -5139,7 +5050,7 @@ impl Demo {
                             [0.0; 4],
                         );
                         bindless.bind(d, cmd);
-                        self.vector.record(
+                        self.vector2d.vector.record(
                             d,
                             cmd,
                             layout,
@@ -5156,13 +5067,13 @@ impl Demo {
             }
         }
         let scene_children = match frame.vector {
-            Some(vector) => layer_images(&layers, &self.vector.layer_children(&vector, 0)),
+            Some(vector) => layer_images(&layers, &self.vector2d.vector.layer_children(&vector, 0)),
             None => Vec::new(),
         };
 
         // Слои, фигуры которых отбрасывают тень: их силуэты читает маска теней.
         let shadow_images = match frame.vector {
-            Some(vector) => layer_images(&layers, self.vector.shadow_layers(&vector)),
+            Some(vector) => layer_images(&layers, self.vector2d.vector.shadow_layers(&vector)),
             None => Vec::new(),
         };
         let field = frame
@@ -5175,24 +5086,33 @@ impl Demo {
 
         // Частицы (6.6): расчёт до прохода «сцена» (по шагу на каждый шаг логики), рисование
         // в нём поверх фигур.
-        let center = [self.camera.center.x as f32, self.camera.center.y as f32];
-        let zoom = self.camera.zoom as f32;
+        let center = [
+            self.vector2d.camera.center.x as f32,
+            self.vector2d.camera.center.y as f32,
+        ];
+        let zoom = self.vector2d.camera.zoom as f32;
         let particle_draw = |glow: bool| {
-            self.particle_steps
+            self.particles2d
+                .particle_steps
                 .last()
                 .filter(|f| f.span.count > 0)
                 .map(|f| {
                     (
                         crate::particles::push(f, center, frame.aspect, zoom, glow),
-                        self.particles.draw_buffer,
+                        self.particles2d.particles.draw_buffer,
                     )
                 })
         };
         let particle_glow = particle_draw(true);
         let particle_draw = particle_draw(false);
-        if self.particle_steps.iter().any(|f| f.span.count > 0) {
+        if self
+            .particles2d
+            .particle_steps
+            .iter()
+            .any(|f| f.span.count > 0)
+        {
             graph.add_pass("частицы", &[], move |p| {
-                for f in &self.particle_steps {
+                for f in &self.particles2d.particle_steps {
                     let push = crate::particles::push(f, center, frame.aspect, zoom, false);
                     // SAFETY: проход вне рисования; кольцо и буфер загрузки кадра живы,
                     // пока видеокарта выполняет кадр.
@@ -5201,10 +5121,11 @@ impl Demo {
                             p.device,
                             p.cmd,
                             layout,
-                            self.particle_update,
+                            self.particles2d.particle_update,
                             &push,
                             f.span.count,
-                            f.build_list.then_some(self.particles.draw_buffer),
+                            f.build_list
+                                .then_some(self.particles2d.particles.draw_buffer),
                         );
                     }
                 }
@@ -5271,22 +5192,24 @@ impl Demo {
                 );
                 bindless.bind(d, cmd);
                 if frame.scene == DemoScene::Gpu {
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.triangle);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.basic.triangle);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &triangle_push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 }
                 if frame.scene.uses_field() {
-                    let field_texture = field.filter(|_| self.light_field).map(|f| p.texture(f));
+                    let field_texture = field
+                        .filter(|_| self.light2d.light_field)
+                        .map(|f| p.texture(f));
                     let push = sdf_push(
                         frame.time,
                         frame.extent,
-                        self.camera,
+                        self.vector2d.camera,
                         field_texture,
                         frame.scene.uses_lights(),
                         !frame.scene.has_demo_shapes(),
                         frame.lab_backdrop,
                     );
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.sdf);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.basic.sdf);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 }
@@ -5303,7 +5226,11 @@ impl Demo {
                         },
                         0,
                     );
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.space_upscale);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.space3d.space_upscale,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 } else if let Some((g, s, e, None, tint, reflect)) = gbuffer {
@@ -5321,19 +5248,23 @@ impl Demo {
                         },
                         (u32::from(e.is_some()) * SPACE_FLAG_EDGES) | tint.map_or(0, |(_, b)| b),
                     );
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.space_shade);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.space3d.space_shade,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 }
                 if frame.object_count > 0 {
-                    let push = object_push(frame, self.camera, 0);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.object);
+                    let push = object_push(frame, self.vector2d.camera, 0);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.light2d.object);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 6, frame.object_count, 0, 0);
                 }
                 if let Some(vector) = frame.vector {
                     let full = vk::Rect2D::default().extent(p.extent(scene));
-                    self.vector.record(
+                    self.vector2d.vector.record(
                         d,
                         cmd,
                         layout,
@@ -5346,13 +5277,17 @@ impl Demo {
                 }
                 if let Some((push, list)) = particle_draw {
                     // Сколько рисовать, видеокарта записала сама (только живые обычные).
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.particle_draw);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.particles2d.particle_draw,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     let args = crate::particles::DRAW_ARGS_NORMAL;
                     d.cmd_draw_indirect(cmd, list, args, 1, 16);
                 }
                 if frame.sprite_count > 0 {
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.sprites);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.basic.sprites);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &sprite_push);
                     d.cmd_draw(cmd, 6, frame.sprite_count, 0, 0);
                 }
@@ -5388,11 +5323,12 @@ impl Demo {
         // У сцены «3D» (8.16) картинки света нет: свет уже в кадре, свечение берёт его
         // яркие места как есть (светящиеся материалы, блики, шарики ламп).
         let bloom = if frame.scene == DemoScene::Space {
-            self.glow
+            self.light2d
+                .glow
                 .then(|| self.add_bloom_passes(graph, bindless, frame, scene, None))
         } else {
             light
-                .filter(|_| self.glow)
+                .filter(|_| self.light2d.glow)
                 .map(|(l, _)| self.add_bloom_passes(graph, bindless, frame, scene, Some(l)))
         };
         let mut uses = vec![(scene, Access::Sampled), (target, Access::ColorAttachment)];
@@ -5403,7 +5339,7 @@ impl Demo {
         if let Some(b) = bloom {
             uses.push((b, Access::Sampled));
         }
-        let dither = self.dither;
+        let dither = self.light2d.dither;
         graph.add_pass("вывод", &uses, move |p| {
             let mut push = [0u8; 32];
             push[..4].copy_from_slice(&p.texture(scene).to_ne_bytes());
@@ -5432,7 +5368,11 @@ impl Demo {
                 d.cmd_draw(cmd, 3, 1, 0, 0);
                 // Искры светятся сами: поверх освещённого кадра, уровень их не затемняет.
                 if let Some((push, list)) = particle_glow {
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.particle_glow);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.particles2d.particle_glow,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     let args = crate::particles::DRAW_ARGS_GLOW;
                     d.cmd_draw_indirect(cmd, list, args, 1, 16);
@@ -5449,16 +5389,20 @@ impl Demo {
     /// Сглаживать MSAA в таком кадре нечего — один треугольник на весь экран.
     fn direct_space(&self, frame: FrameData) -> bool {
         #[cfg(test)]
-        if self.no_direct {
+        if self.space3d.no_direct {
             return false;
         }
         frame.scene == DemoScene::Space
             && frame.vector.is_none()
             && frame.object_count == 0
             && frame.sprite_count == 0
-            && self.particle_steps.iter().all(|f| f.span.count == 0)
-            && self.space_present != vk::Pipeline::null()
-            && self.space_shade_present != vk::Pipeline::null()
+            && self
+                .particles2d
+                .particle_steps
+                .iter()
+                .all(|f| f.span.count == 0)
+            && self.space3d.space_present != vk::Pipeline::null()
+            && self.space3d.space_shade_present != vk::Pipeline::null()
     }
 
     /// Проход «вывод» прямого вывода «3D» (7.20а, только при уменьшенном разрешении 3D):
@@ -5473,7 +5417,7 @@ impl Demo {
         target: ImageHandle,
     ) {
         let layout = bindless.pipeline_layout;
-        let flags = (u32::from(self.dither) * SPACE_FLAG_DITHER)
+        let flags = (u32::from(self.light2d.dither) * SPACE_FLAG_DITHER)
             | (u32::from(bloom.is_some()) * UPSCALE_FLAG_GLOW);
         let mut uses = vec![(color, Access::Sampled), (target, Access::ColorAttachment)];
         if let Some(b) = bloom {
@@ -5498,7 +5442,11 @@ impl Demo {
             unsafe {
                 begin_color_pass(d, cmd, p.view(target), p.extent(target));
                 bindless.bind(d, cmd);
-                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.space_present);
+                d.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.space3d.space_present,
+                );
                 d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                 d.cmd_draw(cmd, 3, 1, 0, 0);
                 d.cmd_end_rendering(cmd);
@@ -5526,7 +5474,7 @@ impl Demo {
         let layout = bindless.pipeline_layout;
         let camera = frame.space_camera;
         let ext = frame.space_extent;
-        let pipeline = self.space_denoise;
+        let pipeline = self.space3d.space_denoise;
         // (имя, вход, выход, вид прохода и шаг)
         let mut steps = Vec::new();
         let mut from = light;
@@ -5621,7 +5569,7 @@ impl Demo {
         let camera = frame.space_camera;
         let ext = frame.space_extent;
         // Куски поля уровня, перепечённые в этом кадре (7.18г), — до всех лучей кадра.
-        if let Some(patch) = &self.level_patch {
+        if let Some(patch) = &self.level25d.level_patch {
             graph.add_pass("правка поля уровня", &[], move |p| {
                 // SAFETY: проход вне рисования; картинки поля живы, пока поле готово
                 // (удаляются отложенно), буфер-источник — до конца кадра.
@@ -5638,8 +5586,8 @@ impl Demo {
         // Запечённое поле расстояний (7.10б): кубики у сдвинутых предметов и вошедшие
         // в слои при полёте камеры — до всех лучей кадра.
         if let Some(field) = frame.space_field {
-            let bake = self.space_field_bake;
-            let copies = self.space_field.copies.clone();
+            let bake = self.space3d.space_field_bake;
+            let copies = self.space3d.space_field.copies.clone();
             graph.add_pass("поле", &[], move |p| {
                 // SAFETY: проход вне рисования; конвейер жив, пока жива сцена; буферы
                 // поля и задания кадра живы, пока кадр выполняется.
@@ -5652,7 +5600,7 @@ impl Demo {
         }
         // Замер фильтра (опыт Р4): одна и та же работа обычными и тензорными ядрами.
         if let Some(bench) = frame.space_bench {
-            let plain = self.bench_plain;
+            let plain = self.space3d.bench_plain;
             graph.add_pass("фильтр: обычные ядра", &[], move |p| {
                 // SAFETY: проход вне рисования; конвейер и буферы замера живы (удаляются
                 // отложенно).
@@ -5662,7 +5610,7 @@ impl Demo {
                     );
                 }
             });
-            let tensor = self.bench_tensor;
+            let tensor = self.space3d.bench_tensor;
             if tensor != vk::Pipeline::null() {
                 graph.add_pass("фильтр: тензорные ядра", &[], move |p| {
                     // SAFETY: как у прохода выше.
@@ -5676,8 +5624,8 @@ impl Demo {
         }
         // Кэш солнца (опыт Р2): квадраты карты неподвижного — до теней и краёв.
         if let Some(sun) = frame.space_sun {
-            let bake = self.space_sun_bake;
-            let envelope = self.space_sun_envelope;
+            let bake = self.space3d.space_sun_bake;
+            let envelope = self.space3d.space_sun_envelope;
             graph.add_pass("кэш солнца", &[], move |p| {
                 // SAFETY: проход вне рисования; конвейер жив, пока жива сцена; картинка и
                 // буферы кэша удаляются отложенно, после конца кадра.
@@ -5691,7 +5639,7 @@ impl Demo {
         // Эталон 3D: вместо всех проходов — трассировка путей, сумма копится в буфере.
         if let Some(path) = frame.space_path.filter(|p| !p.live) {
             let out = graph.create("эталон 3D", ext, SPACE_COLOR_FORMAT);
-            let pipeline = self.space_path;
+            let pipeline = self.space3d.space_path;
             graph.add_pass(
                 "эталон 3D",
                 &[(out, Access::ComputeWrite)],
@@ -5764,7 +5712,9 @@ impl Demo {
                     }
                     begin_color_pass(d, cmd, p.view(cone), tiles);
                     bindless.bind(d, cmd);
-                    let pipeline = frame.space_counters.map_or(self.space_cone, |c| c.0.cone);
+                    let pipeline = frame
+                        .space_counters
+                        .map_or(self.space3d.space_cone, |c| c.0.cone);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
@@ -5780,12 +5730,12 @@ impl Demo {
         // образец, и край призмы получает столько же ступеней, сколько край формы SDF.
         let pairs = ext != frame.extent;
         #[cfg(not(test))]
-        let mesh_counts = self.mesh_counts;
+        let mesh_counts = self.space3d.mesh_counts;
         #[cfg(test)]
-        let mesh_counts = if self.no_mesh_msaa {
+        let mesh_counts = if self.space3d.no_mesh_msaa {
             vk::SampleCountFlags::empty()
         } else {
-            self.mesh_counts
+            self.space3d.mesh_counts
         };
         let (mesh_msaa, mesh_flags) = if frame.space_edges.is_some() {
             mesh_samples(mesh_counts, pairs)
@@ -5793,24 +5743,24 @@ impl Demo {
             (Msaa::Off, 0)
         };
         let mesh_pipeline = match mesh_msaa {
-            Msaa::X2 => self.space_mesh_ms[0],
-            Msaa::X4 => self.space_mesh_ms[1],
-            _ => self.space_mesh,
+            Msaa::X2 => self.space3d.space_mesh_ms[0],
+            Msaa::X4 => self.space3d.space_mesh_ms[1],
+            _ => self.space3d.space_mesh,
         };
         let (mesh_msaa, mesh_flags, mesh_pipeline) = if mesh_pipeline == vk::Pipeline::null() {
-            (Msaa::Off, 0, self.space_mesh)
+            (Msaa::Off, 0, self.space3d.space_mesh)
         } else {
             (mesh_msaa, mesh_flags, mesh_pipeline)
         };
         // Текстуры цвета (8.14б2): тот же проход с второй целью «цвет полигонов 3D».
         let color_pipeline = match mesh_msaa {
-            Msaa::X2 => self.space_mesh_color[1],
-            Msaa::X4 => self.space_mesh_color[2],
-            _ => self.space_mesh_color[0],
+            Msaa::X2 => self.space3d.space_mesh_color[1],
+            Msaa::X4 => self.space3d.space_mesh_color[2],
+            _ => self.space3d.space_mesh_color[0],
         };
         let textured = frame.space_textured && color_pipeline != vk::Pipeline::null();
         let shape_draws = if frame.scene == DemoScene::Space {
-            self.shape_draws.clone()
+            self.space3d.shape_draws.clone()
         } else {
             Vec::new()
         };
@@ -5930,7 +5880,7 @@ impl Demo {
                     bindless.bind_compute(d, cmd);
                     let pipeline = frame
                         .space_counters
-                        .map_or(self.space_march_compute, |c| c.0.march_compute);
+                        .map_or(self.space3d.space_march_compute, |c| c.0.march_compute);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);
@@ -5960,7 +5910,9 @@ impl Demo {
                 unsafe {
                     begin_color_pass(d, cmd, p.view(gbuffer), ext);
                     bindless.bind(d, cmd);
-                    let pipeline = frame.space_counters.map_or(self.space_march, |c| c.0.march);
+                    let pipeline = frame
+                        .space_counters
+                        .map_or(self.space3d.space_march, |c| c.0.march);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
@@ -5972,7 +5924,7 @@ impl Demo {
         // по одному на пиксель; тени, отражения и освещение быстрого режима не нужны.
         if let Some(path) = frame.space_path.filter(|p| p.live) {
             let out = graph.create("путь 3D", ext, SPACE_COLOR_FORMAT);
-            let pipeline = self.space_path;
+            let pipeline = self.space3d.space_path;
             let uses = [
                 (gbuffer, Access::ComputeSampled),
                 (out, Access::ComputeWrite),
@@ -5991,7 +5943,7 @@ impl Demo {
             if let Some(clear) = path.cache {
                 // Кэш света (шаг 5б): добавленное прошлым кадром — в среднее, старое —
                 // освободить; картинка — только для размера (от него зависит, где таблица).
-                let restir = self.space_restir;
+                let restir = self.space3d.space_restir;
                 let flags = CACHE_RESOLVE | if clear { CACHE_CLEAR } else { 0 };
                 graph.add_pass(
                     "кэш света: сводка",
@@ -6028,7 +5980,7 @@ impl Demo {
                 );
             }
             if path.restir {
-                let restir = self.space_restir;
+                let restir = self.space3d.space_restir;
                 graph.add_pass("ReSTIR: кандидаты", &uses, move |p| {
                     let push = space_push(
                         &camera,
@@ -6142,7 +6094,7 @@ impl Demo {
                         (light, Access::ComputeSampled),
                         (gathered, Access::ComputeWrite),
                     ];
-                    let restir = self.space_restir;
+                    let restir = self.space3d.space_restir;
                     graph.add_pass("ReSTIR GI: соседи", &uses, move |p| {
                         let push = space_push(
                             &camera,
@@ -6190,7 +6142,10 @@ impl Demo {
         };
         // Карты теней ламп от треугольников (7.9б): квадраты рядом в одной картинке.
         let (sun_draws, lamp_draws) = if frame.space_sun_maps > 0 {
-            (self.sun_draws.clone(), self.lamp_draws.clone())
+            (
+                self.space3d.sun_draws.clone(),
+                self.space3d.lamp_draws.clone(),
+            )
         } else {
             (Vec::new(), Vec::new())
         };
@@ -6234,7 +6189,7 @@ impl Demo {
                         d.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,
-                            self.space_mesh_shadow,
+                            self.space3d.space_mesh_shadow,
                         );
                         d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                         // Экземпляр: квадрат карты — с 20-го бита, место сетки — ниже
@@ -6281,7 +6236,9 @@ impl Demo {
             (None, None) => 0,
         };
         // Деревья коробок для теней через RT-ядра (опыт Р1) — до «теней 3D».
-        if let (Some((slot, boxes, count)), Some(rt)) = (frame.space_ray, self.ray_boxes.as_ref()) {
+        if let (Some((slot, boxes, count)), Some(rt)) =
+            (frame.space_ray, self.space3d.ray_boxes.as_ref())
+        {
             graph.add_pass("коробки RT", &[], move |p| {
                 // SAFETY: проход вне рисования; буфер сцены кадра жив, пока кадр рисуется, и
                 // создан с ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR; ячейка `slot`
@@ -6352,8 +6309,8 @@ impl Demo {
                 let pipeline = match (frame.space_counters, frame.space_ray) {
                     (Some(c), Some(_)) => c.0.shadow_rt,
                     (Some(c), None) => c.0.shadow,
-                    (None, Some(_)) => self.space_shadow_rt,
-                    (None, None) => self.space_shadow,
+                    (None, Some(_)) => self.space3d.space_shadow_rt,
+                    (None, None) => self.space3d.space_shadow,
                 };
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                 d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
@@ -6402,7 +6359,11 @@ impl Demo {
                 // отражений в запись; буфер сцены этого кадра жив, пока кадр рисуется.
                 unsafe {
                     bindless.bind_compute(d, cmd);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.space_reflect);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::COMPUTE,
+                        self.space3d.space_reflect,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);
                 }
@@ -6445,7 +6406,7 @@ impl Demo {
                         d.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::COMPUTE,
-                            self.space_reflect_blur,
+                            self.space3d.space_reflect_blur,
                         );
                         d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                         d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);
@@ -6465,10 +6426,14 @@ impl Demo {
             let edges = graph.create("края 3D", ext, EDGE_FORMAT);
             // Слово 6 заголовка: замер (8.1), бит складок (8.2а, EDGE_CREASES) и бит
             // теней у границы (8.2б, EDGE_SHADOW_REUSE).
-            let probe = self.edge_probe.word()
-                | if self.edge_creases { 0x100 } else { 0 }
-                | if self.edge_shadow_reuse { 0x200 } else { 0 };
-            let far = self.edge_far;
+            let probe = self.space3d.edge_probe.word()
+                | if self.space3d.edge_creases { 0x100 } else { 0 }
+                | if self.space3d.edge_shadow_reuse {
+                    0x200
+                } else {
+                    0
+                };
+            let far = self.space3d.edge_far;
             // Поиск краёв читает и образцы полигонов (7.18е2): пиксель, где они
             // расходятся, — край, даже если буфер геометрии у соседей одинаков.
             // Тени — для счётчиков краёв (8.11а): вариант со счётчиками освещает пиксель
@@ -6580,7 +6545,7 @@ impl Demo {
                     bindless.bind_compute(d, cmd);
                     let pipeline = frame
                         .space_counters
-                        .map_or(self.space_edge_find, |c| c.0.edge_find);
+                        .map_or(self.space3d.space_edge_find, |c| c.0.edge_find);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);
@@ -6656,7 +6621,7 @@ impl Demo {
                     d.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::COMPUTE,
-                        self.space_edge_shadows,
+                        self.space3d.space_edge_shadows,
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch_indirect(cmd, list_buffer, EDGE_SHADOW_GROUPS_WORD * 4);
@@ -6666,7 +6631,9 @@ impl Demo {
                     );
                     let rays = frame
                         .space_counters
-                        .map_or(self.space_edge_shadow_rays, |c| c.0.edge_shadow_rays);
+                        .map_or(self.space3d.space_edge_shadow_rays, |c| {
+                            c.0.edge_shadow_rays
+                        });
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, rays);
                     d.cmd_dispatch_indirect(cmd, list_buffer, EDGE_TASK_GROUPS_WORD * 4);
                     d.cmd_pipeline_barrier2(
@@ -6717,7 +6684,9 @@ impl Demo {
                 // список краёв записан (барьер в прошлом проходе) и жив весь кадр.
                 unsafe {
                     bindless.bind_compute(d, cmd);
-                    let pipeline = frame.space_counters.map_or(self.space_edges, |c| c.0.edges);
+                    let pipeline = frame
+                        .space_counters
+                        .map_or(self.space3d.space_edges, |c| c.0.edges);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch_indirect(cmd, list_buffer, 0);
@@ -6741,7 +6710,7 @@ impl Demo {
         // тогда всегда красит «цвет 3D», а не окно.
         let post_aa = frame.scene == DemoScene::Space && self.post_aa_on();
         // Свечение 3D (8.16) тоже читает освещённую картинку.
-        let glow = frame.scene == DemoScene::Space && self.glow;
+        let glow = frame.scene == DemoScene::Space && self.light2d.glow;
         let window = direct.filter(|_| ext == frame.extent && !post_aa && !glow);
         let lit = (direct.is_some() || ext != frame.extent || post_aa).then(|| {
             let color = window.unwrap_or_else(|| graph.create("цвет 3D", ext, SPACE_COLOR_FORMAT));
@@ -6762,10 +6731,10 @@ impl Demo {
             }
             let (pipeline, dither) = match window {
                 Some(_) => (
-                    self.space_shade_present,
-                    u32::from(self.dither) * SPACE_FLAG_DITHER,
+                    self.space3d.space_shade_present,
+                    u32::from(self.light2d.dither) * SPACE_FLAG_DITHER,
                 ),
-                None => (self.space_shade_small, 0),
+                None => (self.space3d.space_shade_small, 0),
             };
             graph.add_pass("освещение 3D", &uses, move |p| {
                 let push = space_push(
@@ -6804,7 +6773,7 @@ impl Demo {
                     (gbuffer, Access::Sampled),
                     (smooth, Access::ColorAttachment),
                 ];
-                let pipeline = self.space_post_aa;
+                let pipeline = self.space3d.space_post_aa;
                 graph.add_pass("сглаживание 3D", &uses, move |p| {
                     let push = space_push(
                         &camera,
@@ -6857,14 +6826,14 @@ impl Demo {
         shadows: Vec<LayerImage>,
     ) -> ImageHandle {
         let layout = bindless.pipeline_layout;
-        let size = field_size(frame.extent, self.field_downscale);
+        let size = field_size(frame.extent, self.light2d.field_downscale);
         let mask = graph.create("маска теней", size, field_format("light_mask"));
         let seeds = [
             graph.create("семена поля", size, field_format("jfa_seed")),
             graph.create("семена поля", size, field_format("jfa_seed")),
         ];
         let field = graph.create("поле расстояний", size, field_format("jfa_field"));
-        let camera = self.camera;
+        let camera = self.vector2d.camera;
         // Одна команда рисования на весь экран: треугольник, без буферов.
         let draw =
             move |p: &PassContext, target: ImageHandle, pipeline: vk::Pipeline, push: &[u8]| {
@@ -6880,7 +6849,7 @@ impl Demo {
                     d.cmd_end_rendering(cmd);
                 }
             };
-        let downscale = self.field_downscale;
+        let downscale = self.light2d.field_downscale;
         let mut uses = vec![(mask, Access::ColorAttachment)];
         uses.extend(shadows.iter().map(|l| (l.image, Access::Sampled)));
         graph.add_pass("маска", &uses, move |p| {
@@ -6898,13 +6867,21 @@ impl Demo {
                 // Сначала SDF-фигуры сцены на всю маску (в сценах «слизь и магия» и «лаборатория мага» их нет,
                 // маска просто очищена), потом SDF-объекты и силуэты слоёв поверх.
                 if frame.scene.has_demo_shapes() {
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.field.mask);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.light2d.field.mask,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push[..24]);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 }
                 if frame.object_count > 0 {
                     let push = object_push(frame, camera, 1);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.object_mask);
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.light2d.object_mask,
+                    );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 6, frame.object_count, 0, 0);
                 }
@@ -6912,7 +6889,7 @@ impl Demo {
                     d.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::GRAPHICS,
-                        self.field.mask_layer,
+                        self.light2d.field.mask_layer,
                     );
                 }
                 for l in &shadows {
@@ -6934,7 +6911,12 @@ impl Demo {
             "поле",
             &[(mask, Access::Sampled), (seeds[0], Access::ColorAttachment)],
             move |p| {
-                draw(p, seeds[0], self.field.seed, &p.texture(mask).to_ne_bytes());
+                draw(
+                    p,
+                    seeds[0],
+                    self.light2d.field.seed,
+                    &p.texture(mask).to_ne_bytes(),
+                );
             },
         );
         let mut current = 0;
@@ -6947,7 +6929,7 @@ impl Demo {
                     let mut push = [0u8; 8];
                     push[..4].copy_from_slice(&p.texture(src).to_ne_bytes());
                     push[4..].copy_from_slice(&step.to_ne_bytes());
-                    draw(p, dst, self.field.step, &push);
+                    draw(p, dst, self.light2d.field.step, &push);
                 },
             );
             current = 1 - current;
@@ -6967,7 +6949,7 @@ impl Demo {
                 push[..4].copy_from_slice(&p.texture(last).to_ne_bytes());
                 push[4..8].copy_from_slice(&p.texture(mask).to_ne_bytes());
                 push[8..].copy_from_slice(&scene_per_pixel.to_ne_bytes());
-                draw(p, field, self.field.field, &push);
+                draw(p, field, self.light2d.field.field, &push);
             },
         );
         field
@@ -7019,7 +7001,7 @@ impl Demo {
             if let (0, Some(light)) = (i, light) {
                 uses.push((light, Access::Sampled));
             }
-            let pipeline = self.bloom_down;
+            let pipeline = self.light2d.bloom_down;
             graph.add_pass("свечение", &uses, move |p| {
                 let mut push = [0u8; 24];
                 push[..4].copy_from_slice(&p.texture(source).to_ne_bytes());
@@ -7046,7 +7028,7 @@ impl Demo {
             let size = sizes[i];
             let same = down[i];
             let target = graph.create("свечение вверх", size, BLOOM_FORMAT);
-            let pipeline = self.bloom_up;
+            let pipeline = self.light2d.bloom_up;
             let from = small;
             graph.add_pass(
                 "свечение",
@@ -7082,7 +7064,7 @@ impl Demo {
         // растяжении из четверти кадра резкие края теней шли лесенкой (узкое место 5).
         let size = field_size(frame.extent, LIGHT_DOWNSCALE);
         let light = graph.create("свет", size, LIGHT_FORMAT);
-        let camera = self.camera;
+        let camera = self.vector2d.camera;
         graph.add_pass(
             "свет",
             &[(field, Access::Sampled), (light, Access::ColorAttachment)],
@@ -7109,7 +7091,7 @@ impl Demo {
                 unsafe {
                     begin_color_pass(d, cmd, p.view(light), size);
                     bindless.bind(d, cmd);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.light);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.light2d.light);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                     d.cmd_end_rendering(cmd);
@@ -7122,110 +7104,130 @@ impl Demo {
     fn destroy_pipelines(&mut self, ctx: &GpuContext) {
         // SAFETY: вызывается, когда видеокарта не использует конвейеры; null допустим.
         unsafe {
-            ctx.device.destroy_pipeline(self.triangle, None);
-            ctx.device.destroy_pipeline(self.sprites, None);
+            ctx.device.destroy_pipeline(self.basic.triangle, None);
+            ctx.device.destroy_pipeline(self.basic.sprites, None);
             ctx.device.destroy_pipeline(self.present, None);
             ctx.device.destroy_pipeline(self.resolve, None);
-            ctx.device.destroy_pipeline(self.sdf, None);
-            ctx.device.destroy_pipeline(self.space_march, None);
-            ctx.device.destroy_pipeline(self.space_mesh, None);
-            for p in self.space_mesh_ms {
+            ctx.device.destroy_pipeline(self.basic.sdf, None);
+            ctx.device.destroy_pipeline(self.space3d.space_march, None);
+            ctx.device.destroy_pipeline(self.space3d.space_mesh, None);
+            for p in self.space3d.space_mesh_ms {
                 ctx.device.destroy_pipeline(p, None);
             }
-            for p in self.space_mesh_color {
+            for p in self.space3d.space_mesh_color {
                 ctx.device.destroy_pipeline(p, None);
             }
-            ctx.device.destroy_pipeline(self.space_mesh_shadow, None);
-            ctx.device.destroy_pipeline(self.space_cone, None);
-            ctx.device.destroy_pipeline(self.space_shadow, None);
-            ctx.device.destroy_pipeline(self.space_shadow_rt, None);
-            ctx.device.destroy_pipeline(self.space_march_compute, None);
-            ctx.device.destroy_pipeline(self.space_edge_find, None);
-            ctx.device.destroy_pipeline(self.space_edges, None);
-            ctx.device.destroy_pipeline(self.space_edge_shadows, None);
             ctx.device
-                .destroy_pipeline(self.space_edge_shadow_rays, None);
-            ctx.device.destroy_pipeline(self.space_field_bake, None);
-            ctx.device.destroy_pipeline(self.space_sun_bake, None);
-            ctx.device.destroy_pipeline(self.space_sun_envelope, None);
-            ctx.device.destroy_pipeline(self.bench_plain, None);
-            ctx.device.destroy_pipeline(self.bench_tensor, None);
-            ctx.device.destroy_pipeline(self.space_shade, None);
-            ctx.device.destroy_pipeline(self.space_shade_small, None);
-            ctx.device.destroy_pipeline(self.space_post_aa, None);
-            ctx.device.destroy_pipeline(self.space_reflect, None);
-            ctx.device.destroy_pipeline(self.space_reflect_blur, None);
-            ctx.device.destroy_pipeline(self.space_path, None);
-            ctx.device.destroy_pipeline(self.space_restir, None);
-            ctx.device.destroy_pipeline(self.space_denoise, None);
-            ctx.device.destroy_pipeline(self.space_upscale, None);
-            ctx.device.destroy_pipeline(self.space_present, None);
-            ctx.device.destroy_pipeline(self.space_shade_present, None);
-            ctx.device.destroy_pipeline(self.light, None);
-            ctx.device.destroy_pipeline(self.object, None);
-            ctx.device.destroy_pipeline(self.object_mask, None);
-            ctx.device.destroy_pipeline(self.bloom_down, None);
-            ctx.device.destroy_pipeline(self.bloom_up, None);
-            ctx.device.destroy_pipeline(self.particle_update, None);
-            ctx.device.destroy_pipeline(self.particle_draw, None);
-            ctx.device.destroy_pipeline(self.particle_glow, None);
+                .destroy_pipeline(self.space3d.space_mesh_shadow, None);
+            ctx.device.destroy_pipeline(self.space3d.space_cone, None);
+            ctx.device.destroy_pipeline(self.space3d.space_shadow, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_shadow_rt, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_march_compute, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_edge_find, None);
+            ctx.device.destroy_pipeline(self.space3d.space_edges, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_edge_shadows, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_edge_shadow_rays, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_field_bake, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_sun_bake, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_sun_envelope, None);
+            ctx.device.destroy_pipeline(self.space3d.bench_plain, None);
+            ctx.device.destroy_pipeline(self.space3d.bench_tensor, None);
+            ctx.device.destroy_pipeline(self.space3d.space_shade, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_shade_small, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_post_aa, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_reflect, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_reflect_blur, None);
+            ctx.device.destroy_pipeline(self.space3d.space_path, None);
+            ctx.device.destroy_pipeline(self.space3d.space_restir, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_denoise, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_upscale, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_present, None);
+            ctx.device
+                .destroy_pipeline(self.space3d.space_shade_present, None);
+            ctx.device.destroy_pipeline(self.light2d.light, None);
+            ctx.device.destroy_pipeline(self.light2d.object, None);
+            ctx.device.destroy_pipeline(self.light2d.object_mask, None);
+            ctx.device.destroy_pipeline(self.light2d.bloom_down, None);
+            ctx.device.destroy_pipeline(self.light2d.bloom_up, None);
+            ctx.device
+                .destroy_pipeline(self.particles2d.particle_update, None);
+            ctx.device
+                .destroy_pipeline(self.particles2d.particle_draw, None);
+            ctx.device
+                .destroy_pipeline(self.particles2d.particle_glow, None);
             for name in FIELD_SHADERS {
-                ctx.device.destroy_pipeline(*self.field.slot(name), None);
+                ctx.device
+                    .destroy_pipeline(*self.light2d.field.slot(name), None);
             }
         }
-        if let Some(counted) = self.space_counted.take() {
+        if let Some(counted) = self.space3d.space_counted.take() {
             counted.destroy(ctx);
         }
-        self.triangle = vk::Pipeline::null();
-        self.sdf = vk::Pipeline::null();
-        self.space_march = vk::Pipeline::null();
-        self.space_mesh = vk::Pipeline::null();
-        self.space_mesh_ms = [vk::Pipeline::null(); 2];
-        self.space_mesh_color = [vk::Pipeline::null(); 3];
-        self.space_mesh_shadow = vk::Pipeline::null();
-        self.space_cone = vk::Pipeline::null();
-        self.space_shadow = vk::Pipeline::null();
-        self.space_shadow_rt = vk::Pipeline::null();
-        self.space_march_compute = vk::Pipeline::null();
-        self.space_edge_find = vk::Pipeline::null();
-        self.space_edges = vk::Pipeline::null();
-        self.space_edge_shadows = vk::Pipeline::null();
-        self.space_edge_shadow_rays = vk::Pipeline::null();
-        self.space_field_bake = vk::Pipeline::null();
-        self.space_sun_bake = vk::Pipeline::null();
-        self.space_sun_envelope = vk::Pipeline::null();
-        self.bench_plain = vk::Pipeline::null();
-        self.bench_tensor = vk::Pipeline::null();
-        self.space_shade = vk::Pipeline::null();
-        self.space_shade_small = vk::Pipeline::null();
-        self.space_post_aa = vk::Pipeline::null();
-        self.space_reflect = vk::Pipeline::null();
-        self.space_reflect_blur = vk::Pipeline::null();
-        self.space_path = vk::Pipeline::null();
-        self.space_restir = vk::Pipeline::null();
-        self.space_denoise = vk::Pipeline::null();
-        self.space_upscale = vk::Pipeline::null();
-        self.space_present = vk::Pipeline::null();
-        self.space_shade_present = vk::Pipeline::null();
-        self.light = vk::Pipeline::null();
-        self.object = vk::Pipeline::null();
-        self.object_mask = vk::Pipeline::null();
-        self.bloom_down = vk::Pipeline::null();
-        self.bloom_up = vk::Pipeline::null();
-        self.particle_update = vk::Pipeline::null();
-        self.particle_draw = vk::Pipeline::null();
-        self.particle_glow = vk::Pipeline::null();
-        self.field = FieldPipelines::default();
-        self.sprites = vk::Pipeline::null();
+        self.basic.triangle = vk::Pipeline::null();
+        self.basic.sdf = vk::Pipeline::null();
+        self.space3d.space_march = vk::Pipeline::null();
+        self.space3d.space_mesh = vk::Pipeline::null();
+        self.space3d.space_mesh_ms = [vk::Pipeline::null(); 2];
+        self.space3d.space_mesh_color = [vk::Pipeline::null(); 3];
+        self.space3d.space_mesh_shadow = vk::Pipeline::null();
+        self.space3d.space_cone = vk::Pipeline::null();
+        self.space3d.space_shadow = vk::Pipeline::null();
+        self.space3d.space_shadow_rt = vk::Pipeline::null();
+        self.space3d.space_march_compute = vk::Pipeline::null();
+        self.space3d.space_edge_find = vk::Pipeline::null();
+        self.space3d.space_edges = vk::Pipeline::null();
+        self.space3d.space_edge_shadows = vk::Pipeline::null();
+        self.space3d.space_edge_shadow_rays = vk::Pipeline::null();
+        self.space3d.space_field_bake = vk::Pipeline::null();
+        self.space3d.space_sun_bake = vk::Pipeline::null();
+        self.space3d.space_sun_envelope = vk::Pipeline::null();
+        self.space3d.bench_plain = vk::Pipeline::null();
+        self.space3d.bench_tensor = vk::Pipeline::null();
+        self.space3d.space_shade = vk::Pipeline::null();
+        self.space3d.space_shade_small = vk::Pipeline::null();
+        self.space3d.space_post_aa = vk::Pipeline::null();
+        self.space3d.space_reflect = vk::Pipeline::null();
+        self.space3d.space_reflect_blur = vk::Pipeline::null();
+        self.space3d.space_path = vk::Pipeline::null();
+        self.space3d.space_restir = vk::Pipeline::null();
+        self.space3d.space_denoise = vk::Pipeline::null();
+        self.space3d.space_upscale = vk::Pipeline::null();
+        self.space3d.space_present = vk::Pipeline::null();
+        self.space3d.space_shade_present = vk::Pipeline::null();
+        self.light2d.light = vk::Pipeline::null();
+        self.light2d.object = vk::Pipeline::null();
+        self.light2d.object_mask = vk::Pipeline::null();
+        self.light2d.bloom_down = vk::Pipeline::null();
+        self.light2d.bloom_up = vk::Pipeline::null();
+        self.particles2d.particle_update = vk::Pipeline::null();
+        self.particles2d.particle_draw = vk::Pipeline::null();
+        self.particles2d.particle_glow = vk::Pipeline::null();
+        self.light2d.field = FieldPipelines::default();
+        self.basic.sprites = vk::Pipeline::null();
         self.present = vk::Pipeline::null();
         self.resolve = vk::Pipeline::null();
-        self.vector.destroy(ctx);
+        self.vector2d.vector.destroy(ctx);
     }
 
     /// Уничтожает конвейеры. Текстуры и буферы уходят вместе с [`GpuResources`].
     pub fn destroy(mut self, ctx: &GpuContext) {
         self.destroy_pipelines(ctx);
-        if let Some(mut boxes) = self.ray_boxes.take() {
+        if let Some(mut boxes) = self.space3d.ray_boxes.take() {
             boxes.destroy(ctx);
         }
     }
@@ -7952,35 +7954,18 @@ fn hue_to_rgb(h: f32) -> [f32; 3] {
     [f(5.0), f(3.0), f(1.0)]
 }
 
-/// Частицы новых событий игры: события с шагом после `seen` (одно событие лежит в
-/// нескольких снимках подряд, а частицы даёт один раз). Если мир начался заново (номера
-/// шагов меньше прошлых), счёт идёт сначала.
+/// Частицы новых событий игры: каждое событие даёт их один раз, хотя лежит в нескольких
+/// снимках подряд (`EventCursor`, Д.6).
 fn event_particles(
-    events: &[(u64, reyvec_scene::GameEvent)],
-    seen: &mut u64,
-    fresh: &mut Vec<reyvec_scene::GameEvent>,
+    events: &[(u64, reyvec_frame::GameEvent)],
+    cursor: &mut reyvec_frame::EventCursor,
 ) -> Vec<crate::particles::Particle> {
-    if events.last().is_some_and(|&(s, _)| s + 64 < *seen) {
-        *seen = 0;
-    }
-    let mut out = Vec::new();
-    for (i, &(step, event)) in events.iter().enumerate() {
-        if step > *seen {
-            out.extend(crate::particles::burst(&event, step * 31 + i as u64));
-            // Для звука (6.7); если их никто не забирает (кадры без окна), не копятся.
-            if fresh.len() < MAX_FRESH_EVENTS {
-                fresh.push(event);
-            }
-        }
-    }
-    if let Some(&(s, _)) = events.last() {
-        *seen = (*seen).max(s);
-    }
-    out
+    cursor
+        .fresh(events)
+        .into_iter()
+        .flat_map(|(step, i, event)| crate::particles::burst(&event, step * 31 + i as u64))
+        .collect()
 }
-
-/// Сколько новых событий игры ждут, пока их заберут (звук).
-const MAX_FRESH_EVENTS: usize = 256;
 
 /// Откуда бьёт фонтан для замера: чуть выше героя или из середины экрана.
 fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f32; 2] {
@@ -7988,14 +7973,6 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
         Some(p) => [p[0] as f32, p[1] as f32 + 0.3],
         None => [camera.center.x as f32, camera.center.y as f32],
     }
-}
-
-/// Сценарий игры для кадров без окна и докуда мир уже прошёл.
-struct PlayState {
-    script: crate::HeadlessPlay,
-    time: f64,
-    held: Vec<reyvec_scene::game::Action>,
-    started: bool,
 }
 
 /// Значки над моделями (И.9б): точка над верхом каждой на экране и видна ли она из

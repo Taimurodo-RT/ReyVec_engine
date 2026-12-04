@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use reyvec_scene::{LoadJob, LoadResult, Loader, ShapeCache};
+use crate::loader::{LoadJob, LoadResult, Loader};
 use reyvec_svg::{SvgDrawing, SvgOptions, load_svg};
 use reyvec_vector::{Affine, SceneItem, ShapeId, ShapeLibrary};
 
@@ -60,20 +60,10 @@ pub struct LastLoad {
     pub frame_ms: f64,
 }
 
-/// Чем закончилась загрузка файла сцены.
-pub(crate) enum SceneLoad {
-    /// Готов мир сцены.
-    World(Box<reyvec_scene::SceneWorld>),
-    /// Ошибка в файле.
-    Error(String),
-}
-
 /// Загрузка песочницы.
 #[derive(Default)]
 pub(crate) struct DemoLoading {
     loader: Option<Loader>,
-    /// Последнее задание файла сцены: результаты старых сохранений не нужны.
-    scene_job: Option<u64>,
     picture_job: Option<u64>,
     /// Уровни детализации, которые сейчас режутся в фоне.
     details: HashSet<(ShapeId, i32)>,
@@ -129,25 +119,6 @@ impl DemoLoading {
     }
 
     /// Отдаёт файл сцены в фон. `false`, если фона нет (грузить в кадре).
-    pub fn submit_scene(
-        &mut self,
-        text: &str,
-        dir: Option<&std::path::Path>,
-        cache: &ShapeCache,
-    ) -> bool {
-        let Some(loader) = self.loader.as_mut() else {
-            return false;
-        };
-        self.scene_job = Some(loader.submit(LoadJob::Scene {
-            text: text.to_owned(),
-            dir: dir.map(std::path::Path::to_path_buf),
-            known: cache.keys(),
-        }));
-        true
-    }
-
-    /// Отдаёт память удалённых с прошлого раза фигур потоку загрузки: освобождение
-    /// тысяч фигур стоит миллисекунды, кадру их тратить незачем.
     pub fn discard(&mut self, library: &mut ShapeLibrary) {
         let trash = library.take_trash();
         if let Some(loader) = self.loader.as_mut().filter(|_| !trash.is_empty()) {
@@ -174,7 +145,6 @@ impl DemoLoading {
         match self.loader.as_mut() {
             Some(loader) if background => {
                 self.picture_job = Some(loader.submit(LoadJob::Svg {
-                    name: "картина".into(),
                     data: svg.into_bytes().into(),
                     options,
                 }));
@@ -244,31 +214,12 @@ impl DemoLoading {
 
     /// Забирает всё готовое из фона и кладёт в набор. Возвращает загруженный файл
     /// сцены, если он пришёл.
-    pub fn poll(
-        &mut self,
-        library: &mut ShapeLibrary,
-        cache: &mut ShapeCache,
-    ) -> Option<SceneLoad> {
-        let mut scene = None;
+    pub fn poll(&mut self, library: &mut ShapeLibrary) {
         while let Some(done) = self.loader.as_mut().and_then(Loader::poll) {
             let started = Instant::now();
             let background_ms = done.took.as_secs_f64() * 1000.0;
             let (what, shapes) = match done.result {
-                LoadResult::Scene(_) if Some(done.job) != self.scene_job => continue,
-                LoadResult::Scene(result) => match *result {
-                    Ok(prepared) => {
-                        let shapes = prepared.new_shapes();
-                        scene = Some(match prepared.finish(library, cache) {
-                            Ok(world) => SceneLoad::World(Box::new(world)),
-                            Err(e) => SceneLoad::Error(e.to_string()),
-                        });
-                        ("файл сцены", shapes)
-                    }
-                    Err(e) => {
-                        scene = Some(SceneLoad::Error(e.to_string()));
-                        continue;
-                    }
-                },
+                // Файл сцены грузит своя загрузка игры (`reyvec_scene::Game2d`, Д.3а).
                 LoadResult::Svg { result, .. } if Some(done.job) == self.picture_job => {
                     match result {
                         Ok((mut drawing, batch)) => {
@@ -284,7 +235,7 @@ impl DemoLoading {
                         }
                     }
                 }
-                LoadResult::Svg { .. } | LoadResult::Motif { .. } | LoadResult::Discarded(_) => {
+                LoadResult::Svg { .. } | LoadResult::Discarded => {
                     continue;
                 }
                 LoadResult::LevelField { ticket, result } => {
@@ -320,7 +271,16 @@ impl DemoLoading {
                 self.stats.last = Some(load);
             }
         }
-        scene
+    }
+
+    /// Файл сцены загрузился в фоне у игры (Д.3а): строка «Загрузка» на панели.
+    pub fn note_scene(&mut self, load: reyvec_frame::SceneLoadTime) {
+        self.stats.last = Some(LastLoad {
+            what: "файл сцены",
+            shapes: load.shapes,
+            background_ms: load.background_ms,
+            frame_ms: load.frame_ms,
+        });
     }
 }
 
@@ -444,7 +404,6 @@ mod tests {
             cancel: Default::default(),
         };
         let mut lib = ShapeLibrary::new(0.001);
-        let mut cache = ShapeCache::new();
         let mut loading = DemoLoading::default();
         assert!(
             loading.submit_level_field(1, bake()).is_err(),
@@ -455,7 +414,7 @@ mod tests {
         let started = Instant::now();
         let mut got = Vec::new();
         while got.is_empty() && started.elapsed().as_secs() < 30 {
-            loading.poll(&mut lib, &mut cache);
+            loading.poll(&mut lib);
             got = loading.take_level_fields();
             std::thread::yield_now();
         }
@@ -491,27 +450,18 @@ mod tests {
 
     #[test]
     fn background_loading_lands_in_the_library() {
+        // Файл сцены грузит игра (`reyvec_scene::Game2d`), её проверка — там.
         let mut lib = ShapeLibrary::new(0.0005);
-        let mut cache = ShapeCache::new();
         let mut loading = DemoLoading::default();
         loading.start(&mut lib);
         loading.load_picture(&mut lib, true);
         assert!(lib.is_empty(), "в фоне набор не трогается");
-        assert!(loading.submit_scene(
-            reyvec_scene::EXAMPLE,
-            Some(std::path::Path::new(reyvec_scene::EXAMPLE_DIR)),
-            &cache
-        ));
-        let mut scene = None;
         let started = Instant::now();
-        while loading.stats().pending > 0 || scene.is_none() {
-            if let Some(s) = loading.poll(&mut lib, &mut cache) {
-                scene = Some(s);
-            }
+        while loading.stats().pending > 0 {
+            loading.poll(&mut lib);
             assert!(started.elapsed().as_secs() < 30, "загрузка зависла");
             std::thread::yield_now();
         }
-        assert!(matches!(scene, Some(SceneLoad::World(_))));
         let items: Vec<_> = loading.picture_items().collect();
         assert_eq!(items.len(), MOSAIC.0 * MOSAIC.1 + 2);
         for item in items {
@@ -519,6 +469,5 @@ mod tests {
                 assert!(lib.mesh(s.shape).is_some());
             }
         }
-        assert!(!cache.is_empty());
     }
 }

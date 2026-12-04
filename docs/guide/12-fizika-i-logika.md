@@ -71,11 +71,11 @@ flowchart TB
 
 | Что | Где |
 | --- | --- |
-| Мир столкновений 2D (`Space`, `Surface`) и контроллер героя | `crates/reyvec-game/src/space.rs`, `controller.rs` |
-| Формы фигур для столкновений (`Form`) | `crates/reyvec-game/src/form.rs` |
-| Физика 2D поверх Rapier: тела, сочленения, мягкие тела, касания, руки | `crates/reyvec-game/src/physics/` |
-| Физика 3D поверх Rapier 3D, человечек | `crates/reyvec-game/src/physics3d.rs` |
-| Отладочный показ: виды линий, сбор у Rapier | `crates/reyvec-game/src/debug_view.rs`, `physics/debug.rs`, `physics3d/debug.rs` |
+| Мир столкновений 2D (`Space`, `Surface`) и контроллер героя | `crates/reyvec-physics/src/space.rs` (служба физики, Д.5), `crates/reyvec-game/src/controller.rs` |
+| Формы фигур для столкновений (`Form`) | `crates/reyvec-physics/src/form.rs` |
+| Физика 2D поверх Rapier: тела, сочленения, мягкие тела, касания, руки | `crates/reyvec-physics/src/physics/` |
+| Физика 3D поверх Rapier 3D, человечек | `crates/reyvec-physics/src/physics3d.rs` |
+| Отладочный показ: виды линий, сбор у Rapier | `crates/reyvec-physics/src/debug_view.rs`, `physics/debug.rs`, `physics3d/debug.rs` |
 | Мир 2D-сцены по системам | `crates/reyvec-scene/src/world/` |
 | Детали и провода 2D | `world/signals.rs`, `world/props.rs` |
 | Скрипты в сцене, `scene.*` | `world/scripts.rs`, `world/script_api.rs` |
@@ -84,6 +84,10 @@ flowchart TB
 | Скрипты Luau в 3D-сцене | `crates/reyvec-scene/src/space_scripts.rs` |
 | Скрипты Luau | `crates/reyvec-script` |
 | Rapier 2D и 3D своей копией | `third_party/`, решение [0016](../decisions/0016-physics-rapier-local.md) |
+
+### Служба физики (Д.5)
+
+Физика — отдельный крейт `reyvec-physics` (слой «службы»): пространство столкновений, формы, препятствия, тела 2D и 3D на Rapier, отладочный показ. Он не знает ни героя, ни боя, ни анимации: их собирает поверх него `reyvec-game`. Старые пути `reyvec_game::physics`, `reyvec_game::space` и др. остались (`pub use`), поэтому мир и программы не менялись. Проверка «герой стоит на мягких телах» теперь в `crates/reyvec-game/tests/hero_soft.rs`: в ней и герой, и физика.
 
 ### Шаг логики 2D
 
