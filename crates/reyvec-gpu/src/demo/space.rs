@@ -1,0 +1,1140 @@
+//! Сцена «3D»: сама сцена, сетки форм, края, поле расстояний, лучи, счётчики и их переключатели.
+//!
+//! Часть `Demo` (шаг Д.8, `docs/engine-modules.md`): функции те же, что были в одном
+//! файле кадра, разложены по проходам.
+
+use super::*;
+
+impl Demo {
+    /// Новая сцена «3D» для рисования (7.5): её прочёл и принял мир игры
+    /// (`reyvec_scene::Game3d::load`, шаг Д.7в), графика её только рисует.
+    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
+        // Камера из файла ставится, когда её запись поменялась (или появилась): правка
+        // остального файла не сбивает полёт.
+        if space.camera != self.space3d.space.camera {
+            self.space3d.space_camera = space.home_camera();
+        }
+        self.space3d.space = space;
+        // Сетки форм — заново, когда понадобятся (режим «треугольники»).
+        self.space3d.space_meshes = None;
+        self.space3d.space_meshes_job = None;
+        self.space3d.space_meshes_stale = true;
+        self.space3d.field_textures_stale = true;
+    }
+
+    /// Сцена «3D», которая рисуется.
+    pub fn space_scene(&self) -> &reyvec_space::SpaceScene {
+        &self.space3d.space
+    }
+
+    /// Время сцены «3D» в последнем кадре; `None` — «3D» не рисовалась.
+    pub fn space_time(&self) -> Option<f32> {
+        self.space3d.space_time
+    }
+
+    /// Запускает в фоне постройку сеток форм сцены (8.20а), если они нужны (включён режим
+    /// «треугольники») и ещё не строились для этой сцены. Без режима не строятся: это
+    /// секунды работы всех ядер процессора. Прежняя постройка, если не закончилась, просто
+    /// досчитает и будет забыта.
+    pub(super) fn start_space_meshes(&mut self) {
+        if !self.space3d.space_triangles || !self.space3d.space_meshes_stale {
+            return;
+        }
+        self.space3d.space_meshes_stale = false;
+        let shapes = self.space3d.space.frame(0.0).shapes;
+        // Меняющиеся во времени формы (8.20е) остаются лучам: сетка строится один раз.
+        let skip = self.space3d.space.morphing();
+        self.space3d.space_meshes = None;
+        self.space3d.space_meshes_job = std::thread::Builder::new()
+            .name("сетки 3D".into())
+            .spawn(move || {
+                let started = std::time::Instant::now();
+                let settings = reyvec_sdf::shape_mesh::MeshSettings::default();
+                let meshes = reyvec_sdf::shape_mesh::mesh_shapes_except(&shapes, &settings, &skip);
+                tracing::info!(
+                    "Сетки 3D: форм {}, с сеткой {}, разных сеток {}, треугольников {} ({:.0} мс)",
+                    shapes.len(),
+                    meshes.instances.iter().flatten().count(),
+                    meshes.unique,
+                    meshes.triangles,
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                meshes
+            })
+            .map_err(|e| tracing::warn!("Сетки 3D: поток не запустился: {e}"))
+            .ok();
+    }
+
+    /// Забирает готовые сетки форм сцены, если фоновая постройка закончилась.
+    pub(super) fn poll_space_meshes(&mut self) {
+        self.start_space_meshes();
+        if self
+            .space3d
+            .space_meshes_job
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+            && let Some(job) = self.space3d.space_meshes_job.take()
+        {
+            match job.join() {
+                Ok(meshes) => {
+                    self.space3d.space_meshes = Some(meshes);
+                    self.space3d.space_meshes_generation += 1;
+                }
+                Err(_) => tracing::warn!("Сетки 3D: постройка упала"),
+            }
+        }
+    }
+
+    /// Режим «треугольники» для 3D (8.20б). По умолчанию — по видеокарте
+    /// ([`space_triangles_for_adapter`], 8.20д).
+    pub fn space_triangles(&self) -> bool {
+        self.space3d.space_triangles
+    }
+
+    /// Включает и выключает режим «треугольники» со следующего кадра.
+    pub fn set_space_triangles(&mut self, on: bool) {
+        self.space3d.space_triangles = on;
+    }
+
+    /// Буфер сеток из форм на видеокарте: убирает прежний, если сетки сменились, и
+    /// грузит новые, когда они построены.
+    pub(super) fn sync_shape_buffer(&mut self, ctx: &GpuContext, res: &mut GpuResources) {
+        let current = self
+            .space3d
+            .space_meshes
+            .as_ref()
+            .map(|_| self.space3d.space_meshes_generation);
+        if self.space3d.shape_buffer.as_ref().map(|b| b.source) != current
+            && let Some(old) = self.space3d.shape_buffer.take()
+        {
+            res.destroy_buffer(old.id);
+        }
+        let Some(meshes) = self.space3d.space_meshes.as_ref() else {
+            return;
+        };
+        if self.space3d.shape_buffer.is_some() || meshes.meshes.is_empty() {
+            return;
+        }
+        let (words, ranges) = crate::space::shape_mesh_words(&meshes.meshes);
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let made = res
+            .create_buffer(
+                ctx,
+                bytes.len() as u64,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                    | vk::BufferUsageFlags::TRANSFER_DST,
+                BufferMemory::GpuOnly,
+                "сетки из форм 3D",
+            )
+            .and_then(|id| match res.upload_buffer(ctx, id, &bytes) {
+                Ok(()) => Ok(id),
+                Err(e) => {
+                    res.destroy_buffer(id);
+                    Err(e)
+                }
+            });
+        match made {
+            Ok(id) => {
+                let bounds = meshes
+                    .meshes
+                    .iter()
+                    .map(|m| {
+                        let (lo, hi) = m.positions.iter().fold(
+                            (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN)),
+                            |(lo, hi), &p| (lo.min(p), hi.max(p)),
+                        );
+                        let c = (lo + hi) * 0.5;
+                        (c, (hi - c).length())
+                    })
+                    .collect();
+                self.space3d.shape_buffer = Some(ShapeBuffer {
+                    id,
+                    ranges,
+                    bounds,
+                    source: current.unwrap_or(0),
+                });
+            }
+            Err(e) => {
+                tracing::warn!("Сетки 3D: буфер не создан: {e}");
+                // Не пытаться каждый кадр: сетки забываются до следующей сцены.
+                self.space3d.space_meshes = None;
+            }
+        }
+    }
+
+    /// Идёт ли режим «треугольники»: включён и сетки сцены на видеокарте.
+    pub(super) fn triangles_on(&self) -> bool {
+        self.space3d.space_triangles && self.space3d.shape_buffer.is_some()
+    }
+
+    /// Ждёт фоновую постройку сеток (тесты: кадр снимается сразу после чтения файла).
+    #[cfg(test)]
+    pub(crate) fn wait_space_meshes(&mut self) {
+        self.start_space_meshes();
+        if let Some(job) = self.space3d.space_meshes_job.take()
+            && let Ok(meshes) = job.join()
+        {
+            self.space3d.space_meshes = Some(meshes);
+            self.space3d.space_meshes_generation += 1;
+        }
+    }
+
+    /// Сетки форм сцены «3D», если уже построены.
+    pub fn space_meshes(&self) -> Option<&reyvec_sdf::shape_mesh::SceneMeshes> {
+        self.space3d.space_meshes.as_ref()
+    }
+
+    /// Загружает текстуры моделей сцены «3D» (8.14б2), если сцена сменилась, и убирает
+    /// прежние. Ответ — номер картинки каждой текстуры сцены в общем списке (None — не
+    /// загрузилась: материал рисуется своим цветом, причина в журнале).
+    pub(super) fn sync_space_textures(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+    ) -> Vec<Option<u32>> {
+        let same = self.space3d.space_textures.len() == self.space3d.space.textures.len()
+            && self
+                .space3d
+                .space_textures
+                .iter()
+                .zip(&self.space3d.space.textures)
+                .all(|((old, _), new)| std::sync::Arc::ptr_eq(old, new));
+        if !same {
+            for (_, id) in self.space3d.space_textures.drain(..) {
+                if let Some(id) = id {
+                    res.destroy_texture(id);
+                }
+            }
+            for (k, t) in self.space3d.space.textures.iter().enumerate() {
+                let name = format!("текстура модели {}", k + 1);
+                let id = match res
+                    .create_texture_levels(ctx, t.width, t.height, &t.levels, true, &name)
+                {
+                    Ok(id) => Some(id),
+                    Err(e) => {
+                        tracing::warn!("Сцена 3D: {name} не загрузилась: {e}");
+                        None
+                    }
+                };
+                self.space3d.space_textures.push((t.clone(), id));
+            }
+        }
+        self.space3d
+            .space_textures
+            .iter()
+            .map(|(_, id)| id.map(|id| id.0))
+            .collect()
+    }
+
+    /// Загружает картинки кирпичей поля сцены «3D» (8.15), если сцена сменилась, и
+    /// убирает прежние. Номер картинки кирпич узнаёт сам (`Brick::set_texture`): его
+    /// программа читает номер при сборке кадра. Не загрузился — модель без тени, причина
+    /// в журнале.
+    pub(super) fn sync_space_bricks(&mut self, ctx: &GpuContext, res: &mut GpuResources) {
+        let same = self.space3d.space_bricks.len() == self.space3d.space.bricks.len()
+            && self
+                .space3d
+                .space_bricks
+                .iter()
+                .zip(&self.space3d.space.bricks)
+                .all(|((old, _), new)| old == new);
+        if same {
+            return;
+        }
+        for (_, id) in self.space3d.space_bricks.drain(..) {
+            if let Some(id) = id {
+                res.destroy_texture(id);
+            }
+        }
+        for (k, brick) in self.space3d.space.bricks.iter().enumerate() {
+            let b = &brick.0;
+            let (width, height) = b.image_size();
+            let [nx, ny, nz] = b.size();
+            let name = format!("кирпич поля {} ({nx}×{ny}×{nz})", k + 1);
+            let made = res
+                .create_texture_format(
+                    ctx,
+                    width,
+                    height,
+                    vk::Format::R16_SFLOAT,
+                    vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+                    &name,
+                )
+                .and_then(|id| {
+                    let extent = vk::Extent2D { width, height };
+                    match res.upload_texture_bytes(ctx, id, extent, &b.bytes()) {
+                        Ok(()) => Ok(id),
+                        Err(e) => {
+                            res.destroy_texture(id);
+                            Err(e)
+                        }
+                    }
+                });
+            let id = match made {
+                Ok(id) => {
+                    b.set_texture(id.0);
+                    Some(id)
+                }
+                Err(e) => {
+                    tracing::warn!("Сцена 3D: {name} не загрузился, модель без тени: {e}");
+                    None
+                }
+            };
+            self.space3d.space_bricks.push((brick.clone(), id));
+        }
+    }
+
+    /// Тени моделей от плоскостей граней, как до 8.15 (для сравнения с кирпичами поля).
+    pub fn plane_shadows(&self) -> bool {
+        self.space3d.space_plane_shadows
+    }
+
+    /// Включает тени моделей от плоскостей граней (выключено — от кирпичей поля).
+    pub fn set_plane_shadows(&mut self, on: bool) {
+        self.space3d.space_plane_shadows = on;
+    }
+
+    /// Взрыв в сцене «3D» (9.15, клавиша Y): где он будет. В двух метрах перед камерой;
+    /// если камера смотрит на землю картой высот не дальше [`BLAST_REACH`] (10.17) —
+    /// там, где взгляд встретил землю, и с воронкой. Сам взрыв делает программа у игры.
+    pub fn space_blast_spot(&self) -> crate::BlastSpot {
+        let c = &self.space3d.space_camera;
+        let (eye, dir) = (c.eye, c.forward());
+        let ground = self
+            .space3d
+            .space
+            .terrain_rays()
+            .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
+        let Some(t) = ground else {
+            let at = eye + dir * 2.0;
+            return crate::BlastSpot {
+                at: at.to_array(),
+                radius: 2.0,
+                speed: 8.0,
+                crater: None,
+            };
+        };
+        let at = eye + dir * t;
+        // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
+        let from = at + glam::Vec3::Y * 0.5;
+        crate::BlastSpot {
+            at: from.to_array(),
+            radius: CRATER_RADIUS * 1.6,
+            speed: 8.0,
+            crater: Some(reyvec_terrain::TerrainEdit::Crater {
+                at: [at.x, at.z],
+                radius: CRATER_RADIUS,
+                depth: CRATER_DEPTH,
+            }),
+        }
+    }
+
+    /// Правка земли сцены «3D» у рисования (10.17; лучи — только задетые куски).
+    /// Возвращает, изменилась ли земля: тогда программа повторяет правку у игры.
+    pub fn space_edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
+        self.space3d.space.edit_terrain(edit)
+    }
+
+    /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
+    pub fn space_screens(&self) -> Vec<(String, [u32; 2])> {
+        self.space3d
+            .space
+            .screens
+            .iter()
+            .map(|s| (s.ui.clone(), s.pixels))
+            .collect()
+    }
+
+    /// Экран интерфейса в мире под точкой картинки сцены `screen` (x, y от −1 до 1,
+    /// y вверх; И.7б): имя экрана и точка на его картинке в пикселях. `aspect` —
+    /// ширина картинки сцены, делённая на высоту.
+    pub fn space_screen_at(&self, screen: [f32; 2], aspect: f32) -> Option<(String, [f32; 2])> {
+        let time = self.space3d.space_time?;
+        let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
+        let hit = self.space3d.space.screen_at(time, origin, dir)?;
+        let s = &self.space3d.space.screens[hit.screen];
+        let px = [
+            hit.uv[0] * s.pixels[0] as f32,
+            hit.uv[1] * s.pixels[1] as f32,
+        ];
+        Some((s.ui.clone(), px))
+    }
+
+    /// Где экран под точкой картинки сцены `screen` (как у [`Self::space_screen_at`]) в
+    /// последнем кадре: для «поднести к лицу» (И.7в).
+    pub fn space_screen_face_at(
+        &self,
+        screen: [f32; 2],
+        aspect: f32,
+    ) -> Option<reyvec_space::ScreenFace> {
+        let time = self.space3d.space_time?;
+        let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
+        let hit = self.space3d.space.screen_at(time, origin, dir)?;
+        self.space3d.space.screen_face(hit.screen, time)
+    }
+
+    /// Считать ли значки над моделями сцены «3D» (И.9б) со следующего кадра.
+    pub fn set_space_marks(&mut self, on: bool) {
+        self.space3d.space_marks_on = on;
+        if !on {
+            self.space3d.space_marks.clear();
+        }
+    }
+
+    /// Значки над моделями сцены «3D» в последнем кадре (И.9б), по одному на модель в
+    /// порядке файла. Пусто — не просили или кадр был не сценой «3D».
+    pub fn space_marks(&self) -> &[SpaceMark] {
+        if self.space3d.space_time.is_some() {
+            &self.space3d.space_marks
+        } else {
+            &[]
+        }
+    }
+
+    /// То, что в руке, в сцене «3D» (И.7г): `lift` — насколько достано (0 — убрано),
+    /// `face` — насколько поднесено к лицу; оба от 0 до 1, со следующего кадра.
+    pub fn set_space_hand(&mut self, lift: f32, face: f32) {
+        self.space3d.space_hand = [lift, face];
+    }
+
+    /// Есть ли в сцене «3D» экран в руке (И.7г).
+    pub fn space_has_held_screen(&self) -> bool {
+        self.space3d.space.has_held_screen()
+    }
+
+    /// Сколько предметов в сцене «3D».
+    pub fn space_objects(&self) -> usize {
+        self.space3d.space.object_count()
+    }
+
+    /// Включена ли сетка отсева в последнем объёмном кадре: в сцене «3D» её выключает
+    /// `culling: false` в файле, у 2.5D-вида она есть всегда.
+    pub fn space_culling(&self) -> bool {
+        self.space3d.space_culled
+    }
+
+    /// Список пикселей краёв (7.6о) кадра `slot` для кадра размера `extent`: создаётся
+    /// при первой надобности и пересоздаётся, когда кадр стал больше. Вместе с ним —
+    /// буфер на заголовок списка, куда проход «края 3D: поиск» копирует начало списка со счётчиками
+    /// пикселей для панели (7.18б, 7.19а). `None` — не вышло (тогда края не сглаживаются).
+    pub(super) fn edge_list(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        slot: usize,
+        extent: vk::Extent2D,
+    ) -> Option<(vk::DeviceAddress, vk::Buffer, vk::Buffer)> {
+        // Заголовок, две половины по пикселю кадра (include/edges.slang, 8.11б), доли
+        // света ненадёжных пикселей и список работ их лучей (по 4 слова на пиксель края,
+        // 8.25).
+        let size = EDGE_HEADER as u64 * 4
+            + 2 * u64::from(extent.width) * u64::from(extent.height) * 4
+            + 8 * u64::from(MAX_EDGE_PIXELS) * 4;
+        let entry = self.space3d.space_edge_lists.get_mut(slot)?;
+        if entry.is_some_and(|(_, have)| have < size)
+            && let Some((id, _)) = entry.take()
+        {
+            res.destroy_buffer(id);
+        }
+        if entry.is_none() {
+            match res.create_buffer(
+                ctx,
+                size,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::INDIRECT_BUFFER
+                    | vk::BufferUsageFlags::TRANSFER_DST
+                    | vk::BufferUsageFlags::TRANSFER_SRC,
+                BufferMemory::GpuOnly,
+                &format!("края 3D, кадр {slot}"),
+            ) {
+                Ok(id) => *entry = Some((id, size)),
+                Err(e) => {
+                    tracing::warn!("буфер краёв 3D: {e}");
+                    return None;
+                }
+            }
+        }
+        let (id, _) = (*entry)?;
+        let count = self.space3d.space_edge_counts.get_mut(slot)?;
+        if count.is_none() {
+            match res.create_buffer(
+                ctx,
+                EDGE_HEADER as u64 * 4,
+                vk::BufferUsageFlags::TRANSFER_DST,
+                BufferMemory::GpuToCpu,
+                &format!("число краёв 3D, кадр {slot}"),
+            ) {
+                Ok(id) => {
+                    // Панель читает буфер до первого кадра ячейки: пусть там будет 0, а не
+                    // старая память (память видна процессору сразу, HOST_COHERENT).
+                    res.write_buffer(id, 0, &[0; EDGE_HEADER * 4]);
+                    *count = Some(id);
+                }
+                Err(e) => {
+                    tracing::warn!("буфер числа краёв 3D: {e}");
+                    return None;
+                }
+            }
+        }
+        let count = (*count)?;
+        Some((
+            res.buffer_address(id),
+            res.buffer_raw(id)?,
+            res.buffer_raw(count)?,
+        ))
+    }
+
+    /// Число пикселей края в последнем законченном кадре ячейки `slot` (счётчик списка
+    /// краёв, скопированный проходом «края 3D: поиск»). Кадр ячейки должен быть закончен
+    /// (его забор дождались). `None` — списка краёв у ячейки нет.
+    pub fn edge_pixels(&self, res: &GpuResources, slot: usize) -> Option<u32> {
+        self.edge_word(res, slot, 3)
+    }
+
+    /// Сколько из них «ненадёжных» (7.19а, проход «края 3D» считает им свои лучи тени);
+    /// условия — как у [`Self::edge_pixels`].
+    pub fn edge_unreliable(&self, res: &GpuResources, slot: usize) -> Option<u32> {
+        // С четырьмя и с двумя лучами (8.11б).
+        Some(self.edge_word(res, slot, 4)? + self.edge_word(res, slot, 7)?)
+    }
+
+    /// Сколько пикселей края получили два луча вместо четырёх (8.11б: уменьшенное
+    /// разрешение или «края: два луча вдали»); условия — как у [`Self::edge_pixels`].
+    pub fn edge_pairs(&self, res: &GpuResources, slot: usize) -> Option<u32> {
+        Some(self.edge_word(res, slot, 7)? + self.edge_word(res, slot, 8)?)
+    }
+
+    /// Слово `index` начала списка краёв, скопированного для процессора.
+    pub(super) fn edge_word(&self, res: &GpuResources, slot: usize, index: usize) -> Option<u32> {
+        let id = (*self.space3d.space_edge_counts.get(slot)?)?;
+        let bytes = res.read_buffer(id, EDGE_HEADER * 4)?;
+        Some(u32::from_ne_bytes(
+            bytes.get(index * 4..index * 4 + 4)?.try_into().ok()?,
+        ))
+    }
+
+    /// Счётчики последнего кадра сцены «3D» или 2.5D-вида для панели (7.18б); `None` —
+    /// последний кадр был не объёмный.
+    pub fn space_stats(&self) -> Option<SpaceStats> {
+        self.space3d.space_stats
+    }
+
+    /// Запечённое поле расстояний сцены «3D» (7.10б): включено ли и умеет ли видеокарта.
+    pub fn space_field(&self) -> (bool, bool) {
+        (
+            self.space3d.space_field.enabled,
+            self.space3d.space_field_bake != vk::Pipeline::null(),
+        )
+    }
+
+    /// Включает или выключает запечённое поле со следующего кадра (включённое
+    /// считается заново целиком).
+    pub fn set_space_field(&mut self, on: bool) {
+        self.space3d.space_field.enabled = on;
+        self.space3d.space_field.window.reset();
+        self.space3d.space_field.skip();
+    }
+
+    /// Затенение в углах из поля (7.10г): включено ли и можно ли (поле включено).
+    pub fn space_ao_field(&self) -> (bool, bool) {
+        let (on, can) = self.space_field();
+        (self.space3d.space_field.ao_from_field, on && can)
+    }
+
+    /// Дальние пробы затенения в углах берут число поля вместо расчёта форм.
+    pub fn set_space_ao_field(&mut self, on: bool) {
+        self.space3d.space_field.ao_from_field = on;
+    }
+
+    /// Буфер запечённого поля (для проверки в тестах: читается после кадра).
+    pub(crate) fn space_field_buffer(
+        &self,
+    ) -> Option<(BufferId, reyvec_sdf::field3d::FieldWindow)> {
+        Some((
+            self.space3d.space_field.buffer()?,
+            self.space3d.space_field.window.clone(),
+        ))
+    }
+
+    /// Сглаживание краёв форм сцены «3D» (7.6о): включено ли и умеет ли видеокарта.
+    pub fn space_smooth(&self) -> (bool, bool) {
+        (
+            self.space3d.space_smooth,
+            self.space3d.space_edges != vk::Pipeline::null(),
+        )
+    }
+
+    /// Выдавливание через поле слоя в сцене «3D» (опыт 7.18б): включено ли и есть ли в
+    /// кадре выдавленные фигуры верхнего уровня, которые подменяются.
+    pub fn space_extrude_field(&self) -> (bool, bool) {
+        (
+            self.space3d.space_extrude_field,
+            self.space3d.field_shapes.1 > 0,
+        )
+    }
+
+    /// Включает или выключает выдавливание через поле слоя со следующего кадра.
+    pub fn set_space_extrude_field(&mut self, on: bool) {
+        self.space3d.space_extrude_field = on;
+    }
+
+    /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя (7.18б).
+    pub fn field_shapes(&self) -> usize {
+        self.space3d.field_shapes.0
+    }
+
+    /// Опыт 7.18б: выдавленные фигуры верхнего уровня сцены «3D» (`Paint{Move{Extrude}}`,
+    /// как их отдаёт файл сцены) рисуются через примитив «поле слоя» с полем на сетке
+    /// самого профиля — картинка та же, путь другой: поле читается из картинки, а не из
+    /// слов сцены. Шар-граница у поля та же, что у выдавливания (по прямоугольнику
+    /// профиля), так что отсев и пересчёт поля 7.10 не меняются. Выдавливания внутри
+    /// объединений и вырезаний не трогаются: опыту хватает верхнего уровня, а
+    /// материал-оценка поля в выборе ближайшей части не проверена.
+    pub(super) fn swap_extrudes(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        frame: &mut reyvec_space::SpaceFrame,
+    ) {
+        use reyvec_sdf::Shape3;
+        if self.space3d.field_textures_stale || !self.space3d.space_extrude_field {
+            for (id, _) in self.space3d.field_textures.drain().map(|(_, v)| v) {
+                res.destroy_texture(id);
+            }
+            self.space3d.field_textures_stale = false;
+        }
+        let (mut swapped, mut candidates) = (0, 0);
+        for shape in &mut frame.shapes {
+            let Shape3::Paint { shape: moved, .. } = shape else {
+                continue;
+            };
+            let Shape3::Move { shape: inner, .. } = moved.as_mut() else {
+                continue;
+            };
+            let Shape3::Extrude {
+                profile,
+                depth,
+                round,
+            } = inner.as_ref()
+            else {
+                continue;
+            };
+            candidates += 1;
+            if !self.space3d.space_extrude_field {
+                continue;
+            }
+            let (depth, round) = (*depth, *round);
+            let Some(field) = self.field_for(ctx, res, profile) else {
+                break;
+            };
+            **inner = Shape3::Field {
+                field,
+                depth,
+                round,
+            };
+            swapped += 1;
+        }
+        self.space3d.field_shapes = (swapped, candidates);
+    }
+
+    /// Поле слоя для профиля (7.18б): из кэша или новая картинка R16G16_SFLOAT на сетке
+    /// профиля. Если видеокарта картинку не дала, опыт выключается с записью в журнал.
+    pub(super) fn field_for(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        profile: &reyvec_sdf::profile2d::Profile,
+    ) -> Option<reyvec_sdf::shape3d::FieldRef> {
+        use reyvec_sdf::layer_field::LayerField;
+        use reyvec_sdf::shape3d::FieldRef;
+        // Один контур с другой клеткой — другие слова: в ключе и контур, и шаг.
+        let key = (profile.path().to_owned(), profile.words()[2]);
+        if let Some((_, field)) = self.space3d.field_textures.get(&key) {
+            return Some(field.clone());
+        }
+        let mut field = LayerField::from_profile(profile, EXTRUDE_FIELD_BAND);
+        // Тест 7.18б проверяет и бесконечный путь поля уровня 7.18в: поле без
+        // прямоугольника фигуры, без шара-границы.
+        #[cfg(test)]
+        if crate::headless::tests::FIELD_NO_RECT.get() {
+            field = field.without_rect();
+        }
+        let (nx, ny) = field.size();
+        let extent = vk::Extent2D {
+            width: nx,
+            height: ny,
+        };
+        let made = res
+            .create_texture_format(
+                ctx,
+                nx,
+                ny,
+                vk::Format::R16G16_SFLOAT,
+                vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+                &format!("поле слоя {nx}×{ny}"),
+            )
+            .and_then(
+                |id| match res.upload_texture_bytes(ctx, id, extent, field.bytes()) {
+                    Ok(()) => Ok(id),
+                    Err(e) => {
+                        res.destroy_texture(id);
+                        Err(e)
+                    }
+                },
+            );
+        match made {
+            Ok(id) => {
+                field.set_texture(id.0);
+                let field = FieldRef(std::sync::Arc::new(field));
+                self.space3d.field_textures.insert(key, (id, field.clone()));
+                Some(field)
+            }
+            Err(e) => {
+                tracing::warn!("поле слоя не создано, выдавливание через поле выключено: {e}");
+                self.space3d.space_extrude_field = false;
+                None
+            }
+        }
+    }
+
+    /// Включает или выключает сглаживание краёв форм сцены «3D».
+    pub fn set_space_smooth(&mut self, on: bool) {
+        self.space3d.space_smooth = on;
+    }
+
+    /// Сглаживание 3D по картинке вместо лучей краёв (8.12а).
+    pub fn post_aa(&self) -> bool {
+        self.space3d.post_aa
+    }
+
+    /// Включает и выключает 8.12а.
+    pub fn set_post_aa(&mut self, on: bool) {
+        self.space3d.post_aa = on;
+    }
+
+    /// Отражения у блестящих материалов (Л1).
+    pub fn reflections(&self) -> bool {
+        self.space3d.reflections
+    }
+
+    /// Включает и выключает отражения (Л1).
+    pub fn set_reflections(&mut self, on: bool) {
+        self.space3d.reflections = on;
+    }
+
+    /// Размытые отражения шероховатых материалов (Л2).
+    pub fn glossy(&self) -> bool {
+        self.space3d.glossy
+    }
+
+    /// Включает и выключает размытые отражения (Л2): выключенные — везде резкие.
+    pub fn set_glossy(&mut self, on: bool) {
+        self.space3d.glossy = on;
+    }
+
+    /// Эталон 3D (трассировка путей с накоплением) включён.
+    pub fn path_ref(&self) -> bool {
+        self.space3d.path_ref.enabled
+    }
+
+    /// Включает и выключает эталон 3D.
+    pub fn set_path_ref(&mut self, on: bool) {
+        self.space3d.path_ref.enabled = on && self.space3d.space_path != vk::Pipeline::null();
+    }
+
+    /// Режим «качество» (трассировка путей каждый кадр) включён.
+    pub fn path_live(&self) -> bool {
+        self.space3d.path_ref.live
+    }
+
+    /// Включает и выключает режим «качество».
+    pub fn set_path_live(&mut self, on: bool) {
+        self.space3d.path_ref.live = on && self.space3d.space_path != vk::Pipeline::null();
+    }
+
+    /// Сколько отскоков у путей эталона и режима «качество» (тесты: 0 — только прямой свет).
+    pub fn set_path_bounces(&mut self, bounces: u32) {
+        self.space3d.path_ref.bounces = bounces;
+    }
+
+    /// Шумодав режима «качество» включён.
+    pub fn path_denoise(&self) -> bool {
+        self.space3d.path_ref.denoise
+    }
+
+    /// Включает и выключает шумодав режима «качество».
+    pub fn set_path_denoise(&mut self, on: bool) {
+        self.space3d.path_ref.denoise = on;
+    }
+
+    /// ReSTIR DI в режиме «качество» включён.
+    pub fn path_restir(&self) -> bool {
+        self.space3d.path_ref.restir
+    }
+
+    /// Включает и выключает ReSTIR DI.
+    pub fn set_path_restir(&mut self, on: bool) {
+        self.space3d.path_ref.restir = on;
+    }
+
+    /// ReSTIR GI в режиме «качество» включён.
+    pub fn path_gi(&self) -> bool {
+        self.space3d.path_ref.gi
+    }
+
+    /// Включает и выключает ReSTIR GI.
+    pub fn set_path_gi(&mut self, on: bool) {
+        self.space3d.path_ref.gi = on;
+    }
+
+    /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
+    pub fn path_gi_quarter(&self) -> bool {
+        self.space3d.path_ref.gi_quarter
+    }
+
+    /// Включает и выключает отскок ReSTIR GI у одного пикселя из 4.
+    pub fn set_path_gi_quarter(&mut self, on: bool) {
+        self.space3d.path_ref.gi_quarter = on;
+    }
+
+    /// Кэш света в режиме «качество» включён.
+    pub fn path_cache(&self) -> bool {
+        self.space3d.path_ref.cache
+    }
+
+    /// Включает и выключает кэш света.
+    pub fn set_path_cache(&mut self, on: bool) {
+        self.space3d.path_ref.cache = on;
+    }
+
+    /// Сколько кадров эталон 3D уже накопил; `None` — он выключен.
+    pub fn path_samples(&self) -> Option<u32> {
+        self.space3d.path_ref.samples()
+    }
+
+    /// Идёт ли в кадре сглаживание по картинке: включено и шейдер собран.
+    pub(super) fn post_aa_on(&self) -> bool {
+        self.space3d.space_smooth
+            && self.space3d.post_aa
+            && self.space3d.space_post_aa != vk::Pipeline::null()
+    }
+
+    /// Поле уровня до перебора объектов (7.18д3) или, для сравнения, в общем переборе.
+    #[cfg(test)]
+    pub(crate) fn set_level_field_apart(&mut self, on: bool) {
+        self.level25d.level_field_apart = on;
+    }
+
+    /// Длинный шаг в пустоте (7.18д4): у клеток сетки отсева своё свободное расстояние.
+    pub fn space_free(&self) -> bool {
+        self.space3d.space_free
+    }
+
+    /// Включает или выключает длинный шаг в пустоте (выключенный — как до 7.18д4, для
+    /// сравнения картинки и времени).
+    pub fn set_space_free(&mut self, on: bool) {
+        self.space3d.space_free = on;
+    }
+
+    /// Сетка отсева по плотным коробкам предметов (8.8а).
+    pub fn space_boxes(&self) -> bool {
+        self.space3d.space_boxes
+    }
+
+    /// Сетка по коробкам или по шарам, как до 8.8а (для сравнения времени).
+    pub fn set_space_boxes(&mut self, on: bool) {
+        self.space3d.space_boxes = on;
+    }
+
+    /// Шаг луча отсеивает предметы и по коробке (М.1в).
+    pub fn space_object_boxes(&self) -> bool {
+        self.space3d.space_object_boxes
+    }
+
+    /// Коробки предметов в шаге луча или только шары, как до М.1в (для сравнения).
+    pub fn set_space_object_boxes(&mut self, on: bool) {
+        self.space3d.space_object_boxes = on;
+    }
+
+    /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет, иначе включены ли.
+    pub fn space_rt(&self) -> Option<bool> {
+        self.rt_ready().then_some(self.space3d.space_rt)
+    }
+
+    /// Включает или выключает тени через RT-ядра со следующего кадра (без RT-ядер — ничего).
+    pub fn set_space_rt(&mut self, on: bool) {
+        self.space3d.space_rt = on && self.rt_ready();
+    }
+
+    pub(super) fn rt_ready(&self) -> bool {
+        self.space3d.ray_boxes.is_some() && self.space3d.space_shadow_rt != vk::Pipeline::null()
+    }
+
+    /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, какой размер картинки
+    /// (номер в [`crate::tensor_bench::BENCH_SIZES`]) и есть ли тензорные ядра.
+    pub fn tensor_bench(&self) -> (bool, usize, bool) {
+        (
+            self.space3d.tensor_bench.enabled,
+            self.space3d.tensor_bench.size,
+            self.space3d.bench_tensor != vk::Pipeline::null(),
+        )
+    }
+
+    /// Включает или выключает замер фильтра и выбирает размер картинки.
+    pub fn set_tensor_bench(&mut self, on: bool, size: usize) {
+        self.space3d.tensor_bench.enabled = on && self.space3d.bench_plain != vk::Pipeline::null();
+        self.space3d.tensor_bench.size = size.min(crate::tensor_bench::BENCH_SIZES.len() - 1);
+    }
+
+    /// Буферы ответов замера фильтра (обычные и тензорные ядра) и размер (для теста).
+    #[cfg(test)]
+    pub(crate) fn tensor_bench_answers(
+        &self,
+    ) -> Option<(
+        crate::resources::BufferId,
+        crate::resources::BufferId,
+        (u32, u32),
+    )> {
+        self.space3d.tensor_bench.answers()
+    }
+
+    /// Тени из прошлого кадра, пока камера стоит (опыт Р3): включены ли.
+    pub fn shadow_reuse(&self) -> bool {
+        self.space3d.shadow_reuse.enabled
+    }
+
+    /// Включает или выключает тени из прошлого кадра со следующего кадра.
+    pub fn set_shadow_reuse(&mut self, on: bool) {
+        self.space3d.shadow_reuse.enabled = on;
+    }
+
+    /// Кэш солнца (опыт Р2): `None` — конвейера печи нет, иначе включён ли.
+    pub fn sun_cache(&self) -> Option<bool> {
+        (self.space3d.space_sun_bake != vk::Pipeline::null())
+            .then_some(self.space3d.sun_cache.enabled)
+    }
+
+    /// Включает или выключает кэш солнца со следующего кадра (включённый печётся заново,
+    /// у выключенного картинка и буферы освобождаются).
+    pub fn set_sun_cache(&mut self, on: bool) {
+        self.space3d.sun_cache.enabled = on && self.space3d.space_sun_bake != vk::Pipeline::null();
+        // Тесты рисуют один кадр: карта меньше и печётся в нём целиком.
+        #[cfg(test)]
+        {
+            self.space3d.sun_cache.side = 2048;
+            self.space3d.sun_cache.per_frame = 16;
+        }
+    }
+
+    /// Замер «краёв 3D» по частям (8.1).
+    pub fn edge_probe(&self) -> EdgeProbe {
+        self.space3d.edge_probe
+    }
+
+    /// Картинки экранов интерфейса в мире (И.7) для следующих кадров: имя экрана (`ui`
+    /// у `Screen` в файле сцены) и номер картинки в общем списке текстур.
+    pub fn set_world_screens(&mut self, screens: Vec<(String, u32)>) {
+        self.space3d.world_screens = screens;
+    }
+
+    /// Выбирает, что проход «края 3D» пропускает для замера (со следующего кадра).
+    pub fn set_edge_probe(&mut self, probe: EdgeProbe) {
+        self.space3d.edge_probe = probe;
+    }
+
+    /// Складки без доп. лучей в «краях 3D» (8.2).
+    pub fn edge_creases(&self) -> bool {
+        self.space3d.edge_creases
+    }
+
+    /// Включает и выключает складки без доп. лучей (выключено — как до 8.2).
+    pub fn set_edge_creases(&mut self, on: bool) {
+        self.space3d.edge_creases = on;
+    }
+
+    /// Точные тени краёв только у границы тени (8.2б).
+    pub fn edge_shadow_reuse(&self) -> bool {
+        self.space3d.edge_shadow_reuse
+    }
+
+    /// Включает и выключает 8.2б (выключено — точные тени у всех ненадёжных краёв).
+    pub fn set_edge_shadow_reuse(&mut self, on: bool) {
+        self.space3d.edge_shadow_reuse = on;
+    }
+
+    /// Края: два луча вдали (8.11б).
+    pub fn edge_far(&self) -> bool {
+        self.space3d.edge_far > 0.0
+    }
+
+    /// 8.11б с другим порогом (метров; 0 — выключено), для подбора порога в тестах.
+    pub fn set_edge_far_meters(&mut self, meters: f32) {
+        self.space3d.edge_far = meters;
+    }
+
+    /// Нормаль всегда по всей сцене (7.18д5) — для сравнения с обычной.
+    #[cfg(test)]
+    pub(crate) fn set_full_normal(&mut self, on: bool) {
+        self.space3d.full_normal = on;
+    }
+
+    /// Кадр треугольниками без карт теней ламп (7.18е) — где они дают тень.
+    #[cfg(test)]
+    pub(crate) fn set_no_shadow_maps(&mut self, on: bool) {
+        self.space3d.no_shadow_maps = on;
+    }
+
+    /// Ближняя проба затенения в углах по формам и треугольниками (8.20г) — для сравнения.
+    #[cfg(test)]
+    pub(crate) fn set_exact_near_ao(&mut self, on: bool) {
+        self.space3d.exact_near_ao = on;
+    }
+
+    /// Картинка полигонов без образцов MSAA (7.18е2) — для сравнения.
+    #[cfg(test)]
+    pub(crate) fn set_no_mesh_msaa(&mut self, on: bool) {
+        self.space3d.no_mesh_msaa = on;
+    }
+
+    /// Кадр «3D» через картинку сцены, как до 7.20а, — для сравнения.
+    #[cfg(test)]
+    pub(crate) fn set_no_direct(&mut self, on: bool) {
+        self.space3d.no_direct = on;
+    }
+
+    /// Образцы картинки полигонов, которые видеокарта умеет (7.18е2).
+    #[cfg(test)]
+    pub(crate) fn mesh_counts(&self) -> vk::SampleCountFlags {
+        self.space3d.mesh_counts
+    }
+
+    /// Счётчики лучей 3D (7.18д2): включены ли и умеет ли видеокарта.
+    pub fn space_counters(&self, ctx: &GpuContext) -> (bool, bool) {
+        (self.space3d.space_counters_on, ctx.ray_counters)
+    }
+
+    /// Включает или выключает счётчики лучей 3D со следующего кадра. Конвейеры со
+    /// счётчиками собираются при первом включении (короткая пауза); если не собрались,
+    /// счётчики остаются выключенными.
+    pub fn set_space_counters(
+        &mut self,
+        ctx: &GpuContext,
+        res: &GpuResources,
+        shaders: &ShaderLibrary,
+        on: bool,
+    ) -> Result<(), GpuError> {
+        if on && ctx.ray_counters && self.space3d.space_counted.is_none() {
+            self.space3d.space_counted = Some(CountedPipelines::build(ctx, res, shaders)?);
+        }
+        self.space3d.space_counters_on = on && ctx.ray_counters;
+        Ok(())
+    }
+
+    /// Буфер счётчиков лучей кадра `slot` и его копия для процессора: создаются при
+    /// первой надобности. `None` — не вышло (кадр тогда не считает).
+    pub(super) fn counter_buffers(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        slot: usize,
+    ) -> Option<(vk::DeviceAddress, vk::Buffer, vk::Buffer)> {
+        let entry = self.space3d.space_counter_buffers.get_mut(slot)?;
+        if entry.is_none() {
+            let size = crate::counters::COUNTER_BYTES;
+            let gpu = res.create_buffer(
+                ctx,
+                size,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::TRANSFER_DST
+                    | vk::BufferUsageFlags::TRANSFER_SRC,
+                BufferMemory::GpuOnly,
+                &format!("счётчики лучей 3D, кадр {slot}"),
+            );
+            let gpu = match gpu {
+                Ok(id) => id,
+                Err(e) => {
+                    tracing::warn!("буфер счётчиков лучей 3D: {e}");
+                    return None;
+                }
+            };
+            match res.create_buffer(
+                ctx,
+                size,
+                vk::BufferUsageFlags::TRANSFER_DST,
+                BufferMemory::GpuToCpu,
+                &format!("счётчики лучей 3D для процессора, кадр {slot}"),
+            ) {
+                Ok(host) => *entry = Some((gpu, host)),
+                Err(e) => {
+                    res.destroy_buffer(gpu);
+                    tracing::warn!("буфер счётчиков лучей 3D для процессора: {e}");
+                    return None;
+                }
+            }
+        }
+        let (gpu, host) = (*entry)?;
+        Some((
+            res.buffer_address(gpu),
+            res.buffer_raw(gpu)?,
+            res.buffer_raw(host)?,
+        ))
+    }
+
+    /// Счётчики лучей последнего законченного кадра ячейки `slot` (его забор дождались);
+    /// `None` — тот кадр не считал.
+    pub(crate) fn ray_counts(
+        &self,
+        res: &GpuResources,
+        slot: usize,
+    ) -> Option<(
+        [crate::counters::RayCounts; crate::counters::RAY_PASSES],
+        crate::counters::EdgeCounts,
+    )> {
+        if !self
+            .space3d
+            .space_counted_slots
+            .get(slot)
+            .copied()
+            .unwrap_or(false)
+        {
+            return None;
+        }
+        let (_, host) = (*self.space3d.space_counter_buffers.get(slot)?)?;
+        let bytes = res.read_buffer(host, crate::counters::COUNTER_BYTES as usize)?;
+        Some(crate::counters::sum_bytes(&bytes))
+    }
+
+    /// Разрешение сцены «3D» (7.14).
+    pub fn space_scale(&self) -> SpaceScale {
+        self.space3d.space_scale
+    }
+
+    /// Меняет разрешение сцены «3D» со следующего кадра.
+    pub fn set_space_scale(&mut self, scale: SpaceScale) {
+        self.space3d.space_scale = scale;
+    }
+
+    /// Отсев по взгляду в последнем кадре сцены «3D»: сколько объектов осталось из
+    /// скольких (`None` — выключен, `view_culling: false`).
+    pub fn space_in_view(&self) -> Option<reyvec_space::view3d::ViewCullStats> {
+        self.space3d
+            .space_view_culled
+            .then_some(self.space3d.space_view)
+    }
+
+    /// Сетка отсева последнего кадра сцены «3D»: клетка, размеры, длины списков
+    /// (`None` — сетки не было).
+    pub fn space_grid(&self) -> Option<crate::space::GridStats> {
+        self.space3d.space_grid
+    }
+
+    /// Лучи сцены «3D» вычислительным шейдером (опыт 7.6м): попросил ли файл
+    /// (нет `compute: false`) и шли ли так лучи последнего кадра.
+    pub fn space_compute(&self) -> (bool, bool) {
+        (
+            self.space3d.space.compute,
+            self.space3d.space_compute_running,
+        )
+    }
+}
