@@ -6,7 +6,7 @@ ReyVec — игровой движок на Rust + Vulkan (векторная г
 
 - План с объяснениями: https://claude.ai/artifact/D68WoaBUm1zQM6v1bBnyQ4
 - Путеводитель по устройству движка: `docs/guide` (страница на раздел, шаблон `docs/guide/shablon.md`).
-- Статус этапов: `docs/roadmap.md`. Решения: `docs/decisions/`. Установка: `docs/setup-windows.md`.
+- Статус этапов: `docs/roadmap.md` (таблица и оглавление), задачи по направлениям — `docs/roadmap/` (у каждого направления свой файл). Решения: `docs/decisions/`. Установка: `docs/setup-windows.md`.
 
 ## Правила
 
