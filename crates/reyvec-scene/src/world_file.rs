@@ -27,6 +27,10 @@ pub const WORLD_VERSION: u32 = 1;
 /// Больше листов в одном мире почти наверняка опечатка.
 pub const MAX_SHEETS: usize = 64;
 
+/// Сколько сгибов бывает у листа (С.7) и на сколько градусов лист поворачивает на одном.
+pub const MAX_BENDS: usize = 32;
+pub const MAX_BEND_TURN: f32 = 150.0;
+
 /// Файл уровня как он записан.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +65,11 @@ pub struct SheetEntry {
     /// Сколько метров объёма в единице листа.
     #[serde(default = "sheet_scale")]
     pub scale: f32,
+    /// Сгибы (С.7): `bends: [(at: 3.0, turn: 45.0)]` — на отметке 3.0 по X листа лист
+    /// поворачивает на 45° вокруг своей вертикали (плюс — дальше лист уходит от зрителя).
+    /// По возрастанию `at`. Без сгибов лист плоский.
+    #[serde(default)]
+    pub bends: Vec<reyvec_frame::Bend>,
 }
 
 fn sheet_scale() -> f32 {
@@ -75,6 +84,7 @@ impl SheetEntry {
             at: self.at,
             turn: self.turn,
             scale: self.scale,
+            bends: self.bends.clone(),
         }
     }
 }
@@ -165,6 +175,26 @@ impl WorldFile {
             if !s.at.iter().chain(&s.turn).all(|v| v.is_finite()) {
                 return Err(format!("{label}: at и turn — числа"));
             }
+            if s.bends.len() > MAX_BENDS {
+                return Err(format!(
+                    "{label}: сгибов {}, а можно не больше {MAX_BENDS}",
+                    s.bends.len()
+                ));
+            }
+            for (k, b) in s.bends.iter().enumerate() {
+                if !(b.at.is_finite() && b.turn.is_finite() && b.turn.abs() <= MAX_BEND_TURN) {
+                    return Err(format!(
+                        "{label}: сгиб {}: at — число, turn от −{MAX_BEND_TURN} до {MAX_BEND_TURN} градусов",
+                        k + 1
+                    ));
+                }
+                if k > 0 && b.at <= s.bends[k - 1].at {
+                    return Err(format!(
+                        "{label}: сгибы идут по возрастанию at (сгиб {} не правее сгиба {k})",
+                        k + 1
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -227,6 +257,20 @@ mod tests {
         );
         assert!(bad(r#"sheets: [(name: "а", file: "a.ron", scale: 0.0)]"#).contains("scale"));
         assert!(bad(r#"sheets: [(name: "а", file: " ")]"#).contains("пустой путь"));
+        // Сгибы листа (С.7).
+        assert!(
+            bad(r#"sheets: [(name: "а", file: "a.ron", bends: [(at: 2.0, turn: 30.0), (at: 1.0, turn: 30.0)])]"#)
+                .contains("по возрастанию")
+        );
+        assert!(
+            bad(r#"sheets: [(name: "а", file: "a.ron", bends: [(at: 2.0, turn: 170.0)])]"#)
+                .contains("turn")
+        );
+        let bent = WorldFile::parse(&format!(
+            r#"{HEAD}sheets: [(name: "а", file: "a.ron", bends: [(at: 2.0, turn: 45.0), (at: 4.0, turn: -45.0)])])"#
+        ))
+        .expect("лист со сгибами");
+        assert_eq!(bent.sheets[0].sheet().parts().len(), 3);
         let e = WorldFile::parse(r#"(format: "reyvec-scene", version: 1, space: "a.ron")"#)
             .unwrap_err()
             .to_string();
