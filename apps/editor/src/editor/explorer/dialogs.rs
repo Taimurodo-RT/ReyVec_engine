@@ -179,7 +179,7 @@ impl Explorer {
                             ui.label(RichText::new(f.area).color(color));
                             let r = ui.selectable_label(false, RichText::new(&f.file).color(TEXT));
                             if r.clicked() {
-                                open = f.path.clone();
+                                open = f.link.clone();
                             }
                             ui.label(RichText::new(&f.text).color(TEXT_DIM));
                         });
@@ -197,9 +197,10 @@ impl Explorer {
         if close {
             self.check = None;
         }
-        if let Some(p) = open {
+        // Прямо к месту: скрипт — на строке ошибки, сцена — на битой ссылке (К.4б).
+        if let Some(link) = open {
             self.check = None;
-            self.open_item(&p);
+            self.out.push(Out::Go(link));
         }
     }
 

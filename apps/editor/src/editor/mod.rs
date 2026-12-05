@@ -100,6 +100,7 @@ mod overlay;
 mod parts;
 pub(crate) mod project;
 mod project_files;
+mod refs;
 mod ron_edit;
 mod shape_edit;
 mod shapes;

@@ -545,6 +545,7 @@ impl EditorUi {
                 }
                 Request::OpenFile(path) => self.actions.push(Action::OpenFile(path)),
                 Request::FilesChanged => {
+                    super::refs::invalidate();
                     let project = self.explorer.project().map(Path::to_path_buf);
                     self.assets.rescan(project.as_deref());
                 }
@@ -923,6 +924,8 @@ impl EditorUi {
         let ctx = ui.ctx().clone();
         self.play_now = info.play;
         self.level_now = info.level.map(Path::to_path_buf);
+        // Указатель ссылок проекта пересобирается сам, когда в папках что-то поменялось.
+        super::refs::tick(self.explorer.project());
         self.hotkeys(&ctx, info);
         let here = self.here(info);
         self.nav.observe(here);

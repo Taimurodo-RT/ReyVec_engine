@@ -127,47 +127,15 @@ impl Explorer {
             self.ask_convert();
         }
         self.label_picker(ui);
-        // Где используется (считается раз на выбор: просмотр всех .ron проекта).
-        if self.used.as_ref().is_none_or(|(p, _)| p != &item.path)
-            && let Some(project) = &self.project
-        {
-            self.used = Some((item.path.clone(), pf::used_in(project, &item.path)));
-        }
+        // Где используется — из указателя ссылок проекта (К.4б, `refs.rs`); щелчок ведёт
+        // к месту ссылки: сцена — в «Мир», скрипт — на строку.
         ui.add_space(GAP_XL);
         ui.label(RichText::new("Где используется").color(TEXT).strong());
         ui.add_space(GAP_S);
-        let used = self
-            .used
-            .as_ref()
-            .map(|(_, u)| u.clone())
-            .unwrap_or_default();
-        if used.is_empty() {
-            ui.label(
-                RichText::new("Ни одна сцена или модель на него не ссылается")
-                    .small()
-                    .color(MUTED),
-            );
-        }
-        for (file, n) in used {
-            let name = self.rel(&file).unwrap_or_else(|| pf::file_name(&file));
-            let text = if n > 1 {
-                format!("{name}  ×{n}")
-            } else {
-                name
-            };
-            let r = ui.add(
-                egui::Button::new(RichText::new(text).color(SELECT))
-                    .fill(Color32::TRANSPARENT)
-                    .stroke(Stroke::NONE),
-            );
-            if r.on_hover_text("Показать этот файл").clicked()
-                && let Some(dir) = file.parent()
-            {
-                self.go(dir.to_path_buf());
-                self.selected = vec![file.clone()];
-                self.anchor = Some(file.clone());
-                self.scroll_to = true;
-            }
+        if let Some(project) = self.project.clone()
+            && let Some(link) = super::super::refs::used_list(ui, &project, &item.path)
+        {
+            self.out.push(Out::Go(link));
         }
         if !item.folder {
             ui.add_space(GAP_M);

@@ -203,8 +203,6 @@ pub(crate) struct Explorer {
     band: Option<(Pos2, Vec<PathBuf>)>,
     /// Миниатюры моделей и сцен 3D (Э.3).
     thumbs: Thumbs,
-    /// Где используется выбранный: для какого файла посчитано и что нашлось.
-    used: Option<(PathBuf, Vec<(PathBuf, usize)>)>,
     /// Последнее сообщение внизу: текст и ошибка ли.
     note: Option<(String, bool)>,
     /// Прокрутить к выбранному в следующем кадре.
@@ -277,7 +275,6 @@ impl Explorer {
             redo: Vec::new(),
             creating: None,
             band: None,
-            used: None,
             note: None,
             scroll_to: false,
             pending_drop: None,
@@ -308,7 +305,6 @@ impl Explorer {
         self.listed_at = None;
         self.reload_labels();
         self.about = None;
-        self.used = None;
         self.bin_counted = None;
     }
 
