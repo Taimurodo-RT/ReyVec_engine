@@ -315,9 +315,10 @@ impl Story {
         if kind != Kind::Var
             && let Some(file) = self.files.remove(&format!("{key}:{old}"))
         {
-            let named = format!("{dir}/{old}.ron");
-            let file = if file == named {
-                let to = format!("{dir}/{new}.ron");
+            // Сю.18: файл в подпапке остаётся в ней.
+            let (folder, name) = file.rsplit_once('/').unwrap_or((dir, file.as_str()));
+            let file = if file.starts_with(&format!("{dir}/")) && name == format!("{old}.ron") {
+                let to = format!("{folder}/{new}.ron");
                 r.moved = Some((file, to.clone()));
                 to
             } else {

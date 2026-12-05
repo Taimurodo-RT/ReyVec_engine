@@ -314,6 +314,10 @@ impl StoryUi {
                     });
                 }
             }
+            if f != Folder::Lang && ui.button("Новая папка…").clicked() {
+                self.ask_new_folder(f);
+                ui.close();
+            }
         });
     }
 
