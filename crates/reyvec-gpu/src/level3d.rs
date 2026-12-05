@@ -3533,6 +3533,7 @@ mod tests {
             at: [3.0, 1.0, -2.0],
             turn: [0.0, 90.0, 0.0],
             scale: 2.0,
+            bends: Vec::new(),
         }
     }
 

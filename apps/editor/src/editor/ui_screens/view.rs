@@ -1,0 +1,799 @@
+//! Середина вкладки: строка вкладок, окно экрана, рамка с ручками, плавающая панель.
+
+use super::*;
+
+/// Рамка выбранного блока на окне просмотра: где окно, пикселей окна на точку egui,
+/// пикселей экрана 1920×1080 на пиксель окна, прямоугольник блока до поворота, поворот и
+/// угол `.rotate` блока.
+pub(super) struct FrameView {
+    pub(super) rect: Rect,
+    pub(super) ppp: f32,
+    pub(super) k: f32,
+    pub(super) block: [f32; 4],
+    pub(super) turn: reyvec_ui::Turn,
+    pub(super) degrees: f32,
+}
+
+/// Ручка поворота — над серединой верхней стороны, точек egui.
+pub(super) const TURN_REACH: f32 = 26.0;
+
+/// Ручки рамки выбранного блока (И.11з): восемь квадратиков меняют ширину и высоту,
+/// кружок над верхней стороной поворачивает. Пока тянут — видна новая рамка и правка
+/// для показа (вторая в ответе); когда отпустили — правки для файла (первая) (`.width`, `.height` в пикселях экрана 1920×1080 или
+/// `.rotate` в градусах; с Shift поворот шагами по 15°).
+pub(super) fn frame_handles(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    v: FrameView,
+    grab: &mut Option<Grab>,
+) -> (Option<Vec<Edit>>, Option<Vec<Edit>>) {
+    let FrameView {
+        rect,
+        ppp,
+        k,
+        block: r,
+        turn,
+        degrees,
+    } = v;
+    let to_ui = |p: [f32; 2]| {
+        let q = reyvec_ui::turn_point(turn, p);
+        pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+    };
+    let to_local = |p: egui::Pos2| {
+        reyvec_ui::unturn_point(turn, [(p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp])
+    };
+    let mid = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    let center = to_ui(mid);
+    let at = |sx: i8, sy: i8| {
+        [
+            mid[0] + f32::from(sx) * (r[2] - r[0]) * 0.5,
+            mid[1] + f32::from(sy) * (r[3] - r[1]) * 0.5,
+        ]
+    };
+    // Кружок поворота: от середины верхней стороны наружу (вверх в повёрнутой рамке).
+    let top = to_ui(at(0, -1));
+    let up = (top - center).normalized();
+    let up = if up.is_finite() && up.length() > 0.5 {
+        up
+    } else {
+        vec2(0.0, -1.0)
+    };
+    let knob = top + up * TURN_REACH;
+    painter.line_segment([top, knob], Stroke::new(1.0, ACCENT));
+    let pointer = ui.ctx().pointer_latest_pos();
+    let mut handles: Vec<(Handle, egui::Pos2)> = Vec::new();
+    for sy in -1..=1_i8 {
+        for sx in -1..=1_i8 {
+            if sx != 0 || sy != 0 {
+                handles.push((Handle::Side(sx, sy), to_ui(at(sx, sy))));
+            }
+        }
+    }
+    handles.push((Handle::Turn, knob));
+    let mut out = None;
+    let mut now = None;
+    for (h, c) in handles {
+        let hit = Rect::from_center_size(c, vec2(12.0, 12.0));
+        let id = ui.scope_id().with(("ui-frame", format!("{h:?}")));
+        let resp = ui.interact(hit, id, Sense::drag());
+        let label = match h {
+            Handle::Turn => "Повернуть".to_owned(),
+            Handle::Side(sx, sy) => format!("Размер {sx} {sy}"),
+        };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        let hot = resp.hovered() || resp.dragged();
+        if hot {
+            ui.ctx().set_cursor_icon(match h {
+                Handle::Turn => egui::CursorIcon::Alias,
+                Handle::Side(0, _) => egui::CursorIcon::ResizeVertical,
+                Handle::Side(_, 0) => egui::CursorIcon::ResizeHorizontal,
+                Handle::Side(x, y) if x == y => egui::CursorIcon::ResizeNwSe,
+                Handle::Side(..) => egui::CursorIcon::ResizeNeSw,
+            });
+        }
+        let fill = if hot { ACCENT } else { Color32::WHITE };
+        match h {
+            Handle::Turn => {
+                painter.circle(c, 4.5, fill, Stroke::new(1.5, ACCENT));
+            }
+            Handle::Side(..) => {
+                painter.rect(
+                    Rect::from_center_size(c, vec2(7.0, 7.0)),
+                    1,
+                    fill,
+                    Stroke::new(1.5, ACCENT),
+                    StrokeKind::Middle,
+                );
+            }
+        }
+        if resp.drag_started()
+            && let Some(p) = pointer
+        {
+            let d = p - center;
+            *grab = Some(Grab {
+                handle: h,
+                rect: r,
+                turn,
+                degrees,
+                from_angle: d.y.atan2(d.x),
+            });
+        }
+        let Some(g) = grab.filter(|g| g.handle == h) else {
+            continue;
+        };
+        let Some(p) = pointer else {
+            continue;
+        };
+        // Новая рамка, пока тянут, и правки, когда отпустили.
+        match h {
+            Handle::Turn => {
+                let d = p - center;
+                let mut deg = g.degrees + (d.y.atan2(d.x) - g.from_angle).to_degrees();
+                let step = if ui.input(|i| i.modifiers.shift) {
+                    15.0
+                } else {
+                    1.0
+                };
+                deg = (deg / step).round() * step;
+                let deg = (deg + 180.0).rem_euclid(360.0) - 180.0;
+                let extra = reyvec_ui::turn_about(deg - g.degrees, mid);
+                let pts = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|q| {
+                    let q = reyvec_ui::turn_point(g.turn, q);
+                    let q = reyvec_ui::turn_point(extra, q);
+                    pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+                });
+                painter.add(egui::Shape::closed_line(
+                    pts.to_vec(),
+                    Stroke::new(1.5, SELECT),
+                ));
+                painter.text(
+                    knob + up * 14.0,
+                    egui::Align2::CENTER_CENTER,
+                    format!("{deg:.0}°"),
+                    egui::FontId::proportional(FONT_SMALL),
+                    SELECT,
+                );
+                let edit = vec![if deg.abs() < 0.5 {
+                    Edit::Remove("rotate")
+                } else {
+                    Edit::Set("rotate", reyvec_ui::edit::number(deg))
+                }];
+                if resp.drag_stopped() {
+                    *grab = None;
+                    out = Some(edit);
+                } else {
+                    now = Some(edit);
+                }
+            }
+            Handle::Side(sx, sy) => {
+                let lp = to_local(p);
+                let mut nr = g.rect;
+                match sx {
+                    -1 => nr[0] = lp[0].min(nr[2] - 1.0),
+                    1 => nr[2] = lp[0].max(nr[0] + 1.0),
+                    _ => {}
+                }
+                match sy {
+                    -1 => nr[1] = lp[1].min(nr[3] - 1.0),
+                    1 => nr[3] = lp[1].max(nr[1] + 1.0),
+                    _ => {}
+                }
+                let pts = [
+                    [nr[0], nr[1]],
+                    [nr[2], nr[1]],
+                    [nr[2], nr[3]],
+                    [nr[0], nr[3]],
+                ]
+                .map(to_ui);
+                painter.add(egui::Shape::closed_line(
+                    pts.to_vec(),
+                    Stroke::new(1.5, SELECT),
+                ));
+                let (w, h) = (((nr[2] - nr[0]) * k).round(), ((nr[3] - nr[1]) * k).round());
+                painter.text(
+                    to_ui([(nr[0] + nr[2]) * 0.5, nr[3]]) + vec2(0.0, 14.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{w:.0} × {h:.0}"),
+                    egui::FontId::proportional(FONT_SMALL),
+                    SELECT,
+                );
+                let edit = vec![Edit::Size((sx != 0).then_some(w), (sy != 0).then_some(h))];
+                if resp.drag_stopped() {
+                    *grab = None;
+                    out = Some(edit);
+                } else {
+                    now = Some(edit);
+                }
+            }
+        }
+    }
+    if grab.is_some() && !ui.input(|i| i.pointer.any_down()) {
+        *grab = None;
+    }
+    (out, now)
+}
+
+/// Кнопка-значок плавающей панели: рисунок `draw` в середине, название при наведении.
+pub(super) fn tool_button(
+    ui: &mut Ui,
+    name: &str,
+    hint: &str,
+    enabled: bool,
+    draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 30.0), sense);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    if enabled && r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let color = if !enabled {
+        MUTED.gamma_multiply(0.5)
+    } else if r.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT_DIM
+    };
+    draw(ui.painter(), rect.center(), color);
+    r.on_hover_text(format!("{name}\n{hint}"))
+}
+
+/// Черта между группами плавающей панели.
+pub(super) fn tool_sep(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
+    ui.painter()
+        .vline(r.center().x, r.y_range(), Stroke::new(LINE, BORDER));
+}
+
+/// Самая большая рамка со сторонами `size`, которая влезает в `area`, по центру.
+/// `None` — без рамки (по окну).
+pub(super) fn fit(area: Rect, size: Option<[f32; 2]>) -> Option<Rect> {
+    let [w, h] = size?;
+    let k = (area.width() / w).min(area.height() / h).max(0.0);
+    Some(Rect::from_center_size(area.center(), vec2(w * k, h * k)))
+}
+
+/// Части `area` вокруг `inner`: сверху, снизу, слева, справа.
+pub(super) fn margins(area: Rect, inner: Rect) -> [Rect; 4] {
+    [
+        Rect::from_min_max(area.min, pos2(area.right(), inner.top())),
+        Rect::from_min_max(pos2(area.left(), inner.bottom()), area.max),
+        Rect::from_min_max(
+            pos2(area.left(), inner.top()),
+            pos2(inner.left(), inner.bottom()),
+        ),
+        Rect::from_min_max(
+            pos2(inner.right(), inner.top()),
+            pos2(area.right(), inner.bottom()),
+        ),
+    ]
+}
+
+impl UiScreens {
+    /// Вкладки открытых файлов: щелчок — показать, «×» или средняя кнопка — закрыть.
+    pub(super) fn file_tabs(&mut self, ui: &mut Ui, bar: Rect) {
+        let now = self.open.as_ref().map(|o| o.id);
+        let (mut pick, mut shut) = (None, None);
+        let tabs = self.tab_list();
+        // Справа в конце строки — шестерёнка «Настройки просмотра» (И.11н).
+        let gear_rect = Rect::from_center_size(
+            pos2(bar.right() - GAP_L - ICON * 0.5, bar.center().y),
+            vec2(ICON + 6.0, ICON + 6.0),
+        );
+        // Перед ней — режимы (И.11о).
+        let modes_w = if self.mode == Mode::Text {
+            290.0
+        } else {
+            262.0
+        };
+        let modes = Rect::from_min_max(
+            pos2(gear_rect.left() - GAP_M - modes_w, bar.top()),
+            pos2(gear_rect.left() - GAP_M, bar.bottom()),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(modes)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| self.mode_switch(ui),
+        );
+        let strip = Rect::from_min_max(bar.min, pos2(modes.left() - GAP_M, bar.max.y));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(strip.shrink2(vec2(GAP_L, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                if tabs.is_empty() {
+                    ui.label(
+                        RichText::new("Файл экрана не открыт: «Открыть» или «Создать» слева")
+                            .color(MUTED),
+                    );
+                    return;
+                }
+                egui::ScrollArea::horizontal()
+                    .id_salt("ui-file-tabs")
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (id, path, screen) in &tabs {
+                                let name = path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                let on = now == Some(*id);
+                                // У вкладки — и экран, который в ней виден.
+                                let name = match screen {
+                                    Some(c) => format!("{name} · {c}"),
+                                    None => name,
+                                };
+                                let r = ui
+                                    .selectable_label(on, name)
+                                    .on_hover_text(path.display().to_string());
+                                if r.clicked() {
+                                    pick = Some(*id);
+                                }
+                                if r.middle_clicked() {
+                                    shut = Some(*id);
+                                }
+                                if named_icon(
+                                    ui,
+                                    Glyph::Close,
+                                    SMALL_ICON,
+                                    "Закрыть вкладку",
+                                    "Файл уже сохранён: правки пишутся сразу",
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    shut = Some(*id);
+                                }
+                                ui.add_space(GAP_M);
+                            }
+                        });
+                    });
+            },
+        );
+        let gear = ui.put(gear_rect, |ui: &mut Ui| {
+            named_icon(
+                ui,
+                Glyph::Gear,
+                ICON,
+                "Настройки просмотра",
+                "Окно игры, тема, язык, что позади экрана",
+                true,
+            )
+        });
+        egui::Popup::from_toggle_button_response(&gear)
+            .align(egui::RectAlign::BOTTOM_END)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(300.0);
+                self.settings(ui);
+            });
+        if let Some(id) = shut {
+            self.close(id);
+        } else if let Some(id) = pick {
+            self.activate(id);
+        }
+    }
+
+    /// Слой для видеокарты: экран, разложенный под окно просмотра `size` (пиксели).
+    pub(crate) fn layer(&mut self, size: [f32; 2]) -> Option<Layer<'_>> {
+        let open = self.open.as_mut()?;
+        let screen = match self.preview.as_mut() {
+            Some((_, p)) => p,
+            None => open.screen.as_mut()?,
+        };
+        let now = Instant::now();
+        let dt = open
+            .drawn
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
+        open.drawn = Some(now);
+        open.settled = !screen.advance(dt);
+        open.size = Some(size);
+        // В симуляции экран как в игре: «глаз» редактора ничего не прячет.
+        screen.set_editor_hidden(if self.live.is_some() {
+            HashSet::new()
+        } else {
+            open.hidden.clone()
+        });
+        let key = (open.key << 40) ^ screen.generation();
+        let (draw, atlas) = screen.draw_with_atlas(size);
+        Some((draw, atlas, key))
+    }
+
+    /// Пока тянут ручку рамки, в окне — экран с этой правкой (файл не пишется): блок
+    /// растёт и поворачивается вместе с мышью.
+    pub(super) fn show_preview(&mut self, now: Option<(Vec<Edit>, reyvec_ui::Pos)>) {
+        let Some(open) = self.open.as_mut() else {
+            self.preview = None;
+            return;
+        };
+        let Some((edits, pos)) = now else {
+            if self.preview.take().is_some() {
+                // Видеокарта снова берёт атлас букв настоящего экрана.
+                open.key = open.key.wrapping_add(1);
+            }
+            return;
+        };
+        let Ok(text) = edit_text(&open.src, &edits, pos) else {
+            return;
+        };
+        if self.preview.as_ref().is_some_and(|(t, _)| *t == text) {
+            return;
+        }
+        let Ok((mut screen, ..)) = load_src(&open.dir, &open.file, Some(&text)) else {
+            return;
+        };
+        if let Some(old) = &open.screen {
+            let _ = screen.set_lang(old.lang());
+            if let Some(t) = old.theme() {
+                let _ = screen.set_theme(t);
+            }
+            screen.show(old.current());
+        }
+        // Появление экрана уже отыграно: виден он сам, а не начало анимации.
+        for _ in 0..30 {
+            if !screen.advance(0.1) {
+                break;
+            }
+        }
+        open.key = open.key.wrapping_add(1);
+        self.preview = Some((text, screen));
+    }
+
+    /// Переключатель режимов в строке вкладок: «Визуальный», «Текстовый», «Анимация» (позже).
+    pub(super) fn mode_switch(&mut self, ui: &mut Ui) {
+        let mut pick = None;
+        for (m, name, hint) in [
+            (
+                Mode::Visual,
+                "Визуальный",
+                "Экран мышью: рамки, ручки, библиотека блоков",
+            ),
+            (
+                Mode::Text,
+                "Текстовый",
+                "Файл .rui текстом, рядом — экран по этому тексту",
+            ),
+        ] {
+            if ui
+                .selectable_label(self.mode == m, name)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                pick = Some(m);
+            }
+        }
+        ui.add_enabled(false, egui::Button::selectable(false, "Анимация"))
+            .on_disabled_hover_text("Режим анимации экранов — следующим шагом");
+        if self.mode == Mode::Text
+            && named_icon(
+                ui,
+                Glyph::Forward,
+                SMALL_ICON,
+                "Поменять местами текст и экран",
+                "",
+                true,
+            )
+            .clicked()
+        {
+            self.text_right = !self.text_right;
+        }
+        if let Some(m) = pick {
+            self.set_mode(m);
+        }
+    }
+
+    /// Сменить режим. В текстовом открывается текст файла видимой вкладки.
+    pub(crate) fn set_mode(&mut self, m: Mode) {
+        if self.mode == m {
+            return;
+        }
+        self.mode = m;
+        self.live = None;
+        if m == Mode::Text {
+            let path = self.open.as_ref().map(Self::path_of);
+            if let Some(p) = path
+                && self.text.as_ref().is_none_or(|t| t.path != p)
+            {
+                self.text = RuiText::open(&p).ok();
+            }
+        }
+    }
+
+    /// Окно просмотра: экран рисует движок, здесь — выбор щелчком и обводка. `ppp` —
+    /// пикселей на точку интерфейса.
+    /// Плавающая панель внизу экрана (И.11з): быстро добавить текст, кнопку, столбец,
+    /// строку, прямоугольник (внутрь выбранного или после него), копия и удаление
+    /// выбранного, «Отменить».
+    pub(super) fn toolbar(&mut self, ui: &mut Ui, area: Rect) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let selected = open.selected.clone();
+        let target = default_place(screen, selected.as_deref());
+        let own = selected
+            .as_ref()
+            .is_some_and(|p| !p.is_empty() && !inside_button(screen, p));
+        let can_undo = open.steps.can_undo();
+        const ADD: [(&str, &str, &str); 5] = [
+            ("Text", "Текст", "Добавить текст"),
+            ("Button", "Кнопка", "Добавить кнопку"),
+            ("Column", "Столбец", "Добавить столбец"),
+            ("Row", "Строка", "Добавить строку"),
+            ("Rect", "Прямоугольник", "Добавить прямоугольник"),
+        ];
+        let width = 8.0 * 30.0 + 9.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
+        let bar = Rect::from_center_size(
+            pos2(area.center().x, area.bottom() - GAP_L - 21.0),
+            vec2(width, 42.0),
+        );
+        ui.painter().rect(
+            bar,
+            12,
+            PANEL,
+            Stroke::new(LINE, BORDER_STRONG),
+            StrokeKind::Inside,
+        );
+        let mut ops = Vec::new();
+        let mut undo = false;
+        let hint = "Внутрь выбранного столбца или после выбранного блока";
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(GAP_M, 6.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (shape, lib, name) in ADD {
+                    let r = tool_button(ui, name, hint, target.is_some(), |p, c, col| {
+                        paint_shape(p, c, shape, col)
+                    });
+                    if r.clicked()
+                        && let Some(place) = target
+                        && let Some((.., text)) = LIBRARY.iter().find(|(n, ..)| *n == lib)
+                    {
+                        ops.push(Op::Insert(place, (*text).to_owned()));
+                    }
+                }
+                tool_sep(ui);
+                let glyph = |g: Glyph| {
+                    move |p: &egui::Painter, c, col| {
+                        crate::editor::explorer::paint_glyph(p, c, g, col)
+                    }
+                };
+                let copy = tool_button(
+                    ui,
+                    "Копия выбранного",
+                    "Такой же блок сразу после",
+                    own,
+                    glyph(Glyph::Copy),
+                );
+                let remove = tool_button(
+                    ui,
+                    "Удалить выбранное",
+                    "Блок со всем, что внутри (можно отменить)",
+                    own,
+                    glyph(Glyph::Trash),
+                );
+                if let Some(path) = &selected {
+                    if copy.clicked() {
+                        ops.push(Op::Duplicate(path.clone()));
+                    }
+                    if remove.clicked() {
+                        ops.push(Op::Remove(path.clone()));
+                    }
+                }
+                tool_sep(ui);
+                undo = tool_button(
+                    ui,
+                    "Отменить правку",
+                    "Файл, каким он был до последней правки",
+                    can_undo,
+                    glyph(Glyph::Undo),
+                )
+                .clicked();
+            },
+        );
+        self.run(ops);
+        if undo {
+            self.undo();
+        }
+    }
+
+    pub(crate) fn view(&mut self, ui: &mut Ui, rect: Rect, ppp: f32) {
+        let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        if self.live.is_some() {
+            self.live_input(ui, rect, ppp, &response);
+            return;
+        }
+        let Some(open) = self.open.as_mut() else {
+            hint(ui, rect, "В папке ui/ проекта нет файлов .rui");
+            return;
+        };
+        let to_px = |p: egui::Pos2| [(p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp];
+        let to_rect = |r: [f32; 4]| {
+            Rect::from_min_max(
+                pos2(rect.left() + r[0] / ppp, rect.top() + r[1] / ppp),
+                pos2(rect.left() + r[2] / ppp, rect.top() + r[3] / ppp),
+            )
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            if let Some(e) = &open.error {
+                hint(ui, rect, e);
+            }
+            return;
+        };
+        // Спрятанные и закреплённые блоки щелчок проходит насквозь: выбирается тот, в
+        // ком они лежат.
+        let (hidden, locked) = (&open.hidden, &open.locked);
+        // Щелчок по надписи кнопки выбирает саму кнопку: у неё рамка и ручки.
+        let pick = |p: egui::Pos2| {
+            pick_through(screen, to_px(p), hidden, locked).map(|p| own_block(screen, p))
+        };
+        open.hovered = response.hover_pos().and_then(pick);
+        let mut jump_to = None;
+        if response.clicked() {
+            open.selected = response.interact_pointer_pos().and_then(pick);
+            // В текстовом режиме выбранный блок виден и в тексте (И.11о).
+            jump_to = open
+                .selected
+                .as_ref()
+                .and_then(|p| screen.element(p))
+                .filter(|e| e.pos.file == 0)
+                .map(|e| (Self::path_of(open), e.pos.line));
+            if let Some(p) = &open.selected {
+                // Ветки до выбранного блока раскрыты.
+                for n in 1..p.len() {
+                    open.closed.remove(&p[..n]);
+                }
+            }
+        }
+        // Блок тащат с экрана; бросают на блок (внутрь столбца, перед или после) или на
+        // пустое место (в конец экрана).
+        if response.drag_started()
+            && let Some(p) = response
+                .interact_pointer_pos()
+                .and_then(pick)
+                .map(|p| own_block(screen, p))
+        {
+            response.dnd_set_drag_payload(Dragged::Block(p));
+        }
+        let pointer = ui.ctx().pointer_latest_pos();
+        let drop_at = |p: egui::Pos2| -> Option<(Place, Rect, Zone)> {
+            match screen.block_at(to_px(p)).map(|p| own_block(screen, p)) {
+                Some(path) if !path.is_empty() => {
+                    let el = screen.element(&path)?;
+                    let r = to_rect(screen.block_rect(&path)?);
+                    let z = zone(r, p.y, is_container(el));
+                    Some((z.place(el), r, z))
+                }
+                _ => {
+                    let root = screen.root()?;
+                    Some((Zone::Inside.place(root), rect, Zone::Inside))
+                }
+            }
+        };
+        let mut ops = Vec::new();
+        if response.dnd_hover_payload::<Dragged>().is_some()
+            && let Some((_, r, z)) = pointer.and_then(drop_at)
+        {
+            mark(&ui.painter_at(rect), r, z);
+        }
+        if let Some(d) = response.dnd_release_payload::<Dragged>()
+            && let Some((place, ..)) = pointer.and_then(drop_at)
+        {
+            ops.push(op_for(&d, place));
+        }
+        let painter = ui.painter_at(rect);
+        // Углы рамки блока на окне редактора: с поворотом (И.11ж) рамка повёрнута.
+        let corners = |r: [f32; 4], t: reyvec_ui::Turn| {
+            [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|p| {
+                let q = reyvec_ui::turn_point(t, p);
+                pos2(rect.left() + q[0] / ppp, rect.top() + q[1] / ppp)
+            })
+        };
+        let outline = |pts: [egui::Pos2; 4], stroke: Stroke| {
+            painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+        };
+        // Блок, который тащат по экрану (И.11м), едет за мышью полупрозрачной копией рамки:
+        // видно, что и куда несут; место в раскладке — по синей черте.
+        if let Some(d) = egui::DragAndDrop::payload::<Dragged>(ui.ctx())
+            && let Dragged::Block(p) = d.as_ref()
+            && let (Some(at), Some(from)) = (pointer, ui.input(|i| i.pointer.press_origin()))
+            && rect.contains(from)
+            && let Some((r, t)) = screen.block_frame(p)
+        {
+            let shift = at - from;
+            let pts = corners(r, t).map(|q| q + shift);
+            painter.add(egui::Shape::convex_polygon(
+                pts.to_vec(),
+                SELECT.gamma_multiply(0.2),
+                Stroke::new(1.5, SELECT),
+            ));
+        }
+        if let Some((r, t)) = open.hovered.as_ref().and_then(|p| screen.block_frame(p))
+            && open.hovered != open.selected
+        {
+            outline(corners(r, t), Stroke::new(1.0, SELECT.gamma_multiply(0.6)));
+        }
+        let mut frame_edit: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
+        let mut frame_now: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
+        if let Some(path) = open.selected.clone()
+            && let Some((r, t)) = screen.block_frame(&path)
+        {
+            outline(corners(r, t), Stroke::new(2.0, ACCENT));
+            // «Фокус»: рамка мигает, пока не выйдет время.
+            if let Some(until) = open.flash {
+                let left = until
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f32();
+                if left > 0.0 {
+                    let pulse = (left * 10.0).sin().abs();
+                    let grow = (3.0 + 3.0 * pulse) * ppp;
+                    outline(
+                        corners([r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow], t),
+                        Stroke::new(2.0, SELECT.gamma_multiply(0.4 + 0.6 * pulse)),
+                    );
+                    ui.ctx().request_repaint();
+                } else {
+                    open.flash = None;
+                }
+            }
+            // Ручки размера и поворота (И.11з): у своего блока этого файла, не у надписи
+            // кнопки и не у закреплённого.
+            let el = screen.element(&path);
+            let can = el.is_some_and(|e| e.pos.file == 0)
+                && !inside_button(screen, &path)
+                && !(1..=path.len()).any(|n| open.locked.contains(&path[..n]));
+            if can && let Some(el) = el {
+                let k = 1080.0 / screen_height(screen);
+                let (done, now) = frame_handles(
+                    ui,
+                    &painter,
+                    FrameView {
+                        rect,
+                        ppp,
+                        k,
+                        block: r,
+                        turn: t,
+                        degrees: el.look.rotate,
+                    },
+                    &mut open.grab,
+                );
+                frame_edit = done.map(|e| (e, el.pos));
+                frame_now = now.map(|e| (e, el.pos));
+            }
+        }
+        if let Some(e) = &open.error {
+            let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 28.0));
+            painter.rect_filled(bar, 0, Color32::from_rgba_unmultiplied(60, 16, 16, 230));
+            painter.text(
+                bar.left_center() + vec2(GAP_L, 0.0),
+                egui::Align2::LEFT_CENTER,
+                e,
+                egui::FontId::proportional(FONT_BODY),
+                BAD,
+            );
+        }
+        self.run(ops);
+        if let Some((edits, pos)) = frame_edit {
+            self.preview = None;
+            self.apply_many(&edits, pos);
+        }
+        self.show_preview(frame_now);
+        if let Some((path, line)) = jump_to
+            && let Some(t) = self.text.as_mut().filter(|t| t.path == path)
+        {
+            t.go_line(line);
+        }
+        if self.mode == Mode::Visual {
+            self.toolbar(ui, rect);
+        }
+    }
+}

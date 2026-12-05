@@ -36,6 +36,7 @@
 | Таблицу поменяли снаружи: перечитать молча или плашка | `table_changed_elsewhere_is_reloaded_or_held_back` |
 | Автосохранение через секунду, Ctrl+S сразу | руками |
 | Поиск таблиц и строк, столбцы ↑ ↓, настройка столбца, «Проверка» | руками |
+| Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки «⧉» / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
 
 ## «Сюжет»
 
