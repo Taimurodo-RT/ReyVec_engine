@@ -11,9 +11,9 @@ pub mod view3d;
 /// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
 pub use reyvec_terrain::{Brush, TerrainEdit};
 pub use space_file::{
-    Belt3Entry, BodyEntry, Button3Entry, Button3Mode, Door3Entry, Hand, Hinge3Entry, ModelTop,
-    Motor3Entry, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight, Signal3, SpaceFrame,
-    SpaceMotion, SpaceScene, Spawn3Entry, SpawnPool, Wire3Action, Wire3Entry,
+    Belt3Entry, BodyEntry, Button3Entry, Door3Entry, Hand, Hinge3Entry, ModelTop, Motor3Entry,
+    ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight, SpaceFrame, SpaceMotion, SpaceScene,
+    Spawn3Entry, SpawnPool, Wire3Entry,
 };
 
 #[cfg(test)]

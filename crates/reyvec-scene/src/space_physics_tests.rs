@@ -544,11 +544,11 @@ fn button_opens_the_door_and_the_plate_holds_the_second_one() {
     let events = p.take_events();
     assert!(events.contains(&Event3 {
         name: "кнопка 1".into(),
-        signal: Signal3::Pressed
+        signal: Signal::Pressed
     }));
     assert!(events.contains(&Event3 {
         name: "дверь 1".into(),
-        signal: Signal3::Opened
+        signal: Signal::Opened
     }));
     // Проходим к плите и встаём на неё: вторая дверь открывается.
     walk_to(&mut p, [0.0, -1.5], 2.0);
@@ -567,7 +567,7 @@ fn button_opens_the_door_and_the_plate_holds_the_second_one() {
     let events = p.take_events();
     assert!(events.contains(&Event3 {
         name: "плита".into(),
-        signal: Signal3::Released
+        signal: Signal::Released
     }));
 }
 
@@ -596,13 +596,13 @@ fn a_body_on_the_plate_keeps_it_pressed_and_switch_toggles() {
         p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
         Some("свет")
     );
-    let e: Vec<Signal3> = p
+    let e: Vec<Signal> = p
         .take_events()
         .into_iter()
         .filter(|e| e.name == "свет")
         .map(|e| e.signal)
         .collect();
-    assert_eq!(e, vec![Signal3::Pressed, Signal3::Released]);
+    assert_eq!(e, vec![Signal::Pressed, Signal::Released]);
     // Далеко (3 м) — не дотянуться; плиту рукой не нажать.
     assert_eq!(p.press([5.0, 1.0, 3.5], [0.0, 0.0, -1.0]), None);
     assert_eq!(p.press([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), None);

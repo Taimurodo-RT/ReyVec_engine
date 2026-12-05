@@ -15,10 +15,11 @@
 //! модели (glTF) телам пока не мешают — они для физики пустое место.
 
 use glam::{Mat3, Quat, Vec3};
+use reyvec_frame::{Signal, WireAction};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::Shape3;
 use reyvec_sdf::shape_mesh::MeshSettings;
-use reyvec_space::{ObjectPlace, Signal3, SpaceScene, Wire3Action};
+use reyvec_space::{ObjectPlace, SpaceScene};
 
 /// Тяжесть, м/с².
 pub const GRAVITY: f32 = 9.81;
@@ -63,11 +64,11 @@ pub struct SpacePhysics {
     parts: Vec<Part>,
     /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
     /// секунд.
-    wires: Vec<(usize, Signal3, Target, Wire3Action, f32)>,
+    wires: Vec<(usize, Signal, Target, WireAction, f32)>,
     /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
     /// Отложенные провода: сколько осталось секунд, куда, что сделать, от какой детали
     /// и на какой сигнал (для скрипта).
-    pending: Vec<(f32, Target, Wire3Action, usize, Signal3)>,
+    pending: Vec<(f32, Target, WireAction, usize, Signal)>,
     /// Провода за границу объёма (С.2): часть мира и имя предмета в ней, по номеру в
     /// [`Target::Far`].
     far: Vec<(String, String)>,
@@ -379,7 +380,7 @@ impl SpacePhysics {
                     // За границу объёма (С.2): цель найдёт та часть мира.
                     out.far.push((sheet.to_owned(), name.to_owned()));
                     Some(Target::Far(out.far.len() - 1))
-                } else if w.action == Wire3Action::Signal {
+                } else if w.action == WireAction::Signal {
                     out.scripts
                         .as_ref()
                         .and_then(|s| s.by_name(&w.to))

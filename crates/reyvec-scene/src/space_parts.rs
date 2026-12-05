@@ -4,9 +4,9 @@
 //! она мешать не должна.
 
 use glam::Vec3;
+use reyvec_frame::{ButtonMode, Signal, WireAction};
 use reyvec_game::debug_view::{DebugKind, DebugLines, Line3};
 use reyvec_game::physics3d::BodyId3;
-use reyvec_space::{Button3Mode, Signal3, Wire3Action};
 
 use super::SpacePhysics;
 use super::shapes::*;
@@ -24,7 +24,7 @@ pub(super) enum Target {
 #[derive(Clone, Debug)]
 pub(super) enum PartKind {
     Button {
-        mode: Button3Mode,
+        mode: ButtonMode,
         pressed: bool,
     },
     Door {
@@ -113,7 +113,7 @@ pub(super) struct StoryLink3 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event3 {
     pub name: String,
-    pub signal: Signal3,
+    pub signal: Signal,
 }
 
 /// Сколько секунд провод светится после сигнала в отладочном показе (9.19).
@@ -139,22 +139,22 @@ impl SpacePhysics {
         self.receive_far();
         for k in 0..self.parts.len() {
             if let PartKind::Button {
-                mode: Button3Mode::Plate,
+                mode: ButtonMode::Plate,
                 pressed,
             } = self.parts[k].kind
             {
                 let on = self.world.anything_on(self.parts[k].id);
                 if on != pressed {
                     self.parts[k].kind = PartKind::Button {
-                        mode: Button3Mode::Plate,
+                        mode: ButtonMode::Plate,
                         pressed: on,
                     };
                     self.signal(
                         k,
                         if on {
-                            Signal3::Pressed
+                            Signal::Pressed
                         } else {
-                            Signal3::Released
+                            Signal::Released
                         },
                     );
                 }
@@ -212,8 +212,8 @@ impl SpacePhysics {
                 continue;
             }
             let done = match (*opening, *amount) {
-                (true, a) if a >= 1.0 => Some(Signal3::Opened),
-                (false, a) if a <= 0.0 => Some(Signal3::Closed),
+                (true, a) if a >= 1.0 => Some(Signal::Opened),
+                (false, a) if a <= 0.0 => Some(Signal::Closed),
                 _ => None,
             };
             if let Some((at, _)) = part.place() {
@@ -229,7 +229,7 @@ impl SpacePhysics {
     }
 
     /// Деталь `k` подала сигнал: провода с него.
-    pub(super) fn signal(&mut self, k: usize, signal: Signal3) {
+    pub(super) fn signal(&mut self, k: usize, signal: Signal) {
         self.events.push(Event3 {
             name: self.parts[k].name.clone(),
             signal,
@@ -254,13 +254,7 @@ impl SpacePhysics {
     }
 
     /// Провод делает `action` с деталью или скриптом `target`.
-    pub(super) fn act(
-        &mut self,
-        target: Target,
-        action: Wire3Action,
-        from: usize,
-        signal: Signal3,
-    ) {
+    pub(super) fn act(&mut self, target: Target, action: WireAction, from: usize, signal: Signal) {
         let target = match target {
             Target::Part(k) => k,
             Target::Script(k) => {
@@ -281,11 +275,11 @@ impl SpacePhysics {
     }
 
     /// Действие провода с деталью `target`: дверь, лента, мотор.
-    fn act_on(&mut self, target: usize, action: Wire3Action) {
+    fn act_on(&mut self, target: usize, action: WireAction) {
         let id = self.parts[target].id;
         let switch = |on: bool| match action {
-            Wire3Action::Open | Wire3Action::Start => true,
-            Wire3Action::Close | Wire3Action::Stop => false,
+            WireAction::Open | WireAction::Start => true,
+            WireAction::Close | WireAction::Stop => false,
             // Других действий в объёме нет: их не принимает чтение файла.
             _ => !on,
         };
@@ -336,7 +330,7 @@ impl SpacePhysics {
 
     /// Сюжет слышит сигналы деталей (С.2в): задания, которые ждут «Pressed от рычаг»,
     /// идут дальше, как от предметов листа.
-    fn tell_story(&self, k: usize, signal: Signal3) {
+    fn tell_story(&self, k: usize, signal: Signal) {
         let Some(host) = self.story() else {
             return;
         };
@@ -435,7 +429,7 @@ impl SpacePhysics {
             return;
         };
         for far in mail.take() {
-            if far.action == Wire3Action::Signal {
+            if far.action == WireAction::Signal {
                 let script = self.scripts.as_mut().and_then(|s| {
                     let k = s.by_name(&far.to)?;
                     Some((s, k))
@@ -457,10 +451,10 @@ impl SpacePhysics {
                 (&self.parts[k].kind, far.action),
                 (
                     PartKind::Door { .. },
-                    Wire3Action::Open | Wire3Action::Close | Wire3Action::Toggle,
+                    WireAction::Open | WireAction::Close | WireAction::Toggle,
                 ) | (
                     PartKind::Belt { .. } | PartKind::Motor { .. },
-                    Wire3Action::Start | Wire3Action::Stop | Wire3Action::Toggle,
+                    WireAction::Start | WireAction::Stop | WireAction::Toggle,
                 )
             );
             if fits {
@@ -483,12 +477,12 @@ impl SpacePhysics {
             return None;
         };
         let signal = match mode {
-            Button3Mode::Plate => return None,
-            Button3Mode::Push => Signal3::Pressed,
-            Button3Mode::Switch if pressed => Signal3::Released,
-            Button3Mode::Switch => Signal3::Pressed,
+            ButtonMode::Plate => return None,
+            ButtonMode::Push => Signal::Pressed,
+            ButtonMode::Switch if pressed => Signal::Released,
+            ButtonMode::Switch => Signal::Pressed,
         };
-        if mode == Button3Mode::Switch {
+        if mode == ButtonMode::Switch {
             self.parts[k].kind = PartKind::Button {
                 mode,
                 pressed: !pressed,
