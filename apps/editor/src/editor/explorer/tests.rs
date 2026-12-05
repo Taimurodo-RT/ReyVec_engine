@@ -529,3 +529,92 @@ fn words_sizes_and_order() {
     assert_eq!(natural("сцена 2", "сцена 10"), std::cmp::Ordering::Less);
     assert_eq!(natural("B", "a"), std::cmp::Ordering::Greater);
 }
+
+/// Быстрый просмотр (А.1): пробел открывает выбранный файл, стрелка ведёт просмотр к
+/// соседнему, Esc закрывает, пробел ещё раз — тоже; Enter открывает файл и закрывает просмотр.
+#[test]
+fn space_looks_arrows_follow_and_esc_closes() {
+    let t = project(&[("assets/b.luau", "-- скрипт\nprint(1)\n")]);
+    image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 30, 30, 255]))
+        .save(t.0.join("assets/a.png"))
+        .unwrap();
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    ex.go(t.0.join("assets"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let a = t.0.join("assets/a.png");
+    let b = t.0.join("assets/b.luau");
+    // Пробел без выбранного — ничего.
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Space, Modifiers::NONE)],
+    );
+    assert!(!ex.look.open);
+    ex.selected = vec![a.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Space, Modifiers::NONE)],
+    );
+    assert!(ex.look.open);
+    let wait = |ex: &mut Explorer, time: &mut f64, want: &str| {
+        for _ in 0..200 {
+            frame(&ctx, ex, time, vec![]);
+            if ex.look.state() == want {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("просмотр так и не стал «{want}»: {}", ex.look.state());
+    };
+    assert_eq!(ex.look.shown(), Some(a.as_path()));
+    wait(&mut ex, &mut time, "картинка");
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::ArrowRight, Modifiers::NONE)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(ex.look.shown(), Some(b.as_path()));
+    wait(&mut ex, &mut time, "текст");
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Escape, Modifiers::NONE)],
+    );
+    assert!(!ex.look.open);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Space, Modifiers::NONE)],
+    );
+    assert!(ex.look.open);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Space, Modifiers::NONE)],
+    );
+    assert!(!ex.look.open);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Space, Modifiers::NONE)],
+    );
+    let out = frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(!ex.look.open);
+    assert!(out.iter().any(|o| matches!(o, Out::Go(_))), "{out:?}");
+}
