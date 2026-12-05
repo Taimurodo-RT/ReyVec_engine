@@ -852,3 +852,47 @@ fn f2_with_several_selected_numbers_them_in_one_step() {
     );
     assert!(dir.join("a.svg").is_file() && dir.join("b.svg").is_file());
 }
+
+/// «Не используются нигде» и «со ссылками на пропавшие» (А.4): по указателю ссылок.
+#[test]
+fn unused_assets_and_files_with_missing_links_are_found() {
+    let t = project(&[
+        (
+            "scenes/room.ron",
+            "(svg: \"../assets/svg/a.svg\", other: \"../assets/svg/нет.svg\")\n",
+        ),
+        ("scenes/hall.ron", "(svg: \"../assets/svg/a.svg\")\n"),
+        ("assets/svg/a.svg", "<svg/>"),
+        ("assets/svg/b.svg", "<svg/>"),
+        ("assets/sounds/c.ogg", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let names = |ex: &Explorer| {
+        let mut v: Vec<String> = ex.items.iter().map(|i| i.name.clone()).collect();
+        v.sort();
+        v
+    };
+    // В корне проекта — по всему проекту; сцены сюда не попадают.
+    ex.go(t.0.clone());
+    ex.filter.unused = true;
+    // Указатель — одна служба на редактор: тесты окна рядом могут пересобрать его для
+    // своего проекта, тогда собираем наш ещё раз.
+    for _ in 0..50 {
+        crate::editor::refs::rebuild_now(&t.0);
+        ex.listed_at = None;
+        frame(&ctx, &mut ex, &mut time, vec![]);
+        if !ex.items.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(names(&ex), ["b.svg", "c.ogg"]);
+    ex.filter = filter::Filter {
+        broken: true,
+        ..Default::default()
+    };
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["room.ron"]);
+}

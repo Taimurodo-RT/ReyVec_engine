@@ -39,7 +39,9 @@ impl Explorer {
         let mut rects: Vec<(PathBuf, Rect)> = Vec::new();
         bg.context_menu(|ui| self.folder_menu(ui, busy));
         if self.items.is_empty() {
-            let text = if self.filter.active() {
+            let text = if self.waiting_for_refs() {
+                "Ищу ссылки по проекту…"
+            } else if self.filter.active() {
                 "Под фильтр ничего не подходит. «×» рядом с «Фильтр» — снять его"
             } else if self.label_view.is_some() {
                 "С этой меткой файлов больше нет"
