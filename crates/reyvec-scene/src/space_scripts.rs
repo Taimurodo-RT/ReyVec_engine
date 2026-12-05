@@ -28,9 +28,11 @@
 //! `scene.sound("hit", x, y, сила)` и `scene.shake(размах, секунды)` (С.6в) — те же звуки
 //! и та же тряска камеры, что на листе (размах — в метрах).
 //!
-//! Чего в 3D пока нет: заготовки (`scene.spawn`) и частицы (`scene.burst`) — им нужны
-//! новые предметы в кадре. Такие вызовы не ломают скрипт: движок один раз пишет в
-//! журнал, что в 3D это не работает.
+//! `scene.spawn("образец", x, y, z, vx, vy, vz)` (С.6г) бросает в мир копию предмета с
+//! телом и полем `spawn` в файле.
+//!
+//! Чего в 3D пока нет: частицы (`scene.burst`) — их нет в кадре 3D. Такой вызов не
+//! ломает скрипт: движок один раз пишет в журнал, что в 3D это не работает.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -140,6 +142,12 @@ impl ScriptSys {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .cues = crate::Cue::NAMES.iter().map(|(n, _)| *n).collect();
+        {
+            let view = scripts.view().clone();
+            let mut view = view.lock().unwrap_or_else(|e| e.into_inner());
+            view.volume = true;
+            view.spawners = scene.spawn_pools().iter().map(|p| p.name.clone()).collect();
+        }
         Some(Self {
             scripts,
             actors,
@@ -458,7 +466,10 @@ impl SpacePhysics {
                     }
                 }
                 SceneCommand::Show { id, shown } => self.set_hidden(id as usize, !shown),
-                SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
+                SceneCommand::Spawn { .. } => {}
+                SceneCommand::Spawn3 { name, at, vel } => {
+                    self.spawn(&name, at.map(|v| v as f32), vel.map(|v| v as f32));
+                }
                 SceneCommand::Cue {
                     cue,
                     at,

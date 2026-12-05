@@ -98,6 +98,37 @@ pub struct ObjectEntry {
     /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Образец для скриптов (С.6г): `scene.spawn("имя", x, y, z, vx, vy, vz)` бросает в
+    /// мир новое такое же тело. Нужны `name` и `body`. Сам образец в мире не виден.
+    #[serde(default)]
+    pub spawn: Option<Spawn3Entry>,
+}
+
+/// Запас тел образца (С.6г): одновременно живёт не больше `max` (дальше скрипт берёт
+/// самое старое), тело исчезает через `life` секунд.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Spawn3Entry {
+    pub max: usize,
+    pub life: f32,
+}
+
+impl Default for Spawn3Entry {
+    fn default() -> Self {
+        Self { max: 8, life: 6.0 }
+    }
+}
+
+/// Запас тел одного образца в списке предметов сцены (С.6г): `count` копий подряд с
+/// номера `first`, сразу за предметами файла.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpawnPool {
+    pub name: String,
+    /// Номер предмета-образца.
+    pub sample: usize,
+    pub first: usize,
+    pub count: usize,
+    pub life: f32,
 }
 
 /// Лента конвейера 3D.
@@ -762,6 +793,8 @@ pub struct SpaceScene {
     /// Номер материала шарика каждой лампы (если шарик есть).
     bulbs: Vec<Option<u32>>,
     objects: Vec<ObjectEntry>,
+    /// Запасы тел образцов (С.6г).
+    pools: Vec<SpawnPool>,
     object_materials: Vec<u32>,
     meshes: Vec<SceneMesh>,
     /// Заметки о чтении файла для журнала (например, у каких кусков моделей нет тени).
@@ -1001,6 +1034,52 @@ impl SpaceScene {
                 .map_err(|e| format!("{label}: {e}"))?;
         }
         let model_files = resolver.files;
+        // Образцы (С.6г): копии образца встают в конец списка предметов — их видят и
+        // физика, и рисование; пока скрипт копию не бросил, она спрятана.
+        let mut pools: Vec<SpawnPool> = Vec::new();
+        for i in 0..file.objects.len() {
+            let o = &file.objects[i];
+            let Some(spawn) = o.spawn else { continue };
+            let label = object_label(o, i);
+            if o.name.is_empty() || o.body.is_none() {
+                return Err(format!(
+                    "{label}: образцу (spawn) нужны имя (name) и тело (body)"
+                ));
+            }
+            if o.button.is_some()
+                || o.door.is_some()
+                || o.belt.is_some()
+                || o.motor.is_some()
+                || o.hinge.is_some()
+                || o.script.is_some()
+                || !o.wires.is_empty()
+                || !o.story.is_empty()
+            {
+                return Err(format!(
+                    "{label}: образец (spawn) — просто тело: без кнопки, двери, ленты, мотора, шарнира, проводов и скрипта"
+                ));
+            }
+            if !(1..=64).contains(&spawn.max)
+                || !(spawn.life.is_finite() && (0.1..=3600.0).contains(&spawn.life))
+            {
+                return Err(format!(
+                    "{label}: spawn: max от 1 до 64, life от 0.1 до 3600 секунд"
+                ));
+            }
+            let mut copy = o.clone();
+            copy.name = String::new();
+            copy.spawn = None;
+            copy.props.clear();
+            copy.tags.clear();
+            pools.push(SpawnPool {
+                name: o.name.clone(),
+                sample: i,
+                first: file.objects.len(),
+                count: spawn.max,
+                life: spawn.life,
+            });
+            file.objects.extend(std::iter::repeat_n(copy, spawn.max));
+        }
         // Глина (М.9) — кирпичи в формах предметов: их картинки грузит видеокарта.
         let mut bricks: Vec<BrickRef> = Vec::new();
         for o in &file.objects {
@@ -1323,6 +1402,7 @@ impl SpaceScene {
             lamp_colors,
             bulbs,
             objects: file.objects,
+            pools,
             object_materials,
             meshes,
             notes,
@@ -1427,6 +1507,11 @@ impl SpaceScene {
     /// Предметы сцены, как в файле (формы моделей раскрыты).
     pub fn objects(&self) -> &[ObjectEntry] {
         &self.objects
+    }
+
+    /// Запасы тел образцов (С.6г): копии образцов в конце списка предметов.
+    pub fn spawn_pools(&self) -> &[SpawnPool] {
+        &self.pools
     }
 
     /// Есть ли в сцене предметы с телом физики (9.15) или кнопки и двери (9.17б).

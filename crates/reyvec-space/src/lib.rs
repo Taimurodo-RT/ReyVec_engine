@@ -13,7 +13,7 @@ pub use reyvec_terrain::{Brush, TerrainEdit};
 pub use space_file::{
     Belt3Entry, BodyEntry, Button3Entry, Button3Mode, Door3Entry, Hand, Hinge3Entry, ModelTop,
     Motor3Entry, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight, Signal3, SpaceFrame,
-    SpaceMotion, SpaceScene, Wire3Action, Wire3Entry,
+    SpaceMotion, SpaceScene, Spawn3Entry, SpawnPool, Wire3Action, Wire3Entry,
 };
 
 #[cfg(test)]

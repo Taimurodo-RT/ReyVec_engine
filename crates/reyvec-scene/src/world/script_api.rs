@@ -198,6 +198,8 @@ fn command(world: &mut World, c: SceneCommand) {
                 .extra
                 .request(&name, at, vel);
         }
+        // Образцы объёма (С.6г) листу не приходят: его скрипты шлют `Spawn`.
+        SceneCommand::Spawn3 { .. } => {}
         SceneCommand::Cue {
             cue,
             at,

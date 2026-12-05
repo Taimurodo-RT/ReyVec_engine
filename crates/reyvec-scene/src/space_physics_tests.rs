@@ -1184,3 +1184,72 @@ function update(me, hero, dt) end
     assert!(p.take_cues().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// С.6г: `scene.spawn` в скриптах 3D — образец в мире не виден, скрипт бросает его копии;
+/// запас кончился — берётся самая старая, через `life` секунд копия исчезает.
+#[test]
+fn a_script_spawns_bodies_from_a_sample() {
+    let dir = std::env::temp_dir().join(format!("reyvec-spawn3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("gun.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "раз" then scene.spawn("ядро", 0, 2, 0) end
+    if name == "вбок" then scene.spawn("ядро", 3, 2, 0, 2, 0, 0) end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "ядро", material: "м", at: (0.0, 50.0, 0.0), shape: Sphere(radius: 0.2),
+                body: (density: 500.0), spawn: (max: 2, life: 1.0)),
+            (name: "пушка", material: "м", at: (5.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "gun.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    assert_eq!(s.objects().len(), 5, "две копии образца в конце списка");
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let send = |p: &mut SpacePhysics, name: &str| {
+        let sys = p.scripts.as_mut().unwrap();
+        let k = sys.by_name("пушка").unwrap();
+        sys.send(k, name, "проверка");
+    };
+    let height = |p: &SpacePhysics, object: usize| {
+        let id = p.bodies.iter().find(|(o, _)| *o == object).unwrap().1;
+        p.world.place(id).unwrap().0
+    };
+    run(&mut p, 0.2);
+    // Образец и обе копии спрятаны и не падают.
+    assert_eq!(p.hidden(), vec![1, 3, 4]);
+    assert!((height(&p, 1)[1] - 50.0).abs() < 1e-3);
+
+    send(&mut p, "раз");
+    run(&mut p, 0.5);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    assert_eq!(p.hidden(), vec![1, 4]);
+    let y = height(&p, 3)[1];
+    assert!(y < 1.5 && y > 0.1, "ядро падает: {y}");
+
+    // Вторая копия летит вбок; третьей нет — берётся самая старая (первая).
+    send(&mut p, "вбок");
+    run(&mut p, 0.3);
+    assert_eq!(p.hidden(), vec![1]);
+    assert!(height(&p, 4)[0] > 3.3, "ядро летит вбок");
+    send(&mut p, "раз");
+    run(&mut p, 0.1);
+    assert!(height(&p, 3)[1] > 1.5, "старая копия брошена заново");
+
+    // Через `life` секунд копии исчезают.
+    run(&mut p, 1.2);
+    assert_eq!(p.hidden(), vec![1, 3, 4]);
+
+    // Образцу нужно тело.
+    let bad = text.replace("body: (density: 500.0), ", "");
+    let e = SpaceScene::parse_in(&bad, Some(&dir)).unwrap_err();
+    assert!(e.contains("spawn"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

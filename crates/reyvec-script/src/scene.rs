@@ -60,6 +60,12 @@ pub enum SceneCommand {
         at: [f64; 2],
         vel: [f64; 2],
     },
+    /// То же в объёме (С.6г): место и скорость по трём осям.
+    Spawn3 {
+        name: String,
+        at: [f64; 3],
+        vel: [f64; 3],
+    },
     /// Звук и (или) частицы готового отклика `cue`.
     Cue {
         cue: String,
@@ -125,6 +131,8 @@ pub struct SceneView {
     pub ray: Option<RayFn>,
     /// Луч в объёме (С.6б): ставит 3D-сцена на время шага своих скриптов.
     pub ray3: Option<Ray3Fn>,
+    /// Скрипты объёма (С.6г): `scene.spawn` берёт место и скорость по трём осям.
+    pub volume: bool,
     /// Ввод игрока (9.13в) для `input.*`: какие действия есть (свои действия игры и
     /// встроенные), какие зажаты и какие нажаты с прошлого шага. Ставит движок.
     pub input: InputView,
@@ -232,7 +240,7 @@ pub const SCENE_FUNCS: &[(&str, &str)] = &[
     ),
     (
         "spawn",
-        "scene.spawn(\"образец\", x, y, vx, vy) — новое тело образца с spawn в файле сцены",
+        "scene.spawn(\"образец\", x, y, vx, vy) — новое тело образца с spawn в файле сцены; в 3D — scene.spawn(\"образец\", x, y, z, vx, vy, vz)",
     ),
     (
         "sound",
@@ -461,7 +469,7 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
     scene.set(
         "spawn",
         lua.create_function(
-            move |lua, (name, x, y, vx, vy): (String, f64, f64, Option<f64>, Option<f64>)| {
+            move |lua, (name, rest): (String, mlua::Variadic<f64>)| {
                 let mut view = lock(&v);
                 if !view.spawners.contains(&name) {
                     return Err(err(
@@ -469,6 +477,35 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
                         format!("scene.spawn: нет образца «{name}» (предмета с body и spawn)"),
                     ));
                 }
+                if !rest.iter().all(|n| n.is_finite()) {
+                    return Err(err(lua, "scene.spawn: место и скорость — числа".into()));
+                }
+                // В объёме (С.6г): x, y, z и, если надо, vx, vy, vz.
+                if view.volume {
+                    let (at, vel) = match rest.as_slice() {
+                        [x, y, z] => ([*x, *y, *z], [0.0; 3]),
+                        [x, y, z, vx, vy, vz] => ([*x, *y, *z], [*vx, *vy, *vz]),
+                        _ => {
+                            return Err(err(
+                                lua,
+                                "scene.spawn в 3D: (\"образец\", x, y, z) или (\"образец\", x, y, z, vx, vy, vz)".into(),
+                            ));
+                        }
+                    };
+                    view.commands.push(SceneCommand::Spawn3 { name, at, vel });
+                    return Ok(());
+                }
+                let (x, y, vx, vy) = match rest.as_slice() {
+                    [x, y] => (*x, *y, None, None),
+                    [x, y, vx] => (*x, *y, Some(*vx), None),
+                    [x, y, vx, vy] => (*x, *y, Some(*vx), Some(*vy)),
+                    _ => {
+                        return Err(err(
+                            lua,
+                            "scene.spawn: (\"образец\", x, y, vx, vy)".into(),
+                        ));
+                    }
+                };
                 let (vx, vy) = (vx.unwrap_or(0.0), vy.unwrap_or(0.0));
                 if ![x, y, vx, vy].iter().all(|n| n.is_finite()) {
                     return Err(err(lua, "scene.spawn: место и скорость — числа".into()));

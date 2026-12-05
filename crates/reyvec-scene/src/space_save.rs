@@ -172,6 +172,7 @@ impl SpacePhysics {
         for object in 0..self.hidden.len() {
             self.set_hidden(object, s.hidden.iter().any(|(o, _)| *o == object));
         }
+        self.sync_pools();
         for (id, b) in bodies {
             self.world.set_body(id, b.at, b.rot, b.vel, b.spin);
         }
