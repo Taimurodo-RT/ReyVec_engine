@@ -31,6 +31,48 @@ impl Demo {
         self.level25d.level_render = render;
     }
 
+    /// Каким способом кадр уровня строится сейчас. Лист в мире с объёмом (С.4) не
+    /// рисуется треугольниками: их карты теней ламп смотрят вдоль −Z уровня и не знают
+    /// ни места листа, ни солнца объёма. Вместо них — поле.
+    fn level_render_now(&self) -> crate::level3d::LevelRender {
+        match self.level25d.level_render {
+            crate::level3d::LevelRender::Triangles if self.level25d.world_sheet.is_some() => {
+                crate::level3d::LevelRender::Field
+            }
+            render => render,
+        }
+    }
+
+    /// Мир с объёмом и листом (С.4): хозяин говорит, где лист стоит в объёме, когда
+    /// открывает файл уровня (`None` — обычные сцены). Сцена «из файла» тогда рисует лист
+    /// в кадре объёма: F2 меняет плоский вид на объёмный и обратно, мир не
+    /// перезагружается. Сцена «3D» — тот же мир облётом.
+    pub fn set_world_sheet(&mut self, sheet: Option<reyvec_frame::Sheet>) {
+        if self.level25d.world_sheet != sheet {
+            self.level25d.world_sheet = sheet;
+            self.level25d.level.clear();
+        }
+    }
+
+    /// Где лист стоит в объёме, если кадр сцены `scene` — мир с объёмом (С.4).
+    pub(crate) fn world_sheet(&self, scene: DemoScene) -> Option<&reyvec_frame::Sheet> {
+        self.level25d
+            .world_sheet
+            .as_ref()
+            .filter(|_| matches!(scene, DemoScene::File | DemoScene::Space))
+    }
+
+    /// Камера мира с объёмом в сцене «из файла» (С.4): плоская или объёмная по F2.
+    pub(super) fn world_camera(&self, sheet: &reyvec_frame::Sheet) -> reyvec_sdf::Camera3D {
+        crate::level3d::sheet_camera(
+            sheet,
+            [self.vector2d.camera.center.x, self.vector2d.camera.center.y],
+            self.vector2d.camera.zoom,
+            self.level25d.level_orbit,
+            self.level25d.level_view,
+        )
+    }
+
     /// Возвращает 2.5D-вид из облёта к обычному.
     pub fn reset_level_orbit(&mut self) {
         self.level25d.level_orbit = [0.0, 0.0];
@@ -129,11 +171,11 @@ impl Demo {
         for (ticket, result, took) in self.loading.take_level_fields() {
             self.install_level_field(ctx, res, ticket, result, took);
         }
-        let mut made = self.level25d.level.frame(
-            &self.scene,
-            &self.vector2d.vector_demo.library,
-            self.level25d.level_render,
-        );
+        let render = self.level_render_now();
+        let mut made =
+            self.level25d
+                .level
+                .frame(&self.scene, &self.vector2d.vector_demo.library, render);
         let mut inline = std::time::Duration::ZERO;
         if let Some((ticket, bake)) = self.level25d.level.take_field_request()
             && let Err(bake) = self.loading.submit_level_field(ticket, bake)
@@ -147,11 +189,10 @@ impl Demo {
             let took = started.elapsed();
             self.install_level_field(ctx, res, ticket, result, took);
             inline = started.elapsed();
-            made = self.level25d.level.frame(
-                &self.scene,
-                &self.vector2d.vector_demo.library,
-                self.level25d.level_render,
-            );
+            made =
+                self.level25d
+                    .level
+                    .frame(&self.scene, &self.vector2d.vector_demo.library, render);
         }
         // Картинки полей, которые больше не готовы (новый мир, новое поле), — удалить.
         let keep = self.level25d.level.baked_ticket();
@@ -170,11 +211,10 @@ impl Demo {
             // Картинка разошлась бы с полем: кадр без поля, оно печётся заново.
             tracing::warn!("куски поля уровня не загружены, поле печётся заново");
             self.level25d.level.drop_field();
-            made = self.level25d.level.frame(
-                &self.scene,
-                &self.vector2d.vector_demo.library,
-                self.level25d.level_render,
-            );
+            made =
+                self.level25d
+                    .level
+                    .frame(&self.scene, &self.vector2d.vector_demo.library, render);
         }
         (made, inline)
     }
@@ -259,7 +299,9 @@ impl Demo {
 
     /// Включает или выключает 2.5D-вид уровня со следующего кадра. Игра не меняется.
     pub fn set_level_view(&mut self, on: bool) {
-        if on && !self.level25d.level_view {
+        // В мире с объёмом (С.4) это только смена камеры: кадр листа тот же, поле не
+        // печётся заново.
+        if on && !self.level25d.level_view && self.level25d.world_sheet.is_none() {
             self.level25d.level.clear();
             self.level25d.level_clear_from = None;
         }

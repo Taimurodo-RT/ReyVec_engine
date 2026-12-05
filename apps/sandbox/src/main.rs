@@ -19,8 +19,9 @@
 //!   `scenes/physics-polygon.ron`), Q (держать) тащит тела к курсору, Y — взрыв у курсора,
 //!   F5 — сохранить, F9 — загрузить (9.12, `settings/saves/<сцена>.ron` рядом с программой),
 //!   Tab — сменить героя, если их в сцене несколько (9.13б, сцена `scenes/two-heroes.ron`);
-//! - `--world-file <файл.ron>`: файл уровня (С.1): его объём и лист открываются как сцены
-//!   «3D» и «из файла»;
+//! - `--world-file <файл.ron>`: файл уровня (С.1, С.4): с объёмом и листом начинает со
+//!   сцены «из файла» — лист в кадре объёма, F2 меняет плоский вид на объёмный и
+//!   обратно; I — тот же мир облётом;
 //! - `--space-file <файл.ron>`: свой файл объёмной сцены «3D» (клавиша I); без него берётся
 //!   `scenes/3d/space.ron` из папки проекта. После сохранения файла сцена обновляется;
 //! - `--msaa off|2|4|8`: сглаживание сцены (по умолчанию 2 на встроенной видеокарте, 4 на остальных);
@@ -71,8 +72,9 @@ const HELP: &str = "\
                          следующий файл из той же папки (scenes\\physics-polygon.ron —
                          полигон физики): Q (держать) тащит тела к курсору, Y — взрыв,
                          F5 — сохранить, F9 — загрузить, Tab — сменить героя
-  --world-file <файл.ron>  файл уровня: объём и лист из него открываются как сцены «3D» и
-                         «из файла» (пример: scenes\\worlds\\door-room.ron)
+  --world-file <файл.ron>  файл уровня: лист в объёме (пример:
+                         scenes\\worlds\\door-room.ron). F2 — плоский или объёмный вид,
+                         I — тот же мир облётом
   --space-file <файл.ron>  свой файл объёмной сцены «3D» (с неё и начнёт); без него
                          берётся scenes\\3d\\space.ron из папки проекта. Правка файла
                          видна в окне сразу после сохранения
@@ -319,6 +321,7 @@ fn snapshot_headless(
     args: &Args,
     validation: bool,
     files: reyvec_app::UserFiles,
+    world: Option<reyvec_app::WorldFile>,
 ) -> ExitCode {
     let (width, height) = args.size.unwrap_or((1280, 720));
     let scene = reyvec_app::HeadlessScene {
@@ -346,7 +349,7 @@ fn snapshot_headless(
         level: Some(render),
         ..Default::default()
     });
-    let image = match reyvec_app::render_headless_play(&options, &scene, play.as_ref()) {
+    let image = match reyvec_app::render_headless_world(&options, &scene, play.as_ref(), world) {
         Ok(img) => img,
         Err(e) => {
             tracing::error!("Не удалось нарисовать кадр без окна: {e}");
@@ -486,9 +489,15 @@ fn main() -> ExitCode {
         },
         (Err(code), _) | (_, Err(code)) => return code,
     };
-    // Со своим файлом песочница начинает с его сцены.
+    // Со своим файлом песочница начинает с его сцены. Мир с объёмом и листом (С.4) — со
+    // сцены «из файла»: лист в кадре объёма.
+    let world_view = world
+        .as_ref()
+        .is_some_and(|w| w.space.is_some() && !w.sheets.is_empty());
     if args.scene.is_none() {
-        if args.space_file.is_some() {
+        if world_view {
+            args.scene = Some(reyvec_app::DemoScene::File);
+        } else if args.space_file.is_some() {
             args.scene = Some(reyvec_app::DemoScene::Space);
         } else if args.scene_file.is_some() {
             args.scene = Some(reyvec_app::DemoScene::File);
@@ -499,7 +508,7 @@ fn main() -> ExitCode {
         }
     }
     if let Some(path) = &args.snapshot {
-        return snapshot_headless(path, &args, validation, files);
+        return snapshot_headless(path, &args, validation, files, world);
     }
     let config = reyvec_app::AppConfig {
         title: reyvec_app::engine_title(),

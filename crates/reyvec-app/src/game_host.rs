@@ -93,6 +93,8 @@ impl GameHost {
         if let Some(space) = self.space.load(text, dir) {
             renderer.set_space(space);
         }
+        // Мир с объёмом и листом (С.4): лист рисуется в кадре объёма.
+        renderer.set_world_sheet(self.sheet());
         // Окно: файл сцены режется в потоке загрузки, логика шагает в своём потоке.
         renderer.use_threads();
         if let Some(library) = renderer.shapes_mut() {
@@ -228,6 +230,13 @@ impl GamePort for GameHost {
     fn example_file(&self) -> (&'static str, &'static Path) {
         example()
     }
+    /// Лист в кадре объёма (С.4) — только у файла уровня, где есть и объём, и лист.
+    fn sheet(&self) -> Option<reyvec_frame::Sheet> {
+        self.world
+            .world()
+            .filter(|w| w.space.is_some() && !w.sheets.is_empty())
+            .map(|_| self.world.sheet().clone())
+    }
     fn set_play(&mut self, script: PlayScript) {
         self.flat.set_play(script);
     }
@@ -279,6 +288,20 @@ pub fn render_headless_play(
     scene: &reyvec_gpu::HeadlessScene,
     play: Option<&reyvec_gpu::HeadlessPlay>,
 ) -> Result<reyvec_gpu::HeadlessImage, reyvec_gpu::GpuError> {
+    render_headless_world(options, scene, play, None)
+}
+
+/// Как [`render_headless_play`], но мир открыт из файла уровня `world` (С.4): лист в
+/// кадре объёма.
+pub fn render_headless_world(
+    options: &reyvec_gpu::GpuOptions,
+    scene: &reyvec_gpu::HeadlessScene,
+    play: Option<&reyvec_gpu::HeadlessPlay>,
+    world: Option<reyvec_scene::WorldFile>,
+) -> Result<reyvec_gpu::HeadlessImage, reyvec_gpu::GpuError> {
     let mut game = GameHost::new();
+    if let Some(world) = world {
+        game.set_world(world);
+    }
     reyvec_gpu::render_headless_play(options, scene, play, &mut game)
 }

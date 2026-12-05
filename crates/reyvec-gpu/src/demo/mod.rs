@@ -779,8 +779,12 @@ struct LevelPatch {
 
 /// Проход «2.5D-вид уровня» (Д.4б): уровень из файла объёмом.
 pub(crate) struct Level25dPass {
-    /// 2.5D-вид уровня из файла (7.9): та же игра, нарисованная объёмом.
+    /// 2.5D-вид уровня из файла (7.9): та же игра, нарисованная объёмом. В мире с
+    /// объёмом (С.4) — объёмный вид вместо плоского.
     level_view: bool,
+    /// Мир с объёмом и листом (С.4): где лист стоит в объёме. Тогда сцена «из файла» —
+    /// лист в кадре объёма (плоский или объёмный вид), сцена «3D» — тот же мир облётом.
+    world_sheet: Option<reyvec_frame::Sheet>,
     /// Облёт 2.5D-вида: влево-вправо и вверх-вниз от обычного вида, градусы.
     level_orbit: [f32; 2],
     /// Как рисуется 2.5D-вид: формами SDF или треугольниками (7.9б).
@@ -1317,6 +1321,7 @@ impl Demo {
             compact_supported: scene_format == COMPACT_SCENE_FORMAT,
             level25d: Level25dPass {
                 level_view: false,
+                world_sheet: None,
                 level_orbit: [0.0, 0.0],
                 level_render: crate::level3d::LevelRender::for_adapter(ctx.adapter.kind),
                 level: {
