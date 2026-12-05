@@ -913,6 +913,10 @@ mod tests {
         ui.sync(Some(&tmp));
         assert!(ui.problems.is_empty(), "{:?}", ui.problems);
         assert!(ui.story.pages.contains_key("Кузня"));
+        // Ссылка из «Ассетов» или поиска на файл заметки открывает заметку.
+        let link = crate::editor::link::Link::line(notes.join("Кузня.md"), 1);
+        assert!(ui.open_link(&link));
+        assert!(matches!(ui.current(), Some(Item::Page(p)) if p == "Кузня"));
         let ctx = egui::Context::default();
         let frame = |ui: &mut StoryUi| {
             let mut out = ctx.run_ui(egui::RawInput::default(), |u| {
