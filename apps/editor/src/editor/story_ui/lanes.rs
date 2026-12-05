@@ -178,7 +178,8 @@ pub(super) fn lanes(s: &Story, scripts: &[Script], qid: &str) -> Lanes {
         }
     }
     // Тупики.
-    if out.starters.is_empty() {
+    // Задание с `start_on` начинает сам движок по событию сцены.
+    if out.starters.is_empty() && q.start_on.is_none() {
         out.start_problem = Some("Задание никто не даёт (нет quest.start)".into());
     }
     for (i, st) in q.stages.iter().enumerate() {
@@ -189,10 +190,13 @@ pub(super) fn lanes(s: &Story, scripts: &[Script], qid: &str) -> Lanes {
                 .problems
                 .push("Сюда не дойти: ни одна стадия не ведёт сюда".into());
         }
+        // Цель с `on` засчитывает сама сцена по сигналу предмета (9.14).
         let unclaimed: Vec<String> = out.lanes[i]
             .goals
             .iter()
-            .filter(|(_, _, srcs)| srcs.is_empty())
+            .zip(&st.goals)
+            .filter(|((_, _, srcs), g)| srcs.is_empty() && g.on.is_none())
+            .map(|(goal, _)| goal)
             .map(|(text, _, _)| format!("Цель «{text}» никто не засчитывает"))
             .collect();
         out.lanes[i].problems.extend(unclaimed);
@@ -493,8 +497,14 @@ mod tests {
             "{l:?}"
         );
         assert!(l.start_problem.is_none());
-        // «Ждать» — последняя стадия без целей, а quest.complete в примере нет: тупик виден.
-        assert!(!l.lanes[2].problems.is_empty());
+        // «Ждать» — последняя стадия без целей; её закрывает ответ «Меч готов?» кузнецу.
+        assert!(
+            l.completers
+                .iter()
+                .any(|c| matches!(c, Src::Dialog(d, n) if d == "kuznec.privet" && n == "otdal")),
+            "{l:?}"
+        );
+        assert!(l.lanes[2].problems.is_empty(), "{:?}", l.lanes[2].problems);
         assert!(l.lanes[0].problems.is_empty(), "{:?}", l.lanes[0].problems);
         assert!(l.lanes[1].problems.is_empty(), "{:?}", l.lanes[1].problems);
         assert!(counts(&l)["watchers"] > 0);
