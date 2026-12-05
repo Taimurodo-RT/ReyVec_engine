@@ -66,6 +66,7 @@
 | Лист персонажа: инициалы, отношения, цвета мест | `initials_and_tagline`, `relation_words_and_place_colors` |
 | Свободные заметки (Сю.14): создать, писать, ссылки `[[…]]`, переименовать с правкой ссылок, ссылка в никуда создаёт заметку, удалить; «Правка» и «Чтение» | `notes_are_created_written_renamed_and_drawn`, `typed_link_is_completed`, `candidates_after_brackets`, `highlight_keeps_every_letter`, `example_note_links_resolve`, `renames_fix_links_in_notes` |
 | Умная проверка (Сю.15): карточки, до которых не дойти, разговоры без конца, условия на переменные, которые никто не меняет (и скрипты), тупики заданий; на примере — одна настоящая дыра | `dead_cards_loops_and_frozen_vars`, `example_has_no_deep_problems`, `smart_check_of_engine_example` |
+| Места (Сю.16): раздел «Места», список места в распорядке, цвет места на полосе дня, «Кто здесь бывает», опечатка места в проверке, переименование правит распорядки | `places_are_drawn_created_and_renamed`, `hours_at_a_place_go_round_the_clock`, `locations_typos_and_rename`, `relation_words_and_place_colors` |
 
 ## «Интерфейс»
 

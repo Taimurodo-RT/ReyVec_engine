@@ -31,6 +31,7 @@ mod lang;
 mod machine;
 mod map;
 mod page;
+mod place;
 mod schema;
 mod tree;
 mod undo;
@@ -142,6 +143,8 @@ pub(crate) enum Item {
     Lang(String),
     /// Свободная заметка (Сю.14): `story/notes/<имя>.md`.
     Page(String),
+    /// Место (Сю.16): `story/places/<id>.ron`.
+    Location(String),
 }
 
 /// Папки дерева.
@@ -151,14 +154,16 @@ enum Folder {
     Characters,
     Dialogs,
     Quests,
+    Locations,
     Lang,
 }
 
-const FOLDERS: [(Folder, &str); 5] = [
+const FOLDERS: [(Folder, &str); 6] = [
     (Folder::Pages, "Заметки"),
     (Folder::Characters, "Персонажи"),
     (Folder::Dialogs, "Диалоги"),
     (Folder::Quests, "Задания"),
+    (Folder::Locations, "Места"),
     (Folder::Lang, "Переводы"),
 ];
 
@@ -565,6 +570,10 @@ impl StoryUi {
                     Some(t) => (file_of(&self.story, &item), t.clone()),
                     None => continue,
                 },
+                Item::Location(id) => match self.story.locations.get(id) {
+                    Some(l) => (file_of(&self.story, &item), format::write(l)),
+                    None => continue,
+                },
             };
             let path = dir.join(&rel);
             let res = path
@@ -696,6 +705,9 @@ impl StoryUi {
         for name in &r.pages {
             self.dirty.insert(Item::Page(name.clone()));
         }
+        for id in &r.locations {
+            self.dirty.insert(Item::Location(id.clone()));
+        }
         if r.vars {
             self.dirty.insert(Item::Vars);
         }
@@ -733,6 +745,7 @@ impl StoryUi {
                 (Item::Dialog(id), Kind::Dialog) if id == old => Item::Dialog(new.into()),
                 (Item::Quest(id), Kind::Quest) if id == old => Item::Quest(new.into()),
                 (Item::Character(id), Kind::Character) if id == old => Item::Character(new.into()),
+                (Item::Location(id), Kind::Location) if id == old => Item::Location(new.into()),
                 _ => return,
             };
             *it = new_item;
@@ -950,6 +963,11 @@ impl StoryUi {
                 .keys()
                 .map(|n| (Item::Page(n.clone()), n.clone()))
                 .collect(),
+            Folder::Locations => s
+                .locations
+                .values()
+                .map(|l| (Item::Location(l.id.clone()), title_or_id(&l.name, &l.id)))
+                .collect(),
         }
     }
 
@@ -990,6 +1008,9 @@ impl StoryUi {
             Item::Vars => self.story.vars.keys().any(|k| has(k)),
             Item::Lang(code) => has(code),
             Item::Page(name) => self.story.pages.get(name).is_some_and(|t| has(t)),
+            Item::Location(id) => {
+                has(id) || self.story.locations.get(id).is_some_and(|l| has(&l.about))
+            }
         }
     }
 
@@ -1017,6 +1038,9 @@ impl StoryUi {
                     }
                     if ui.button("Новое задание").clicked() {
                         self.create(Folder::Quests);
+                    }
+                    if ui.button("Новое место").clicked() {
+                        self.create(Folder::Locations);
                     }
                     ui.menu_button("Новый язык перевода", |ui| {
                         let free: Vec<&str> = lang::LANGS
@@ -1263,6 +1287,23 @@ impl StoryUi {
                     .insert(format!("q:{id}"), format!("quests/{id}.ron"));
                 Item::Quest(id)
             }
+            Folder::Locations => {
+                let id = free("novoe_mesto", &|id| s.locations.contains_key(id));
+                s.locations.insert(
+                    id.clone(),
+                    reyvec_story::Location {
+                        format: "reyvec-place".into(),
+                        version: format::VERSION,
+                        id: id.clone(),
+                        name: "Новое место".into(),
+                        color: String::new(),
+                        about: String::new(),
+                    },
+                );
+                s.files
+                    .insert(format!("m:{id}"), format!("places/{id}.ron"));
+                Item::Location(id)
+            }
             Folder::Lang => return,
             Folder::Pages => {
                 self.create_page(None);
@@ -1465,6 +1506,7 @@ impl StoryUi {
                             Item::Quest(id) => self.quest_view(ui, id),
                             Item::Lang(code) => self.lang_view(ui, code),
                             Item::Page(name) => self.page_view(ui, name),
+                            Item::Location(id) => self.location_view(ui, id),
                         };
                         if let Item::Dialog(id) = &item {
                             self.track_dialog(ui, id, changed);
@@ -1901,6 +1943,7 @@ impl StoryUi {
                 Item::Quest(_) => "Задания",
                 Item::Lang(_) => "Переводы",
                 Item::Page(_) => "Заметки",
+                Item::Location(_) => "Места",
             };
             let title = item_title(&self.story, item);
             ui.with_layout(
@@ -2718,6 +2761,7 @@ impl StoryUi {
                     Item::Quest(_) => "Задания",
                     Item::Lang(_) => "Переводы",
                     Item::Page(_) => "Заметки",
+                    Item::Location(_) => "Места",
                 };
                 let r = ui.horizontal(|ui| {
                     let r = ui.add(
@@ -2768,6 +2812,7 @@ fn exists(s: &Story, item: &Item) -> bool {
         Item::Quest(id) => s.quests.contains_key(id),
         Item::Lang(c) => s.lang.contains_key(c),
         Item::Page(n) => s.pages.contains_key(n),
+        Item::Location(id) => s.locations.contains_key(id),
     }
 }
 
@@ -2780,6 +2825,7 @@ fn file_of(s: &Story, item: &Item) -> String {
         Item::Character(id) => ("c", "characters", id),
         Item::Dialog(id) => ("d", "dialogs", id),
         Item::Quest(id) => ("q", "quests", id),
+        Item::Location(id) => ("m", "places", id),
     };
     s.files
         .get(&format!("{key}:{id}"))
@@ -2806,6 +2852,7 @@ fn item_of_file(s: &Story, file: &str) -> Option<Item> {
         Some(match kind {
             "c" => Item::Character(id.into()),
             "d" => Item::Dialog(id.into()),
+            "m" => Item::Location(id.into()),
             _ => Item::Quest(id.into()),
         })
     })
@@ -2828,6 +2875,10 @@ fn item_title(s: &Story, item: &Item) -> String {
             .map_or_else(|| id.clone(), |q| title_or_id(&q.title, &q.id)),
         Item::Lang(code) => lang_name(code),
         Item::Page(name) => name.clone(),
+        Item::Location(id) => s
+            .locations
+            .get(id)
+            .map_or_else(|| id.clone(), |l| title_or_id(&l.name, &l.id)),
     }
 }
 
@@ -2932,6 +2983,23 @@ pub(crate) fn backlinks(s: &Story, item: &Item) -> Vec<(Item, String)> {
             out.push((Item::Character(c.id.clone()), why.join(", ")));
         }
     }
+    // Места в распорядке дня (Сю.16).
+    if let Item::Location(id) = item {
+        for c in s.characters.values() {
+            let hours: Vec<String> = c
+                .day
+                .iter()
+                .filter(|r| r.place == *id)
+                .map(|r| character::clock(r.from))
+                .collect();
+            if !hours.is_empty() {
+                out.push((
+                    Item::Character(c.id.clone()),
+                    format!("бывает здесь: с {}", hours.join(", с ")),
+                ));
+            }
+        }
+    }
     // Ссылки `[[…]]` из свободных заметок (Сю.14).
     if let Some(t) = page::target_of(item) {
         for (name, n) in s.pages_linking(&t) {
@@ -2957,6 +3025,13 @@ fn outlinks(s: &Story, item: &Item) -> Vec<Item> {
             .map(page::item_of_target)
             .filter(|i| i != item)
             .collect();
+    }
+    if let Item::Character(id) = item
+        && let Some(c) = s.characters.get(id)
+    {
+        for r in &c.day {
+            out.insert(Item::Location(r.place.clone()));
+        }
     }
     if let Item::Dialog(id) = item
         && let Some(d) = s.dialogs.get(id)

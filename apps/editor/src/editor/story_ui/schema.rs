@@ -20,6 +20,9 @@ use crate::editor::link::Link;
 use crate::editor::story_refs::Script;
 use crate::editor::theme::*;
 
+/// Цвет мест (Сю.16) на схеме и карте.
+pub(super) const PLACE: Color32 = Color32::from_rgb(217, 130, 43);
+
 /// Узел схемы: заметка сюжета, переменная, скрипт или уровень (сцена).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum SNode {
@@ -250,6 +253,19 @@ pub(super) fn edges(
             }
         }
     }
+    // Распорядок дня: персонаж бывает в месте (Сю.16).
+    for c in s.characters.values() {
+        let places: BTreeSet<&String> = c.day.iter().map(|r| &r.place).collect();
+        for p in places {
+            if s.locations.contains_key(p) {
+                add(
+                    SNode::Note(Item::Character(c.id.clone())),
+                    SNode::Note(Item::Location(p.clone())),
+                    "бывает",
+                );
+            }
+        }
+    }
     // Ссылки `[[…]]` свободных заметок (Сю.14).
     for name in s.pages.keys() {
         let me = SNode::Note(Item::Page(name.clone()));
@@ -376,6 +392,7 @@ pub(super) fn kind_of(n: &SNode) -> (&'static str, Color32) {
         SNode::Note(Item::Vars) => ("мир", SELECT),
         SNode::Note(Item::Lang(_)) => ("перевод", MUTED),
         SNode::Note(Item::Page(_)) => ("заметка", TEXT_DIM),
+        SNode::Note(Item::Location(_)) => ("место", PLACE),
         SNode::Var(_) => ("переменная", SELECT),
         SNode::Script(_) => ("скрипт", KIND_SCRIPT),
         SNode::Level(_) => ("уровень", KIND_PLAYER),
