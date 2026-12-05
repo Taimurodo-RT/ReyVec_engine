@@ -410,6 +410,17 @@ impl Demo {
             None
         };
         let mut space_field = None;
+        // Тряска камеры 3D из скрипта (С.6в): как у листа — прошлый сдвиг снять, новый
+        // прибавить, чтобы камера не уплывала.
+        let shake = space_motion.as_ref().map_or(0.0, |m| m.shake);
+        self.space3d.space_camera.eye -= self.space3d.shake_offset;
+        self.space3d.shake_offset = if scene == DemoScene::Space && shake > 0.0 {
+            let c = &self.space3d.space_camera;
+            (c.right() * (time * 71.0).sin() + c.up() * (time * 53.0 + 1.3).cos()) * shake
+        } else {
+            glam::Vec3::ZERO
+        };
+        self.space3d.space_camera.eye += self.space3d.shake_offset;
         let mut space_camera = self.space3d.space_camera;
         if scene == DemoScene::Space {
             // Счётчики для панели (7.18б): число краёв — из прошлого кадра этой ячейки

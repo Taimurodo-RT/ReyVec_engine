@@ -438,6 +438,8 @@ pub struct SpaceMotion {
     /// Номера предметов файла, которые скрипт спрятал (С.6, `scene.hide`): кадр их не
     /// рисует ([`SpaceFrame::remove_objects`]).
     pub hidden: Vec<usize>,
+    /// Тряска камеры сейчас (С.6в, `scene.shake`): размах, м.
+    pub shake: f32,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
 }

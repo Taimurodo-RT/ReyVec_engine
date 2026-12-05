@@ -740,6 +740,12 @@ impl App {
             for e in self.game.space_events() {
                 tracing::info!("Логика 3D: «{}» — {:?}", e.name, e.signal);
             }
+            // Звуки из скриптов 3D (С.6в): те же отклики, что у листа, по центру.
+            for cue in self.game.space.take_cues() {
+                if let Some((sound, decibels, _)) = crate::sound::sound_for(&cue) {
+                    self.audio.play(sound, decibels, 0.0);
+                }
+            }
         } else {
             self.close_up = None;
         }

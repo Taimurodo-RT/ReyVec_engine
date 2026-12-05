@@ -51,6 +51,8 @@ struct Snapshot {
     places: Vec<ObjectPlace>,
     /// Спрятанные скриптом предметы (С.6).
     hidden: Vec<usize>,
+    /// Тряска камеры (С.6в), м.
+    shake: f32,
     eye: Option<[f32; 3]>,
     stats: SpacePhysicsStats,
     /// Карта верха текущей воды (10.20) для лучей.
@@ -67,6 +69,8 @@ struct Shared {
     /// Куда идти человечку (м/с вдоль земли) и прыгнуть ли; прыжок гасится шагом.
     walk: Mutex<([f32; 3], bool)>,
     events: Mutex<Vec<Event3>>,
+    /// Звуки из скриптов (С.6в), ещё не взятые программой.
+    cues: Mutex<Vec<crate::GameEvent>>,
     /// Правки земли из скриптов (10.17), ещё не взятые рисованием.
     terrain_edits: Mutex<Vec<reyvec_terrain::TerrainEdit>>,
     /// Отладочный показ (9.19): откуда смотреть и как далеко; `None` — выключен.
@@ -93,6 +97,7 @@ impl SpaceLogic {
             walking: AtomicBool::new(physics.walking()),
             walk: Mutex::new(([0.0; 3], false)),
             events: Mutex::new(Vec::new()),
+            cues: Mutex::new(Vec::new()),
             terrain_edits: Mutex::new(Vec::new()),
             debug_from: Mutex::new(None),
             debug: Mutex::new(None),
@@ -139,6 +144,17 @@ impl SpaceLogic {
     pub fn hidden(&self) -> Vec<usize> {
         let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
         snaps.1.hidden.clone()
+    }
+
+    /// Тряска камеры по последнему снимку (С.6в), м.
+    pub fn shake(&self) -> f32 {
+        let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
+        snaps.1.shake
+    }
+
+    /// Звуки из скриптов с прошлого вызова (С.6в).
+    pub fn take_cues(&self) -> Vec<crate::GameEvent> {
+        std::mem::take(&mut *lock(&self.shared.cues))
     }
 
     /// Глаза человечка на время `time` (между снимками, как [`Self::places`]).
@@ -309,6 +325,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         time,
         places: p.places(),
         hidden: p.hidden(),
+        shake: p.shake(),
         eye: p.walker_eye().map(|(eye, _)| eye),
         stats: p.stats(),
         flow: p.flow_surface(),
@@ -402,6 +419,10 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
         let events = physics.take_events();
         if !events.is_empty() {
             lock(&shared.events).extend(events);
+        }
+        let cues = physics.take_cues();
+        if !cues.is_empty() {
+            lock(&shared.cues).extend(cues);
         }
         let edits = physics.take_terrain_edits();
         if !edits.is_empty() {

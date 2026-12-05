@@ -1123,3 +1123,64 @@ end
     assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// С.6в: `scene.sound` и `scene.shake` в скриптах 3D — звук уходит программе, тряска
+/// затухает за свой срок.
+#[test]
+fn a_script_plays_a_sound_and_shakes_the_camera() {
+    let dir = std::env::temp_dir().join(format!("reyvec-cue3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("bell.luau"),
+        r#"
+function on_signal(me, name, from)
+    scene.sound("metal", me.x, me.y, 1.5)
+    scene.shake(0.1, 0.5)
+    scene.burst("wood", me.x, me.y)
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "колокол", material: "м", at: (2.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "bell.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.1);
+    assert!(p.take_cues().is_empty());
+    assert_eq!(p.shake(), 0.0);
+
+    let sys = p.scripts.as_mut().unwrap();
+    let k = sys.by_name("колокол").unwrap();
+    sys.send(k, "бом", "проверка");
+    p.advance(1.0 / 60.0);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let cues = p.take_cues();
+    assert_eq!(
+        cues,
+        vec![crate::GameEvent::Cue {
+            at: [2.0, 1.0],
+            cue: crate::Cue::Metal,
+            power: 1.5,
+            dir: 0.0,
+            sound: true,
+            burst: false,
+        }]
+    );
+    assert!(
+        (p.shake() - 0.1).abs() < 1e-4,
+        "тряска началась: {}",
+        p.shake()
+    );
+    run(&mut p, 0.25);
+    let half = p.shake();
+    assert!(half > 0.03 && half < 0.07, "тряска затухает: {half}");
+    run(&mut p, 0.4);
+    assert_eq!(p.shake(), 0.0);
+    assert!(p.take_cues().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

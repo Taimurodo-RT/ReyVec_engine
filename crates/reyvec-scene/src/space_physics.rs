@@ -83,6 +83,10 @@ pub struct SpacePhysics {
     /// Скрипты Luau предметов (10.4); `None` — в сцене их нет.
     scripts: Option<scripts::ScriptSys>,
     events: Vec<Event3>,
+    /// Звуки из скриптов (С.6в, `scene.sound`), ещё не взятые программой.
+    cues: Vec<crate::GameEvent>,
+    /// Тряска камеры из скрипта (С.6в): размах (м), на сколько секунд и сколько осталось.
+    shake: [f32; 3],
     /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
     flash: Vec<f32>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
@@ -195,6 +199,8 @@ impl SpacePhysics {
             scripts: None,
             flash: Vec::new(),
             events: Vec::new(),
+            cues: Vec::new(),
+            shake: [0.0; 3],
             fixed: 0,
             meshes: 0,
             ground_keys: Vec::new(),
@@ -620,6 +626,7 @@ impl SpacePhysics {
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
+        self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);
         self.water_step(dt);
         self.sheet_input();
@@ -689,6 +696,17 @@ impl SpacePhysics {
     /// Спрятан ли предмет `object`.
     pub fn is_hidden(&self, object: usize) -> bool {
         self.hidden.get(object).copied().unwrap_or(false)
+    }
+
+    /// Тряска камеры сейчас (С.6в): размах в метрах, затухает к концу срока.
+    pub fn shake(&self) -> f32 {
+        let [power, time, left] = self.shake;
+        if time > 0.0 { power * left / time } else { 0.0 }
+    }
+
+    /// Звуки из скриптов с прошлого вызова (С.6в).
+    pub fn take_cues(&mut self) -> Vec<crate::GameEvent> {
+        std::mem::take(&mut self.cues)
     }
 
     /// Номера спрятанных предметов — для кадра ([`reyvec_space::SpaceMotion::hidden`]).

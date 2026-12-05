@@ -26,6 +26,7 @@
 | `--world-file scenes\worlds\sheet-floor.ron` (С.3): герой листа стоит на полу, ступенях, горке и ящике объёма, упирается в его стенки; толкает ящик и бочку 3D, упавший ящик ложится ему на голову; F6 показывает сечение | тесты `world::sheet`, ПК | ✓ тесты; глазами — ждёт ПК |
 | `scene.hide` и `scene.show` в скриптах 3D (С.6а): спрятанный предмет не виден и не твёрдый, сохранение его помнит | тест `a_script_hides_a_shelf_and_the_crate_falls`, ПК | ✓ тест; глазами — ждёт ПК |
 | `scene.ray` в скриптах 3D (С.6б): луч в объёме называет предмет, даёт точку и нормаль | тест `a_script_ray_finds_things_in_the_volume` | ✓ тест |
+| `scene.sound` и `scene.shake` в скриптах 3D (С.6в): звук отклика и тряска камеры 3D | тест `a_script_plays_a_sound_and_shakes_the_camera`, ПК | ✓ тест; на слух и глаз — ждёт ПК |
 | `--msaa off/2/4/8`, `--editor-edges`, `--fill shape/triangles/stencil`, `--zoom` | эталоны `vector-*` | ✓ CI |
 | `--svg <файл>`, `--motif <файл>` | эталоны `svg-msaa4`, `motif-2.5s` | ✓ CI |
 | `--frames <N>`, `--seconds <S>` | CI (окно закрывается само) | ✓ CI |
