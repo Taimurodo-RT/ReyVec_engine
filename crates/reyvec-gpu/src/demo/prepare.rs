@@ -201,13 +201,15 @@ impl Demo {
     /// Что кадру сцены `scene` в момент `time` нужно от игры (шаг Д.7г): хозяин берёт
     /// это у игры ([`crate::GamePort::world`]) и отдаёт в [`Self::prepare`].
     pub fn world_ask(&mut self, scene: DemoScene, time: f32) -> crate::WorldAsk {
-        let level = scene == DemoScene::File && self.level25d.level_view;
+        // Мир с объёмом (С.4): в кадре и лист, и объём — шагают оба.
+        let world = self.world_sheet(scene).is_some();
+        let level = scene == DemoScene::File && self.level25d.level_view && !world;
         crate::WorldAsk {
             time,
             poll: self.loading.is_background(),
-            flat: scene == DemoScene::File,
+            flat: scene == DemoScene::File || world,
             // Пока копит эталон 3D, сцена стоит (то же время берёт и кадр).
-            space_time: (scene == DemoScene::Space && !level)
+            space_time: ((scene == DemoScene::Space && !level) || world)
                 .then(|| self.space3d.path_ref.time(time)),
             freeze_if_idle: false,
         }
@@ -248,16 +250,26 @@ impl Demo {
             let _zone = crate::cpu_zone!("готовое из загрузки");
             self.poll_loading();
         }
+        // Мир с объёмом (С.4): лист рисуется в кадре объёма.
+        let world_sheet = self.world_sheet(scene).cloned();
+        if (scene == DemoScene::File || world_sheet.is_some())
+            && let Some(flat) = flat
+        {
+            self.take_flat(flat, steps, playing);
+        }
         if scene == DemoScene::File {
-            if let Some(flat) = flat {
-                self.take_flat(flat, steps, playing);
-            }
             self.follow_player(time);
         }
+        // Камера мира в сцене «из файла» — у листа; в сцене «3D» — своя, облётом.
+        let world_view = scene == DemoScene::File && world_sheet.is_some();
         // 2.5D-вид (7.9): мир уровня обновлён как обычно, а рисуется он объёмом — дальше
-        // кадр готовится как кадр сцены «3D».
-        let level = scene == DemoScene::File && self.level25d.level_view;
-        let scene = if level { DemoScene::Space } else { scene };
+        // кадр готовится как кадр сцены «3D». Мир с объёмом рисуется так же.
+        let level = scene == DemoScene::File && self.level25d.level_view && world_sheet.is_none();
+        let scene = if level || world_sheet.is_some() {
+            DemoScene::Space
+        } else {
+            scene
+        };
         self.prepare_particles(res, slot, time, scene, aspect);
         // Загрузки прошлого кадра уже выполнены, а их временные буферы могут быть удалены
         // или переписаны: без своей загрузки в этом кадре проход «загрузка фигур» пуст.
@@ -424,6 +436,7 @@ impl Demo {
                     edit(std::sync::Arc::make_mut(&mut self.scene));
                 }
                 self.space3d.space_time = None;
+                self.level25d.level.set_world(None);
                 let (made, inline) = self.level_frame(ctx, res);
                 baked_inline = inline;
                 let mut frame = made.frame;
@@ -463,7 +476,7 @@ impl Demo {
                     }
                     None => self.space3d.space.frame(time),
                 };
-                self.space3d.space_marks = if self.space3d.space_marks_on {
+                self.space3d.space_marks = if self.space3d.space_marks_on && !world_view {
                     let _zone = crate::cpu_zone!("значки над моделями");
                     let aspect = extent.width as f32 / extent.height.max(1) as f32;
                     self.space3d.space_mark_turn = self.space3d.space_mark_turn.wrapping_add(1);
@@ -502,21 +515,55 @@ impl Demo {
                 }
                 frame.hide_from_eye(&hide);
             }
+            // Лист мира с объёмом (С.4) — в кадр объёма, после замен объёма (выдавливания,
+            // сетки «треугольников»): кадр листа собирается как у 2.5D-вида, без своей
+            // стены и земли, и ставится на место листа. Его материалы — после материалов
+            // объёма.
+            let mut world_materials = None;
+            if let Some(sheet) = &world_sheet {
+                let _zone = crate::cpu_zone!("лист в объёме");
+                let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
+                #[cfg(test)]
+                if let Some(edit) = self.level25d.level_edit {
+                    edit(std::sync::Arc::make_mut(&mut self.scene));
+                }
+                self.level25d
+                    .level
+                    .set_world(Some(&self.space3d.space.materials));
+                let (made, inline) = self.level_frame(ctx, res);
+                baked_inline = inline;
+                let lamps =
+                    crate::level3d::lamps(&self.scene, [center[0] as f32, center[1] as f32]);
+                crate::level3d::merge_sheet(&mut frame, made.frame, lamps, sheet);
+                world_materials = Some(made.materials);
+                if world_view {
+                    space_camera = self.world_camera(sheet);
+                }
+            }
+            let world = world_sheet.is_some();
             // Кэш солнца (опыт Р2) — по всему неподвижному, до отсева по взгляду. В режиме
             // «треугольники» у солнца свои карты.
             if !level
                 && shape_places.is_empty()
                 && self.space3d.space_sun_bake != vk::Pipeline::null()
             {
-                space_sun =
-                    self.space3d
-                        .sun_cache
-                        .prepare(ctx, res, &frame, &self.space3d.space.materials);
+                space_sun = self.space3d.sun_cache.prepare(
+                    ctx,
+                    res,
+                    &frame,
+                    world_materials
+                        .as_deref()
+                        .unwrap_or(&self.space3d.space.materials),
+                );
             }
             // Тени из прошлого кадра (опыт Р3): неподвижное сверяется до отсева.
-            let path_on = self.space3d.path_ref.enabled && !level;
-            let reuse_on =
-                self.space3d.shadow_reuse.enabled && !level && shape_places.is_empty() && !path_on;
+            // Опыты эталона и теней из прошлого кадра — без листа: он движется весь.
+            let path_on = self.space3d.path_ref.enabled && !level && !world;
+            let reuse_on = self.space3d.shadow_reuse.enabled
+                && !level
+                && !world
+                && shape_places.is_empty()
+                && !path_on;
             let reuse_still = reuse_on && self.space3d.shadow_reuse.same_still(&frame);
             if !reuse_on {
                 self.space3d.shadow_reuse.forget(res);
@@ -530,7 +577,9 @@ impl Demo {
             };
             // Поле расстояний — только у сцены «3D»: у уровня почти всё движется вместе
             // с камерой и героем, пересчёт стоил бы дороже, чем экономит (7.12).
-            if level {
+            // У мира с листом поля тоже нет: лист в нём — формы, которые движутся с
+            // героем, а поле, не знающее о них, пропускало бы их лучом.
+            if level || world {
                 self.space3d.space_field.skip();
             } else if self.space3d.space_field_bake != vk::Pipeline::null() {
                 // Поле — по всем предметам, до отсева по взгляду.
@@ -552,8 +601,9 @@ impl Demo {
             let ray_extent = self.space3d.space_scale.apply(extent);
             let ray_aspect = ray_extent.width as f32 / ray_extent.height.max(1) as f32;
             let view_proj = space_camera.view_proj(ray_aspect);
-            let materials = level_materials
+            let materials = world_materials
                 .as_deref()
+                .or(level_materials.as_deref())
                 .unwrap_or(&self.space3d.space.materials);
             // Большой мир (в прошлом кадре у сетки отсева была мелкая сетка, 8.10б) по
             // взгляду не отсеивается: сетке всё равно, сколько предметов за кадром, а
@@ -609,6 +659,7 @@ impl Demo {
                 self.space3d.path_ref.forget(res);
                 if self.space3d.path_ref.live
                     && !level
+                    && !world
                     && self.space3d.space_restir != vk::Pipeline::null()
                     && self.space3d.space_denoise != vk::Pipeline::null()
                 {
