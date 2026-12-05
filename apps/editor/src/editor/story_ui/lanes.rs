@@ -178,7 +178,8 @@ pub(super) fn lanes(s: &Story, scripts: &[Script], qid: &str) -> Lanes {
         }
     }
     // Тупики.
-    if out.starters.is_empty() {
+    // Задание с `start_on` начинает сам движок по событию сцены.
+    if out.starters.is_empty() && q.start_on.is_none() {
         out.start_problem = Some("Задание никто не даёт (нет quest.start)".into());
     }
     for (i, st) in q.stages.iter().enumerate() {
@@ -189,10 +190,13 @@ pub(super) fn lanes(s: &Story, scripts: &[Script], qid: &str) -> Lanes {
                 .problems
                 .push("Сюда не дойти: ни одна стадия не ведёт сюда".into());
         }
+        // Цель с `on` засчитывает сама сцена по сигналу предмета (9.14).
         let unclaimed: Vec<String> = out.lanes[i]
             .goals
             .iter()
-            .filter(|(_, _, srcs)| srcs.is_empty())
+            .zip(&st.goals)
+            .filter(|((_, _, srcs), g)| srcs.is_empty() && g.on.is_none())
+            .map(|(goal, _)| goal)
             .map(|(text, _, _)| format!("Цель «{text}» никто не засчитывает"))
             .collect();
         out.lanes[i].problems.extend(unclaimed);

@@ -377,6 +377,8 @@ impl StoryUi {
         self.favorites = tree::load_favorites(&dir);
         self.story = story;
         self.problems = problems;
+        let smart = self.smart_problems();
+        self.problems.extend(smart);
         self.notes_undo.clear();
         self.dirty.clear();
         self.conflict = false;
@@ -576,6 +578,45 @@ impl StoryUi {
         }
         self.rewatch();
         self.problems = reyvec_story::check::check(&mut self.story);
+        let smart = self.smart_problems();
+        self.problems.extend(smart);
+    }
+
+    /// Умная проверка (Сю.15) поверх обычной: карточки, до которых не дойти, разговоры
+    /// без конца, условия на переменные, которые никто не меняет (скрипты проекта тоже
+    /// считаются), тупики заданий с дорожек (Сх.2). Всё — предупреждения.
+    fn smart_problems(&mut self) -> Vec<Problem> {
+        if self.scripts_at == f64::NEG_INFINITY {
+            self.reload_scripts(self.now);
+        }
+        let mut outside = reyvec_story::check::Outside::default();
+        for (_, text) in &self.scripts {
+            if !text.contains("story.set") {
+                continue;
+            }
+            for var in self.story.vars.keys() {
+                let set = reyvec_story::rename::luau_lines(text, Kind::Var, var)
+                    .iter()
+                    .any(|(_, line)| !line.starts_with("--") && line.contains("story.set("));
+                if set {
+                    outside.writes.insert(var.clone());
+                }
+            }
+        }
+        let mut out = reyvec_story::check::deep(&self.story, &outside);
+        for qid in self.story.quests.keys() {
+            let file = file_of(&self.story, &Item::Quest(qid.clone()));
+            let l = lanes::lanes(&self.story, &self.scripts, qid);
+            if let Some(p) = &l.start_problem {
+                out.push(Problem::warning(&file, "", p.clone()));
+            }
+            for lane in &l.lanes {
+                for p in &lane.problems {
+                    out.push(Problem::warning(&file, &lane.stage, p.clone()));
+                }
+            }
+        }
+        out
     }
 
     fn reload_scripts(&mut self, now: f64) {
@@ -3708,6 +3749,23 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
 
+    /// Умная проверка (Сю.15) на примере движка вместе с его скриптами и сценами: цели
+    /// «Двое за дверью» засчитывает сцена, руду — скрипт. Остаётся одна настоящая дыра
+    /// примера: стадию «zhdat» задания «Меч для героя» никто не завершает, и меч герой так
+    /// и не получает (как её закрыть — решает автор).
+    #[test]
+    fn smart_check_of_engine_example() {
+        let mut ui = StoryUi::default();
+        ui.sync(Some(&example_dir()));
+        let smart: Vec<_> = ui
+            .problems
+            .iter()
+            .filter(|p| p.warning)
+            .map(|p| (p.file.as_str(), p.place.as_str()))
+            .collect();
+        assert_eq!(smart, [("quests/mech.ron", "zhdat")], "{:#?}", ui.problems);
+    }
+
     #[test]
     fn backlinks_of_example() {
         let (s, problems) = Story::from_texts(reyvec_story::EXAMPLE);
@@ -3810,7 +3868,11 @@ mod tests {
         ui.save_dirty();
         let mut again = StoryUi::default();
         again.sync(Some(&tmp));
-        assert!(again.problems.is_empty(), "{:?}", again.problems);
+        assert!(
+            !again.problems.iter().any(|p| !p.warning),
+            "{:?}",
+            again.problems
+        );
         assert_eq!(
             again.story.lang["de"]["kuznec.privet.vopros"],
             "Was brauchst du?"
@@ -3837,7 +3899,7 @@ mod tests {
         assert!(src.exists());
         let mut ui = StoryUi::default();
         ui.sync(Some(&tmp));
-        assert!(ui.problems.is_empty(), "{:?}", ui.problems);
+        assert!(!ui.problems.iter().any(|p| !p.warning), "{:?}", ui.problems);
         assert_eq!(ui.current(), Some(Item::Dialog("kuznec.privet".into())));
         ui.story.characters.get_mut("kuznec").unwrap().about = "Новый характер".into();
         ui.story
@@ -3851,7 +3913,11 @@ mod tests {
         // Перечитали с диска — правки на месте, проблем нет.
         let mut again = StoryUi::default();
         again.sync(Some(&tmp));
-        assert!(again.problems.is_empty(), "{:?}", again.problems);
+        assert!(
+            !again.problems.iter().any(|p| !p.warning),
+            "{:?}",
+            again.problems
+        );
         assert_eq!(again.story.characters["kuznec"].about, "Новый характер");
         assert_eq!(again.story.vars["derevnya.sgorela"], Value::Bool(false));
         assert!(again.story.quests.contains_key("novoe_zadanie"));
@@ -4078,7 +4144,11 @@ mod tests {
         ui.rename(Kind::Var, "hero.ruda", "hero.kuski_rudy");
         let mut again = StoryUi::default();
         again.sync(Some(&tmp));
-        assert!(again.problems.is_empty(), "{:?}", again.problems);
+        assert!(
+            !again.problems.iter().any(|p| !p.warning),
+            "{:?}",
+            again.problems
+        );
         assert!(again.story.lang["en"].contains_key("kuznec.ruda_prinesena.nachalo"));
         assert!(again.story.vars.contains_key("hero.kuski_rudy"));
         let _ = std::fs::remove_dir_all(&tmp);
