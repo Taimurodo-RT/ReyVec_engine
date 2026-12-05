@@ -18,6 +18,7 @@ use super::script_api::set_prop;
 use super::signals::{Checkpoint, Counter, Door, Mover, Timer};
 use super::*;
 use crate::Prop;
+use crate::PropScript as _;
 use reyvec_script::lock_story;
 
 /// Номер предмета по порядку сборки мира.
