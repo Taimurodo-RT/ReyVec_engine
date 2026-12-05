@@ -1,0 +1,15 @@
+// Образец вида блока «Здоровье и защита» (Д.11, Бл.2).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Блок: Здоровье и защита",
+    note: "Вид блока персонажа: сколько выдерживает и от чего защищён.",
+    columns: [
+        (id: "zdorovie", title: "Здоровье", kind: Int(min: 1)),
+        (id: "bronya", title: "Броня", kind: Int(min: 0)),
+        (id: "ogon", title: "Стойкость к огню", kind: Float(min: 0, max: 1)),
+        (id: "yad", title: "Стойкость к яду", kind: Float(min: 0, max: 1)),
+        (id: "smert", title: "При смерти", kind: Choice(["ischezaet", "padaet", "vozrozhdaetsya"])),
+    ],
+    rows: [],
+)

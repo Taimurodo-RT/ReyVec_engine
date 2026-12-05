@@ -27,6 +27,77 @@ use super::history::Steps;
 use super::link::{At, Link};
 use super::theme::*;
 
+/// Образец новой таблицы (Д.11): «+ таблица» → «Еда», «Оружие»… Виды блоков (Бл.2)
+/// ложатся в `data/bloki/`.
+struct Obrazec {
+    title: &'static str,
+    hint: &'static str,
+    /// Имя в коде новой таблицы (если занято — `_2`, `_3`…).
+    id: &'static str,
+    /// Папка внутри `data/`: `""` или `"bloki/"`.
+    folder: &'static str,
+    text: &'static str,
+}
+
+const OBRAZCY: &[Obrazec] = &[
+    Obrazec {
+        title: "Еда",
+        hint: "Лечит, сытость, цена, значок",
+        id: "eda",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/eda.ron"),
+    },
+    Obrazec {
+        title: "Оружие",
+        hint: "Урон, ударов в секунду, дальность, вид, цена",
+        id: "oruzhie",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/oruzhie.ron"),
+    },
+    Obrazec {
+        title: "Враги",
+        hint: "Здоровье, урон, скорость, поведение, добыча, опыт",
+        id: "vragi",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/vragi.ron"),
+    },
+    Obrazec {
+        title: "Добыча",
+        hint: "Наборы предметов с шансом выпасть",
+        id: "dobycha",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/dobycha.ron"),
+    },
+    Obrazec {
+        title: "Здоровье и защита",
+        hint: "Здоровье, броня, стойкость к огню и яду, что при смерти",
+        id: "zdorovie",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-zdorovie.ron"),
+    },
+    Obrazec {
+        title: "Бой",
+        hint: "Оружие, дальность, перезарядка, умения",
+        id: "boy",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-boy.ron"),
+    },
+    Obrazec {
+        title: "Инвентарь",
+        hint: "Что с собой, в руках, надето, деньги",
+        id: "inventar",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-inventar.ron"),
+    },
+    Obrazec {
+        title: "Рост",
+        hint: "Уровень, опыт, формула опыта до следующего уровня",
+        id: "rost",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-rost.ron"),
+    },
+];
+
 /// Ширина левой и правой панелей.
 const SIDEBAR: f32 = 260.0;
 const RIGHTBAR: f32 = 320.0;
@@ -403,20 +474,39 @@ impl DataUi {
 
     /// Новая таблица с именем, которого ещё нет.
     fn create(&mut self) {
+        self.add_table("novaya_tablica", "", Table::new("Новая таблица"));
+    }
+
+    /// Новая таблица по образцу (Д.11): `OBRAZCY[i]`.
+    fn create_from(&mut self, i: usize) {
+        let Some(o) = OBRAZCY.get(i) else {
+            return;
+        };
+        match reyvec_data::parse_table(o.text) {
+            Ok(t) => self.add_table(o.id, o.folder, t),
+            Err(e) => self.out.push(DataOut::Log(
+                BAD,
+                format!("Образец «{}» не читается: {e}", o.title),
+            )),
+        }
+    }
+
+    /// Положить таблицу в `data/<папка>/<имя>.ron` со свободным именем и открыть её.
+    fn add_table(&mut self, base: &str, folder: &str, t: Table) {
         let id = (1..)
             .map(|n| {
                 if n == 1 {
-                    "novaya_tablica".to_string()
+                    base.to_string()
                 } else {
-                    format!("novaya_tablica_{n}")
+                    format!("{base}_{n}")
                 }
             })
             .find(|id| !self.data.tables.contains_key(id))
             .unwrap_or_default();
+        self.data.tables.insert(id.clone(), t);
         self.data
-            .tables
-            .insert(id.clone(), Table::new("Новая таблица"));
-        self.data.files.insert(id.clone(), format!("{id}.ron"));
+            .files
+            .insert(id.clone(), format!("{folder}{id}.ron"));
         self.edited(&id, 0.0);
         self.save_dirty();
         self.show(&id);
@@ -870,6 +960,7 @@ impl DataUi {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let mut create = false;
+        let mut from = None;
         ui.horizontal(|ui| {
             ui.add_space(GAP_S);
             ui.label(
@@ -879,9 +970,35 @@ impl DataUi {
                     .strong(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Справа налево: «▾» с образцами стоит правее «+ таблица».
+                ui.menu_button("▾", |ui| {
+                    ui.label(
+                        RichText::new("Таблица по образцу")
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                    );
+                    let mut blocks = false;
+                    for (i, o) in OBRAZCY.iter().enumerate() {
+                        if !o.folder.is_empty() && !blocks {
+                            blocks = true;
+                            ui.separator();
+                            ui.label(
+                                RichText::new("Вид блока персонажа")
+                                    .color(MUTED)
+                                    .size(FONT_SMALL),
+                            );
+                        }
+                        if ui.button(o.title).on_hover_text(o.hint).clicked() {
+                            from = Some(i);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Новая таблица по образцу: еда, оружие, враги, добыча, блоки RPG");
                 if ui
                     .button("+ таблица")
-                    .on_hover_text("Новая таблица в папке data")
+                    .on_hover_text("Новая пустая таблица в папке data")
                     .clicked()
                 {
                     create = true;
@@ -979,6 +1096,9 @@ impl DataUi {
             });
         if ui.ctx().will_discard() {
             return;
+        }
+        if let Some(i) = from {
+            self.create_from(i);
         }
         if create {
             self.create();
@@ -1915,6 +2035,32 @@ mod tests {
         assert_eq!(table_label(&before, &after), "удаление строк: 2");
         d.show("predmety");
         assert!(d.sheet.selected.is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.11: все образцы читаются и проходят проверку, таблица по образцу ложится в свою
+    /// папку со свободным именем, вид блока — в `data/bloki`.
+    #[test]
+    fn templates_parse_and_land_in_their_folders() {
+        for o in OBRAZCY {
+            let t = reyvec_data::parse_table(o.text)
+                .unwrap_or_else(|e| panic!("образец «{}»: {e}", o.title));
+            assert!(!t.columns.is_empty(), "{}", o.title);
+            let (_, problems) = Data::from_texts(&[("x.ron", o.text)]);
+            assert!(problems.is_empty(), "«{}»: {problems:?}", o.title);
+        }
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        let eda = OBRAZCY.iter().position(|o| o.id == "eda").unwrap();
+        d.create_from(eda);
+        assert_eq!(d.open.as_deref(), Some("eda_2"), "«eda» уже есть в примере");
+        assert!(tmp.join("data/eda_2.ron").is_file());
+        let boy = OBRAZCY.iter().position(|o| o.id == "boy").unwrap();
+        d.create_from(boy);
+        assert!(tmp.join("data/bloki/boy.ron").is_file());
+        d.reload();
+        assert!(d.data.tables.contains_key("boy"), "перечитывается из bloki");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

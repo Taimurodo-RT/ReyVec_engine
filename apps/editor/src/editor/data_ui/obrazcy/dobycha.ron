@@ -1,0 +1,18 @@
+// Образец «Добыча» (Д.11): наборы того, что выпадает, с шансами.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Добыча",
+    note: "Что выпадает: строка — набор, внутри — предметы с шансом от 0 до 1.",
+    columns: [
+        (id: "name", title: "Название", kind: Text),
+        (id: "spisok", title: "Что выпадает", kind: List([
+            (id: "chto", title: "Что", kind: Text, note: "Имя строки таблицы предметов"),
+            (id: "shans", title: "Шанс", kind: Float(min: 0, max: 1)),
+            (id: "skolko", title: "Сколько", kind: Int(min: 1)),
+        ])),
+    ],
+    rows: [
+        (id: "volk", values: {"name": "С волка", "spisok": [{"chto": "shkura", "shans": 0.5, "skolko": 1}]}),
+    ],
+)

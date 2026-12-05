@@ -1,0 +1,19 @@
+// Образец «Враги» (Д.11): здоровье, урон, поведение, что выпадает.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Враги",
+    note: "Кто нападает на героя. Добыча — имя строки таблицы добычи.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "zdorovie", title: "Здоровье", kind: Int(min: 1)),
+        (id: "uron", title: "Урон", kind: Int(min: 0)),
+        (id: "skorost", title: "Скорость, м/с", kind: Float(min: 0)),
+        (id: "povedenie", title: "Поведение", kind: Choice(["spokoyny", "truslivy", "zloy"])),
+        (id: "dobycha", title: "Добыча", kind: Text, note: "Имя строки таблицы добычи"),
+        (id: "opyt", title: "Опыт за победу", kind: Int(min: 0)),
+    ],
+    rows: [
+        (id: "volk", values: {"name": "Волк", "zdorovie": 30, "uron": 5, "skorost": 4.0, "povedenie": "zloy", "opyt": 10}),
+    ],
+)
