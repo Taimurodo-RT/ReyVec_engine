@@ -24,7 +24,7 @@ mod stats;
 pub use events::EventCursor;
 pub use geom::{Aabb, Collider, Obstacle, ObstacleShape};
 pub use input::{Action, GAME_ACTIONS};
-pub use logic::{Signal, WireAction, split_name};
+pub use logic::{ButtonMode, SPACE_NAME, Signal, WireAction, split_name};
 pub use place::{Place3, SHEET_SCALE, Sheet};
 pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{

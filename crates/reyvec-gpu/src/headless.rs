@@ -448,6 +448,8 @@ fn render(
             if let Some(space) = game.space_load(text, dir) {
                 demo.set_space(space);
             }
+            // Мир с объёмом и листом (С.4): лист — в кадре объёма.
+            demo.set_world_sheet(game.sheet());
             if let Some(play) = play {
                 demo.set_fountain(play.fountain);
                 game.set_play(reyvec_frame::PlayScript {

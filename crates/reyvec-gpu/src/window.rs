@@ -888,6 +888,22 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(Demo::level_view)
     }
 
+    /// Мир с объёмом и листом (С.4): где лист стоит в объёме (`None` — обычные сцены).
+    /// Сцена «из файла» тогда рисует лист в кадре объёма, F2 меняет плоский вид на
+    /// объёмный.
+    pub fn set_world_sheet(&mut self, sheet: Option<reyvec_frame::Sheet>) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.set_world_sheet(sheet);
+        }
+    }
+
+    /// Открыт мир с объёмом и листом (С.4).
+    pub fn world_view(&self) -> bool {
+        self.demo
+            .as_ref()
+            .is_some_and(|d| d.world_sheet(crate::DemoScene::File).is_some())
+    }
+
     /// Облёт 2.5D-вида мышью: ещё `yaw` градусов влево-вправо и `pitch` вверх-вниз.
     pub fn orbit_level(&mut self, yaw: f32, pitch: f32) {
         if let Some(demo) = self.demo.as_mut() {

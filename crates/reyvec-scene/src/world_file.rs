@@ -148,6 +148,11 @@ impl WorldFile {
                     "{label}: в имени нельзя «/» — так зовут предметы листа (лист/предмет)"
                 ));
             }
+            if s.name == reyvec_frame::SPACE_NAME {
+                return Err(format!(
+                    "{label}: так зовут объём в проводах (объём/предмет), дайте листу другое имя"
+                ));
+            }
             if self.sheets[..i].iter().any(|o| o.name == s.name) {
                 return Err(format!("{label}: листов с таким именем несколько"));
             }
@@ -215,6 +220,7 @@ mod tests {
         assert!(bad("").contains("нет ни объёма"));
         assert!(bad(r#"sheets: [(name: "", file: "a.ron")]"#).contains("нужно имя"));
         assert!(bad(r#"sheets: [(name: "а/б", file: "a.ron")]"#).contains("нельзя «/»"));
+        assert!(bad(r#"sheets: [(name: "объём", file: "a.ron")]"#).contains("так зовут объём"));
         assert!(
             bad(r#"sheets: [(name: "а", file: "a.ron"), (name: "а", file: "b.ron")]"#)
                 .contains("несколько")

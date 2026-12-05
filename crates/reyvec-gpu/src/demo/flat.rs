@@ -237,6 +237,12 @@ impl Demo {
     /// его камеру на передней плоскости твёрдого. `None` — позади камеры.
     pub fn level_point(&self, at: [f32; 2], aspect: f32) -> Option<[f32; 2]> {
         let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
+        // Мир с объёмом (С.4): точка листа в объёме через камеру мира.
+        if let Some(sheet) = self.world_sheet(DemoScene::File) {
+            let cam = self.world_camera(sheet);
+            let p = cam.project(crate::level3d::sheet_point(sheet, at), aspect)?;
+            return Some([p.x, p.y]);
+        }
         if self.level25d.level_view {
             let s = crate::level3d::LEVEL_SCALE;
             let cam = crate::level3d::camera(
