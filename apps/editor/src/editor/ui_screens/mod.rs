@@ -55,6 +55,7 @@ pub(crate) mod debug;
 mod dialogs;
 mod edit;
 mod files;
+mod langs;
 mod live;
 mod logic;
 mod panels;
@@ -394,6 +395,8 @@ pub(crate) struct UiScreens {
     scripts: Option<live::LiveScripts>,
     /// «Сделать стилем…» (И.13д): набираемое имя нового стиля.
     style_name: Option<String>,
+    /// «Сделать переводимым…» (И.13е): набираемый ключ.
+    tr_key: Option<String>,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).

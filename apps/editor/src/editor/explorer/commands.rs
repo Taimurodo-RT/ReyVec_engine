@@ -152,6 +152,9 @@ impl Explorer {
             self.open_item(&item.path);
             ui.close();
         }
+        if item.folder {
+            self.pin_menu_item(ui, &item.path);
+        }
         if !item.folder
             && self.open_kind(&item.path) != OpenKind::System
             && ui

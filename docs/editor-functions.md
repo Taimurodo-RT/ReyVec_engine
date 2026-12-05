@@ -71,6 +71,7 @@
 | Лист персонажа: инициалы, отношения, цвета мест | `initials_and_tagline`, `relation_words_and_place_colors` |
 | Свободные заметки (Сю.14): создать, писать, ссылки `[[…]]`, переименовать с правкой ссылок, ссылка в никуда создаёт заметку, удалить; «Правка» и «Чтение» | `notes_are_created_written_renamed_and_drawn`, `typed_link_is_completed`, `candidates_after_brackets`, `highlight_keeps_every_letter`, `example_note_links_resolve`, `renames_fix_links_in_notes` |
 | Умная проверка (Сю.15): карточки, до которых не дойти, разговоры без конца, условия на переменные, которые никто не меняет (и скрипты), тупики заданий; на примере — одна настоящая дыра | `dead_cards_loops_and_frozen_vars`, `example_has_no_deep_problems`, `smart_check_of_engine_example` |
+| Места (Сю.16): раздел «Места», список места в распорядке, цвет места на полосе дня, «Кто здесь бывает», опечатка места в проверке, переименование правит распорядки | `places_are_drawn_created_and_renamed`, `hours_at_a_place_go_round_the_clock`, `locations_typos_and_rename`, `relation_words_and_place_colors` |
 
 ## «Интерфейс»
 
@@ -86,6 +87,7 @@
 | Правка свойств пишет файл строками, «Отменить» с подписью («свойство «font»», «текст») | `edits_go_into_the_file_line_by_line_and_undo` |
 | «Стиль» разделами: обводка, тень, свечение, градиент, место у родителя — по модификатору в файле | `style_sections_write_modifiers` |
 | Тема и стили: переменные темы правятся с комментариями, правила стилей находятся, «Сделать стилем» — та же картинка, Ctrl+Z одним шагом | `theme_vars_are_found_and_set_keeping_comments`, `engine_theme_and_styles_are_read`, `make_style_moves_look_and_keeps_the_picture`, `make_style_with_the_mouse` |
+| Переводы: слово языка правится и дописывается, файлы языков движка читаются после правки, «Сделать переводимым» мышью | `lang_values_are_read_changed_and_added`, `engine_lang_files_take_a_new_key`, `text_is_made_translatable_with_the_mouse` |
 | Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
@@ -124,6 +126,7 @@
 | Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
 | Файлы из Windows перетаскиванием: копия в открытую папку (из корня — в `assets`), выбраны, MP3/FLAC и большие или редкие картинки — сразу окно «Конвертировать…», Ctrl+Z уносит | `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
 | Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
+| «Быстрый доступ»: закреплённые папки и недавние файлы в `.dostup.ron`, переименование ведёт запись | `quick_access_remembers_pins_and_recent_and_follows_renames`, `moves_carry_pins_and_recent_including_inside_folders` |
 | Быстрый просмотр по пробелу: картинка, рисунок, звук с волной и прослушиванием, шрифт, текст, модель; стрелки ведут просмотр, Esc и пробел закрывают, Enter открывает | `space_looks_arrows_follow_and_esc_closes`, `pictures_svg_fonts_text_and_sound_load`, `mono_goes_to_both_ears_and_stops_at_the_end`, `half_rate_file_is_stretched_between_samples` |
 
 ## «Логика»

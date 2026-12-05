@@ -7,6 +7,9 @@ impl Explorer {
         if path.is_dir() {
             return self.go(path.to_path_buf());
         }
+        if let Some(project) = self.project.clone() {
+            self.quick.opened(&project, path);
+        }
         // Какая вкладка покажет файл, решает каркас (К.4): проводник только отдаёт ссылку.
         let out = Out::Go(Link::file(path));
         self.out.push(out);

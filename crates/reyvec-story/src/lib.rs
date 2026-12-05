@@ -8,6 +8,7 @@
 //!   characters/*.ron       персонажи: имя, характер, настройки реплик по умолчанию
 //!   dialogs/*.ron          диалоги: карточки (реплика, развилка, событие, …) и стрелки
 //!   quests/*.ron           задания: стадии, цели, записи журнала
+//!   places/*.ron           места: куда ходят персонажи по распорядку дня
 //!   lang/<язык>.ron        переводы: ключ реплики → текст
 //!   notes/*.md             свободные заметки автора со ссылками [[…]] (игра не читает)
 //! ```
@@ -34,7 +35,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 pub use check::Problem;
-pub use format::{Character, Dialog, LineSettings, Node, Quest, SceneEvent, Value, VarsFile, View};
+pub use format::{
+    Character, Dialog, LineSettings, Location, Node, Quest, SceneEvent, Value, VarsFile, View,
+};
 pub use play::{Generated, Shown, ShownChoice, Step, Talk};
 pub use quest::{QuestState, Status};
 
@@ -79,6 +82,18 @@ pub const EXAMPLE: &[(&str, &str)] = &[
     ),
     ("lang/en.ron", include_str!("../../../story/lang/en.ron")),
     (
+        "places/kuznya.ron",
+        include_str!("../../../story/places/kuznya.ron"),
+    ),
+    (
+        "places/ploshad.ron",
+        include_str!("../../../story/places/ploshad.ron"),
+    ),
+    (
+        "places/dom.ron",
+        include_str!("../../../story/places/dom.ron"),
+    ),
+    (
         "notes/Кузня.md",
         include_str!("../../../story/notes/Кузня.md"),
     ),
@@ -91,6 +106,8 @@ pub struct Story {
     pub characters: BTreeMap<String, Character>,
     pub dialogs: BTreeMap<String, Dialog>,
     pub quests: BTreeMap<String, Quest>,
+    /// Места (Сю.16).
+    pub locations: BTreeMap<String, Location>,
     /// Язык → ключ → текст.
     pub lang: BTreeMap<String, HashMap<String, String>>,
     /// Свободные заметки (Сю.14): имя → текст. Игра их не читает.
@@ -155,6 +172,7 @@ impl Story {
             ("characters", "ron"),
             ("dialogs", "ron"),
             ("quests", "ron"),
+            ("places", "ron"),
             ("lang", "ron"),
             (pages::DIR, pages::EXT),
         ] {
@@ -216,6 +234,14 @@ impl Story {
                 self.files.insert(format!("q:{}", q.id), path.into());
                 if self.quests.insert(q.id.clone(), q).is_some() {
                     return Err("задание с таким именем уже есть".into());
+                }
+            }
+            "places" => {
+                let l: Location = format::parse(text)?;
+                expect_format(&l.format, "reyvec-place")?;
+                self.files.insert(format!("m:{}", l.id), path.into());
+                if self.locations.insert(l.id.clone(), l).is_some() {
+                    return Err("место с таким именем уже есть".into());
                 }
             }
             "lang" => {

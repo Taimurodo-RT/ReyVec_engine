@@ -39,6 +39,7 @@ mod marks;
 mod nav;
 mod ops;
 mod player;
+mod quick;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -245,6 +246,8 @@ pub(crate) struct Explorer {
     look: look::Look,
     /// Фильтр по виду, метке и дате (А.5).
     filter: filter::Filter,
+    /// Закреплённые папки и недавние файлы (А.6).
+    quick: quick::Quick,
 }
 
 impl Explorer {
@@ -261,7 +264,12 @@ impl Explorer {
             .flat_map(|p| ROOTS.map(|r| p.join(r)))
             .chain(project.clone())
             .collect();
+        let quick = project
+            .as_deref()
+            .map(quick::Quick::load)
+            .unwrap_or_default();
         Self {
+            quick,
             thumbs: Thumbs::new(project.as_deref()),
             project,
             dir,
@@ -422,6 +430,7 @@ impl Explorer {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
+                        self.quick_tree(ui);
                         if let Some(root) = self.project.clone() {
                             self.tree_row(ui, &root, 0, busy);
                         }

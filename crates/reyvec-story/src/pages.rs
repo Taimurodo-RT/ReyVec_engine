@@ -1,7 +1,7 @@
 //! Свободные заметки (Сю.14), как в Obsidian: `story/notes/<имя>.md` — обычный текст с
 //! заголовками, списками и ссылками `[[имя]]`. Игра их не читает: это записи автора о мире,
-//! истории, местах и замыслах. Ссылка ведёт на другую заметку, персонажа, диалог или
-//! задание; `[[kuznec|Кузнец]]` — ссылка с подписью, `[[Кузня#Утро]]` — к заголовку.
+//! истории, местах и замыслах. Ссылка ведёт на другую заметку, персонажа, диалог,
+//! задание или место; `[[kuznec|Кузнец]]` — ссылка с подписью, `[[Кузня#Утро]]` — к заголовку.
 //!
 //! Имя заметки — имя её файла: любые буквы (и кириллица), без знаков, которые Windows не
 //! пускает в имена файлов, и без `[ ] # | ^`, которые значат что-то в ссылке.
@@ -43,6 +43,7 @@ pub enum Target {
     Character(String),
     Dialog(String),
     Quest(String),
+    Location(String),
 }
 
 /// Все ссылки `[[…]]` текста по порядку. Ссылка не переходит на новую строку.
@@ -203,6 +204,9 @@ impl Story {
         if self.quests.contains_key(t) {
             return Some(Target::Quest(t.into()));
         }
+        if self.locations.contains_key(t) {
+            return Some(Target::Location(t.into()));
+        }
         if let Some(c) = self.characters.values().find(|c| same(&c.name, t)) {
             return Some(Target::Character(c.id.clone()));
         }
@@ -219,6 +223,9 @@ impl Story {
             .find(|q| !q.title.is_empty() && same(&q.title, t))
         {
             return Some(Target::Quest(q.id.clone()));
+        }
+        if let Some(l) = self.locations.values().find(|l| same(&l.name, t)) {
+            return Some(Target::Location(l.id.clone()));
         }
         None
     }

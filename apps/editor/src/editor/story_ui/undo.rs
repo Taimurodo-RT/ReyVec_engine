@@ -22,6 +22,7 @@ enum Snap {
     Character(Character),
     Quest(Quest),
     Page(String),
+    Location(reyvec_story::Location),
 }
 
 fn snap(story: &Story, item: &Item) -> Option<Snap> {
@@ -30,6 +31,7 @@ fn snap(story: &Story, item: &Item) -> Option<Snap> {
         Item::Character(id) => story.characters.get(id).cloned().map(Snap::Character),
         Item::Quest(id) => story.quests.get(id).cloned().map(Snap::Quest),
         Item::Page(n) => story.pages.get(n).cloned().map(Snap::Page),
+        Item::Location(id) => story.locations.get(id).cloned().map(Snap::Location),
         Item::Dialog(_) | Item::Lang(_) => None,
     }
 }
@@ -45,6 +47,9 @@ fn put(story: &mut Story, item: &Item, s: Snap) {
         }
         (Item::Page(n), Snap::Page(t)) => {
             story.pages.insert(n.clone(), t);
+        }
+        (Item::Location(id), Snap::Location(l)) => {
+            story.locations.insert(id.clone(), l);
         }
         _ => {}
     }
@@ -64,7 +69,7 @@ impl NoteUndo {
     pub(super) fn covers(item: &Item) -> bool {
         matches!(
             item,
-            Item::Vars | Item::Character(_) | Item::Quest(_) | Item::Page(_)
+            Item::Vars | Item::Character(_) | Item::Quest(_) | Item::Page(_) | Item::Location(_)
         )
     }
 
