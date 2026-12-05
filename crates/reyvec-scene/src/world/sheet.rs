@@ -26,6 +26,19 @@ struct LinkState {
     still_gen: u64,
     /// Тела объёма на последнем шаге его физики.
     moving: Arc<Vec<SectionPiece>>,
+    /// Прямоугольники героев листа (единицы листа) на последнем шаге листа: в объёме они
+    /// стоят пластинами (С.3в).
+    heroes: Vec<Aabb>,
+    /// Толчки героев: кусок тела объёма и скорость вдоль листа (единицы в секунду), по
+    /// одному на шаг листа.
+    pushes: Vec<(u64, f64)>,
+}
+
+/// Что лист отдаёт объёму за шаги с прошлого раза (С.3в).
+#[derive(Default)]
+pub struct SheetInput {
+    pub heroes: Vec<Aabb>,
+    pub pushes: Vec<(u64, f64)>,
 }
 
 /// Связь листа и объёма: общая у мира листа и физики объёма.
@@ -60,6 +73,25 @@ impl SheetLink {
     /// Сечение тел объёма на этот шаг.
     pub fn set_moving(&self, pieces: Vec<SectionPiece>) {
         self.lock().moving = Arc::new(pieces);
+    }
+
+    /// Герои листа на этом шаге.
+    pub fn set_heroes(&self, heroes: Vec<Aabb>) {
+        self.lock().heroes = heroes;
+    }
+
+    /// Герой толкает кусок тела объёма `key` со скоростью `speed` вдоль листа.
+    pub fn push(&self, key: u64, speed: f64) {
+        self.lock().pushes.push((key, speed));
+    }
+
+    /// Для объёма: где герои и накопленные толчки (толчки забираются).
+    pub fn take_input(&self) -> SheetInput {
+        let mut s = self.lock();
+        SheetInput {
+            heroes: s.heroes.clone(),
+            pushes: std::mem::take(&mut s.pushes),
+        }
     }
 
     fn read(&self) -> (u64, Arc<Vec<SectionPiece>>, Arc<Vec<SectionPiece>>) {
@@ -120,6 +152,8 @@ pub(super) fn sheet_solids(mut res: ResMut<SheetRes>, mut solids: ResMut<Solids>
     let mut last = HashMap::with_capacity(moving.len());
     for p in moving.iter() {
         let mut s = surface(p);
+        // Тело объёма толкается, как тело листа: упёршийся герой идёт с ним (С.3в).
+        s.pushable = p.pushable;
         if let Some(before) = res.last.get(&p.key) {
             s.moved = [p.at[0] - before[0], p.at[1] - before[1]];
         }
@@ -127,6 +161,27 @@ pub(super) fn sheet_solids(mut res: ResMut<SheetRes>, mut solids: ResMut<Solids>
         add(s, true);
     }
     res.last = last;
+}
+
+/// Толчки героев по кускам тел объёма уходят объёму (С.3в), а где герои — ему же: там
+/// они стоят пластинами. Идёт сразу после шага героев ([`play`]).
+pub(super) fn sheet_pushes(
+    res: Res<SheetRes>,
+    mut phys: ResMut<PhysicsRes>,
+    players: Query<&Player>,
+) {
+    let Some(link) = &res.link else {
+        return;
+    };
+    phys.pushes.retain(|&(id, speed)| {
+        if (SHEET_IDS..PLATFORM_IDS).contains(&id) {
+            link.push(id - SHEET_IDS, speed);
+            false
+        } else {
+            true
+        }
+    });
+    link.set_heroes(players.iter().map(|p| p.body.bounds(&p.tuning)).collect());
 }
 
 impl SceneWorld {
@@ -147,6 +202,11 @@ mod tests {
     /// Уровень-пример `scenes/worlds/sheet-floor.ron`: мир листа и физика объёма,
     /// связанные, как их связывает [`crate::Game`].
     fn example() -> (SceneWorld, SpacePhysics) {
+        let (w, p, _) = example_linked();
+        (w, p)
+    }
+
+    fn example_linked() -> (SceneWorld, SpacePhysics, SheetLink) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
         let text = std::fs::read_to_string(dir.join("sheet-floor.ron")).unwrap();
         let level = WorldFile::parse_in(&text, Some(&dir)).unwrap();
@@ -167,8 +227,19 @@ mod tests {
             &mut ShapeCache::new(),
         )
         .unwrap();
-        world.set_sheet_link(Some(link));
-        (world, physics)
+        world.set_sheet_link(Some(link.clone()));
+        (world, physics, link)
+    }
+
+    /// Середина куска тела объёма, ближайшего к точке листа `near`.
+    fn body_at(link: &SheetLink, near: [f64; 2]) -> [f64; 2] {
+        let (_, _, moving) = link.read();
+        let d = |p: &SectionPiece| (p.at[0] - near[0]).hypot(p.at[1] - near[1]);
+        moving
+            .iter()
+            .min_by(|a, b| d(a).total_cmp(&d(b)))
+            .expect("тел в сечении нет")
+            .at
     }
 
     /// Шагает оба мира `seconds` секунд от `t`, как два потока, шаг в шаг.
@@ -241,5 +312,58 @@ mod tests {
         assert!((at[1] - 0.14 - 0.2).abs() < 0.01, "на ящике: {at:?}");
         let ground = w.player_body().unwrap().ground().unwrap();
         assert!(ground >= SHEET_IDS, "стоит не на сечении объёма");
+    }
+
+    #[test]
+    fn the_hero_pushes_a_box_of_the_volume() {
+        let (mut w, mut p, link) = example_linked();
+        let mut t = run(&mut w, &mut p, 0.0, 3.0);
+        stand(&mut w, &mut p, &mut t, [0.0, 0.3]);
+        let before = body_at(&link, [-0.25, 0.1]);
+        // Ящик (−0,35…−0,15) слева от героя: бежит влево и толкает его.
+        w.set_input(reyvec_game::InputFrame::new(
+            &[reyvec_game::Action::Left],
+            &[],
+        ));
+        run(&mut w, &mut p, t, 1.0);
+        let after = body_at(&link, before);
+        eprintln!("ящик: {before:?} → {after:?}");
+        assert!(
+            after[0] < before[0] - 0.05,
+            "ящик не поехал: {before:?} → {after:?}"
+        );
+        let hero = w.player_body().unwrap().pos;
+        assert!(hero[0] < -0.0, "герой стоит: {hero:?}");
+    }
+
+    #[test]
+    fn a_box_of_the_volume_falls_on_the_hero() {
+        let (mut w, mut p, link) = example_linked();
+        // Герой под ящиком, который падает с 3 м: ящик ложится ему на голову.
+        w.set_player_body(reyvec_game::Body::new([-0.25, 0.15]));
+        let t = run(&mut w, &mut p, 0.0, 3.0);
+        let b = w.player_body().unwrap();
+        let crate_at = body_at(&link, [-0.25, 0.4]);
+        eprintln!("герой {:?}, ящик {crate_at:?}", b.pos);
+        assert!(
+            (b.pos[1] - 0.14).abs() < 0.01,
+            "герой не на полу: {:?}",
+            b.pos
+        );
+        // Низ ящика (0,1 от середины) — на макушке героя (0,28), с зазором пластины.
+        assert!(
+            (crate_at[1] - 0.1 - 0.28 - 0.02).abs() < 0.01,
+            "ящик не на голове: {crate_at:?}"
+        );
+        // Герой уходит — ящик падает на пол.
+        w.set_input(reyvec_game::InputFrame::new(
+            &[reyvec_game::Action::Right],
+            &[],
+        ));
+        let t = run(&mut w, &mut p, t, 0.5);
+        w.set_input(reyvec_game::InputFrame::default());
+        run(&mut w, &mut p, t, 1.5);
+        let crate_at = body_at(&link, crate_at);
+        assert!(crate_at[1] < 0.12, "ящик не упал: {crate_at:?}");
     }
 }

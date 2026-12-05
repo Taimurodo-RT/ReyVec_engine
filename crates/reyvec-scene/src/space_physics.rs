@@ -92,7 +92,31 @@ pub struct SpacePhysics {
     water_time: f32,
     /// Лист в объёме (С.3): ему уходит сечение, и номер неподвижного мира, с которого
     /// оно нарезано.
-    sheet: Option<(crate::SheetLink, reyvec_frame::Sheet, u64)>,
+    sheet: Option<SheetSide>,
+}
+
+/// Масса героя листа в объёме, кг (С.3в): ею он толкает тела 3D.
+pub const SHEET_HERO_MASS: f32 = 70.0;
+/// Толщина пластины героя листа в объёме (поперёк листа), м: тела, которые лист режет
+/// хоть краем, её задевают.
+pub const SHEET_PLATE_DEPTH: f32 = 0.6;
+/// На столько (м) пластина больше героя: упавшее на неё тело при ударе вдавливается на
+/// несколько сантиметров (касания Rapier мягкие), но в прямоугольник героя не входит и
+/// не сталкивает его. Цена — лежащее на герое висит над ним на 8 см (2 см листа).
+const SHEET_PLATE_MARGIN: f32 = 0.08;
+/// Дальше этого (м) за шаг пластина не едет, а переставляется.
+const SHEET_PLATE_JUMP: f32 = 0.5;
+
+/// Сторона объёма в связи с листом (С.3).
+struct SheetSide {
+    link: crate::SheetLink,
+    sheet: reyvec_frame::Sheet,
+    /// Номер неподвижного мира, с которого нарезано сечение.
+    version: u64,
+    /// Пластины героев листа (С.3в), по героям.
+    plates: Vec<(BodyId3, [f32; 3])>,
+    /// Кусок сечения → его тело (куда идут толчки героя).
+    bodies: std::collections::HashMap<u64, BodyId3>,
 }
 
 #[path = "space_parts.rs"]
@@ -483,25 +507,87 @@ impl SpacePhysics {
 
     /// Лист стоит в объёме (С.3): сечение мира уходит ему сейчас и после каждого шага.
     pub fn set_sheet(&mut self, link: Option<crate::SheetLink>) {
-        self.sheet = link.map(|l| {
-            let sheet = l.sheet();
-            (l, sheet, u64::MAX)
+        self.sheet = link.map(|link| SheetSide {
+            sheet: link.sheet(),
+            link,
+            version: u64::MAX,
+            plates: Vec::new(),
+            bodies: std::collections::HashMap::new(),
         });
         self.publish_sheet(true);
     }
 
     /// Сечение листом: тела — если `moved`, неподвижное — если оно поменялось.
     fn publish_sheet(&mut self, moved: bool) {
-        let Some((link, sheet, version)) = &mut self.sheet else {
+        let Some(side) = &mut self.sheet else {
             return;
         };
         let now = self.world.still_version();
-        if *version != now {
-            *version = now;
-            link.set_still(self.world.section_still(sheet));
+        if side.version != now {
+            side.version = now;
+            side.link.set_still(self.world.section_still(&side.sheet));
         }
         if moved {
-            link.set_moving(self.world.section_moving(sheet));
+            let pieces = self.world.section_moving(&side.sheet);
+            side.bodies = pieces
+                .iter()
+                .filter_map(|p| Some((p.key, p.body?)))
+                .collect();
+            side.link.set_moving(pieces);
+        }
+    }
+
+    /// Что лист сделал с объёмом (С.3в): герои встают пластинами, их толчки разгоняют
+    /// тела вдоль листа.
+    fn sheet_input(&mut self) {
+        let Some(side) = &mut self.sheet else {
+            return;
+        };
+        let input = side.link.take_input();
+        let place = side.sheet.place();
+        let rot = place.rotation();
+        let scale = side.sheet.scale;
+        let turn = [rot.x, rot.y, rot.z, rot.w];
+        let center = |b: &reyvec_game::Aabb| {
+            let c = b.center();
+            side.sheet
+                .to_space(glam::Vec2::new(c[0] as f32, c[1] as f32), 0.0)
+                .to_array()
+        };
+        while side.plates.len() < input.heroes.len() {
+            let b = input.heroes[side.plates.len()];
+            let half = [
+                (b.max[0] - b.min[0]) as f32 * 0.5 * scale + SHEET_PLATE_MARGIN,
+                (b.max[1] - b.min[1]) as f32 * 0.5 * scale + SHEET_PLATE_MARGIN,
+                SHEET_PLATE_DEPTH * 0.5,
+            ];
+            let at = center(&b);
+            side.plates.push((self.world.add_plate(half, at, turn), at));
+        }
+        for (k, (plate, last)) in side.plates.iter_mut().enumerate() {
+            // Героя больше нет — пластина уходит далеко вниз.
+            let at = input.heroes.get(k).map_or([0.0, -1.0e4, 0.0], &center);
+            let jump = glam::Vec3::from(at).distance(glam::Vec3::from(*last));
+            if jump > SHEET_PLATE_JUMP {
+                // Герой появился на новом месте (возрождение): без удара по пути.
+                self.world.teleport_kinematic(*plate, at, turn);
+            } else {
+                self.world.move_kinematic_turned(*plate, at, turn);
+            }
+            *last = at;
+        }
+        let along = (rot * glam::Vec3::X).to_array();
+        for (key, speed) in input.pushes {
+            if let Some(&body) = side.bodies.get(&key) {
+                self.world.push_along(
+                    body,
+                    along,
+                    speed as f32 * scale,
+                    SHEET_HERO_MASS,
+                    6.0 * scale,
+                    reyvec_game::physics3d::STEP,
+                );
+            }
         }
     }
 
@@ -509,6 +595,7 @@ impl SpacePhysics {
     pub fn advance(&mut self, dt: f32) -> u32 {
         self.logic(dt);
         self.water_step(dt);
+        self.sheet_input();
         let before = self.world.steps();
         let n = self.world.advance(dt);
         self.settle(before / SETTLE_STEPS != self.world.steps() / SETTLE_STEPS);

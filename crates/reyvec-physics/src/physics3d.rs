@@ -556,6 +556,67 @@ impl Physics3D {
         }
     }
 
+    /// Пластина героя листа (С.3в): кинематическая коробка с половинами сторон `half`.
+    /// Тела объёма о неё бьются и на ней лежат, как на герое; в сечение листа она не идёт
+    /// (на листе герой — это сам герой).
+    pub fn add_plate(&mut self, half: [f32; 3], at: [f32; 3], rot: [f32; 4]) -> BodyId3 {
+        let c = ColliderBuilder::cuboid(half[0].max(1e-3), half[1].max(1e-3), half[2].max(1e-3))
+            .friction(0.7)
+            .build();
+        let h = self.bodies.insert(
+            RigidBodyBuilder::kinematic_position_based()
+                .pose(Self::pose(at, rot))
+                .build(),
+        );
+        self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        self.kinematic += 1;
+        self.plates.push(h);
+        BodyId3(h)
+    }
+
+    /// Переставить тело логики сразу, без пути: тела, мимо которых оно «пролетело», не
+    /// получают удара (герой листа появился на новом месте).
+    pub fn teleport_kinematic(&mut self, id: BodyId3, at: [f32; 3], rot: [f32; 4]) {
+        if let Some(b) = self.bodies.get_mut(id.0) {
+            let pose = Self::pose(at, rot);
+            b.set_position(pose, true);
+            b.set_next_kinematic_position(pose);
+        }
+    }
+
+    /// Толчок героя листа (С.3в): тело разгоняется вдоль `dir` (единичный) к скорости
+    /// `speed` (м/с) тем медленнее, чем тяжелее толкающего (`pusher`, кг), — как тела 2D
+    /// под героем (`Physics::push`). `accel` — разгон при равных массах, м/с².
+    pub fn push_along(
+        &mut self,
+        id: BodyId3,
+        dir: [f32; 3],
+        speed: f32,
+        pusher: f32,
+        accel: f32,
+        dt: f32,
+    ) {
+        let Some(b) = self.bodies.get_mut(id.0) else {
+            return;
+        };
+        if !b.is_dynamic() {
+            return;
+        }
+        let dir = Vector::new(dir[0], dir[1], dir[2]);
+        let mass = b.mass().max(1e-6);
+        let share = pusher / (pusher + mass);
+        let target = (speed * (share.clamp(0.05, 0.95) * 1.6)).clamp(-speed.abs(), speed.abs());
+        let vel = b.linvel();
+        let cur = vel.dot(dir);
+        let towards = (target > 0.0 && cur < target) || (target < 0.0 && cur > target);
+        if !towards {
+            return;
+        }
+        let a = accel * share * 2.0;
+        let dv = (target - cur).clamp(-a * dt, a * dt);
+        b.set_linvel(vel + dir * dv, true);
+    }
+
     /// Лента (9.18): всё подвижное, что лежит на теле `id`, едет со скоростью `velocity`
     /// (м/с, вдоль земли). Ноль — лента стоит.
     pub fn set_belt(&mut self, id: BodyId3, velocity: [f32; 3]) {
