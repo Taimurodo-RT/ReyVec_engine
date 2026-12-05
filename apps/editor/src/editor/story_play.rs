@@ -12,8 +12,8 @@ use super::theme::*;
 /// Запись ленты разговора.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Entry {
-    /// Реплика: имя, цвет, текст.
-    Line(String, Color32, String),
+    /// Реплика: имя, цвет, текст, кто и в каком настроении (для портрета).
+    Line(String, Color32, String, Face),
     /// Выбор игрока.
     Pick(String),
     /// Что случилось в мире или в игре (переменная, задание, событие, скрипт, пауза).
@@ -22,6 +22,20 @@ pub(crate) enum Entry {
     Error(String),
     End,
 }
+
+/// Чей портрет у реплики (Сю.17).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Face {
+    pub who: String,
+    pub mood: Option<String>,
+}
+
+/// Картинка портрета: персонаж и настроение → текстура (нет картинок — `None`).
+pub(crate) type Faces<'a> =
+    dyn FnMut(&egui::Context, &str, Option<&str>) -> Option<egui::TextureId> + 'a;
+
+/// Портрет у реплики в ленте.
+const FACE: f32 = 44.0;
 
 /// Состояние проигрывателя.
 #[derive(Default)]
@@ -122,8 +136,12 @@ impl Player {
             match step {
                 Step::Line(s) => {
                     let color = parse_hex(&s.color).unwrap_or(TEXT);
+                    let face = Face {
+                        who: s.who.clone(),
+                        mood: s.settings.mood.clone(),
+                    };
                     let name = if s.name.is_empty() { s.who } else { s.name };
-                    self.log.push(Entry::Line(name, color, s.text));
+                    self.log.push(Entry::Line(name, color, s.text, face));
                     match &s.generated {
                         Some(Generated::Model(m)) => self
                             .log
@@ -210,7 +228,13 @@ impl Player {
     }
 
     /// Лента разговора и варианты ответа.
-    pub(crate) fn talk(&mut self, ui: &mut Ui, story: &mut Story, dialog: Option<&str>) {
+    pub(crate) fn talk(
+        &mut self,
+        ui: &mut Ui,
+        story: &mut Story,
+        dialog: Option<&str>,
+        faces: &mut Faces,
+    ) {
         if self.talk.is_none() && self.log.is_empty() {
             muted(
                 ui,
@@ -225,7 +249,7 @@ impl Player {
             muted(ui, &format!("Разговор сейчас в диалоге «{}»", t.dialog));
         }
         for e in &self.log {
-            entry(ui, e);
+            entry(ui, e, faces);
         }
         let mut pick = None;
         for (i, (text, seen)) in self.choices.iter().enumerate() {
@@ -341,17 +365,28 @@ impl Player {
     }
 }
 
-fn entry(ui: &mut Ui, e: &Entry) {
+fn entry(ui: &mut Ui, e: &Entry, faces: &mut Faces) {
     match e {
-        Entry::Line(name, color, text) => {
+        Entry::Line(name, color, text, face) => {
+            let pic = faces(ui.ctx(), &face.who, face.mood.as_deref());
             Frame::NONE
                 .fill(CARD)
                 .corner_radius(RADIUS_M)
                 .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(name).color(*color).strong());
-                    ui.label(RichText::new(text).color(TEXT));
+                    ui.horizontal_top(|ui| {
+                        if pic.is_some() {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(FACE, FACE), egui::Sense::hover());
+                            super::story_ui::portrait::medallion(ui, rect, pic, name, *color);
+                            ui.add_space(GAP_S);
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(name).color(*color).strong());
+                            ui.label(RichText::new(text).color(TEXT));
+                        });
+                    });
                 });
         }
         Entry::Pick(text) => {
@@ -454,7 +489,7 @@ mod tests {
         p.log
             .iter()
             .filter_map(|e| match e {
-                Entry::Line(_, _, t) => Some(t.clone()),
+                Entry::Line(_, _, t, _) => Some(t.clone()),
                 _ => None,
             })
             .collect()

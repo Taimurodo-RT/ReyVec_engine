@@ -25,6 +25,7 @@ pub mod life;
 pub mod memory;
 pub mod pages;
 pub mod play;
+pub mod portraits;
 pub mod quest;
 pub mod rename;
 pub mod text;
