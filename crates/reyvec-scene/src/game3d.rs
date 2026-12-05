@@ -17,6 +17,8 @@ use crate::space_physics::{Event3, SpaceDebug, SpacePhysics, SpacePhysicsStats};
 pub struct Game3d {
     logic: Option<SpaceLogic>,
     error: Option<String>,
+    /// Ящик объёма на почте частей мира (шаг С.2): его получает каждая новая физика.
+    mail: Option<crate::bridge::Mailbox>,
     /// Лист стоит в объёме (С.3): физике уходит связь, и строится она даже без тел.
     sheet: Option<crate::SheetLink>,
 }
@@ -74,11 +76,18 @@ impl Game3d {
             );
         }
         if let Some(p) = &mut physics {
+            p.set_mailbox(self.mail.clone());
             p.set_sheet(self.sheet.clone());
         }
         self.logic = physics.map(SpaceLogic::start);
         self.error = None;
         true
+    }
+
+    /// Ящик объёма на почте частей мира (шаг С.2): провода к листам и обратно. Действует
+    /// для физики, собранной после вызова.
+    pub fn set_mailbox(&mut self, mail: crate::bridge::Mailbox) {
+        self.mail = Some(mail);
     }
 
     /// Лист стоит в объёме (С.3): физика объёма отдаёт ему сечение. Действует со
@@ -104,6 +113,7 @@ impl Game3d {
         if self.logic.is_none() {
             let started = std::time::Instant::now();
             let mut p = SpacePhysics::build(space)?;
+            p.set_mailbox(self.mail.clone());
             p.set_sheet(self.sheet.clone());
             let st = p.stats();
             tracing::info!(

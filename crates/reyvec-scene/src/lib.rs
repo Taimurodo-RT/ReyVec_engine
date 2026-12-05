@@ -549,13 +549,9 @@ impl Default for ButtonDesc {
 }
 
 /// Плита нажата, пока на ней стоит герой или лежит тело (`Pressed`, сошли — `Released`);
-/// переключатель от удара героя по очереди нажат и отпущен.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum ButtonMode {
-    #[default]
-    Plate,
-    Switch,
-}
+/// переключатель от удара героя по очереди нажат и отпущен; нажатие от удара каждый раз
+/// `Pressed`. Одни слова с объёмом (шаг С.2).
+pub use reyvec_frame::ButtonMode;
 
 /// Дверь: насколько сдвигается открытая (`by`), за сколько секунд (`time`), открыта ли с
 /// начала (`open`).
@@ -3036,6 +3032,7 @@ impl SceneWatcher {
 }
 
 mod assets;
+pub mod bridge;
 mod game2d;
 mod game3d;
 mod level_game;
@@ -3078,6 +3075,8 @@ pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldF
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_bridge;
 #[cfg(test)]
 mod tests_logic;
 #[cfg(test)]

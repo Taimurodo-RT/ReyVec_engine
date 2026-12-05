@@ -158,10 +158,7 @@ impl Piece {
 }
 
 pub(crate) fn button_text(b: &ButtonDesc) -> String {
-    let mode = match b.mode {
-        ButtonMode::Plate => "Plate",
-        ButtonMode::Switch => "Switch",
-    };
+    let mode = b.mode.name();
     format!("(size: {}, mode: {mode})", pair([b.size.0, b.size.1]))
 }
 
@@ -366,6 +363,7 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 for (mode, name) in [
                     (ButtonMode::Plate, "плита"),
                     (ButtonMode::Switch, "переключатель"),
+                    (ButtonMode::Push, "нажатие"),
                 ] {
                     if ui
                         .add_enabled(f.editing, egui::RadioButton::new(b.mode == mode, name))

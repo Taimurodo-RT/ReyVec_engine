@@ -117,6 +117,7 @@ impl SceneWorld {
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
         world.init_resource::<Logic>();
+        world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));
         world.insert_resource(PhysicsRes {
@@ -607,6 +608,12 @@ impl SceneWorld {
     pub fn door(&mut self, name: &str) -> Option<Door> {
         let e = self.find(name)?;
         self.world.get::<Door>(e).copied()
+    }
+
+    /// Ящик листа на общей почте частей мира (шаг С.2): провода к объёму и другим листам
+    /// и обратно.
+    pub fn set_mailbox(&mut self, mail: Option<crate::bridge::Mailbox>) {
+        self.world.resource_mut::<signals::Mail>().0 = mail;
     }
 
     /// Сделать с предметом `name` то же, что провод (`Open`, `Start`…): для проверок и
