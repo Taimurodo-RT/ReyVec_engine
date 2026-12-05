@@ -20,6 +20,8 @@ pub(super) struct Out {
     pub select_card: bool,
     /// Перейти к карточке строки другой таблицы: (таблица, строка).
     pub goto: Option<(String, String)>,
+    /// Сколько строк листа нарисовано (Д.8: только видимые).
+    pub drawn: usize,
 }
 
 /// Ширина поля ячейки в листе по виду столбца.
@@ -40,6 +42,10 @@ struct RowDrag(usize);
 /// Лист: строки таблицы сеткой. Щелчок по заголовку столбца — настроить его справа,
 /// стрелка рядом — сортировка. Поиск и сортировка (`view`) меняют только вид; строки
 /// перетаскивают за «⠿», когда лист в порядке файла.
+///
+/// Д.8: рисуются только строки, которые видно в окне (и по паре соседних), остальные
+/// заменяет пустое место той же высоты — таблица на тысячи строк не тормозит. Целиком
+/// таблица не копируется: правятся копии видимых строк.
 pub(super) fn sheet(
     ui: &mut Ui,
     id: &str,
@@ -50,21 +56,25 @@ pub(super) fn sheet(
     row: &mut usize,
 ) -> Out {
     let mut out = Out::default();
-    let Some(mut t) = data.tables.get(id).cloned() else {
+    let Some(t) = data.tables.get(id) else {
         return out;
     };
+    let columns = t.columns.clone();
+    let n_rows = t.rows.len();
+    let shown = order::visible(t, view);
     let mut remove = None;
     let mut copy = None;
     let mut moved = None;
-    if t.rows.is_empty() {
+    // Правленые видимые строки: (номер в таблице, строка после правки).
+    let mut edits: Vec<(usize, Row)> = Vec::new();
+    if n_rows == 0 {
         ui.label(
             RichText::new("Строк пока нет: нажмите «+ строка».")
                 .color(MUTED)
                 .size(FONT_BODY),
         );
     }
-    let shown = order::visible(&t, view);
-    if !view.query.trim().is_empty() && shown.is_empty() && !t.rows.is_empty() {
+    if !view.query.trim().is_empty() && shown.is_empty() && n_rows > 0 {
         ui.label(
             RichText::new("Ничего не нашлось.")
                 .color(MUTED)
@@ -76,13 +86,18 @@ pub(super) fn sheet(
     // Где стоят строки по высоте: (номер строки, верх, низ) — чтобы понять, куда бросили.
     let mut spans: Vec<(usize, f32, f32)> = Vec::new();
     let mut sort_click = None;
+    let pitch_id = Id::unique(("data-sheet-pitch", id));
+    let pitch: Pitch = ui.ctx().data(|d| d.get_temp(pitch_id)).unwrap_or_default();
+    let spacing = egui::vec2(GAP_L, GAP_S);
     egui::ScrollArea::both()
         .id_salt(("data-sheet", id))
         .auto_shrink([false, false])
-        .show(ui, |ui| {
+        .show_viewport(ui, |ui, viewport| {
+            let range = window(shown.len(), viewport.min.y, viewport.max.y, pitch);
+            let top = ui.min_rect().top();
             egui::Grid::new(("data-grid", id))
                 .striped(true)
-                .spacing(egui::vec2(GAP_L, GAP_S))
+                .spacing(spacing)
                 .show(ui, |ui| {
                     ui.label("");
                     ui.horizontal(|ui| {
@@ -91,7 +106,7 @@ pub(super) fn sheet(
                             sort_click = Some(SortBy::Id);
                         }
                     });
-                    for (i, c) in t.columns.iter().enumerate() {
+                    for (i, c) in columns.iter().enumerate() {
                         let on = *column == Some(i);
                         let mut title = if c.title.trim().is_empty() {
                             c.id.clone()
@@ -127,8 +142,17 @@ pub(super) fn sheet(
                         });
                     }
                     ui.end_row();
-                    for &ri in &shown {
-                        let r = &mut t.rows[ri];
+                    // Пустое место вместо строк выше окна.
+                    if range.start > 0 {
+                        ui.label("");
+                        ui.allocate_space(egui::vec2(
+                            1.0,
+                            range.start as f32 * pitch.row - spacing.y,
+                        ));
+                        ui.end_row();
+                    }
+                    for &ri in &shown[range.clone()] {
+                        let mut r = data.tables[id].rows[ri].clone();
                         let salt = Id::unique(("data-cell", id, ri));
                         let handle = if plain {
                             ui.dnd_drag_source(salt.with("drag"), RowDrag(ri), |ui| {
@@ -140,11 +164,12 @@ pub(super) fn sheet(
                             ui.label(RichText::new("⠿").color(BORDER))
                                 .on_hover_text("Перетаскивать можно, когда нет сортировки и поиска")
                         };
-                        let top = handle.rect.top();
+                        let row_top = handle.rect.top();
                         if let Some(new) = id_field(ui, salt.with("id"), &r.id, 120.0) {
                             out.renames.push((r.id.clone(), new));
                         }
-                        for c in &t.columns {
+                        let mut changed = false;
+                        for c in &columns {
                             if let Kind::List(_) = c.kind {
                                 let n = match r.values.get(&c.id) {
                                     Some(Value::List(l)) => l.len(),
@@ -160,7 +185,7 @@ pub(super) fn sheet(
                                 }
                                 continue;
                             }
-                            out.changed |= value_cell(
+                            changed |= value_cell(
                                 ui,
                                 data,
                                 story,
@@ -196,17 +221,54 @@ pub(super) fn sheet(
                         });
                         spans.push((
                             ri,
-                            top,
+                            row_top,
                             end.response.rect.bottom().max(handle.rect.bottom()),
                         ));
+                        if changed {
+                            edits.push((ri, r));
+                        }
+                        ui.end_row();
+                    }
+                    // Пустое место вместо строк ниже окна.
+                    let below = shown.len() - range.end;
+                    if below > 0 {
+                        ui.label("");
+                        ui.allocate_space(egui::vec2(1.0, below as f32 * pitch.row - spacing.y));
                         ui.end_row();
                     }
                 });
+            // Шаг строк для следующего кадра: заголовок и расстояние между верхами строк.
+            // Сетка ставит строки по высотам прошлого кадра, поэтому мерить можно, только
+            // когда набор строк не поменялся с прошлого кадра.
+            let range_id = pitch_id.with("range");
+            let same = ui.ctx().data(|d| d.get_temp::<(usize, usize)>(range_id))
+                == Some((range.start, range.end));
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(range_id, (range.start, range.end)));
+            if !same {
+                ui.ctx().request_repaint();
+            }
+            if let (Some(a), Some(b)) = (spans.first(), spans.last())
+                && spans.len() > 1
+                && same
+            {
+                let measured = Pitch {
+                    header: (a.1 - top - range.start as f32 * pitch.row).max(0.0),
+                    row: ((b.1 - a.1) / (spans.len() - 1) as f32).max(1.0),
+                };
+                let sane = (8.0..400.0).contains(&measured.row) && measured.header < 400.0;
+                if sane && (measured.row - pitch.row).abs() > 0.5
+                    || sane && (measured.header - pitch.header).abs() > 0.5
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(pitch_id, measured));
+                    ui.ctx().request_repaint();
+                }
+            }
             // Куда встанет перетаскиваемая строка: черта между строками.
             if let Some(from) = dragging
                 && plain
                 && let Some(p) = ui.ctx().pointer_interact_pos()
-                && let Some(before) = drop_before(&spans, p.y, t.rows.len())
+                && let Some(before) = drop_before(&spans, p.y, n_rows)
             {
                 let y = spans
                     .iter()
@@ -223,29 +285,61 @@ pub(super) fn sheet(
                 }
             }
         });
+    out.drawn = spans.len();
     if let Some(by) = sort_click {
         view.cycle(by);
     }
     if ui.ctx().will_discard() {
         return out;
     }
+    let Some(t) = data.tables.get_mut(id) else {
+        return out;
+    };
+    for (ri, r) in edits {
+        t.rows[ri] = r;
+        out.changed = true;
+    }
     if let Some(i) = remove {
         t.rows.remove(i);
         out.changed = true;
     } else if let Some(i) = copy {
-        if let Some(n) = order::copy_row(&mut t, i) {
+        if let Some(n) = order::copy_row(t, i) {
             *row = n;
             out.changed = true;
         }
     } else if let Some((from, before)) = moved
-        && order::move_row(&mut t, from, before)
+        && order::move_row(t, from, before)
     {
         out.changed = true;
     }
-    if out.changed {
-        data.tables.insert(id.to_string(), t);
-    }
     out
+}
+
+/// Высоты листа с прошлого кадра: заголовок и шаг строки (для пустого места вместо
+/// невидимых строк).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pitch {
+    header: f32,
+    row: f32,
+}
+
+impl Default for Pitch {
+    fn default() -> Self {
+        Self {
+            header: 24.0,
+            row: 30.0,
+        }
+    }
+}
+
+/// Какие из `n` строк листа рисовать, если в окне видно содержимое от `y0` до `y1`
+/// (от верха листа). С запасом в две строки сверху и снизу.
+fn window(n: usize, y0: f32, y1: f32, p: Pitch) -> std::ops::Range<usize> {
+    const SPARE: usize = 2;
+    let at = |y: f32| ((y - p.header).max(0.0) / p.row).floor() as usize;
+    let first = at(y0).saturating_sub(SPARE).min(n);
+    let last = (at(y1) + 1 + SPARE).min(n);
+    first..last.max(first)
 }
 
 /// Маленькая стрелка сортировки у заголовка. `true` — нажали.
@@ -746,4 +840,22 @@ pub(super) fn id_field(ui: &mut Ui, salt: Id, current: &str, w: f32) -> Option<S
     }
     ui.data_mut(|d| d.remove::<String>(salt));
     (r.lost_focus() && buf != current && !buf.trim().is_empty()).then(|| buf.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_takes_visible_rows_with_spare() {
+        let p = Pitch {
+            header: 20.0,
+            row: 30.0,
+        };
+        assert_eq!(window(5000, 0.0, 600.0, p), 0..22, "верх листа");
+        assert_eq!(window(5000, 3020.0, 3620.0, p), 98..123, "середина");
+        assert_eq!(window(5000, 149_000.0, 150_200.0, p), 4964..5000, "низ");
+        assert_eq!(window(3, 0.0, 600.0, p), 0..3, "маленькая таблица целиком");
+        assert_eq!(window(0, 0.0, 600.0, p), 0..0);
+    }
 }

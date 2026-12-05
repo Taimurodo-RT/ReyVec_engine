@@ -21,6 +21,9 @@
 | Перенос называет ссылки в скриптах и экранах, которые не правит (файл:строка) | `move_names_refs_it_does_not_fix` |
 | Версии форматов: старый файл переводится цепочкой, прежний вид сохраняется, новый не трогается | `chain_upgrades_and_keeps_newer`, `project_upgrade_writes_and_keeps_old` |
 | Примеры каждой версии форматов открываются нынешними службами | `every_version_sample_opens` |
+| Резервная копия раз в день, только папки проекта, неизменённое — ссылкой | `daily_copy_once_and_only_project` |
+| Копии хранятся 14 дней | `keeps_two_weeks` |
+| Возврат проекта к копии сохраняет нынешний вид | `restore_brings_day_back_and_keeps_now` |
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
@@ -44,6 +47,7 @@
 | Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки «⧉» / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
 | Ячейка «файл проекта»: картинка, выбор из файлов проекта «…» с поиском, «файла нет» в «Проверке» (Д.5) | `asset_cells_list_files_and_report_missing_ones`, `scan_lists_assets_without_service_folders`, `missing_file_is_a_problem`, `raster_thumb_is_read_once`; меню «…» — руками |
 | Обмен листом с Excel и Google-таблицами: «Копировать» / Ctrl+C, Ctrl+V — вставка одним шагом отмены, обновление строк по имени (Д.7) | `paste_from_excel_is_one_undo_step_and_copy_fills_clipboard`, `copy_and_paste_back_is_the_same_table`, `excel_rows_without_header_and_with_russian_numbers`, `header_by_titles_updates_matching_rows_and_reports_unknown`, `quoted_cells_keep_tabs_and_newlines`, `names_from_titles`; настоящий Excel — руками |
+| Большие таблицы: рисуются только видимые строки (Д.8) | `big_table_draws_only_visible_rows`, `window_takes_visible_rows_with_spare`; прокрутка на ПК — руками |
 
 ## «Сюжет»
 
@@ -81,6 +85,7 @@
 | Каждый блок библиотеки ставится в пустой экран | `every_library_block_goes_into_an_empty_screen` |
 | Правка свойств пишет файл строками, «Отменить» с подписью («свойство «font»», «текст») | `edits_go_into_the_file_line_by_line_and_undo` |
 | «Стиль» разделами: обводка, тень, свечение, градиент, место у родителя — по модификатору в файле | `style_sections_write_modifiers` |
+| Тема и стили: переменные темы правятся с комментариями, правила стилей находятся, «Сделать стилем» — та же картинка, Ctrl+Z одним шагом | `theme_vars_are_found_and_set_keeping_comments`, `engine_theme_and_styles_are_read`, `make_style_moves_look_and_keeps_the_picture`, `make_style_with_the_mouse` |
 | Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
@@ -118,6 +123,7 @@
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
 | Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
 | Файлы из Windows перетаскиванием: копия в открытую папку (из корня — в `assets`), выбраны, MP3/FLAC и большие или редкие картинки — сразу окно «Конвертировать…», Ctrl+Z уносит | `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
+| Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
 | Быстрый просмотр по пробелу: картинка, рисунок, звук с волной и прослушиванием, шрифт, текст, модель; стрелки ведут просмотр, Esc и пробел закрывают, Enter открывает | `space_looks_arrows_follow_and_esc_closes`, `pictures_svg_fonts_text_and_sound_load`, `mono_goes_to_both_ears_and_stops_at_the_end`, `half_rate_file_is_stretched_between_samples` |
 
 ## «Логика»

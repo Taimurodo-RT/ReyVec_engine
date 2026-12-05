@@ -106,6 +106,7 @@ impl Explorer {
                 }
                 sep(ui);
                 let arrow = if self.desc { "↓" } else { "↑" };
+                self.filter_button(ui);
                 ui.menu_button(
                     format!("Сортировка: {} {arrow}", self.sort.label()),
                     |ui| {

@@ -38,6 +38,7 @@ use super::theme::*;
 use super::tool::{self as tab, Request};
 use super::viewport::{self, TOOLBAR_HEIGHT, Tool, View, Viewport};
 
+mod backups;
 mod clay;
 mod projects;
 mod space;
@@ -83,6 +84,10 @@ pub(crate) enum Action {
     ShowProjects,
     /// Открыть другой проект (редактор перезапускается на его папке).
     OpenProject(std::path::PathBuf),
+    /// Открыть окно «Резервные копии».
+    ShowBackups,
+    /// Вернуть проект к резервной копии этой папки и перезапустить редактор (К.5б).
+    RestoreBackup(std::path::PathBuf),
     /// Тащить окно за верхнюю полосу.
     DragWindow,
     /// Тянуть окно за край.
@@ -373,6 +378,10 @@ pub(crate) struct Info<'a> {
 pub(crate) struct EditorUi {
     /// Окно «Проекты» (П.1).
     pub(crate) projects: Option<projects::ProjectsScreen>,
+    /// Окно «Резервные копии» (К.5б).
+    pub(crate) backups: Option<backups::BackupsScreen>,
+    /// Строка о сегодняшней копии проекта, когда поток её сделает (К.5б).
+    pub(crate) backup_done: Option<std::sync::mpsc::Receiver<String>>,
     /// Вкладка, которая остановилась из-за ошибки: её номер и текст ошибки.
     failed: Option<(usize, String)>,
     /// Отчёт о падении в прошлый раз и где он лежит (показать окном).
@@ -453,6 +462,8 @@ impl EditorUi {
     pub(crate) fn new(project: Option<&Path>) -> Self {
         Self {
             projects: None,
+            backups: None,
+            backup_done: None,
             workspace: START_WORKSPACE,
             tabs: vec![[0; 3]; WORKSPACES.len()],
             bottom_closed: WORKSPACES.iter().map(|w| w.name == UI_WORKSPACE).collect(),
@@ -652,6 +663,7 @@ impl EditorUi {
             self.close_dialog(ctx, info);
         }
         self.projects_dialog(ctx, info);
+        self.backups_dialog(ctx, info);
         self.open_dialog(ctx, info);
     }
 
@@ -926,6 +938,11 @@ impl EditorUi {
         self.level_now = info.level.map(Path::to_path_buf);
         // Указатель ссылок проекта пересобирается сам, когда в папках что-то поменялось.
         super::refs::tick(self.explorer.project());
+        if let Some(line) = self.backup_done.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.backup_done = None;
+            let bad = line.contains("не сделана");
+            self.push_log([(if bad { BAD } else { TEXT_DIM }, line)]);
+        }
         self.hotkeys(&ctx, info);
         let here = self.here(info);
         self.nav.observe(here);
@@ -1038,6 +1055,7 @@ impl EditorUi {
             self.close_dialog(&ctx, info);
         }
         self.projects_dialog(&ctx, info);
+        self.backups_dialog(&ctx, info);
         self.open_dialog(&ctx, info);
     }
 
@@ -1440,6 +1458,14 @@ impl EditorUi {
                     .clicked()
                 {
                     actions.push(Action::RestoreAutosave);
+                    ui.close();
+                }
+                if ui
+                    .button("Резервные копии…")
+                    .on_hover_text("Копии проекта по дням: вернуть проект к прошлому дню")
+                    .clicked()
+                {
+                    actions.push(Action::ShowBackups);
                     ui.close();
                 }
                 ui.separator();

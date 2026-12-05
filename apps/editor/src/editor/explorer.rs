@@ -30,6 +30,7 @@ mod convert_ui;
 mod details;
 mod dialogs;
 mod files;
+mod filter;
 mod glyphs;
 mod import;
 mod keys;
@@ -242,6 +243,8 @@ pub(crate) struct Explorer {
     check: Option<Vec<super::project_check::Finding>>,
     /// Быстрый просмотр по пробелу (А.1).
     look: look::Look,
+    /// Фильтр по виду, метке и дате (А.5).
+    filter: filter::Filter,
 }
 
 impl Explorer {
@@ -298,6 +301,7 @@ impl Explorer {
             busy_now: (None, false),
             check: None,
             look: look::Look::default(),
+            filter: filter::Filter::default(),
         }
     }
 

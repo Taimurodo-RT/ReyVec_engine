@@ -704,3 +704,56 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
     );
     assert!(!assets.join("тон.mp3").exists() && !assets.join("note.txt").exists());
 }
+
+/// Фильтр (А.5): по виду — и во вложенных папках, папки не показываются; по метке; по
+/// дате; снятый фильтр возвращает обычную папку.
+#[test]
+fn filter_by_kind_label_and_age_looks_into_subfolders() {
+    let t = project(&[
+        ("assets/a.png", ""),
+        ("assets/b.wav", ""),
+        ("assets/sounds/c.ogg", ""),
+        ("assets/sounds/deep/d.mp3", ""),
+        ("assets/e.luau", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    ex.go(t.0.join("assets"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let names = |ex: &Explorer| {
+        let mut v: Vec<String> = ex.items.iter().map(|i| i.name.clone()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
+    ex.filter.groups = vec![filter::Group::Sounds];
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["b.wav", "c.ogg", "d.mp3"]);
+    ex.filter.groups.push(filter::Group::Code);
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["b.wav", "c.ogg", "d.mp3", "e.luau"]);
+    // Метка 2 только у c.ogg (метки читаются из файла проекта при перечитывании папки).
+    let project = t.0.clone();
+    ex.labels
+        .set(&project, &[t.0.join("assets/sounds/c.ogg")], 2, true);
+    ex.labels.save(&project).unwrap();
+    ex.filter.label = Some(2);
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["c.ogg"]);
+    // Файлы только что созданы: «за сутки» их оставляет.
+    ex.filter = filter::Filter {
+        age: filter::Age::Day,
+        ..Default::default()
+    };
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["a.png", "b.wav", "c.ogg", "d.mp3", "e.luau"]);
+    ex.filter = filter::Filter::default();
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
+}
