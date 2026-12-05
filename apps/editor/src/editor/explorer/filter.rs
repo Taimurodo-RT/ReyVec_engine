@@ -1,0 +1,247 @@
+//! Фильтр проводника (А.5): по виду файла, по метке, по дате изменения.
+//!
+//! Включённый фильтр ищет и во вложенных папках открытой (как поиск): «Звуки» в корне —
+//! все звуки проекта. Кнопка «Фильтр» в полосе команд горит, пока фильтр включён, рядом —
+//! «×», снять всё. Фильтр живёт, пока его не сняли: переход в другую папку его не сбрасывает.
+
+use std::time::{Duration, SystemTime};
+
+use super::*;
+use crate::editor::labels::{COLORS, COUNT};
+
+/// Группа видов файлов для фильтра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Group {
+    Models,
+    Scenes,
+    Pictures,
+    Sounds,
+    Code,
+    Fonts,
+    Tables,
+    Other,
+}
+
+impl Group {
+    pub(super) const ALL: [Group; 8] = [
+        Group::Models,
+        Group::Scenes,
+        Group::Pictures,
+        Group::Sounds,
+        Group::Code,
+        Group::Fonts,
+        Group::Tables,
+        Group::Other,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Group::Models => "Модели и сетки",
+            Group::Scenes => "Сцены",
+            Group::Pictures => "Картинки и рисунки",
+            Group::Sounds => "Звуки",
+            Group::Code => "Скрипты и код",
+            Group::Fonts => "Шрифты",
+            Group::Tables => "Таблицы данных",
+            Group::Other => "Остальное",
+        }
+    }
+
+    /// В какую группу попадает вид файла (`Item::kind`).
+    pub(super) fn of(kind: &str) -> Group {
+        match kind {
+            "модель формы" | "3D-сетка" | "заготовка" => Group::Models,
+            "сцена" | "сцена 3D" => Group::Scenes,
+            "картинка" | "рисунок" => Group::Pictures,
+            "звук" => Group::Sounds,
+            "код" => Group::Code,
+            "шрифт" => Group::Fonts,
+            "таблица" => Group::Tables,
+            _ => Group::Other,
+        }
+    }
+}
+
+/// Когда менялся.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Age {
+    #[default]
+    Any,
+    Day,
+    Week,
+    Month,
+}
+
+impl Age {
+    const ALL: [Age; 4] = [Age::Any, Age::Day, Age::Week, Age::Month];
+
+    fn label(self) -> &'static str {
+        match self {
+            Age::Any => "Когда угодно",
+            Age::Day => "За сутки",
+            Age::Week => "За неделю",
+            Age::Month => "За месяц",
+        }
+    }
+
+    fn span(self) -> Option<Duration> {
+        let day = 24 * 60 * 60;
+        match self {
+            Age::Any => None,
+            Age::Day => Some(Duration::from_secs(day)),
+            Age::Week => Some(Duration::from_secs(7 * day)),
+            Age::Month => Some(Duration::from_secs(30 * day)),
+        }
+    }
+}
+
+/// Что показывать.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Filter {
+    /// Виды (пусто — любые).
+    pub(super) groups: Vec<Group>,
+    /// Метка (нет — любая или без меток).
+    pub(super) label: Option<u8>,
+    pub(super) age: Age,
+}
+
+impl Filter {
+    pub(super) fn active(&self) -> bool {
+        *self != Filter::default()
+    }
+
+    /// Сколько условий включено (для кнопки «Фильтр · 2»).
+    fn count(&self) -> usize {
+        usize::from(!self.groups.is_empty())
+            + usize::from(self.label.is_some())
+            + usize::from(self.age != Age::Any)
+    }
+
+    /// Проходит ли файл. Папки фильтр не показывает: он ищет файлы.
+    pub(super) fn keeps(&self, item: &Item, marks: &[u8], now: SystemTime) -> bool {
+        if item.folder {
+            return false;
+        }
+        if !self.groups.is_empty() && !self.groups.contains(&Group::of(item.kind)) {
+            return false;
+        }
+        if let Some(l) = self.label
+            && !marks.contains(&l)
+        {
+            return false;
+        }
+        if let Some(span) = self.age.span() {
+            let fresh = item
+                .modified
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|ago| ago <= span)
+                // Время файла в будущем (часы сбились) — считаем свежим.
+                || item.modified.is_some_and(|m| m > now);
+            if !fresh {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Explorer {
+    /// Оставить в списке только то, что проходит фильтр.
+    pub(super) fn apply_filter(&self, items: &mut Vec<Item>) {
+        let now = SystemTime::now();
+        items.retain(|i| self.filter.keeps(i, &self.marks(&i.path), now));
+    }
+
+    /// Все файлы открытой папки и вложенных, которые проходят фильтр (не больше
+    /// `SEARCH_LIMIT`: считаются только подошедшие).
+    pub(super) fn filtered_walk(&self) -> Vec<Item> {
+        let now = SystemTime::now();
+        let mut out = Vec::new();
+        let mut stack = vec![(self.dir.clone(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            for p in read_dir(&dir) {
+                if out.len() >= SEARCH_LIMIT {
+                    return out;
+                }
+                let Some(item) = Item::read(p) else {
+                    continue;
+                };
+                if item.folder {
+                    if depth < 10 {
+                        stack.push((item.path, depth + 1));
+                    }
+                } else if self.filter.keeps(&item, &self.marks(&item.path), now) {
+                    out.push(item);
+                }
+            }
+        }
+        out
+    }
+
+    /// Кнопка «Фильтр» с меню и «×» рядом (в полосе команд, справа налево).
+    pub(super) fn filter_button(&mut self, ui: &mut Ui) {
+        let before = self.filter.clone();
+        if self.filter.active() && icon(ui, Glyph::Close, "Снять фильтр", true).clicked()
+        {
+            self.filter = Filter::default();
+        }
+        let text = if self.filter.active() {
+            RichText::new(format!("Фильтр · {}", self.filter.count())).color(ACCENT)
+        } else {
+            RichText::new("Фильтр")
+        };
+        ui.menu_button(text, |ui| {
+            ui.label(RichText::new("Вид").color(MUTED).small());
+            for g in Group::ALL {
+                let mut on = self.filter.groups.contains(&g);
+                if ui.checkbox(&mut on, g.label()).changed() {
+                    if on {
+                        self.filter.groups.push(g);
+                    } else {
+                        self.filter.groups.retain(|x| *x != g);
+                    }
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Метка").color(MUTED).small());
+            if ui.radio(self.filter.label.is_none(), "Любая").clicked() {
+                self.filter.label = None;
+            }
+            for i in 0..COUNT as u8 {
+                let name = self.labels.name(i as usize);
+                let r = ui.radio(self.filter.label == Some(i), format!("    {name}"));
+                // Цветной кружок метки перед названием.
+                let c = r.rect.left_center() + vec2(26.0, 0.0);
+                ui.painter().circle_filled(c, 5.0, COLORS[i as usize]);
+                if r.clicked() {
+                    self.filter.label = Some(i);
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Изменён").color(MUTED).small());
+            for a in Age::ALL {
+                if ui.radio(self.filter.age == a, a.label()).clicked() {
+                    self.filter.age = a;
+                }
+            }
+            ui.separator();
+            ui.label(
+                RichText::new("Фильтр ищет и во вложенных папках")
+                    .color(MUTED)
+                    .small(),
+            );
+            if ui
+                .add_enabled(self.filter.active(), egui::Button::new("Снять фильтр"))
+                .clicked()
+            {
+                self.filter = Filter::default();
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text("Показать только нужные файлы: по виду, метке, дате");
+        if self.filter != before {
+            self.listed_at = None;
+        }
+    }
+}
