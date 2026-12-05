@@ -19,7 +19,7 @@ pub(crate) struct Converting {
     ogg_quality: f32,
     jpeg_quality: u8,
     mono: bool,
-    shrink: bool,
+    pub(super) shrink: bool,
     max_side: u32,
 }
 

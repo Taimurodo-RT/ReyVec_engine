@@ -31,6 +31,7 @@ mod details;
 mod dialogs;
 mod files;
 mod glyphs;
+mod import;
 mod keys;
 mod look;
 mod marks;
@@ -366,6 +367,7 @@ impl Explorer {
                 self.reload_bin();
             }
         }
+        self.take_drops(ui);
         let per_row = if self.in_bin {
             self.bin_keys(ui);
             1
@@ -461,6 +463,7 @@ impl Explorer {
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
         self.look_window(&ctx);
+        self.drop_hint(&ctx);
         // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
         // следующем, и он нужен сразу, а не когда шевельнут мышью.
         if self.listed_at.is_none() {
