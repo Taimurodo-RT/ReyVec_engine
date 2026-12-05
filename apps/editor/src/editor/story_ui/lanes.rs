@@ -497,8 +497,14 @@ mod tests {
             "{l:?}"
         );
         assert!(l.start_problem.is_none());
-        // «Ждать» — последняя стадия без целей, а quest.complete в примере нет: тупик виден.
-        assert!(!l.lanes[2].problems.is_empty());
+        // «Ждать» — последняя стадия без целей; её закрывает ответ «Меч готов?» кузнецу.
+        assert!(
+            l.completers
+                .iter()
+                .any(|c| matches!(c, Src::Dialog(d, n) if d == "kuznec.privet" && n == "otdal")),
+            "{l:?}"
+        );
+        assert!(l.lanes[2].problems.is_empty(), "{:?}", l.lanes[2].problems);
         assert!(l.lanes[0].problems.is_empty(), "{:?}", l.lanes[0].problems);
         assert!(l.lanes[1].problems.is_empty(), "{:?}", l.lanes[1].problems);
         assert!(counts(&l)["watchers"] > 0);

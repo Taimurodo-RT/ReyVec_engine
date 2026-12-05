@@ -3750,9 +3750,9 @@ mod tests {
     }
 
     /// Умная проверка (Сю.15) на примере движка вместе с его скриптами и сценами: цели
-    /// «Двое за дверью» засчитывает сцена, руду — скрипт. Остаётся одна настоящая дыра
-    /// примера: стадию «zhdat» задания «Меч для героя» никто не завершает, и меч герой так
-    /// и не получает (как её закрыть — решает автор).
+    /// «Двое за дверью» засчитывает сцена, руду — скрипт. Найденную ею дыру примера
+    /// (стадию «zhdat» задания «Меч для героя» никто не завершал) закрыл ответ «Меч готов?»
+    /// в приветствии кузнеца — теперь пример чистый.
     #[test]
     fn smart_check_of_engine_example() {
         let mut ui = StoryUi::default();
@@ -3763,7 +3763,7 @@ mod tests {
             .filter(|p| p.warning)
             .map(|p| (p.file.as_str(), p.place.as_str()))
             .collect();
-        assert_eq!(smart, [("quests/mech.ron", "zhdat")], "{:#?}", ui.problems);
+        assert!(smart.is_empty(), "{:#?}", ui.problems);
     }
 
     #[test]
@@ -3816,7 +3816,7 @@ mod tests {
         );
         assert_eq!(
             smith[0].1,
-            "говорит: #spasibo, #chuzhak, #po_imeni, #vopros, #pro_mech, #proshchai"
+            "говорит: #spasibo, #chuzhak, #po_imeni, #vopros, #pro_mech, #gotov, #proshchai"
         );
         let out = outlinks(&s, &Item::Dialog("kuznec.privet".into()));
         assert!(out.contains(&Item::Quest("mech".into())));
