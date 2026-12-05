@@ -976,3 +976,83 @@ fn debug_view_lights_the_wire_and_names_states() {
     assert_eq!(v.lines.count(DebugKind::WireLive), 0);
     assert!(v.labels.iter().any(|(_, t)| t == "дверь: открыта"));
 }
+
+/// `scene.hide` и `scene.show` в 3D (С.6): спрятанная полка не держит ящик и уходит из
+/// кадра, показанная снова — держит; сохранение помнит спрятанное.
+#[test]
+fn a_script_hides_a_shelf_and_the_crate_falls() {
+    let dir = std::env::temp_dir().join(format!("reyvec-hide3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hider.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "hide" then scene.hide("полка") end
+    if name == "show" then scene.show("полка") end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "полка", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (2.0, 0.2, 2.0))),
+            (name: "ящик", material: "м", at: (0.0, 1.4, 0.0), shape: Box(size: (0.4, 0.4, 0.4)), body: (density: 300.0)),
+            (name: "сторож", material: "м", at: (5.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "hider.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let shelf = s.objects().iter().position(|o| o.name == "полка").unwrap();
+    let send = |p: &mut SpacePhysics, name: &str| {
+        let sys = p.scripts.as_mut().unwrap();
+        let k = sys.by_name("сторож").unwrap();
+        sys.send(k, name, "проверка");
+    };
+    run(&mut p, 1.0);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let on_shelf = place_of(&p, &s, "ящик").at[1];
+    assert!((on_shelf - 1.3).abs() < 0.05, "ящик на полке: {on_shelf}");
+    assert!(p.hidden().is_empty());
+
+    send(&mut p, "hide");
+    run(&mut p, 1.5);
+    assert_eq!(p.hidden(), vec![shelf]);
+    let on_floor = place_of(&p, &s, "ящик").at[1];
+    assert!(
+        (on_floor - 0.2).abs() < 0.05,
+        "ящик упал на пол: {on_floor}"
+    );
+    // Кадр спрятанного не рисует.
+    let mut frame = s.frame_with(0.0, &p.places());
+    let all = frame.shapes.len();
+    assert!(frame.remove_objects(&p.hidden())[shelf]);
+    assert_eq!(frame.shapes.len(), all - 1);
+
+    // Сохранение помнит спрятанное.
+    let save = p.save();
+    assert_eq!(save.hidden, vec![(shelf, "полка".to_owned())]);
+    send(&mut p, "show");
+    run(&mut p, 0.2);
+    assert!(p.hidden().is_empty());
+    p.load(&save).unwrap();
+    assert_eq!(p.hidden(), vec![shelf]);
+
+    // Показанная снова полка снова держит: ящик, поставленный над ней, не проваливается.
+    send(&mut p, "show");
+    run(&mut p, 0.2);
+    let id = p.bodies[0].1;
+    p.world.set_body(
+        id,
+        [0.0, 1.6, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0; 3],
+        [0.0; 3],
+    );
+    run(&mut p, 1.5);
+    let again = place_of(&p, &s, "ящик").at[1];
+    assert!((again - 1.3).abs() < 0.05, "ящик снова на полке: {again}");
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let _ = std::fs::remove_dir_all(&dir);
+}

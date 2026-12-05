@@ -344,14 +344,33 @@ impl Physics3D {
         shape: &Shape3D,
         at: [f32; 3],
         rot: [f32; 4],
-    ) -> Result<(), String> {
+    ) -> Result<BodyId3, String> {
         let c = shape.collider()?.friction(0.7).build();
         let h = self
             .bodies
             .insert(RigidBodyBuilder::fixed().pose(Self::pose(at, rot)).build());
         self.colliders.insert_with_parent(c, h, &mut self.bodies);
         self.still_version += 1;
-        Ok(())
+        Ok(BodyId3(h))
+    }
+
+    /// Убрать тело или неподвижную часть из мира (`on` — нет) или вернуть (С.6:
+    /// `scene.hide` и `scene.show` скриптов). Убранное ни с чем не сталкивается, луч и
+    /// сечение листом его не видят; подвижные тела будятся — вдруг они на нём лежали.
+    pub fn set_enabled(&mut self, id: BodyId3, on: bool) {
+        let Some(b) = self.bodies.get_mut(id.0) else {
+            return;
+        };
+        if b.is_enabled() == on {
+            return;
+        }
+        b.set_enabled(on);
+        self.still_version += 1;
+        for &h in &self.moving {
+            if let Some(b) = self.bodies.get_mut(h) {
+                b.wake_up(true);
+            }
+        }
     }
 
     /// Кусок земли номер `key` (10.16): форма `shape` (обычно [`Shape3D::HeightField`])

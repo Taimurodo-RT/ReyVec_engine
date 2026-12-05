@@ -435,6 +435,9 @@ pub struct ObjectPlace {
 #[derive(Clone, Debug, Default)]
 pub struct SpaceMotion {
     pub places: Vec<ObjectPlace>,
+    /// Номера предметов файла, которые скрипт спрятал (С.6, `scene.hide`): кадр их не
+    /// рисует ([`SpaceFrame::remove_objects`]).
+    pub hidden: Vec<usize>,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
 }
@@ -1741,6 +1744,38 @@ fn ray_triangle(origin: Vec3, dir: Vec3, t: &[Vec3; 3]) -> Option<f32> {
 }
 
 impl SpaceFrame {
+    /// Убирает из кадра формы предметов с номерами `objects` (С.6: спрятанное
+    /// скриптом): ни глаз, ни тени их не видят. Звать сразу после
+    /// [`SpaceScene::frame_with`], пока формы идут в порядке предметов файла. Какие
+    /// формы убраны — в ответе (по старым номерам), чтобы тот, кто держит что-то на
+    /// каждую форму, убрал то же.
+    pub fn remove_objects(&mut self, objects: &[usize]) -> Vec<bool> {
+        let mut gone = vec![false; self.shapes.len()];
+        for &o in objects {
+            if let Some(g) = gone.get_mut(o) {
+                *g = true;
+            }
+        }
+        if !gone.iter().any(|&g| g) {
+            return gone;
+        }
+        if self.still.len() == self.shapes.len() + self.proxies.len() {
+            let mut i = 0;
+            self.still.retain(|_| {
+                i += 1;
+                !gone.get(i - 1).copied().unwrap_or(false)
+            });
+        } else {
+            self.still.clear();
+        }
+        let mut i = 0;
+        self.shapes.retain(|_| {
+            i += 1;
+            !gone[i - 1]
+        });
+        gone
+    }
+
     /// Формы с `hide[i] == true` глаз больше не видит (8.20б): их рисуют сетки, а тени и
     /// затенение в углах по-прежнему считаются по формам — они переходят в заменители
     /// (`proxies`, только тени). Флаги неподвижности переезжают вместе с ними.
@@ -2409,6 +2444,29 @@ mod tests {
 
     /// Спрятанные от глаза формы переходят в заменители вместе со своими флагами
     /// неподвижности; остальное — на месте и по порядку.
+    /// Спрятанное скриптом (С.6) уходит из кадра совсем, флаги — вместе с ним.
+    #[test]
+    fn removed_objects_leave_the_frame() {
+        let ball = |r: f32| Shape3::Sphere { radius: r };
+        let mut frame = SpaceFrame {
+            shapes: vec![ball(1.0), ball(2.0), ball(3.0)],
+            lamps: Vec::new(),
+            meshes: Vec::new(),
+            proxies: vec![ball(9.0)],
+            glows: Vec::new(),
+            still: vec![true, false, true, false],
+            terrain: None,
+            flow: None,
+        };
+        assert!(frame.remove_objects(&[]).iter().all(|g| !g));
+        assert_eq!(frame.shapes.len(), 3);
+        let gone = frame.remove_objects(&[1, 99]);
+        assert_eq!(gone, vec![false, true, false]);
+        assert_eq!(frame.shapes, vec![ball(1.0), ball(3.0)]);
+        assert_eq!(frame.proxies, vec![ball(9.0)]);
+        assert_eq!(frame.still, vec![true, true, false]);
+    }
+
     #[test]
     fn hidden_shapes_become_proxies() {
         let ball = |r: f32| Shape3::Sphere { radius: r };

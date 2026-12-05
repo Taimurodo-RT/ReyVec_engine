@@ -423,6 +423,8 @@ impl Demo {
             };
             let started = std::time::Instant::now();
             let mut baked_inline = std::time::Duration::ZERO;
+            // Какие формы объёма убраны из кадра: спрятанное скриптом (С.6).
+            let mut space_gone: Vec<bool> = Vec::new();
             let (mut frame, level_materials) = if level {
                 let _zone = crate::cpu_zone!("уровень в объёме");
                 let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
@@ -470,6 +472,8 @@ impl Demo {
                             self.space3d.space.edit_terrain(edit);
                         }
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
+                        // Спрятанное скриптом (С.6) в кадр не идёт.
+                        space_gone = frame.remove_objects(&game.hidden);
                         // Текущая вода (10.20): последняя карта верха воды от потока.
                         frame.flow = game.flow;
                         frame
@@ -501,13 +505,22 @@ impl Demo {
             // Режим «треугольники» (8.20б): формы с сетками глаз не видит, их места —
             // для прохода «полигоны 3D».
             let mut shape_places = Vec::new();
+            let gone_count = space_gone.iter().filter(|&&g| g).count();
             if !level
                 && self.triangles_on()
                 && let Some(meshes) = self.space3d.space_meshes.as_ref()
-                && meshes.instances.len() == frame.shapes.len()
+                && meshes.instances.len() == frame.shapes.len() + gone_count
             {
-                let hide: Vec<bool> = meshes.instances.iter().map(Option::is_some).collect();
-                for (shape, instance) in frame.shapes.iter().zip(&meshes.instances) {
+                // Сетки спрятанных скриптом предметов (С.6) не рисуются тоже.
+                let instances: Vec<_> = meshes
+                    .instances
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !space_gone.get(*i).copied().unwrap_or(false))
+                    .map(|(_, instance)| instance)
+                    .collect();
+                let hide: Vec<bool> = instances.iter().map(|i| i.is_some()).collect();
+                for (shape, instance) in frame.shapes.iter().zip(instances) {
                     if let Some(instance) = instance {
                         let (place, _) = reyvec_sdf::shape_mesh::split_rigid(shape);
                         shape_places.push((instance.index, place));
