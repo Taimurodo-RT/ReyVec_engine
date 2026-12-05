@@ -466,3 +466,37 @@ mod tests {
         assert_eq!(w.still_version(), version);
     }
 }
+
+#[cfg(test)]
+mod plate_tests {
+    use crate::physics3d::{Body3D, Physics3D, Shape3D};
+
+    #[test]
+    fn a_box_lies_on_a_plate() {
+        let mut w = Physics3D::new(9.81);
+        let rot = [0.0, 0.0, 0.0, 1.0];
+        w.add_fixed(
+            &Shape3D::Plane {
+                normal: [0.0, 1.0, 0.0],
+                offset: 0.0,
+            },
+            [0.0; 3],
+            rot,
+        )
+        .unwrap();
+        let plate = w.add_plate([0.31, 0.59, 0.3], [-1.0, 0.56, 0.0], rot);
+        let b = w
+            .add_body(
+                &Body3D::new(Shape3D::Cuboid { half: [0.4; 3] }),
+                [-1.0, 3.0, 0.0],
+                rot,
+            )
+            .unwrap();
+        for _ in 0..180 {
+            w.move_kinematic_turned(plate, [-1.0, 0.56, 0.0], rot);
+            w.advance(1.0 / 60.0);
+        }
+        let (at, _) = w.place(b).unwrap();
+        assert!(at[1] > 1.4, "ящик не на пластине: {at:?}");
+    }
+}
