@@ -78,6 +78,7 @@
 | Вкладки файлов, «Создать», «Импорт» | `tabs_create_and_import` |
 | Каждый блок библиотеки ставится в пустой экран | `every_library_block_goes_into_an_empty_screen` |
 | Правка свойств пишет файл строками, «Отменить» с подписью («свойство «font»», «текст») | `edits_go_into_the_file_line_by_line_and_undo` |
+| «Стиль» разделами: обводка, тень, свечение, градиент, место у родителя — по модификатору в файле | `style_sections_write_modifiers` |
 | Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
