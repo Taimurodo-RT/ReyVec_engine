@@ -250,6 +250,17 @@ pub(super) fn edges(
             }
         }
     }
+    // Ссылки `[[…]]` свободных заметок (Сю.14).
+    for name in s.pages.keys() {
+        let me = SNode::Note(Item::Page(name.clone()));
+        for t in s.page_links(name) {
+            add(
+                me.clone(),
+                SNode::Note(super::page::item_of_target(t)),
+                "ссылка",
+            );
+        }
+    }
     // Сх.4: уровень → предмет → диалог без чтения кода.
     for (level, name, dialog) in talkers {
         if !s.dialogs.contains_key(dialog) {
@@ -364,6 +375,7 @@ pub(super) fn kind_of(n: &SNode) -> (&'static str, Color32) {
         SNode::Note(Item::Character(_)) => ("персонаж", ACCENT),
         SNode::Note(Item::Vars) => ("мир", SELECT),
         SNode::Note(Item::Lang(_)) => ("перевод", MUTED),
+        SNode::Note(Item::Page(_)) => ("заметка", TEXT_DIM),
         SNode::Var(_) => ("переменная", SELECT),
         SNode::Script(_) => ("скрипт", KIND_SCRIPT),
         SNode::Level(_) => ("уровень", KIND_PLAYER),

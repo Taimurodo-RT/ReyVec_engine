@@ -136,7 +136,7 @@ pub(crate) fn opens(path: &Path, project: Option<&Path>) -> Opens {
         Opens::Shape
     } else if name.ends_with(".ron") && under(ROOTS[2]) {
         Opens::Table
-    } else if name.ends_with(".ron") && under("story") {
+    } else if (name.ends_with(".ron") || name.ends_with(".md")) && under("story") {
         Opens::Story
     } else if name.ends_with(".ron") && !prefab && (is_scene_2d(path) || is_space_scene(path)) {
         Opens::Level
@@ -277,6 +277,7 @@ mod tests {
         assert_eq!(opens(&level, p), Opens::Level);
         assert_eq!(opens(&dir.join("data/eda.ron"), p), Opens::Table);
         assert_eq!(opens(&dir.join("story/dialogs/a.ron"), p), Opens::Story);
+        assert_eq!(opens(&dir.join("story/notes/Кузня.md"), p), Opens::Story);
         assert_eq!(opens(&dir.join("scripts/a.luau"), p), Opens::Script);
         assert_eq!(opens(&dir.join("ui/main.rui"), p), Opens::Screen);
         assert_eq!(opens(&dir.join("assets/m.shape.ron"), p), Opens::Shape);
