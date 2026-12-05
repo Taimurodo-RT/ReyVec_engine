@@ -76,6 +76,7 @@
 | Текстовый режим: записывается только правильный текст, ошибка видна | `text_mode_writes_only_text_that_parses` |
 | Подсветка текста `.rui` | `rui_text_is_coloured_without_gaps` |
 | «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
+| Пример данных игры: пути и списки из текста экрана, придуманные значения, окно «Данные игры для просмотра», «Симуляцию» не затирает | `finds_game_paths_and_lists_in_screen_text`, `sample_fills_engine_screens_and_keeps_live_changes`, `sample_window_feeds_the_open_screen` |
 | Настройки просмотра (тема, язык, уровень позади), дерево блоков: глаз, замок, «Переименовать» | руками |
 
 ## «Ассеты»
