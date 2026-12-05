@@ -8,6 +8,7 @@
 
 pub(super) mod cells;
 mod columns;
+mod files;
 mod order;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,22 +81,29 @@ pub(crate) struct DataUi {
     conflict: bool,
 }
 
-/// Имена сюжета проекта: персонажи, диалоги, задания, переменные.
+/// Имена сюжета проекта: персонажи, диалоги, задания, переменные. Здесь же файлы
+/// проекта для ячеек «файл проекта» (Д.5): без папки проекта они не проверяются.
 #[derive(Default)]
 pub(super) struct StoryNames {
     pub characters: Vec<String>,
     pub dialogs: Vec<String>,
     pub quests: Vec<String>,
     pub vars: Vec<String>,
+    /// Папка проекта и её файлы путями от неё (`files::scan`).
+    pub project: Option<PathBuf>,
+    pub files: Vec<String>,
 }
 
 impl StoryNames {
     fn load(project: Option<&Path>) -> Self {
-        let Some(dir) = project.map(|p| p.join("story")).filter(|d| d.is_dir()) else {
-            return Self::default();
+        let root = files::root_of(project);
+        let mut names = match project.map(|p| p.join("story")).filter(|d| d.is_dir()) {
+            Some(dir) => Self::of(&reyvec_story::Story::load_dir(&dir).0),
+            None => Self::default(),
         };
-        let (story, _) = reyvec_story::Story::load_dir(&dir);
-        Self::of(&story)
+        names.files = root.as_deref().map(files::scan).unwrap_or_default();
+        names.project = root;
+        names
     }
 
     /// Имена из уже прочитанного сюжета.
@@ -105,6 +113,8 @@ impl StoryNames {
             dialogs: story.dialogs.keys().cloned().collect(),
             quests: story.quests.keys().cloned().collect(),
             vars: story.vars.keys().cloned().collect(),
+            project: None,
+            files: Vec::new(),
         }
     }
 
@@ -117,6 +127,7 @@ impl StoryNames {
         }
     }
 
+    /// В проекте нет сюжета (файлы проекта не в счёт).
     fn is_empty(&self) -> bool {
         self.characters.is_empty()
             && self.dialogs.is_empty()
@@ -125,7 +136,8 @@ impl StoryNames {
     }
 }
 
-/// Значения «из сюжета», которых в сюжете нет (Д.2). Пустой сюжет не проверяется.
+/// Значения «из сюжета», которых в сюжете нет (Д.2; пустой сюжет не проверяется), и
+/// «файл проекта», которого нет (Д.5).
 fn story_problems(data: &Data, names: &StoryNames) -> Vec<Problem> {
     fn walk(
         file: &str,
@@ -138,13 +150,18 @@ fn story_problems(data: &Data, names: &StoryNames) -> Vec<Problem> {
         for c in cols {
             match (&c.kind, values.get(&c.id)) {
                 (Kind::Story(k), Some(Value::Text(t)))
-                    if !t.is_empty() && !names.get(*k).contains(t) =>
+                    if !t.is_empty() && !names.is_empty() && !names.get(*k).contains(t) =>
                 {
                     out.push(Problem::error(
                         file,
                         &format!("{at}.{}", c.id),
                         format!("в сюжете нет имени «{t}»"),
                     ));
+                }
+                (Kind::Asset, Some(Value::Text(t))) => {
+                    if let Some(p) = files::problem(names.project.as_deref(), t) {
+                        out.push(Problem::error(file, &format!("{at}.{}", c.id), p));
+                    }
                 }
                 (Kind::List(inner), Some(Value::List(items))) => {
                     for (i, item) in items.iter().enumerate() {
@@ -163,9 +180,6 @@ fn story_problems(data: &Data, names: &StoryNames) -> Vec<Problem> {
         }
     }
     let mut out = Vec::new();
-    if names.is_empty() {
-        return out;
-    }
     for (id, t) in &data.tables {
         let file = data.file(id);
         for r in &t.rows {
@@ -1317,7 +1331,59 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, text).unwrap();
         }
+        // Значки еды (Д.5): столбец «Значок» ссылается на них.
+        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/eda");
+        std::fs::create_dir_all(tmp.join("assets/eda")).unwrap();
+        for f in ["yabloko.png", "hleb.png", "pirog.png"] {
+            std::fs::copy(icons.join(f), tmp.join("assets/eda").join(f)).unwrap();
+        }
         tmp
+    }
+
+    /// Д.5: ячейка «файл проекта» — файла нет, это ошибка в «Проверке»; файлы проекта
+    /// видны для выбора, служебные папки — нет; лист со значками рисуется.
+    #[test]
+    fn asset_cells_list_files_and_report_missing_ones() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        assert!(d.problems.is_empty(), "{:?}", d.problems);
+        assert_eq!(
+            d.story.files,
+            [
+                "assets/eda/hleb.png",
+                "assets/eda/pirog.png",
+                "assets/eda/yabloko.png"
+            ],
+            "таблицы data/ в выборе не нужны"
+        );
+        std::fs::remove_file(tmp.join("assets/eda/hleb.png")).unwrap();
+        d.reload();
+        let texts: Vec<_> = d
+            .problems
+            .iter()
+            .map(|p| (p.place.as_str(), p.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [("hleb.znachok", "в проекте нет файла «assets/eda/hleb.png»")]
+        );
+        d.show("eda");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        for view in [View::Sheet, View::Card] {
+            d.view = view;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                d.draw(ui);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(d.dirty.is_empty(), "без нажатий правок нет");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

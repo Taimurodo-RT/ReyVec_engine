@@ -28,7 +28,8 @@ fn width(kind: &Kind) -> f32 {
         Kind::Int { .. } | Kind::Float { .. } => 70.0,
         Kind::Bool => 24.0,
         Kind::Color => 130.0,
-        Kind::Code | Kind::Asset => 170.0,
+        Kind::Code => 170.0,
+        Kind::Asset => 220.0,
         _ => 130.0,
     }
 }
@@ -512,6 +513,20 @@ pub(crate) fn value_cell(
     salt: Id,
     w: f32,
 ) -> bool {
+    // Всё поле — одна клетка сетки листа, даже если в нём картинка, «…» и точка ошибки.
+    ui.horizontal(|ui| value_widgets(ui, data, story, c, values, salt, w))
+        .inner
+}
+
+fn value_widgets(
+    ui: &mut Ui,
+    data: &Data,
+    story: &StoryNames,
+    c: &Column,
+    values: &mut BTreeMap<String, Value>,
+    salt: Id,
+    w: f32,
+) -> bool {
     let v = values.get(&c.id).cloned().unwrap_or_else(|| c.kind.empty());
     let mut new = None;
     let problem = data
@@ -522,6 +537,7 @@ pub(crate) fn value_cell(
             {
                 Some(format!("в сюжете нет имени «{t}»"))
             }
+            (Kind::Asset, Value::Text(t)) => super::files::problem(story.project.as_deref(), t),
             _ => None,
         });
     let text = match &v {
@@ -648,10 +664,31 @@ pub(crate) fn value_cell(
             }
         }
         Kind::List(_) => {}
+        Kind::Asset => {
+            // Д.5: картинка, путь и «…» — выбор из файлов проекта.
+            let root = story.project.as_deref();
+            let side = 20.0;
+            super::files::show_thumb(ui, root, &text, side);
+            let mut s = text.clone();
+            let field_w = (w - side - 34.0).max(60.0);
+            ui.add_sized(
+                [field_w, 22.0],
+                TextEdit::singleline(&mut s)
+                    .id(salt)
+                    .hint_text("assets/fail.png")
+                    .font(egui::TextStyle::Monospace),
+            );
+            if let Some(p) = super::files::picker(ui, salt.with("pick"), root, &story.files, &text)
+            {
+                s = p;
+            }
+            if s != text {
+                new = Some(Value::Text(s));
+            }
+        }
         kind => {
             let mut s = text.clone();
             let hint = match kind {
-                Kind::Asset => "papka/fail.png",
                 Kind::Code => "условие Luau",
                 Kind::Story(StoryKind::Character) => "персонаж",
                 Kind::Story(StoryKind::Dialog) => "диалог",
@@ -660,7 +697,7 @@ pub(crate) fn value_cell(
                 _ => "",
             };
             let mut edit = TextEdit::singleline(&mut s).id(salt).hint_text(hint);
-            if matches!(kind, Kind::Code | Kind::Asset | Kind::Story(_)) {
+            if matches!(kind, Kind::Code | Kind::Story(_)) {
                 edit = edit.font(egui::TextStyle::Monospace);
             }
             ui.add_sized([w, 22.0], edit);
