@@ -32,9 +32,11 @@ mod dialogs;
 mod files;
 mod glyphs;
 mod keys;
+mod look;
 mod marks;
 mod nav;
 mod ops;
+mod player;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -233,6 +235,8 @@ pub(crate) struct Explorer {
     busy_now: (Option<PathBuf>, bool),
     /// Итог «Проверить проект» (окно открыто, пока `Some`).
     check: Option<Vec<super::project_check::Finding>>,
+    /// Быстрый просмотр по пробелу (А.1).
+    look: look::Look,
 }
 
 impl Explorer {
@@ -288,6 +292,7 @@ impl Explorer {
             out: Vec::new(),
             busy_now: (None, false),
             check: None,
+            look: look::Look::default(),
         }
     }
 
@@ -451,6 +456,7 @@ impl Explorer {
         self.labels_dialog(&ctx);
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
+        self.look_window(&ctx);
         // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
         // следующем, и он нужен сразу, а не когда шевельнут мышью.
         if self.listed_at.is_none() {

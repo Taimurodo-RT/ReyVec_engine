@@ -48,6 +48,8 @@ impl UiScreens {
         if dir != self.dir {
             self.dir = dir;
             self.project = project.map(Path::to_path_buf);
+            self.sample = project.map(sample::Sample::load).unwrap_or_default();
+            self.sample_found = None;
             self.open = None;
             self.parked.clear();
             self.order.clear();

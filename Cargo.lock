@@ -3491,6 +3491,7 @@ name = "reyvec-editor"
 version = "0.1.0"
 dependencies = [
  "claxon",
+ "cpal",
  "egui",
  "egui-winit",
  "glam 0.30.10",

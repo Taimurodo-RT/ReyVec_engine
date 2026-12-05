@@ -79,6 +79,7 @@
 | Текстовый режим: записывается только правильный текст, ошибка видна | `text_mode_writes_only_text_that_parses` |
 | Подсветка текста `.rui` | `rui_text_is_coloured_without_gaps` |
 | «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
+| Пример данных игры: пути и списки из текста экрана, придуманные значения, окно «Данные игры для просмотра», «Симуляцию» не затирает | `finds_game_paths_and_lists_in_screen_text`, `sample_fills_engine_screens_and_keeps_live_changes`, `sample_window_feeds_the_open_screen` |
 | Настройки просмотра (тема, язык, уровень позади), дерево блоков: глаз, замок, «Переименовать» | руками |
 
 ## «Ассеты»
@@ -105,6 +106,7 @@
 | Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
 | Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
+| Быстрый просмотр по пробелу: картинка, рисунок, звук с волной и прослушиванием, шрифт, текст, модель; стрелки ведут просмотр, Esc и пробел закрывают, Enter открывает | `space_looks_arrows_follow_and_esc_closes`, `pictures_svg_fonts_text_and_sound_load`, `mono_goes_to_both_ears_and_stops_at_the_end`, `half_rate_file_is_stretched_between_samples` |
 
 ## «Логика»
 
