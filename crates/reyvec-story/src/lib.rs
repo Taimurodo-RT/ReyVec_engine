@@ -177,19 +177,10 @@ impl Story {
             ("lang", "ron"),
             (pages::DIR, pages::EXT),
         ] {
-            let Ok(rd) = std::fs::read_dir(dir.join(sub)) else {
-                continue;
-            };
-            let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            paths.sort();
-            for p in paths {
-                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-                    continue;
-                }
-                let name = format!(
-                    "{sub}/{}",
-                    p.file_name().unwrap_or_default().to_string_lossy()
-                );
+            // Сю.18: в разделах можно заводить подпапки (главы, деревни) — до 4 уровней.
+            // Переводы — по одному файлу на язык, без подпапок.
+            let depth = if sub == "lang" { 0 } else { MAX_DEPTH };
+            for (name, p) in files_in(dir, sub, ext, depth) {
                 match std::fs::read_to_string(&p) {
                     Ok(t) => texts.push((name, t)),
                     Err(e) => problems.push(Problem::error(&name, "", e.to_string())),
@@ -262,6 +253,9 @@ impl Story {
                     .unwrap_or(file)
                     .to_string();
                 pages::check_name(&name)?;
+                if self.pages.contains_key(&name) {
+                    return Err("заметка с таким именем уже есть в другой папке".into());
+                }
                 self.files.insert(format!("p:{name}"), path.into());
                 // Блокнот Windows пишет переводы строк как \r\n; в памяти — \n.
                 self.pages.insert(name, text.replace("\r\n", "\n"));
@@ -391,4 +385,59 @@ pub fn valid_id(id: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
         && !id.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Сколько уровней подпапок читается в разделе сюжета (Сю.18).
+pub const MAX_DEPTH: usize = 4;
+
+/// Файлы раздела `sub` с расширением `ext`, с подпапками до `depth` уровней: путь от папки
+/// сюжета (`dialogs/Глава 1/kuznec.privet.ron`) и полный путь. Порядок — по алфавиту,
+/// сначала файлы папки, потом подпапки.
+pub fn files_in(
+    dir: &Path,
+    sub: &str,
+    ext: &str,
+    depth: usize,
+) -> Vec<(String, std::path::PathBuf)> {
+    let mut out = Vec::new();
+    walk(&dir.join(sub), sub, ext, depth, &mut out);
+    out
+}
+
+fn walk(
+    at: &Path,
+    rel: &str,
+    ext: &str,
+    depth: usize,
+    out: &mut Vec<(String, std::path::PathBuf)>,
+) {
+    let Ok(rd) = std::fs::read_dir(at) else {
+        return;
+    };
+    let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    let mut dirs = Vec::new();
+    for p in paths {
+        let file = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if p.is_dir() {
+            if depth > 0 && !file.starts_with('.') {
+                dirs.push((format!("{rel}/{file}"), p));
+            }
+        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+            out.push((format!("{rel}/{file}"), p));
+        }
+    }
+    for (rel, p) in dirs {
+        walk(&p, &rel, ext, depth - 1, out);
+    }
+}
+
+/// Подпапка файла внутри раздела: `dialogs/Глава 1/a.ron` → `Глава 1`, `dialogs/a.ron` → ``.
+pub fn subfolder(path: &str) -> &str {
+    let inner = path.split_once('/').map_or("", |(_, r)| r);
+    inner.rsplit_once('/').map_or("", |(d, _)| d)
 }
