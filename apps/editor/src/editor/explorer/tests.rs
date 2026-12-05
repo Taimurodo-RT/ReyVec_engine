@@ -1,0 +1,531 @@
+//! Тесты проводника.
+
+use super::*;
+
+struct Tmp(PathBuf);
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn project(files: &[(&str, &str)]) -> Tmp {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("reyvec-explorer-ui-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, text) in files {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    Tmp(root)
+}
+
+fn key(key: Key, modifiers: Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// Кадр проводника; время растёт, чтобы egui не путался.
+fn frame(
+    ctx: &egui::Context,
+    ex: &mut Explorer,
+    t: &mut f64,
+    events: Vec<egui::Event>,
+) -> Vec<Out> {
+    *t += 0.05;
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+        time: Some(*t),
+        events,
+        ..Default::default()
+    };
+    let mut outs = Vec::new();
+    let mut out = ctx.run_ui(input, |ui| outs = ex.draw(ui, &Busy::default()));
+    out.textures_delta.clear();
+    outs
+}
+
+fn ctx() -> egui::Context {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(reyvec_app::for_editor::fonts());
+    super::super::theme::apply(&ctx);
+    ctx
+}
+
+/// Конвертация (Э.6): окно, Enter запускает, готовый файл рядом и выбран, Ctrl+Z
+/// уносит его в корзину; у звука в свойствах — длительность и частота.
+#[test]
+fn convert_sound_and_undo() {
+    let t = project(&[("assets/note.txt", "")]);
+    let wav = t.0.join("assets/тон.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 8000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+    for i in 0..16_000 {
+        w.write_sample(((i as f32 * 0.3).sin() * 8000.0) as i16)
+            .unwrap();
+    }
+    w.finalize().unwrap();
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.selected = vec![wav.clone()];
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(
+        ex.about.as_ref().and_then(|(_, a)| a.clone()).as_deref(),
+        Some("0:02 · 8 000 Гц · моно")
+    );
+    ex.ask_convert();
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert!(ex.converting.is_some());
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(ex.converting.is_none());
+    let ogg = t.0.join("assets/тон.ogg");
+    for _ in 0..200 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+        if ex.converting_job.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ex.converting_job.is_none(), "конвертация закончилась");
+    assert!(std::fs::metadata(&ogg).unwrap().len() > 100);
+    assert_eq!(ex.selected, vec![ogg.clone()]);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(!ogg.exists(), "Ctrl+Z убрал результат");
+    assert!(wav.exists(), "исходный на месте");
+}
+
+/// Метки (Э.5): Ctrl+1 ставит и снимает, метка видна в списке «Метки» и едет с файлом
+/// при переименовании, удалении в корзину, отмене и копировании.
+#[test]
+fn labels_follow_files() {
+    let t = project(&[
+        ("assets/a.svg", "<svg/>"),
+        ("assets/d/b.svg", "<svg/>"),
+        ("scenes/note.txt", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let a = t.0.join("assets/a.svg");
+    ex.selected = vec![a.clone(), t.0.join("assets/d")];
+    let ctrl = |k| key(k, Modifiers::COMMAND);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![ctrl(Key::Num1), ctrl(Key::Num4)],
+    );
+    assert_eq!(ex.marks(&a), vec![0, 3]);
+    frame(&ctx, &mut ex, &mut time, vec![ctrl(Key::Num1)]);
+    assert_eq!(ex.marks(&a), vec![3], "второй Ctrl+1 снимает");
+    assert!(t.0.join(super::super::labels::FILE).is_file());
+
+    // Список «Зелёная»: файл и папка из разных мест.
+    ex.open_label(3);
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(ex.items.len(), 2);
+    assert_eq!(ex.dir_title(), "Метка «Зелёная»");
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Backspace, Modifiers::NONE)],
+    );
+    assert!(ex.label_view.is_none(), "Backspace — назад к папке");
+
+    // Переименовали — метка у нового имени; отмена вернула.
+    let busy = Busy::default();
+    ex.rename(a.clone(), "a2.svg".into(), &busy);
+    let a2 = t.0.join("assets/a2.svg");
+    assert_eq!(ex.marks(&a2), vec![3]);
+    assert!(ex.marks(&a).is_empty());
+    assert_eq!(
+        ex.history().undo,
+        Some("переименование «a.svg» → «a2.svg»"),
+        "подпись шага для меню «Правка»"
+    );
+    ex.undo();
+    assert_eq!(ex.marks(&a), vec![3]);
+    assert_eq!(ex.history().redo, Some("переименование «a.svg» → «a2.svg»"));
+
+    // В корзину и обратно.
+    ex.delete_items(vec![a.clone()], &busy);
+    assert!(ex.marks(&a).is_empty());
+    assert_eq!(ex.labels.counts()[3], 1, "в корзине не считается");
+    assert_eq!(ex.history().undo, Some("удаление «a.svg»"));
+    ex.undo();
+    assert_eq!(ex.marks(&a), vec![3]);
+
+    // Копия с той же меткой; внутренность папки тоже переезжает.
+    ex.clipboard = Some((vec![a.clone()], false));
+    ex.paste_into(t.0.join("assets/d"), &busy);
+    assert_eq!(ex.marks(&t.0.join("assets/d/a.svg")), vec![3]);
+    ex.move_into(vec![t.0.join("assets/d")], &t.0.join("scenes"), &busy);
+    assert_eq!(ex.marks(&t.0.join("scenes/d/a.svg")), vec![3]);
+    assert_eq!(ex.marks(&t.0.join("scenes/d")), vec![3]);
+}
+
+/// Корзина: удалённое видно, Enter возвращает, Ctrl+Z уносит обратно, Delete и
+/// «Стереть» стирают насовсем, Escape возвращает к папке.
+#[test]
+fn bin_restores_undoes_and_erases() {
+    let t = project(&[("assets/a.svg", "<svg/>"), ("assets/b.svg", "<svg/>")]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.selected = vec![t.0.join("assets/a.svg"), t.0.join("assets/b.svg")];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Delete, Modifiers::NONE)],
+    );
+    assert!(!t.0.join("assets/a.svg").exists());
+    ex.open_bin();
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(ex.bin.len(), 2);
+    let a_in_bin = ex
+        .bin
+        .iter()
+        .find(|b| pf::file_name(&b.item) == "a.svg")
+        .unwrap()
+        .item
+        .clone();
+    ex.bin_picked = vec![a_in_bin];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(t.0.join("assets/a.svg").is_file(), "вернулся на место");
+    assert_eq!(ex.bin.len(), 1);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(!t.0.join("assets/a.svg").exists(), "Ctrl+Z унёс обратно");
+    assert!(ex.in_bin, "корзина осталась открытой");
+    assert_eq!(ex.bin.len(), 2);
+    // Delete спрашивает, «Стереть» стирает; Ctrl+Z потом не ломается.
+    ex.bin_picked = ex.bin.iter().map(|b| b.item.clone()).collect();
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Delete, Modifiers::NONE)],
+    );
+    assert!(ex.erasing.is_some());
+    let items = ex.erasing.take().unwrap();
+    ex.erase_now(&items);
+    assert!(ex.bin.is_empty());
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(!t.0.join("assets/a.svg").exists());
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Escape, Modifiers::NONE)],
+    );
+    assert!(!ex.in_bin);
+    assert_eq!(ex.dir(), t.0.join("assets"));
+}
+
+#[test]
+fn keys_rename_delete_undo_and_open() {
+    let t = project(&[
+        (
+            "scenes/room.ron",
+            "(format: \"reyvec-scene\", version: 1, nodes: [(svg: \"../assets/a.svg\")])",
+        ),
+        ("assets/a.svg", "<svg/>"),
+        ("assets/m.shape.ron", "(format: \"reyvec-shape\")"),
+        ("scenes/zal.ron", "(format: \"reyvec-space\", version: 1)"),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(ex.dir(), t.0.join("assets"));
+    let names: Vec<_> = ex.items().iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["a.svg", "m.shape.ron"]);
+    // F2, «b», Enter: выделено имя без окончания, печать заменяет его.
+    ex.selected = vec![t.0.join("assets/a.svg")];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::Text("b".into())],
+    );
+    let outs = frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert!(t.0.join("assets/b.svg").is_file(), "{outs:?}");
+    assert!(outs.contains(&Out::FilesChanged));
+    let scene = std::fs::read_to_string(t.0.join("scenes/room.ron")).unwrap();
+    assert!(scene.contains("\"../assets/b.svg\""), "{scene}");
+    // Delete уносит в корзину, Ctrl+Z возвращает.
+    assert_eq!(ex.selected, vec![t.0.join("assets/b.svg")]);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Delete, Modifiers::NONE)],
+    );
+    assert!(!t.0.join("assets/b.svg").exists());
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(t.0.join("assets/b.svg").is_file());
+    // Enter на модели — открыть её в редакторе; на сцене 2D — в «Мире».
+    ex.selected = vec![t.0.join("assets/m.shape.ron")];
+    let outs = frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(
+        outs.contains(&Out::Go(Link::file(t.0.join("assets/m.shape.ron")))),
+        "{outs:?}"
+    );
+    ex.go(t.0.join("scenes"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.selected = vec![t.0.join("scenes/room.ron")];
+    let outs = frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(
+        outs.contains(&Out::Go(Link::file(t.0.join("scenes/room.ron")))),
+        "{outs:?}"
+    );
+    // Сцена 3D — тоже уровень: во «Мир», а не в редактор моделей.
+    ex.selected = vec![t.0.join("scenes/zal.ron")];
+    let outs = frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(
+        outs.contains(&Out::Go(Link::file(t.0.join("scenes/zal.ron")))),
+        "{outs:?}"
+    );
+    // Назад — снова assets; новая папка сразу ждёт имя.
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::ArrowLeft, Modifiers::ALT)],
+    );
+    assert_eq!(ex.dir(), t.0.join("assets"));
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::N, Modifiers::COMMAND | Modifiers::SHIFT)],
+    );
+    // Окно «Создать»: имя выделено, печать заменяет его, Enter создаёт.
+    assert_eq!(ex.creating.as_ref().map(|c| c.kind), Some(NewKind::Folder));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::Text("ящики".into())],
+    );
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert!(t.0.join("assets/ящики").is_dir());
+    assert!(ex.creating.is_none());
+    // Модель с тем же именем через окно: вид меняется, окончание дописывается.
+    ex.ask_create(t.0.join("assets"), NewKind::Shape);
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::Text("m".into())],
+    );
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    // «m.shape.ron» уже есть: окно остаётся и говорит почему.
+    let c = ex.creating.as_ref().expect("окно открыто");
+    assert!(
+        c.error.as_deref().is_some_and(|e| e.contains("уже есть")),
+        "{c:?}"
+    );
+    ex.creating = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    // Отмена убирает папку, повтор (Ctrl+Y) возвращает её.
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(!t.0.join("assets/ящики").exists(), "{:?}", ex.note);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Y, Modifiers::COMMAND)],
+    );
+    assert!(t.0.join("assets/ящики").is_dir());
+    // Поиск находит во вложенных папках.
+    ex.search = "room".into();
+    ex.go(t.0.clone());
+    ex.search = "room".into();
+    ex.refresh();
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let names: Vec<_> = ex.items().iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["room.ron"]);
+}
+
+/// Рамка мышью с пустого места выбирает плитки, которых коснулась.
+/// Таблица данных из папки `data` подписана «таблица» и открывается во «Данных» (Д.1).
+#[test]
+fn data_table_opens_in_data_tab() {
+    let eda = reyvec_data::EXAMPLE
+        .iter()
+        .find(|(f, _)| *f == "eda.ron")
+        .unwrap()
+        .1;
+    let t = project(&[("data/eda.ron", eda)]);
+    let mut ex = Explorer::new(Some(&t.0));
+    let item = Item::read(t.0.join("data/eda.ron")).unwrap();
+    assert_eq!(item.kind, "таблица");
+    ex.open_item(&t.0.join("data/eda.ron"));
+    assert_eq!(ex.out, vec![Out::Go(Link::file(t.0.join("data/eda.ron")))]);
+}
+
+#[test]
+fn band_selects_tiles() {
+    let t = project(&[
+        ("assets/a.svg", ""),
+        ("assets/b.svg", ""),
+        ("assets/c.svg", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let start = pos2(900.0, 600.0);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::PointerMoved(start)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![button(start, true)]);
+    for p in [pos2(850.0, 500.0), pos2(500.0, 300.0), pos2(380.0, 150.0)] {
+        frame(&ctx, &mut ex, &mut time, vec![egui::Event::PointerMoved(p)]);
+    }
+    // Рамка от (380, 150) до (900, 600) задевает вторую и третью плитки, но не первую.
+    let mut got: Vec<_> = ex.selected.iter().map(|p| pf::file_name(p)).collect();
+    got.sort();
+    assert_eq!(got, ["b.svg", "c.svg"]);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![button(pos2(380.0, 150.0), false)],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert!(ex.band.is_none());
+    assert_eq!(ex.selected.len(), 2);
+}
+
+#[test]
+fn open_scene_cannot_move_and_root_is_fixed() {
+    let t = project(&[("scenes/room.ron", "x"), ("assets/a.svg", "")]);
+    let ex = Explorer::new(Some(&t.0));
+    let scene = t.0.join("scenes/room.ron");
+    let busy = Busy {
+        scene: Some(&scene),
+        scene_dirty: false,
+    };
+    assert!(ex.blocked(std::slice::from_ref(&scene), &busy).is_some());
+    assert!(ex.blocked(&[t.0.join("scenes")], &busy).is_some());
+    assert!(ex.blocked(&[t.0.join("assets/a.svg")], &busy).is_none());
+}
+
+#[test]
+fn words_sizes_and_order() {
+    assert_eq!(things_word(1), "1 элемент");
+    assert_eq!(things_word(3), "3 элемента");
+    assert_eq!(things_word(11), "11 элементов");
+    assert_eq!(size_text(2048), "2.0 КБ");
+    assert_eq!(civil(0), (1970, 1, 1));
+    assert_eq!(civil(20_000), (2024, 10, 4));
+    assert_eq!(natural("сцена 2", "сцена 10"), std::cmp::Ordering::Less);
+    assert_eq!(natural("B", "a"), std::cmp::Ordering::Greater);
+}
