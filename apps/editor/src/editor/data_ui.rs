@@ -10,6 +10,7 @@ pub(super) mod cells;
 mod columns;
 mod files;
 mod order;
+mod paste;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -604,6 +605,35 @@ impl DataUi {
         if (y && self.step(&id, false)) | (z && self.step(&id, true)) {
             self.edited(&id, now);
         }
+        // Ctrl+C / Ctrl+V вне поля — лист в буфер и из буфера (Д.7): Excel, Google-таблицы.
+        if self.view == View::Sheet {
+            let (copy, pasted) = ctx.input_mut(|i| {
+                let mut copy = false;
+                let mut pasted = None;
+                i.events.retain(|e| match e {
+                    egui::Event::Copy => {
+                        copy = true;
+                        false
+                    }
+                    egui::Event::Paste(text) => {
+                        pasted = Some(text.clone());
+                        false
+                    }
+                    _ => true,
+                });
+                (copy, pasted)
+            });
+            if copy {
+                self.copy_sheet(ctx);
+            }
+            if let Some(text) = pasted
+                && self.paste(&id, &text)
+            {
+                let focus = ctx.memory(|m| m.focused());
+                self.track(&id, focus, true);
+                self.edited(&id, now);
+            }
+        }
         // Ctrl+D — копия выбранной строки под ней (Д.4). Шаг отмены пишет `track`.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D))
             && self.copy_row(&id)
@@ -612,6 +642,42 @@ impl DataUi {
             self.track(&id, focus, true);
             self.edited(&id, now);
         }
+    }
+
+    /// Видимые строки листа (с поиском и сортировкой) — в буфер текстом для Excel.
+    fn copy_sheet(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.open.as_ref().and_then(|id| self.data.tables.get(id)) else {
+            return;
+        };
+        let rows = order::visible(t, &self.sheet);
+        ctx.copy_text(paste::to_tsv(t, &rows));
+        self.out.push(DataOut::Log(
+            GOOD,
+            format!(
+                "Скопировано строк: {} — вставьте в Excel или Google-таблицы",
+                rows.len()
+            ),
+        ));
+    }
+
+    /// Вставка из буфера в таблицу `id` (Д.7). `true`, если таблица поменялась.
+    fn paste(&mut self, id: &str, text: &str) -> bool {
+        let grid = paste::parse_grid(text);
+        let Some(t) = self.data.tables.get_mut(id) else {
+            return false;
+        };
+        if grid.is_empty() {
+            return false;
+        }
+        let before = t.clone();
+        let done = paste::apply(t, &grid);
+        let color = if done.unknown.is_empty() {
+            GOOD
+        } else {
+            ACCENT
+        };
+        self.out.push(DataOut::Log(color, done.summary()));
+        *t != before
     }
 
     /// Копия выбранной строки открытой таблицы сразу под ней; выбор переходит на копию.
@@ -929,6 +995,7 @@ impl DataUi {
             return false;
         };
         let mut changed = false;
+        let mut copy_now = false;
         let mut rename_to = None;
         let file = self.data.file(&id);
         let Some(t) = self.data.tables.get_mut(&id) else {
@@ -1025,6 +1092,17 @@ impl DataUi {
                         self.sheet.query.clear();
                     }
                 }
+                if ui
+                    .button("Копировать")
+                    .on_hover_text(
+                        "Видимые строки в буфер (Ctrl+C вне поля) — вставляются в Excel и \
+                         Google-таблицы клетками. Обратно — Ctrl+V вне поля: строки с тем же \
+                         именем в коде обновятся, новые добавятся",
+                    )
+                    .clicked()
+                {
+                    copy_now = true;
+                }
                 if self.sheet.sort.is_some()
                     && ui
                         .small_button("как в файле")
@@ -1055,6 +1133,9 @@ impl DataUi {
             self.view = View::Card;
         }
         let goto = out.goto;
+        if copy_now {
+            self.copy_sheet(ui.ctx());
+        }
         if ui.ctx().will_discard() {
             renames.clear();
             rename_to = None;
@@ -1248,6 +1329,12 @@ fn table_label(before: &Table, after: &Table) -> String {
             c.title.clone()
         }
     };
+    if after.rows.len() > before.rows.len() + 1 {
+        return format!(
+            "вставка: новых строк {}",
+            after.rows.len() - before.rows.len()
+        );
+    }
     if after.rows.len() > before.rows.len() {
         let new = after
             .rows
@@ -1295,6 +1382,15 @@ fn table_label(before: &Table, after: &Table) -> String {
     }
     if before.note != after.note {
         return "описание таблицы".into();
+    }
+    let edited = before
+        .rows
+        .iter()
+        .zip(&after.rows)
+        .filter(|(b, a)| b.id == a.id && b.values != a.values)
+        .count();
+    if edited > 1 {
+        return format!("правка строк: {edited}");
     }
     for (b, a) in before.rows.iter().zip(&after.rows) {
         if b.id != a.id {
@@ -1589,6 +1685,60 @@ mod tests {
             d.sheet.is_plain(),
             "другая таблица — без сортировки и поиска"
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.7: Ctrl+V вне поля вставляет строки из Excel одним шагом отмены, Ctrl+C кладёт
+    /// лист в буфер.
+    #[test]
+    fn paste_from_excel_is_one_undo_step_and_copy_fills_clipboard() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        d.show("eda");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        let frame = |d: &mut DataUi, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut logs = Vec::new();
+            let mut out = ctx.run_ui(input, |ui| {
+                logs = d.draw(ui);
+            });
+            out.textures_delta.clear();
+            (out.platform_output, logs)
+        };
+        frame(&mut d, vec![]);
+        let n = d.data.tables["eda"].rows.len();
+        let (_, logs) = frame(
+            &mut d,
+            vec![egui::Event::Paste("Морковь\t7\r\nСвёкла\t3\r\n".into())],
+        );
+        assert_eq!(d.data.tables["eda"].rows.len(), n + 2);
+        assert!(d.data.tables["eda"].row("svekla").is_some());
+        assert_eq!(d.history().undo, Some("вставка: новых строк 2"));
+        assert!(
+            logs.iter()
+                .any(|r| matches!(r, DataOut::Log(_, t) if t.contains("новых строк 2"))),
+            "итог в консоли"
+        );
+        assert!(d.step("eda", true));
+        assert_eq!(
+            d.data.tables["eda"].rows.len(),
+            n,
+            "один Ctrl+Z убирает всю вставку"
+        );
+        let (out, _) = frame(&mut d, vec![egui::Event::Copy]);
+        let copied = out.commands.iter().find_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        });
+        let copied = copied.expect("лист в буфере");
+        assert!(copied.starts_with("имя в коде\tНазвание"), "{copied}");
+        assert_eq!(copied.lines().count(), n + 1);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
