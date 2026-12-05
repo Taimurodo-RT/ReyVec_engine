@@ -8,6 +8,7 @@
 //! - `parts` — компоненты предметов, ресурсы шага и постоянные;
 //! - `spawn` — сборка мира из файла сцены;
 //! - `places` — движение по времени, позы костей, твёрдые прямоугольники, итоговые места;
+//! - `sheet` — лист в объёме: сечение объёма 3D как твёрдое сцены (С.3);
 //! - `play` — герой и враги: контроллер, удар, попадания;
 //! - `physics` и `phys` — шаг Rapier, обломки, полигон (сочленения, мягкие тела, мышь);
 //! - `scripts` — скрипты Luau и сюжет;
@@ -50,6 +51,7 @@ mod ragdoll;
 mod save;
 mod script_api;
 mod scripts;
+mod sheet;
 mod signals;
 mod spawn;
 mod water;
@@ -71,6 +73,8 @@ pub use ragdoll::Ragdoll;
 pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState};
 use script_api::{script_commands, script_view};
 use scripts::*;
+pub use sheet::SheetLink;
+use sheet::{SheetRes, sheet_solids};
 pub use signals::{Button, Checkpoint, Counter, Door, Mover};
 use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_key, travel};
 use spawn::*;
@@ -106,6 +110,7 @@ impl SceneWorld {
         });
         world.init_resource::<Snapshot>();
         world.init_resource::<Solids>();
+        world.init_resource::<SheetRes>();
         world.init_resource::<GameInput>();
         world.init_resource::<LastPress>();
         world.init_resource::<Combat>();
@@ -280,7 +285,7 @@ impl SceneWorld {
                 animate,
                 travel,
                 propagate,
-                gather_solids,
+                (gather_solids, sheet_solids).chain(),
                 talk_by_key,
                 play,
                 hazards,

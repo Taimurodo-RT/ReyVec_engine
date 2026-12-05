@@ -85,6 +85,9 @@ pub struct SpacePhysics {
     /// Вода с волнами (10.19) — для плавучести (10.22) — и её часы, с.
     sea: Option<reyvec_terrain::Sea>,
     water_time: f32,
+    /// Лист в объёме (С.3): ему уходит сечение, и номер неподвижного мира, с которого
+    /// оно нарезано.
+    sheet: Option<(crate::SheetLink, reyvec_frame::Sheet, u64)>,
 }
 
 #[path = "space_parts.rs"]
@@ -152,6 +155,7 @@ impl SpacePhysics {
             flow_steps: 0,
             sea: scene.terrain_rays().and_then(|r| r.sea()),
             water_time: 0.0,
+            sheet: None,
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -384,6 +388,7 @@ impl SpacePhysics {
             f.set_ground(&map);
         }
         self.terrain = Some(map);
+        self.publish_sheet(false);
         out
     }
 
@@ -465,6 +470,30 @@ impl SpacePhysics {
         Some(([feet[0], feet[1] + EYE_HEIGHT, feet[2]], grounded))
     }
 
+    /// Лист стоит в объёме (С.3): сечение мира уходит ему сейчас и после каждого шага.
+    pub fn set_sheet(&mut self, link: Option<crate::SheetLink>) {
+        self.sheet = link.map(|l| {
+            let sheet = l.sheet();
+            (l, sheet, u64::MAX)
+        });
+        self.publish_sheet(true);
+    }
+
+    /// Сечение листом: тела — если `moved`, неподвижное — если оно поменялось.
+    fn publish_sheet(&mut self, moved: bool) {
+        let Some((link, sheet, version)) = &mut self.sheet else {
+            return;
+        };
+        let now = self.world.still_version();
+        if *version != now {
+            *version = now;
+            link.set_still(self.world.section_still(sheet));
+        }
+        if moved {
+            link.set_moving(self.world.section_moving(sheet));
+        }
+    }
+
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
         self.logic(dt);
@@ -482,6 +511,7 @@ impl SpacePhysics {
                 self.flow_surface = Some(f.surface());
             }
         }
+        self.publish_sheet(n > 0);
         n
     }
 

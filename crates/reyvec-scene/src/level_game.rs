@@ -1,8 +1,8 @@
 //! Один мир уровня (шаг С.1, `docs/world-merge.md`): объём и листы в одной игре.
 //!
 //! Пока это две прежние игры под одной крышей: [`Game2d`] играет лист, [`Game3d`] —
-//! объём, и друг друга они ещё не чувствуют (это шаги С.2 и С.3). Но хозяин уже держит
-//! один мир и знает, где лист стоит в объёме.
+//! объём. Хозяин знает, где лист стоит в объёме, и связывает их (С.3): то, что объём
+//! пересекает плоскостью листа, — твёрдое мира листа ([`crate::SheetLink`]).
 
 use reyvec_frame::Sheet;
 
@@ -34,6 +34,11 @@ impl Game {
             .first()
             .map(crate::SheetEntry::sheet)
             .unwrap_or_default();
+        // Лист и объём связаны, только если в уровне есть оба.
+        let link = (world.space.is_some() && !world.sheets.is_empty())
+            .then(|| crate::SheetLink::new(self.sheet.clone()));
+        self.flat.set_sheet_link(link.clone());
+        self.space.set_sheet_link(link);
         if world.sheets.len() > 1 {
             tracing::warn!(
                 "Уровень: листов {}, пока играет только первый («{}»)",
