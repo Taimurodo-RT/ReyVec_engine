@@ -331,3 +331,113 @@ fn a_volume_story_link_with_a_wrong_word_is_a_file_error() {
     .to_string();
     assert!(e.contains("story, связь 1") && e.contains("Start"), "{e}");
 }
+
+const SAVE_ROOM: &str = r#"(name: "ящик", material: "м", at: (1.0, 2.0, 1.0), shape: Box(size: (0.4, 0.4, 0.4)), body: ()),
+    (name: "свет", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
+        button: (mode: Switch), wires: [(on: Pressed, to: "ворота", do: Open)]),
+    (name: "ворота", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)),
+        door: (by: (0.0, 2.0, 0.0), time: 0.3))"#;
+
+/// Поток объёма с почтой `post`; часы прогнаны на `seconds` секунд шагом 1/60.
+fn space_thread(s: &SpaceScene, post: &Arc<Post>, seconds: f64) -> crate::space_logic::SpaceLogic {
+    let mut p = SpacePhysics::build(s).unwrap();
+    p.set_mailbox(Some(Mailbox::new(reyvec_frame::SPACE_NAME, post.clone())));
+    let logic = crate::space_logic::SpaceLogic::start(p);
+    logic.set_clock(0.0);
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let steps = (seconds * 60.0).round() as u64;
+    for k in 1..=steps {
+        logic.set_clock(k as f64 * f64::from(reyvec_game::physics3d::STEP));
+        let start = std::time::Instant::now();
+        while logic.steps() < k {
+            assert!(start.elapsed().as_secs() < 20, "поток объёма не шагает");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    logic
+}
+
+fn label(logic: &crate::space_logic::SpaceLogic, name: &str) -> Option<String> {
+    // Отладочный показ собирается потоком: ждём первый.
+    for _ in 0..200 {
+        let view = logic.debug_view([0.0, 1.0, 0.0], 50.0);
+        if let Some((_, l)) = view.labels.iter().find(|(_, l)| l.starts_with(name)) {
+            return Some(l.clone());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    None
+}
+
+#[test]
+fn the_sheet_save_keeps_the_volume() {
+    let s = space(SAVE_ROOM);
+    let post = Arc::new(Post::default());
+    let logic = space_thread(&s, &post, 1.5);
+    assert_eq!(
+        logic.press([0.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+        Some("свет")
+    );
+    let mut w = sheet("");
+    w.set_mailbox(Some(Mailbox::new(SHEET, post.clone())));
+    let saved = w.save();
+    let space = saved.space.clone().expect("лист сохранил и объём");
+    let door = space.parts.iter().find(|p| p.name == "ворота").unwrap();
+    assert_eq!(door.door.map(|d| d.1), Some(true), "ворота открываются");
+    let button = space.parts.iter().find(|p| p.name == "свет").unwrap();
+    assert_eq!(button.pressed, Some(true));
+    let crate_y = space.bodies.iter().find(|b| b.name == "ящик").unwrap().at[1];
+    assert!(crate_y < 0.5, "ящик упал: {crate_y}");
+    // Файл сохранения читается обратно с объёмом.
+    let text = saved.to_text();
+    let back = SaveState::parse(&text).unwrap();
+    assert_eq!(back.space, saved.space);
+    drop(logic);
+
+    // Новая игра: ящик снова в воздухе, ворота закрыты. Загрузка кладёт объём на место.
+    let fresh = space_thread(&s, &post, 0.0);
+    assert_eq!(label(&fresh, "свет").as_deref(), Some("свет: отпущена"));
+    let mut w = sheet("");
+    w.set_mailbox(Some(Mailbox::new(SHEET, post.clone())));
+    w.load(&back).unwrap();
+    let start = std::time::Instant::now();
+    while label(&fresh, "свет").as_deref() != Some("свет: нажата") {
+        assert!(start.elapsed().as_secs() < 5, "объём не взял сохранение");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let i = s.objects().iter().position(|o| o.name == "ящик").unwrap();
+    let y = fresh
+        .places(f64::INFINITY)
+        .into_iter()
+        .find(|q| q.object == i)
+        .unwrap()
+        .at[1];
+    assert!(
+        (y - crate_y).abs() < 0.05,
+        "ящик не на месте из сохранения: {y}"
+    );
+    assert!(post.problems().is_empty(), "{:?}", post.problems());
+}
+
+#[test]
+fn a_lone_sheet_saves_without_waiting_for_a_volume() {
+    let post = Arc::new(Post::default());
+    let mut w = sheet("");
+    w.set_mailbox(Some(Mailbox::new(SHEET, post)));
+    let start = std::time::Instant::now();
+    assert!(w.save().space.is_none());
+    assert!(
+        start.elapsed().as_millis() < 100,
+        "лист ждал объём, которого нет"
+    );
+}
+
+#[test]
+fn a_volume_save_from_another_scene_is_refused() {
+    let s = space(SAVE_ROOM);
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let mut saved = p.save();
+    saved.parts[0].name = "другое".into();
+    let e = p.load(&saved).unwrap_err();
+    assert!(e.contains("другое"), "{e}");
+}

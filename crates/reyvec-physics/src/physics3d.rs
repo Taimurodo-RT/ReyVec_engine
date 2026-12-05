@@ -826,6 +826,31 @@ impl Physics3D {
         Some([v.x, v.y, v.z])
     }
 
+    /// Вращение тела, рад/с (для сохранения, С.2г).
+    pub fn spin(&self, id: BodyId3) -> Option<[f32; 3]> {
+        let w = self.bodies.get(id.0)?.angvel();
+        Some([w.x, w.y, w.z])
+    }
+
+    /// Поставить подвижное тело на место с поворотом `rot` (`[x, y, z, w]`), скоростью
+    /// `vel` и вращением `spin` и разбудить (загрузка сохранения, С.2г).
+    pub fn set_body(
+        &mut self,
+        id: BodyId3,
+        at: [f32; 3],
+        rot: [f32; 4],
+        vel: [f32; 3],
+        spin: [f32; 3],
+    ) {
+        if let Some(b) = self.bodies.get_mut(id.0)
+            && b.is_dynamic()
+        {
+            b.set_position(Self::pose(at, rot), true);
+            b.set_linvel(Vector::new(vel[0], vel[1], vel[2]), true);
+            b.set_angvel(Vector::new(spin[0], spin[1], spin[2]), true);
+        }
+    }
+
     /// Спит ли тело (лежит и не двигается — физика его не считает).
     pub fn sleeping(&self, id: BodyId3) -> bool {
         self.bodies.get(id.0).is_none_or(|b| b.is_sleeping())

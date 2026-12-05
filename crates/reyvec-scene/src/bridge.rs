@@ -11,7 +11,8 @@
 //! [`reyvec_frame::SPACE_NAME`].
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::{Signal, WireAction};
 
@@ -38,7 +39,26 @@ pub struct Post {
     problems: Mutex<Vec<String>>,
     /// Сюжет мира (С.2в): его кладёт лист, объём его слышит и спрашивает.
     story: Mutex<Option<reyvec_script::SharedStory>>,
+    /// Сохранение объёма (С.2г): просьба листа, ответ объёма, загруженное листом.
+    space_save: Mutex<SpaceExchange>,
+    space_ready: Condvar,
 }
+
+/// Обмен сохранением между листом и объёмом.
+#[derive(Default)]
+struct SpaceExchange {
+    /// Лист просит состояние объёма.
+    want: bool,
+    ready: Option<crate::space_physics::SpaceSave>,
+    /// Лист загрузил сохранение: объём возьмёт его на ближайшем проходе.
+    load: Option<crate::space_physics::SpaceSave>,
+    /// Когда объём последний раз заглядывал на почту: живой ли он.
+    seen: Option<Instant>,
+}
+
+/// Объём, который не заглядывал на почту дольше, считается остановленным (нет физики
+/// 3D или сцена «3D» не открыта): лист не ждёт его ответа.
+const SPACE_ALIVE: Duration = Duration::from_secs(1);
 
 impl std::fmt::Debug for Post {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -86,6 +106,47 @@ impl Post {
     /// Сюжет мира, если лист его положил.
     pub fn story(&self) -> Option<reyvec_script::SharedStory> {
         lock(&self.story).clone()
+    }
+
+    /// Лист сохраняет (С.2г): состояние объёма, если объём живой и ответил за `wait`.
+    pub fn ask_space_save(&self, wait: Duration) -> Option<crate::space_physics::SpaceSave> {
+        let mut x = lock(&self.space_save);
+        if !x.seen.is_some_and(|t| t.elapsed() < SPACE_ALIVE) {
+            return None;
+        }
+        x.want = true;
+        x.ready = None;
+        let start = Instant::now();
+        while x.ready.is_none() {
+            let left = wait.checked_sub(start.elapsed())?;
+            x = self
+                .space_ready
+                .wait_timeout(x, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        x.want = false;
+        x.ready.take()
+    }
+
+    /// Объём заглянул на почту: отвечает листу, если тот просит сохранение.
+    pub fn serve_space(&self, save: impl FnOnce() -> crate::space_physics::SpaceSave) {
+        let mut x = lock(&self.space_save);
+        x.seen = Some(Instant::now());
+        if x.want && x.ready.is_none() {
+            x.ready = Some(save());
+            self.space_ready.notify_all();
+        }
+    }
+
+    /// Лист загрузил сохранение с объёмом: объём возьмёт его сам.
+    pub fn put_space_load(&self, s: crate::space_physics::SpaceSave) {
+        lock(&self.space_save).load = Some(s);
+    }
+
+    /// Сохранение объёма, которое загрузил лист (берётся один раз).
+    pub fn take_space_load(&self) -> Option<crate::space_physics::SpaceSave> {
+        lock(&self.space_save).load.take()
     }
 
     /// Ошибки проводов через границу с начала игры.

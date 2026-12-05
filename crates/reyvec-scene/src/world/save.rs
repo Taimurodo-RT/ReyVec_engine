@@ -57,6 +57,9 @@ pub struct SaveState {
     /// Земля по порядку в файле сцены (10.11): байты `Earth2D::save` так же.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earth: Vec<String>,
+    /// Объём мира (С.2г): тела и детали сцены «3D», если лист стоит в объёме.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<crate::space_physics::SpaceSave>,
 }
 
 /// Байты строкой: две шестнадцатеричные цифры на байт.
@@ -277,6 +280,12 @@ impl SceneWorld {
             .iter()
             .map(|b| to_hex(&b.earth.save()))
             .collect();
+        // Объём (С.2г): спросить у его потока через почту, если лист стоит в объёме.
+        let space = w
+            .resource::<super::signals::Mail>()
+            .0
+            .as_ref()
+            .and_then(|m| m.post.ask_space_save(crate::space_logic::REPLY_WAIT));
         SaveState {
             format: SAVE_FORMAT.into(),
             version: SAVE_VERSION,
@@ -288,6 +297,7 @@ impl SceneWorld {
             story,
             water,
             earth,
+            space,
         }
     }
 
@@ -490,6 +500,10 @@ impl SceneWorld {
         let mut q = w.query::<&mut StoryLinks>();
         for mut l in q.iter_mut(w) {
             l.forget();
+        }
+        // Объём (С.2г) живёт в своём потоке: он возьмёт своё сохранение с почты сам.
+        if let (Some(space), Some(mail)) = (&s.space, &w.resource::<super::signals::Mail>().0) {
+            mail.post.put_space_load(space.clone());
         }
         Ok(())
     }

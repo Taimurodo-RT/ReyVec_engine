@@ -415,6 +415,14 @@ impl SpacePhysics {
         }
     }
 
+    /// Забыть прошлые ответы связей с сюжетом: верные условия сделают своё ещё раз (после
+    /// загрузки сохранения).
+    pub(super) fn forget_story_answers(&mut self) {
+        for l in &mut self.story_links {
+            l.last = None;
+        }
+    }
+
     /// Ящик объёма на почте частей мира (шаг С.2): провода к листам и обратно.
     pub fn set_mailbox(&mut self, mail: Option<crate::bridge::Mailbox>) {
         self.mail = mail;
