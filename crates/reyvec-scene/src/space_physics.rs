@@ -85,6 +85,8 @@ pub struct SpacePhysics {
     events: Vec<Event3>,
     /// Звуки из скриптов (С.6в, `scene.sound`), ещё не взятые программой.
     cues: Vec<crate::GameEvent>,
+    /// Запасы тел образцов (С.6г) и возраст каждой копии, с (`None` — свободна).
+    pools: Vec<(reyvec_space::SpawnPool, Vec<Option<f32>>)>,
     /// Тряска камеры из скрипта (С.6в): размах (м), на сколько секунд и сколько осталось.
     shake: [f32; 3],
     /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
@@ -200,6 +202,7 @@ impl SpacePhysics {
             flash: Vec::new(),
             events: Vec::new(),
             cues: Vec::new(),
+            pools: Vec::new(),
             shake: [0.0; 3],
             fixed: 0,
             meshes: 0,
@@ -366,6 +369,7 @@ impl SpacePhysics {
                 out.flow = Some(flow);
             }
         }
+        out.hide_pools(scene);
         out.scripts = scripts::ScriptSys::new(scene, &out);
         out.load_story(scene);
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
@@ -626,6 +630,7 @@ impl SpacePhysics {
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
+        self.age_spawned(dt);
         self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);
         self.water_step(dt);
@@ -690,6 +695,73 @@ impl SpacePhysics {
             .collect::<Vec<_>>();
         for id in ids {
             self.world.set_enabled(id, !hidden);
+        }
+    }
+
+    /// Образцы (С.6г): сам образец и его копии спрятаны, пока скрипт их не бросит.
+    fn hide_pools(&mut self, scene: &SpaceScene) {
+        for pool in scene.spawn_pools() {
+            self.set_hidden(pool.sample, true);
+            for k in 0..pool.count {
+                self.set_hidden(pool.first + k, true);
+            }
+            self.pools.push((pool.clone(), vec![None; pool.count]));
+        }
+    }
+
+    /// `scene.spawn` в объёме (С.6г): свободная копия образца `name` (нет свободной —
+    /// самая старая) встаёт в `at` со скоростью `vel`. `false` — нет такого образца.
+    pub fn spawn(&mut self, name: &str, at: [f32; 3], vel: [f32; 3]) -> bool {
+        let Some(p) = self.pools.iter().position(|(pool, _)| pool.name == name) else {
+            return false;
+        };
+        let ages = &self.pools[p].1;
+        let k = ages.iter().position(Option::is_none).unwrap_or_else(|| {
+            let mut oldest = 0;
+            for (i, age) in ages.iter().enumerate() {
+                if age > &ages[oldest] {
+                    oldest = i;
+                }
+            }
+            oldest
+        });
+        let object = self.pools[p].0.first + k;
+        self.pools[p].1[k] = Some(0.0);
+        self.set_hidden(object, false);
+        if let Some(&(_, id)) = self.bodies.iter().find(|(o, _)| *o == object) {
+            self.world
+                .set_body(id, at, [0.0, 0.0, 0.0, 1.0], vel, [0.0; 3]);
+        }
+        true
+    }
+
+    /// После загрузки сохранения (С.6г): видимые копии образцов живут свой срок заново,
+    /// спрятанные свободны.
+    pub(super) fn sync_pools(&mut self) {
+        for p in 0..self.pools.len() {
+            for k in 0..self.pools[p].1.len() {
+                let shown = !self.is_hidden(self.pools[p].0.first + k);
+                self.pools[p].1[k] = shown.then_some(0.0);
+            }
+        }
+    }
+
+    /// Брошенные тела стареют и исчезают через `life` секунд образца.
+    fn age_spawned(&mut self, dt: f32) {
+        let mut gone = Vec::new();
+        for (pool, ages) in &mut self.pools {
+            for (k, slot) in ages.iter_mut().enumerate() {
+                if let Some(age) = slot {
+                    *age += dt;
+                    if *age >= pool.life {
+                        *slot = None;
+                        gone.push(pool.first + k);
+                    }
+                }
+            }
+        }
+        for object in gone {
+            self.set_hidden(object, true);
         }
     }
 

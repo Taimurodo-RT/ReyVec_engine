@@ -27,6 +27,7 @@
 | `scene.hide` и `scene.show` в скриптах 3D (С.6а): спрятанный предмет не виден и не твёрдый, сохранение его помнит | тест `a_script_hides_a_shelf_and_the_crate_falls`, ПК | ✓ тест; глазами — ждёт ПК |
 | `scene.ray` в скриптах 3D (С.6б): луч в объёме называет предмет, даёт точку и нормаль | тест `a_script_ray_finds_things_in_the_volume` | ✓ тест |
 | `scene.sound` и `scene.shake` в скриптах 3D (С.6в): звук отклика и тряска камеры 3D | тест `a_script_plays_a_sound_and_shakes_the_camera`, ПК | ✓ тест; на слух и глаз — ждёт ПК |
+| `scene.spawn` в скриптах 3D (С.6г): образец с `spawn` в файле 3D, скрипт бросает его копии, они исчезают через `life` | тест `a_script_spawns_bodies_from_a_sample`, ПК | ✓ тест; глазами — ждёт ПК |
 | `--msaa off/2/4/8`, `--editor-edges`, `--fill shape/triangles/stencil`, `--zoom` | эталоны `vector-*` | ✓ CI |
 | `--svg <файл>`, `--motif <файл>` | эталоны `svg-msaa4`, `motif-2.5s` | ✓ CI |
 | `--frames <N>`, `--seconds <S>` | CI (окно закрывается само) | ✓ CI |
