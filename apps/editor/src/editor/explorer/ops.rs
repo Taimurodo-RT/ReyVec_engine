@@ -23,8 +23,11 @@ impl Explorer {
     }
 
     pub(super) fn remember_as(&mut self, label: String, done: Done) {
-        if matches!(done, Done::Moved { .. }) {
+        if let Done::Moved { moves, .. } = &done {
             self.thumbs.forget();
+            if let Some(project) = self.project.clone() {
+                self.quick.follow(&project, moves);
+            }
         }
         self.undo.push((label, done));
         if self.undo.len() > UNDO_DEPTH {

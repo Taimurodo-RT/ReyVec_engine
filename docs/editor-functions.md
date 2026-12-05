@@ -125,6 +125,7 @@
 | Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
 | Файлы из Windows перетаскиванием: копия в открытую папку (из корня — в `assets`), выбраны, MP3/FLAC и большие или редкие картинки — сразу окно «Конвертировать…», Ctrl+Z уносит | `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
 | Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
+| «Быстрый доступ»: закреплённые папки и недавние файлы в `.dostup.ron`, переименование ведёт запись | `quick_access_remembers_pins_and_recent_and_follows_renames`, `moves_carry_pins_and_recent_including_inside_folders` |
 | Быстрый просмотр по пробелу: картинка, рисунок, звук с волной и прослушиванием, шрифт, текст, модель; стрелки ведут просмотр, Esc и пробел закрывают, Enter открывает | `space_looks_arrows_follow_and_esc_closes`, `pictures_svg_fonts_text_and_sound_load`, `mono_goes_to_both_ears_and_stops_at_the_end`, `half_rate_file_is_stretched_between_samples` |
 
 ## «Логика»
