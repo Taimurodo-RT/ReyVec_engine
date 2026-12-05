@@ -381,6 +381,7 @@ impl UiScreens {
 
     /// Слой для видеокарты: экран, разложенный под окно просмотра `size` (пиксели).
     pub(crate) fn layer(&mut self, size: [f32; 2]) -> Option<Layer<'_>> {
+        self.feed_sample();
         let open = self.open.as_mut()?;
         let screen = match self.preview.as_mut() {
             Some((_, p)) => p,
@@ -607,6 +608,7 @@ impl UiScreens {
     }
 
     pub(crate) fn view(&mut self, ui: &mut Ui, rect: Rect, ppp: f32) {
+        self.feed_sample();
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         if self.live.is_some() {
             self.live_input(ui, rect, ppp, &response);

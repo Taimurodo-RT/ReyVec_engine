@@ -201,6 +201,7 @@ impl UiScreens {
     /// «Фокус», «Переименовать», «Удалить».
     pub(crate) fn list(&mut self, ui: &mut Ui) {
         self.dialogs(ui.ctx());
+        self.sample_window(ui.ctx());
         if self.project.is_none() {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
