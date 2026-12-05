@@ -806,3 +806,49 @@ fn quick_access_remembers_pins_and_recent_and_follows_renames() {
     let again = Explorer::new(Some(&t.0));
     assert!(again.quick.is_pinned(&t.0, &audio));
 }
+
+/// Несколько файлов сразу (А.7): F2 при двух выбранных открывает окно, «Нумерация» и Enter
+/// переименовывают оба одним шагом, Ctrl+Z возвращает оба имени.
+#[test]
+fn f2_with_several_selected_numbers_them_in_one_step() {
+    let t = project(&[
+        ("assets/b.svg", ""),
+        ("assets/a.svg", ""),
+        ("assets/c.svg", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let dir = t.0.join("assets");
+    ex.go(dir.clone());
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.selected = vec![dir.join("b.svg"), dir.join("a.svg")];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    let m = ex.many.as_mut().expect("окно открыто");
+    // Порядок — как в папке (по имени), а не как выбирали.
+    assert_eq!(m.files, [dir.join("a.svg"), dir.join("b.svg")]);
+    m.mode = many::Mode::Number;
+    m.base = "лист".into();
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(ex.many.is_none(), "окно закрылось");
+    assert!(dir.join("лист 01.svg").is_file() && dir.join("лист 02.svg").is_file());
+    assert!(!dir.join("a.svg").exists() && dir.join("c.svg").is_file());
+    assert_eq!(ex.history().undo, Some("переименование: 2 элемента"));
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(dir.join("a.svg").is_file() && dir.join("b.svg").is_file());
+}
