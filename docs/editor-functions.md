@@ -65,6 +65,7 @@
 | Подсказки модели заменяют строку и добавляют ответы | `model_suggestions_replace_the_line_and_add_answers` |
 | Переводы: ключи как у игрока, таблица наружу и обратно, пометки «машинный» | `translation_keys_match_player`, `new_language_table_out_and_back`, `marks_roundtrip`, `request_body_and_reply` |
 | Готовые экраны читаются без ошибок отладчика и влезают; экраны в открытый файл получают свободные имена; свои куски пишутся и ставятся; всё мышью | `every_ready_screen_reads_without_problems`, `template_screens_get_free_names_in_an_open_file`, `piece_is_saved_and_read_back`, `ready_screens_and_pieces_with_the_mouse` |
+| Несколько блоков (Shift+щелчок в дереве и на экране): выравнивание обоих, Ctrl+C / Ctrl+V в другой файл, не-блоки не вставляются, Delete одним шагом отмены; `.align` прижимает блок; расстояния с Alt; все размеры окна сразу | `shift_choice_skips_root_inner_and_button_text`, `align_words_and_distances`, `many_blocks_align_copy_and_paste_with_the_mouse`, `all_window_sizes_with_the_mouse` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |

@@ -530,7 +530,7 @@ impl UiScreens {
             ("Row", "Строка", "Добавить строку"),
             ("Rect", "Прямоугольник", "Добавить прямоугольник"),
         ];
-        let width = 8.0 * 30.0 + 9.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
+        let width = 14.0 * 30.0 + 15.0 * 2.0 + 3.0 * 9.0 + 2.0 * GAP_M + 4.0;
         let bar = Rect::from_center_size(
             pos2(area.center().x, area.bottom() - GAP_L - 21.0),
             vec2(width, 42.0),
@@ -544,6 +544,8 @@ impl UiScreens {
         );
         let mut ops = Vec::new();
         let mut undo = false;
+        let mut many = None;
+        let mut align = None;
         let hint = "Внутрь выбранного столбца или после выбранного блока";
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -582,12 +584,27 @@ impl UiScreens {
                     own,
                     glyph(Glyph::Trash),
                 );
-                if let Some(path) = &selected {
-                    if copy.clicked() {
-                        ops.push(Op::Duplicate(path.clone()));
-                    }
-                    if remove.clicked() {
-                        ops.push(Op::Remove(path.clone()));
+                many = if copy.clicked() {
+                    Some(false)
+                } else if remove.clicked() {
+                    Some(true)
+                } else {
+                    None
+                };
+                tool_sep(ui);
+                for (name, h, edge) in ALIGN_BUTTONS {
+                    let hint = if h {
+                        "Место у родителя по горизонтали (в столбце и на слое). Можно выбрать \
+                         несколько блоков с Shift"
+                    } else {
+                        "Место у родителя по вертикали (в строке и на слое). Можно выбрать \
+                         несколько блоков с Shift"
+                    };
+                    let b = tool_button(ui, name, hint, own, move |p, c, col| {
+                        paint_align(p, c, h, edge, col)
+                    });
+                    if b.clicked() {
+                        align = Some((h, edge));
                     }
                 }
                 tool_sep(ui);
@@ -602,6 +619,12 @@ impl UiScreens {
             },
         );
         self.run(ops);
+        if let Some(remove) = many {
+            self.remove_or_copy_chosen(remove);
+        }
+        if let Some((h, edge)) = align {
+            self.align_chosen(h, edge);
+        }
         if undo {
             self.undo();
         }
@@ -641,7 +664,16 @@ impl UiScreens {
         open.hovered = response.hover_pos().and_then(pick);
         let mut jump_to = None;
         if response.clicked() {
-            open.selected = response.interact_pointer_pos().and_then(pick);
+            // С Shift щелчок добавляет блок к выбранным или убирает его (И.13и).
+            let hit = response.interact_pointer_pos().and_then(pick);
+            if ui.input(|i| i.modifiers.shift) {
+                if let Some(p) = hit {
+                    toggle(&mut open.selected, &mut open.also, p);
+                }
+            } else {
+                open.selected = hit;
+                open.also.clear();
+            }
             // В текстовом режиме выбранный блок виден и в тексте (И.11о).
             jump_to = open
                 .selected
@@ -724,6 +756,11 @@ impl UiScreens {
         {
             outline(corners(r, t), Stroke::new(1.0, SELECT.gamma_multiply(0.6)));
         }
+        for p in &open.also {
+            if let Some((r, t)) = screen.block_frame(p) {
+                outline(corners(r, t), Stroke::new(2.0, ACCENT));
+            }
+        }
         let mut frame_edit: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
         let mut frame_now: Option<(Vec<Edit>, reyvec_ui::Pos)> = None;
         if let Some(path) = open.selected.clone()
@@ -794,7 +831,9 @@ impl UiScreens {
         {
             t.go_line(line);
         }
+        self.paint_gaps(ui, &ui.painter_at(rect), rect, ppp);
         if self.mode == Mode::Visual {
+            self.clipboard_keys(ui.ctx());
             self.toolbar(ui, rect);
         }
     }
