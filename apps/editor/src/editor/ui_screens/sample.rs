@@ -192,6 +192,8 @@ fn guess(path: &str, sort: Sort, near: &[(String, Sort)], item: bool) -> Val {
                 75.0
             } else if last.contains("count") || last.contains("amount") {
                 3.0
+            } else if last.contains("loading") || last.contains("progress") {
+                0.6
             } else if last.contains("volume") {
                 0.8
             } else if last.contains("scale") {
@@ -246,6 +248,7 @@ fn text_name(last: &str) -> bool {
             | "kind"
             | "description"
             | "image"
+            | "tip"
     )
 }
 

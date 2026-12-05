@@ -1,0 +1,65 @@
+// Главное меню и «Настройки» (готовый экран из библиотеки редактора).
+// Что делает кнопка, написано в её фигурных скобках: open(Экран) — открыть экран этого
+// файла, back() — вернуться, quit() — выйти из игры, log("…") — в консоль. Своё дело
+// пишется функцией в скрипте .luau рядом: вкладка «Логика» справа → «+ Действие».
+
+style panel {
+    .padding(40)
+    .background(gradient(#1B1F28F2, #0C0E12F5))
+    .radius(20)
+    .border(#FFFFFF1A, 1)
+    .shadow(#000000A0, 48, y: 16)
+    .color(#E8ECF2)
+}
+style title { .font(56).color(#F5A54A) }
+style hint { .font(18).color(#9AA3B5) }
+style Button {
+    .padding(14, 28)
+    .background(#262B36)
+    .radius(10)
+    .font(26)
+    .transition(0.12)
+    .hover { .background(#343B4A).color(#F5A54A).glow(#F5A54A55, 12) }
+    .pressed { .background(#1C2028) }
+    .focus { .border(#F5A54A, 2) }
+}
+style quit { .color(#E5484D) }
+
+screen MainMenu {
+    Rect().size(100%, 100%).background(gradient(#1A2030, #07090D))
+    Column(spacing: 14, align: stretch) {
+        Text("Название игры").class(title)
+        Text("Tab и стрелки — выбор, Enter — нажать").class(hint)
+        Rect().height(10)
+        Button("Новая игра") { log("новая игра") }
+        Button("Продолжить") { log("продолжить") }
+        Button("Настройки") { open(Settings) }
+        Button("Выход") { quit() }.class(quit)
+    }
+    .width(440)
+    .class(panel)
+    .align(center)
+    .enter(bottom, 0.3)
+}
+
+screen Settings {
+    Column(spacing: 18, align: stretch) {
+        Text("Настройки").class(title)
+        Row(spacing: 16, align: center) {
+            Text("Громкость")
+            Spacer()
+            Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)
+        }
+        Row(spacing: 16, align: center) {
+            Text("Музыка")
+            Spacer()
+            Toggle($settings.audio.music)
+        }
+        Rect().height(6)
+        Button("Назад") { back() }
+    }
+    .width(520)
+    .class(panel)
+    .align(center)
+    .enter(right, 0.3)
+}

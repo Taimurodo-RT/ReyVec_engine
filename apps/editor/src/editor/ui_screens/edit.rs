@@ -39,7 +39,7 @@ pub(super) fn own_block(s: &UiScreen, mut path: Vec<usize>) -> Vec<usize> {
 pub(super) fn op_for(d: &Dragged, place: Place) -> Op {
     match d {
         Dragged::Block(from) => Op::Move(from.clone(), place),
-        Dragged::New(text) => Op::Insert(place, (*text).to_owned()),
+        Dragged::New(text) => Op::Insert(place, text.clone()),
     }
 }
 
