@@ -292,6 +292,9 @@ pub struct Physics3D {
     ground: std::collections::HashMap<usize, RigidBodyHandle>,
     /// Меняется с неподвижным миром: сечение листом режется заново (С.3).
     still_version: u64,
+    /// Какую версию неподвижного мира уже видело дерево поиска (лучи): в мире, где
+    /// ничто не движется, шагов нет, и дерево обновляет один шаг после правки.
+    tree_version: u64,
     /// Пластины героев листа (С.3в): их сечение листу не нужно — это сам герой.
     plates: Vec<RigidBodyHandle>,
     /// Время, ещё не отшагнутое (меньше шага).
@@ -326,6 +329,7 @@ impl Physics3D {
             kinematic: 0,
             ground: std::collections::HashMap::new(),
             still_version: 0,
+            tree_version: u64::MAX,
             plates: Vec::new(),
             left: 0.0,
             steps: 0,
@@ -513,6 +517,34 @@ impl Physics3D {
         let (collider, toi) = queries.cast_ray(&ray, max, true)?;
         let parent = self.colliders.get(collider)?.parent()?;
         Some((BodyId3(parent), toi))
+    }
+
+    /// Луч для скриптов (С.6б): первое твёрдое на луче из `from` по `dir` не дальше `max`
+    /// метров (человечки не в счёт). Отвечает и про неподвижное без номера (земля):
+    /// тело (если есть), расстояние и нормаль поверхности.
+    pub fn ray_hit(
+        &self,
+        from: [f32; 3],
+        dir: [f32; 3],
+        max: f32,
+    ) -> Option<(Option<BodyId3>, f32, [f32; 3])> {
+        let mut filter = QueryFilter::default().exclude_sensors();
+        let walkers: Vec<RigidBodyHandle> = self.walkers.iter().flatten().map(|w| w.body).collect();
+        let skip =
+            |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|p| !walkers.contains(&p));
+        filter = filter.predicate(&skip);
+        let queries = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+        let d = Vector::new(dir[0], dir[1], dir[2]).normalize_or(Vector::Z);
+        let ray = Ray::new(Vector::new(from[0], from[1], from[2]), d);
+        let (collider, hit) = queries.cast_ray_and_get_normal(&ray, max, true)?;
+        let body = self.colliders.get(collider)?.parent().map(BodyId3);
+        let n = hit.normal;
+        Some((body, hit.time_of_impact, [n.x, n.y, n.z]))
     }
 
     /// Стоит ли что-то подвижное (тело или человечек) на теле `id` (9.17б: нажимная
@@ -707,6 +739,9 @@ impl Physics3D {
     pub fn advance(&mut self, dt: f32) -> u32 {
         if self.moving.is_empty() && self.kinematic == 0 && self.walkers.iter().all(Option::is_none)
         {
+            if self.tree_version != self.still_version {
+                self.step();
+            }
             return 0;
         }
         self.left = (self.left + dt.max(0.0)).min(STEP * MAX_STEPS as f32);
@@ -745,6 +780,7 @@ impl Physics3D {
             &(),
         );
         self.steps += 1;
+        self.tree_version = self.still_version;
     }
 
     /// Вода на время `dt` (10.22, как `Physics::float` в 2D): `water(точка)` — где

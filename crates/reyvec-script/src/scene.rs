@@ -95,6 +95,19 @@ pub struct RayHit {
 /// Луч в мире столкновений: откуда, куда, как далеко.
 pub type RayFn = Box<dyn Fn([f64; 2], [f64; 2], f64) -> Option<RayHit> + Send>;
 
+/// Что нашёл луч в объёме (`scene.ray` с шестью или семью числами, С.6б).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ray3Hit {
+    pub at: [f64; 3],
+    pub normal: [f64; 3],
+    pub dist: f64,
+    /// Предмет, если луч попал в предмет сцены с именем.
+    pub item: Option<(u64, String)>,
+}
+
+/// Луч в объёме: откуда, куда, как далеко.
+pub type Ray3Fn = Box<dyn Fn([f64; 3], [f64; 3], f64) -> Option<Ray3Hit> + Send>;
+
 /// Вид сцены для скриптов и очередь их команд.
 #[derive(Default)]
 pub struct SceneView {
@@ -110,6 +123,8 @@ pub struct SceneView {
     pub cues: Vec<&'static str>,
     /// Луч: ставит движок перед шагом скриптов.
     pub ray: Option<RayFn>,
+    /// Луч в объёме (С.6б): ставит 3D-сцена на время шага своих скриптов.
+    pub ray3: Option<Ray3Fn>,
     /// Ввод игрока (9.13в) для `input.*`: какие действия есть (свои действия игры и
     /// встроенные), какие зажаты и какие нажаты с прошлого шага. Ставит движок.
     pub input: InputView,
@@ -238,7 +253,7 @@ pub const SCENE_FUNCS: &[(&str, &str)] = &[
     ),
     (
         "ray",
-        "scene.ray(x, y, dx, dy, длина) — луч: { x, y, nx, ny, dist, name, id } или nil",
+        "scene.ray(x, y, dx, dy, длина) — луч: { x, y, nx, ny, dist, name, id } или nil; в 3D — scene.ray(x, y, z, dx, dy, dz, длина)",
     ),
 ];
 
@@ -602,29 +617,54 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
     let v = Arc::clone(view);
     scene.set(
         "ray",
-        lua.create_function(
-            move |lua, (x, y, dx, dy, len): (f64, f64, f64, f64, Option<f64>)| {
-                let view = lock(&v);
-                let len = len.unwrap_or(10.0).clamp(0.0, 100.0);
-                let Some(ray) = view.ray.as_ref() else {
+        lua.create_function(move |lua, args: mlua::Variadic<f64>| {
+            let view = lock(&v);
+            let length = |len: Option<&f64>| len.copied().unwrap_or(10.0).clamp(0.0, 100.0);
+            // Шесть или семь чисел — луч в объёме (x, y, z, dx, dy, dz, длина).
+            if let [x, y, z, dx, dy, dz, rest @ ..] = args.as_slice() {
+                let Some(ray) = view.ray3.as_ref() else {
                     return Ok(Lv::Nil);
                 };
-                let Some(hit) = ray([x, y], [dx, dy], len) else {
+                let Some(hit) = ray([*x, *y, *z], [*dx, *dy, *dz], length(rest.first())) else {
                     return Ok(Lv::Nil);
                 };
                 let t = lua.create_table()?;
-                t.raw_set("x", hit.at[0])?;
-                t.raw_set("y", hit.at[1])?;
-                t.raw_set("nx", hit.normal[0])?;
-                t.raw_set("ny", hit.normal[1])?;
+                for (k, v) in ["x", "y", "z"].iter().zip(hit.at) {
+                    t.raw_set(*k, v)?;
+                }
+                for (k, v) in ["nx", "ny", "nz"].iter().zip(hit.normal) {
+                    t.raw_set(*k, v)?;
+                }
                 t.raw_set("dist", hit.dist)?;
                 if let Some((id, name)) = hit.item {
                     t.raw_set("id", id as f64)?;
                     t.raw_set("name", name)?;
                 }
-                Ok(Lv::Table(t))
-            },
-        )?,
+                return Ok(Lv::Table(t));
+            }
+            let [x, y, dx, dy, rest @ ..] = args.as_slice() else {
+                return Err(mlua::Error::runtime(
+                    "scene.ray(x, y, dx, dy, длина) или scene.ray(x, y, z, dx, dy, dz, длина)",
+                ));
+            };
+            let Some(ray) = view.ray.as_ref() else {
+                return Ok(Lv::Nil);
+            };
+            let Some(hit) = ray([*x, *y], [*dx, *dy], length(rest.first())) else {
+                return Ok(Lv::Nil);
+            };
+            let t = lua.create_table()?;
+            t.raw_set("x", hit.at[0])?;
+            t.raw_set("y", hit.at[1])?;
+            t.raw_set("nx", hit.normal[0])?;
+            t.raw_set("ny", hit.normal[1])?;
+            t.raw_set("dist", hit.dist)?;
+            if let Some((id, name)) = hit.item {
+                t.raw_set("id", id as f64)?;
+                t.raw_set("name", name)?;
+            }
+            Ok(Lv::Table(t))
+        })?,
     )?;
     scene.set_readonly(true);
     lua.globals().raw_set("scene", scene)?;

@@ -1056,3 +1056,70 @@ function update(me, hero, dt) end
     assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// С.6б: `scene.ray` с шестью-семью числами — луч в объёме. Видит полку сверху и пол
+/// сбоку от неё, называет предмет, спрятанное не видит.
+#[test]
+fn a_script_ray_finds_things_in_the_volume() {
+    let dir = std::env::temp_dir().join(format!("reyvec-ray3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("eye.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "hide" then scene.hide("полка") end
+end
+function update(me, hero, dt)
+    local hit = scene.ray(0, 3, 0, 0, -1, 0, 10)
+    scene.set(me, "what", hit and hit.name or "ничего")
+    scene.set(me, "y", hit and hit.y or -1)
+    scene.set(me, "ny", hit and hit.ny or 0)
+    scene.set(me, "dist", hit and hit.dist or -1)
+    local far = scene.ray(0, 3, 0, 0, 1, 0)
+    scene.set(me, "sky", far == nil)
+    local side = scene.ray(-4, 1.1, 0, 1, 0, 0, 2)
+    scene.set(me, "short", side == nil)
+end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "полка", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (2.0, 0.2, 2.0))),
+            (name: "глаз", material: "м", at: (5.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "eye.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let eye = s.objects().iter().position(|o| o.name == "глаз").unwrap();
+    let prop = |p: &SpacePhysics, key: &str| p.scripts.as_ref().unwrap().props[eye][key].clone();
+    run(&mut p, 0.2);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    assert_eq!(prop(&p, "what"), crate::Prop::Text("полка".into()));
+    let (y, ny, dist) = (
+        prop(&p, "y").number().unwrap(),
+        prop(&p, "ny").number().unwrap(),
+        prop(&p, "dist").number().unwrap(),
+    );
+    assert!((y - 1.1).abs() < 0.01, "верх полки: {y}");
+    assert!((ny - 1.0).abs() < 0.01, "нормаль вверх: {ny}");
+    assert!((dist - 1.9).abs() < 0.01, "до полки: {dist}");
+    assert_eq!(prop(&p, "sky"), crate::Prop::Flag(true), "вверх — пусто");
+    assert_eq!(
+        prop(&p, "short"),
+        crate::Prop::Flag(true),
+        "короткий луч не достал"
+    );
+
+    // Спрятанную полку луч не видит: дальше пол.
+    let sys = p.scripts.as_mut().unwrap();
+    let k = sys.by_name("глаз").unwrap();
+    sys.send(k, "hide", "проверка");
+    run(&mut p, 0.2);
+    assert_eq!(prop(&p, "what"), crate::Prop::Text("пол".into()));
+    let dist = prop(&p, "dist").number().unwrap();
+    assert!((dist - 3.0).abs() < 0.01, "до пола: {dist}");
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let _ = std::fs::remove_dir_all(&dir);
+}
