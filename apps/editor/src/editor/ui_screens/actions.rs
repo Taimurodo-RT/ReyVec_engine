@@ -140,10 +140,7 @@ pub(crate) fn add_function(dir: &Path, screen_file: &str, name: &str) -> Result<
         found.into_iter().next().unwrap_or(own)
     };
     let old = std::fs::read_to_string(&path).unwrap_or_default();
-    if super::ui_debug::luau_functions(&old)
-        .iter()
-        .any(|f| f == name)
-    {
+    if super::debug::luau_functions(&old).iter().any(|f| f == name) {
         return Ok(path);
     }
     let head = if old.is_empty() {
@@ -217,7 +214,7 @@ mod tests {
         let text = std::fs::read_to_string(&p).unwrap();
         assert_eq!(text.matches("function start()").count(), 1, "{text}");
         assert_eq!(
-            super::super::ui_debug::luau_functions(&text),
+            super::super::debug::luau_functions(&text),
             ["start", "stop"]
         );
         assert!(add_function(&dir, "menu.rui", "2bad").is_err());

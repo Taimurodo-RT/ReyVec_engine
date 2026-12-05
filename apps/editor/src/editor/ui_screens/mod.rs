@@ -1,0 +1,729 @@
+//! Пространство «Интерфейс» (шаг И.5а, `docs/game-ui.md`): экраны игры из папки `ui/`
+//! проекта.
+//!
+//! Слева — файлы `.rui`, экраны выбранного файла и дерево его блоков. Посередине — сам
+//! экран, нарисованный движком поверх сцены, как в игре (тот же проход «интерфейс», те же
+//! буквы). Щелчок по экрану выбирает блок под мышью, выбранный обведён. Справа — свойства
+//! выбранного блока и откуда взялось каждое (стиль с файлом и строкой или сам блок).
+//! Файлы перечитываются, когда меняются: правка в VS Code сразу видна здесь.
+//!
+//! Экран показан отдельно от уровня: на ровном фоне, в рамке выбранного размера окна
+//! (16:9, 4:3, телефон…). Галочка «Уровень позади» возвращает уровень под экран.
+//!
+//! Правка мышью (И.5б): в «Свойствах элемента» текст, цвета, шрифт, отступ, скругление,
+//! размер и прозрачность блока. Меняется свой модификатор блока в файле
+//! ([`reyvec_ui::edit`]) — одна строка, остальное как было; «✕» убирает своё значение, и
+//! снова видно значение из стиля. «Отменить» возвращает файл, каким он был до правки.
+//!
+//! Компоновка как в Figma (И.11в, И.11д): над экраном — вкладки открытых файлов с
+//! видимым экраном («demo.rui · Main»), крестик закрывает (правки и так уже записаны).
+//! Слева панель «Экран»: в строке вкладки справа значки «Открыть» (окно с файлами экранов
+//! проекта и экранами в каждом, стандартная папка `ui/`), «Создать», «Импорт» (файлы
+//! экранов из другого проекта со стилями и темами — в `ui/`) и «Добавить блок»
+//! (библиотека). Ниже — дерево блоков, как дерево папок в «Ассетах»: значок вида, имя,
+//! справа глаз (спрятать в редакторе) и замок (не выбирать щелчком по экрану); правая
+//! кнопка — «Фокус», «Переименовать» (`.id`), «Удалить». Справа сверху — свойства
+//! выбранного блока, снизу — «Настройки просмотра»: размер окна игры, тема, язык, уровень
+//! позади. Кнопки — значки с названием при наведении.
+//!
+//! Строение экрана мышкой (И.11б): «Добавить блок» — библиотека блоков (простые и готовые
+//! наборы); щелчок ставит блок внутрь выбранного столбца или после выбранного блока, а
+//! можно перетащить его на строку дерева или прямо на экран. Строки дерева и блоки на
+//! экране тоже перетаскиваются: верх строки — перед блоком, низ — после, середина
+//! столбца — внутрь. У выбранного блока — «Копия», «Выше», «Ниже», «Убрать». «+ Файл» и
+//! «+ Экран» начинают с пустого. Файл меняется строками ([`reyvec_ui::edit`]).
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use egui::{Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use reyvec_text::GlyphAtlas;
+use reyvec_ui::edit::Place;
+use reyvec_ui::model::{Element, Kind};
+use reyvec_ui::{QuadKind, Texts, UiAction, UiDraw, UiEvent, UiKey, UiScreen};
+
+use crate::editor::explorer::{Glyph, chevron, named_icon};
+use crate::editor::history::Steps;
+use crate::editor::link::Link;
+use crate::editor::theme::*;
+use crate::editor::ui::{paint_eye, paint_lock};
+use text::RuiText;
+
+pub(crate) mod actions;
+pub(crate) mod debug;
+mod dialogs;
+mod edit;
+mod files;
+mod live;
+mod logic;
+mod panels;
+mod shots;
+mod style;
+mod tabs;
+pub(crate) mod text;
+mod text_mode;
+mod tree;
+mod view;
+
+use edit::*;
+pub(crate) use files::screen_files;
+use files::*;
+use shots::*;
+use style::*;
+use tree::*;
+use view::*;
+
+/// Как часто смотреть, не поменялись ли файлы.
+const POLL: Duration = Duration::from_millis(250);
+/// Главный язык: его слова видны, если в другом языке ключа нет.
+const MAIN_LANG: &str = "ru";
+
+/// Сколько ждать после последнего движения ползунка, прежде чем записать файл.
+const SETTLE: Duration = Duration::from_millis(150);
+/// Сколько правок помнит «Отменить».
+const UNDO: usize = 100;
+
+/// Блоки, в которые кладут другие блоки (и сам экран).
+const CONTAINERS: [&str; 8] = [
+    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "screen", "layer",
+];
+
+/// Библиотека: название, подсказка, текст блока для файла.
+pub(crate) const LIBRARY: [(&str, &str, &str); 13] = [
+    ("Текст", "Надпись", "Text(\"Текст\")"),
+    (
+        "Кнопка",
+        "Нажатие пишет в консоль; действие правится в файле",
+        "Button(\"Кнопка\") { log(\"нажата\") }",
+    ),
+    ("Столбец", "Блоки сверху вниз", "Column(spacing: 12) {\n}"),
+    ("Строка", "Блоки слева направо", "Row(spacing: 12) {\n}"),
+    ("Стопка", "Блоки друг на друге", "Stack {\n}"),
+    (
+        "Сетка",
+        "Ячейки по 3 в ряд",
+        "Grid(columns: 3, spacing: 8) {\n}",
+    ),
+    (
+        "Прокрутка",
+        "Что не влезло — прокручивается колесом",
+        "Scroll {\n}\n.height(300)",
+    ),
+    (
+        "Прямоугольник",
+        "Цветная плашка",
+        "Rect().size(200, 100).background(#3A3F4A)",
+    ),
+    ("Пустое место", "Раздвигает соседей", "Spacer()"),
+    (
+        "Полоска",
+        "Заполнена на долю: здоровье, загрузка",
+        "Bar(0.6).size(300, 16)",
+    ),
+    (
+        "Ползунок",
+        "Громкость из настроек игрока",
+        "Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)",
+    ),
+    (
+        "Переключатель",
+        "Музыка из настроек игрока",
+        "Toggle($settings.audio.music)",
+    ),
+    (
+        "Поле ввода",
+        "Имя игрока из настроек",
+        "TextField($settings.player.name, max: 16)",
+    ),
+];
+
+/// Готовые наборы блоков.
+pub(crate) const READY: [(&str, &str, &str); 4] = [
+    (
+        "Меню",
+        "Заголовок и три кнопки столбцом",
+        "Column(spacing: 12, align: stretch) {\n    Text(\"Меню\").font(48)\n    Button(\"Играть\") { close() }\n    Button(\"Настройки\") { log(\"настройки\") }\n    Button(\"Выйти\") { quit() }\n}\n.padding(24)",
+    ),
+    (
+        "Окно",
+        "Плашка с заголовком и кнопкой «Закрыть»",
+        "Column(spacing: 16) {\n    Text(\"Заголовок\").font(32)\n    Text(\"Текст окна\")\n    Button(\"Закрыть\") { back() }\n}\n.padding(24)\n.radius(12)\n.background(#1E2230E6)",
+    ),
+    (
+        "Здоровье героя",
+        "Подпись и полоска от здоровья героя",
+        "Row(spacing: 8, align: center) {\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
+    ),
+    (
+        "Громкость",
+        "Подпись и ползунок громкости",
+        "Row(spacing: 12, align: center) {\n    Text(\"Громкость\")\n    Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)\n}",
+    ),
+];
+
+/// Новый файл экрана.
+const NEW_FILE: &str = "// Новый экран. Блоки добавляются мышкой: «Интерфейс» → «Добавить блок» (+) слева.\n\nscreen Main {\n}\n";
+
+/// Что тащат мышью: блок экрана (путь в дереве) или новый блок из библиотеки.
+#[derive(Clone, Debug)]
+enum Dragged {
+    Block(Vec<usize>),
+    New(&'static str),
+}
+
+/// Правка строения экрана.
+#[derive(Clone, Debug)]
+enum Op {
+    Insert(Place, String),
+    Move(Vec<usize>, Place),
+    Remove(Vec<usize>),
+    Duplicate(Vec<usize>),
+    /// Имя блока (`.id`); пустое — убрать.
+    Rename(Vec<usize>, String),
+    NewScreen,
+}
+
+/// Правка выбранного блока.
+#[derive(Clone, Debug, PartialEq)]
+enum Edit {
+    /// Свой модификатор `.name(args)`.
+    Set(&'static str, String),
+    /// Убрать свой модификатор.
+    Remove(&'static str),
+    /// Строка в скобках `Text("…")`.
+    Text(String),
+    /// Новая ширина и (или) высота от ручек рамки, пиксели экрана 1920×1080: если у
+    /// блока свой `.size(…)`, правится он, иначе `.width` и `.height`.
+    Size(Option<f32>, Option<f32>),
+    /// Действия кнопки в фигурных скобках, строками (И.11и).
+    Actions(Vec<String>),
+}
+
+/// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
+type Edits = Vec<(Edit, bool)>;
+
+/// Размеры окна игры для просмотра экрана: название и стороны (ширина, высота).
+/// `None` — по окну просмотра редактора.
+const FRAMES: [(&str, Option<[f32; 2]>); 7] = [
+    ("По окну редактора", None),
+    ("16:9 — 1920×1080", Some([1920.0, 1080.0])),
+    ("16:10 — 1920×1200", Some([1920.0, 1200.0])),
+    ("4:3 — 1024×768", Some([1024.0, 768.0])),
+    ("21:9 — 2560×1080", Some([2560.0, 1080.0])),
+    ("Телефон лёжа — 2340×1080", Some([2340.0, 1080.0])),
+    ("Телефон стоя — 1080×2340", Some([1080.0, 2340.0])),
+];
+
+/// Ровный фон под экраном (линейный цвет): тёмно-серый, как пустое окно игры.
+const BACKDROP: [f32; 4] = [0.018, 0.02, 0.025, 1.0];
+/// Полоса над экраном: вкладки открытых файлов.
+const BAR_HEIGHT: f32 = 36.0;
+/// Кнопка-значок панели и маленькая (у строк и вкладок).
+const ICON: f32 = 30.0;
+const SMALL_ICON: f32 = 20.0;
+/// Сколько мигает блок после «Фокуса».
+const FLASH: Duration = Duration::from_millis(1200);
+/// Стандартная папка файлов экранов в проекте.
+const UI_FOLDER: &str = "ui";
+/// Папки, куда «Открыть» не заглядывает: сборка, корзина, скрытые.
+const SKIP_DIRS: [&str; 3] = ["target", "node_modules", "build"];
+/// Служебные папки внутри `ui/`: стили, темы, шрифты, языки, картинки, эффекты. Экраны
+/// в них не кладут, в списке экранов их нет (И.11п).
+const SERVICE_DIRS: [&str; 6] = ["styles", "themes", "fonts", "lang", "images", "fx"];
+
+/// Окно поверх редактора.
+enum Dialog {
+    /// «Открыть»: поиск, файлы экранов в `ui/` со снимками экранов, файлы экранов вне
+    /// `ui/` (игра их не видит; пути от папки проекта) и итог переноса.
+    Open {
+        find: String,
+        files: Vec<ScreenFile>,
+        outside: Vec<PathBuf>,
+        note: Option<String>,
+    },
+    /// «Создать»: имя файла, папка внутри `ui/` (пусто — сама `ui/`), что не так.
+    Create {
+        name: String,
+        folder: String,
+        note: Option<String>,
+    },
+    /// «Импорт»: папка, которую смотрят, её путь в поле, отмеченные файлы, итог.
+    Import {
+        at: PathBuf,
+        typed: String,
+        picked: Vec<PathBuf>,
+        note: Option<String>,
+    },
+}
+
+/// Слой для видеокарты: список рисования, атлас букв, ключ атласа.
+pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
+
+/// Открытый файл экрана.
+struct Open {
+    /// Номер вкладки (у одного файла может быть несколько вкладок — по экрану на каждую).
+    id: u64,
+    /// Папка файла: от неё ищутся стили, темы и языки экрана.
+    dir: PathBuf,
+    /// Имя файла в папке.
+    file: String,
+    screen: Option<UiScreen>,
+    /// Ошибка разбора: место и текст. Прежний экран (если был) остаётся виден.
+    error: Option<String>,
+    watched: Vec<(PathBuf, Option<SystemTime>)>,
+    /// Растёт при каждом разборе: по нему видеокарта перезагружает атлас букв.
+    key: u64,
+    selected: Option<Vec<usize>>,
+    hovered: Option<Vec<usize>>,
+    /// Свёрнутые ветки дерева.
+    closed: HashSet<Vec<usize>>,
+    drawn: Option<Instant>,
+    /// Правка, которая ждёт, пока ползунок перестанут тянуть.
+    pending: Option<(Edit, reyvec_ui::Pos, Instant)>,
+    /// Текст файла до каждой правки с подписью, что сделали: для «Отменить» и
+    /// «Повторить» (Ctrl+Y, Ctrl+Shift+Z).
+    steps: Steps<String>,
+    /// Поле текста блока, пока его набирают: для какого блока и что набрано.
+    typing: Option<(Vec<usize>, String)>,
+    /// Текст файла экрана, каким его прочитали в последний раз.
+    src: String,
+    /// Что не вышло с последней правкой.
+    note: Option<String>,
+    /// Для отладчика (И.11г): функции скриптов `.luau` рядом с экраном (`None` — скриптов
+    /// нет), пробелы переводов, последний размер раскладки и стоит ли экран на месте.
+    functions: Option<Vec<String>>,
+    gaps: Vec<String>,
+    size: Option<[f32; 2]>,
+    settled: bool,
+    /// «Глаз» и «замок» дерева (И.11д): спрятанные в редакторе блоки и те, что не
+    /// выбираются щелчком по экрану. В файл не пишутся.
+    hidden: HashSet<Vec<usize>>,
+    locked: HashSet<Vec<usize>>,
+    /// Строка дерева, которую переименовывают: путь и набранное имя.
+    renaming: Option<(Vec<usize>, String)>,
+    /// «Фокус»: выбранный блок мигает на экране до этого времени.
+    flash: Option<Instant>,
+    /// Ручку рамки выбранного блока тянут (И.11з).
+    grab: Option<Grab>,
+}
+
+/// Ручка рамки, которую тянут: какая и что было в начале (пиксели окна).
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    handle: Handle,
+    /// Прямоугольник блока до поворота и поворот.
+    rect: [f32; 4],
+    turn: reyvec_ui::Turn,
+    /// Угол блока в начале (`.rotate`) и угол мыши вокруг середины.
+    degrees: f32,
+    from_angle: f32,
+}
+
+/// Режим «Интерфейса» (И.11о).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Экран мышью: рамки, ручки, библиотека.
+    #[default]
+    Visual,
+    /// Файл текстом, рядом экран.
+    Text,
+}
+
+/// Ручка рамки: угол или середина стороны (`-1, 0, 1` по x и y) или поворот.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handle {
+    Side(i8, i8),
+    Turn,
+}
+
+#[derive(Default)]
+pub(crate) struct UiScreens {
+    /// Где в прошлом кадре была рамка экрана (окно просмотра движка).
+    shown: Option<Rect>,
+    /// Папка проекта.
+    project: Option<PathBuf>,
+    /// Папка `ui/` проекта: стандартная для новых и перенесённых файлов.
+    dir: Option<PathBuf>,
+    /// Открытые вкладки, кроме видимой (она в `open`).
+    parked: Vec<Open>,
+    /// Порядок вкладок: их номера.
+    order: Vec<u64>,
+    /// Номер следующей новой вкладки.
+    next_tab: u64,
+    /// Первый файл уже открывался сам: закрытые вкладки сами не возвращаются.
+    started: bool,
+    /// Окно «Открыть», «Создать» или «Импорт».
+    dialog: Option<Dialog>,
+    /// Файлы `.rui` в ней (без подпапок: темы и стили лежат в `themes/`, `styles/`).
+    files: Vec<String>,
+    open: Option<Open>,
+    checked: Option<Instant>,
+    /// Выбранный размер окна игры (номер в [`FRAMES`]).
+    frame: usize,
+    /// Рисовать уровень позади экрана (как в игре), а не ровный фон.
+    level_behind: bool,
+    /// «Логика»: имя новой функции, пока его набирают, и что не вышло.
+    new_fn: Option<String>,
+    logic_note: Option<String>,
+    /// «Симуляция» экрана (И.11к): экран живёт, как в игре; имя экрана, с которого
+    /// начали.
+    live: Option<String>,
+    /// Строки для «Консоли»: что сделали нажатые в симуляции кнопки.
+    said: Vec<(Color32, String)>,
+    /// Проект, экраны которого уже разобраны заранее в своём потоке.
+    warmed: Option<PathBuf>,
+    /// Пока тянут ручку рамки (И.11м): текст файла с правкой и экран по нему. Его и видно
+    /// в окне, файл пишется, только когда отпустили.
+    preview: Option<(String, UiScreen)>,
+    /// Режим (И.11о), открытый текстом файл, доля ширины под левую часть и текст справа.
+    mode: Mode,
+    text: Option<RuiText>,
+    split: f32,
+    text_right: bool,
+}
+
+/// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).
+fn screen_height(s: &UiScreen) -> f32 {
+    s.root()
+        .and_then(|_| s.block_rect(&[]))
+        .map_or(1080.0, |r| (r[3] - r[1]).max(1.0))
+}
+
+fn heading(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(FONT_SMALL).color(MUTED));
+}
+
+fn hint(ui: &Ui, rect: Rect, text: &str) {
+    ui.painter_at(rect).text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(FONT_BODY),
+        TEXT_DIM,
+    );
+}
+
+/// Экран с языками из `ui/lang` и файлы языков (за ними тоже следим).
+/// Экран, файлы языков и пробелы в переводах.
+type Loaded = (UiScreen, Vec<PathBuf>, Vec<String>);
+
+fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
+    load_src(dir, file, None)
+}
+
+/// Как [`load`], но текст файла может быть дан готовым (правка, пока её тянут).
+fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String> {
+    let screen = match src {
+        Some(t) => UiScreen::load_text(dir, file, t),
+        None => UiScreen::load(dir, file),
+    };
+    let mut screen = screen.map_err(|e| show(&e, file))?;
+    let lang_dir = dir.join("lang");
+    let mut langs = Vec::new();
+    let mut gaps = Vec::new();
+    if lang_dir.is_dir() {
+        let texts = Texts::load(&lang_dir, MAIN_LANG).map_err(|e| show(&e, file))?;
+        langs = texts.files().to_vec();
+        gaps = texts.gaps();
+        screen.set_texts(texts).map_err(|e| show(&e, file))?;
+        // Язык по умолчанию — главный.
+        let _ = screen.set_lang(MAIN_LANG);
+    }
+    Ok((screen, langs, gaps))
+}
+
+fn show(e: &reyvec_ui::UiError, file: &str) -> String {
+    match e {
+        reyvec_ui::UiError::File { .. } => e.to_string(),
+        _ => format!("{file}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn frame_fits_in_the_view_and_keeps_its_sides() {
+        let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(1000.0, 500.0));
+        assert_eq!(fit(area, None), None);
+        let r = fit(area, Some([1920.0, 1080.0])).unwrap();
+        assert!(
+            (r.height() - 500.0).abs() < 0.01 && (r.width() / r.height() - 16.0 / 9.0).abs() < 0.01
+        );
+        assert_eq!(r.center(), area.center());
+        let r = fit(area, Some([1080.0, 2340.0])).unwrap();
+        assert!(area.contains_rect(r) && r.width() < r.height());
+        // Поля вокруг рамки вместе с ней покрывают всё окно.
+        let sum: f32 = margins(area, r).iter().map(|m| m.area()).sum::<f32>() + r.area();
+        assert!((sum - area.area()).abs() < 1.0);
+    }
+
+    #[test]
+    fn edits_go_into_the_file_line_by_line_and_undo() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-edit-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        let src = "// мой экран\nscreen Main {\n    Column {\n        Text(\"Привет\")   // заголовок\n        Rect().size(10, 10)\n    }\n}\n";
+        std::fs::write(ui_dir.join("main.rui"), src).unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        assert!(s.open.as_ref().unwrap().error.is_none());
+        s.open.as_mut().unwrap().selected = Some(vec![0, 0]);
+        let pos = s
+            .open
+            .as_ref()
+            .unwrap()
+            .screen
+            .as_ref()
+            .unwrap()
+            .element(&[0, 0])
+            .unwrap()
+            .pos;
+        s.apply(&Edit::Set("font", "30".into()), pos);
+        s.apply(&Edit::Text("Здравствуй".into()), pos);
+        let file = std::fs::read_to_string(ui_dir.join("main.rui")).unwrap();
+        assert!(
+            file.contains("Text(\"Здравствуй\").font(30)   // заголовок"),
+            "{file}"
+        );
+        assert!(file.starts_with("// мой экран\n"), "комментарии на месте");
+        // Экран перечитан сразу: шрифт уже новый.
+        let open = s.open.as_ref().unwrap();
+        assert_eq!(
+            open.screen.as_ref().unwrap().element(&[0, 0]).unwrap().font,
+            30.0
+        );
+        assert_eq!(open.steps.len(), 2);
+        assert_eq!(s.history().undo, Some("текст"));
+        s.undo();
+        assert_eq!(s.history().undo, Some("свойство «font»"));
+        s.undo();
+        assert_eq!(
+            std::fs::read_to_string(ui_dir.join("main.rui")).unwrap(),
+            src
+        );
+        // Ключ языка так не правится: понятная строка вместо порчи файла.
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            src.replace("\"Привет\"", "tr(\"a.b\")"),
+        )
+        .unwrap();
+        s.reload();
+        let pos = s
+            .open
+            .as_ref()
+            .unwrap()
+            .screen
+            .as_ref()
+            .unwrap()
+            .element(&[0, 0])
+            .unwrap()
+            .pos;
+        s.apply(&Edit::Text("x".into()), pos);
+        assert!(s.open.as_ref().unwrap().note.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn engine_ui_folder_opens_and_blocks_are_picked() {
+        let mut s = UiScreens::default();
+        s.sync(Some(&project()));
+        assert!(s.files.iter().any(|f| f == "pause.rui"), "{:?}", s.files);
+        s.open_file("pause.rui");
+        let open = s.open.as_ref().unwrap();
+        assert!(open.error.is_none(), "{:?}", open.error);
+        assert!(s.layer([1920.0, 1080.0]).is_some());
+        let screen = s.open.as_ref().unwrap().screen.as_ref().unwrap();
+        // Посередине экрана паузы — окно меню, а не затемнение.
+        let at = screen.block_at([960.0, 540.0]).unwrap();
+        let el = screen.element(&at).unwrap();
+        assert_ne!(
+            at,
+            vec![0],
+            "под серединой не только затемнение: {}",
+            el.type_name
+        );
+        assert!(!title(el, screen, &at).is_empty());
+        // Свойства знают, откуда взялись: окно получило фон из стиля panel.
+        let window = screen.element(&[1]).unwrap();
+        assert!(
+            window
+                .origins
+                .iter()
+                .any(|(n, from)| n == "background" && from.contains("panel")),
+            "{:?}",
+            window.origins
+        );
+    }
+
+    /// И.11д: щелчок по экрану проходит сквозь спрятанный и закреплённый блок к тому, в
+    /// ком он лежит; имена экранов файла читаются для «Открыть»; имя блока для `.id`.
+    #[test]
+    fn hidden_and_locked_blocks_are_clicked_through() {
+        let src = "screen Main {\n    Column {\n        Rect().size(200, 200)\n    }\n    .padding(20)\n}\nlayer Hud {\n}\n";
+        let mut s = UiScreen::parse(src).unwrap();
+        s.draw([1920.0, 1080.0]);
+        let r = s.block_rect(&[0, 0]).unwrap();
+        let at = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        let none = HashSet::new();
+        assert_eq!(pick_through(&s, at, &none, &none), Some(vec![0, 0]));
+        let inner: HashSet<Vec<usize>> = [vec![0, 0]].into_iter().collect();
+        assert_eq!(pick_through(&s, at, &inner, &none), Some(vec![0]));
+        assert_eq!(pick_through(&s, at, &none, &inner), Some(vec![0]));
+        let outer: HashSet<Vec<usize>> = [vec![0]].into_iter().collect();
+        assert_eq!(pick_through(&s, at, &none, &outer), None);
+        let file = std::env::temp_dir().join(format!("reyvec-names-{}.rui", std::process::id()));
+        std::fs::write(&file, src).unwrap();
+        assert_eq!(screen_names(&file), ["Main", "Hud"]);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(id_arg("play"), "play");
+        assert_eq!(id_arg("новая игра"), "\"новая игра\"");
+        assert_eq!(id_arg("1st"), "\"1st\"");
+    }
+
+    /// И.11е: в «Открыть» у каждого экрана снимок — прямоугольники и буквы экрана.
+    #[test]
+    fn open_dialog_has_shots_of_every_screen() {
+        let shots = shots(&project().join("ui/demo.rui"));
+        let names: Vec<&str> = shots.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Demo", "Settings", "Inventory"]);
+        for s in &shots {
+            assert!(s.quads.len() > 20, "{}: {}", s.name, s.quads.len());
+            assert!(
+                s.quads
+                    .iter()
+                    .all(|(q, ..)| q[0] < q[2] && q[1] < q[3] && q[2] > -0.5 && q[0] < 1.5),
+                "{}",
+                s.name
+            );
+        }
+        // Разные экраны — разные снимки.
+        assert_ne!(shots[0].quads.len(), shots[1].quads.len());
+    }
+
+    /// Вкладки: файлы открываются рядом, повторное открытие не плодит вкладку, закрытие
+    /// показывает соседнюю; «Создать» и «Импорт» кладут файлы в `ui/`.
+    #[test]
+    fn tabs_create_and_import() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-tabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("menus")).unwrap();
+        std::fs::write(ui_dir.join("a.rui"), "screen A {\n}\n").unwrap();
+        std::fs::write(ui_dir.join("menus/b.rui"), "screen B {\n}\n").unwrap();
+        std::fs::create_dir_all(dir.join("target/x")).unwrap();
+        std::fs::write(dir.join("target/x/skip.rui"), "screen S {\n}\n").unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        let paths: Vec<PathBuf> = s.tab_list().into_iter().map(|(_, p, _)| p).collect();
+        assert_eq!(paths, [ui_dir.join("a.rui")], "первый файл открылся сам");
+        let (files, outside) = screen_files(&dir);
+        assert_eq!(
+            files,
+            [PathBuf::from("ui/a.rui"), PathBuf::from("ui/menus/b.rui")],
+            "сборка пропущена"
+        );
+        assert!(outside.is_empty(), "{outside:?}");
+        s.open_at(&ui_dir.join("menus"), "b.rui");
+        s.open_at(&ui_dir, "a.rui");
+        assert_eq!(s.order.len(), 2);
+        assert_eq!(s.open.as_ref().unwrap().file, "a.rui");
+        let id = s.open.as_ref().unwrap().id;
+        s.close(id);
+        assert_eq!(s.open.as_ref().unwrap().file, "b.rui");
+        assert!(s.open.as_ref().unwrap().screen.is_some());
+        let id = s.open.as_ref().unwrap().id;
+        s.close(id);
+        assert!(s.open.is_none() && s.order.is_empty() && s.parked.is_empty());
+        s.checked = None;
+        s.sync(Some(&dir));
+        assert!(s.open.is_none(), "закрытые вкладки сами не возвращаются");
+
+        // «Создать»: имя проверяется, папка — внутри проекта.
+        assert_eq!(free_name(&ui_dir), "new_screen");
+        assert!(new_file(&dir, "", " ").is_err());
+        assert!(new_file(&dir, "../x", "m").is_err());
+        assert!(new_file(&dir, "", "a/b").is_err());
+        assert!(new_file(&dir, "", "a").is_err(), "a.rui уже есть");
+        assert!(new_file(&dir, "styles", "m").is_err(), "служебная папка");
+        assert_eq!(ui_path("", "a.rui"), "ui/a.rui");
+        assert_eq!(ui_path("/hud/", "a.rui"), "ui/hud/a.rui");
+        let (d, f) = new_file(&dir, "hud", "life.rui").unwrap();
+        assert_eq!((d, f.as_str()), (ui_dir.join("hud"), "life.rui"));
+        assert!(UiScreen::load(&ui_dir.join("hud"), "life.rui").is_ok());
+
+        // «Импорт»: экран со стилем из другого проекта; занятое имя получает номер.
+        let other = dir.join("other");
+        std::fs::create_dir_all(other.join("styles")).unwrap();
+        std::fs::write(
+            other.join("styles/look.rui"),
+            "style big {\n    .font(40)\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("a.rui"),
+            "head {\n    styles(\"styles/look\")\n}\nscreen A {\n    Text(\"x\").class(big)\n}\n",
+        )
+        .unwrap();
+        if let Err(e) = UiScreen::load(&other, "a.rui") {
+            panic!("{e}");
+        }
+        let done = import(&ui_dir, &[other.join("a.rui")]);
+        assert_eq!(done.opened, ["a2.rui"], "{done:?}");
+        assert!(done.failed.is_empty(), "{done:?}");
+        assert_eq!(done.copied, ["styles/look.rui"], "{done:?}");
+        assert!(UiScreen::load(&ui_dir, "a2.rui").is_ok());
+        let again = import(&ui_dir, &[other.join("a.rui")]);
+        assert_eq!(again.kept, ["styles/look.rui"], "{again:?}");
+        // Стили и темы — не экраны: «Открыть» их не показывает.
+        // Экраны вне ui/ — отдельно, «Перенести в ui/» переносит файл со стилем.
+        let (inside, outside) = screen_files(&dir);
+        assert!(
+            !inside.iter().any(|f| f.ends_with("styles/look.rui")),
+            "{inside:?}"
+        );
+        assert_eq!(outside, [PathBuf::from("other/a.rui")]);
+        let moved = move_into_ui(&dir, &outside[0]);
+        assert!(moved.contains("a4.rui"), "a2 и a3 уже заняты: {moved}");
+        assert!(!other.join("a.rui").exists());
+        assert!(
+            other.join("styles/look.rui").exists(),
+            "стиль остался на месте"
+        );
+        assert!(UiScreen::load(&ui_dir, "a4.rui").is_ok());
+        assert!(screen_files(&dir).1.is_empty());
+        // Справка «где упоминается»: сцена зовёт ui/menus/b.rui.
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(dir.join("scenes/s.ron"), "(ui: \"ui/menus/b.rui\")").unwrap();
+        let (inside, _) = screen_files(&dir);
+        let used = used_by(&dir, &inside);
+        let at = inside
+            .iter()
+            .position(|p| p.ends_with("menus/b.rui"))
+            .unwrap();
+        assert_eq!(used[at], ["scenes/s.ron"]);
+        let a = inside.iter().position(|p| p.ends_with("ui/a.rui")).unwrap();
+        assert!(used[a].is_empty(), "{:?}", used[a]);
+        assert!(!done.report().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_library_block_goes_into_an_empty_screen() {
+        let empty = "screen Main {\n}\n";
+        for (name, _, text) in LIBRARY.iter().chain(&READY) {
+            let p = reyvec_ui::edit::insert_block(empty, Place::Inside(1, 1), text).unwrap();
+            let s = UiScreen::parse(&p.text).unwrap_or_else(|e| panic!("{name}: {e}\n{}", p.text));
+            let path = find_at(&s, p.line, p.column).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(path, [0], "{name}");
+        }
+        let s = UiScreen::parse(NEW_FILE).unwrap();
+        assert!(s.root().unwrap().children.is_empty());
+    }
+}

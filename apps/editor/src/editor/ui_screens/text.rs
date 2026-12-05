@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use egui::text::{CCursor, LayoutJob, LayoutSection, TextFormat};
 use egui::{Color32, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
-use super::theme::*;
+use crate::editor::theme::*;
 
 /// Через сколько после последней буквы проверять и записывать.
 pub(crate) const CHECK_AFTER: Duration = Duration::from_millis(400);
@@ -32,7 +32,7 @@ pub(crate) struct RuiText {
     /// Показать строку (с 1): прокрутить к ней и поставить туда курсор.
     jump: Option<u32>,
     /// Файл поменяли не отсюда, а здесь незаписанный текст (плашка).
-    pub(crate) disk: super::disk_watch::DiskWatch,
+    pub(crate) disk: crate::editor::disk_watch::DiskWatch,
 }
 
 impl RuiText {
@@ -89,8 +89,8 @@ impl RuiText {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         match self.disk.banner(ui, &name) {
-            Some(super::disk_watch::Choice::TakeDisk(t)) => self.take(t),
-            Some(super::disk_watch::Choice::KeepMine(t)) => {
+            Some(crate::editor::disk_watch::Choice::TakeDisk(t)) => self.take(t),
+            Some(crate::editor::disk_watch::Choice::KeepMine(t)) => {
                 self.written = t;
                 // Своё запишется при следующей проверке.
                 self.edited = Some(Instant::now());
