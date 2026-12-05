@@ -118,7 +118,9 @@ fn hundred_villagers_live_cheaply() {
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
     let (mut s, problems) = Story::from_texts(&refs);
-    assert!(problems.is_empty(), "{problems:?}");
+    // Мест жителей (pole0, dom0…) нет среди мест примера — это только предупреждения.
+    let errors: Vec<_> = problems.iter().filter(|p| !p.warning).collect();
+    assert!(errors.is_empty(), "{errors:?}");
     let mut st = s.new_state();
     // Десять жителей рядом с героем, остальные далеко.
     let near = |id: &str| match id

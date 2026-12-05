@@ -107,6 +107,19 @@ pub(super) fn candidates(s: &Story, typed: &str) -> Vec<Candidate> {
             });
         }
     }
+    for l in s.locations.values() {
+        if fits(&l.name, &l.id) {
+            out.push(Candidate {
+                insert: with_label(&l.id, &l.name),
+                shown: if l.name.is_empty() {
+                    l.id.clone()
+                } else {
+                    l.name.clone()
+                },
+                kind: "место",
+            });
+        }
+    }
     // Сначала те, что начинаются с набранного.
     out.sort_by_key(|c| !c.shown.to_lowercase().starts_with(&q));
     out
@@ -119,6 +132,7 @@ pub(super) fn item_of_target(t: Target) -> Item {
         Target::Character(id) => Item::Character(id),
         Target::Dialog(id) => Item::Dialog(id),
         Target::Quest(id) => Item::Quest(id),
+        Target::Location(id) => Item::Location(id),
     }
 }
 
@@ -129,6 +143,7 @@ pub(super) fn target_of(item: &Item) -> Option<Target> {
         Item::Character(id) => Target::Character(id.clone()),
         Item::Dialog(id) => Target::Dialog(id.clone()),
         Item::Quest(id) => Target::Quest(id.clone()),
+        Item::Location(id) => Target::Location(id.clone()),
         Item::Vars | Item::Lang(_) => return None,
     })
 }
