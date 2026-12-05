@@ -388,6 +388,8 @@ pub(crate) struct UiScreens {
     sample_found: Option<((u64, u64), sample::Found)>,
     sample_dirty: bool,
     sample_open: bool,
+    /// Скрипты рядом с экраном на время «Симуляции» (И.13в).
+    scripts: Option<live::LiveScripts>,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).

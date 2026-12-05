@@ -32,15 +32,152 @@ pub(super) fn value_text(v: &reyvec_ui::syntax::Value) -> String {
     }
 }
 
-/// Что нажатие сделало бы в игре — строка «Консоли» (И.11к). `open` и `back` экран уже
-/// сделал сам, язык и тема переключаются здесь же; функции скриптов в редакторе не
-/// выполняются — видно, какую и с чем позвала бы игра и в каком она скрипте.
-pub(super) fn react(screen: &mut UiScreen, a: &UiAction, dir: &Path) -> (Color32, String) {
-    let args: Vec<String> = a.args.iter().map(value_text).collect();
-    let first = args.first().cloned().unwrap_or_default();
-    match a.name.as_str() {
-        "open" => (ACCENT, format!("→ переход на экран «{first}»")),
-        "back" => (ACCENT, format!("← назад, на экран «{}»", screen.current())),
+/// Команды экрана для скриптов: `ui.open("Settings")`, `game.heal(3)` — как у игры
+/// (`crates/reyvec-app/src/rui_demo.rs`, `UI_COMMANDS` и `GAME_COMMANDS`).
+const UI_COMMANDS: &[&str] = &[
+    "open",
+    "back",
+    "close",
+    "quit",
+    "log",
+    "next_lang",
+    "next_theme",
+];
+const GAME_COMMANDS: &[&str] = &["respawn", "heal"];
+
+/// Скрипты `.luau` рядом с экраном на время «Симуляции» (И.13в): функции кнопок
+/// выполняются по-настоящему, их команды `ui.*` и `game.*` складываются в `sink`.
+pub(crate) struct LiveScripts {
+    scripts: reyvec_script::Scripts,
+    sink: reyvec_script::CommandSink,
+}
+
+impl LiveScripts {
+    /// Все скрипты `.luau` папки экрана; ошибки скриптов — строки для «Консоли».
+    pub(super) fn load(dir: &Path) -> (Self, Vec<(Color32, String)>) {
+        let mut scripts = reyvec_script::Scripts::new();
+        let sink = reyvec_script::CommandSink::default();
+        scripts.add_commands("ui", UI_COMMANDS, &sink);
+        scripts.add_commands("game", GAME_COMMANDS, &sink);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map(|r| {
+                r.filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().is_some_and(|x| x == "luau"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        for f in &files {
+            scripts.load_module(f);
+        }
+        let said = scripts
+            .errors()
+            .into_iter()
+            .map(|e| (BAD, format!("скрипт не читается: {e}")))
+            .collect();
+        (Self { scripts, sink }, said)
+    }
+
+    /// Команды, которые сложили функции: `ui.open` и `ui.back` меняют экран, `game.*`
+    /// изображают игру на примере данных, остальное — как у кнопки.
+    fn drain(&mut self, screen: &mut UiScreen) -> Vec<(Color32, String)> {
+        let got = match self.sink.lock() {
+            Ok(mut q) => std::mem::take(&mut *q),
+            Err(_) => return Vec::new(),
+        };
+        let mut out = Vec::new();
+        for (full, args) in got {
+            let texts: Vec<String> = args.iter().map(script_text).collect();
+            let first = texts.first().cloned().unwrap_or_default();
+            let line = match full.as_str() {
+                "ui.open" => {
+                    if screen.open(&first) {
+                        (ACCENT, format!("→ переход на экран «{first}»"))
+                    } else {
+                        (
+                            BAD,
+                            format!("ui.open(\"{first}\"): такого экрана в файле нет"),
+                        )
+                    }
+                }
+                "ui.back" => {
+                    if screen.back() {
+                        (ACCENT, format!("← назад, на экран «{}»", screen.current()))
+                    } else {
+                        (TEXT_DIM, "ui.back(): назад некуда".to_owned())
+                    }
+                }
+                "game.respawn" => {
+                    let max = number(screen, "game.hero.hp_max");
+                    if let Some(max) = max {
+                        screen.set_number("game.hero.hp", max);
+                    }
+                    (
+                        WARN,
+                        "game.respawn(): в игре герой вернётся в начало уровня с полным \
+                         здоровьем; здесь — полное здоровье в примере"
+                            .to_owned(),
+                    )
+                }
+                "game.heal" => {
+                    let n = match args.first() {
+                        Some(ScriptValue::Int(i)) => *i as f64,
+                        Some(ScriptValue::Float(f)) => *f,
+                        _ => 0.0,
+                    };
+                    let max = number(screen, "game.hero.hp_max").unwrap_or(1000.0);
+                    let hp = n.clamp(1.0, max.max(1.0));
+                    screen.set_number("game.hero.hp", hp);
+                    (WARN, format!("game.heal({first}): здоровье героя {hp}"))
+                }
+                other => {
+                    let name = other.strip_prefix("ui.").unwrap_or(other);
+                    command(screen, name, &texts)
+                        .unwrap_or((TEXT_DIM, format!("{other}({})", texts.join(", "))))
+                }
+            };
+            out.push(line);
+        }
+        out
+    }
+}
+
+/// Число из данных экрана.
+fn number(screen: &UiScreen, path: &str) -> Option<f64> {
+    match screen.data().get(path)? {
+        reyvec_ui::syntax::Value::Number(n) => Some(f64::from(*n)),
+        _ => None,
+    }
+}
+
+/// Значение разметки — значение для Luau (как у игры).
+fn to_script(v: &reyvec_ui::syntax::Value) -> ScriptValue {
+    use reyvec_ui::syntax::Value;
+    match v {
+        Value::Number(n) if n.fract() == 0.0 && n.abs() < 1e15 => ScriptValue::Int(*n as i64),
+        Value::Number(n) | Value::Percent(n) => ScriptValue::Float(f64::from(*n)),
+        Value::Name(n) if n == "true" => ScriptValue::Bool(true),
+        Value::Name(n) if n == "false" => ScriptValue::Bool(false),
+        Value::Text(t) | Value::Name(t) => ScriptValue::Text(t.clone()),
+        other => ScriptValue::Text(other.kind().to_owned()),
+    }
+}
+
+fn script_text(v: &ScriptValue) -> String {
+    match v {
+        ScriptValue::Bool(b) => b.to_string(),
+        ScriptValue::Int(i) => i.to_string(),
+        ScriptValue::Float(f) => f.to_string(),
+        ScriptValue::Text(t) => t.clone(),
+    }
+}
+
+use reyvec_story::Value as ScriptValue;
+
+/// Команда движка, кроме `open` и `back`: что она сделала бы в игре, а язык и тема
+/// переключаются здесь же. `None` — не команда.
+fn command(screen: &mut UiScreen, name: &str, args: &[String]) -> Option<(Color32, String)> {
+    Some(match name {
         "close" => (
             WARN,
             "close(): в игре интерфейс спрячется, игра пойдёт дальше".to_owned(),
@@ -72,22 +209,51 @@ pub(super) fn react(screen: &mut UiScreen, a: &UiAction, dir: &Path) -> (Color32
             }
         }
         "log" => (TEXT, format!("консоль: {}", args.join(" "))),
+        _ => return None,
+    })
+}
+
+/// Что сделало нажатие (И.11к, И.13в) — строки «Консоли». `open` и `back` экран уже
+/// сделал сам, язык и тема переключаются здесь же; функции скриптов рядом с экраном
+/// выполняются (`scripts`), а их команды `ui.*` и `game.*` делаются или изображаются.
+pub(super) fn react(
+    screen: &mut UiScreen,
+    a: &UiAction,
+    dir: &Path,
+    scripts: Option<&mut LiveScripts>,
+) -> Vec<(Color32, String)> {
+    let args: Vec<String> = a.args.iter().map(value_text).collect();
+    let first = args.first().cloned().unwrap_or_default();
+    match a.name.as_str() {
+        "open" => return vec![(ACCENT, format!("→ переход на экран «{first}»"))],
+        "back" => return vec![(ACCENT, format!("← назад, на экран «{}»", screen.current()))],
         name => {
-            let call = format!("{name}({})", args.join(", "));
-            match script_with(dir, name) {
-                Some(file) => (
-                    ACCENT,
-                    format!(
-                        "{call}: в игре выполнится функция из {file} (переход на уровень, \
-                         сохранение — что в ней написано)"
-                    ),
-                ),
-                None => (
-                    WARN,
-                    format!("{call}: такой функции нет в скриптах рядом с экраном"),
-                ),
+            if let Some(line) = command(screen, name, &args) {
+                return vec![line];
             }
         }
+    }
+    let name = a.name.as_str();
+    let call = format!("{name}({})", args.join(", "));
+    let file = script_with(dir, name);
+    match (scripts, file) {
+        (Some(s), Some(file)) if s.scripts.has_function(name) => {
+            let mut out = vec![(ACCENT, format!("{call}: функция из {file}"))];
+            let values: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
+            if let Err(e) = s.scripts.call(name, &values) {
+                out.push((BAD, format!("{call}: ошибка: {e}")));
+            }
+            out.extend(s.drain(screen));
+            out
+        }
+        (_, Some(file)) => vec![(
+            WARN,
+            format!("{call}: функция из {file} не прочиталась — ошибка в скрипте"),
+        )],
+        (_, None) => vec![(
+            WARN,
+            format!("{call}: такой функции нет в скриптах рядом с экраном"),
+        )],
     }
 }
 
@@ -122,7 +288,11 @@ impl UiScreens {
                 ),
             ));
             self.live = Some(name);
+            let (scripts, said) = LiveScripts::load(&open.dir);
+            self.scripts = Some(scripts);
+            self.said.extend(said);
         } else {
+            self.scripts = None;
             let start = self.live.take().unwrap_or_default();
             screen.pointer_leave();
             screen.show(&start);
@@ -250,8 +420,8 @@ impl UiScreens {
         for UiEvent::Click { name, actions } in events {
             self.said.push((TEXT, format!("Нажата кнопка «{name}»")));
             for a in &actions {
-                let line = react(screen, a, &open.dir);
-                self.said.push(line);
+                let lines = react(screen, a, &open.dir, self.scripts.as_mut());
+                self.said.extend(lines);
             }
         }
         // Плашка поверх экрана: идёт симуляция, а не правка.
@@ -275,5 +445,69 @@ impl UiScreens {
         if esc && free && !typing {
             self.set_live(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// И.13в: в «Симуляции» функции скриптов выполняются: `game.heal` меняет здоровье в
+    /// примере, `ui.open` переходит, ошибка функции — красной строкой в «Консоли».
+    #[test]
+    fn simulation_runs_script_functions() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-luau-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Main {\n    Column {\n        Bar(game.hero.hp / game.hero.hp_max).size(300, 16)\n        \
+             Button(\"Лечить\") { heal_hero() }\n        Button(\"Дальше\") { go() }\n        \
+             Button(\"Сломано\") { broken() }\n    }\n}\nscreen Second {\n    \
+             Button(\"Обратно\") { back() }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/hud.luau"),
+            "function heal_hero()\n    game.heal(30)\n    ui.log(\"вылечил\")\nend\n\
+             function go()\n    ui.open(\"Second\")\nend\n\
+             function broken()\n    error(\"ой\")\nend\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        let num = |v: f32| Some(reyvec_ui::syntax::Value::Number(v));
+        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(75.0));
+        bot.click("Симуляция");
+        let press = |bot: &mut Bot, label: &str| {
+            let at = bot
+                .ui
+                .ui_button_at(label)
+                .unwrap_or_else(|| panic!("на экране нет кнопки «{label}»"));
+            bot.click_at(at);
+        };
+        press(&mut bot, "Лечить");
+        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(30.0));
+        press(&mut bot, "Сломано");
+        press(&mut bot, "Дальше");
+        assert!(
+            bot.ui.ui_button_at("Обратно").is_some(),
+            "ui.open не перешёл"
+        );
+        let log = bot.ui.log_lines().join("\n");
+        for want in [
+            "heal_hero(): функция из hud.luau",
+            "game.heal(30): здоровье героя 30",
+            "консоль: вылечил",
+            "broken(): ошибка:",
+            "→ переход на экран «Second»",
+        ] {
+            assert!(log.contains(want), "нет «{want}» в консоли:\n{log}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

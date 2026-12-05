@@ -74,6 +74,7 @@
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
 | «Симуляция»: кнопки нажимаются, реакции в «Консоли», Esc назад | `screen_simulation_presses_buttons_and_logs_reactions` |
+| «Симуляция» выполняет функции скриптов: `game.heal` меняет пример, `ui.open` переходит, ошибка видна | `simulation_runs_script_functions` |
 | Текстовый режим: записывается только правильный текст, ошибка видна | `text_mode_writes_only_text_that_parses` |
 | Подсветка текста `.rui` | `rui_text_is_coloured_without_gaps` |
 | «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
