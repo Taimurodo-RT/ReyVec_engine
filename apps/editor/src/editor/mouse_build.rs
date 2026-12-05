@@ -895,7 +895,8 @@ mod tests {
         let log = bot.ui.log_lines().join("\n");
         for want in [
             "Симуляция экрана «Main»",
-            "start_game(2): в игре выполнится функция из menu.luau",
+            "start_game(2): функция из menu.luau",
+            "консоль: 2",
             "quit(): в игре здесь игра закроется",
             "→ переход на экран «Settings»",
             "консоль: \"готово\"",

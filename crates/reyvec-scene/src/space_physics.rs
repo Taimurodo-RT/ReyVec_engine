@@ -582,15 +582,24 @@ impl SpacePhysics {
             return;
         };
         let input = side.link.take_input();
-        let place = side.sheet.place();
-        let rot = place.rotation();
         let scale = side.sheet.scale;
-        let turn = [rot.x, rot.y, rot.z, rot.w];
-        let center = |b: &reyvec_game::Aabb| {
+        // У листа со сгибами (С.7) пластина героя стоит на его куске листа и повёрнута,
+        // как этот кусок.
+        let parts = side.sheet.parts();
+        let part_of = |x: f32| {
+            parts
+                .iter()
+                .find(|p| x <= p.to)
+                .map_or(&parts[0].sheet, |p| &p.sheet)
+        };
+        let pose = |b: &reyvec_game::Aabb| {
             let c = b.center();
-            side.sheet
+            let part = part_of(c[0] as f32);
+            let rot = part.place().rotation();
+            let at = part
                 .to_space(glam::Vec2::new(c[0] as f32, c[1] as f32), 0.0)
-                .to_array()
+                .to_array();
+            (at, [rot.x, rot.y, rot.z, rot.w])
         };
         while side.plates.len() < input.heroes.len() {
             let b = input.heroes[side.plates.len()];
@@ -599,12 +608,15 @@ impl SpacePhysics {
                 (b.max[1] - b.min[1]) as f32 * 0.5 * scale + SHEET_PLATE_MARGIN,
                 SHEET_PLATE_DEPTH * 0.5,
             ];
-            let at = center(&b);
+            let (at, turn) = pose(&b);
             side.plates.push((self.world.add_plate(half, at, turn), at));
         }
         for (k, (plate, last)) in side.plates.iter_mut().enumerate() {
             // Героя больше нет — пластина уходит далеко вниз.
-            let at = input.heroes.get(k).map_or([0.0, -1.0e4, 0.0], &center);
+            let (at, turn) = input
+                .heroes
+                .get(k)
+                .map_or(([0.0, -1.0e4, 0.0], [0.0, 0.0, 0.0, 1.0]), &pose);
             let jump = glam::Vec3::from(at).distance(glam::Vec3::from(*last));
             if jump > SHEET_PLATE_JUMP {
                 // Герой появился на новом месте (возрождение): без удара по пути.
@@ -614,9 +626,14 @@ impl SpacePhysics {
             }
             *last = at;
         }
-        let along = (rot * glam::Vec3::X).to_array();
         for (key, speed) in input.pushes {
             if let Some(&body) = side.bodies.get(&key) {
+                // Толчок — вдоль того куска листа, на котором тело сейчас.
+                let x = self
+                    .world
+                    .place(body)
+                    .map_or(0.0, |(at, _)| side.sheet.to_sheet(glam::Vec3::from(at)).0.x);
+                let along = (part_of(x).place().rotation() * glam::Vec3::X).to_array();
                 self.world.push_along(
                     body,
                     along,

@@ -207,8 +207,13 @@ mod tests {
     }
 
     fn example_linked() -> (SceneWorld, SpacePhysics, SheetLink) {
+        level("sheet-floor.ron")
+    }
+
+    /// Уровень `file` из `scenes/worlds`: его первый лист и объём, связанные.
+    fn level(file: &str) -> (SceneWorld, SpacePhysics, SheetLink) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
-        let text = std::fs::read_to_string(dir.join("sheet-floor.ron")).unwrap();
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
         let level = WorldFile::parse_in(&text, Some(&dir)).unwrap();
         let space_path = level.space_path().unwrap();
         let space_text = std::fs::read_to_string(&space_path).unwrap();
@@ -282,6 +287,62 @@ mod tests {
         // Коробка за листом его не пересекает: на её месте герой падает на пол.
         let at = stand(&mut w, &mut p, &mut t, [0.0, 0.7]);
         assert!(at[1] < 0.15, "коробка за листом держит: {at:?}");
+    }
+
+    /// С.7: дорожка с поворотом (`scenes/worlds/corner.ron`). Герой стоит на полу и
+    /// ступенях по обе стороны сгиба, проходит сгиб бегом и упирается в стену за углом;
+    /// коробка на продолжении первой части дорожки ему не мешает.
+    #[test]
+    fn the_hero_runs_round_the_corner() {
+        let (mut w, mut p, _) = level("corner.ron");
+        let mut t = run(&mut w, &mut p, 0.0, 0.1);
+        // До угла: пол и ступень 0,5 м (отметка 0,75).
+        let at = stand(&mut w, &mut p, &mut t, [0.0, 0.3]);
+        assert!((at[1] - 0.14).abs() < 0.005, "пол до угла: {at:?}");
+        let at = stand(&mut w, &mut p, &mut t, [0.75, 0.6]);
+        assert!(
+            (at[1] - 0.14 - 0.125).abs() < 0.005,
+            "ступень до угла: {at:?}"
+        );
+        // За углом: пол, ступень на отметке 3,0.
+        let at = stand(&mut w, &mut p, &mut t, [2.4, 0.3]);
+        assert!((at[1] - 0.14).abs() < 0.005, "пол за углом: {at:?}");
+        let at = stand(&mut w, &mut p, &mut t, [3.0, 0.6]);
+        assert!(
+            (at[1] - 0.14 - 0.125).abs() < 0.005,
+            "ступень за углом: {at:?}"
+        );
+        // Коробка «мимо» была бы на отметке 2,875–3,125 высотой 0,5: её нет — над
+        // ступенью за углом герой падает на ступень, а не встаёт на коробку.
+        let at = stand(&mut w, &mut p, &mut t, [3.0, 1.0]);
+        assert!(at[1] < 0.3, "коробка мимо листа держит героя: {at:?}");
+        // Бегом через сгиб: с отметки 1,5 вправо — до бока ступени за углом (2,875).
+        stand(&mut w, &mut p, &mut t, [1.5, 0.3]);
+        w.set_input(reyvec_game::InputFrame::new(
+            &[reyvec_game::Action::Right],
+            &[],
+        ));
+        t = run(&mut w, &mut p, t, 1.5);
+        let b = w.player_body().unwrap();
+        assert!(
+            (b.pos[0] - (2.875 - 0.07)).abs() < 0.01,
+            "герой не прошёл сгиб до ступени: {:?}",
+            b.pos
+        );
+        // С отметки 3,5 вправо — до стены в конце (отметка 5,0, толщина 0,4 м).
+        w.set_input(reyvec_game::InputFrame::new(&[], &[]));
+        stand(&mut w, &mut p, &mut t, [3.5, 0.3]);
+        w.set_input(reyvec_game::InputFrame::new(
+            &[reyvec_game::Action::Right],
+            &[],
+        ));
+        run(&mut w, &mut p, t, 1.5);
+        let b = w.player_body().unwrap();
+        assert!(
+            (b.pos[0] - (4.95 - 0.07)).abs() < 0.01,
+            "герой не упёрся в стену за углом: {:?}",
+            b.pos
+        );
     }
 
     #[test]
