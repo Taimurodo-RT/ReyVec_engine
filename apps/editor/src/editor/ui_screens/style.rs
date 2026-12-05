@@ -97,8 +97,10 @@ impl UiScreens {
         if self.about(ui) {
             self.block_buttons(ui);
             self.edit_card(ui);
+            self.style_from_block(ui);
             self.origins(ui);
         }
+        self.theme_and_styles(ui);
     }
 
     /// «Настройки»: в каком окне, теме и языке смотреть экран и что позади.
