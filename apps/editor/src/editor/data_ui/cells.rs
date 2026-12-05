@@ -7,6 +7,7 @@ use egui::{Color32, DragValue, Id, RichText, TextEdit, Ui};
 use reyvec_data::{Column, Data, Kind, Row, StoryKind, Table, Value};
 
 use super::super::theme::*;
+use super::order::{self, SheetView, SortBy};
 use super::{StoryNames, caption, card_frame};
 
 /// Что случилось в листе или карточке.
@@ -32,12 +33,18 @@ fn width(kind: &Kind) -> f32 {
     }
 }
 
-/// Лист: строки таблицы сеткой. Щелчок по заголовку столбца — настроить его справа.
+/// Строку тащат за ручку «⠿» (Д.4): номер строки в таблице.
+struct RowDrag(usize);
+
+/// Лист: строки таблицы сеткой. Щелчок по заголовку столбца — настроить его справа,
+/// стрелка рядом — сортировка. Поиск и сортировка (`view`) меняют только вид; строки
+/// перетаскивают за «⠿», когда лист в порядке файла.
 pub(super) fn sheet(
     ui: &mut Ui,
     id: &str,
     data: &mut Data,
     story: &StoryNames,
+    view: &mut SheetView,
     column: &mut Option<usize>,
     row: &mut usize,
 ) -> Out {
@@ -46,6 +53,8 @@ pub(super) fn sheet(
         return out;
     };
     let mut remove = None;
+    let mut copy = None;
+    let mut moved = None;
     if t.rows.is_empty() {
         ui.label(
             RichText::new("Строк пока нет: нажмите «+ строка».")
@@ -53,6 +62,19 @@ pub(super) fn sheet(
                 .size(FONT_BODY),
         );
     }
+    let shown = order::visible(&t, view);
+    if !view.query.trim().is_empty() && shown.is_empty() && !t.rows.is_empty() {
+        ui.label(
+            RichText::new("Ничего не нашлось.")
+                .color(MUTED)
+                .size(FONT_BODY),
+        );
+    }
+    let plain = view.is_plain();
+    let dragging = egui::DragAndDrop::payload::<RowDrag>(ui.ctx()).map(|p| p.0);
+    // Где стоят строки по высоте: (номер строки, верх, низ) — чтобы понять, куда бросили.
+    let mut spans: Vec<(usize, f32, f32)> = Vec::new();
+    let mut sort_click = None;
     egui::ScrollArea::both()
         .id_salt(("data-sheet", id))
         .auto_shrink([false, false])
@@ -61,7 +83,13 @@ pub(super) fn sheet(
                 .striped(true)
                 .spacing(egui::vec2(GAP_L, GAP_S))
                 .show(ui, |ui| {
-                    ui.label(RichText::new("имя в коде").color(MUTED).size(FONT_SMALL));
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("имя в коде").color(MUTED).size(FONT_SMALL));
+                        if sort_button(ui, view.arrow(&SortBy::Id)) {
+                            sort_click = Some(SortBy::Id);
+                        }
+                    });
                     for (i, c) in t.columns.iter().enumerate() {
                         let on = *column == Some(i);
                         let mut title = if c.title.trim().is_empty() {
@@ -78,21 +106,40 @@ pub(super) fn sheet(
                         } else {
                             text.color(TEXT_DIM)
                         };
-                        if ui
-                            .add(egui::Label::new(text).sense(egui::Sense::click()))
-                            .on_hover_text(format!(
-                                "{} · {}\nЩелчок — настроить справа",
-                                c.id,
-                                c.kind.name()
-                            ))
-                            .clicked()
-                        {
-                            *column = Some(i);
-                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::Label::new(text).sense(egui::Sense::click()))
+                                .on_hover_text(format!(
+                                    "{} · {}\nЩелчок — настроить справа",
+                                    c.id,
+                                    c.kind.name()
+                                ))
+                                .clicked()
+                            {
+                                *column = Some(i);
+                            }
+                            if !matches!(c.kind, Kind::List(_))
+                                && sort_button(ui, view.arrow(&SortBy::Column(c.id.clone())))
+                            {
+                                sort_click = Some(SortBy::Column(c.id.clone()));
+                            }
+                        });
                     }
                     ui.end_row();
-                    for (ri, r) in t.rows.iter_mut().enumerate() {
+                    for &ri in &shown {
+                        let r = &mut t.rows[ri];
                         let salt = Id::unique(("data-cell", id, ri));
+                        let handle = if plain {
+                            ui.dnd_drag_source(salt.with("drag"), RowDrag(ri), |ui| {
+                                ui.label(RichText::new("⠿").color(MUTED));
+                            })
+                            .response
+                            .on_hover_text("Перетащить строку")
+                        } else {
+                            ui.label(RichText::new("⠿").color(BORDER))
+                                .on_hover_text("Перетаскивать можно, когда нет сортировки и поиска")
+                        };
+                        let top = handle.rect.top();
                         if let Some(new) = id_field(ui, salt.with("id"), &r.id, 120.0) {
                             out.renames.push((r.id.clone(), new));
                         }
@@ -122,7 +169,7 @@ pub(super) fn sheet(
                                 width(&c.kind),
                             );
                         }
-                        ui.horizontal(|ui| {
+                        let end = ui.horizontal(|ui| {
                             if ui
                                 .small_button("↗")
                                 .on_hover_text("Карточка строки")
@@ -132,6 +179,13 @@ pub(super) fn sheet(
                                 out.select_card = true;
                             }
                             if ui
+                                .small_button("⧉")
+                                .on_hover_text("Копия строки ниже (Ctrl+D)")
+                                .clicked()
+                            {
+                                copy = Some(ri);
+                            }
+                            if ui
                                 .small_button(RichText::new("×").color(BAD))
                                 .on_hover_text("Удалить строку (Ctrl+Z вернёт)")
                                 .clicked()
@@ -139,20 +193,83 @@ pub(super) fn sheet(
                                 remove = Some(ri);
                             }
                         });
+                        spans.push((
+                            ri,
+                            top,
+                            end.response.rect.bottom().max(handle.rect.bottom()),
+                        ));
                         ui.end_row();
                     }
                 });
+            // Куда встанет перетаскиваемая строка: черта между строками.
+            if let Some(from) = dragging
+                && plain
+                && let Some(p) = ui.ctx().pointer_interact_pos()
+                && let Some(before) = drop_before(&spans, p.y, t.rows.len())
+            {
+                let y = spans
+                    .iter()
+                    .find(|s| s.0 == before)
+                    .map(|s| s.1 - GAP_S / 2.0)
+                    .or_else(|| spans.last().map(|s| s.2 + GAP_S / 2.0));
+                if let Some(y) = y {
+                    let x = ui.min_rect().x_range();
+                    ui.painter().hline(x, y, egui::Stroke::new(2.0, SELECT));
+                }
+                if ui.input(|i| i.pointer.any_released()) {
+                    moved = Some((from, before));
+                    egui::DragAndDrop::clear_payload(ui.ctx());
+                }
+            }
         });
-    if let Some(i) = remove
-        && !ui.ctx().will_discard()
-    {
+    if let Some(by) = sort_click {
+        view.cycle(by);
+    }
+    if ui.ctx().will_discard() {
+        return out;
+    }
+    if let Some(i) = remove {
         t.rows.remove(i);
+        out.changed = true;
+    } else if let Some(i) = copy {
+        if let Some(n) = order::copy_row(&mut t, i) {
+            *row = n;
+            out.changed = true;
+        }
+    } else if let Some((from, before)) = moved
+        && order::move_row(&mut t, from, before)
+    {
         out.changed = true;
     }
     if out.changed {
         data.tables.insert(id.to_string(), t);
     }
     out
+}
+
+/// Маленькая стрелка сортировки у заголовка. `true` — нажали.
+fn sort_button(ui: &mut Ui, arrow: &str) -> bool {
+    let color = if arrow == "↕" { BORDER } else { SELECT };
+    ui.add(
+        egui::Label::new(RichText::new(arrow).color(color).size(FONT_SMALL))
+            .sense(egui::Sense::click()),
+    )
+    .on_hover_text("Сортировать: по возрастанию, по убыванию, как в файле")
+    .clicked()
+}
+
+/// Перед какой строкой встанет брошенная на высоте `y` (`n` — в конец). Строки в
+/// `spans` идут сверху вниз.
+fn drop_before(spans: &[(usize, f32, f32)], y: f32, n: usize) -> Option<usize> {
+    if spans.is_empty() {
+        return None;
+    }
+    Some(
+        spans
+            .iter()
+            .find(|(_, top, bottom)| y < (top + bottom) / 2.0)
+            .map_or(n, |s| s.0),
+    )
 }
 
 /// Карточка одной строки: все поля по порядку, вложенные списки — табличками.
