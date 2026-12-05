@@ -35,48 +35,52 @@ pub(super) fn shots(path: &Path) -> Vec<Shot> {
         .into_iter()
         .map(|name| {
             screen.show(&name);
-            screen.draw(SIZE);
-            for _ in 0..100 {
-                if !screen.advance(0.1) {
-                    break;
-                }
-            }
-            let quads = screen
-                .draw(SIZE)
-                .quads
-                .iter()
-                .filter_map(|q| {
-                    let radius = match q.kind {
-                        QuadKind::Block { radius, .. } => radius,
-                        QuadKind::Image { radius, .. } => radius,
-                        QuadKind::Glyph { .. } => 0.0,
-                        QuadKind::Shadow { .. } | QuadKind::Effect { .. } => return None,
-                    };
-                    let color = match q.kind {
-                        QuadKind::Image { .. } => [0.25, 0.27, 0.32, q.color[3]],
-                        _ => q.color,
-                    };
-                    let [l, t, r, b] = q.rect;
-                    let [cl, ct, cr, cb] = q.clip;
-                    let rect = [l.max(cl), t.max(ct), r.min(cr), b.min(cb)];
-                    (rect[2] > rect[0] && rect[3] > rect[1] && color[3] > 0.01).then(|| {
-                        let c = egui::Rgba::from_rgba_unmultiplied(
-                            color[0], color[1], color[2], color[3],
-                        );
-                        (
-                            [
-                                rect[0] / SIZE[0],
-                                rect[1] / SIZE[1],
-                                rect[2] / SIZE[0],
-                                rect[3] / SIZE[1],
-                            ],
-                            Color32::from(c),
-                            radius / SIZE[0],
-                        )
-                    })
-                })
-                .collect();
+            let quads = picture(&mut screen, SIZE);
             Shot { name, quads }
+        })
+        .collect()
+}
+
+/// Прямоугольники и буквы экрана, разложенного под `size`, в долях окна (появление
+/// доиграно): цвет и скругление в долях ширины.
+pub(super) fn picture(screen: &mut UiScreen, size: [f32; 2]) -> Vec<([f32; 4], Color32, f32)> {
+    screen.draw(size);
+    for _ in 0..100 {
+        if !screen.advance(0.1) {
+            break;
+        }
+    }
+    screen
+        .draw(size)
+        .quads
+        .iter()
+        .filter_map(|q| {
+            let radius = match q.kind {
+                QuadKind::Block { radius, .. } => radius,
+                QuadKind::Image { radius, .. } => radius,
+                QuadKind::Glyph { .. } => 0.0,
+                QuadKind::Shadow { .. } | QuadKind::Effect { .. } => return None,
+            };
+            let color = match q.kind {
+                QuadKind::Image { .. } => [0.25, 0.27, 0.32, q.color[3]],
+                _ => q.color,
+            };
+            let [l, t, r, b] = q.rect;
+            let [cl, ct, cr, cb] = q.clip;
+            let rect = [l.max(cl), t.max(ct), r.min(cr), b.min(cb)];
+            (rect[2] > rect[0] && rect[3] > rect[1] && color[3] > 0.01).then(|| {
+                let c = egui::Rgba::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
+                (
+                    [
+                        rect[0] / size[0],
+                        rect[1] / size[1],
+                        rect[2] / size[0],
+                        rect[3] / size[1],
+                    ],
+                    Color32::from(c),
+                    radius / size[0],
+                )
+            })
         })
         .collect()
 }

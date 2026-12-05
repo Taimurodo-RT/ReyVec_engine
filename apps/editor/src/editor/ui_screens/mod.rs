@@ -51,6 +51,7 @@ use crate::editor::ui::{paint_eye, paint_lock};
 use text::RuiText;
 
 pub(crate) mod actions;
+mod canvas;
 pub(crate) mod debug;
 mod dialogs;
 mod edit;
@@ -71,6 +72,7 @@ mod text_mode;
 mod tree;
 mod view;
 
+use canvas::*;
 use edit::*;
 pub(crate) use files::screen_files;
 use files::*;
@@ -284,6 +286,8 @@ struct Open {
     /// Растёт при каждом разборе: по нему видеокарта перезагружает атлас букв.
     key: u64,
     selected: Option<Vec<usize>>,
+    /// Ещё выбранные блоки (Shift+щелчок, И.13и), кроме главного `selected`.
+    also: Vec<Vec<usize>>,
     hovered: Option<Vec<usize>>,
     /// Свёрнутые ветки дерева.
     closed: HashSet<Vec<usize>>,
@@ -404,6 +408,11 @@ pub(crate) struct UiScreens {
     tr_key: Option<String>,
     /// «В библиотеку…» (И.13ж): набираемое имя своего куска.
     piece_name: Option<String>,
+    /// Буфер блоков (И.13и): тексты скопированных блоков, общий для всех экранов.
+    clip: Vec<String>,
+    /// Окно «Все размеры окна» и его снимки (ключ — разбор и длина текста файла).
+    sizes_open: bool,
+    sizes: Option<((u64, u64), Vec<SizeShot>)>,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).

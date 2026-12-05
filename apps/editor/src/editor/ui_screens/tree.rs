@@ -5,6 +5,8 @@ use super::*;
 /// Выбор и свёрнутые ветки дерева.
 pub(super) struct TreeView<'a> {
     pub(super) selected: &'a mut Option<Vec<usize>>,
+    /// Ещё выбранные (Shift+щелчок).
+    pub(super) also: &'a mut Vec<Vec<usize>>,
     pub(super) hovered: &'a Option<Vec<usize>>,
     pub(super) closed: &'a mut HashSet<Vec<usize>>,
     pub(super) hidden: &'a mut HashSet<Vec<usize>>,
@@ -71,7 +73,8 @@ pub(super) fn tree(
     let depth = path.len() - 1;
     let has_children = !el.children.is_empty();
     let closed = view.closed.contains(path.as_slice());
-    let selected = view.selected.as_deref() == Some(path.as_slice());
+    let selected =
+        view.selected.as_deref() == Some(path.as_slice()) || view.also.iter().any(|p| p == path);
     let lit = view.hovered.as_deref() == Some(path.as_slice());
     let hidden = view.hidden.contains(path.as_slice());
     let locked = view.locked.contains(path.as_slice());
@@ -224,8 +227,11 @@ pub(super) fn tree(
             } else {
                 view.closed.insert(path.clone());
             }
+        } else if ui.input(|i| i.modifiers.shift) {
+            toggle(view.selected, view.also, path.clone());
         } else {
             *view.selected = Some(path.clone());
+            view.also.clear();
         }
     }
     if r.double_clicked() {
@@ -281,6 +287,7 @@ pub(super) fn tree(
                 path,
                 TreeView {
                     selected: view.selected,
+                    also: view.also,
                     hovered: view.hovered,
                     closed: view.closed,
                     hidden: view.hidden,

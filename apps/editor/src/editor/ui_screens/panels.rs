@@ -204,6 +204,7 @@ impl UiScreens {
     pub(crate) fn list(&mut self, ui: &mut Ui) {
         self.dialogs(ui.ctx());
         self.sample_window(ui.ctx());
+        self.sizes_window(ui.ctx());
         if self.project.is_none() {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
@@ -217,6 +218,7 @@ impl UiScreens {
             screen,
             error,
             selected,
+            also,
             hovered,
             closed,
             hidden,
@@ -255,6 +257,7 @@ impl UiScreens {
                 path.push(i);
                 let view = TreeView {
                     selected,
+                    also,
                     hovered,
                     closed,
                     hidden,

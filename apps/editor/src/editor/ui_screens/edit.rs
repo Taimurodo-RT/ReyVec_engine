@@ -319,6 +319,11 @@ impl UiScreens {
         } else if redo {
             self.step_back(false);
         }
+        // Несколько выбранных (И.13и) — одним шагом отмены.
+        if (delete || copy) && self.open.as_ref().is_some_and(|o| !o.also.is_empty()) {
+            self.remove_or_copy_chosen(delete);
+            return;
+        }
         let Some(open) = self.open.as_ref() else {
             return;
         };

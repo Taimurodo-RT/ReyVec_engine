@@ -185,6 +185,7 @@ impl UiScreens {
             watched: Vec::new(),
             key: 0,
             selected: None,
+            also: Vec::new(),
             hovered: None,
             closed: HashSet::new(),
             drawn: None,
@@ -285,6 +286,7 @@ impl UiScreens {
                 {
                     open.selected = None;
                 }
+                open.also.retain(|p| screen.element(p).is_some());
                 open.hidden.retain(|p| screen.element(p).is_some());
                 open.locked.retain(|p| screen.element(p).is_some());
                 open.screen = Some(screen);
