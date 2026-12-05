@@ -1,0 +1,269 @@
+//! Левая панель «Экран»: строка значков, библиотека блоков, дерево; «Отладчик экрана».
+
+use super::*;
+
+impl UiScreens {
+    /// Проблемы открытого экрана для «Отладчика экрана».
+    pub(super) fn problems(&self) -> Vec<crate::editor::ui_screens::debug::Problem> {
+        let Some(open) = self.open.as_ref() else {
+            return Vec::new();
+        };
+        let facts = crate::editor::ui_screens::debug::Facts {
+            error: open.error.as_deref(),
+            functions: open.functions.as_deref(),
+            gaps: &open.gaps,
+            size: open.size,
+            settled: open.settled,
+        };
+        crate::editor::ui_screens::debug::check(open.screen.as_ref(), &facts)
+    }
+
+    /// Сколько проблем у открытого экрана (число на вкладке отладчика).
+    pub(crate) fn problem_count(&self) -> usize {
+        self.problems().len()
+    }
+
+    /// Нижняя вкладка «Отладчик экрана»: проблемы открытого экрана; щелчок по строке
+    /// выбирает блок.
+    pub(crate) fn debugger(&mut self, ui: &mut Ui) {
+        use crate::editor::ui_screens::debug::Level;
+        let found = self.problems();
+        let Some(open) = self.open.as_mut() else {
+            ui.label(RichText::new("Файл экрана не открыт").color(MUTED));
+            return;
+        };
+        if found.is_empty() {
+            ui.label(RichText::new("Проблем не нашлось").color(GOOD));
+            ui.label(
+                RichText::new(
+                    "Проверяется: кнопки без действия, переходы на несуществующие экраны, \
+                     функции, которых нет в скриптах .luau рядом, тексты, что не влезли, \
+                     блоки за краем окна игры, пробелы в переводах.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("ui-debug")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for p in &found {
+                    let (mark, color) = match p.level {
+                        Level::Error => ("Ошибка", BAD),
+                        Level::Warn => ("Внимание", WARN),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(mark).small().color(color));
+                        let r = ui.selectable_label(
+                            p.path.is_some() && open.selected == p.path,
+                            p.text.as_str(),
+                        );
+                        if r.clicked()
+                            && let Some(path) = &p.path
+                        {
+                            open.selected = Some(path.clone());
+                            for n in 1..path.len() {
+                                open.closed.remove(&path[..n]);
+                            }
+                        }
+                    });
+                }
+            });
+    }
+
+    /// Значки в строке вкладки «Экран», справа: «Открыть» (файлы и экраны проекта),
+    /// «Создать», «Импорт» и «Добавить блок» (библиотека).
+    pub(crate) fn header(&mut self, ui: &mut Ui, strip: Rect) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut open_lib = None;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(strip.shrink2(vec2(GAP_S, 0.0)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let add = named_icon(
+                    ui,
+                    Glyph::Plus,
+                    SMALL_ICON + 4.0,
+                    "Добавить блок",
+                    "Библиотека блоков и готовых наборов",
+                    self.open.as_ref().is_some_and(|o| o.screen.is_some()),
+                );
+                open_lib = Some(add);
+                if named_icon(
+                    ui,
+                    Glyph::Import,
+                    SMALL_ICON + 4.0,
+                    "Импорт",
+                    "Перенести файлы экранов из другого проекта",
+                    true,
+                )
+                .clicked()
+                {
+                    let at = project
+                        .canonicalize()
+                        .ok()
+                        .and_then(|p| p.parent().map(Path::to_path_buf))
+                        .unwrap_or_else(|| project.clone());
+                    self.dialog = Some(Dialog::Import {
+                        typed: at.display().to_string(),
+                        at,
+                        picked: Vec::new(),
+                        note: None,
+                    });
+                }
+                if named_icon(
+                    ui,
+                    Glyph::NewFile,
+                    SMALL_ICON + 4.0,
+                    "Создать",
+                    "Новый файл экрана с пустым экраном Main",
+                    true,
+                )
+                .clicked()
+                {
+                    self.dialog = Some(Dialog::Create {
+                        name: free_name(&project.join(UI_FOLDER)),
+                        folder: String::new(),
+                        note: None,
+                    });
+                }
+                if named_icon(
+                    ui,
+                    Glyph::Folder,
+                    SMALL_ICON + 4.0,
+                    "Открыть",
+                    "Файлы экранов (.rui) этого проекта и экраны в них",
+                    true,
+                )
+                .clicked()
+                {
+                    self.dialog = Some(open_list(&project, String::new(), None));
+                }
+            },
+        );
+        // Библиотека открывается справа от панели, поверх экрана: блок из неё тащат и на
+        // дерево, и прямо на экран.
+        if let Some(add) = open_lib {
+            egui::Popup::from_toggle_button_response(&add)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::RIGHT_START)
+                .width(300.0)
+                .show(|ui| self.library(ui));
+        }
+    }
+
+    /// Библиотека: простые блоки и готовые наборы. Щелчок — внутрь выбранного или после
+    /// него; можно перетащить на дерево или на экран.
+    pub(super) fn library(&mut self, ui: &mut Ui) {
+        let mut ops = Vec::new();
+        let Some(screen) = self.open.as_ref().and_then(|o| o.screen.as_ref()) else {
+            return;
+        };
+        let selected = self.open.as_ref().and_then(|o| o.selected.clone());
+        let target = default_place(screen, selected.as_deref());
+        ui.label(
+            RichText::new("Щелчок — внутрь выбранного или после него; можно перетащить")
+                .small()
+                .color(MUTED),
+        );
+        for (group, list) in [("Блоки", &LIBRARY[..]), ("Готовые", &READY[..])] {
+            ui.add_space(GAP_M);
+            ui.label(RichText::new(group).small().color(TEXT_DIM));
+            ui.horizontal_wrapped(|ui| {
+                for (name, hint, text) in list {
+                    let r = ui
+                        .add(
+                            egui::Button::new(*name)
+                                .small()
+                                .sense(Sense::click_and_drag()),
+                        )
+                        .on_hover_text(*hint);
+                    r.dnd_set_drag_payload(Dragged::New(text));
+                    if r.clicked()
+                        && let Some(place) = target
+                    {
+                        ops.push(Op::Insert(place, (*text).to_owned()));
+                    }
+                }
+            });
+        }
+        self.run(ops);
+    }
+
+    /// Левая панель «Экран»: дерево блоков открытого экрана, как дерево папок в
+    /// «Ассетах»: значок вида блока, имя, справа глаз и замок. Правая кнопка —
+    /// «Фокус», «Переименовать», «Удалить».
+    pub(crate) fn list(&mut self, ui: &mut Ui) {
+        self.dialogs(ui.ctx());
+        if self.project.is_none() {
+            ui.label(RichText::new("Проект не открыт").color(MUTED));
+            return;
+        }
+        if self.mode == Mode::Text {
+            self.file_tree(ui);
+            return;
+        }
+        let mut ops: Vec<Op> = Vec::new();
+        let Some(Open {
+            screen,
+            error,
+            selected,
+            hovered,
+            closed,
+            hidden,
+            locked,
+            renaming,
+            flash,
+            ..
+        }) = self.open.as_mut()
+        else {
+            ui.label(
+                RichText::new(
+                    "Файл экрана не открыт. Значки справа вверху: «Открыть» — файлы экранов \
+                     проекта, «Создать» — новый файл.",
+                )
+                .color(MUTED),
+            );
+            return;
+        };
+        if let Some(e) = error {
+            ui.label(RichText::new(e.as_str()).color(BAD));
+            ui.add_space(GAP_L);
+        }
+        let Some(screen) = screen.as_mut() else {
+            return;
+        };
+        if screen.root().is_some_and(|r| r.children.is_empty()) {
+            ui.label(
+                RichText::new("Экран пуст: блоки — значок «+» (Добавить блок) справа вверху")
+                    .color(MUTED),
+            );
+        }
+        if let Some(root) = screen.root() {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut path = Vec::new();
+            for (i, child) in root.children.iter().enumerate() {
+                path.push(i);
+                let view = TreeView {
+                    selected,
+                    hovered,
+                    closed,
+                    hidden,
+                    locked,
+                    renaming,
+                    flash,
+                    ops: &mut ops,
+                };
+                tree(ui, child, &mut path, view, screen);
+                path.pop();
+            }
+        }
+        self.run(ops);
+    }
+}
