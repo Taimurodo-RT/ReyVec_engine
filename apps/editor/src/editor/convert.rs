@@ -192,6 +192,30 @@ impl Pcm {
     }
 }
 
+/// Волна звука: для каждого столбика — самый низкий и самый высокий отсчёт (каналы
+/// смешаны).
+pub(crate) fn wave(pcm: &Pcm, columns: usize) -> Vec<[f32; 2]> {
+    let ch = usize::from(pcm.channels.max(1));
+    let frames = pcm.data.len() / ch;
+    if frames == 0 || columns == 0 {
+        return Vec::new();
+    }
+    (0..columns)
+        .map(|c| {
+            let a = c * frames / columns;
+            let b = ((c + 1) * frames / columns).max(a + 1).min(frames);
+            let mut lo = 0.0f32;
+            let mut hi = 0.0f32;
+            for f in a..b {
+                let s = pcm.data[f * ch..f * ch + ch].iter().sum::<f32>() / ch as f32;
+                lo = lo.min(s);
+                hi = hi.max(s);
+            }
+            [lo, hi]
+        })
+        .collect()
+}
+
 fn err(what: &str, path: &Path, e: impl std::fmt::Display) -> String {
     format!(
         "{what} «{}»: {e}",
@@ -496,5 +520,27 @@ mod tests {
         assert_eq!(media_of(Path::new("a.FLAC")), Some(Media::Sound));
         assert_eq!(media_of(Path::new("a.ron")), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn wave_takes_lowest_and_highest_of_each_column() {
+        let pcm = Pcm {
+            rate: 10,
+            channels: 2,
+            // Каналы смешиваются: (1, 0) → 0,5; (−1, −1) → −1.
+            data: vec![1.0, 0.0, -1.0, -1.0, 0.0, 0.0, 0.2, 0.2],
+        };
+        assert_eq!(wave(&pcm, 2), vec![[-1.0, 0.5], [0.0, 0.2]]);
+        assert!(
+            wave(
+                &Pcm {
+                    rate: 1,
+                    channels: 1,
+                    data: vec![]
+                },
+                4
+            )
+            .is_empty()
+        );
     }
 }

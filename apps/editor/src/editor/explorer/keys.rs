@@ -135,7 +135,15 @@ impl Explorer {
         if k(Modifiers::NONE, Key::Enter)
             && let Some(p) = self.selected.last().cloned()
         {
+            self.look.close();
             self.open_item(&p);
+        }
+        // Пробел — быстрый просмотр (А.1), Esc его закрывает.
+        if k(Modifiers::NONE, Key::Space) {
+            self.toggle_look();
+        }
+        if self.look.open && k(Modifiers::NONE, Key::Escape) {
+            self.look.close();
         }
         if k(Modifiers::NONE, Key::Backspace) || k(Modifiers::ALT, Key::ArrowLeft) {
             self.go_back();
