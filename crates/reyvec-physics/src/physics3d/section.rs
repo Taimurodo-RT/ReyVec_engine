@@ -76,7 +76,10 @@ impl Physics3D {
     }
 
     fn section(&self, sheet: &Sheet, which: Which) -> Vec<SectionPiece> {
-        let cut = Cut::new(sheet);
+        // Лист со сгибами (С.7) режет объём по кускам: каждый ровный кусок — своей
+        // плоскостью, и от сечения остаётся только то, что лежит на его отрезке X.
+        let parts = sheet.parts();
+        let cuts: Vec<Cut> = parts.iter().map(Cut::new).collect();
         let mut out = Vec::new();
         let walkers: Vec<RigidBodyHandle> = self.walkers.iter().flatten().map(|w| w.body).collect();
         for (h, c) in self.colliders.iter() {
@@ -95,13 +98,23 @@ impl Physics3D {
             if parent.is_some_and(|(p, _)| walkers.contains(&p) || self.plates.contains(&p)) {
                 continue;
             }
-            if !cut.crosses(&c.compute_aabb()) {
-                continue;
-            }
+            let aabb = c.compute_aabb();
             let (index, _) = h.into_raw_parts();
             let mut part = 0u64;
             let mut shapes = Vec::new();
-            cut.shape(c.shape(), c.position(), &mut shapes);
+            for cut in &cuts {
+                if cut.crosses(&aabb) {
+                    cut.shape(c.shape(), c.position(), &mut shapes);
+                } else if cuts.len() > 1 {
+                    // Номера частей у кусков листа не сдвигаются, когда тело уходит с
+                    // одного куска на другой: под каждый кусок — запас номеров.
+                    shapes.push(None);
+                }
+                if cuts.len() > 1 {
+                    let room = (shapes.len() / PART_ROOM + 1) * PART_ROOM;
+                    shapes.resize(room, None);
+                }
+            }
             for shape in shapes {
                 if part >= 1 << PART_BITS {
                     break;
@@ -123,9 +136,14 @@ impl Physics3D {
     }
 }
 
-/// Плоскость листа и пересчёт точек.
+/// Запас номеров частей на один кусок листа со сгибами.
+const PART_ROOM: usize = 64;
+
+/// Плоскость ровного куска листа, его отрезок по X и пересчёт точек.
 struct Cut<'a> {
     sheet: &'a Sheet,
+    from: f32,
+    to: f32,
 }
 
 /// Форма сечения и её середина; `None` — часть не задета (номер части всё равно занят,
@@ -133,8 +151,59 @@ struct Cut<'a> {
 type Cut2 = Option<(Shape2, [f64; 2])>;
 
 impl<'a> Cut<'a> {
-    fn new(sheet: &'a Sheet) -> Self {
-        Self { sheet }
+    fn new(part: &'a reyvec_frame::SheetPart) -> Self {
+        Self {
+            sheet: &part.sheet,
+            from: part.from,
+            to: part.to,
+        }
+    }
+
+    /// Кусок листа целиком (плоский лист): резать по X нечего.
+    fn whole(&self) -> bool {
+        self.from == f32::NEG_INFINITY && self.to == f32::INFINITY
+    }
+
+    /// Выпуклый многоугольник (точки по кругу) — только то, что на отрезке X куска.
+    fn clip(&self, mut points: Vec<Vec2>) -> Vec<Vec2> {
+        if self.whole() {
+            return points;
+        }
+        for (edge, keep_right) in [(self.from, true), (self.to, false)] {
+            if !edge.is_finite() {
+                continue;
+            }
+            let inside = |p: Vec2| if keep_right { p.x >= edge } else { p.x <= edge };
+            let mut next = Vec::with_capacity(points.len() + 2);
+            for i in 0..points.len() {
+                let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                if inside(a) {
+                    next.push(a);
+                }
+                if inside(a) != inside(b) {
+                    let t = (edge - a.x) / (b.x - a.x);
+                    next.push(Vec2::new(edge, a.y + (b.y - a.y) * t));
+                }
+            }
+            points = next;
+        }
+        points
+    }
+
+    /// Отрезок — только то, что на отрезке X куска.
+    fn clip_segment(&self, a: Vec2, b: Vec2) -> Option<(Vec2, Vec2)> {
+        if self.whole() {
+            return Some((a, b));
+        }
+        let (mut t0, mut t1) = (0.0f32, 1.0f32);
+        let dx = b.x - a.x;
+        if dx.abs() < 1e-9 {
+            return (a.x >= self.from && a.x <= self.to).then_some((a, b));
+        }
+        let (ta, tb) = ((self.from - a.x) / dx, (self.to - a.x) / dx);
+        t0 = t0.max(ta.min(tb));
+        t1 = t1.min(ta.max(tb));
+        (t0 < t1).then(|| (a + (b - a) * t0, a + (b - a) * t1))
     }
 
     /// Точка объёма: место на листе и расстояние до него (м, перед листом — больше нуля).
@@ -145,17 +214,20 @@ impl<'a> Cut<'a> {
     /// Пересекает ли лист описанный прямоугольник.
     fn crosses(&self, a: &rapier3d::parry::bounding_volume::Aabb) -> bool {
         let (mut below, mut above) = (false, false);
+        let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
         for i in 0..8 {
             let p = Vector::new(
                 if i & 1 == 0 { a.mins.x } else { a.maxs.x },
                 if i & 2 == 0 { a.mins.y } else { a.maxs.y },
                 if i & 4 == 0 { a.mins.z } else { a.maxs.z },
             );
-            let d = self.map(p).1;
+            let (at, d) = self.map(p);
             below |= d <= 0.0;
             above |= d >= 0.0;
+            left = left.min(at.x);
+            right = right.max(at.x);
         }
-        below && above
+        below && above && right >= self.from && left <= self.to
     }
 
     fn shape(&self, s: &dyn Shape, pose: &Pose, out: &mut Vec<Cut2>) {
@@ -202,7 +274,20 @@ impl<'a> Cut<'a> {
             return None;
         }
         let radius = r2.sqrt() / self.sheet.scale;
-        (radius > THIN).then(|| (Shape2::ball(radius), [f64::from(at.x), f64::from(at.y)]))
+        if radius <= THIN {
+            return None;
+        }
+        if at.x - radius >= self.from && at.x + radius <= self.to {
+            return Some((Shape2::ball(radius), [f64::from(at.x), f64::from(at.y)]));
+        }
+        // Круг на сгибе листа: многоугольником, обрезанным границей куска.
+        let round = (0..ROUND_SIDES)
+            .map(|i| {
+                let a = i as f32 / ROUND_SIDES as f32 * std::f32::consts::TAU;
+                at + Vec2::new(a.cos(), a.sin()) * radius
+            })
+            .collect();
+        polygon(self.clip(round))
     }
 
     /// Пол-плоскость `n · (p − o) ≤ 0`: на листе — линия, твёрдое с одной её стороны.
@@ -232,6 +317,13 @@ impl<'a> Cut<'a> {
             let (x, y) = (x * HALF_PLANE, y * HALF_PLANE);
             V2::new(x * cos - y * sin, x * sin + y * cos)
         });
+        if !self.whole() {
+            let around = corners
+                .iter()
+                .map(|c| center + Vec2::new(c.x, c.y))
+                .collect();
+            return polygon(self.clip(around));
+        }
         Shape2::convex_hull(&corners).map(|s| (s, [f64::from(center.x), f64::from(center.y)]))
     }
 
@@ -249,7 +341,10 @@ impl<'a> Cut<'a> {
                 }
             }
         }
-        polygon(points)
+        if self.whole() {
+            return polygon(points);
+        }
+        polygon(self.clip(around(points)))
     }
 
     /// Не выпуклое (сетка, карта высот): отрезки там, где треугольники режут лист, —
@@ -267,6 +362,7 @@ impl<'a> Cut<'a> {
                 .filter_map(|&(i, j)| crossing(m[i], m[j]))
                 .collect();
             if let [a, b, ..] = cuts[..]
+                && let Some((a, b)) = self.clip_segment(a, b)
                 && (a - b).length() > THIN
             {
                 points.push(a);
@@ -298,6 +394,35 @@ fn crossing((pa, da): (Vec2, f32), (pb, db): (Vec2, f32)) -> Option<Vec2> {
     }
     let t = da / (da - db);
     Some(pa + (pb - pa) * t)
+}
+
+/// Точки выпуклого многоугольника по кругу (выпуклая оболочка, против часовой).
+fn around(mut points: Vec<Vec2>) -> Vec<Vec2> {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    points.dedup_by(|a, b| (*a - *b).length() < 1e-7);
+    if points.len() < 3 {
+        return points;
+    }
+    let turn = |o: Vec2, a: Vec2, b: Vec2| (a - o).perp_dot(b - o);
+    let mut hull: Vec<Vec2> = Vec::with_capacity(points.len() * 2);
+    for pass in 0..2 {
+        let start = hull.len();
+        let walk: Box<dyn Iterator<Item = &Vec2>> = if pass == 0 {
+            Box::new(points.iter())
+        } else {
+            Box::new(points.iter().rev())
+        };
+        for &p in walk {
+            while hull.len() >= start + 2
+                && turn(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    hull
 }
 
 /// Выпуклый многоугольник из точек вокруг его середины.
@@ -413,6 +538,60 @@ mod tests {
         assert!(solid(&cut, -0.99, 0.4));
         assert!(solid(&cut, 0.99, 0.4));
         assert!(!solid(&cut, 1.01, 0.4));
+    }
+
+    /// С.7: лист со сгибом режет объём по кускам. Пол — опора на обоих кусках, коробка
+    /// за углом видна только после сгиба, коробка на продолжении первого куска — нет.
+    #[test]
+    fn a_bent_sheet_cuts_the_volume_piece_by_piece() {
+        let mut w = floor();
+        // Лист идёт вдоль X, на отметке 1 (4 м) поворачивает на 90° от зрителя: вдоль −Z.
+        let sheet = Sheet {
+            bends: vec![reyvec_frame::Bend {
+                at: 1.0,
+                turn: 90.0,
+            }],
+            ..Sheet::default()
+        };
+        // Коробка 1 м за углом: x = 4 м, z = −6 м → отметка листа 1 + 6/4 = 2,5.
+        w.add_fixed(
+            &Shape3D::Cuboid { half: [0.5; 3] },
+            [4.0, 0.5, -6.0],
+            NO_TURN,
+        )
+        .unwrap();
+        // Коробка на продолжении первого куска (x = 10 м, отметка была бы 2,5): листа там нет.
+        w.add_fixed(
+            &Shape3D::Cuboid { half: [0.5; 3] },
+            [10.0, 2.5, 0.0],
+            NO_TURN,
+        )
+        .unwrap();
+        // Шар прямо на сгибе: половина на одном куске, половина на другом.
+        w.add_fixed(&Shape3D::Ball { r: 0.5 }, [4.0, 3.0, 0.0], NO_TURN)
+            .unwrap();
+        let cut = w.section_still(&sheet);
+        // Пол под обоими кусками, над полом пусто.
+        for x in [-3.0, 0.5, 1.5, 4.0] {
+            assert!(solid(&cut, x, -0.05), "пол на отметке {x}");
+            assert!(!solid(&cut, x, 0.3), "над полом на отметке {x}");
+        }
+        // Коробка за углом: от 2,375 до 2,625 по листу, высотой 0,25.
+        assert!(solid(&cut, 2.5, 0.2));
+        assert!(solid(&cut, 2.38, 0.05));
+        assert!(!solid(&cut, 2.3, 0.1));
+        assert!(!solid(&cut, 2.5, 0.3));
+        // Коробки на продолжении первого куска нет (она на высоте 0,5–0,75 листа).
+        assert!(!solid(&cut, 2.5, 0.62));
+        // Шар на сгибе: по обе стороны от отметки 1 на высоте 0,75.
+        assert!(solid(&cut, 0.95, 0.75));
+        assert!(solid(&cut, 1.05, 0.75));
+        assert!(!solid(&cut, 1.2, 0.75));
+        // Ключи кусков не повторяются.
+        let mut keys: Vec<u64> = cut.iter().map(|p| p.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), cut.len());
     }
 
     #[test]

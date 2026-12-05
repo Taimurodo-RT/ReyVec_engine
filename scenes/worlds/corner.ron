@@ -1,0 +1,11 @@
+// Дорожка с поворотом (шаг С.7, docs/world-merge.md): лист со сгибом в объёме.
+// В песочнице: run.bat --world-file scenes\worlds\corner.ron
+//
+// Лист «дорожка» идёт вдоль X объёма; на отметке 2,0 листа (8 м) он поворачивает на 90°
+// и уходит вглубь объёма. Герой бежит влево и вправо, как на плоском листе.
+(format: "reyvec-world", version: 1,
+    space: "../3d/corner.ron",
+    sheets: [
+        (name: "дорожка", file: "sheet/hero.ron", at: (0.0, 0.0, 0.0), scale: 4.0,
+            bends: [(at: 2.0, turn: 90.0)]),
+    ])
