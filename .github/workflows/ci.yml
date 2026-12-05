@@ -207,7 +207,10 @@ jobs:
           # Лист в объёме (С.4): плоский вид и объёмный (поле слоя) одного мира.
           ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.ron --snapshot "$RUNNER_TEMP/world-flat.png" --time 1.5 --size 640x360
           ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.ron --snapshot "$RUNNER_TEMP/world-3d.png" --time 1.5 --size 640x360 --level-view field
-          for name in world-flat world-3d; do
+          # Лист со сгибом (С.7в): дорожка поворачивает за угол объёма.
+          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/corner.ron --snapshot "$RUNNER_TEMP/corner-flat.png" --time 1.5 --size 640x360
+          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/corner.ron --snapshot "$RUNNER_TEMP/corner-3d.png" --time 1.5 --size 640x360 --level-view field
+          for name in world-flat world-3d corner-flat corner-3d; do
             test -s "$RUNNER_TEMP/$name.png"
             echo "--- PNG $name ---"
             base64 -w 4000 "$RUNNER_TEMP/$name.png"

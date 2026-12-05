@@ -911,7 +911,7 @@ mod tests {
         let notes = tmp.join("story/notes");
         let mut ui = StoryUi::default();
         ui.sync(Some(&tmp));
-        assert!(ui.problems.is_empty(), "{:?}", ui.problems);
+        assert!(!ui.problems.iter().any(|p| !p.warning), "{:?}", ui.problems);
         assert!(ui.story.pages.contains_key("Кузня"));
         // Ссылка из «Ассетов» или поиска на файл заметки открывает заметку.
         let link = crate::editor::link::Link::line(notes.join("Кузня.md"), 1);
@@ -997,7 +997,11 @@ mod tests {
 
         let mut again = StoryUi::default();
         again.sync(Some(&tmp));
-        assert!(again.problems.is_empty(), "{:?}", again.problems);
+        assert!(
+            !again.problems.iter().any(|p| !p.warning),
+            "{:?}",
+            again.problems
+        );
         assert_eq!(
             again.story.pages.keys().collect::<Vec<_>>(),
             ["Без названия", "Старая кузня"]

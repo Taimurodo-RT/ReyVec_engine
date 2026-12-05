@@ -1,0 +1,716 @@
+//! Карточка «Своё у блока» во вкладке «Стиль» (И.5б, разделами — И.13г): что можно
+//! поменять мышью. Разделы как в Figma: «Текст», «Раскладка», «Заливка», «Обводка»,
+//! «Эффекты», «Движение». Каждое поле пишет в файл один свой модификатор блока
+//! (`.border(#FFFFFF40, 2)`, `.shadow(#00000080, 16, x: 0, y: 6)`); «✕» убирает его, и
+//! снова видно значение из стиля. Правка ползунком ждёт [`SETTLE`], остальные пишутся
+//! сразу.
+
+use reyvec_ui::model::{Edge, Len};
+use reyvec_vector::Color;
+
+use super::*;
+
+/// Места у родителя для `.align(…)`: слово в файле и подпись.
+const ALIGNS: [(&str, &str); 11] = [
+    ("center", "посередине"),
+    ("top", "сверху"),
+    ("bottom", "снизу"),
+    ("left", "слева"),
+    ("right", "справа"),
+    ("top_left", "сверху слева"),
+    ("top_right", "сверху справа"),
+    ("bottom_left", "снизу слева"),
+    ("bottom_right", "снизу справа"),
+    ("stretch", "во всю ширину и высоту"),
+    ("", "как решит родитель"),
+];
+
+/// Вид заливки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fill {
+    None,
+    Color,
+    Gradient,
+    Image,
+    Frame,
+    Vector,
+    Shader,
+}
+
+impl Fill {
+    fn label(self) -> &'static str {
+        match self {
+            Fill::None => "нет",
+            Fill::Color => "цвет",
+            Fill::Gradient => "градиент",
+            Fill::Image => "картинка",
+            Fill::Frame => "рамка из 9 частей",
+            Fill::Vector => "рисунок SVG",
+            Fill::Shader => "живой фон (шейдер)",
+        }
+    }
+}
+
+/// Цвет как в файле: `#RRGGBBAA`.
+fn hex_of(c: Color) -> String {
+    reyvec_ui::edit::hex(rgba_of(c))
+}
+
+fn rgba_of(c: Color) -> [u8; 4] {
+    c.to_srgb_array()
+        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+fn num(v: f32) -> String {
+    reyvec_ui::edit::number(v)
+}
+
+/// Слово `.align(…)` по месту у родителя (`""` — не задано).
+fn align_word(a: (Option<Edge>, Option<Edge>)) -> &'static str {
+    use Edge::*;
+    match a {
+        (Some(Center), Some(Center)) => "center",
+        (Some(Center), Some(Start)) => "top",
+        (Some(Center), Some(End)) => "bottom",
+        (Some(Start), Some(Center)) => "left",
+        (Some(End), Some(Center)) => "right",
+        (Some(Start), Some(Start)) => "top_left",
+        (Some(End), Some(Start)) => "top_right",
+        (Some(Start), Some(End)) => "bottom_left",
+        (Some(End), Some(End)) => "bottom_right",
+        (Some(Stretch), Some(Stretch)) => "stretch",
+        _ => "",
+    }
+}
+
+/// Картинки папки `ui/images` (и подпапок) с окончанием `ext`: пути от `ui/`.
+fn images(ui_dir: Option<&Path>, ext: &str) -> Vec<String> {
+    let Some(root) = ui_dir else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![root.join("images")];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p
+                .extension()
+                .is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case(ext))
+                && let Ok(rel) = p.strip_prefix(root)
+            {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Строки карточки: подпись слева, поле, справа «✕» (своё значение) или «из стиля».
+struct Card<'a> {
+    own: &'a HashSet<String>,
+    edits: Edits,
+}
+
+impl Card<'_> {
+    /// «✕» или «из стиля» для модификатора `name`.
+    fn chip(&mut self, ui: &mut Ui, name: &'static str) {
+        if self.own.contains(name) {
+            if ui
+                .small_button("✕")
+                .on_hover_text("Убрать своё значение: будет как в стиле")
+                .clicked()
+            {
+                self.edits.push((Edit::Remove(name), true));
+            }
+        } else {
+            ui.label(RichText::new("из стиля").small().color(MUTED));
+        }
+    }
+
+    fn label(ui: &mut Ui, text: &str) {
+        ui.add_sized(
+            [92.0, 18.0],
+            egui::Label::new(RichText::new(text).color(MUTED)).truncate(),
+        );
+    }
+
+    /// Кнопка цвета; `Some` — новый цвет.
+    fn color_button(ui: &mut Ui, now: Option<Color>) -> Option<String> {
+        let rgba = now.map_or([0, 0, 0, 0], rgba_of);
+        let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+        egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut c,
+            egui::color_picker::Alpha::OnlyBlend,
+        )
+        .changed()
+        .then(|| reyvec_ui::edit::hex(c.to_srgba_unmultiplied()))
+    }
+
+    /// Поле числа; `Some((число, записать сразу))` — поменяли.
+    fn number(
+        ui: &mut Ui,
+        now: f32,
+        range: std::ops::RangeInclusive<f32>,
+        suffix: &str,
+    ) -> Option<(f32, bool)> {
+        let mut v = now;
+        let speed = if *range.end() <= 1.0 { 0.01 } else { 0.5 };
+        let r = ui.add(
+            egui::DragValue::new(&mut v)
+                .range(range)
+                .speed(speed)
+                .suffix(suffix),
+        );
+        r.changed().then(|| (v, !r.dragged()))
+    }
+
+    /// Цвет одного модификатора `.name(#цвет)`.
+    fn color_row(&mut self, ui: &mut Ui, label: &str, name: &'static str, now: Option<Color>) {
+        ui.horizontal(|ui| {
+            Self::label(ui, label);
+            if let Some(hex) = Self::color_button(ui, now) {
+                self.edits.push((Edit::Set(name, hex), false));
+            }
+            self.chip(ui, name);
+        });
+    }
+
+    /// Число одного модификатора `.name(число)`.
+    fn number_row(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        name: &'static str,
+        now: f32,
+        range: std::ops::RangeInclusive<f32>,
+        suffix: &str,
+    ) {
+        ui.horizontal(|ui| {
+            Self::label(ui, label);
+            if let Some((v, done)) = Self::number(ui, now, range, suffix) {
+                self.edits.push((Edit::Set(name, num(v)), done));
+            }
+            self.chip(ui, name);
+        });
+    }
+
+    /// Раздел карточки, раскрыт по умолчанию.
+    fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+        egui::CollapsingHeader::new(RichText::new(title).strong())
+            .id_salt(("ui-style-section", title))
+            .default_open(true)
+            .show(ui, body);
+    }
+}
+
+impl UiScreens {
+    /// Карточка «Своё у блока» разделами.
+    pub(super) fn edit_card(&mut self, ui: &mut Ui) {
+        let ui_dir = self.dir.clone();
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let (Some(screen), Some(path)) = (open.screen.as_ref(), open.selected.clone()) else {
+            return;
+        };
+        let Some(el) = screen.element(&path) else {
+            return;
+        };
+        let src = open.src.clone();
+        let block = reyvec_ui::edit::block_at(&src, el.pos.line, el.pos.column);
+        let own: HashSet<String> = block
+            .as_ref()
+            .map(|b| {
+                b.mods
+                    .iter()
+                    .filter(|m| !m.inner)
+                    .map(|m| m.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut card = Card {
+            own: &own,
+            edits: Vec::new(),
+        };
+        heading(ui, "СВОЁ У БЛОКА");
+        let look = el.look;
+
+        // Текст.
+        Card::section(ui, "Текст", |ui| {
+            let literal = block
+                .as_ref()
+                .and_then(|b| b.args.clone())
+                .is_some_and(|r| src[r].trim_start().starts_with('"'));
+            if matches!(el.kind, Kind::Text(_)) || el.type_name == "Button" {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Текст");
+                    if literal {
+                        let now = screen.text_inside(&path).unwrap_or_default();
+                        // Набранное для другого блока не переносится на этот.
+                        if open.typing.as_ref().is_some_and(|(p, _)| *p != path) {
+                            open.typing = None;
+                        }
+                        let (_, text) = open
+                            .typing
+                            .get_or_insert_with(|| (path.clone(), now.clone()));
+                        let r =
+                            ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                        if r.lost_focus() {
+                            let (_, t) = open.typing.take().unwrap_or_default();
+                            if t != now {
+                                card.edits.push((Edit::Text(t), true));
+                            }
+                        } else if !r.has_focus() {
+                            open.typing = None;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("ключ языка или данные игры — правится в файле")
+                                .small()
+                                .color(MUTED),
+                        );
+                    }
+                });
+            }
+            card.color_row(ui, "Цвет текста", "color", Some(el.color));
+            card.number_row(ui, "Шрифт", "font", el.font, 4.0..=200.0, "");
+        });
+
+        // Раскладка.
+        Card::section(ui, "Раскладка", |ui| {
+            let px = |l: Len| match l {
+                Len::Px(v) => Some(v),
+                _ => None,
+            };
+            let size = screen.block_rect(&path).map(|r| {
+                let scale = 1080.0 / screen_height(screen);
+                [(r[2] - r[0]) * scale, (r[3] - r[1]) * scale]
+            });
+            for (label, name, len, i) in [
+                ("Ширина", "width", el.placement.width, 0),
+                ("Высота", "height", el.placement.height, 1),
+            ] {
+                let now = px(len).or(size.map(|s| s[i])).unwrap_or(0.0);
+                card.number_row(ui, label, name, now, 0.0..=4000.0, "");
+            }
+            card.number_row(
+                ui,
+                "Отступ внутри",
+                "padding",
+                el.placement.padding[0],
+                0.0..=400.0,
+                "",
+            );
+            card.number_row(
+                ui,
+                "Отступ снаружи",
+                "margin",
+                el.placement.margin[0],
+                0.0..=400.0,
+                "",
+            );
+            if matches!(
+                el.kind,
+                Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
+            ) {
+                card.number_row(
+                    ui,
+                    "Промежуток",
+                    "spacing",
+                    el.placement.spacing,
+                    0.0..=400.0,
+                    "",
+                );
+            }
+            ui.horizontal(|ui| {
+                Card::label(ui, "Место");
+                let now = align_word(el.placement.align);
+                let shown = ALIGNS
+                    .iter()
+                    .find(|(w, _)| *w == now)
+                    .map_or("как решит родитель", |(_, l)| l);
+                egui::ComboBox::from_id_salt("ui-style-align")
+                    .selected_text(shown)
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for (word, label) in ALIGNS {
+                            if ui.selectable_label(word == now, label).clicked() && word != now {
+                                card.edits.push((
+                                    if word.is_empty() {
+                                        Edit::Remove("align")
+                                    } else {
+                                        Edit::Set("align", word.to_owned())
+                                    },
+                                    true,
+                                ));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Где блок стоит внутри родителя (.align)");
+                card.chip(ui, "align");
+            });
+            card.number_row(
+                ui,
+                "Растягиваться",
+                "grow",
+                el.placement.grow,
+                0.0..=20.0,
+                "",
+            )
+        });
+
+        // Заливка.
+        Card::section(ui, "Заливка", |ui| {
+            let fill = match (look.image, look.effect, look.gradient, look.background) {
+                (Some(i), ..) if i.vector => Fill::Vector,
+                (Some(i), ..) if i.slice > 0.0 => Fill::Frame,
+                (Some(_), ..) => Fill::Image,
+                (None, Some(_), ..) => Fill::Shader,
+                (None, None, Some(_), _) => Fill::Gradient,
+                (None, None, None, Some(_)) => Fill::Color,
+                _ => Fill::None,
+            };
+            let base = look.background.map_or("#3A3F4AFF".to_owned(), hex_of);
+            let pngs = images(ui_dir.as_deref(), "png");
+            let svgs = images(ui_dir.as_deref(), "svg");
+            ui.horizontal(|ui| {
+                Card::label(ui, "Вид");
+                let mut to = fill;
+                egui::ComboBox::from_id_salt("ui-style-fill")
+                    .selected_text(fill.label())
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for f in [
+                            Fill::None,
+                            Fill::Color,
+                            Fill::Gradient,
+                            Fill::Image,
+                            Fill::Frame,
+                            Fill::Vector,
+                        ] {
+                            let can = match f {
+                                Fill::Image | Fill::Frame => !pngs.is_empty(),
+                                Fill::Vector => !svgs.is_empty(),
+                                _ => true,
+                            };
+                            let r =
+                                ui.add_enabled(can, egui::Button::selectable(f == fill, f.label()));
+                            let r = if can {
+                                r
+                            } else {
+                                r.on_disabled_hover_text("В папке ui/images нет подходящих файлов")
+                            };
+                            if r.clicked() {
+                                to = f;
+                            }
+                        }
+                    });
+                if to != fill {
+                    let set = |v: String| Edit::Set("background", v);
+                    card.edits.push((
+                        match to {
+                            Fill::None => Edit::Remove("background"),
+                            Fill::Color => set(base.clone()),
+                            Fill::Gradient => set(format!("gradient({base}, #15181EFF, 0)")),
+                            Fill::Image => set(format!("image(\"{}\")", pngs[0])),
+                            Fill::Frame => set(format!("frame(\"{}\", slice: 16)", pngs[0])),
+                            Fill::Vector => set(format!("shape(\"{}\")", svgs[0])),
+                            Fill::Shader => unreachable!("живой фон пишут в файле"),
+                        },
+                        true,
+                    ));
+                }
+                card.chip(ui, "background");
+            });
+            match fill {
+                Fill::Color => {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Цвет");
+                        if let Some(hex) = Card::color_button(ui, look.background) {
+                            card.edits.push((Edit::Set("background", hex), false));
+                        }
+                    });
+                }
+                Fill::Gradient => {
+                    let (to_color, angle) = look
+                        .gradient
+                        .unwrap_or((Color::linear(0.0, 0.0, 0.0, 1.0), 0.0));
+                    let from = look.background;
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Цвета");
+                        let a = Card::color_button(ui, from);
+                        let b = Card::color_button(ui, Some(to_color));
+                        let n = Card::number(ui, angle, -360.0..=360.0, "°");
+                        if a.is_some() || b.is_some() || n.is_some() {
+                            let a = a.unwrap_or_else(|| from.map_or(base.clone(), hex_of));
+                            let b = b.unwrap_or_else(|| hex_of(to_color));
+                            let (n, done) = n.unwrap_or((angle, false));
+                            card.edits.push((
+                                Edit::Set("background", format!("gradient({a}, {b}, {})", num(n))),
+                                done,
+                            ));
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Верхний цвет, нижний и угол: 0 — сверху вниз, 90 — слева направо",
+                    );
+                }
+                Fill::Image | Fill::Frame | Fill::Vector => {
+                    let img = look.image.expect("картинка");
+                    let now = reyvec_ui::image::path(img.id);
+                    let list = if fill == Fill::Vector { &svgs } else { &pngs };
+                    let write = |file: &str, slice: f32| match fill {
+                        Fill::Image => format!("image(\"{file}\")"),
+                        Fill::Frame => format!("frame(\"{file}\", slice: {})", num(slice)),
+                        _ => format!("shape(\"{file}\")"),
+                    };
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Файл");
+                        egui::ComboBox::from_id_salt("ui-style-image")
+                            .selected_text(now.as_str())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for f in list {
+                                    if ui.selectable_label(*f == now, f.as_str()).clicked()
+                                        && *f != now
+                                    {
+                                        card.edits.push((
+                                            Edit::Set("background", write(f, img.slice)),
+                                            true,
+                                        ));
+                                    }
+                                }
+                            });
+                    });
+                    if fill == Fill::Frame {
+                        ui.horizontal(|ui| {
+                            Card::label(ui, "Край");
+                            if let Some((v, done)) = Card::number(ui, img.slice, 1.0..=512.0, "") {
+                                card.edits
+                                    .push((Edit::Set("background", write(&now, v)), done));
+                            }
+                        })
+                        .response
+                        .on_hover_text("Ширина края картинки в её пикселях: углы не растягиваются");
+                    }
+                }
+                Fill::Shader => {
+                    ui.label(
+                        RichText::new("живой фон из файла .slang — правится в тексте")
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+                Fill::None => {}
+            }
+            card.number_row(ui, "Скругление", "radius", look.radius, 0.0..=400.0, "");
+            card.number_row(ui, "Прозрачность", "opacity", look.opacity, 0.0..=1.0, "");
+        });
+
+        // Обводка.
+        Card::section(ui, "Обводка", |ui| match look.border {
+            Some((c, w)) => {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Цвет и толщина");
+                    let a = Card::color_button(ui, Some(c));
+                    let n = Card::number(ui, w, 0.0..=100.0, "");
+                    if a.is_some() || n.is_some() {
+                        let a = a.unwrap_or_else(|| hex_of(c));
+                        let (n, done) = n.unwrap_or((w, false));
+                        card.edits
+                            .push((Edit::Set("border", format!("{a}, {}", num(n))), done));
+                    }
+                    card.chip(ui, "border");
+                });
+            }
+            None => {
+                if ui.button("+ Обводка").clicked() {
+                    card.edits
+                        .push((Edit::Set("border", "#FFFFFF66, 2".to_owned()), true));
+                }
+            }
+        });
+
+        // Эффекты.
+        Card::section(ui, "Эффекты", |ui| {
+            match look.shadow {
+                Some(s) => {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Тень");
+                        let c = Card::color_button(ui, Some(s.color));
+                        let b = Card::number(ui, s.blur, 0.0..=400.0, "");
+                        let x = Card::number(ui, s.offset[0], -400.0..=400.0, " x");
+                        let y = Card::number(ui, s.offset[1], -400.0..=400.0, " y");
+                        if c.is_some() || b.is_some() || x.is_some() || y.is_some() {
+                            let done = [b, x, y].iter().flatten().all(|(_, d)| *d);
+                            let c = c.unwrap_or_else(|| hex_of(s.color));
+                            let b = b.map_or(s.blur, |v| v.0);
+                            let x = x.map_or(s.offset[0], |v| v.0);
+                            let y = y.map_or(s.offset[1], |v| v.0);
+                            card.edits.push((
+                                Edit::Set(
+                                    "shadow",
+                                    format!("{c}, {}, x: {}, y: {}", num(b), num(x), num(y)),
+                                ),
+                                done,
+                            ));
+                        }
+                        card.chip(ui, "shadow");
+                    })
+                    .response
+                    .on_hover_text("Цвет, размытие и сдвиг тени");
+                }
+                None => {
+                    if ui.button("+ Тень").clicked() {
+                        card.edits.push((
+                            Edit::Set("shadow", "#00000080, 16, x: 0, y: 6".to_owned()),
+                            true,
+                        ));
+                    }
+                }
+            }
+            match look.glow {
+                Some((c, size)) => {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Свечение");
+                        let a = Card::color_button(ui, Some(c));
+                        let n = Card::number(ui, size, 0.0..=400.0, "");
+                        if a.is_some() || n.is_some() {
+                            let a = a.unwrap_or_else(|| hex_of(c));
+                            let (n, done) = n.unwrap_or((size, false));
+                            card.edits
+                                .push((Edit::Set("glow", format!("{a}, {}", num(n))), done));
+                        }
+                        card.chip(ui, "glow");
+                    });
+                }
+                None => {
+                    if ui.button("+ Свечение").clicked() {
+                        card.edits
+                            .push((Edit::Set("glow", "#F5A54A66, 12".to_owned()), true));
+                    }
+                }
+            }
+        });
+
+        // Движение.
+        Card::section(ui, "Движение", |ui| {
+            ui.horizontal(|ui| {
+                Card::label(ui, "Плавность");
+                if let Some((v, done)) = Card::number(ui, look.transition, 0.0..=5.0, " с") {
+                    card.edits.push((
+                        if v <= 0.0 {
+                            Edit::Remove("transition")
+                        } else {
+                            Edit::Set("transition", num(v))
+                        },
+                        done,
+                    ));
+                }
+                card.chip(ui, "transition");
+            })
+            .response
+            .on_hover_text("За сколько секунд вид блока перетекает в новый: наведение, нажатие");
+            card.number_row(ui, "Поворот", "rotate", look.rotate, -360.0..=360.0, "°");
+            ui.horizontal(|ui| {
+                Card::label(ui, "Сдвиг");
+                let x = Card::number(ui, look.offset[0], -2000.0..=2000.0, " x");
+                let y = Card::number(ui, look.offset[1], -2000.0..=2000.0, " y");
+                if x.is_some() || y.is_some() {
+                    let done = [x, y].iter().flatten().all(|(_, d)| *d);
+                    let x = x.map_or(look.offset[0], |v| v.0);
+                    let y = y.map_or(look.offset[1], |v| v.0);
+                    card.edits.push((
+                        Edit::Set("offset", format!("x: {}, y: {}", num(x), num(y))),
+                        done,
+                    ));
+                }
+                card.chip(ui, "offset");
+            })
+            .response
+            .on_hover_text("Сдвиг блока без перемены раскладки соседей");
+        });
+
+        if let Some(n) = &open.note {
+            ui.label(RichText::new(n.as_str()).small().color(BAD));
+        }
+        if block.is_none() && !src.is_empty() {
+            ui.label(
+                RichText::new("Блок не нашёлся в тексте файла: файл поменяли, он перечитается.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        ui.add_space(GAP_L);
+        let pos = el.pos;
+        let edits = card.edits;
+        for (edit, now) in edits {
+            if now {
+                if let Some(o) = self.open.as_mut() {
+                    o.pending = None;
+                }
+                self.apply(&edit, pos);
+            } else if let Some(o) = self.open.as_mut() {
+                o.pending = Some((edit, pos, Instant::now()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::editor::mouse_build::Bot;
+
+    /// И.13г: разделы «Стиль» — обводка, тень, свечение, градиент и место у родителя
+    /// ставятся мышью, в файл пишется по модификатору, экран читает их без ошибок.
+    #[test]
+    fn style_sections_write_modifiers() {
+        let dir = std::env::temp_dir().join(format!("reyvec-style-card-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать файл");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        for b in ["+ Обводка", "+ Тень", "+ Свечение"] {
+            bot.click(b);
+            bot.settle();
+        }
+        bot.choose("цвет", "градиент");
+        bot.settle();
+        bot.choose("как решит родитель", "посередине");
+        bot.settle();
+        let src = read();
+        for want in [
+            ".border(#FFFFFF66, 2)",
+            ".shadow(#00000080, 16, x: 0, y: 6)",
+            ".glow(#F5A54A66, 12)",
+            "gradient(",
+            ".align(center)",
+        ] {
+            assert!(src.contains(want), "нет «{want}» в файле:\n{src}");
+        }
+        // Экран читает новый текст без ошибок: у блока тень и градиент.
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        let el = s.element(&[0]).expect("прямоугольник");
+        assert!(el.look.shadow.is_some() && el.look.gradient.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

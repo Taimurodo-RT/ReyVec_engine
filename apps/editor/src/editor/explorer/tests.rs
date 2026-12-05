@@ -618,3 +618,142 @@ fn space_looks_arrows_follow_and_esc_closes() {
     assert!(!ex.look.open);
     assert!(out.iter().any(|o| matches!(o, Out::Go(_))), "{out:?}");
 }
+
+/// Брошенный файл, как его отдаёт egui-winit.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// Файлы из Windows (А.3): брошенные в окно копируются в открытую папку и выбираются; MP3
+/// сразу предлагается конвертировать; Ctrl+Z уносит копии. В корне «Проект» — в `assets`.
+#[test]
+fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
+    let t = project(&[("scenes/room.ron", "()")]);
+    let outside = project(&[("note.txt", "привет")]);
+    let mp3 = outside.0.join("тон.mp3");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/ton.mp3"),
+        &mp3,
+    )
+    .unwrap();
+    let txt = outside.0.join("note.txt");
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert!(ex.is_root(&ex.dir.clone()), "открыт корень проекта");
+    let drop = |ex: &mut Explorer, time: &mut f64, files: &[&PathBuf]| {
+        *time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            time: Some(*time),
+            dropped_files: files
+                .iter()
+                .map(|p| {
+                    std::sync::Arc::new(Dropped((*p).clone()))
+                        as std::sync::Arc<dyn egui::DroppedFile + Send + Sync>
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            ex.draw(ui, &Busy::default());
+        });
+        out.textures_delta.clear();
+    };
+    drop(&mut ex, &mut time, &[&mp3, &txt]);
+    let assets = t.0.join("assets");
+    assert_eq!(ex.dir, assets);
+    assert!(assets.join("тон.mp3").is_file() && assets.join("note.txt").is_file());
+    assert!(mp3.is_file(), "исходник остался на месте");
+    assert_eq!(ex.selected, vec![assets.join("тон.mp3")]);
+    assert!(ex.converting.is_some(), "MP3 — окно «Конвертировать…»");
+    // Esc закрывает окно, файлы остаются как есть.
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Escape, Modifiers::NONE)],
+    );
+    assert!(ex.converting.is_none());
+    // Ещё раз тот же текст — копия рядом, без окна конвертации.
+    drop(&mut ex, &mut time, &[&txt]);
+    assert!(assets.join("note - копия.txt").is_file());
+    assert!(ex.converting.is_none());
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(!assets.join("note - копия.txt").exists());
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(!assets.join("тон.mp3").exists() && !assets.join("note.txt").exists());
+}
+
+/// Фильтр (А.5): по виду — и во вложенных папках, папки не показываются; по метке; по
+/// дате; снятый фильтр возвращает обычную папку.
+#[test]
+fn filter_by_kind_label_and_age_looks_into_subfolders() {
+    let t = project(&[
+        ("assets/a.png", ""),
+        ("assets/b.wav", ""),
+        ("assets/sounds/c.ogg", ""),
+        ("assets/sounds/deep/d.mp3", ""),
+        ("assets/e.luau", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    ex.go(t.0.join("assets"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let names = |ex: &Explorer| {
+        let mut v: Vec<String> = ex.items.iter().map(|i| i.name.clone()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
+    ex.filter.groups = vec![filter::Group::Sounds];
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["b.wav", "c.ogg", "d.mp3"]);
+    ex.filter.groups.push(filter::Group::Code);
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["b.wav", "c.ogg", "d.mp3", "e.luau"]);
+    // Метка 2 только у c.ogg (метки читаются из файла проекта при перечитывании папки).
+    let project = t.0.clone();
+    ex.labels
+        .set(&project, &[t.0.join("assets/sounds/c.ogg")], 2, true);
+    ex.labels.save(&project).unwrap();
+    ex.filter.label = Some(2);
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["c.ogg"]);
+    // Файлы только что созданы: «за сутки» их оставляет.
+    ex.filter = filter::Filter {
+        age: filter::Age::Day,
+        ..Default::default()
+    };
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["a.png", "b.wav", "c.ogg", "d.mp3", "e.luau"]);
+    ex.filter = filter::Filter::default();
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
+}

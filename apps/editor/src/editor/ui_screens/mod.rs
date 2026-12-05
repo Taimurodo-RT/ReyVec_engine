@@ -61,6 +61,8 @@ mod panels;
 mod sample;
 mod shots;
 mod style;
+mod style_card;
+mod styles;
 mod tabs;
 pub(crate) mod text;
 mod text_mode;
@@ -390,6 +392,8 @@ pub(crate) struct UiScreens {
     sample_open: bool,
     /// Скрипты рядом с экраном на время «Симуляции» (И.13в).
     scripts: Option<live::LiveScripts>,
+    /// «Сделать стилем…» (И.13д): набираемое имя нового стиля.
+    style_name: Option<String>,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).

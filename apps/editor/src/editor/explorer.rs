@@ -30,7 +30,9 @@ mod convert_ui;
 mod details;
 mod dialogs;
 mod files;
+mod filter;
 mod glyphs;
+mod import;
 mod keys;
 mod look;
 mod marks;
@@ -241,6 +243,8 @@ pub(crate) struct Explorer {
     check: Option<Vec<super::project_check::Finding>>,
     /// Быстрый просмотр по пробелу (А.1).
     look: look::Look,
+    /// Фильтр по виду, метке и дате (А.5).
+    filter: filter::Filter,
 }
 
 impl Explorer {
@@ -297,6 +301,7 @@ impl Explorer {
             busy_now: (None, false),
             check: None,
             look: look::Look::default(),
+            filter: filter::Filter::default(),
         }
     }
 
@@ -366,6 +371,7 @@ impl Explorer {
                 self.reload_bin();
             }
         }
+        self.take_drops(ui);
         let per_row = if self.in_bin {
             self.bin_keys(ui);
             1
@@ -461,6 +467,7 @@ impl Explorer {
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
         self.look_window(&ctx);
+        self.drop_hint(&ctx);
         // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
         // следующем, и он нужен сразу, а не когда шевельнут мышью.
         if self.listed_at.is_none() {

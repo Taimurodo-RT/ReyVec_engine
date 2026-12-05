@@ -16,10 +16,14 @@
         Line(id: "vopros", at: (1170, -150), who: "kuznec", text: "Что тебе нужно?", choices: [
             (text: "Мне нужен меч.", when: "quest.mech.state == \"none\"", next: "pro_mech"),
             (text: "Я принёс руду.", when: "quest.mech.stage == \"otnesti\"", next: "k_rude"),
+            (text: "Меч готов?", when: "quest.mech.stage == \"zhdat\"", next: "gotov"),
             (text: "Просто смотрю.", next: "proshchai"),
         ]),
         Line(id: "pro_mech", at: (1560, -330), who: "kuznec", text: "Меч? Принеси три куска руды — выкую.", settings: (camera: true), next: "vzyat"),
         Event(id: "vzyat", at: (1950, -330), name: "quest.start", args: ["mech"], next: "konec"),
+        // Руду отнесли, кузнец выковал меч: задание выполнено, награда — меч.
+        Line(id: "gotov", at: (1560, -640), who: "kuznec", text: "Готов. Держи — лучший клинок в деревне.", settings: (mood: "dobryi"), next: "otdal"),
+        Event(id: "otdal", at: (1950, -640), name: "quest.complete", args: ["mech"], next: "konec"),
         Jump(id: "k_rude", at: (1560, -100), dialog: "kuznec.ruda"),
         // Сю.10: эту реплику может написать модель (по характеру и памяти кузнеца). Модели
         // нет или она ответила не по правилам — звучит запасной текст.

@@ -101,6 +101,14 @@ impl Explorer {
                     .filter_map(Item::read)
                     .collect()
             };
+        if self.filter.active() {
+            // Фильтр ищет и во вложенных папках (А.5), как поиск.
+            if self.label_view.is_none() && self.search.trim().is_empty() {
+                items = self.filtered_walk();
+            } else {
+                self.apply_filter(&mut items);
+            }
+        }
         sort_items(&mut items, self.sort, self.desc);
         self.items = items;
         // Выбранные, которых больше нет, снимаются.
