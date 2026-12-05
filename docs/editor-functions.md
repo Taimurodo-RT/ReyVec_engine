@@ -18,6 +18,7 @@
 | Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
 | Ссылка «файл + место» текстом и обратно; файл уходит в свою вкладку | `link_text_roundtrip`, `files_go_to_their_tabs` |
 | Указатель ссылок: кто ссылается на файл или папку, со строками (сцены, скрипты, экраны) | `index_finds_users_with_lines` |
+| Перенос называет ссылки в скриптах и экранах, которые не правит (файл:строка) | `move_names_refs_it_does_not_fix` |
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
@@ -62,6 +63,7 @@
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |
 | Лист персонажа: инициалы, отношения, цвета мест | `initials_and_tagline`, `relation_words_and_place_colors` |
+| Свободные заметки (Сю.14): создать, писать, ссылки `[[…]]`, переименовать с правкой ссылок, ссылка в никуда создаёт заметку, удалить; «Правка» и «Чтение» | `notes_are_created_written_renamed_and_drawn`, `typed_link_is_completed`, `candidates_after_brackets`, `highlight_keeps_every_letter`, `example_note_links_resolve`, `renames_fix_links_in_notes` |
 
 ## «Интерфейс»
 

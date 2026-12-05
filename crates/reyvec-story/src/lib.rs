@@ -9,6 +9,7 @@
 //!   dialogs/*.ron          диалоги: карточки (реплика, развилка, событие, …) и стрелки
 //!   quests/*.ron           задания: стадии, цели, записи журнала
 //!   lang/<язык>.ron        переводы: ключ реплики → текст
+//!   notes/*.md             свободные заметки автора со ссылками [[…]] (игра не читает)
 //! ```
 //!
 //! [`Story::load_dir`] читает папку и проверяет её ([`check`]). [`Story::talk`] начинает
@@ -21,6 +22,7 @@ pub mod cond;
 pub mod format;
 pub mod life;
 pub mod memory;
+pub mod pages;
 pub mod play;
 pub mod quest;
 pub mod rename;
@@ -76,6 +78,10 @@ pub const EXAMPLE: &[(&str, &str)] = &[
         include_str!("../../../story/quests/dver.ron"),
     ),
     ("lang/en.ron", include_str!("../../../story/lang/en.ron")),
+    (
+        "notes/Кузня.md",
+        include_str!("../../../story/notes/Кузня.md"),
+    ),
 ];
 
 /// Сюжет проекта: всё прочитанное из `story/` и разобранные условия.
@@ -87,7 +93,9 @@ pub struct Story {
     pub quests: BTreeMap<String, Quest>,
     /// Язык → ключ → текст.
     pub lang: BTreeMap<String, HashMap<String, String>>,
-    /// Из какого файла пришёл персонаж, диалог или задание (для сообщений).
+    /// Свободные заметки (Сю.14): имя → текст. Игра их не читает.
+    pub pages: BTreeMap<String, String>,
+    /// Из какого файла пришёл персонаж, диалог, задание или заметка (для сообщений).
     pub files: HashMap<String, String>,
     pub(crate) conds: cond::Conditions,
     /// Модель для карточек «Сгенерировать» (Сю.10). Нет — звучит запасной текст.
@@ -143,14 +151,20 @@ impl Story {
                 Err(e) => problems.push(Problem::error("vars.ron", "", e.to_string())),
             }
         }
-        for sub in ["characters", "dialogs", "quests", "lang"] {
+        for (sub, ext) in [
+            ("characters", "ron"),
+            ("dialogs", "ron"),
+            ("quests", "ron"),
+            ("lang", "ron"),
+            (pages::DIR, pages::EXT),
+        ] {
             let Ok(rd) = std::fs::read_dir(dir.join(sub)) else {
                 continue;
             };
             let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
             paths.sort();
             for p in paths {
-                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron")) {
+                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
                     continue;
                 }
                 let name = format!(
@@ -213,6 +227,17 @@ impl Story {
                     .trim_end_matches(".ron")
                     .to_string();
                 self.lang.insert(code, words);
+            }
+            pages::DIR => {
+                let file = path.rsplit('/').next().unwrap_or("");
+                let name = file
+                    .strip_suffix(&format!(".{}", pages::EXT))
+                    .unwrap_or(file)
+                    .to_string();
+                pages::check_name(&name)?;
+                self.files.insert(format!("p:{name}"), path.into());
+                // Блокнот Windows пишет переводы строк как \r\n; в памяти — \n.
+                self.pages.insert(name, text.replace("\r\n", "\n"));
             }
             _ => return Err("неизвестная папка сюжета".into()),
         }

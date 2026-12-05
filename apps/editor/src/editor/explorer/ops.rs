@@ -104,6 +104,7 @@ impl Explorer {
         }
         let n = moves.len();
         let to: Vec<PathBuf> = moves.iter().map(|(_, t)| t.clone()).collect();
+        let unfixed = pf::unfixed_refs(&project, &moves);
         match pf::move_all(&project, moves) {
             Ok(done) => {
                 let refs = match &done {
@@ -112,12 +113,35 @@ impl Explorer {
                 };
                 self.did(done);
                 self.say(moved_note(n, &pf::file_name(dir), refs), false);
+                self.warn_unfixed(&unfixed);
                 if dir == self.dir {
                     self.selected = to;
                 }
             }
             Err(e) => self.say(e, true),
         }
+    }
+
+    /// Ссылки в скриптах и экранах перенос не правит (К.4в): назвать их в консоли
+    /// строками «файл:строка», чтобы поправить руками.
+    fn warn_unfixed(&mut self, unfixed: &[(PathBuf, usize)]) {
+        if unfixed.is_empty() {
+            return;
+        }
+        let places: Vec<String> = unfixed
+            .iter()
+            .map(|(f, line)| {
+                let rel = self.rel(f).unwrap_or_else(|| pf::file_name(f));
+                format!("{rel}:{line}")
+            })
+            .collect();
+        self.say(
+            format!(
+                "Пути в скриптах и экранах не правятся сами, поправьте руками: {}",
+                places.join(", ")
+            ),
+            true,
+        );
     }
 
     pub(super) fn rename(&mut self, path: PathBuf, name: String, busy: &Busy) {
@@ -139,6 +163,7 @@ impl Explorer {
         {
             return self.say(why, true);
         }
+        let unfixed = pf::unfixed_refs(&project, &moves);
         match pf::move_all(&project, moves) {
             Ok(done) => {
                 let refs = match &done {
@@ -151,6 +176,7 @@ impl Explorer {
                     note.push_str(&format!(", ссылки исправлены в {}", files_word(refs)));
                 }
                 self.say(note, false);
+                self.warn_unfixed(&unfixed);
                 self.selected = vec![to.clone()];
                 self.anchor = Some(to);
             }

@@ -14,7 +14,8 @@ use crate::editor::link::Link;
 use crate::editor::theme::*;
 
 /// Группы карты по порядку столбцов (имя группы — как у карточки схемы).
-const GROUPS: [(&str, &str); 7] = [
+const GROUPS: [(&str, &str); 8] = [
+    ("заметка", "Заметки"),
     ("уровень", "Уровни"),
     ("предмет", "Предметы"),
     ("скрипт", "Скрипты"),
@@ -44,6 +45,7 @@ pub(super) fn all_nodes(ui: &StoryUi, all: &[Edge]) -> BTreeSet<SNode> {
             .map(|k| SNode::Note(Item::Dialog(k.clone()))),
     );
     out.extend(s.quests.keys().map(|k| SNode::Note(Item::Quest(k.clone()))));
+    out.extend(s.pages.keys().map(|k| SNode::Note(Item::Page(k.clone()))));
     out.extend(s.vars.keys().map(|k| SNode::Var(k.clone())));
     for e in all {
         out.insert(e.from.clone());
@@ -379,6 +381,7 @@ fn kind_of_group(g: &str) -> Color32 {
         "персонаж" => ACCENT,
         "диалог" => Color32::from_rgb(201, 74, 74),
         "задание" => Color32::from_rgb(63, 166, 107),
+        "заметка" => TEXT_DIM,
         _ => SELECT,
     }
 }
