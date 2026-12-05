@@ -24,6 +24,7 @@
 | `--world-file <файл.ron>` (С.1): объём и лист уровня открываются как сцены «3D» и «из файла» | тест, ПК | ✓ тесты; глазами — ждёт ПК |
 | `--world-file scenes\worlds\door-room.ron` (С.4): лист в кадре объёма; F2 — плоский вид (объём без перспективы, перед листом срезано) или объёмный; I — облёт того же мира | тест, CI-кадр, ПК | ✓ тесты и кадр CI; глазами — ждёт ПК |
 | `--world-file scenes\worlds\sheet-floor.ron` (С.3): герой листа стоит на полу, ступенях, горке и ящике объёма, упирается в его стенки; толкает ящик и бочку 3D, упавший ящик ложится ему на голову; F6 показывает сечение | тесты `world::sheet`, ПК | ✓ тесты; ✓ Роман на ПК 2026-12-05 (после починки #445: до неё 1 кадр в секунду) |
+| `--world-file scenes\worlds\corner.ron` (С.7б): лист со сгибом на 90°; герой идёт по полу объёма, проходит сгиб и упирается в стену за углом. Картинка листа пока ровная (сгиб в кадре — С.7в), поэтому на ПК не проверяется | тесты `world::sheet`, `physics3d::section` | ✓ тесты; ПК после С.7в |
 | `scene.hide` и `scene.show` в скриптах 3D (С.6а): спрятанный предмет не виден и не твёрдый, сохранение его помнит | тест `a_script_hides_a_shelf_and_the_crate_falls`, ПК | ✓ тест; глазами — ждёт ПК |
 | `scene.ray` в скриптах 3D (С.6б): луч в объёме называет предмет, даёт точку и нормаль | тест `a_script_ray_finds_things_in_the_volume` | ✓ тест |
 | `scene.sound` и `scene.shake` в скриптах 3D (С.6в): звук отклика и тряска камеры 3D | тест `a_script_plays_a_sound_and_shakes_the_camera`, ПК | ✓ тест; на слух и глаз — ждёт ПК |
@@ -51,7 +52,7 @@
 | I | сцена «3D» (`scenes/3d/space.ron`), файл выбирается на панели | эталоны `space-*`, кадры CI `hills`, `valley` | ✓ CI |
 | — | слои, маски, поток фигур (только `--scene` и панель) | эталоны `layers-*`, `masks-*`, `stream-25s` | ✓ CI |
 
-Файлы сцен 2D: `first-room`, `logic-room`, `puzzle-room`, `physics-polygon`, `physics-stress`, `scripts-stress`, `two-heroes`, `earth-hills`, `sluices`, `water-methods`. Файлы 3D: `space`, `conveyor`, `door-room`, `effects`, `factory`, `forge`, `hills`, `lamps`, `mirrors`, `mixed`, `models`, `physics-stress`, `screens`, `script-room`, `showroom`, `stress`, `valley`, `vector`, `warehouse`, `warehouse-physics`, `world`, `sheet-floor`. Каждая открывается и ведёт себя как сейчас (что в ней происходит, проверяют тесты `reyvec-scene`; что видно — ПК).
+Файлы сцен 2D: `first-room`, `logic-room`, `puzzle-room`, `physics-polygon`, `physics-stress`, `scripts-stress`, `two-heroes`, `earth-hills`, `sluices`, `water-methods`. Файлы 3D: `space`, `conveyor`, `door-room`, `effects`, `factory`, `forge`, `hills`, `lamps`, `mirrors`, `mixed`, `models`, `physics-stress`, `screens`, `script-room`, `showroom`, `stress`, `valley`, `vector`, `warehouse`, `warehouse-physics`, `world`, `sheet-floor`, `corner`. Каждая открывается и ведёт себя как сейчас (что в ней происходит, проверяют тесты `reyvec-scene`; что видно — ПК).
 
 ## Клавиши в окне
 
