@@ -3583,6 +3583,7 @@ dependencies = [
 name = "reyvec-physics"
 version = "0.1.0"
 dependencies = [
+ "glam 0.30.10",
  "rapier2d",
  "rapier3d",
  "reyvec-frame",

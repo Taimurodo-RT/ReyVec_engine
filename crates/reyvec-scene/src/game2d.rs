@@ -59,6 +59,8 @@ pub struct Game2d {
     /// нажатия до такого снимка, мс (6.3).
     seen_press: u64,
     press_to_frame_ms: Option<f64>,
+    /// Лист стоит в объёме (С.3): каждый новый мир получает связь с ним.
+    sheet: Option<crate::SheetLink>,
 }
 
 impl Game2d {
@@ -182,7 +184,14 @@ impl Game2d {
         self.last_load
     }
 
+    /// Лист стоит в объёме (С.3): сечение объёма — твёрдое мира листа. Действует со
+    /// следующего принятого мира (файл уровня задаётся до загрузки сцен).
+    pub fn set_sheet_link(&mut self, link: Option<crate::SheetLink>) {
+        self.sheet = link;
+    }
+
     fn accept(&mut self, mut world: SceneWorld, library: &mut ShapeLibrary) -> Accepted {
+        world.set_sheet_link(self.sheet.clone());
         // Формы и рисунки, которые спрашивал только старый мир, больше не нужны (5.5б).
         // Снимок старого мира, если он ещё рисуется, удалённые фигуры пропустит.
         self.shapes.release_unused(library);

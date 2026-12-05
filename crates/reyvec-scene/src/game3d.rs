@@ -17,6 +17,8 @@ use crate::space_physics::{Event3, SpaceDebug, SpacePhysics, SpacePhysicsStats};
 pub struct Game3d {
     logic: Option<SpaceLogic>,
     error: Option<String>,
+    /// Лист стоит в объёме (С.3): физике уходит связь, и строится она даже без тел.
+    sheet: Option<crate::SheetLink>,
 }
 
 impl Game3d {
@@ -50,7 +52,12 @@ impl Game3d {
     /// Новая сцена из файла: физика заново, предметы с телом снова на местах из файла.
     /// Ошибка — старая игра остаётся, текст ошибки в [`Self::error`]; вернёт `false`.
     pub fn accept(&mut self, space: &SpaceScene) -> bool {
-        let physics = match SpacePhysics::new(space) {
+        let built = if self.sheet.is_some() {
+            SpacePhysics::build(space).map(Some)
+        } else {
+            SpacePhysics::new(space)
+        };
+        let mut physics = match built {
             Ok(p) => p,
             Err(e) => {
                 self.reject(e);
@@ -66,9 +73,18 @@ impl Game3d {
                 st.meshes
             );
         }
+        if let Some(p) = &mut physics {
+            p.set_sheet(self.sheet.clone());
+        }
         self.logic = physics.map(SpaceLogic::start);
         self.error = None;
         true
+    }
+
+    /// Лист стоит в объёме (С.3): физика объёма отдаёт ему сечение. Действует со
+    /// следующей принятой сцены (файл уровня задаётся до загрузки сцен).
+    pub fn set_sheet_link(&mut self, link: Option<crate::SheetLink>) {
+        self.sheet = link;
     }
 
     /// Файл сцены не принят (не прочёлся или физика не собралась): игра прежняя.
@@ -87,7 +103,8 @@ impl Game3d {
     pub fn ensure(&mut self, space: &SpaceScene, time: Option<f32>) -> Result<(), String> {
         if self.logic.is_none() {
             let started = std::time::Instant::now();
-            let p = SpacePhysics::build(space)?;
+            let mut p = SpacePhysics::build(space)?;
+            p.set_sheet(self.sheet.clone());
             let st = p.stats();
             tracing::info!(
                 "Физика 3D по запросу: неподвижных частей {} (сеток {}), {:.0} мс",
