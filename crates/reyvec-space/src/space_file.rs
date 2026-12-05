@@ -87,6 +87,17 @@ pub struct ObjectEntry {
     /// шаг логики, `on_signal(me, имя, от кого)` — от провода `do: Signal`.
     #[serde(default)]
     pub script: Option<String>,
+    /// Связи с сюжетом (С.2в), как у предмета листа: условие сюжета стало верным —
+    /// дверь открывается (`do: Open`), лента или мотор включается (`do: Start`)…
+    #[serde(default)]
+    pub story: Vec<reyvec_frame::StoryLink>,
+    /// Свойства предмета (С.2д), как у предмета листа: скрипты читают их в `me.props`,
+    /// меняют `scene.set`. `props: {"цена": 5, "имя": "ящик"}`.
+    #[serde(default)]
+    pub props: std::collections::BTreeMap<String, reyvec_frame::Prop>,
+    /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// Лента конвейера 3D.
@@ -298,6 +309,26 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
         && !(d.time.is_finite() && d.time > 0.0 && d.by.iter().all(|v| v.is_finite()))
     {
         return Err(format!("{label}: door: time больше нуля, by — числа"));
+    }
+    for (i, l) in o.story.iter().enumerate() {
+        let here = format!("{label}: story, связь {}", i + 1);
+        if l.when.trim().is_empty() {
+            return Err(format!("{here}: пустое условие when"));
+        }
+        for a in std::iter::once(l.action).chain(l.otherwise) {
+            let ok = match a {
+                Wire3Action::Open | Wire3Action::Close => o.door.is_some(),
+                Wire3Action::Start | Wire3Action::Stop => o.belt.is_some() || o.motor.is_some(),
+                Wire3Action::Toggle => o.door.is_some() || o.belt.is_some() || o.motor.is_some(),
+                _ => false,
+            };
+            if !ok {
+                return Err(format!(
+                    "{here}: {a:?} — в объёме двери понимают Open, Close, Toggle; ленты и \
+                     моторы — Start, Stop, Toggle"
+                ));
+            }
+        }
     }
     for w in &o.wires {
         if !SIGNALS3.contains(&w.on) {

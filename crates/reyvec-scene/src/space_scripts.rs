@@ -12,12 +12,23 @@
 //! - `scene.signal(предмет, "имя")` — `on_signal` скрипта другого предмета;
 //! - получать `on_signal(me, сигнал, от кого)` от провода `do: Signal`.
 //!
-//! Чего в 3D пока нет: свойства (`scene.set` меняет только то, что видят скрипты),
-//! `scene.hide`, заготовки, звуки, тряска, луч. Такие вызовы не ломают скрипт: движок
-//! один раз пишет в журнал, что в 3D это не работает.
+//! - свойства и метки (С.2д): `props` и `tags` из файла видны в `me.props`, `me.tags`,
+//!   `scene.get`, `scene.tagged`; `scene.set` меняет свойство для всех скриптов, и оно
+//!   попадает в сохранение;
+//! - сюжет и данные (С.2д): таблицы `story`, `quest` и `data`, как на листе. Сюжет у
+//!   мира один: в мире из файла уровня — сюжет листа.
+//!
+//! Чего в 3D пока нет: `scene.hide`, заготовки, звуки, тряска, луч (им нужна графика и
+//! звук объёма). Такие вызовы не ломают скрипт: движок один раз пишет в журнал, что в 3D
+//! это не работает.
 
+use std::collections::BTreeMap;
+
+use crate::{Prop, PropScript as _};
 use glam::Vec3;
-use reyvec_script::{Actor, ActorIn, HeroIn, SceneCommand, ScriptEvent, Scripts, ViewItem};
+use reyvec_script::{
+    Actor, ActorIn, HeroIn, PropValue, SceneCommand, ScriptEvent, Scripts, ViewItem,
+};
 use reyvec_space::{ObjectPlace, SpaceScene};
 
 use super::{PartKind, SpacePhysics, Target};
@@ -48,6 +59,9 @@ pub(super) struct ScriptSys {
     /// Имена и места из файла всех предметов (для `scene.find`).
     names: Vec<String>,
     homes: Vec<Vec3>,
+    /// Свойства и метки предметов по номеру (С.2д): из файла, потом `scene.set`.
+    pub(super) props: Vec<BTreeMap<String, Prop>>,
+    tags: Vec<Vec<String>>,
     until_check: u32,
     time: f64,
     /// Сглаженное время скриптов за шаг, мс.
@@ -64,6 +78,14 @@ impl ScriptSys {
             return None;
         }
         let mut scripts = Scripts::new();
+        // Данные игры (Д.3): папка `data/` рядом со сценой или выше, как у листа.
+        if let Some(dir) = scene.dir.as_deref().and_then(crate::world::find_data_dir) {
+            let (data, problems) = reyvec_data::Data::load_dir(&dir);
+            for p in &problems {
+                tracing::warn!("данные (объём): {} {}: {}", p.file, p.place, p.text);
+            }
+            scripts.set_data(&data);
+        }
         let mut actors = Vec::new();
         for (i, o) in objects.iter().enumerate() {
             let Some(file) = &o.script else {
@@ -78,6 +100,12 @@ impl ScriptSys {
                 continue;
             };
             scripts.set_actor_name(&actor, &o.name, i as u64);
+            let props: Vec<(String, PropValue)> = o
+                .props
+                .iter()
+                .map(|(k, v)| (k.clone(), v.script()))
+                .collect();
+            scripts.set_props(&actor, &props, &o.tags);
             actors.push(ScriptActor {
                 object: i,
                 name: o.name.clone(),
@@ -97,11 +125,34 @@ impl ScriptSys {
             actors,
             names: objects.iter().map(|o| o.name.clone()).collect(),
             homes: objects.iter().map(|o| Vec3::from(o.at)).collect(),
+            props: objects.iter().map(|o| o.props.clone()).collect(),
+            tags: objects.iter().map(|o| o.tags.clone()).collect(),
             until_check: CHECK_STEPS,
             time: 0.0,
             step_ms: 0.0,
             warned: Vec::new(),
         })
+    }
+
+    /// Свойства из сохранения (С.2д): у предметов из списка — ровно они, у остальных —
+    /// пусто; `me.props` скриптов — заново.
+    pub(super) fn load_props(&mut self, saved: &[(usize, String, BTreeMap<String, Prop>)]) {
+        for p in &mut self.props {
+            p.clear();
+        }
+        for (object, _, props) in saved {
+            if let Some(p) = self.props.get_mut(*object) {
+                p.clone_from(props);
+            }
+        }
+        for a in &self.actors {
+            let props: Vec<_> = self.props[a.object]
+                .iter()
+                .map(|(k, v)| (k.clone(), v.script()))
+                .collect();
+            self.scripts
+                .set_props(&a.actor, &props, &self.tags[a.object]);
+        }
     }
 
     /// Номер скрипта предмета с именем `name`.
@@ -191,6 +242,10 @@ impl SpacePhysics {
             return;
         };
         let started = std::time::Instant::now();
+        // Сюжет мира (С.2д): тот, что слышит объём (с листа или свой).
+        if let Some(story) = self.story() {
+            sys.scripts.share_story(story);
+        }
         sys.time += f64::from(dt);
         sys.until_check = sys.until_check.saturating_sub(1);
         if sys.until_check == 0 {
@@ -223,6 +278,11 @@ impl SpacePhysics {
                     }),
                     body: self.bodies.iter().any(|&(o, _)| o == i),
                     scripted: sys.actors.iter().any(|a| a.object == i),
+                    props: sys.props[i]
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.script()))
+                        .collect(),
+                    tags: sys.tags[i].clone(),
                     ..ViewItem::default()
                 }
             })
@@ -311,7 +371,18 @@ impl SpacePhysics {
                         sys.send(k, &name, &from);
                     }
                 }
-                SceneCommand::Set { .. } => sys.warn_once("scene.set (свойства)"),
+                SceneCommand::Set { id, key, value } => {
+                    if let Some(props) = sys.props.get_mut(id as usize) {
+                        match value {
+                            Some(v) => {
+                                props.insert(key, Prop::from_script(&v));
+                            }
+                            None => {
+                                props.remove(&key);
+                            }
+                        }
+                    }
+                }
                 SceneCommand::Show { .. } => sys.warn_once("scene.show и scene.hide"),
                 SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
                 SceneCommand::Cue { .. } => sys.warn_once("scene.sound и scene.burst"),

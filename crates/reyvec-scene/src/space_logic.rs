@@ -349,6 +349,8 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                 }
             }
         }
+        // Почта листа (С.2г): ответ на сохранение, загруженное сохранение объёма.
+        changed |= physics.serve_post();
         let clock = f64::from_bits(shared.clock.load(Ordering::Acquire));
         let mut stepped = false;
         if clock.is_finite() {

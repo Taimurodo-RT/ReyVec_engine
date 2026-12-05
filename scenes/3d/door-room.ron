@@ -16,7 +16,8 @@
 //   button: (mode: Switch)  — E даёт Pressed, ещё раз E — Released;
 //   button: (mode: Plate)   — Pressed, когда на плите стоят или лежит тело, Released — ушли;
 //   door: (by: (x, y, z), time: секунды, open: false) — открытая сдвигается на by;
-//   wires: [(on: Pressed, to: "имя двери", do: Open | Close | Toggle, after: секунды)].
+//   wires: [(on: Pressed, to: "имя двери", do: Open | Close | Toggle, after: секунды)];
+//   story: [(when: "условие сюжета", do: Open, else: Close)] — дверь слушается сюжета.
 // У двери тоже есть сигналы: Opened и Closed, когда она доехала.
 //
 // Провод может вести за границу объёма (шаг С.2): `to: "лист/имя"` — предмет листа из
