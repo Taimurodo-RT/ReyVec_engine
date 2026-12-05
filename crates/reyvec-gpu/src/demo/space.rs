@@ -13,6 +13,7 @@ impl Demo {
         // остального файла не сбивает полёт.
         if space.camera != self.space3d.space.camera {
             self.space3d.space_camera = space.home_camera();
+            self.space3d.shake_offset = glam::Vec3::ZERO;
         }
         self.space3d.space = space;
         // Сетки форм — заново, когда понадобятся (режим «треугольники»).

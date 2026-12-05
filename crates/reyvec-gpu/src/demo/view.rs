@@ -78,7 +78,10 @@ impl Demo {
 
     /// Камера сцены «3D».
     pub fn space_camera(&self) -> reyvec_sdf::Camera3D {
-        self.space3d.space_camera
+        // Без сдвига тряски (С.6в): хозяин камеры двигает её настоящее место.
+        let mut camera = self.space3d.space_camera;
+        camera.eye -= self.space3d.shake_offset;
+        camera
     }
 
     /// Камера сцены «3D» по R: из файла сцены или вид по умолчанию.
@@ -89,6 +92,7 @@ impl Demo {
     /// Ставит камеру сцены «3D» со следующего кадра.
     pub fn set_space_camera(&mut self, camera: reyvec_sdf::Camera3D) {
         self.space3d.space_camera = camera;
+        self.space3d.shake_offset = glam::Vec3::ZERO;
     }
 
     /// Сколько процессор тратит на подготовку векторного кадра (раскладка фигур, запись
