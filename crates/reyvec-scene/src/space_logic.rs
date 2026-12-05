@@ -49,6 +49,8 @@ struct Snapshot {
     /// Время сцены этого снимка, с.
     time: f64,
     places: Vec<ObjectPlace>,
+    /// Спрятанные скриптом предметы (С.6).
+    hidden: Vec<usize>,
     eye: Option<[f32; 3]>,
     stats: SpacePhysicsStats,
     /// Карта верха текущей воды (10.20) для лучей.
@@ -131,6 +133,12 @@ impl SpaceLogic {
             .zip(&cur.places)
             .map(|(a, b)| lerp_place(a, b, t))
             .collect()
+    }
+
+    /// Спрятанные скриптом предметы по последнему снимку (С.6).
+    pub fn hidden(&self) -> Vec<usize> {
+        let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
+        snaps.1.hidden.clone()
     }
 
     /// Глаза человечка на время `time` (между снимками, как [`Self::places`]).
@@ -300,6 +308,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
     Snapshot {
         time,
         places: p.places(),
+        hidden: p.hidden(),
         eye: p.walker_eye().map(|(eye, _)| eye),
         stats: p.stats(),
         flow: p.flow_surface(),

@@ -18,8 +18,10 @@
 //! - сюжет и данные (С.2д): таблицы `story`, `quest` и `data`, как на листе. Сюжет у
 //!   мира один: в мире из файла уровня — сюжет листа.
 //!
-//! Чего в 3D пока нет: `scene.hide`, заготовки, звуки, тряска, луч (им нужна графика и
-//! звук объёма). Такие вызовы не ломают скрипт: движок один раз пишет в журнал, что в 3D
+//! `scene.hide` и `scene.show` (С.6) прячут и возвращают предмет: спрятанный не рисуется
+//! и ни с чем не сталкивается.
+//!
+//! Чего в 3D пока нет: заготовки, звуки, тряска, луч (им нужна графика и звук объёма). Такие вызовы не ломают скрипт: движок один раз пишет в журнал, что в 3D
 //! это не работает.
 
 use std::collections::BTreeMap;
@@ -283,7 +285,7 @@ impl SpacePhysics {
                         .map(|(k, v)| (k.clone(), v.script()))
                         .collect(),
                     tags: sys.tags[i].clone(),
-                    ..ViewItem::default()
+                    hidden: self.is_hidden(i),
                 }
             })
             .collect();
@@ -383,7 +385,7 @@ impl SpacePhysics {
                         }
                     }
                 }
-                SceneCommand::Show { .. } => sys.warn_once("scene.show и scene.hide"),
+                SceneCommand::Show { id, shown } => self.set_hidden(id as usize, !shown),
                 SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
                 SceneCommand::Cue { .. } => sys.warn_once("scene.sound и scene.burst"),
                 SceneCommand::Shake { .. } => sys.warn_once("scene.shake"),

@@ -48,6 +48,11 @@ pub struct SpacePhysics {
     world: Physics3D,
     /// Предмет файла → его тело.
     bodies: Vec<(usize, BodyId3)>,
+    /// Предмет файла → его неподвижные части мира (у формы из простых частей их
+    /// несколько): по ним `scene.hide` убирает предмет из мира (С.6).
+    fixed_of: Vec<(usize, BodyId3)>,
+    /// Спрятан ли предмет скриптом (С.6), по номеру в файле.
+    hidden: Vec<bool>,
     /// Тело улеглось: рисование держит его неподвижным (9.16). По номеру в `bodies`.
     settled: Vec<bool>,
     /// Сколько раз набор улёгшихся менялся (столько пересборок готового у рисования).
@@ -201,6 +206,8 @@ impl SpacePhysics {
             sea: scene.terrain_rays().and_then(|r| r.sea()),
             water_time: 0.0,
             sheet: None,
+            fixed_of: Vec::new(),
+            hidden: vec![false; scene.objects().len()],
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -296,7 +303,7 @@ impl SpacePhysics {
                 // Плоскость в месте предмета: нормаль поворачивается, точка на ней сдвигается.
                 let n = (rot * Vec3::from(normal)).normalize_or(Vec3::Y);
                 let offset = offset + n.dot(at);
-                out.world.add_fixed(
+                let id = out.world.add_fixed(
                     &Shape3D::Plane {
                         normal: n.to_array(),
                         offset,
@@ -304,15 +311,18 @@ impl SpacePhysics {
                     [0.0; 3],
                     xyzw(Quat::IDENTITY),
                 )?;
+                out.fixed_of.push((i, id));
                 out.fixed += 1;
                 continue;
             }
             if let Some(parts) = pieces(&o.shape) {
                 for (shape, local_at, local_rot) in parts {
                     let world_at = at + rot * local_at;
-                    out.world
+                    let id = out
+                        .world
                         .add_fixed(&shape, world_at.to_array(), xyzw(rot * local_rot))
                         .map_err(here)?;
+                    out.fixed_of.push((i, id));
                     out.fixed += 1;
                 }
                 continue;
@@ -320,7 +330,8 @@ impl SpacePhysics {
             let (points, triangles) = mesh(&o.shape).map_err(here)?;
             let m = Mat3::from_quat(rot);
             let vertices = points.iter().map(|p| (at + m * *p).to_array()).collect();
-            out.world
+            let id = out
+                .world
                 .add_fixed(
                     &Shape3D::Mesh {
                         vertices,
@@ -330,6 +341,7 @@ impl SpacePhysics {
                     xyzw(Quat::IDENTITY),
                 )
                 .map_err(here)?;
+            out.fixed_of.push((i, id));
             out.fixed += 1;
             out.meshes += 1;
         }
@@ -643,6 +655,45 @@ impl SpacePhysics {
             self.settled[k] = now;
         }
         self.changes += u64::from(changed);
+    }
+
+    /// Спрятать предмет `object` (номер в файле) или показать снова (С.6, `scene.hide` и
+    /// `scene.show`): спрятанный не рисуется и ни с чем не сталкивается — ни как тело,
+    /// ни как деталь, ни как стена. Его логика (дверь, кнопка, скрипт) идёт дальше.
+    pub fn set_hidden(&mut self, object: usize, hidden: bool) {
+        let Some(slot) = self.hidden.get_mut(object) else {
+            return;
+        };
+        if *slot == hidden {
+            return;
+        }
+        *slot = hidden;
+        let ids = self
+            .bodies
+            .iter()
+            .chain(&self.fixed_of)
+            .filter(|(o, _)| *o == object)
+            .map(|&(_, id)| id)
+            .chain(
+                self.parts
+                    .iter()
+                    .filter(|p| p.object == object)
+                    .map(|p| p.id),
+            )
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.world.set_enabled(id, !hidden);
+        }
+    }
+
+    /// Спрятан ли предмет `object`.
+    pub fn is_hidden(&self, object: usize) -> bool {
+        self.hidden.get(object).copied().unwrap_or(false)
+    }
+
+    /// Номера спрятанных предметов — для кадра ([`reyvec_space::SpaceMotion::hidden`]).
+    pub fn hidden(&self) -> Vec<usize> {
+        (0..self.hidden.len()).filter(|&i| self.hidden[i]).collect()
     }
 
     /// Где сейчас предметы с телом — для [`SpaceScene::frame_with`].

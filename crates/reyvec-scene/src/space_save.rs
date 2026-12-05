@@ -29,6 +29,9 @@ pub struct SpaceSave {
         String,
         std::collections::BTreeMap<String, crate::Prop>,
     )>,
+    /// Спрятанные скриптом предметы (С.6): номер и имя.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<(usize, String)>,
 }
 
 /// Тело: номер предмета в файле «3D», его имя, место, поворот (`[x, y, z, w]`),
@@ -114,10 +117,16 @@ impl SpacePhysics {
                 .map(|(i, p)| (i, self.names[i].clone(), p.clone()))
                 .collect()
         });
+        let hidden = self
+            .hidden()
+            .into_iter()
+            .map(|i| (i, self.names[i].clone()))
+            .collect();
         SpaceSave {
             bodies,
             parts,
             props,
+            hidden,
         }
     }
 
@@ -151,8 +160,17 @@ impl SpacePhysics {
                 return Err(changed(name));
             }
         }
+        for (object, name) in &s.hidden {
+            if self.names.get(*object) != Some(name) {
+                return Err(changed(name));
+            }
+        }
         if let Some(sys) = self.scripts.as_mut() {
             sys.load_props(&s.props);
+        }
+        // Спрятанное — ровно как в сохранении.
+        for object in 0..self.hidden.len() {
+            self.set_hidden(object, s.hidden.iter().any(|(o, _)| *o == object));
         }
         for (id, b) in bodies {
             self.world.set_body(id, b.at, b.rot, b.vel, b.spin);

@@ -84,6 +84,10 @@ impl Physics3D {
                 continue;
             }
             let parent = c.parent().and_then(|p| self.bodies.get(p).map(|b| (p, b)));
+            // Убранное скриптом (С.6) листу не опора.
+            if parent.is_some_and(|(_, b)| !b.is_enabled()) {
+                continue;
+            }
             let still = parent.is_none_or(|(_, b)| b.is_fixed());
             if still != (which == Which::Still) {
                 continue;
