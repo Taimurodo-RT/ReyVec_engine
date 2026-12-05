@@ -19,6 +19,8 @@
 | Ссылка «файл + место» текстом и обратно; файл уходит в свою вкладку | `link_text_roundtrip`, `files_go_to_their_tabs` |
 | Указатель ссылок: кто ссылается на файл или папку, со строками (сцены, скрипты, экраны) | `index_finds_users_with_lines` |
 | Перенос называет ссылки в скриптах и экранах, которые не правит (файл:строка) | `move_names_refs_it_does_not_fix` |
+| Версии форматов: старый файл переводится цепочкой, прежний вид сохраняется, новый не трогается | `chain_upgrades_and_keeps_newer`, `project_upgrade_writes_and_keeps_old` |
+| Примеры каждой версии форматов открываются нынешними службами | `every_version_sample_opens` |
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |

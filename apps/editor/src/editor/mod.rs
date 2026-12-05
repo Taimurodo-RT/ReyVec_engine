@@ -113,6 +113,7 @@ mod thumbs;
 mod tool;
 mod ui;
 mod ui_screens;
+mod versions;
 mod viewport;
 
 use std::collections::HashSet;
@@ -220,7 +221,25 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
     let scenes = levels_dir(&config)
         .map(|d| files::list_levels(&d))
         .unwrap_or_default();
+    // Старые файлы редактора — в нынешнюю версию, до того как вкладки их прочтут (К.5а).
+    let upgraded = config
+        .project
+        .as_deref()
+        .map(versions::upgrade_project)
+        .unwrap_or_default();
     let mut ui = EditorUi::new(config.project.as_deref());
+    for (bad, text) in &upgraded {
+        if *bad {
+            tracing::warn!("{text}");
+        } else {
+            tracing::info!("{text}");
+        }
+    }
+    ui.push_log(
+        upgraded
+            .into_iter()
+            .map(|(bad, text)| (if bad { theme::BAD } else { theme::TEXT_DIM }, text)),
+    );
     // Упал в прошлый раз — показать отчёт окном (журнал, `journal.rs`).
     ui.last_crash = journal::take_last_crash();
     if config.start_screen {
