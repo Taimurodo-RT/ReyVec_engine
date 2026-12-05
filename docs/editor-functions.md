@@ -81,6 +81,7 @@
 | Правка свойств пишет файл строками, «Отменить» с подписью («свойство «font»», «текст») | `edits_go_into_the_file_line_by_line_and_undo` |
 | «Стиль» разделами: обводка, тень, свечение, градиент, место у родителя — по модификатору в файле | `style_sections_write_modifiers` |
 | Тема и стили: переменные темы правятся с комментариями, правила стилей находятся, «Сделать стилем» — та же картинка, Ctrl+Z одним шагом | `theme_vars_are_found_and_set_keeping_comments`, `engine_theme_and_styles_are_read`, `make_style_moves_look_and_keeps_the_picture`, `make_style_with_the_mouse` |
+| Переводы: слово языка правится и дописывается, файлы языков движка читаются после правки, «Сделать переводимым» мышью | `lang_values_are_read_changed_and_added`, `engine_lang_files_take_a_new_key`, `text_is_made_translatable_with_the_mouse` |
 | Экран собран мышью с нуля: библиотека, перетаскивание, копия, текст, новый экран | `game_screen_is_built_with_the_mouse_from_scratch` |
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |

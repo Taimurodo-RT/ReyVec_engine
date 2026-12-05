@@ -97,6 +97,7 @@ impl UiScreens {
         if self.about(ui) {
             self.block_buttons(ui);
             self.edit_card(ui);
+            self.translations(ui);
             self.style_from_block(ui);
             self.origins(ui);
         }
