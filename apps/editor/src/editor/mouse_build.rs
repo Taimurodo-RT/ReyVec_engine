@@ -1041,7 +1041,7 @@ mod tests {
         bot.click_at(field);
         let wait = |bot: &mut Bot| {
             std::thread::sleep(
-                super::super::ui_text::CHECK_AFTER + std::time::Duration::from_millis(80),
+                super::super::ui_screens::text::CHECK_AFTER + std::time::Duration::from_millis(80),
             );
             bot.settle();
         };

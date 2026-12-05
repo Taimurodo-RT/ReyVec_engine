@@ -1,0 +1,343 @@
+//! Правка экрана: операции с блоками, запись файла, отмена.
+
+use super::*;
+
+pub(super) fn is_container(el: &Element) -> bool {
+    CONTAINERS.contains(&el.type_name.as_str())
+}
+
+/// Блок внутри кнопки — её надпись, а не блок файла: его не тащат и не убирают.
+pub(super) fn inside_button(s: &UiScreen, path: &[usize]) -> bool {
+    (1..path.len()).any(|n| {
+        s.element(&path[..n])
+            .is_some_and(|e| e.type_name == "Button")
+    })
+}
+
+/// Блок под точкой `px`; спрятанные и закреплённые щелчок проходит насквозь — выбирается
+/// тот, в ком они лежат.
+pub(super) fn pick_through(
+    s: &UiScreen,
+    px: [f32; 2],
+    hidden: &HashSet<Vec<usize>>,
+    locked: &HashSet<Vec<usize>>,
+) -> Option<Vec<usize>> {
+    let path = s.block_at(px)?;
+    let n = (1..=path.len())
+        .find(|&n| hidden.contains(&path[..n]) || locked.contains(&path[..n]))
+        .map_or(path.len(), |n| n - 1);
+    (n > 0).then(|| path[..n].to_vec())
+}
+
+pub(super) fn own_block(s: &UiScreen, mut path: Vec<usize>) -> Vec<usize> {
+    while inside_button(s, &path) {
+        path.pop();
+    }
+    path
+}
+
+pub(super) fn op_for(d: &Dragged, place: Place) -> Op {
+    match d {
+        Dragged::Block(from) => Op::Move(from.clone(), place),
+        Dragged::New(text) => Op::Insert(place, (*text).to_owned()),
+    }
+}
+
+/// Куда ставить блок из библиотеки по щелчку: внутрь выбранного столбца, после
+/// выбранного блока, а без выбора — в конец экрана.
+pub(super) fn default_place(s: &UiScreen, selected: Option<&[usize]>) -> Option<Place> {
+    match selected
+        .filter(|p| !inside_button(s, p))
+        .and_then(|p| s.element(p))
+    {
+        Some(el) if el.pos.file != 0 => None,
+        Some(el) if is_container(el) => Some(Zone::Inside.place(el)),
+        Some(el) => Some(Zone::After.place(el)),
+        None => s.root().map(|r| Zone::Inside.place(r)),
+    }
+}
+
+/// Путь блока, имя которого стоит на строке `line` и в столбце `column` файла экрана.
+pub(super) fn find_at(s: &UiScreen, line: u32, column: u32) -> Option<Vec<usize>> {
+    fn walk(el: &Element, path: &mut Vec<usize>, at: (u32, u32)) -> Option<Vec<usize>> {
+        for (i, c) in el.children.iter().enumerate() {
+            path.push(i);
+            if c.pos.file == 0 && (c.pos.line, c.pos.column) == at {
+                return Some(path.clone());
+            }
+            if let Some(p) = walk(c, path, at) {
+                return Some(p);
+            }
+            path.pop();
+        }
+        None
+    }
+    walk(s.root()?, &mut Vec::new(), (line, column))
+}
+
+/// Подпись шага отмены для правки строения экрана.
+pub(super) fn op_label(op: &Op) -> &'static str {
+    match op {
+        Op::Insert(..) => "новый блок",
+        Op::Move(..) => "перенос блока",
+        Op::Remove(_) => "удаление блока",
+        Op::Duplicate(_) => "копия блока",
+        Op::Rename(..) => "имя блока",
+        Op::NewScreen => "новый экран",
+    }
+}
+
+/// Подпись шага отмены для правки выбранного блока.
+pub(super) fn edit_label(edit: &Edit) -> String {
+    match edit {
+        Edit::Set(name, _) => format!("свойство «{name}»"),
+        Edit::Remove(name) => format!("без «{name}»"),
+        Edit::Text(_) => "текст".into(),
+        Edit::Size(..) => "размер".into(),
+        Edit::Actions(_) => "действия кнопки".into(),
+    }
+}
+
+impl UiScreens {
+    /// Правки строения экрана: каждая пишет файл, перечитывает его и выбирает блок.
+    pub(super) fn run(&mut self, ops: Vec<Op>) {
+        for op in ops {
+            let Some(screen) = self.open.as_ref().and_then(|o| o.screen.as_ref()) else {
+                return;
+            };
+            let pos_of = |p: &[usize]| {
+                screen
+                    .element(p)
+                    .filter(|e| e.pos.file == 0)
+                    .map(|e| (e.pos.line, e.pos.column))
+            };
+            let names: Vec<String> = screen.names().map(str::to_owned).collect();
+            let done: Result<(String, Option<(u32, u32)>), String> = match &op {
+                Op::Insert(place, text) => self.with_src(|src| {
+                    reyvec_ui::edit::insert_block(src, *place, text)
+                        .map(|p| (p.text, Some((p.line, p.column))))
+                }),
+                Op::Move(from, place) => match pos_of(from) {
+                    Some((l, c)) => self.with_src(|src| {
+                        reyvec_ui::edit::move_block(src, l, c, *place)
+                            .map(|p| (p.text, Some((p.line, p.column))))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
+                Op::Duplicate(path) => match pos_of(path) {
+                    Some((l, c)) => self.with_src(|src| {
+                        reyvec_ui::edit::duplicate_block(src, l, c)
+                            .map(|p| (p.text, Some((p.line, p.column))))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
+                Op::Remove(path) => match pos_of(path) {
+                    Some((l, c)) => self.with_src(|src| {
+                        reyvec_ui::edit::remove_block(src, l, c).map(|t| (t, None))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
+                Op::Rename(path, name) => match pos_of(path) {
+                    Some((l, c)) => self.with_src(|src| {
+                        let name = name.trim();
+                        let t = if name.is_empty() {
+                            reyvec_ui::edit::remove_modifier(src, l, c, "id")
+                        } else {
+                            reyvec_ui::edit::set_modifier(src, l, c, "id", &id_arg(name))
+                        };
+                        t.map(|t| (t, Some((l, c))))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
+                Op::NewScreen => {
+                    let name = (2..)
+                        .map(|i| format!("Screen{i}"))
+                        .find(|n| !names.contains(n))
+                        .unwrap_or_default();
+                    self.with_src(|src| {
+                        let sep = if src.ends_with('\n') { "" } else { "\n" };
+                        Ok((format!("{src}{sep}\nscreen {name} {{\n}}\n"), None))
+                    })
+                }
+            };
+            let label = op_label(&op);
+            let result = done.and_then(|(text, at)| self.write(label, text).map(|()| at));
+            let Some(open) = self.open.as_mut() else {
+                return;
+            };
+            match result {
+                Ok(at) => {
+                    open.note = None;
+                    if matches!(op, Op::NewScreen)
+                        && let Some(screen) = open.screen.as_mut()
+                        && let Some(last) = screen.names().last().map(str::to_owned)
+                    {
+                        screen.show(&last);
+                    }
+                    let screen = open.screen.as_ref();
+                    open.selected = at.and_then(|(l, c)| screen.and_then(|s| find_at(s, l, c)));
+                    if let Some(p) = &open.selected {
+                        for n in 1..p.len() {
+                            open.closed.remove(&p[..n]);
+                        }
+                    }
+                }
+                Err(e) => open.note = Some(e),
+            }
+        }
+    }
+
+    /// Текст файла открытого экрана, пропущенный через правку `f`.
+    pub(super) fn with_src<T>(
+        &self,
+        f: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("файл не открыт".into());
+        };
+        let path = Self::path_of(open);
+        let src = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Не прочитать {}: {e}", path.display()))?;
+        f(&src)
+    }
+
+    /// Записать новый текст файла открытого экрана (прежний — в «Отменить») и перечитать.
+    pub(super) fn write(&mut self, label: &str, text: String) -> Result<(), String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("файл не открыт".into());
+        };
+        let path = Self::path_of(open);
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        if old == text {
+            return Ok(());
+        }
+        crate::editor::disk::write(&path, &text)
+            .map_err(|e| format!("Не записать {}: {e}", path.display()))?;
+        open.steps.push(label, old);
+        self.reload();
+        Ok(())
+    }
+
+    /// Записать правку выбранного блока в файл и сразу перечитать его.
+    pub(super) fn apply(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
+        self.apply_many(std::slice::from_ref(edit), pos);
+    }
+
+    /// Несколько правок одного блока одной записью файла (и одним шагом «Отменить»).
+    pub(super) fn apply_many(&mut self, edits: &[Edit], pos: reyvec_ui::Pos) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if pos.file != 0 {
+            open.note = Some("Блок из другого файла: его правят там".into());
+            return;
+        }
+        let path = Self::path_of(open);
+        let src = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                open.note = Some(format!("Не прочитать {}: {e}", path.display()));
+                return;
+            }
+        };
+        let done = edit_text(&src, edits, pos);
+        match done {
+            Ok(out) if out == src => {}
+            Ok(out) => match crate::editor::disk::write(&path, &out) {
+                Ok(()) => {
+                    let label = edits
+                        .first()
+                        .map_or_else(|| "правка блока".into(), edit_label);
+                    open.steps.push(label, src);
+                    open.note = None;
+                    self.reload();
+                }
+                Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
+            },
+            Err(e) => open.note = Some(e),
+        }
+    }
+
+    /// «Отменить»: файл, каким он был до последней правки отсюда.
+    pub(super) fn undo(&mut self) {
+        self.step_back(true);
+    }
+
+    /// Отменить (`back`) или повторить отменённое: нынешний текст файла уходит в другой
+    /// список.
+    pub(super) fn step_back(&mut self, back: bool) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let path = Self::path_of(open);
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        let done = if back {
+            open.steps.undo(&mut text)
+        } else {
+            open.steps.redo(&mut text)
+        };
+        if done.is_none() {
+            return;
+        }
+        match crate::editor::disk::write(&path, &text) {
+            Ok(()) => self.reload(),
+            Err(e) => {
+                // Не записалось: шаг обратно в свой список.
+                if back {
+                    open.steps.redo(&mut text);
+                } else {
+                    open.steps.undo(&mut text);
+                }
+                open.note = Some(format!("Не записать {}: {e}", path.display()));
+            }
+        }
+    }
+
+    /// Что отменит Ctrl+Z и вернёт Ctrl+Y в открытом экране (К.3б).
+    pub(crate) fn history(&self) -> crate::editor::tool::Undo<'_> {
+        let steps = self.open.as_ref().map(|o| &o.steps);
+        crate::editor::tool::Undo {
+            undo: steps.and_then(Steps::undo_label),
+            redo: steps.and_then(Steps::redo_label),
+        }
+    }
+
+    /// Отменить (`back`) или вернуть правку экрана — из меню «Правка».
+    pub(crate) fn step(&mut self, back: bool) {
+        if self.live.is_none() {
+            self.step_back(back);
+        }
+    }
+
+    /// Клавиши правки экрана (И.11м): Ctrl+Z, Ctrl+Y (Ctrl+Shift+Z), Delete, Ctrl+D.
+    pub(crate) fn shortcut(&mut self, undo: bool, redo: bool, delete: bool, copy: bool) {
+        if self.live.is_some() {
+            return;
+        }
+        if undo {
+            self.step_back(true);
+        } else if redo {
+            self.step_back(false);
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let Some(path) = open.selected.clone() else {
+            return;
+        };
+        if path.is_empty()
+            || inside_button(screen, &path)
+            || screen.element(&path).is_none_or(|e| e.pos.file != 0)
+        {
+            return;
+        }
+        if delete {
+            self.run(vec![Op::Remove(path)]);
+        } else if copy {
+            self.run(vec![Op::Duplicate(path)]);
+        }
+    }
+}

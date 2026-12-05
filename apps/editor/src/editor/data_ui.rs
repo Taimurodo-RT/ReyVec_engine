@@ -8,6 +8,7 @@
 
 pub(super) mod cells;
 mod columns;
+mod order;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -54,6 +55,8 @@ pub(crate) struct DataUi {
     row: usize,
     /// Столбец, который настраивают справа.
     column: Option<usize>,
+    /// Сортировка и поиск в листе (Д.4): только вид, файл не меняют.
+    sheet: order::SheetView,
     dirty: BTreeSet<String>,
     last_edit: f64,
     filter: String,
@@ -183,6 +186,7 @@ impl Default for DataUi {
             view: View::Sheet,
             row: 0,
             column: None,
+            sheet: order::SheetView::default(),
             dirty: BTreeSet::new(),
             last_edit: 0.0,
             filter: String::new(),
@@ -289,6 +293,7 @@ impl DataUi {
         self.open = Some(id.to_string());
         self.row = 0;
         self.column = None;
+        self.sheet = order::SheetView::default();
     }
 
     fn edited(&mut self, id: &str, now: f64) {
@@ -584,6 +589,28 @@ impl DataUi {
         });
         if (y && self.step(&id, false)) | (z && self.step(&id, true)) {
             self.edited(&id, now);
+        }
+        // Ctrl+D — копия выбранной строки под ней (Д.4). Шаг отмены пишет `track`.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D))
+            && self.copy_row(&id)
+        {
+            let focus = ctx.memory(|m| m.focused());
+            self.track(&id, focus, true);
+            self.edited(&id, now);
+        }
+    }
+
+    /// Копия выбранной строки открытой таблицы сразу под ней; выбор переходит на копию.
+    fn copy_row(&mut self, id: &str) -> bool {
+        let Some(t) = self.data.tables.get_mut(id) else {
+            return false;
+        };
+        match order::copy_row(t, self.row) {
+            Some(n) => {
+                self.row = n;
+                true
+            }
+            None => false,
         }
     }
 
@@ -964,6 +991,35 @@ impl DataUi {
                 self.row = t.rows.len() - 1;
                 changed = true;
             }
+            if self.view == View::Sheet {
+                ui.add_space(GAP_XL);
+                ui.add(
+                    TextEdit::singleline(&mut self.sheet.query)
+                        .id(Id::unique(("data-rows-filter", &id)))
+                        .hint_text("Найти строку")
+                        .desired_width(200.0),
+                );
+                let total = t.rows.len();
+                if !self.sheet.query.trim().is_empty() {
+                    let found = order::visible(t, &self.sheet).len();
+                    ui.label(
+                        RichText::new(format!("{found} из {total}"))
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                    );
+                    if ui.small_button("×").on_hover_text("Убрать поиск").clicked() {
+                        self.sheet.query.clear();
+                    }
+                }
+                if self.sheet.sort.is_some()
+                    && ui
+                        .small_button("как в файле")
+                        .on_hover_text("Убрать сортировку")
+                        .clicked()
+                {
+                    self.sheet.sort = None;
+                }
+            }
         });
         ui.add_space(GAP_M);
         let mut renames = Vec::new();
@@ -973,6 +1029,7 @@ impl DataUi {
                 &id,
                 &mut self.data,
                 &self.story,
+                &mut self.sheet,
                 &mut self.column,
                 &mut self.row,
             ),
@@ -1406,6 +1463,66 @@ mod tests {
         d.delete("novaya_tablica");
         assert!(!tmp.join("data/novaya_tablica.ron").exists());
         assert!(!d.data.tables.contains_key("novaya_tablica"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.4: лист с сортировкой и поиском рисуется, Ctrl+D копирует строку с отменой,
+    /// перестановка подписана «порядок строк».
+    #[test]
+    fn sheet_sorts_searches_copies_and_moves() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        d.show("eda");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        let frame = |d: &mut DataUi, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                d.draw(ui);
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut d, vec![]);
+        d.sheet.cycle(order::SortBy::Column("lechit".into()));
+        d.sheet.cycle(order::SortBy::Column("lechit".into()));
+        d.sheet.query = "о".into();
+        frame(&mut d, vec![]);
+        assert!(d.dirty.is_empty(), "сортировка и поиск файл не меняют");
+        let first = d.data.tables["eda"].rows[0].id.clone();
+        d.row = 0;
+        let ctrl_d = egui::Event::Key {
+            key: egui::Key::D,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(&mut d, vec![ctrl_d]);
+        let t = &d.data.tables["eda"];
+        assert_eq!(t.rows[1].id, format!("{first}_2"));
+        assert_eq!(t.rows[1].values, t.rows[0].values);
+        assert_eq!(d.row, 1, "выбрана копия");
+        assert!(d.dirty.contains("eda"));
+        assert_eq!(
+            d.history().undo.map(str::to_string),
+            Some(format!("новая строка «{first}_2»"))
+        );
+        assert!(d.step("eda", true));
+        assert!(d.data.tables["eda"].row(&format!("{first}_2")).is_none());
+        let before = d.data.tables["eda"].clone();
+        let mut after = before.clone();
+        assert!(order::move_row(&mut after, 0, 2));
+        assert_eq!(table_label(&before, &after), "порядок строк");
+        d.show("predmety");
+        assert!(
+            d.sheet.is_plain(),
+            "другая таблица — без сортировки и поиска"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
