@@ -599,44 +599,22 @@ pub struct WireDesc {
 pub use reyvec_frame::{Signal, WireAction};
 
 /// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
-/// делается `do`, снова неверным — `else` (если есть). `(when: "quest.dver.state ==
-/// 'done'", do: Show)`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StoryLinkDesc {
-    pub when: String,
-    #[serde(rename = "do")]
-    pub action: WireAction,
-    #[serde(default, rename = "else")]
-    pub otherwise: Option<WireAction>,
+/// делается `do`, снова неверным — `else` (если есть). Общая с объёмом (С.2в).
+pub use reyvec_frame::StoryLink as StoryLinkDesc;
+
+/// Значение свойства предмета (9.8): общее с объёмом (С.2в).
+pub use reyvec_frame::Prop;
+
+/// Свойство и значение скрипта (9.10): туда и обратно.
+pub trait PropScript {
+    /// Из скрипта.
+    fn from_script(v: &reyvec_script::PropValue) -> Self;
+    /// Для скрипта.
+    fn script(&self) -> reyvec_script::PropValue;
 }
 
-/// Значение свойства предмета (9.8).
-#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
-#[serde(untagged)]
-pub enum Prop {
-    Flag(bool),
-    Number(f64),
-    Text(String),
-}
-
-impl Prop {
-    pub fn number(&self) -> Option<f64> {
-        match self {
-            Self::Number(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    pub fn flag(&self) -> Option<bool> {
-        match self {
-            Self::Flag(b) => Some(*b),
-            _ => None,
-        }
-    }
-
-    /// Из скрипта (9.10).
-    pub fn from_script(v: &reyvec_script::PropValue) -> Self {
+impl PropScript for Prop {
+    fn from_script(v: &reyvec_script::PropValue) -> Self {
         match v {
             reyvec_script::PropValue::Flag(b) => Self::Flag(*b),
             reyvec_script::PropValue::Number(n) => Self::Number(*n),
@@ -644,8 +622,7 @@ impl Prop {
         }
     }
 
-    /// Для скрипта.
-    pub fn script(&self) -> reyvec_script::PropValue {
+    fn script(&self) -> reyvec_script::PropValue {
         match self {
             Self::Flag(b) => reyvec_script::PropValue::Flag(*b),
             Self::Number(n) => reyvec_script::PropValue::Number(*n),

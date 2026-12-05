@@ -6,6 +6,7 @@
 //! без скриптов ничего не платит: вид не строится.
 
 use super::*;
+use crate::PropScript as _;
 use reyvec_script::{SceneCommand, ViewItem};
 
 use super::signals::apply;

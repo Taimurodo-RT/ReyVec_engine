@@ -137,6 +137,46 @@ impl WireAction {
     }
 }
 
+/// Значение свойства предмета (9.8): да/нет, число или текст. Одно для листа и объёма
+/// (С.2в).
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum Prop {
+    Flag(bool),
+    Number(f64),
+    Text(String),
+}
+
+impl Prop {
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Self::Number(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub fn flag(&self) -> Option<bool> {
+        match self {
+            Self::Flag(b) => Some(*b),
+            _ => None,
+        }
+    }
+}
+
+/// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
+/// делается `do`, снова неверным — `else` (если есть). `(when: "quest.dver.state ==
+/// 'done'", do: Show)`. Одна запись для листа и объёма (С.2в); что из действий умеет
+/// предмет, проверяет чтение его файла.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoryLink {
+    pub when: String,
+    #[serde(rename = "do")]
+    pub action: WireAction,
+    #[serde(default, rename = "else")]
+    pub otherwise: Option<WireAction>,
+}
+
 /// Как нажимается кнопка (С.2): одни слова для листа и объёма. Значение по умолчанию у
 /// каждого файла своё (как было до слияния): на листе — плита, в объёме — нажатие.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
