@@ -49,6 +49,8 @@ const EVENTS: &[(&str, &str, &str)] = &[
 const LINE_W: f32 = 300.0;
 const NODE_W: f32 = 230.0;
 const HEADER_H: f32 = 30.0;
+/// Портрет говорящего на карточке реплики.
+const FACE: f32 = 40.0;
 const PORT_R: f32 = 6.0;
 /// Размер мини-карты схемы.
 const MINI_W: f32 = 220.0;
@@ -68,6 +70,9 @@ pub(crate) struct Speaker {
     pub id: String,
     pub name: String,
     pub color: Color32,
+    /// Настроения портрета (Сю.17) и их картинки (та же длина).
+    pub moods: Vec<reyvec_story::portraits::Mood>,
+    pub faces: Vec<Option<egui::TextureId>>,
 }
 
 /// Что известно холсту о сюжете вокруг диалога.
@@ -848,6 +853,47 @@ fn node_card(
     }
 }
 
+/// Портрет говорящего и его настроение (Сю.17). Строки нет, если у персонажа нет картинок.
+fn mood_row(ui: &mut Ui, who: &str, mood: &mut Option<String>, around: &Around) -> bool {
+    let Some(s) = around.speakers.iter().find(|s| s.id == who) else {
+        return false;
+    };
+    if s.moods.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let picked = reyvec_story::portraits::pick(&s.moods, mood.as_deref());
+        let face = picked
+            .and_then(|p| s.moods.iter().position(|m| m == p))
+            .and_then(|i| s.faces.get(i).copied().flatten());
+        let (rect, _) = ui.allocate_exact_size(vec2(FACE, FACE), Sense::hover());
+        super::story_ui::portrait::medallion(ui, rect, face, &s.name, s.color);
+        let known = mood
+            .as_deref()
+            .is_none_or(|m| s.moods.iter().any(|x| x.name.eq_ignore_ascii_case(m)));
+        let text = match mood.as_deref() {
+            None => RichText::new("настроение —").color(MUTED),
+            Some(m) if known => RichText::new(m).color(TEXT),
+            Some(m) => RichText::new(format!("{m} (нет картинки)")).color(BAD),
+        };
+        egui::ComboBox::from_id_salt("mood")
+            .width(150.0)
+            .selected_text(text)
+            .show_ui(ui, |ui| {
+                changed |= ui
+                    .selectable_value(mood, None, "— как у персонажа")
+                    .changed();
+                for m in &s.moods {
+                    changed |= ui
+                        .selectable_value(mood, Some(m.name.clone()), &m.name)
+                        .changed();
+                }
+            });
+    });
+    changed
+}
+
 /// Кто говорит: список персонажей диалога.
 fn who_combo(ui: &mut Ui, who: &mut String, around: &Around) -> bool {
     let mut changed = false;
@@ -916,6 +962,7 @@ fn card_body(
                         }
                     });
             });
+            changed |= mood_row(ui, who, &mut settings.mood, around);
             changed |= ui
                 .add(
                     TextEdit::multiline(text)
