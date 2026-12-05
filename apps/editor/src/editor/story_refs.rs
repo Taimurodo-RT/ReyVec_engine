@@ -51,7 +51,7 @@ pub(super) fn name_of(item: &Item) -> Option<(Kind, &str)> {
         Item::Dialog(id) => Some((Kind::Dialog, id)),
         Item::Quest(id) => Some((Kind::Quest, id)),
         Item::Character(id) => Some((Kind::Character, id)),
-        Item::Vars | Item::Lang(_) => None,
+        Item::Vars | Item::Lang(_) | Item::Page(_) => None,
     }
 }
 
@@ -262,6 +262,13 @@ pub(super) fn search(story: &Story, query: &str) -> Vec<Hit> {
             for g in &s.goals {
                 add(&it, &s.id, &g.text);
             }
+        }
+    }
+    for (name, text) in &story.pages {
+        let it = Item::Page(name.clone());
+        add(&it, "", name);
+        for line in text.lines() {
+            add(&it, "", line);
         }
     }
     for (code, words) in &story.lang {

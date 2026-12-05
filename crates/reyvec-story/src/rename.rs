@@ -26,6 +26,8 @@ pub struct Renamed {
     pub quests: Vec<String>,
     pub characters: Vec<String>,
     pub langs: Vec<String>,
+    /// Свободные заметки (Сю.14), где поправлены ссылки `[[…]]`.
+    pub pages: Vec<String>,
     pub vars: bool,
     /// Файл переименованного: (было, стало) относительно `story/`, если имя файла шло
     /// от имени (`dialogs/kuznec.privet.ron`).
@@ -484,6 +486,12 @@ impl Story {
                     r.langs.push(code.clone());
                 }
             }
+        }
+        // Ссылки `[[old]]` в свободных заметках.
+        if kind != Kind::Var {
+            let (pages, n) = self.rename_in_pages(old, new);
+            r.places += n;
+            r.pages = pages;
         }
         // Условия разобраны заново при следующей проверке.
         self.conds = Default::default();

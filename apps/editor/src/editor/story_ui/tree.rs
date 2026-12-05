@@ -31,6 +31,7 @@ fn item_key(item: &Item) -> String {
         Item::Dialog(id) => format!("d:{id}"),
         Item::Quest(id) => format!("q:{id}"),
         Item::Lang(code) => format!("l:{code}"),
+        Item::Page(name) => format!("p:{name}"),
     }
 }
 
@@ -45,6 +46,7 @@ fn key_item(key: &str) -> Option<Item> {
         "d" => Item::Dialog(id),
         "q" => Item::Quest(id),
         "l" => Item::Lang(id),
+        "p" => Item::Page(id),
         _ => return None,
     })
 }
@@ -113,6 +115,8 @@ pub(super) enum TreeAction {
     Delete(Item),
     Create(Folder),
     AddLang(String),
+    /// Открыть заметку и поставить курсор в её заголовок (имя).
+    RenamePage(Item),
     /// Развернуть или свернуть «Избранное».
     FavPanel,
 }
@@ -132,6 +136,10 @@ impl StoryUi {
                 TreeAction::Delete(item) => self.deleting = Some(item),
                 TreeAction::Create(f) => self.create(f),
                 TreeAction::AddLang(code) => self.add_lang(&code),
+                TreeAction::RenamePage(item) => {
+                    self.open(item, false);
+                    self.page.focus_title = true;
+                }
                 TreeAction::FavPanel => self.fav_open = !self.fav_open,
             }
         }
@@ -241,8 +249,17 @@ impl StoryUi {
                     ui.close();
                 }
             }
+            let page = matches!(item, Item::Page(_));
+            if page {
+                ui.separator();
+                if ui.button("Переименовать…").clicked() {
+                    // Имя заметки правится в её заголовке, как в Obsidian.
+                    self.tree_todo.push(TreeAction::RenamePage(item.clone()));
+                    ui.close();
+                }
+            }
             if *item != Item::Vars {
-                if story_refs::name_of(item).is_none() {
+                if story_refs::name_of(item).is_none() && !page {
                     ui.separator();
                 }
                 if ui.button(RichText::new("Удалить…").color(BAD)).clicked() {
@@ -265,6 +282,12 @@ impl StoryUi {
                         _ => "Создать задание",
                     };
                     if ui.button(name).clicked() {
+                        self.tree_todo.push(TreeAction::Create(f));
+                        ui.close();
+                    }
+                }
+                Folder::Pages => {
+                    if ui.button("Создать заметку").clicked() {
                         self.tree_todo.push(TreeAction::Create(f));
                         ui.close();
                     }
@@ -382,6 +405,10 @@ impl StoryUi {
                 s.quests.remove(id).is_some()
             }
             Item::Lang(code) => s.lang.remove(code).is_some(),
+            Item::Page(name) => {
+                s.files.remove(&format!("p:{name}"));
+                s.pages.remove(name).is_some()
+            }
         };
         if !removed {
             return;
