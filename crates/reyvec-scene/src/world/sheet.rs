@@ -16,7 +16,7 @@ use reyvec_game::physics3d::SectionPiece;
 use super::*;
 
 /// Номера поверхностей из сечения объёма: ниже номеров тел физики листа.
-pub(super) const SHEET_IDS: u64 = 1 << 61;
+pub(super) const SHEET_IDS: u64 = reyvec_frame::SECTION_IDS.start;
 
 #[derive(Default)]
 struct LinkState {

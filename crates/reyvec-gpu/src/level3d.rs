@@ -814,6 +814,12 @@ impl Level3d {
         // Твёрдое: бруски.
         let solid = materials.get(SOLID, 0.0);
         for (i, c) in scene.solids.iter().enumerate() {
+            // Сечение объёма (С.3) — опора героя, а не картинка: в мире с объёмом эти
+            // предметы рисует сам объём. Иначе пол объёма (на листе — прямоугольник в
+            // сотни метров) лёг бы в кадр вторым бруском и в поле листа.
+            if self.world.is_some() && reyvec_frame::SECTION_IDS.contains(&c.id) {
+                continue;
+            }
             if triangles {
                 if let Some(outline) = solid_outline(c) {
                     let outline: Vec<[f32; 2]> =
@@ -3681,6 +3687,25 @@ mod tests {
             _ => None,
         });
         assert!(first.is_some_and(|m| m >= 3), "{first:?}");
+        // Твёрдое из сечения объёма лист не рисует и в поле не кладёт: оно уже в объёме.
+        let own = sheet.frame.shapes.len();
+        scene.solids.push(Collider {
+            aabb: Aabb {
+                min: [-500.0, -500.0],
+                max: [500.0, 0.0],
+            },
+            oneway: false,
+            id: reyvec_frame::SECTION_IDS.start + 7,
+            moved: [0.0; 2],
+            slope: 0.0,
+        });
+        scene.solids_dynamic = vec![false, false];
+        for render in [LevelRender::Sdf, LevelRender::Field] {
+            let with_section = level.frame(&scene, &library, render);
+            assert_eq!(with_section.frame.shapes.len(), own, "{render:?}");
+        }
+        scene.solids.pop();
+        scene.solids_dynamic.pop();
         level.set_world(None);
         let again = level.frame(&scene, &library, LevelRender::Sdf);
         assert_eq!(planes(&again.frame), 2);
