@@ -36,6 +36,7 @@
 | Редактор | [roadmap/redaktor.md](roadmap/redaktor.md) |
 | Модели форм | [roadmap/modeli.md](roadmap/modeli.md) |
 | Интерфейс игры | [roadmap/interfeys.md](roadmap/interfeys.md) |
+| Редактор: вкладка «Данные» | [roadmap/dannye.md](roadmap/dannye.md) |
 | Разделение движка на системы (Д) | [roadmap/razdelenie.md](roadmap/razdelenie.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.
