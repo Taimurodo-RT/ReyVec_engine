@@ -35,6 +35,7 @@ mod glyphs;
 mod import;
 mod keys;
 mod look;
+mod many;
 mod marks;
 mod nav;
 mod ops;
@@ -248,6 +249,8 @@ pub(crate) struct Explorer {
     filter: filter::Filter,
     /// Закреплённые папки и недавние файлы (А.6).
     quick: quick::Quick,
+    /// Окно «Переименовать несколько» (А.7).
+    many: Option<many::Many>,
 }
 
 impl Explorer {
@@ -310,6 +313,7 @@ impl Explorer {
             check: None,
             look: look::Look::default(),
             filter: filter::Filter::default(),
+            many: None,
         }
     }
 
@@ -476,6 +480,7 @@ impl Explorer {
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
         self.look_window(&ctx);
+        self.many_dialog(&ctx);
         self.drop_hint(&ctx);
         // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
         // следующем, и он нужен сразу, а не когда шевельнут мышью.

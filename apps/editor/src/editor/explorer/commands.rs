@@ -39,13 +39,16 @@ impl Explorer {
             if icon(
                 ui,
                 Glyph::Rename,
-                "Переименовать (F2)",
-                movable && self.selected.len() == 1,
+                "Переименовать (F2); несколько выбранных — все сразу",
+                movable,
             )
             .clicked()
-                && let Some(p) = self.selected.last().cloned()
             {
-                self.renaming = Some((p.clone(), pf::file_name(&p), true));
+                if self.selected.len() > 1 {
+                    self.ask_many();
+                } else if let Some(p) = self.selected.last().cloned() {
+                    self.renaming = Some((p.clone(), pf::file_name(&p), true));
+                }
             }
             if icon(ui, Glyph::Trash, "Удалить (Delete). Ctrl+Z вернёт", movable).clicked()
             {
@@ -214,15 +217,21 @@ impl Explorer {
             ui.close();
         }
         ui.separator();
-        let one = self.selected.len() <= 1;
+        let many = self.selected.len() > 1 && self.selected.contains(&item.path);
+        let label = if many {
+            format!("Переименовать {}…", things_word(self.selected.len()))
+        } else {
+            "Переименовать".to_owned()
+        };
         if ui
-            .add_enabled(
-                !fixed && one,
-                egui::Button::new("Переименовать").shortcut_text("F2"),
-            )
+            .add_enabled(!fixed, egui::Button::new(label).shortcut_text("F2"))
             .clicked()
         {
-            self.renaming = Some((item.path.clone(), item.name.clone(), true));
+            if many {
+                self.ask_many();
+            } else {
+                self.renaming = Some((item.path.clone(), item.name.clone(), true));
+            }
             ui.close();
         }
         if ui
