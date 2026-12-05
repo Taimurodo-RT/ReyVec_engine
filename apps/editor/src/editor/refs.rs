@@ -80,7 +80,7 @@ impl Index {
 }
 
 /// Тексты проекта, где ищутся ссылки.
-fn texts(project: &Path) -> Vec<PathBuf> {
+pub(crate) fn texts(project: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;

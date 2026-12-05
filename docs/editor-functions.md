@@ -18,6 +18,7 @@
 | Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
 | Ссылка «файл + место» текстом и обратно; файл уходит в свою вкладку | `link_text_roundtrip`, `files_go_to_their_tabs` |
 | Указатель ссылок: кто ссылается на файл или папку, со строками (сцены, скрипты, экраны) | `index_finds_users_with_lines` |
+| Перенос называет ссылки в скриптах и экранах, которые не правит (файл:строка) | `move_names_refs_it_does_not_fix` |
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
@@ -40,6 +41,7 @@
 | Поиск таблиц и строк, столбцы ↑ ↓, настройка столбца, «Проверка» | руками |
 | Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки «⧉» / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
 | Ячейка «файл проекта»: картинка, выбор из файлов проекта «…» с поиском, «файла нет» в «Проверке» (Д.5) | `asset_cells_list_files_and_report_missing_ones`, `scan_lists_assets_without_service_folders`, `missing_file_is_a_problem`, `raster_thumb_is_read_once`; меню «…» — руками |
+| Обмен листом с Excel и Google-таблицами: «Копировать» / Ctrl+C, Ctrl+V — вставка одним шагом отмены, обновление строк по имени (Д.7) | `paste_from_excel_is_one_undo_step_and_copy_fills_clipboard`, `copy_and_paste_back_is_the_same_table`, `excel_rows_without_header_and_with_russian_numbers`, `header_by_titles_updates_matching_rows_and_reports_unknown`, `quoted_cells_keep_tabs_and_newlines`, `names_from_titles`; настоящий Excel — руками |
 
 ## «Сюжет»
 
@@ -78,6 +80,7 @@
 | Рамка: размер и поворот ручками, видно сразу; Ctrl+Z, Ctrl+Y, Delete с клавиатуры | `screen_frame_handles_resize_and_turn`, `frame_drag_is_seen_live_and_keys_undo` |
 | Действия кнопки во вкладке «Логика» | `button_actions_are_set_in_the_logic_tab` |
 | «Симуляция»: кнопки нажимаются, реакции в «Консоли», Esc назад | `screen_simulation_presses_buttons_and_logs_reactions` |
+| «Симуляция» выполняет функции скриптов: `game.heal` меняет пример, `ui.open` переходит, ошибка видна | `simulation_runs_script_functions` |
 | Текстовый режим: записывается только правильный текст, ошибка видна | `text_mode_writes_only_text_that_parses` |
 | Подсветка текста `.rui` | `rui_text_is_coloured_without_gaps` |
 | «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
@@ -102,6 +105,7 @@
 | Новые ассеты по шаблонам читаются | `new_asset_texts_parse`, `names_split_and_check` |
 | Конвертер звука, отмена | `convert_sound_and_undo`, `kbps_table` |
 | Миниатюры моделей и сцен | `rack_thumbnail_has_model_in_middle`, `forge_billet_lists_clay_and_scene_renders`, `saved_thumbnail_is_fresh_until_file_changes`, `old_size_thumbnail_is_stale`, `half_keeps_colour_at_edges` |
+| Миниатюры картинок (мелкая — без размытия), рисунков SVG, звука (волна), шрифтов («Аа» буквами шрифта), сеток glTF | `every_media_kind_gets_a_picture`, `small_picture_is_enlarged_without_blur_and_centered`, `sound_wave_and_font_letters_sit_in_the_middle` |
 | «Проверить проект» | `example_is_clean_and_breakage_is_found` |
 | Где используется (один проход для карты сюжета) | `users_by_ext_matches_used_in_in_one_pass` |
 | Редактор кода: проверка типов, подсказки, сохранение, закрытие, пары скобок, поиск, переход к строке | `type_check_complete_save_and_close`, `pairs_comment_find_goto_and_warnings`, `luau_text.rs` (9 тестов) |

@@ -158,9 +158,13 @@ pub(crate) struct Creating {
 }
 
 impl Item {
-    /// У файла бывает миниатюра (Э.3): модель формы или сцена 3D.
+    /// У файла бывает миниатюра: модель формы или сцена 3D (Э.3), картинка, рисунок,
+    /// звук, шрифт, сетка (А.2).
     fn has_thumb(&self) -> bool {
-        !self.folder && (self.kind == "модель формы" || self.kind == "сцена 3D")
+        !self.folder
+            && (self.kind == "модель формы"
+                || self.kind == "сцена 3D"
+                || thumbs::has_media_thumb(&self.name))
     }
 }
 

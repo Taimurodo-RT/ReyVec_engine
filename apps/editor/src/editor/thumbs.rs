@@ -1,4 +1,5 @@
-//! Миниатюры моделей и сцен 3D для проводника «Ассетов» (Э.3).
+//! Миниатюры моделей и сцен 3D для проводника «Ассетов» (Э.3); картинок, рисунков, звука,
+//! шрифтов и сеток — в [`media`] (А.2).
 //!
 //! Модель снимается «общим видом» (сверху-сбоку, как на подставке) лучами на процессоре в
 //! своём потоке: картинка 256×256 и сглаживание четырьмя лучами на точку. Плиткам
@@ -19,6 +20,9 @@ use reyvec_sdf::shape3d::compile_with;
 use reyvec_space::space_file::{MaterialEntry, SpaceFile};
 
 use super::shapes::{child_mut, model_of};
+
+mod media;
+pub(crate) use media::has_media_thumb;
 
 /// Сторона миниатюры, пикселей.
 pub(crate) const SIZE: u32 = 256;
@@ -163,6 +167,10 @@ fn load(path: &Path) -> Result<Loaded, String> {
 
 /// Снять миниатюру: общий вид сверху-сбоку, прозрачный фон.
 pub(crate) fn render(path: &Path) -> Result<(Picture, Vec<PathBuf>), String> {
+    // Картинки, рисунки, звук, шрифты и сетки (А.2) — по окончанию файла.
+    if let Some(pic) = media::render(path) {
+        return pic.map(|p| (p, Vec::new()));
+    }
     let Loaded {
         shape,
         frame,
