@@ -9,6 +9,7 @@
 pub(super) mod cells;
 mod columns;
 mod files;
+mod formula;
 mod order;
 mod paste;
 
@@ -95,6 +96,8 @@ pub(super) struct StoryNames {
     /// Папка проекта и её файлы путями от неё (`files::scan`).
     pub project: Option<PathBuf>,
     pub files: Vec<String>,
+    /// Таблицы, строки и поля для ячеек «условие Luau» (Д.9): подсказки и опечатки.
+    pub data: super::luau_text::DataNames,
 }
 
 impl StoryNames {
@@ -118,6 +121,7 @@ impl StoryNames {
             vars: story.vars.keys().cloned().collect(),
             project: None,
             files: Vec::new(),
+            data: Default::default(),
         }
     }
 
@@ -160,6 +164,11 @@ fn story_problems(data: &Data, names: &StoryNames) -> Vec<Problem> {
                         &format!("{at}.{}", c.id),
                         format!("в сюжете нет имени «{t}»"),
                     ));
+                }
+                (Kind::Code, Some(Value::Text(t))) => {
+                    if let Some(p) = formula::problem(t, &names.data) {
+                        out.push(Problem::error(file, &format!("{at}.{}", c.id), p));
+                    }
                 }
                 (Kind::Asset, Some(Value::Text(t))) => {
                     if let Some(p) = files::problem(names.project.as_deref(), t) {
@@ -244,6 +253,7 @@ impl DataUi {
         let (data, mut problems) = Data::load_dir(&dir);
         self.data = data;
         self.story = StoryNames::load(self.loaded_for.as_deref());
+        self.story.data = formula::names_of(&self.data);
         problems.extend(story_problems(&self.data, &self.story));
         self.problems = problems;
         self.dirty.clear();
@@ -707,6 +717,7 @@ impl DataUi {
         if now - self.story_at > 3.0 {
             self.story_at = now;
             self.story = StoryNames::load(self.loaded_for.as_deref());
+            self.story.data = formula::names_of(&self.data);
             if self.dirty.is_empty() {
                 self.recheck();
             }

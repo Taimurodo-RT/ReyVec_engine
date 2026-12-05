@@ -1,6 +1,6 @@
 // Пример «Данных»: еда, как таблица еды у Dead Cells. Лечит — сколько здоровья
 // возвращает, состав — из каких предметов готовится, значок — картинка из assets/eda
-// (путь от папки проекта).
+// (путь от папки проекта), «можно съесть, если» — условие Luau.
 (
     format: "reyvec-table",
     version: 1,
@@ -16,10 +16,11 @@
             (id: "skolko", title: "Сколько", kind: Int(min: 1)),
         ])),
         (id: "znachok", title: "Значок", kind: Asset),
+        (id: "mozhno", title: "Можно съесть, если", kind: Code),
     ],
     rows: [
-        (id: "yabloko", values: {"name": "Яблоко", "lechit": 10, "vid": "frukt", "cvet": "#D9483B", "znachok": "assets/eda/yabloko.png"}),
+        (id: "yabloko", values: {"name": "Яблоко", "lechit": 10, "vid": "frukt", "cvet": "#D9483B", "znachok": "assets/eda/yabloko.png", "mozhno": "true"}),
         (id: "hleb", values: {"name": "Хлеб", "lechit": 15, "vid": "vypechka", "cvet": "#C89B5A", "znachok": "assets/eda/hleb.png"}),
-        (id: "pirog", values: {"name": "Пирог с мясом", "lechit": 40, "vid": "vypechka", "cvet": "#B5651D", "sostav": [{"chto": "muka", "skolko": 2}], "znachok": "assets/eda/pirog.png"}),
+        (id: "pirog", values: {"name": "Пирог с мясом", "lechit": 40, "vid": "vypechka", "cvet": "#B5651D", "sostav": [{"chto": "muka", "skolko": 2}], "znachok": "assets/eda/pirog.png", "mozhno": "data.eda.hleb.lechit < 20"}),
     ],
 )
