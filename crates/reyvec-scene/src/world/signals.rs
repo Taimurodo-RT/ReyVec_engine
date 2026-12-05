@@ -17,6 +17,7 @@ use std::collections::{HashMap, VecDeque};
 
 use super::props::{area_in, touch_box};
 use super::*;
+use crate::bridge::Mailbox;
 use crate::{ButtonMode, Signal, StoryLinkDesc, WireAction, WireDesc};
 use reyvec_script::{StoryHost, lock_story};
 
@@ -220,6 +221,30 @@ impl Sender {
     }
 }
 
+/// Ящик этого листа на общей почте частей мира (шаг С.2): провода к предметам объёма и
+/// других листов (`объём/ворота`). Нет ящика — лист играет один, такие провода молчат.
+#[derive(Resource, Default)]
+pub(crate) struct Mail(pub(crate) Option<Mailbox>);
+
+/// Часть мира и имя предмета в ней, если провод ведёт за границу листа (`объём/ворота`).
+/// `./имя` — свой вложенный предмет, а не другая часть.
+pub(super) fn far_target(w: &WireDesc) -> Option<(&str, &str)> {
+    match reyvec_frame::split_name(w.to.as_deref()?) {
+        (Some(part), name) => Some((part, name)),
+        (None, _) => None,
+    }
+}
+
+/// Провод за границу листа, который ждёт своего `after`.
+#[derive(Clone, Debug)]
+struct FarLater {
+    part: String,
+    to: String,
+    action: WireAction,
+    signal: Signal,
+    from: String,
+}
+
 /// Сколько последних сигналов помнит мир (для проверок и скриптов 9.10).
 const RECENT: usize = 64;
 
@@ -235,6 +260,8 @@ pub(super) struct Logic {
     arrived: Vec<Entity>,
     /// Двери, доехавшие до конца в прошлом шаге: открылась ли (9.14).
     doors_done: Vec<(Entity, bool)>,
+    /// Провода за границу листа с задержкой (С.2): когда отправить и что.
+    far_later: Vec<(f64, FarLater)>,
 }
 
 impl Logic {
@@ -243,6 +270,7 @@ impl Logic {
         self.delayed.clear();
         self.arrived.clear();
         self.doors_done.clear();
+        self.far_later.clear();
         self.time = None;
     }
 }
@@ -284,6 +312,11 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
         for (i, w) in wires.iter().enumerate() {
             let here =
                 |m: String| SceneError::new(format!("предмет «{name}», провод {}: {m}", i + 1));
+            if far_target(w).is_some() {
+                // За границу листа (С.2): цель найдёт та часть мира, когда придёт письмо.
+                targets.push(Vec::new());
+                continue;
+            }
             let found: Vec<Entity> = match (&w.to, &w.tag) {
                 // «./имя» — свой вложенный предмет (9.11б): у каждой копии детали свой.
                 (Some(to), _) if to.starts_with("./") => {
@@ -305,31 +338,9 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
                     _ => "нет цели".into(),
                 }));
             }
-            if let Some(need) = w.action.needs() {
-                let has = |t: Entity| match need {
-                    "door" => world.get::<Door>(t).is_some(),
-                    "script" => world.get::<Scripted>(t).is_some(),
-                    "path" => {
-                        world.get::<Mover>(t).is_some()
-                            || world.get::<super::water::Pump>(t).is_some()
-                    }
-                    "talk" => world.get::<Talker>(t).is_some(),
-                    _ => world.get::<Counter>(t).is_some(),
-                };
-                if let Some(t) = found.iter().find(|t| !has(**t)) {
-                    let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
-                    let what = match need {
-                        "door" => "двери",
-                        "script" => "предмета со скриптом",
-                        "path" => "платформы по пути или насоса",
-                        "talk" => "предмета с разговором",
-                        _ => "счётчика-замка",
-                    };
-                    return Err(here(format!(
-                        "{:?} — только для {what}, а у «{t}» нет {need}",
-                        w.action
-                    )));
-                }
+            if let Some(t) = found.iter().find(|t| !fits(world, **t, w.action)) {
+                let t = world.get::<Name>(*t).map_or("?", |n| n.as_str());
+                return Err(here(unfit(w.action, t)));
             }
             if matches!(w.action, WireAction::Show | WireAction::Hide) {
                 // Показ и прятанье меняют вид по ходу игры: объёмный вид не запекает
@@ -345,6 +356,33 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
         }
     }
     Ok(())
+}
+
+/// Годится ли предмет `t` для действия `a`: у двери есть `door`, у скрипта `script`…
+fn fits(world: &World, t: Entity, a: WireAction) -> bool {
+    match a.needs() {
+        None => true,
+        Some("door") => world.get::<Door>(t).is_some(),
+        Some("script") => world.get::<Scripted>(t).is_some(),
+        Some("path") => {
+            world.get::<Mover>(t).is_some() || world.get::<super::water::Pump>(t).is_some()
+        }
+        Some("talk") => world.get::<Talker>(t).is_some(),
+        Some(_) => world.get::<Counter>(t).is_some(),
+    }
+}
+
+/// Почему предмет `t` не годится для действия `a`.
+fn unfit(a: WireAction, t: &str) -> String {
+    let need = a.needs().unwrap_or("?");
+    let what = match need {
+        "door" => "двери",
+        "script" => "предмета со скриптом",
+        "path" => "платформы по пути или насоса",
+        "talk" => "предмета с разговором",
+        _ => "счётчика-замка",
+    };
+    format!("{a:?} — только для {what}, а у «{t}» нет {need}")
 }
 
 /// Вложенные предметы `e` (на любой глубине) с именем `name`.
@@ -450,7 +488,7 @@ pub(super) fn signals(world: &mut World) {
             continue;
         };
         for (e, mode, _, area, hidden) in &buttons {
-            if *mode == ButtonMode::Switch
+            if *mode != ButtonMode::Plate
                 && !hidden
                 && hitbox.overlaps(area)
                 && p.fighter.first_hit(e.to_bits())
@@ -467,6 +505,13 @@ pub(super) fn signals(world: &mut World) {
                         || bodies.iter().any(|b| b.overlaps(&area)))
             }
             ButtonMode::Switch => was ^ struck.contains(&e),
+            // Нажатие (С.2): каждый удар — `Pressed`, само не держится нажатым.
+            ButtonMode::Push => {
+                if struck.contains(&e) {
+                    fired.push((e, Signal::Pressed));
+                }
+                continue;
+            }
         };
         if now_pressed == was {
             continue;
@@ -496,6 +541,7 @@ pub(super) fn signals(world: &mut World) {
                     place.at = [base.at[0], base.at[1] - sink];
                 }
                 ButtonMode::Switch => place.flip = base.flip ^ now_pressed,
+                ButtonMode::Push => {}
             }
         }
     }
@@ -564,12 +610,27 @@ pub(super) fn signals(world: &mut World) {
     // Провода: сигнал → действие сейчас или в очередь.
     let mut act: Vec<Act> = Vec::new();
     let mut later: Vec<(f64, Act)> = Vec::new();
+    let mut far: Vec<(f64, FarLater)> = Vec::new();
     for &(e, sig) in &fired {
         let Some(s) = world.get::<Sender>(e) else {
             continue;
         };
         for (w, targets) in s.wires.iter().zip(&s.targets) {
             if w.on != sig {
+                continue;
+            }
+            if let Some((part, to)) = far_target(w) {
+                let from = world.get::<Name>(e).map_or("", |n| n.as_str());
+                far.push((
+                    now + w.after.max(0.0),
+                    FarLater {
+                        part: part.to_owned(),
+                        to: to.to_owned(),
+                        action: w.action,
+                        signal: sig,
+                        from: from.to_owned(),
+                    },
+                ));
                 continue;
             }
             for &target in targets {
@@ -601,6 +662,7 @@ pub(super) fn signals(world: &mut World) {
         });
         due.sort_by(|a, b| a.0.total_cmp(&b.0));
         act.extend(due.into_iter().map(|(_, a)| a));
+        logic.far_later.extend(far);
         for &(e, sig) in &fired {
             logic.recent.push_back((step, e, sig));
         }
@@ -623,6 +685,9 @@ pub(super) fn signals(world: &mut World) {
         }
     }
 
+    post_far(world, now);
+    receive_far(world);
+
     // Двери едут.
     let mut done = Vec::new();
     let mut q = world.query::<(Entity, &mut Door, &mut Placement)>();
@@ -643,6 +708,77 @@ pub(super) fn signals(world: &mut World) {
         }
     }
     world.resource_mut::<Logic>().doors_done = done;
+}
+
+/// Провода за границу листа (С.2), чьё время пришло, — письмами на почту. Без ящика
+/// (лист играет один) они пропадают.
+fn post_far(world: &mut World, now: f64) {
+    let mut logic = world.resource_mut::<Logic>();
+    if logic.far_later.is_empty() {
+        return;
+    }
+    let mut due = Vec::new();
+    logic.far_later.retain(|(at, f)| {
+        if *at <= now {
+            due.push((*at, f.clone()));
+            false
+        } else {
+            true
+        }
+    });
+    due.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let Some(mail) = world.resource::<Mail>().0.clone() else {
+        return;
+    };
+    for (_, f) in due {
+        mail.send(&f.part, &f.to, f.action, f.signal, &f.from);
+    }
+}
+
+/// Письма этому листу (С.2): провода из объёма и других листов делают с его предметами
+/// то же, что провода внутри листа.
+fn receive_far(world: &mut World) {
+    let Some(mail) = world.resource::<Mail>().0.clone() else {
+        return;
+    };
+    let letters = mail.take();
+    if letters.is_empty() {
+        return;
+    }
+    let mut q = world.query::<(Entity, &Name)>();
+    let named: Vec<(Entity, String)> = q
+        .iter(world)
+        .map(|(e, n)| (e, n.as_str().to_owned()))
+        .collect();
+    for far in letters {
+        let found: Vec<Entity> = named
+            .iter()
+            .filter(|(_, n)| *n == far.to)
+            .map(|(e, _)| *e)
+            .collect();
+        if found.is_empty() {
+            mail.problem(&far, "на листе нет такого предмета");
+            continue;
+        }
+        for t in found {
+            if !fits(world, t, far.action) {
+                mail.problem(&far, &unfit(far.action, &far.to));
+                continue;
+            }
+            if far.action == WireAction::Signal {
+                let name = format!("{:?}", far.signal);
+                world
+                    .resource_mut::<Logic>()
+                    .to_scripts
+                    .push((t, name, far.from.clone()));
+            } else {
+                if matches!(far.action, WireAction::Show | WireAction::Hide) {
+                    world.entity_mut(t).insert(Dynamic);
+                }
+                apply(world, t, far.action);
+            }
+        }
+    }
 }
 
 /// Сюжет слышит сигналы предметов с именами (9.14): задания начинаются и идут дальше.

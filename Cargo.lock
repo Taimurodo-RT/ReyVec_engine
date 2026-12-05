@@ -3523,6 +3523,7 @@ dependencies = [
 name = "reyvec-frame"
 version = "0.1.0"
 dependencies = [
+ "glam 0.30.10",
  "reyvec-vector",
  "serde",
 ]
@@ -3582,6 +3583,7 @@ dependencies = [
 name = "reyvec-physics"
 version = "0.1.0"
 dependencies = [
+ "glam 0.30.10",
  "rapier2d",
  "rapier3d",
  "reyvec-frame",
@@ -3648,6 +3650,7 @@ name = "reyvec-space"
 version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
+ "reyvec-frame",
  "reyvec-sdf",
  "reyvec-terrain",
  "ron",

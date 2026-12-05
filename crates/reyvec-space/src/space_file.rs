@@ -87,6 +87,48 @@ pub struct ObjectEntry {
     /// шаг логики, `on_signal(me, имя, от кого)` — от провода `do: Signal`.
     #[serde(default)]
     pub script: Option<String>,
+    /// Связи с сюжетом (С.2в), как у предмета листа: условие сюжета стало верным —
+    /// дверь открывается (`do: Open`), лента или мотор включается (`do: Start`)…
+    #[serde(default)]
+    pub story: Vec<reyvec_frame::StoryLink>,
+    /// Свойства предмета (С.2д), как у предмета листа: скрипты читают их в `me.props`,
+    /// меняют `scene.set`. `props: {"цена": 5, "имя": "ящик"}`.
+    #[serde(default)]
+    pub props: std::collections::BTreeMap<String, reyvec_frame::Prop>,
+    /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Образец для скриптов (С.6г): `scene.spawn("имя", x, y, z, vx, vy, vz)` бросает в
+    /// мир новое такое же тело. Нужны `name` и `body`. Сам образец в мире не виден.
+    #[serde(default)]
+    pub spawn: Option<Spawn3Entry>,
+}
+
+/// Запас тел образца (С.6г): одновременно живёт не больше `max` (дальше скрипт берёт
+/// самое старое), тело исчезает через `life` секунд.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Spawn3Entry {
+    pub max: usize,
+    pub life: f32,
+}
+
+impl Default for Spawn3Entry {
+    fn default() -> Self {
+        Self { max: 8, life: 6.0 }
+    }
+}
+
+/// Запас тел одного образца в списке предметов сцены (С.6г): `count` копий подряд с
+/// номера `first`, сразу за предметами файла.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpawnPool {
+    pub name: String,
+    /// Номер предмета-образца.
+    pub sample: usize,
+    pub first: usize,
+    pub count: usize,
+    pub life: f32,
 }
 
 /// Лента конвейера 3D.
@@ -142,24 +184,24 @@ impl Default for Hinge3Entry {
     }
 }
 
-/// Как нажимается кнопка 3D (9.17б).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum Button3Mode {
-    /// E — сигнал `Pressed`.
-    #[default]
-    Push,
-    /// E — `Pressed`, ещё раз E — `Released`.
-    Switch,
-    /// Нажимная плита: `Pressed`, когда на неё встали или положили тело, `Released`,
-    /// когда ушли.
-    Plate,
-}
+/// Как нажимается кнопка 3D (9.17б): те же слова, что на листе (шаг С.2). `Push` — E
+/// даёт `Pressed`; `Switch` — E по очереди `Pressed` и `Released`; `Plate` — нажимная
+/// плита. В объёме по умолчанию `Push`.
+pub type Button3Mode = reyvec_frame::ButtonMode;
 
 /// Кнопка 3D.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Button3Entry {
     pub mode: Button3Mode,
+}
+
+impl Default for Button3Entry {
+    fn default() -> Self {
+        Self {
+            mode: Button3Mode::Push,
+        }
+    }
 }
 
 /// Дверь 3D: насколько сдвигается открытая, за сколько секунд, открыта ли с начала.
@@ -181,34 +223,32 @@ impl Default for Door3Entry {
     }
 }
 
-/// Сигнал предмета 3D (9.17б): имена те же, что в 2D.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum Signal3 {
-    /// Кнопку нажали.
-    Pressed,
-    /// Кнопку отпустили (переключатель выключили, с плиты ушли).
-    Released,
-    /// Дверь открылась до конца.
-    Opened,
-    /// Дверь закрылась до конца.
-    Closed,
-}
+/// Сигнал предмета 3D (9.17б): те же слова, что в 2D (шаг С.0, `docs/world-merge.md`).
+/// В объёме пока бывают `Pressed`, `Released` (кнопка), `Opened`, `Closed` (дверь);
+/// остальные чтение файла не принимает.
+pub type Signal3 = reyvec_frame::Signal;
 
-/// Что провод делает с дверью, лентой или мотором.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub enum Wire3Action {
-    Open,
-    Close,
-    /// Открыть закрытую дверь, закрыть открытую; включить стоящую ленту или мотор,
-    /// выключить работающие.
-    Toggle,
-    /// Включить ленту или мотор (9.18).
-    Start,
-    /// Выключить ленту или мотор (9.18).
-    Stop,
-    /// Сигнал скрипту предмета (10.4): его `on_signal(me, имя сигнала, от кого)`.
-    Signal,
-}
+/// Что провод делает с дверью, лентой, мотором или скриптом: те же слова, что в 2D. В
+/// объёме пока бывают `Open`, `Close`, `Toggle`, `Start`, `Stop`, `Signal`.
+pub type Wire3Action = reyvec_frame::WireAction;
+
+/// Сигналы, которые в объёме бывают.
+const SIGNALS3: [Signal3; 4] = [
+    Signal3::Pressed,
+    Signal3::Released,
+    Signal3::Opened,
+    Signal3::Closed,
+];
+
+/// Действия проводов, которые в объёме бывают.
+const ACTIONS3: [Wire3Action; 6] = [
+    Wire3Action::Open,
+    Wire3Action::Close,
+    Wire3Action::Toggle,
+    Wire3Action::Start,
+    Wire3Action::Stop,
+    Wire3Action::Signal,
+];
 
 /// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -301,10 +341,45 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
     {
         return Err(format!("{label}: door: time больше нуля, by — числа"));
     }
+    for (i, l) in o.story.iter().enumerate() {
+        let here = format!("{label}: story, связь {}", i + 1);
+        if l.when.trim().is_empty() {
+            return Err(format!("{here}: пустое условие when"));
+        }
+        for a in std::iter::once(l.action).chain(l.otherwise) {
+            let ok = match a {
+                Wire3Action::Open | Wire3Action::Close => o.door.is_some(),
+                Wire3Action::Start | Wire3Action::Stop => o.belt.is_some() || o.motor.is_some(),
+                Wire3Action::Toggle => o.door.is_some() || o.belt.is_some() || o.motor.is_some(),
+                _ => false,
+            };
+            if !ok {
+                return Err(format!(
+                    "{here}: {a:?} — в объёме двери понимают Open, Close, Toggle; ленты и \
+                     моторы — Start, Stop, Toggle"
+                ));
+            }
+        }
+    }
     for w in &o.wires {
+        if !SIGNALS3.contains(&w.on) {
+            return Err(format!(
+                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed",
+                w.on
+            ));
+        }
+        // Провод за границу объёма (С.2, `лист/имя`): цель и её действия проверяет лист,
+        // когда придёт письмо.
+        let far = reyvec_frame::split_name(&w.to).0.is_some();
+        if !far && !ACTIONS3.contains(&w.action) {
+            return Err(format!(
+                "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal",
+                w.action
+            ));
+        }
         let from_ok = match w.on {
             Signal3::Pressed | Signal3::Released => o.button.is_some(),
-            Signal3::Opened | Signal3::Closed => o.door.is_some(),
+            _ => o.door.is_some(),
         };
         if !from_ok {
             let need = match w.on {
@@ -315,6 +390,12 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                 "{label}: провод на {:?}, а у предмета нет {need}",
                 w.on
             ));
+        }
+        if !(w.after.is_finite() && w.after >= 0.0) {
+            return Err(format!("{label}: провод: after не меньше нуля"));
+        }
+        if far {
+            continue;
         }
         let targets: Vec<&ObjectEntry> = all.iter().filter(|t| t.name == w.to).collect();
         match targets.as_slice() {
@@ -364,9 +445,6 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                 ));
             }
         }
-        if !(w.after.is_finite() && w.after >= 0.0) {
-            return Err(format!("{label}: провод: after не меньше нуля"));
-        }
     }
     Ok(())
 }
@@ -388,6 +466,11 @@ pub struct ObjectPlace {
 #[derive(Clone, Debug, Default)]
 pub struct SpaceMotion {
     pub places: Vec<ObjectPlace>,
+    /// Номера предметов файла, которые скрипт спрятал (С.6, `scene.hide`): кадр их не
+    /// рисует ([`SpaceFrame::remove_objects`]).
+    pub hidden: Vec<usize>,
+    /// Тряска камеры сейчас (С.6в, `scene.shake`): размах, м.
+    pub shake: f32,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
 }
@@ -710,6 +793,8 @@ pub struct SpaceScene {
     /// Номер материала шарика каждой лампы (если шарик есть).
     bulbs: Vec<Option<u32>>,
     objects: Vec<ObjectEntry>,
+    /// Запасы тел образцов (С.6г).
+    pools: Vec<SpawnPool>,
     object_materials: Vec<u32>,
     meshes: Vec<SceneMesh>,
     /// Заметки о чтении файла для журнала (например, у каких кусков моделей нет тени).
@@ -949,6 +1034,52 @@ impl SpaceScene {
                 .map_err(|e| format!("{label}: {e}"))?;
         }
         let model_files = resolver.files;
+        // Образцы (С.6г): копии образца встают в конец списка предметов — их видят и
+        // физика, и рисование; пока скрипт копию не бросил, она спрятана.
+        let mut pools: Vec<SpawnPool> = Vec::new();
+        for i in 0..file.objects.len() {
+            let o = &file.objects[i];
+            let Some(spawn) = o.spawn else { continue };
+            let label = object_label(o, i);
+            if o.name.is_empty() || o.body.is_none() {
+                return Err(format!(
+                    "{label}: образцу (spawn) нужны имя (name) и тело (body)"
+                ));
+            }
+            if o.button.is_some()
+                || o.door.is_some()
+                || o.belt.is_some()
+                || o.motor.is_some()
+                || o.hinge.is_some()
+                || o.script.is_some()
+                || !o.wires.is_empty()
+                || !o.story.is_empty()
+            {
+                return Err(format!(
+                    "{label}: образец (spawn) — просто тело: без кнопки, двери, ленты, мотора, шарнира, проводов и скрипта"
+                ));
+            }
+            if !(1..=64).contains(&spawn.max)
+                || !(spawn.life.is_finite() && (0.1..=3600.0).contains(&spawn.life))
+            {
+                return Err(format!(
+                    "{label}: spawn: max от 1 до 64, life от 0.1 до 3600 секунд"
+                ));
+            }
+            let mut copy = o.clone();
+            copy.name = String::new();
+            copy.spawn = None;
+            copy.props.clear();
+            copy.tags.clear();
+            pools.push(SpawnPool {
+                name: o.name.clone(),
+                sample: i,
+                first: file.objects.len(),
+                count: spawn.max,
+                life: spawn.life,
+            });
+            file.objects.extend(std::iter::repeat_n(copy, spawn.max));
+        }
         // Глина (М.9) — кирпичи в формах предметов: их картинки грузит видеокарта.
         let mut bricks: Vec<BrickRef> = Vec::new();
         for o in &file.objects {
@@ -1271,6 +1402,7 @@ impl SpaceScene {
             lamp_colors,
             bulbs,
             objects: file.objects,
+            pools,
             object_materials,
             meshes,
             notes,
@@ -1375,6 +1507,11 @@ impl SpaceScene {
     /// Предметы сцены, как в файле (формы моделей раскрыты).
     pub fn objects(&self) -> &[ObjectEntry] {
         &self.objects
+    }
+
+    /// Запасы тел образцов (С.6г): копии образцов в конце списка предметов.
+    pub fn spawn_pools(&self) -> &[SpawnPool] {
+        &self.pools
     }
 
     /// Есть ли в сцене предметы с телом физики (9.15) или кнопки и двери (9.17б).
@@ -1694,6 +1831,38 @@ fn ray_triangle(origin: Vec3, dir: Vec3, t: &[Vec3; 3]) -> Option<f32> {
 }
 
 impl SpaceFrame {
+    /// Убирает из кадра формы предметов с номерами `objects` (С.6: спрятанное
+    /// скриптом): ни глаз, ни тени их не видят. Звать сразу после
+    /// [`SpaceScene::frame_with`], пока формы идут в порядке предметов файла. Какие
+    /// формы убраны — в ответе (по старым номерам), чтобы тот, кто держит что-то на
+    /// каждую форму, убрал то же.
+    pub fn remove_objects(&mut self, objects: &[usize]) -> Vec<bool> {
+        let mut gone = vec![false; self.shapes.len()];
+        for &o in objects {
+            if let Some(g) = gone.get_mut(o) {
+                *g = true;
+            }
+        }
+        if !gone.iter().any(|&g| g) {
+            return gone;
+        }
+        if self.still.len() == self.shapes.len() + self.proxies.len() {
+            let mut i = 0;
+            self.still.retain(|_| {
+                i += 1;
+                !gone.get(i - 1).copied().unwrap_or(false)
+            });
+        } else {
+            self.still.clear();
+        }
+        let mut i = 0;
+        self.shapes.retain(|_| {
+            i += 1;
+            !gone[i - 1]
+        });
+        gone
+    }
+
     /// Формы с `hide[i] == true` глаз больше не видит (8.20б): их рисуют сетки, а тени и
     /// затенение в углах по-прежнему считаются по формам — они переходят в заменители
     /// (`proxies`, только тени). Флаги неподвижности переезжают вместе с ними.
@@ -2362,6 +2531,29 @@ mod tests {
 
     /// Спрятанные от глаза формы переходят в заменители вместе со своими флагами
     /// неподвижности; остальное — на месте и по порядку.
+    /// Спрятанное скриптом (С.6) уходит из кадра совсем, флаги — вместе с ним.
+    #[test]
+    fn removed_objects_leave_the_frame() {
+        let ball = |r: f32| Shape3::Sphere { radius: r };
+        let mut frame = SpaceFrame {
+            shapes: vec![ball(1.0), ball(2.0), ball(3.0)],
+            lamps: Vec::new(),
+            meshes: Vec::new(),
+            proxies: vec![ball(9.0)],
+            glows: Vec::new(),
+            still: vec![true, false, true, false],
+            terrain: None,
+            flow: None,
+        };
+        assert!(frame.remove_objects(&[]).iter().all(|g| !g));
+        assert_eq!(frame.shapes.len(), 3);
+        let gone = frame.remove_objects(&[1, 99]);
+        assert_eq!(gone, vec![false, true, false]);
+        assert_eq!(frame.shapes, vec![ball(1.0), ball(3.0)]);
+        assert_eq!(frame.proxies, vec![ball(9.0)]);
+        assert_eq!(frame.still, vec![true, true, false]);
+    }
+
     #[test]
     fn hidden_shapes_become_proxies() {
         let ball = |r: f32| Shape3::Sphere { radius: r };

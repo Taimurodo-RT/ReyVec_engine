@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 glam.workspace = true
 ron.workspace = true
+reyvec-frame.workspace = true
 reyvec-sdf.workspace = true
 reyvec-terrain.workspace = true
 serde.workspace = true

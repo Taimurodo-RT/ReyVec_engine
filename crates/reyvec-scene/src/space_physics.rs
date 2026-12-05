@@ -14,13 +14,11 @@
 //! он ничего не стоит. Предметы с движением из файла (bob, circle, spin) и полигональные
 //! модели (glTF) телам пока не мешают — они для физики пустое место.
 
-use glam::{EulerRot, Mat3, Quat, Vec3};
-use reyvec_game::debug_view::{DebugKind, DebugLines, Line3};
+use glam::{Mat3, Quat, Vec3};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::Shape3;
-use reyvec_sdf::shape_mesh::{MeshSettings, mesh_program};
-use reyvec_space::space_file::ObjectEntry;
-use reyvec_space::{Button3Mode, ObjectPlace, Signal3, SpaceScene, Wire3Action};
+use reyvec_sdf::shape_mesh::MeshSettings;
+use reyvec_space::{ObjectPlace, Signal3, SpaceScene, Wire3Action};
 
 /// Тяжесть, м/с².
 pub const GRAVITY: f32 = 9.81;
@@ -50,6 +48,11 @@ pub struct SpacePhysics {
     world: Physics3D,
     /// Предмет файла → его тело.
     bodies: Vec<(usize, BodyId3)>,
+    /// Предмет файла → его неподвижные части мира (у формы из простых частей их
+    /// несколько): по ним `scene.hide` убирает предмет из мира (С.6).
+    fixed_of: Vec<(usize, BodyId3)>,
+    /// Спрятан ли предмет скриптом (С.6), по номеру в файле.
+    hidden: Vec<bool>,
     /// Тело улеглось: рисование держит его неподвижным (9.16). По номеру в `bodies`.
     settled: Vec<bool>,
     /// Сколько раз набор улёгшихся менялся (столько пересборок готового у рисования).
@@ -65,9 +68,27 @@ pub struct SpacePhysics {
     /// Отложенные провода: сколько осталось секунд, куда, что сделать, от какой детали
     /// и на какой сигнал (для скрипта).
     pending: Vec<(f32, Target, Wire3Action, usize, Signal3)>,
+    /// Провода за границу объёма (С.2): часть мира и имя предмета в ней, по номеру в
+    /// [`Target::Far`].
+    far: Vec<(String, String)>,
+    /// Ящик объёма на почте частей мира (С.2); `None` — объём играет один.
+    mail: Option<crate::bridge::Mailbox>,
+    /// Связи деталей с сюжетом (С.2в).
+    story_links: Vec<parts::StoryLink3>,
+    /// Имена предметов файла по номеру (для сохранения, С.2г).
+    names: Vec<String>,
+    /// Свой сюжет (папка `story/` рядом со сценой или выше), когда объём играет без
+    /// листа. С листом объём берёт сюжет листа с почты.
+    own_story: Option<reyvec_script::SharedStory>,
     /// Скрипты Luau предметов (10.4); `None` — в сцене их нет.
     scripts: Option<scripts::ScriptSys>,
     events: Vec<Event3>,
+    /// Звуки из скриптов (С.6в, `scene.sound`), ещё не взятые программой.
+    cues: Vec<crate::GameEvent>,
+    /// Запасы тел образцов (С.6г) и возраст каждой копии, с (`None` — свободна).
+    pools: Vec<(reyvec_space::SpawnPool, Vec<Option<f32>>)>,
+    /// Тряска камеры из скрипта (С.6в): размах (м), на сколько секунд и сколько осталось.
+    shake: [f32; 3],
     /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
     flash: Vec<f32>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
@@ -87,262 +108,50 @@ pub struct SpacePhysics {
     /// Вода с волнами (10.19) — для плавучести (10.22) — и её часы, с.
     sea: Option<reyvec_terrain::Sea>,
     water_time: f32,
+    /// Лист в объёме (С.3): ему уходит сечение, и номер неподвижного мира, с которого
+    /// оно нарезано.
+    sheet: Option<SheetSide>,
 }
 
-/// Поворот `turn` (градусы вокруг X, Y, Z, как у формы: сначала X, потом Y, потом Z).
-fn quat(turn: [f32; 3]) -> Quat {
-    let [x, y, z] = turn.map(f32::to_radians);
-    Quat::from_euler(EulerRot::ZYX, z, y, x)
+/// Масса героя листа в объёме, кг (С.3в): ею он толкает тела 3D.
+pub const SHEET_HERO_MASS: f32 = 70.0;
+/// Толщина пластины героя листа в объёме (поперёк листа), м: тела, которые лист режет
+/// хоть краем, её задевают.
+pub const SHEET_PLATE_DEPTH: f32 = 0.6;
+/// На столько (м) пластина больше героя: упавшее на неё тело при ударе вдавливается на
+/// несколько сантиметров (касания Rapier мягкие), но в прямоугольник героя не входит и
+/// не сталкивает его. Цена — лежащее на герое висит над ним на 8 см (2 см листа).
+const SHEET_PLATE_MARGIN: f32 = 0.08;
+/// Дальше этого (м) за шаг пластина не едет, а переставляется.
+const SHEET_PLATE_JUMP: f32 = 0.5;
+
+/// Сторона объёма в связи с листом (С.3).
+struct SheetSide {
+    link: crate::SheetLink,
+    sheet: reyvec_frame::Sheet,
+    /// Номер неподвижного мира, с которого нарезано сечение.
+    version: u64,
+    /// Пластины героев листа (С.3в), по героям.
+    plates: Vec<(BodyId3, [f32; 3])>,
+    /// Кусок сечения → его тело (куда идут толчки героя).
+    bodies: std::collections::HashMap<u64, BodyId3>,
 }
 
-/// Обратно: кватернион в градусы `turn`.
-fn turn_of(q: Quat) -> [f32; 3] {
-    let (z, y, x) = q.to_euler(EulerRot::ZYX);
-    [x.to_degrees(), y.to_degrees(), z.to_degrees()]
-}
-
-fn xyzw(q: Quat) -> [f32; 4] {
-    [q.x, q.y, q.z, q.w]
-}
-
-/// Больше простых частей на предмет не раскладываем: дальше — сетка.
-const MAX_PIECES: usize = 256;
-
-/// Форма предмета, разложенная на простые формы физики: форма, где она внутри предмета
-/// и как повёрнута. `None` — в дереве есть то, что так не раскладывается (вычитание,
-/// плавное слияние, выдавливание, конус, масштаб…): тогда берётся сетка.
-///
-/// Зеркало (`Mirror`) отражает части: шар, коробка, цилиндр и капсула симметричны,
-/// поэтому отражённая часть — та же форма в отражённом месте с поворотом без отражения.
-/// Тор (обруч бочки) — цилиндр шириной в его внешний радиус и высотой в толщину.
-fn pieces(shape: &Shape3) -> Option<Vec<(Shape3D, Vec3, Quat)>> {
-    fn walk(s: &Shape3, m: Mat3, at: Vec3, out: &mut Vec<(Shape3D, Vec3, Quat)>) -> bool {
-        if out.len() > MAX_PIECES {
-            return false;
-        }
-        let leaf = match s {
-            Shape3::Paint { shape, .. } => return walk(shape, m, at, out),
-            Shape3::Move {
-                at: a,
-                turn,
-                scale,
-                shape,
-            } => {
-                if (scale - 1.0).abs() > 1e-4 {
-                    return false;
-                }
-                let r = reyvec_sdf::shape3d::rotation(*turn);
-                return walk(shape, m * r, at + m * Vec3::from(*a), out);
-            }
-            Shape3::Union { shapes, smooth } if *smooth == 0.0 => {
-                return shapes.iter().all(|c| walk(c, m, at, out));
-            }
-            Shape3::Mirror {
-                axis,
-                smooth,
-                shape,
-            } if *smooth == 0.0 => {
-                let flip = Mat3::from_cols(
-                    axis.reflect(Vec3::X),
-                    axis.reflect(Vec3::Y),
-                    axis.reflect(Vec3::Z),
-                );
-                return walk(shape, m, at, out) && walk(shape, m * flip, at, out);
-            }
-            Shape3::Repeat {
-                count,
-                step,
-                smooth,
-                shape,
-            } if *smooth == 0.0 => {
-                return (0..*count)
-                    .all(|k| walk(shape, m, at + m * (Vec3::from(*step) * k as f32), out));
-            }
-            Shape3::Sphere { radius } => Shape3D::Ball { r: *radius },
-            Shape3::Box { size, .. } => Shape3D::Cuboid {
-                half: size.map(|v| v * 0.5),
-            },
-            Shape3::Cylinder { height, radius, .. } => Shape3D::Cylinder {
-                half_height: height * 0.5,
-                r: *radius,
-            },
-            Shape3::Capsule { height, radius } => Shape3D::Capsule {
-                half_height: height * 0.5,
-                r: *radius,
-            },
-            Shape3::Torus { radius, thickness } => Shape3D::Cylinder {
-                half_height: *thickness,
-                r: radius + thickness,
-            },
-            _ => return false,
-        };
-        // Отражённая часть: убираем отражение по X — симметричная форма его не заметит.
-        let proper = if m.determinant() < 0.0 {
-            m * Mat3::from_diagonal(Vec3::new(-1.0, 1.0, 1.0))
-        } else {
-            m
-        };
-        out.push((leaf, at, Quat::from_mat3(&proper).normalize()));
-        true
-    }
-    let mut out = Vec::new();
-    (walk(shape, Mat3::IDENTITY, Vec3::ZERO, &mut out) && !out.is_empty()).then_some(out)
-}
-
-/// Сетка формы в её координатах: вершины и треугольники.
-fn mesh(shape: &Shape3) -> Result<(Vec<Vec3>, Vec<[u32; 3]>), String> {
-    let program = reyvec_sdf::shape3d::compile(shape).map_err(|e| e.to_string())?;
-    let m = mesh_program(&program, &COLLISION_MESH)
-        .ok_or_else(|| "у формы нет поверхности для сетки столкновений".to_string())?;
-    let triangles = m
-        .indices
-        .chunks_exact(3)
-        .map(|t| [t[0], t[1], t[2]])
-        .collect();
-    Ok((m.positions, triangles))
-}
-
-fn label(o: &ObjectEntry, i: usize) -> String {
-    if o.name.is_empty() {
-        format!("предмет {}", i + 1)
-    } else {
-        format!("предмет «{}»", o.name)
-    }
-}
-
-/// Форма подвижного тела (или тела логики) из формы предмета: простые части вместе,
-/// иначе выпуклая оболочка сетки. Сдвиг и поворот формы в теле.
-fn body_shape(shape: &Shape3) -> Result<(Shape3D, Vec3, Quat), String> {
-    Ok(match pieces(shape) {
-        Some(mut p) if p.len() == 1 => p.remove(0),
-        Some(p) => (
-            Shape3D::Compound(
-                p.into_iter()
-                    .map(|(s, a, r)| (s, a.to_array(), xyzw(r)))
-                    .collect(),
-            ),
-            Vec3::ZERO,
-            Quat::IDENTITY,
-        ),
-        None => {
-            let (points, _) = mesh(shape)?;
-            let step = points.len().div_ceil(HULL_POINTS).max(1);
-            let hull = points.iter().step_by(step).map(|p| p.to_array()).collect();
-            (Shape3D::Convex(hull), Vec3::ZERO, Quat::IDENTITY)
-        }
-    })
-}
+#[path = "space_parts.rs"]
+mod parts;
+#[path = "space_shapes.rs"]
+mod shapes;
 
 #[path = "space_scripts.rs"]
 mod scripts;
 
-/// Куда идёт провод: к детали (номер в `parts`) или к скрипту предмета (номер в
-/// списке скриптов, 10.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
-    Part(usize),
-    Script(usize),
-}
+#[path = "space_save.rs"]
+mod save;
+pub use save::{Body3State, Part3State, SpaceSave};
 
-/// Кнопка или дверь 3D (9.17б).
-#[derive(Clone, Debug)]
-enum PartKind {
-    Button {
-        mode: Button3Mode,
-        pressed: bool,
-    },
-    Door {
-        home: Vec3,
-        by: Vec3,
-        time: f32,
-        /// Насколько открыта: 0 — закрыта, 1 — открыта.
-        amount: f32,
-        /// Куда едет: открываться или закрываться.
-        opening: bool,
-    },
-    /// Лента (9.18): скорость груза, когда включена.
-    Belt {
-        velocity: Vec3,
-        on: bool,
-    },
-    /// Мотор (9.18): где стоит, градусы в секунду и нынешний поворот.
-    Motor {
-        home: Vec3,
-        spin: Vec3,
-        turn: Vec3,
-        on: bool,
-    },
-}
-
-/// Предмет-деталь логики: номер предмета, тело, что это.
-#[derive(Clone, Debug)]
-struct Part {
-    object: usize,
-    name: String,
-    turn: [f32; 3],
-    id: BodyId3,
-    kind: PartKind,
-}
-
-impl Part {
-    /// Место и поворот для кадра — у тех, кто двигается (дверь, мотор).
-    fn place(&self) -> Option<(Vec3, [f32; 3])> {
-        match self.kind {
-            PartKind::Door {
-                home, by, amount, ..
-            } => Some((home + by * amount, self.turn)),
-            PartKind::Motor { home, turn, .. } => Some((home, turn.to_array())),
-            PartKind::Button { .. } | PartKind::Belt { .. } => None,
-        }
-    }
-
-    /// Состояние для подписи отладочного показа.
-    fn state(&self) -> &'static str {
-        match self.kind {
-            PartKind::Button { pressed: true, .. } => "нажата",
-            PartKind::Button { .. } => "отпущена",
-            PartKind::Door { amount, .. } if amount >= 1.0 => "открыта",
-            PartKind::Door { amount, .. } if amount <= 0.0 => "закрыта",
-            PartKind::Door { opening: true, .. } => "открывается",
-            PartKind::Door { .. } => "закрывается",
-            PartKind::Belt { on: true, .. } => "едет",
-            PartKind::Belt { .. } => "стоит",
-            PartKind::Motor { on: true, .. } => "крутится",
-            PartKind::Motor { .. } => "стоит",
-        }
-    }
-
-    fn moving(&self) -> bool {
-        match self.kind {
-            PartKind::Door {
-                amount, opening, ..
-            } => (opening && amount < 1.0) || (!opening && amount > 0.0),
-            PartKind::Motor { spin, on, .. } => on && spin != Vec3::ZERO,
-            PartKind::Button { .. } | PartKind::Belt { .. } => false,
-        }
-    }
-}
-
-/// Сигнал детали логики 3D: имя предмета и что случилось (для подсказок и проверок).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Event3 {
-    pub name: String,
-    pub signal: Signal3,
-}
-
-/// Сколько секунд провод светится после сигнала в отладочном показе (9.19).
-pub const WIRE_FLASH: f32 = 1.0;
-
-/// Отладочный показ сцены «3D» (9.19): отрезки физики и проводов, подписи деталей.
-#[derive(Clone, Debug, Default)]
-pub struct SpaceDebug {
-    pub lines: DebugLines<Line3>,
-    /// Над деталью логики: где (м) и что написать — имя и состояние.
-    pub labels: Vec<([f32; 3], String)>,
-}
-
-/// Как далеко дотягивается E (9.17б), м от глаз.
-pub const REACH: f32 = 2.5;
+pub use parts::{Event3, REACH, SpaceDebug, WIRE_FLASH};
+use parts::{Part, PartKind, Target};
+use shapes::*;
 
 /// Вода в точке: текущая (10.20), иначе с волнами (10.19) в момент `time`.
 fn water_at(
@@ -384,9 +193,17 @@ impl SpacePhysics {
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
+            far: Vec::new(),
+            mail: None,
+            story_links: Vec::new(),
+            names: scene.objects().iter().map(|o| o.name.clone()).collect(),
+            own_story: None,
             scripts: None,
             flash: Vec::new(),
             events: Vec::new(),
+            cues: Vec::new(),
+            pools: Vec::new(),
+            shake: [0.0; 3],
             fixed: 0,
             meshes: 0,
             ground_keys: Vec::new(),
@@ -397,6 +214,9 @@ impl SpacePhysics {
             flow_steps: 0,
             sea: scene.terrain_rays().and_then(|r| r.sea()),
             water_time: 0.0,
+            sheet: None,
+            fixed_of: Vec::new(),
+            hidden: vec![false; scene.objects().len()],
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -492,7 +312,7 @@ impl SpacePhysics {
                 // Плоскость в месте предмета: нормаль поворачивается, точка на ней сдвигается.
                 let n = (rot * Vec3::from(normal)).normalize_or(Vec3::Y);
                 let offset = offset + n.dot(at);
-                out.world.add_fixed(
+                let id = out.world.add_fixed(
                     &Shape3D::Plane {
                         normal: n.to_array(),
                         offset,
@@ -500,15 +320,18 @@ impl SpacePhysics {
                     [0.0; 3],
                     xyzw(Quat::IDENTITY),
                 )?;
+                out.fixed_of.push((i, id));
                 out.fixed += 1;
                 continue;
             }
             if let Some(parts) = pieces(&o.shape) {
                 for (shape, local_at, local_rot) in parts {
                     let world_at = at + rot * local_at;
-                    out.world
+                    let id = out
+                        .world
                         .add_fixed(&shape, world_at.to_array(), xyzw(rot * local_rot))
                         .map_err(here)?;
+                    out.fixed_of.push((i, id));
                     out.fixed += 1;
                 }
                 continue;
@@ -516,7 +339,8 @@ impl SpacePhysics {
             let (points, triangles) = mesh(&o.shape).map_err(here)?;
             let m = Mat3::from_quat(rot);
             let vertices = points.iter().map(|p| (at + m * *p).to_array()).collect();
-            out.world
+            let id = out
+                .world
                 .add_fixed(
                     &Shape3D::Mesh {
                         vertices,
@@ -526,6 +350,7 @@ impl SpacePhysics {
                     xyzw(Quat::IDENTITY),
                 )
                 .map_err(here)?;
+            out.fixed_of.push((i, id));
             out.fixed += 1;
             out.meshes += 1;
         }
@@ -544,11 +369,17 @@ impl SpacePhysics {
                 out.flow = Some(flow);
             }
         }
+        out.hide_pools(scene);
         out.scripts = scripts::ScriptSys::new(scene, &out);
+        out.load_story(scene);
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
         for (k, part) in out.parts.iter().enumerate() {
             for w in &scene.objects()[part.object].wires {
-                let target = if w.action == Wire3Action::Signal {
+                let target = if let (Some(sheet), name) = reyvec_frame::split_name(&w.to) {
+                    // За границу объёма (С.2): цель найдёт та часть мира.
+                    out.far.push((sheet.to_owned(), name.to_owned()));
+                    Some(Target::Far(out.far.len() - 1))
+                } else if w.action == Wire3Action::Signal {
                     out.scripts
                         .as_ref()
                         .and_then(|s| s.by_name(&w.to))
@@ -565,230 +396,6 @@ impl SpacePhysics {
             }
         }
         Ok(out)
-    }
-
-    /// Логика кадра (9.17б): плиты, отложенные провода, двери.
-    fn logic(&mut self, dt: f32) {
-        for f in &mut self.flash {
-            *f = (*f - dt).max(0.0);
-        }
-        for k in 0..self.parts.len() {
-            if let PartKind::Button {
-                mode: Button3Mode::Plate,
-                pressed,
-            } = self.parts[k].kind
-            {
-                let on = self.world.anything_on(self.parts[k].id);
-                if on != pressed {
-                    self.parts[k].kind = PartKind::Button {
-                        mode: Button3Mode::Plate,
-                        pressed: on,
-                    };
-                    self.signal(
-                        k,
-                        if on {
-                            Signal3::Pressed
-                        } else {
-                            Signal3::Released
-                        },
-                    );
-                }
-            }
-        }
-        let mut due = Vec::new();
-        self.pending
-            .retain_mut(|(left, target, action, from, signal)| {
-                *left -= dt;
-                if *left <= 0.0 {
-                    due.push((*target, *action, *from, *signal));
-                    false
-                } else {
-                    true
-                }
-            });
-        for (target, action, from, signal) in due {
-            self.act(target, action, from, signal);
-        }
-        for part in &mut self.parts {
-            if let PartKind::Motor {
-                home,
-                spin,
-                turn,
-                on: true,
-            } = &mut part.kind
-                && *spin != Vec3::ZERO
-            {
-                // Градусы держим в пределах круга: за долгую игру не растут.
-                *turn = (*turn + *spin * dt).map(|a| a.rem_euclid(360.0));
-                let (at, t) = (*home, *turn);
-                self.world
-                    .move_kinematic_turned(part.id, at.to_array(), xyzw(quat(t.to_array())));
-            }
-        }
-        for k in 0..self.parts.len() {
-            let part = &mut self.parts[k];
-            let PartKind::Door {
-                time,
-                amount,
-                opening,
-                ..
-            } = &mut part.kind
-            else {
-                continue;
-            };
-            let was = *amount;
-            let step = dt / time.max(1e-3);
-            *amount = if *opening {
-                (*amount + step).min(1.0)
-            } else {
-                (*amount - step).max(0.0)
-            };
-            if *amount == was {
-                continue;
-            }
-            let done = match (*opening, *amount) {
-                (true, a) if a >= 1.0 => Some(Signal3::Opened),
-                (false, a) if a <= 0.0 => Some(Signal3::Closed),
-                _ => None,
-            };
-            if let Some((at, _)) = part.place() {
-                let id = part.id;
-                self.world.move_kinematic(id, at.to_array());
-            }
-            if let Some(signal) = done {
-                self.signal(k, signal);
-            }
-        }
-        self.run_scripts(dt);
-    }
-
-    /// Деталь `k` подала сигнал: провода с него.
-    fn signal(&mut self, k: usize, signal: Signal3) {
-        self.events.push(Event3 {
-            name: self.parts[k].name.clone(),
-            signal,
-        });
-        self.flash.resize(self.wires.len(), 0.0);
-        let wires: Vec<_> = self
-            .wires
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| w.0 == k && w.1 == signal)
-            .map(|(n, w)| (n, w.2, w.3, w.4))
-            .collect();
-        for (n, target, action, after) in wires {
-            self.flash[n] = WIRE_FLASH;
-            if after > 0.0 {
-                self.pending.push((after, target, action, k, signal));
-            } else {
-                self.act(target, action, k, signal);
-            }
-        }
-    }
-
-    /// Провод делает `action` с деталью или скриптом `target`.
-    fn act(&mut self, target: Target, action: Wire3Action, from: usize, signal: Signal3) {
-        let target = match target {
-            Target::Part(k) => k,
-            Target::Script(k) => {
-                let from = self.parts[from].name.clone();
-                if let Some(s) = self.scripts.as_mut() {
-                    s.send(k, &format!("{signal:?}"), &from);
-                }
-                return;
-            }
-        };
-        let id = self.parts[target].id;
-        let switch = |on: bool| match action {
-            Wire3Action::Open | Wire3Action::Start => true,
-            Wire3Action::Close | Wire3Action::Stop => false,
-            Wire3Action::Toggle | Wire3Action::Signal => !on,
-        };
-        match &mut self.parts[target].kind {
-            PartKind::Door { opening, .. } => *opening = switch(*opening),
-            PartKind::Belt { velocity, on } => {
-                *on = switch(*on);
-                let v = if *on { *velocity } else { Vec3::ZERO };
-                self.world.set_belt(id, v.to_array());
-            }
-            PartKind::Motor { on, .. } => *on = switch(*on),
-            PartKind::Button { .. } => {}
-        }
-    }
-
-    /// E (9.17б): нажать кнопку, на которую смотрят глаза `eye` по `dir`, не дальше
-    /// [`REACH`]. Возвращает имя нажатой кнопки; плиту рукой не нажать.
-    pub fn press(&mut self, eye: [f32; 3], dir: [f32; 3]) -> Option<String> {
-        let (id, _) = self.world.cast_ray(eye, dir, REACH)?;
-        let k = self.parts.iter().position(|p| p.id == id)?;
-        let PartKind::Button { mode, pressed } = self.parts[k].kind else {
-            return None;
-        };
-        let signal = match mode {
-            Button3Mode::Plate => return None,
-            Button3Mode::Push => Signal3::Pressed,
-            Button3Mode::Switch if pressed => Signal3::Released,
-            Button3Mode::Switch => Signal3::Pressed,
-        };
-        if mode == Button3Mode::Switch {
-            self.parts[k].kind = PartKind::Button {
-                mode,
-                pressed: !pressed,
-            };
-        }
-        self.signal(k, signal);
-        Some(self.parts[k].name.clone())
-    }
-
-    /// Отладочный показ (9.19): формы тел ближе `radius` к `eye`, касания, человечек,
-    /// провода логики (только что сработавший светится [`WIRE_FLASH`] секунд) и
-    /// подписи деталей с их состоянием.
-    pub fn debug_view(&self, eye: [f32; 3], radius: f32) -> SpaceDebug {
-        let mut lines = self.world.debug_lines(eye, radius);
-        let at = |k: usize| self.world.place(self.parts[k].id).map(|(p, _)| p);
-        for (n, w) in self.wires.iter().enumerate() {
-            let to = match w.2 {
-                Target::Part(k) => at(k),
-                Target::Script(k) => self.scripts.as_ref().and_then(|s| {
-                    let object = s.object_of(k)?;
-                    Some(self.object_now(object).0.to_array())
-                }),
-            };
-            let (Some(a), Some(b)) = (at(w.0), to) else {
-                continue;
-            };
-            let live = self.flash.get(n).is_some_and(|&f| f > 0.0);
-            lines.lines.push(Line3 {
-                a,
-                b,
-                kind: if live {
-                    DebugKind::WireLive
-                } else {
-                    DebugKind::Wire
-                },
-            });
-        }
-        let labels = self
-            .parts
-            .iter()
-            .enumerate()
-            .filter_map(|(k, p)| {
-                let a = at(k)?;
-                let near = Vec3::from_array(a).distance(Vec3::from_array(eye)) <= radius;
-                near.then(|| {
-                    (
-                        [a[0], a[1] + 0.25, a[2]],
-                        format!("{}: {}", p.name, p.state()),
-                    )
-                })
-            })
-            .collect();
-        SpaceDebug { lines, labels }
-    }
-
-    /// Сигналы деталей с прошлого вызова.
-    pub fn take_events(&mut self) -> Vec<Event3> {
-        std::mem::take(&mut self.events)
     }
 
     /// Кусок земли (cx, cz) заново по карте (10.16; правка земли перестраивает только
@@ -853,6 +460,7 @@ impl SpacePhysics {
             f.set_ground(&map);
         }
         self.terrain = Some(map);
+        self.publish_sheet(false);
         out
     }
 
@@ -934,10 +542,99 @@ impl SpacePhysics {
         Some(([feet[0], feet[1] + EYE_HEIGHT, feet[2]], grounded))
     }
 
+    /// Лист стоит в объёме (С.3): сечение мира уходит ему сейчас и после каждого шага.
+    pub fn set_sheet(&mut self, link: Option<crate::SheetLink>) {
+        self.sheet = link.map(|link| SheetSide {
+            sheet: link.sheet(),
+            link,
+            version: u64::MAX,
+            plates: Vec::new(),
+            bodies: std::collections::HashMap::new(),
+        });
+        self.publish_sheet(true);
+    }
+
+    /// Сечение листом: тела — если `moved`, неподвижное — если оно поменялось.
+    fn publish_sheet(&mut self, moved: bool) {
+        let Some(side) = &mut self.sheet else {
+            return;
+        };
+        let now = self.world.still_version();
+        if side.version != now {
+            side.version = now;
+            side.link.set_still(self.world.section_still(&side.sheet));
+        }
+        if moved {
+            let pieces = self.world.section_moving(&side.sheet);
+            side.bodies = pieces
+                .iter()
+                .filter_map(|p| Some((p.key, p.body?)))
+                .collect();
+            side.link.set_moving(pieces);
+        }
+    }
+
+    /// Что лист сделал с объёмом (С.3в): герои встают пластинами, их толчки разгоняют
+    /// тела вдоль листа.
+    fn sheet_input(&mut self) {
+        let Some(side) = &mut self.sheet else {
+            return;
+        };
+        let input = side.link.take_input();
+        let place = side.sheet.place();
+        let rot = place.rotation();
+        let scale = side.sheet.scale;
+        let turn = [rot.x, rot.y, rot.z, rot.w];
+        let center = |b: &reyvec_game::Aabb| {
+            let c = b.center();
+            side.sheet
+                .to_space(glam::Vec2::new(c[0] as f32, c[1] as f32), 0.0)
+                .to_array()
+        };
+        while side.plates.len() < input.heroes.len() {
+            let b = input.heroes[side.plates.len()];
+            let half = [
+                (b.max[0] - b.min[0]) as f32 * 0.5 * scale + SHEET_PLATE_MARGIN,
+                (b.max[1] - b.min[1]) as f32 * 0.5 * scale + SHEET_PLATE_MARGIN,
+                SHEET_PLATE_DEPTH * 0.5,
+            ];
+            let at = center(&b);
+            side.plates.push((self.world.add_plate(half, at, turn), at));
+        }
+        for (k, (plate, last)) in side.plates.iter_mut().enumerate() {
+            // Героя больше нет — пластина уходит далеко вниз.
+            let at = input.heroes.get(k).map_or([0.0, -1.0e4, 0.0], &center);
+            let jump = glam::Vec3::from(at).distance(glam::Vec3::from(*last));
+            if jump > SHEET_PLATE_JUMP {
+                // Герой появился на новом месте (возрождение): без удара по пути.
+                self.world.teleport_kinematic(*plate, at, turn);
+            } else {
+                self.world.move_kinematic_turned(*plate, at, turn);
+            }
+            *last = at;
+        }
+        let along = (rot * glam::Vec3::X).to_array();
+        for (key, speed) in input.pushes {
+            if let Some(&body) = side.bodies.get(&key) {
+                self.world.push_along(
+                    body,
+                    along,
+                    speed as f32 * scale,
+                    SHEET_HERO_MASS,
+                    6.0 * scale,
+                    reyvec_game::physics3d::STEP,
+                );
+            }
+        }
+    }
+
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
+        self.age_spawned(dt);
+        self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);
         self.water_step(dt);
+        self.sheet_input();
         let before = self.world.steps();
         let n = self.world.advance(dt);
         self.settle(before / SETTLE_STEPS != self.world.steps() / SETTLE_STEPS);
@@ -951,6 +648,7 @@ impl SpacePhysics {
                 self.flow_surface = Some(f.surface());
             }
         }
+        self.publish_sheet(n > 0);
         n
     }
 
@@ -969,6 +667,123 @@ impl SpacePhysics {
             self.settled[k] = now;
         }
         self.changes += u64::from(changed);
+    }
+
+    /// Спрятать предмет `object` (номер в файле) или показать снова (С.6, `scene.hide` и
+    /// `scene.show`): спрятанный не рисуется и ни с чем не сталкивается — ни как тело,
+    /// ни как деталь, ни как стена. Его логика (дверь, кнопка, скрипт) идёт дальше.
+    pub fn set_hidden(&mut self, object: usize, hidden: bool) {
+        let Some(slot) = self.hidden.get_mut(object) else {
+            return;
+        };
+        if *slot == hidden {
+            return;
+        }
+        *slot = hidden;
+        let ids = self
+            .bodies
+            .iter()
+            .chain(&self.fixed_of)
+            .filter(|(o, _)| *o == object)
+            .map(|&(_, id)| id)
+            .chain(
+                self.parts
+                    .iter()
+                    .filter(|p| p.object == object)
+                    .map(|p| p.id),
+            )
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.world.set_enabled(id, !hidden);
+        }
+    }
+
+    /// Образцы (С.6г): сам образец и его копии спрятаны, пока скрипт их не бросит.
+    fn hide_pools(&mut self, scene: &SpaceScene) {
+        for pool in scene.spawn_pools() {
+            self.set_hidden(pool.sample, true);
+            for k in 0..pool.count {
+                self.set_hidden(pool.first + k, true);
+            }
+            self.pools.push((pool.clone(), vec![None; pool.count]));
+        }
+    }
+
+    /// `scene.spawn` в объёме (С.6г): свободная копия образца `name` (нет свободной —
+    /// самая старая) встаёт в `at` со скоростью `vel`. `false` — нет такого образца.
+    pub fn spawn(&mut self, name: &str, at: [f32; 3], vel: [f32; 3]) -> bool {
+        let Some(p) = self.pools.iter().position(|(pool, _)| pool.name == name) else {
+            return false;
+        };
+        let ages = &self.pools[p].1;
+        let k = ages.iter().position(Option::is_none).unwrap_or_else(|| {
+            let mut oldest = 0;
+            for (i, age) in ages.iter().enumerate() {
+                if age > &ages[oldest] {
+                    oldest = i;
+                }
+            }
+            oldest
+        });
+        let object = self.pools[p].0.first + k;
+        self.pools[p].1[k] = Some(0.0);
+        self.set_hidden(object, false);
+        if let Some(&(_, id)) = self.bodies.iter().find(|(o, _)| *o == object) {
+            self.world
+                .set_body(id, at, [0.0, 0.0, 0.0, 1.0], vel, [0.0; 3]);
+        }
+        true
+    }
+
+    /// После загрузки сохранения (С.6г): видимые копии образцов живут свой срок заново,
+    /// спрятанные свободны.
+    pub(super) fn sync_pools(&mut self) {
+        for p in 0..self.pools.len() {
+            for k in 0..self.pools[p].1.len() {
+                let shown = !self.is_hidden(self.pools[p].0.first + k);
+                self.pools[p].1[k] = shown.then_some(0.0);
+            }
+        }
+    }
+
+    /// Брошенные тела стареют и исчезают через `life` секунд образца.
+    fn age_spawned(&mut self, dt: f32) {
+        let mut gone = Vec::new();
+        for (pool, ages) in &mut self.pools {
+            for (k, slot) in ages.iter_mut().enumerate() {
+                if let Some(age) = slot {
+                    *age += dt;
+                    if *age >= pool.life {
+                        *slot = None;
+                        gone.push(pool.first + k);
+                    }
+                }
+            }
+        }
+        for object in gone {
+            self.set_hidden(object, true);
+        }
+    }
+
+    /// Спрятан ли предмет `object`.
+    pub fn is_hidden(&self, object: usize) -> bool {
+        self.hidden.get(object).copied().unwrap_or(false)
+    }
+
+    /// Тряска камеры сейчас (С.6в): размах в метрах, затухает к концу срока.
+    pub fn shake(&self) -> f32 {
+        let [power, time, left] = self.shake;
+        if time > 0.0 { power * left / time } else { 0.0 }
+    }
+
+    /// Звуки из скриптов с прошлого вызова (С.6в).
+    pub fn take_cues(&mut self) -> Vec<crate::GameEvent> {
+        std::mem::take(&mut self.cues)
+    }
+
+    /// Номера спрятанных предметов — для кадра ([`reyvec_space::SpaceMotion::hidden`]).
+    pub fn hidden(&self) -> Vec<usize> {
+        (0..self.hidden.len()).filter(|&i| self.hidden[i]).collect()
     }
 
     /// Где сейчас предметы с телом — для [`SpaceScene::frame_with`].
@@ -1051,974 +866,5 @@ pub struct SpacePhysicsStats {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use reyvec_space::ObjectPlace;
-
-    fn scene(objects: &str) -> SpaceScene {
-        let text = format!(
-            r#"(format: "reyvec-space", version: 1,
-                materials: [(name: "м", color: (0.5, 0.5, 0.5))],
-                objects: [
-                    (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
-                    {objects}
-                ])"#
-        );
-        SpaceScene::parse(&text).unwrap()
-    }
-
-    fn run(p: &mut SpacePhysics, seconds: f32) {
-        for _ in 0..(seconds * 60.0) as usize {
-            p.advance(1.0 / 60.0);
-        }
-    }
-
-    #[test]
-    fn turn_survives_the_round_trip() {
-        for turn in [[10.0, 20.0, 30.0], [0.0, 90.0, 0.0], [-45.0, 0.0, 170.0]] {
-            let back = turn_of(quat(turn));
-            let a = quat(turn);
-            let b = quat(back);
-            assert!(a.dot(b).abs() > 0.9999, "{turn:?} → {back:?}");
-            // Тот же поворот, что у формы.
-            let m = reyvec_sdf::shape3d::rotation(turn);
-            let v = Vec3::new(0.3, -0.7, 0.2);
-            assert!((m * v - a * v).length() < 1e-5);
-        }
-    }
-
-    #[test]
-    fn scene_without_bodies_has_no_physics() {
-        let s = scene(
-            r#"(name: "куб", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (1.0, 1.0, 1.0)))"#,
-        );
-        assert!(SpacePhysics::new(&s).unwrap().is_none());
-    }
-
-    #[test]
-    fn box_falls_on_a_table_and_ball_rolls_off_a_slope() {
-        let s = scene(
-            r#"(name: "стол", material: "м", at: (0.0, 0.5, 0.0), shape: Box(size: (1.0, 0.1, 1.0))),
-               (name: "ящик", material: "м", at: (0.0, 2.0, 0.0), turn: (0.0, 30.0, 0.0),
-                   shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
-               (name: "горка", material: "м", at: (3.0, 0.5, 0.0), turn: (0.0, 0.0, 20.0),
-                   shape: Box(size: (2.0, 0.1, 1.0))),
-               (name: "шар", material: "м", at: (3.4, 1.2, 0.0), shape: Sphere(radius: 0.1),
-                   body: (density: 1000.0, bounce: 0.0))"#,
-        );
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        assert_eq!(p.stats().bodies, 2);
-        assert_eq!(p.stats().fixed, 3);
-        assert_eq!(p.stats().meshes, 0);
-        run(&mut p, 3.0);
-        let places = p.places();
-        let crate_place = places.iter().find(|q| q.object == 2).unwrap();
-        // На столе: верх стола 0,55, половина ящика 0,15.
-        assert!((crate_place.at[1] - 0.7).abs() < 0.02, "{crate_place:?}");
-        assert!(
-            (crate_place.turn[1] - 30.0).abs() < 1.0,
-            "лёг ровно: {crate_place:?}"
-        );
-        // Шар скатился по горке влево и лежит на полу.
-        let ball = places.iter().find(|q| q.object == 4).unwrap();
-        assert!(ball.at[0] < 2.2, "{ball:?}");
-        assert!(ball.at[1] < 0.2, "{ball:?}");
-        // Кадр рисует их на новых местах; пока тело не улеглось, оно движущееся.
-        let mut moving = places.clone();
-        for q in &mut moving {
-            q.still = false;
-        }
-        let frame = s.frame_with(3.0, &moving);
-        assert!(!frame.still[2] && !frame.still[4] && frame.still[1]);
-        let frame = s.frame_with(3.0, &places);
-        assert_eq!(frame.shapes[2], s.frame_with(3.0, &moving).shapes[2]);
-    }
-
-    #[test]
-    fn model_shapes_become_hulls_and_meshes() {
-        // Труба — выдавленный круг с дыркой: сложная форма, у тела — оболочка, у
-        // неподвижного — сетка.
-        let ring = r#"Subtract(base: Cylinder(height: 0.2, radius: 0.3), cut: [Cylinder(height: 0.4, radius: 0.2)])"#;
-        let s = scene(&format!(
-            r#"(name: "кольцо внизу", material: "м", at: (0.0, 0.1, 0.0), shape: {ring}),
-               (name: "кольцо сверху", material: "м", at: (0.0, 1.0, 0.0), shape: {ring}, body: ())"#
-        ));
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        assert_eq!(p.stats().meshes, 1);
-        run(&mut p, 3.0);
-        let top = p.places()[0];
-        // Оболочка верхнего кольца — сплошной диск: ложится на нижнее кольцо (верх 0,2).
-        assert!((top.at[1] - 0.3).abs() < 0.03, "{top:?}");
-        assert_eq!(p.stats().awake, 0, "уснули");
-    }
-
-    #[test]
-    fn warehouse_rack_splits_into_simple_parts() {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../scenes/3d/warehouse.ron"
-        ))
-        .unwrap();
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let rack = &s.objects()[1].shape;
-        let parts = pieces(rack).expect("стеллаж раскладывается");
-        assert_eq!(parts.len(), 59, "деталей стеллажа");
-        // Зеркальные стойки: четыре по углам, на ±0,95 и ±0,27.
-        let posts: Vec<Vec3> = parts
-            .iter()
-            .filter(|(s, _, _)| matches!(s, Shape3D::Cuboid { half } if half[1] > 1.0))
-            .map(|p| p.1)
-            .collect();
-        assert_eq!(posts.len(), 4);
-        for p in posts {
-            assert!(
-                (p.x.abs() - 0.95).abs() < 1e-4 && (p.z.abs() - 0.27).abs() < 1e-4,
-                "{p}"
-            );
-        }
-    }
-
-    #[test]
-    fn crate_lands_on_the_model_rack_shelf() {
-        // Стеллаж модели — неподвижный, из простых частей; ящик падает на его верх.
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = r#"(format: "reyvec-space", version: 1,
-            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
-            objects: [
-                (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
-                (name: "стеллаж", material: "м", shape: Use(model: "склад/стеллаж")),
-                (name: "ящик", material: "м", at: (0.2, 2.6, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
-            ])"#;
-        let s = SpaceScene::parse_in(text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        assert_eq!(p.stats().meshes, 0);
-        assert_eq!(p.stats().fixed, 60);
-        run(&mut p, 2.0);
-        let at = p.places()[0].at;
-        // На верхней полке стоят ящики модели: верх 2,29 + 0,17 = 2,46; половина
-        // нашего ящика 0,15.
-        assert!((at[1] - 2.61).abs() < 0.02, "{at:?}");
-    }
-
-    /// Сцена склада с физикой: на полках стоит, от взрыва падает (проверка 9.15).
-    #[test]
-    fn warehouse_crates_stay_on_shelves_until_the_blast() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        let st = p.stats();
-        assert_eq!(st.bodies, 36);
-        assert_eq!(st.meshes, 0);
-        eprintln!("неподвижных частей: {}", st.fixed);
-        let start = p.places();
-        run(&mut p, 3.0);
-        let rested = p.places();
-        for (a, b) in start.iter().zip(&rested) {
-            let d = Vec3::from(a.at).distance(Vec3::from(b.at));
-            assert!(d < 0.05, "предмет {} уехал на {d}: {a:?} → {b:?}", a.object);
-        }
-        assert_eq!(p.stats().awake, 0, "всё уснуло на полках");
-        // Взрыв перед первым стеллажом на высоте второй полки, как Y в песочнице.
-        let hit = p.blast([-1.1, 1.3, -0.4], 2.0, 8.0);
-        assert!(hit >= 10, "{hit}");
-        run(&mut p, 4.0);
-        // Упал: на пол или на полку ниже (на 0,3 м и больше).
-        let fallen = p
-            .places()
-            .iter()
-            .zip(&rested)
-            .filter(|(now, was)| was.at[1] - now.at[1] > 0.3)
-            .count();
-        assert!(fallen >= 8, "со стеллажа упало {fallen}");
-        eprintln!("упало {fallen}, шаг {:.3} мс", p.stats().step_ms);
-    }
-
-    /// 9.16: улёгшиеся тела кадр считает неподвижными, задетые взрывом — сразу
-    /// движущимися; засыпают они пачками, и рисованию не приходится пересобирать
-    /// готовое каждый кадр.
-    #[test]
-    fn warehouse_bodies_settle_into_the_still_world_in_batches() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        let body_objects: Vec<usize> = p.bodies.iter().map(|&(o, _)| o).collect();
-        let still_bodies = |p: &SpacePhysics, time: f32| {
-            let frame = s.frame_with(time, &p.places());
-            body_objects.iter().filter(|&&o| frame.still[o]).count()
-        };
-        assert_eq!(still_bodies(&p, 0.0), 0, "в начале все движутся");
-        run(&mut p, 3.0);
-        assert_eq!(p.stats().settled, 36);
-        assert_eq!(still_bodies(&p, 3.0), 36, "улеглись — в неподвижном");
-        let before = p.stats().changes;
-        assert!(before <= 6, "в начале легли за {before} пересборок");
-        let hit = p.blast([-1.1, 1.3, -0.4], 2.0, 8.0);
-        assert_eq!(still_bodies(&p, 3.0), 36 - hit, "задетые — сразу движутся");
-        // Каждый кадр, пока всё летит и укладывается, считаем смены набора неподвижных.
-        let mut frames = 0;
-        let mut last = Vec::new();
-        let mut flips = 0;
-        for k in 0..(10 * 60) {
-            p.advance(1.0 / 60.0);
-            let frame = s.frame_with(3.0 + k as f32 / 60.0, &p.places());
-            if frame.still != last {
-                flips += 1;
-                last = frame.still;
-            }
-            frames += 1;
-        }
-        let st = p.stats();
-        eprintln!(
-            "после взрыва: смен неподвижного {flips} за {frames} кадров, улеглось {} из {}",
-            st.settled, st.bodies
-        );
-        assert!(
-            st.awake <= 3,
-            "за 10 с почти всё уснуло: не спят {}",
-            st.awake
-        );
-        assert_eq!(st.settled, st.bodies - st.awake);
-        // Тело засыпает в одном из мест, раз в полсекунды: смен не больше, чем таких мест
-        // за 10 с, плюс пробуждения от толчков. Каждый кадр было бы 600.
-        assert!(flips <= 40, "смен неподвижного {flips}");
-        // Улёгшееся место не дрожит: те же неподвижные формы — готовое годится (катящиеся
-        // ещё мячи — движущиеся).
-        let a = s.frame_with(20.0, &p.places());
-        p.advance(1.0 / 60.0);
-        let b = s.frame_with(20.0, &p.places());
-        assert_eq!(a.still, b.still);
-        let same = (0..a.shapes.len()).all(|i| !a.still[i] || a.shapes[i] == b.shapes[i]);
-        assert!(same, "неподвижное сдвинулось");
-    }
-
-    /// 9.17: человечек ходит по складу, толкает мяч и упирается в стеллаж.
-    #[test]
-    fn walker_walks_the_warehouse_pushes_a_ball_and_stops_at_the_rack() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        // Глаза на 2,5 м над полом: человечек падает и встаёт.
-        p.start_walk([0.0, 2.5, 2.5]);
-        assert!(p.walking());
-        run(&mut p, 1.0);
-        let (eye, grounded) = p.walker_eye().unwrap();
-        assert!(
-            grounded && (eye[1] - EYE_HEIGHT).abs() < 0.03,
-            "стоит на полу: {eye:?}"
-        );
-        // Мяч 2 стоит на пути (0; 0,8).
-        let ball = p
-            .bodies
-            .iter()
-            .position(|&(o, _)| s.objects()[o].name == "мяч 2")
-            .unwrap();
-        let ball_at = |p: &SpacePhysics| p.places()[ball].at;
-        let before = ball_at(&p);
-        for _ in 0..(4 * 60) {
-            p.walk([0.0, 0.0, -1.5], false);
-            p.advance(1.0 / 60.0);
-        }
-        let (eye, _) = p.walker_eye().unwrap();
-        let after = ball_at(&p);
-        assert!(
-            Vec3::from(after).distance(Vec3::from(before)) > 0.3,
-            "мяч толкнули: {before:?} → {after:?}"
-        );
-        // Полки стеллажа — от z = −1,3 до −0,7: дальше −0,4 человечек не проходит.
-        assert!(eye[2] > -0.45 && eye[2] < 0.0, "упёрся в стеллаж: {eye:?}");
-        assert!(
-            (eye[1] - EYE_HEIGHT).abs() < 0.05,
-            "не залез на полку: {eye:?}"
-        );
-        p.stop_walk();
-        assert!(p.walker_eye().is_none());
-    }
-
-    #[test]
-    fn scene_without_bodies_can_still_be_walked() {
-        let s = scene(
-            r#"(name: "ступень", material: "м", at: (1.5, 0.1, 0.0), shape: Box(size: (1.0, 0.2, 2.0)))"#,
-        );
-        assert!(SpacePhysics::new(&s).unwrap().is_none());
-        let mut p = SpacePhysics::build(&s).unwrap();
-        p.start_walk([0.0, EYE_HEIGHT, 0.0]);
-        for _ in 0..90 {
-            p.walk([1.5, 0.0, 0.0], false);
-            p.advance(1.0 / 60.0);
-        }
-        let (eye, _) = p.walker_eye().unwrap();
-        assert!(
-            (eye[1] - EYE_HEIGHT - 0.2).abs() < 0.05,
-            "поднялся на ступень: {eye:?}"
-        );
-    }
-
-    /// 10.16: земля картой высот твёрдая. Бочки скатываются по склону и лежат на земле,
-    /// человечек идёт по холмам, ноги у земли.
-    #[test]
-    fn barrels_roll_down_the_hills_and_the_walker_climbs_them() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let map = s.terrain().unwrap().clone();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        assert_eq!(p.stats().fixed, 16 + 6, "16 кусков земли и 6 предметов");
-        let names = ["бочка 1", "бочка 2", "бочка 3"];
-        let start: Vec<ObjectPlace> = names.iter().map(|n| place_of(&p, &s, n)).collect();
-        for _ in 0..(8 * 60) {
-            p.advance(1.0 / 60.0);
-        }
-        for (name, was) in names.iter().zip(&start) {
-            let now = place_of(&p, &s, name);
-            let ground = map.height(now.at[0], now.at[2]);
-            assert!(
-                now.at[1] < was.at[1] - 0.4,
-                "«{name}» не скатилась: {was:?} → {now:?}"
-            );
-            // Лежит на земле: середина над землёй на радиус (с запасом на наклон и кочки).
-            assert!(
-                (now.at[1] - ground - 0.3).abs() < 0.25,
-                "«{name}» не на земле: {now:?}, земля {ground}"
-            );
-        }
-        // Земля физики — та же, что у лучей: луч вниз встречает её на высоте карты, в
-        // том числе на стыках кусков (64 м) и посреди ячеек по обе стороны диагонали.
-        for (x, z) in [
-            (-50.3, 40.7),
-            (70.1, -60.2),
-            (-0.0, 64.0),
-            (64.0, 10.13),
-            (33.31, 77.72),
-        ] {
-            let (_, t) = p
-                .world()
-                .cast_ray([x, 100.0, z], [0.0, -1.0, 0.0], 200.0)
-                .unwrap();
-            let h = map.height(x, z);
-            assert!(
-                (100.0 - t - h).abs() < 2e-3,
-                "({x}, {z}): физика {}, карта {h}",
-                100.0 - t
-            );
-        }
-        // Человечек: встал над склоном, упал на землю и прошёл 20 м по холмам (в стороне от
-        // туннеля 10.18: по z = 10 он заходит в его вход).
-        let feet = |p: &SpacePhysics| {
-            let (eye, _) = p.walker_eye().unwrap();
-            [eye[0], eye[1] - EYE_HEIGHT, eye[2]]
-        };
-        p.start_walk([-40.0, map.height(-40.0, -10.0) + 3.0, -10.0]);
-        for _ in 0..90 {
-            p.walk([0.0; 3], false);
-            p.advance(1.0 / 60.0);
-        }
-        let f = feet(&p);
-        assert!(
-            (f[1] - map.height(f[0], f[2])).abs() < 0.15,
-            "не стоит на земле: {f:?}"
-        );
-        walk_to(&mut p, [-20.0, -10.0], 14.0);
-        let f = feet(&p);
-        assert!(f[0] > -24.0, "не дошёл: {f:?}");
-        assert!(
-            (f[1] - map.height(f[0], f[2])).abs() < 0.2,
-            "ноги не у земли: {f:?}"
-        );
-    }
-
-    /// Ручей «Холмов» (10.20): родник льёт, вода стекает вниз по склону; карта для
-    /// лучей видит воду над землёй, а правка земли меняет дно воды.
-    #[test]
-    fn hills_spring_runs_downhill_and_reaches_the_rays() {
-        let scene = SpaceScene::parse(include_str!("../../../scenes/3d/hills.ron")).unwrap();
-        let mut p = SpacePhysics::new(&scene).unwrap().unwrap();
-        let map = scene.terrain().unwrap().clone();
-        assert_eq!(p.flow().map(|f| f.wet()), Some(0));
-        for _ in 0..300 {
-            p.advance(1.0 / 60.0);
-        }
-        let f = p.flow().unwrap();
-        assert!(f.wet() > 20, "мокрых клеток {}", f.wet());
-        // Бочки в озере (10.22) держатся у поверхности.
-        let i = scene
-            .objects()
-            .iter()
-            .position(|o| o.name == "бочка 4")
-            .unwrap();
-        let barrel = p.places().into_iter().find(|q| q.object == i).unwrap();
-        assert!(
-            (barrel.at[1] - 2.5).abs() < 0.5,
-            "бочка в озере: {barrel:?}"
-        );
-        let spring = [-8.0, 40.0];
-        let ground = map.height(spring[0], spring[1]);
-        let s = f
-            .sample([spring[0], ground, spring[1]])
-            .expect("вода у родника");
-        assert!(s.surface > ground);
-        // Лучи: сверху над родником — вода материалом «вода», в стороне — земля.
-        let rays = scene.terrain_rays().unwrap();
-        let surface = p.flow_surface().unwrap();
-        let names = &scene.material_names;
-        let down = |x: f32, z: f32| {
-            rays.hit_with_water(Some(&surface), [x, 80.0, z], [0.0, -1.0, 0.0], 200.0, 0.0)
-                .unwrap()
-        };
-        let hit = down(spring[0], spring[1]);
-        assert_eq!(names[hit.material as usize], "вода");
-        assert!(80.0 - hit.t > ground);
-        let dry = down(-100.0, -100.0);
-        assert_ne!(names[dry.material as usize], "вода");
-        // Яма у родника: дно воды опустилось вместе с землёй.
-        p.edit_terrain(&reyvec_terrain::TerrainEdit::Crater {
-            at: spring,
-            radius: 3.0,
-            depth: 1.5,
-        })
-        .unwrap();
-        let k = {
-            let size = p.flow().unwrap().pipes().size();
-            let [ox, oz] = map.origin();
-            ((spring[1] - oz).round() as usize) * size[0] + (spring[0] - ox).round() as usize
-        };
-        let bottom = p.flow().unwrap().pipes().ground()[k];
-        assert!(
-            (bottom - (ground - 1.5)).abs() < 0.05,
-            "дно {bottom}, земля {ground}"
-        );
-    }
-
-    /// 10.22: лёгкая бочка всплывает и держится у поверхности, тяжёлый камень тонет,
-    /// человечек в глубокой воде плывёт — голова над водой.
-    #[test]
-    fn light_bodies_float_heavy_ones_sink_and_the_walker_swims() {
-        let s = SpaceScene::parse(
-            r#"(format: "reyvec-space", version: 1,
-                materials: [(name: "м", color: (0.5, 0.5, 0.5)), (name: "вода", color: (0.1, 0.3, 0.4))],
-                terrain: (
-                    land: (chunks: (1, 1), shape: Flat(height: 0.0)),
-                    layers: [(material: "м")],
-                    water: (level: 3.0, material: "вода", height: 0.05, length: 6.0),
-                ),
-                objects: [
-                    (name: "бочка", material: "м", at: (-5.0, 1.0, 0.0), turn: (0.0, 0.0, 90.0),
-                        shape: Cylinder(height: 0.8, radius: 0.3, round: 0.03), body: (density: 400.0)),
-                    (name: "камень", material: "м", at: (5.0, 2.5, 0.0),
-                        shape: Box(size: (0.4, 0.4, 0.4)), body: (density: 2500.0)),
-                ])"#,
-        )
-        .unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        p.start_walk([0.0, 1.0 + EYE_HEIGHT, 10.0]);
-        run(&mut p, 8.0);
-        let places = p.places();
-        let barrel = places.iter().find(|q| q.object == 0).unwrap();
-        let stone = places.iter().find(|q| q.object == 1).unwrap();
-        // Бочка (радиус 0,3, плотность 0,4 воды) сидит в воде чуть меньше чем наполовину.
-        assert!(
-            (barrel.at[1] - 3.0).abs() < 0.2,
-            "бочка не у поверхности: {barrel:?}"
-        );
-        assert!(stone.at[1] < 0.5, "камень не утонул: {stone:?}");
-        assert!(p.water_at([0.0, 1.0, 0.0]).is_some());
-        assert!(p.water_at([0.0, 4.0, 0.0]).is_none());
-        // Человечек всплыл: глаза над водой, но не выпрыгнул из неё.
-        let (eye, _) = p.walker_eye().unwrap();
-        assert!(eye[1] > 3.0 && eye[1] < 4.0, "глаза {eye:?}");
-        // И плывёт, куда велят.
-        for _ in 0..120 {
-            p.walk([1.6, 0.0, 0.0], false);
-            p.advance(1.0 / 60.0);
-        }
-        let (moved, _) = p.walker_eye().unwrap();
-        assert!(moved[0] > 1.0, "не плывёт: {moved:?}");
-        assert!(moved[1] > 3.0, "утонул: {moved:?}");
-    }
-
-    fn door_room() -> SpaceScene {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("door-room.ron")).unwrap();
-        SpaceScene::parse_in(&text, Some(dir)).unwrap()
-    }
-
-    fn place_of(p: &SpacePhysics, s: &SpaceScene, name: &str) -> ObjectPlace {
-        let i = s.objects().iter().position(|o| o.name == name).unwrap();
-        *p.places().iter().find(|q| q.object == i).unwrap()
-    }
-
-    fn walk_to(p: &mut SpacePhysics, target: [f32; 2], seconds: f32) {
-        for _ in 0..(seconds * 60.0) as usize {
-            let (eye, _) = p.walker_eye().unwrap();
-            let d = Vec3::new(target[0] - eye[0], 0.0, target[1] - eye[2]);
-            let wish = if d.length() > 0.05 {
-                d.normalize() * 1.6
-            } else {
-                Vec3::ZERO
-            };
-            p.walk(wish.to_array(), false);
-            p.advance(1.0 / 60.0);
-        }
-    }
-
-    /// 9.17б: кнопка открывает дверь, человечек проходит, плита держит вторую дверь,
-    /// пока на ней стоят, и закрывает её, когда ушли.
-    #[test]
-    fn button_opens_the_door_and_the_plate_holds_the_second_one() {
-        let s = door_room();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        p.start_walk([0.0, EYE_HEIGHT, 1.2]);
-        run(&mut p, 0.5);
-        let shut = place_of(&p, &s, "дверь 1");
-        assert!(shut.still, "закрытая дверь стоит — в неподвижном");
-        // Сквозь закрытую дверь не пройти.
-        walk_to(&mut p, [0.0, -1.0], 2.0);
-        let (eye, _) = p.walker_eye().unwrap();
-        assert!(eye[2] > 0.3, "дверь держит: {eye:?}");
-        // Кнопка левее двери на высоте 1,2: смотрим на неё и жмём E.
-        let to_button = Vec3::new(-0.95, 1.2, 0.13) - Vec3::from(eye);
-        assert_eq!(
-            p.press(eye, to_button.to_array()).as_deref(),
-            Some("кнопка 1")
-        );
-        // Мимо кнопки (в стену) — ничего.
-        assert_eq!(p.press(eye, [1.0, -0.2, -1.0]), None);
-        run(&mut p, 0.4);
-        assert!(!place_of(&p, &s, "дверь 1").still, "едет — движется");
-        run(&mut p, 0.6);
-        let open = place_of(&p, &s, "дверь 1");
-        assert!(
-            (open.at[0] - 1.22).abs() < 1e-3 && open.still,
-            "открыта: {open:?}"
-        );
-        let events = p.take_events();
-        assert!(events.contains(&Event3 {
-            name: "кнопка 1".into(),
-            signal: Signal3::Pressed
-        }));
-        assert!(events.contains(&Event3 {
-            name: "дверь 1".into(),
-            signal: Signal3::Opened
-        }));
-        // Проходим к плите и встаём на неё: вторая дверь открывается.
-        walk_to(&mut p, [0.0, -1.5], 2.0);
-        walk_to(&mut p, [-1.6, -2.2], 2.5);
-        run(&mut p, 1.0);
-        let d2 = place_of(&p, &s, "дверь 2");
-        assert!(
-            (d2.at[0] + 1.22).abs() < 1e-3,
-            "вторая открыта, пока стоим: {d2:?}"
-        );
-        // Уходим — через полсекунды и ещё 0,6 с хода закрыта.
-        walk_to(&mut p, [0.0, -2.5], 2.0);
-        run(&mut p, 1.5);
-        let d2 = place_of(&p, &s, "дверь 2");
-        assert!(d2.at[0].abs() < 1e-3, "закрылась: {d2:?}");
-        let events = p.take_events();
-        assert!(events.contains(&Event3 {
-            name: "плита".into(),
-            signal: Signal3::Released
-        }));
-    }
-
-    #[test]
-    fn a_body_on_the_plate_keeps_it_pressed_and_switch_toggles() {
-        let s = scene(
-            r#"(name: "плита", material: "м", at: (0.0, 0.02, 0.0), shape: Box(size: (0.8, 0.04, 0.8)),
-                   button: (mode: Plate), wires: [(on: Pressed, to: "дверь", do: Open), (on: Released, to: "дверь", do: Close)]),
-               (name: "ящик", material: "м", at: (0.0, 0.6, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
-               (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
-               (name: "свет", material: "м", at: (5.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
-                   button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Close)])"#,
-        );
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        run(&mut p, 2.0);
-        assert!(
-            (place_of(&p, &s, "дверь").at[1] - 3.0).abs() < 1e-3,
-            "ящик на плите"
-        );
-        // Переключатель: первый E — Pressed (закрыть), второй — Released (провода нет).
-        assert_eq!(
-            p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
-            Some("свет")
-        );
-        assert_eq!(
-            p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
-            Some("свет")
-        );
-        let e: Vec<Signal3> = p
-            .take_events()
-            .into_iter()
-            .filter(|e| e.name == "свет")
-            .map(|e| e.signal)
-            .collect();
-        assert_eq!(e, vec![Signal3::Pressed, Signal3::Released]);
-        // Далеко (3 м) — не дотянуться; плиту рукой не нажать.
-        assert_eq!(p.press([5.0, 1.0, 3.5], [0.0, 0.0, -1.0]), None);
-        assert_eq!(p.press([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), None);
-    }
-
-    /// 9.18: лента роняет коробки в ящик, кнопка её останавливает, мотор крутит
-    /// Скрипты 3D (10.4): кнопка шлёт сигнал сторожу проводом `do: Signal`, сторож
-    /// открывает ворота, включает ленту и подбрасывает мячи; метка двигается скриптом;
-    /// плита подбрасывает ящик, когда рядом человечек.
-    #[test]
-    fn tunnel_through_the_hill_has_floor_roof_and_open_entrance() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let map = s.terrain().unwrap().clone();
-        assert_eq!(map.cuts().len(), 2);
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        assert_eq!(p.stats().fixed, 16 + 6, "куски с вырезами — тоже по телу");
-        p.advance(1.0 / 60.0);
-        let cast = |p: &SpacePhysics, from: [f32; 3], dir: [f32; 3]| {
-            p.world().cast_ray(from, dir, 100.0).map(|(_, t)| t)
-        };
-        // Над туннелем земля целая: луч сверху — на поверхности карты.
-        let top = cast(&p, [0.0, 60.0, 8.0], [0.0, -1.0, 0.0]).unwrap();
-        assert!((60.0 - top - map.height(0.0, 8.0)).abs() < 2e-3);
-        // В туннеле: пол и свод на радиусе от оси (сетка — с шагом 25 см).
-        let axis = 15.5 + (11.5 - 15.5) * 30.0 / 58.0;
-        let floor = cast(&p, [0.0, axis, 8.0], [0.0, -1.0, 0.0]).unwrap();
-        let roof = cast(&p, [0.0, axis, 8.0], [0.0, 1.0, 0.0]).unwrap();
-        assert!((floor - 2.5).abs() < 0.12, "пол {floor}");
-        assert!((roof - 2.5).abs() < 0.12, "свод {roof}");
-        let wall = cast(&p, [0.0, axis, 8.0], [0.0, 0.0, 1.0]).unwrap();
-        assert!((wall - 2.5).abs() < 0.12, "стена {wall}");
-        // Вход на западе: сверху луч проходит сквозь убранную поверхность до пола.
-        let at = -30.5;
-        let ground = map.height(at, 8.0);
-        let down = cast(&p, [at, 40.0, 8.0], [0.0, -1.0, 0.0]).unwrap();
-        assert!(
-            40.0 - down < ground - 1.0,
-            "вход открыт: {} против {ground}",
-            40.0 - down
-        );
-        // Грот: под навесом пусто, навес над ним держит.
-        let under = cast(&p, [0.0, 17.0, 19.0], [0.0, 1.0, 0.0]).unwrap();
-        assert!((under - 2.0).abs() < 0.12, "свод грота {under}");
-    }
-
-    #[test]
-    fn terrain_edits_rebuild_ground_and_scripts_dig() {
-        let dir = std::env::temp_dir().join(format!("reyvec-dig3-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("dig.luau"),
-            "local done = false\nfunction update(me, hero, dt)\n  if not done then\n    scene.dig(4, 2, 0, 1.5)\n    scene.fill(-4, 2, 0, 1)\n    done = true\n  end\nend\n",
-        )
-        .unwrap();
-        let text = r#"(format: "reyvec-space", version: 1,
-            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
-            terrain: (land: (chunks: (2, 1), shape: Flat(height: 2.0)), layers: [(material: "м")]),
-            objects: [
-                (name: "копатель", material: "м", at: (0.0, 6.0, 0.0),
-                 shape: Sphere(radius: 0.2), script: "dig.luau"),
-                // Мир столкновений шагает, только когда в нём есть тело.
-                (name: "мяч", material: "м", at: (30.0, 3.0, 0.0), shape: Sphere(radius: 0.3),
-                 body: ()),
-            ])"#;
-        let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
-        let mut p = SpacePhysics::build(&s).unwrap();
-        let down = |p: &SpacePhysics, x: f32, z: f32| {
-            let (_, t) = p
-                .world()
-                .cast_ray([x, 10.0, z], [0.0, -1.0, 0.0], 20.0)
-                .unwrap();
-            10.0 - t
-        };
-        // Скрипт: яма шаром и горка; физика их видит, рисованию уходят обе правки.
-        run(&mut p, 0.1);
-        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
-        let edits = p.take_terrain_edits();
-        assert_eq!(edits.len(), 2, "{edits:?}");
-        assert!(
-            (down(&p, 4.0, 0.0) - 0.5).abs() < 2e-3,
-            "{}",
-            down(&p, 4.0, 0.0)
-        );
-        assert!(
-            (down(&p, -4.0, 0.0) - 3.0).abs() < 2e-3,
-            "{}",
-            down(&p, -4.0, 0.0)
-        );
-        assert_eq!(p.terrain_height(4.0, 0.0), Some(0.5));
-        assert!((down(&p, 10.0, 0.0) - 2.0).abs() < 1e-3, "дальше ямы ровно");
-        // Правка от рисования: воронка на стыке кусков (x = 0) перестраивает оба.
-        let crater = reyvec_terrain::TerrainEdit::Crater {
-            at: [0.0, 0.0],
-            radius: 2.0,
-            depth: 1.0,
-        };
-        assert_eq!(p.edit_terrain(&crater), Ok(true));
-        assert!(
-            p.take_terrain_edits().is_empty(),
-            "правка рисования назад не идёт"
-        );
-        for x in [-0.6, 0.0, 0.6] {
-            let want = p.terrain_height(x, 0.3).unwrap();
-            assert!(want < 1.9);
-            assert!((down(&p, x, 0.3) - want).abs() < 2e-3, "x {x}");
-        }
-        assert_eq!(p.stats().fixed, 2, "куски заменены, а не добавлены");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn scripts_drive_the_3d_room() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("script-room.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        run(&mut p, 0.5);
-        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
-        assert_eq!(p.stats().scripts, 3);
-        // Метка плавает: её место — от скрипта.
-        let y0 = place_of(&p, &s, "метка").at[1];
-        run(&mut p, 0.4);
-        let y1 = place_of(&p, &s, "метка").at[1];
-        assert!((y1 - y0).abs() > 1e-3, "метка двигается: {y0} → {y1}");
-        // Кнопка: сигнал сторожу. Ворота открываются, мячи взлетают через секунду.
-        assert_eq!(
-            p.press([3.0, 1.2, -1.0], [1.0, 0.0, 0.0]).as_deref(),
-            Some("кнопка")
-        );
-        let mut top: f32 = 0.0;
-        for _ in 0..120 {
-            run(&mut p, 1.0 / 60.0);
-            top = top.max(place_of(&p, &s, "мяч 1").at[1]);
-        }
-        assert!(
-            place_of(&p, &s, "ворота").at[0] > 1.3,
-            "ворота открыты: {:?}",
-            place_of(&p, &s, "ворота").at
-        );
-        assert!(top > 1.0, "мяч подбросило: выше всего {top}");
-        let m = place_of(&p, &s, "метка").at[1];
-        assert!(m < 1.75, "метка опустилась у открытых ворот: {m}");
-        // Плита: человечек встаёт рядом — ящик взлетает.
-        p.start_walk([-2.2, 1.62, -1.0]);
-        let mut crate_top: f32 = 0.0;
-        for _ in 0..90 {
-            run(&mut p, 1.0 / 60.0);
-            crate_top = crate_top.max(place_of(&p, &s, "ящик").at[1]);
-        }
-        assert!(
-            crate_top > 0.6,
-            "ящик подбросило: выше всего {crate_top}, ошибки {:?}, человечек {:?}",
-            p.script_errors(),
-            p.walker_eye()
-        );
-        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
-    }
-
-    /// Нагрузка 3D (10.3): 300 тел падают в яму, мешалки ворошат кучу — тела не
-    /// засыпают, никто не вылетает сквозь пол и борта.
-    #[test]
-    fn stress_pit_keeps_300_bodies_moving() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("physics-stress.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        assert_eq!(p.stats().bodies, 300);
-        run(&mut p, 10.0);
-        let st = p.stats();
-        assert!(
-            st.awake >= 150,
-            "мешалки держат кучу в движении: не спят {}",
-            st.awake
-        );
-        let bodies: Vec<usize> = s
-            .objects()
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| o.body.is_some())
-            .map(|(k, _)| k)
-            .collect();
-        for q in p.places().iter().filter(|q| bodies.contains(&q.object)) {
-            assert!(q.at[1] > 0.0, "тело под полом: {:?}", q.at);
-            assert!(
-                q.at[0].abs() < 4.2 && q.at[2].abs() < 4.2,
-                "тело вылетело из ямы: {:?}",
-                q.at
-            );
-        }
-        eprintln!(
-            "нагрузка 3D: не спят {}, шаг {:.2} мс",
-            st.awake, st.step_ms
-        );
-    }
-
-    /// мешалку, калитка поворачивается на петлях.
-    #[test]
-    fn conveyor_drops_boxes_into_the_crate() {
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = std::fs::read_to_string(dir.join("conveyor.ron")).unwrap();
-        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        let boxes: Vec<usize> = (1..=8)
-            .map(|k| {
-                s.objects()
-                    .iter()
-                    .position(|o| o.name == format!("коробка {k}"))
-                    .unwrap()
-            })
-            .collect();
-        let in_crate = |p: &SpacePhysics| {
-            boxes
-                .iter()
-                .filter(|&&o| {
-                    let at = p.places().iter().find(|q| q.object == o).unwrap().at;
-                    (2.05..3.8).contains(&at[0]) && at[2].abs() < 0.55 && at[1] < 0.7
-                })
-                .count()
-        };
-        // Кнопка: стоп. За 2 с коробки не сдвигаются.
-        run(&mut p, 1.0);
-        let before = place_of(&p, &s, "коробка 8").at[0];
-        assert_eq!(
-            p.press([-3.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
-            Some("кнопка ленты")
-        );
-        run(&mut p, 2.0);
-        let stopped = place_of(&p, &s, "коробка 8").at[0];
-        assert!(
-            (stopped - before).abs() < 0.15,
-            "лента стоит (доезжает по инерции): {before} → {stopped}"
-        );
-        // Ещё раз — поехала: за 10 с все коробки в ящике.
-        p.press([-3.0, 1.0, 2.0], [0.0, 0.0, -1.0]);
-        let turn0 = place_of(&p, &s, "мешалка").turn;
-        run(&mut p, 10.0);
-        let n = in_crate(&p);
-        assert!(n >= 7, "в ящике {n} из 8");
-        // Мешалка крутится (движущаяся), мячи разлетелись.
-        let mixer = place_of(&p, &s, "мешалка");
-        assert!(!mixer.still);
-        assert!(
-            (mixer.turn[1] - turn0[1]).abs() > 1.0,
-            "{turn0:?} → {mixer:?}"
-        );
-        // Калитка: толкнули сбоку — повернулась, но петли на месте.
-        let gate = s
-            .objects()
-            .iter()
-            .position(|o| o.name == "калитка")
-            .unwrap();
-        let k = p.bodies.iter().position(|&(o, _)| o == gate).unwrap();
-        let id = p.bodies[k].1;
-        p.blast([-1.8, 0.6, -1.0], 1.5, 4.0);
-        run(&mut p, 1.5);
-        let at = p.world.place(id).unwrap().0;
-        let hinge = Vec3::new(-2.4, 0.56, -1.6);
-        let d = Vec3::new(at[0], 0.56, at[2]).distance(hinge);
-        assert!((d - 0.4).abs() < 0.05, "держится на петлях: {at:?}");
-        assert!(
-            Vec3::from(at).distance(Vec3::new(-2.0, 0.56, -1.6)) > 0.1,
-            "повернулась: {at:?}"
-        );
-    }
-
-    #[test]
-    fn wire_mistakes_are_named() {
-        let head = r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: ["#;
-        let bad = |objects: &str| SpaceScene::parse(&format!("{head}{objects}])")).unwrap_err();
-        let e = bad(
-            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "нет", do: Open)])"#,
-        );
-        assert!(e.contains("такого предмета нет"), "{e}");
-        let e = bad(
-            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Open)])"#,
-        );
-        assert!(e.contains("это не дверь"), "{e}");
-        let e = bad(
-            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), wires: [(on: Pressed, to: "к", do: Open)])"#,
-        );
-        assert!(e.contains("нет button"), "{e}");
-        let e =
-            bad(r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), door: (), body: ())"#);
-        assert!(e.contains("не бывает телом"), "{e}");
-        let e = bad(
-            r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Signal)])"#,
-        );
-        assert!(e.contains("нет скрипта"), "{e}");
-    }
-
-    #[test]
-    fn blast_wakes_the_pile() {
-        let s = scene(
-            r#"(name: "a", material: "м", at: (0.0, 0.15, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
-               (name: "b", material: "м", at: (0.0, 0.45, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ())"#,
-        );
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        run(&mut p, 3.0);
-        assert_eq!(p.stats().awake, 0);
-        assert_eq!(p.blast([0.5, 0.2, 0.0], 2.0, 6.0), 2);
-        run(&mut p, 0.3);
-        let moved = p.places().iter().all(|q| q.at[0] < -0.2);
-        assert!(moved, "{:?}", p.places());
-    }
-
-    #[test]
-    fn bad_bodies_are_named() {
-        let head = r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: ["#;
-        let e = SpaceScene::parse(&format!(
-            r#"{head}(name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0), body: ())])"#
-        ))
-        .unwrap_err();
-        assert!(e.contains("«пол»") && e.contains("плоскости"), "{e}");
-        let e = SpaceScene::parse(&format!(
-            r#"{head}(name: "ящик", material: "м", shape: Sphere(radius: 0.1), spin: (0.0, 10.0, 0.0), body: ())])"#
-        ))
-        .unwrap_err();
-        assert!(e.contains("движение задаёт физика"), "{e}");
-        let e = SpaceScene::parse(&format!(
-            r#"{head}(name: "ящик", material: "м", shape: Sphere(radius: 0.1), body: (density: 0.0))])"#
-        ))
-        .unwrap_err();
-        assert!(e.contains("density"), "{e}");
-    }
-
-    #[test]
-    fn debug_view_lights_the_wire_and_names_states() {
-        let s = scene(
-            r#"(name: "свет", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
-                   button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Open)]),
-               (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
-               (name: "ящик", material: "м", at: (1.0, 0.5, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ())"#,
-        );
-        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
-        run(&mut p, 0.1);
-        let eye = [0.0, 1.0, 2.0];
-        let v = p.debug_view(eye, 20.0);
-        assert_eq!(v.lines.count(DebugKind::Wire), 1, "провод молчит");
-        assert_eq!(v.lines.count(DebugKind::WireLive), 0);
-        assert!(v.lines.count(DebugKind::Moving) + v.lines.count(DebugKind::Asleep) >= 12);
-        assert!(v.lines.count(DebugKind::Kinematic) >= 12, "дверь");
-        assert!(
-            v.labels.iter().any(|(_, t)| t == "дверь: закрыта"),
-            "{:?}",
-            v.labels
-        );
-        assert!(v.labels.iter().any(|(_, t)| t == "свет: отпущена"));
-        assert_eq!(p.press(eye, [0.0, 0.0, -1.0]).as_deref(), Some("свет"));
-        run(&mut p, 0.1);
-        let v = p.debug_view(eye, 20.0);
-        assert_eq!(v.lines.count(DebugKind::WireLive), 1, "сигнал прошёл");
-        assert!(
-            v.labels.iter().any(|(_, t)| t == "дверь: открывается"),
-            "{:?}",
-            v.labels
-        );
-        assert!(v.labels.iter().any(|(_, t)| t == "свет: нажата"));
-        // Через секунду провод гаснет.
-        run(&mut p, 1.2);
-        let v = p.debug_view(eye, 20.0);
-        assert_eq!(v.lines.count(DebugKind::WireLive), 0);
-        assert!(v.labels.iter().any(|(_, t)| t == "дверь: открыта"));
-    }
-}
+#[path = "space_physics_tests.rs"]
+mod tests;

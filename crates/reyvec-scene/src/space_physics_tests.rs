@@ -1,0 +1,1255 @@
+use super::*;
+use reyvec_game::debug_view::DebugKind;
+use reyvec_space::ObjectPlace;
+
+fn scene(objects: &str) -> SpaceScene {
+    let text = format!(
+        r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [
+                (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                {objects}
+            ])"#
+    );
+    SpaceScene::parse(&text).unwrap()
+}
+
+fn run(p: &mut SpacePhysics, seconds: f32) {
+    for _ in 0..(seconds * 60.0) as usize {
+        p.advance(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn turn_survives_the_round_trip() {
+    for turn in [[10.0, 20.0, 30.0], [0.0, 90.0, 0.0], [-45.0, 0.0, 170.0]] {
+        let back = turn_of(quat(turn));
+        let a = quat(turn);
+        let b = quat(back);
+        assert!(a.dot(b).abs() > 0.9999, "{turn:?} → {back:?}");
+        // Тот же поворот, что у формы.
+        let m = reyvec_sdf::shape3d::rotation(turn);
+        let v = Vec3::new(0.3, -0.7, 0.2);
+        assert!((m * v - a * v).length() < 1e-5);
+    }
+}
+
+#[test]
+fn scene_without_bodies_has_no_physics() {
+    let s = scene(
+        r#"(name: "куб", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (1.0, 1.0, 1.0)))"#,
+    );
+    assert!(SpacePhysics::new(&s).unwrap().is_none());
+}
+
+#[test]
+fn box_falls_on_a_table_and_ball_rolls_off_a_slope() {
+    let s = scene(
+        r#"(name: "стол", material: "м", at: (0.0, 0.5, 0.0), shape: Box(size: (1.0, 0.1, 1.0))),
+           (name: "ящик", material: "м", at: (0.0, 2.0, 0.0), turn: (0.0, 30.0, 0.0),
+               shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+           (name: "горка", material: "м", at: (3.0, 0.5, 0.0), turn: (0.0, 0.0, 20.0),
+               shape: Box(size: (2.0, 0.1, 1.0))),
+           (name: "шар", material: "м", at: (3.4, 1.2, 0.0), shape: Sphere(radius: 0.1),
+               body: (density: 1000.0, bounce: 0.0))"#,
+    );
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().bodies, 2);
+    assert_eq!(p.stats().fixed, 3);
+    assert_eq!(p.stats().meshes, 0);
+    run(&mut p, 3.0);
+    let places = p.places();
+    let crate_place = places.iter().find(|q| q.object == 2).unwrap();
+    // На столе: верх стола 0,55, половина ящика 0,15.
+    assert!((crate_place.at[1] - 0.7).abs() < 0.02, "{crate_place:?}");
+    assert!(
+        (crate_place.turn[1] - 30.0).abs() < 1.0,
+        "лёг ровно: {crate_place:?}"
+    );
+    // Шар скатился по горке влево и лежит на полу.
+    let ball = places.iter().find(|q| q.object == 4).unwrap();
+    assert!(ball.at[0] < 2.2, "{ball:?}");
+    assert!(ball.at[1] < 0.2, "{ball:?}");
+    // Кадр рисует их на новых местах; пока тело не улеглось, оно движущееся.
+    let mut moving = places.clone();
+    for q in &mut moving {
+        q.still = false;
+    }
+    let frame = s.frame_with(3.0, &moving);
+    assert!(!frame.still[2] && !frame.still[4] && frame.still[1]);
+    let frame = s.frame_with(3.0, &places);
+    assert_eq!(frame.shapes[2], s.frame_with(3.0, &moving).shapes[2]);
+}
+
+#[test]
+fn model_shapes_become_hulls_and_meshes() {
+    // Труба — выдавленный круг с дыркой: сложная форма, у тела — оболочка, у
+    // неподвижного — сетка.
+    let ring = r#"Subtract(base: Cylinder(height: 0.2, radius: 0.3), cut: [Cylinder(height: 0.4, radius: 0.2)])"#;
+    let s = scene(&format!(
+        r#"(name: "кольцо внизу", material: "м", at: (0.0, 0.1, 0.0), shape: {ring}),
+           (name: "кольцо сверху", material: "м", at: (0.0, 1.0, 0.0), shape: {ring}, body: ())"#
+    ));
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().meshes, 1);
+    run(&mut p, 3.0);
+    let top = p.places()[0];
+    // Оболочка верхнего кольца — сплошной диск: ложится на нижнее кольцо (верх 0,2).
+    assert!((top.at[1] - 0.3).abs() < 0.03, "{top:?}");
+    assert_eq!(p.stats().awake, 0, "уснули");
+}
+
+#[test]
+fn warehouse_rack_splits_into_simple_parts() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scenes/3d/warehouse.ron"
+    ))
+    .unwrap();
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let rack = &s.objects()[1].shape;
+    let parts = pieces(rack).expect("стеллаж раскладывается");
+    assert_eq!(parts.len(), 59, "деталей стеллажа");
+    // Зеркальные стойки: четыре по углам, на ±0,95 и ±0,27.
+    let posts: Vec<Vec3> = parts
+        .iter()
+        .filter(|(s, _, _)| matches!(s, Shape3D::Cuboid { half } if half[1] > 1.0))
+        .map(|p| p.1)
+        .collect();
+    assert_eq!(posts.len(), 4);
+    for p in posts {
+        assert!(
+            (p.x.abs() - 0.95).abs() < 1e-4 && (p.z.abs() - 0.27).abs() < 1e-4,
+            "{p}"
+        );
+    }
+}
+
+#[test]
+fn crate_lands_on_the_model_rack_shelf() {
+    // Стеллаж модели — неподвижный, из простых частей; ящик падает на его верх.
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "стеллаж", material: "м", shape: Use(model: "склад/стеллаж")),
+            (name: "ящик", material: "м", at: (0.2, 2.6, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().meshes, 0);
+    assert_eq!(p.stats().fixed, 60);
+    run(&mut p, 2.0);
+    let at = p.places()[0].at;
+    // На верхней полке стоят ящики модели: верх 2,29 + 0,17 = 2,46; половина
+    // нашего ящика 0,15.
+    assert!((at[1] - 2.61).abs() < 0.02, "{at:?}");
+}
+
+/// Сцена склада с физикой: на полках стоит, от взрыва падает (проверка 9.15).
+#[test]
+fn warehouse_crates_stay_on_shelves_until_the_blast() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let st = p.stats();
+    assert_eq!(st.bodies, 36);
+    assert_eq!(st.meshes, 0);
+    eprintln!("неподвижных частей: {}", st.fixed);
+    let start = p.places();
+    run(&mut p, 3.0);
+    let rested = p.places();
+    for (a, b) in start.iter().zip(&rested) {
+        let d = Vec3::from(a.at).distance(Vec3::from(b.at));
+        assert!(d < 0.05, "предмет {} уехал на {d}: {a:?} → {b:?}", a.object);
+    }
+    assert_eq!(p.stats().awake, 0, "всё уснуло на полках");
+    // Взрыв перед первым стеллажом на высоте второй полки, как Y в песочнице.
+    let hit = p.blast([-1.1, 1.3, -0.4], 2.0, 8.0);
+    assert!(hit >= 10, "{hit}");
+    run(&mut p, 4.0);
+    // Упал: на пол или на полку ниже (на 0,3 м и больше).
+    let fallen = p
+        .places()
+        .iter()
+        .zip(&rested)
+        .filter(|(now, was)| was.at[1] - now.at[1] > 0.3)
+        .count();
+    assert!(fallen >= 8, "со стеллажа упало {fallen}");
+    eprintln!("упало {fallen}, шаг {:.3} мс", p.stats().step_ms);
+}
+
+/// 9.16: улёгшиеся тела кадр считает неподвижными, задетые взрывом — сразу
+/// движущимися; засыпают они пачками, и рисованию не приходится пересобирать
+/// готовое каждый кадр.
+#[test]
+fn warehouse_bodies_settle_into_the_still_world_in_batches() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let body_objects: Vec<usize> = p.bodies.iter().map(|&(o, _)| o).collect();
+    let still_bodies = |p: &SpacePhysics, time: f32| {
+        let frame = s.frame_with(time, &p.places());
+        body_objects.iter().filter(|&&o| frame.still[o]).count()
+    };
+    assert_eq!(still_bodies(&p, 0.0), 0, "в начале все движутся");
+    run(&mut p, 3.0);
+    assert_eq!(p.stats().settled, 36);
+    assert_eq!(still_bodies(&p, 3.0), 36, "улеглись — в неподвижном");
+    let before = p.stats().changes;
+    assert!(before <= 6, "в начале легли за {before} пересборок");
+    let hit = p.blast([-1.1, 1.3, -0.4], 2.0, 8.0);
+    assert_eq!(still_bodies(&p, 3.0), 36 - hit, "задетые — сразу движутся");
+    // Каждый кадр, пока всё летит и укладывается, считаем смены набора неподвижных.
+    let mut frames = 0;
+    let mut last = Vec::new();
+    let mut flips = 0;
+    for k in 0..(10 * 60) {
+        p.advance(1.0 / 60.0);
+        let frame = s.frame_with(3.0 + k as f32 / 60.0, &p.places());
+        if frame.still != last {
+            flips += 1;
+            last = frame.still;
+        }
+        frames += 1;
+    }
+    let st = p.stats();
+    eprintln!(
+        "после взрыва: смен неподвижного {flips} за {frames} кадров, улеглось {} из {}",
+        st.settled, st.bodies
+    );
+    assert!(
+        st.awake <= 3,
+        "за 10 с почти всё уснуло: не спят {}",
+        st.awake
+    );
+    assert_eq!(st.settled, st.bodies - st.awake);
+    // Тело засыпает в одном из мест, раз в полсекунды: смен не больше, чем таких мест
+    // за 10 с, плюс пробуждения от толчков. Каждый кадр было бы 600.
+    assert!(flips <= 40, "смен неподвижного {flips}");
+    // Улёгшееся место не дрожит: те же неподвижные формы — готовое годится (катящиеся
+    // ещё мячи — движущиеся).
+    let a = s.frame_with(20.0, &p.places());
+    p.advance(1.0 / 60.0);
+    let b = s.frame_with(20.0, &p.places());
+    assert_eq!(a.still, b.still);
+    let same = (0..a.shapes.len()).all(|i| !a.still[i] || a.shapes[i] == b.shapes[i]);
+    assert!(same, "неподвижное сдвинулось");
+}
+
+/// 9.17: человечек ходит по складу, толкает мяч и упирается в стеллаж.
+#[test]
+fn walker_walks_the_warehouse_pushes_a_ball_and_stops_at_the_rack() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    // Глаза на 2,5 м над полом: человечек падает и встаёт.
+    p.start_walk([0.0, 2.5, 2.5]);
+    assert!(p.walking());
+    run(&mut p, 1.0);
+    let (eye, grounded) = p.walker_eye().unwrap();
+    assert!(
+        grounded && (eye[1] - EYE_HEIGHT).abs() < 0.03,
+        "стоит на полу: {eye:?}"
+    );
+    // Мяч 2 стоит на пути (0; 0,8).
+    let ball = p
+        .bodies
+        .iter()
+        .position(|&(o, _)| s.objects()[o].name == "мяч 2")
+        .unwrap();
+    let ball_at = |p: &SpacePhysics| p.places()[ball].at;
+    let before = ball_at(&p);
+    for _ in 0..(4 * 60) {
+        p.walk([0.0, 0.0, -1.5], false);
+        p.advance(1.0 / 60.0);
+    }
+    let (eye, _) = p.walker_eye().unwrap();
+    let after = ball_at(&p);
+    assert!(
+        Vec3::from(after).distance(Vec3::from(before)) > 0.3,
+        "мяч толкнули: {before:?} → {after:?}"
+    );
+    // Полки стеллажа — от z = −1,3 до −0,7: дальше −0,4 человечек не проходит.
+    assert!(eye[2] > -0.45 && eye[2] < 0.0, "упёрся в стеллаж: {eye:?}");
+    assert!(
+        (eye[1] - EYE_HEIGHT).abs() < 0.05,
+        "не залез на полку: {eye:?}"
+    );
+    p.stop_walk();
+    assert!(p.walker_eye().is_none());
+}
+
+#[test]
+fn scene_without_bodies_can_still_be_walked() {
+    let s = scene(
+        r#"(name: "ступень", material: "м", at: (1.5, 0.1, 0.0), shape: Box(size: (1.0, 0.2, 2.0)))"#,
+    );
+    assert!(SpacePhysics::new(&s).unwrap().is_none());
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    for _ in 0..90 {
+        p.walk([1.5, 0.0, 0.0], false);
+        p.advance(1.0 / 60.0);
+    }
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(
+        (eye[1] - EYE_HEIGHT - 0.2).abs() < 0.05,
+        "поднялся на ступень: {eye:?}"
+    );
+}
+
+/// 10.16: земля картой высот твёрдая. Бочки скатываются по склону и лежат на земле,
+/// человечек идёт по холмам, ноги у земли.
+#[test]
+fn barrels_roll_down_the_hills_and_the_walker_climbs_them() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let map = s.terrain().unwrap().clone();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().fixed, 16 + 6, "16 кусков земли и 6 предметов");
+    let names = ["бочка 1", "бочка 2", "бочка 3"];
+    let start: Vec<ObjectPlace> = names.iter().map(|n| place_of(&p, &s, n)).collect();
+    for _ in 0..(8 * 60) {
+        p.advance(1.0 / 60.0);
+    }
+    for (name, was) in names.iter().zip(&start) {
+        let now = place_of(&p, &s, name);
+        let ground = map.height(now.at[0], now.at[2]);
+        assert!(
+            now.at[1] < was.at[1] - 0.4,
+            "«{name}» не скатилась: {was:?} → {now:?}"
+        );
+        // Лежит на земле: середина над землёй на радиус (с запасом на наклон и кочки).
+        assert!(
+            (now.at[1] - ground - 0.3).abs() < 0.25,
+            "«{name}» не на земле: {now:?}, земля {ground}"
+        );
+    }
+    // Земля физики — та же, что у лучей: луч вниз встречает её на высоте карты, в
+    // том числе на стыках кусков (64 м) и посреди ячеек по обе стороны диагонали.
+    for (x, z) in [
+        (-50.3, 40.7),
+        (70.1, -60.2),
+        (-0.0, 64.0),
+        (64.0, 10.13),
+        (33.31, 77.72),
+    ] {
+        let (_, t) = p
+            .world()
+            .cast_ray([x, 100.0, z], [0.0, -1.0, 0.0], 200.0)
+            .unwrap();
+        let h = map.height(x, z);
+        assert!(
+            (100.0 - t - h).abs() < 2e-3,
+            "({x}, {z}): физика {}, карта {h}",
+            100.0 - t
+        );
+    }
+    // Человечек: встал над склоном, упал на землю и прошёл 20 м по холмам (в стороне от
+    // туннеля 10.18: по z = 10 он заходит в его вход).
+    let feet = |p: &SpacePhysics| {
+        let (eye, _) = p.walker_eye().unwrap();
+        [eye[0], eye[1] - EYE_HEIGHT, eye[2]]
+    };
+    p.start_walk([-40.0, map.height(-40.0, -10.0) + 3.0, -10.0]);
+    for _ in 0..90 {
+        p.walk([0.0; 3], false);
+        p.advance(1.0 / 60.0);
+    }
+    let f = feet(&p);
+    assert!(
+        (f[1] - map.height(f[0], f[2])).abs() < 0.15,
+        "не стоит на земле: {f:?}"
+    );
+    walk_to(&mut p, [-20.0, -10.0], 14.0);
+    let f = feet(&p);
+    assert!(f[0] > -24.0, "не дошёл: {f:?}");
+    assert!(
+        (f[1] - map.height(f[0], f[2])).abs() < 0.2,
+        "ноги не у земли: {f:?}"
+    );
+}
+
+/// Ручей «Холмов» (10.20): родник льёт, вода стекает вниз по склону; карта для
+/// лучей видит воду над землёй, а правка земли меняет дно воды.
+#[test]
+fn hills_spring_runs_downhill_and_reaches_the_rays() {
+    let scene = SpaceScene::parse(include_str!("../../../scenes/3d/hills.ron")).unwrap();
+    let mut p = SpacePhysics::new(&scene).unwrap().unwrap();
+    let map = scene.terrain().unwrap().clone();
+    assert_eq!(p.flow().map(|f| f.wet()), Some(0));
+    for _ in 0..300 {
+        p.advance(1.0 / 60.0);
+    }
+    let f = p.flow().unwrap();
+    assert!(f.wet() > 20, "мокрых клеток {}", f.wet());
+    // Бочки в озере (10.22) держатся у поверхности.
+    let i = scene
+        .objects()
+        .iter()
+        .position(|o| o.name == "бочка 4")
+        .unwrap();
+    let barrel = p.places().into_iter().find(|q| q.object == i).unwrap();
+    assert!(
+        (barrel.at[1] - 2.5).abs() < 0.5,
+        "бочка в озере: {barrel:?}"
+    );
+    let spring = [-8.0, 40.0];
+    let ground = map.height(spring[0], spring[1]);
+    let s = f
+        .sample([spring[0], ground, spring[1]])
+        .expect("вода у родника");
+    assert!(s.surface > ground);
+    // Лучи: сверху над родником — вода материалом «вода», в стороне — земля.
+    let rays = scene.terrain_rays().unwrap();
+    let surface = p.flow_surface().unwrap();
+    let names = &scene.material_names;
+    let down = |x: f32, z: f32| {
+        rays.hit_with_water(Some(&surface), [x, 80.0, z], [0.0, -1.0, 0.0], 200.0, 0.0)
+            .unwrap()
+    };
+    let hit = down(spring[0], spring[1]);
+    assert_eq!(names[hit.material as usize], "вода");
+    assert!(80.0 - hit.t > ground);
+    let dry = down(-100.0, -100.0);
+    assert_ne!(names[dry.material as usize], "вода");
+    // Яма у родника: дно воды опустилось вместе с землёй.
+    p.edit_terrain(&reyvec_terrain::TerrainEdit::Crater {
+        at: spring,
+        radius: 3.0,
+        depth: 1.5,
+    })
+    .unwrap();
+    let k = {
+        let size = p.flow().unwrap().pipes().size();
+        let [ox, oz] = map.origin();
+        ((spring[1] - oz).round() as usize) * size[0] + (spring[0] - ox).round() as usize
+    };
+    let bottom = p.flow().unwrap().pipes().ground()[k];
+    assert!(
+        (bottom - (ground - 1.5)).abs() < 0.05,
+        "дно {bottom}, земля {ground}"
+    );
+}
+
+/// 10.22: лёгкая бочка всплывает и держится у поверхности, тяжёлый камень тонет,
+/// человечек в глубокой воде плывёт — голова над водой.
+#[test]
+fn light_bodies_float_heavy_ones_sink_and_the_walker_swims() {
+    let s = SpaceScene::parse(
+        r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "м", color: (0.5, 0.5, 0.5)), (name: "вода", color: (0.1, 0.3, 0.4))],
+            terrain: (
+                land: (chunks: (1, 1), shape: Flat(height: 0.0)),
+                layers: [(material: "м")],
+                water: (level: 3.0, material: "вода", height: 0.05, length: 6.0),
+            ),
+            objects: [
+                (name: "бочка", material: "м", at: (-5.0, 1.0, 0.0), turn: (0.0, 0.0, 90.0),
+                    shape: Cylinder(height: 0.8, radius: 0.3, round: 0.03), body: (density: 400.0)),
+                (name: "камень", material: "м", at: (5.0, 2.5, 0.0),
+                    shape: Box(size: (0.4, 0.4, 0.4)), body: (density: 2500.0)),
+            ])"#,
+    )
+    .unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    p.start_walk([0.0, 1.0 + EYE_HEIGHT, 10.0]);
+    run(&mut p, 8.0);
+    let places = p.places();
+    let barrel = places.iter().find(|q| q.object == 0).unwrap();
+    let stone = places.iter().find(|q| q.object == 1).unwrap();
+    // Бочка (радиус 0,3, плотность 0,4 воды) сидит в воде чуть меньше чем наполовину.
+    assert!(
+        (barrel.at[1] - 3.0).abs() < 0.2,
+        "бочка не у поверхности: {barrel:?}"
+    );
+    assert!(stone.at[1] < 0.5, "камень не утонул: {stone:?}");
+    assert!(p.water_at([0.0, 1.0, 0.0]).is_some());
+    assert!(p.water_at([0.0, 4.0, 0.0]).is_none());
+    // Человечек всплыл: глаза над водой, но не выпрыгнул из неё.
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(eye[1] > 3.0 && eye[1] < 4.0, "глаза {eye:?}");
+    // И плывёт, куда велят.
+    for _ in 0..120 {
+        p.walk([1.6, 0.0, 0.0], false);
+        p.advance(1.0 / 60.0);
+    }
+    let (moved, _) = p.walker_eye().unwrap();
+    assert!(moved[0] > 1.0, "не плывёт: {moved:?}");
+    assert!(moved[1] > 3.0, "утонул: {moved:?}");
+}
+
+fn door_room() -> SpaceScene {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("door-room.ron")).unwrap();
+    SpaceScene::parse_in(&text, Some(dir)).unwrap()
+}
+
+fn place_of(p: &SpacePhysics, s: &SpaceScene, name: &str) -> ObjectPlace {
+    let i = s.objects().iter().position(|o| o.name == name).unwrap();
+    *p.places().iter().find(|q| q.object == i).unwrap()
+}
+
+fn walk_to(p: &mut SpacePhysics, target: [f32; 2], seconds: f32) {
+    for _ in 0..(seconds * 60.0) as usize {
+        let (eye, _) = p.walker_eye().unwrap();
+        let d = Vec3::new(target[0] - eye[0], 0.0, target[1] - eye[2]);
+        let wish = if d.length() > 0.05 {
+            d.normalize() * 1.6
+        } else {
+            Vec3::ZERO
+        };
+        p.walk(wish.to_array(), false);
+        p.advance(1.0 / 60.0);
+    }
+}
+
+/// 9.17б: кнопка открывает дверь, человечек проходит, плита держит вторую дверь,
+/// пока на ней стоят, и закрывает её, когда ушли.
+#[test]
+fn button_opens_the_door_and_the_plate_holds_the_second_one() {
+    let s = door_room();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 1.2]);
+    run(&mut p, 0.5);
+    let shut = place_of(&p, &s, "дверь 1");
+    assert!(shut.still, "закрытая дверь стоит — в неподвижном");
+    // Сквозь закрытую дверь не пройти.
+    walk_to(&mut p, [0.0, -1.0], 2.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(eye[2] > 0.3, "дверь держит: {eye:?}");
+    // Кнопка левее двери на высоте 1,2: смотрим на неё и жмём E.
+    let to_button = Vec3::new(-0.95, 1.2, 0.13) - Vec3::from(eye);
+    assert_eq!(
+        p.press(eye, to_button.to_array()).as_deref(),
+        Some("кнопка 1")
+    );
+    // Мимо кнопки (в стену) — ничего.
+    assert_eq!(p.press(eye, [1.0, -0.2, -1.0]), None);
+    run(&mut p, 0.4);
+    assert!(!place_of(&p, &s, "дверь 1").still, "едет — движется");
+    run(&mut p, 0.6);
+    let open = place_of(&p, &s, "дверь 1");
+    assert!(
+        (open.at[0] - 1.22).abs() < 1e-3 && open.still,
+        "открыта: {open:?}"
+    );
+    let events = p.take_events();
+    assert!(events.contains(&Event3 {
+        name: "кнопка 1".into(),
+        signal: Signal3::Pressed
+    }));
+    assert!(events.contains(&Event3 {
+        name: "дверь 1".into(),
+        signal: Signal3::Opened
+    }));
+    // Проходим к плите и встаём на неё: вторая дверь открывается.
+    walk_to(&mut p, [0.0, -1.5], 2.0);
+    walk_to(&mut p, [-1.6, -2.2], 2.5);
+    run(&mut p, 1.0);
+    let d2 = place_of(&p, &s, "дверь 2");
+    assert!(
+        (d2.at[0] + 1.22).abs() < 1e-3,
+        "вторая открыта, пока стоим: {d2:?}"
+    );
+    // Уходим — через полсекунды и ещё 0,6 с хода закрыта.
+    walk_to(&mut p, [0.0, -2.5], 2.0);
+    run(&mut p, 1.5);
+    let d2 = place_of(&p, &s, "дверь 2");
+    assert!(d2.at[0].abs() < 1e-3, "закрылась: {d2:?}");
+    let events = p.take_events();
+    assert!(events.contains(&Event3 {
+        name: "плита".into(),
+        signal: Signal3::Released
+    }));
+}
+
+#[test]
+fn a_body_on_the_plate_keeps_it_pressed_and_switch_toggles() {
+    let s = scene(
+        r#"(name: "плита", material: "м", at: (0.0, 0.02, 0.0), shape: Box(size: (0.8, 0.04, 0.8)),
+               button: (mode: Plate), wires: [(on: Pressed, to: "дверь", do: Open), (on: Released, to: "дверь", do: Close)]),
+           (name: "ящик", material: "м", at: (0.0, 0.6, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+           (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
+           (name: "свет", material: "м", at: (5.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
+               button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Close)])"#,
+    );
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 2.0);
+    assert!(
+        (place_of(&p, &s, "дверь").at[1] - 3.0).abs() < 1e-3,
+        "ящик на плите"
+    );
+    // Переключатель: первый E — Pressed (закрыть), второй — Released (провода нет).
+    assert_eq!(
+        p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+        Some("свет")
+    );
+    assert_eq!(
+        p.press([5.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+        Some("свет")
+    );
+    let e: Vec<Signal3> = p
+        .take_events()
+        .into_iter()
+        .filter(|e| e.name == "свет")
+        .map(|e| e.signal)
+        .collect();
+    assert_eq!(e, vec![Signal3::Pressed, Signal3::Released]);
+    // Далеко (3 м) — не дотянуться; плиту рукой не нажать.
+    assert_eq!(p.press([5.0, 1.0, 3.5], [0.0, 0.0, -1.0]), None);
+    assert_eq!(p.press([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), None);
+}
+
+/// 9.18: лента роняет коробки в ящик, кнопка её останавливает, мотор крутит
+/// Скрипты 3D (10.4): кнопка шлёт сигнал сторожу проводом `do: Signal`, сторож
+/// открывает ворота, включает ленту и подбрасывает мячи; метка двигается скриптом;
+/// плита подбрасывает ящик, когда рядом человечек.
+#[test]
+fn tunnel_through_the_hill_has_floor_roof_and_open_entrance() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let map = s.terrain().unwrap().clone();
+    assert_eq!(map.cuts().len(), 2);
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().fixed, 16 + 6, "куски с вырезами — тоже по телу");
+    p.advance(1.0 / 60.0);
+    let cast = |p: &SpacePhysics, from: [f32; 3], dir: [f32; 3]| {
+        p.world().cast_ray(from, dir, 100.0).map(|(_, t)| t)
+    };
+    // Над туннелем земля целая: луч сверху — на поверхности карты.
+    let top = cast(&p, [0.0, 60.0, 8.0], [0.0, -1.0, 0.0]).unwrap();
+    assert!((60.0 - top - map.height(0.0, 8.0)).abs() < 2e-3);
+    // В туннеле: пол и свод на радиусе от оси (сетка — с шагом 25 см).
+    let axis = 15.5 + (11.5 - 15.5) * 30.0 / 58.0;
+    let floor = cast(&p, [0.0, axis, 8.0], [0.0, -1.0, 0.0]).unwrap();
+    let roof = cast(&p, [0.0, axis, 8.0], [0.0, 1.0, 0.0]).unwrap();
+    assert!((floor - 2.5).abs() < 0.12, "пол {floor}");
+    assert!((roof - 2.5).abs() < 0.12, "свод {roof}");
+    let wall = cast(&p, [0.0, axis, 8.0], [0.0, 0.0, 1.0]).unwrap();
+    assert!((wall - 2.5).abs() < 0.12, "стена {wall}");
+    // Вход на западе: сверху луч проходит сквозь убранную поверхность до пола.
+    let at = -30.5;
+    let ground = map.height(at, 8.0);
+    let down = cast(&p, [at, 40.0, 8.0], [0.0, -1.0, 0.0]).unwrap();
+    assert!(
+        40.0 - down < ground - 1.0,
+        "вход открыт: {} против {ground}",
+        40.0 - down
+    );
+    // Грот: под навесом пусто, навес над ним держит.
+    let under = cast(&p, [0.0, 17.0, 19.0], [0.0, 1.0, 0.0]).unwrap();
+    assert!((under - 2.0).abs() < 0.12, "свод грота {under}");
+}
+
+#[test]
+fn terrain_edits_rebuild_ground_and_scripts_dig() {
+    let dir = std::env::temp_dir().join(format!("reyvec-dig3-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("dig.luau"),
+        "local done = false\nfunction update(me, hero, dt)\n  if not done then\n    scene.dig(4, 2, 0, 1.5)\n    scene.fill(-4, 2, 0, 1)\n    done = true\n  end\nend\n",
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        terrain: (land: (chunks: (2, 1), shape: Flat(height: 2.0)), layers: [(material: "м")]),
+        objects: [
+            (name: "копатель", material: "м", at: (0.0, 6.0, 0.0),
+             shape: Sphere(radius: 0.2), script: "dig.luau"),
+            // Мир столкновений шагает, только когда в нём есть тело.
+            (name: "мяч", material: "м", at: (30.0, 3.0, 0.0), shape: Sphere(radius: 0.3),
+             body: ()),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let down = |p: &SpacePhysics, x: f32, z: f32| {
+        let (_, t) = p
+            .world()
+            .cast_ray([x, 10.0, z], [0.0, -1.0, 0.0], 20.0)
+            .unwrap();
+        10.0 - t
+    };
+    // Скрипт: яма шаром и горка; физика их видит, рисованию уходят обе правки.
+    run(&mut p, 0.1);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let edits = p.take_terrain_edits();
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    assert!(
+        (down(&p, 4.0, 0.0) - 0.5).abs() < 2e-3,
+        "{}",
+        down(&p, 4.0, 0.0)
+    );
+    assert!(
+        (down(&p, -4.0, 0.0) - 3.0).abs() < 2e-3,
+        "{}",
+        down(&p, -4.0, 0.0)
+    );
+    assert_eq!(p.terrain_height(4.0, 0.0), Some(0.5));
+    assert!((down(&p, 10.0, 0.0) - 2.0).abs() < 1e-3, "дальше ямы ровно");
+    // Правка от рисования: воронка на стыке кусков (x = 0) перестраивает оба.
+    let crater = reyvec_terrain::TerrainEdit::Crater {
+        at: [0.0, 0.0],
+        radius: 2.0,
+        depth: 1.0,
+    };
+    assert_eq!(p.edit_terrain(&crater), Ok(true));
+    assert!(
+        p.take_terrain_edits().is_empty(),
+        "правка рисования назад не идёт"
+    );
+    for x in [-0.6, 0.0, 0.6] {
+        let want = p.terrain_height(x, 0.3).unwrap();
+        assert!(want < 1.9);
+        assert!((down(&p, x, 0.3) - want).abs() < 2e-3, "x {x}");
+    }
+    assert_eq!(p.stats().fixed, 2, "куски заменены, а не добавлены");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scripts_drive_the_3d_room() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("script-room.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.5);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    assert_eq!(p.stats().scripts, 3);
+    // Метка плавает: её место — от скрипта.
+    let y0 = place_of(&p, &s, "метка").at[1];
+    run(&mut p, 0.4);
+    let y1 = place_of(&p, &s, "метка").at[1];
+    assert!((y1 - y0).abs() > 1e-3, "метка двигается: {y0} → {y1}");
+    // Кнопка: сигнал сторожу. Ворота открываются, мячи взлетают через секунду.
+    assert_eq!(
+        p.press([3.0, 1.2, -1.0], [1.0, 0.0, 0.0]).as_deref(),
+        Some("кнопка")
+    );
+    let mut top: f32 = 0.0;
+    for _ in 0..120 {
+        run(&mut p, 1.0 / 60.0);
+        top = top.max(place_of(&p, &s, "мяч 1").at[1]);
+    }
+    assert!(
+        place_of(&p, &s, "ворота").at[0] > 1.3,
+        "ворота открыты: {:?}",
+        place_of(&p, &s, "ворота").at
+    );
+    assert!(top > 1.0, "мяч подбросило: выше всего {top}");
+    let m = place_of(&p, &s, "метка").at[1];
+    assert!(m < 1.75, "метка опустилась у открытых ворот: {m}");
+    // Плита: человечек встаёт рядом — ящик взлетает.
+    p.start_walk([-2.2, 1.62, -1.0]);
+    let mut crate_top: f32 = 0.0;
+    for _ in 0..90 {
+        run(&mut p, 1.0 / 60.0);
+        crate_top = crate_top.max(place_of(&p, &s, "ящик").at[1]);
+    }
+    assert!(
+        crate_top > 0.6,
+        "ящик подбросило: выше всего {crate_top}, ошибки {:?}, человечек {:?}",
+        p.script_errors(),
+        p.walker_eye()
+    );
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+}
+
+/// Нагрузка 3D (10.3): 300 тел падают в яму, мешалки ворошат кучу — тела не
+/// засыпают, никто не вылетает сквозь пол и борта.
+#[test]
+fn stress_pit_keeps_300_bodies_moving() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("physics-stress.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().bodies, 300);
+    run(&mut p, 10.0);
+    let st = p.stats();
+    assert!(
+        st.awake >= 150,
+        "мешалки держат кучу в движении: не спят {}",
+        st.awake
+    );
+    let bodies: Vec<usize> = s
+        .objects()
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.body.is_some())
+        .map(|(k, _)| k)
+        .collect();
+    for q in p.places().iter().filter(|q| bodies.contains(&q.object)) {
+        assert!(q.at[1] > 0.0, "тело под полом: {:?}", q.at);
+        assert!(
+            q.at[0].abs() < 4.2 && q.at[2].abs() < 4.2,
+            "тело вылетело из ямы: {:?}",
+            q.at
+        );
+    }
+    eprintln!(
+        "нагрузка 3D: не спят {}, шаг {:.2} мс",
+        st.awake, st.step_ms
+    );
+}
+
+/// мешалку, калитка поворачивается на петлях.
+#[test]
+fn conveyor_drops_boxes_into_the_crate() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("conveyor.ron")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let boxes: Vec<usize> = (1..=8)
+        .map(|k| {
+            s.objects()
+                .iter()
+                .position(|o| o.name == format!("коробка {k}"))
+                .unwrap()
+        })
+        .collect();
+    let in_crate = |p: &SpacePhysics| {
+        boxes
+            .iter()
+            .filter(|&&o| {
+                let at = p.places().iter().find(|q| q.object == o).unwrap().at;
+                (2.05..3.8).contains(&at[0]) && at[2].abs() < 0.55 && at[1] < 0.7
+            })
+            .count()
+    };
+    // Кнопка: стоп. За 2 с коробки не сдвигаются.
+    run(&mut p, 1.0);
+    let before = place_of(&p, &s, "коробка 8").at[0];
+    assert_eq!(
+        p.press([-3.0, 1.0, 2.0], [0.0, 0.0, -1.0]).as_deref(),
+        Some("кнопка ленты")
+    );
+    run(&mut p, 2.0);
+    let stopped = place_of(&p, &s, "коробка 8").at[0];
+    assert!(
+        (stopped - before).abs() < 0.15,
+        "лента стоит (доезжает по инерции): {before} → {stopped}"
+    );
+    // Ещё раз — поехала: за 10 с все коробки в ящике.
+    p.press([-3.0, 1.0, 2.0], [0.0, 0.0, -1.0]);
+    let turn0 = place_of(&p, &s, "мешалка").turn;
+    run(&mut p, 10.0);
+    let n = in_crate(&p);
+    assert!(n >= 7, "в ящике {n} из 8");
+    // Мешалка крутится (движущаяся), мячи разлетелись.
+    let mixer = place_of(&p, &s, "мешалка");
+    assert!(!mixer.still);
+    assert!(
+        (mixer.turn[1] - turn0[1]).abs() > 1.0,
+        "{turn0:?} → {mixer:?}"
+    );
+    // Калитка: толкнули сбоку — повернулась, но петли на месте.
+    let gate = s
+        .objects()
+        .iter()
+        .position(|o| o.name == "калитка")
+        .unwrap();
+    let k = p.bodies.iter().position(|&(o, _)| o == gate).unwrap();
+    let id = p.bodies[k].1;
+    p.blast([-1.8, 0.6, -1.0], 1.5, 4.0);
+    run(&mut p, 1.5);
+    let at = p.world.place(id).unwrap().0;
+    let hinge = Vec3::new(-2.4, 0.56, -1.6);
+    let d = Vec3::new(at[0], 0.56, at[2]).distance(hinge);
+    assert!((d - 0.4).abs() < 0.05, "держится на петлях: {at:?}");
+    assert!(
+        Vec3::from(at).distance(Vec3::new(-2.0, 0.56, -1.6)) > 0.1,
+        "повернулась: {at:?}"
+    );
+}
+
+#[test]
+fn wire_mistakes_are_named() {
+    let head = r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: ["#;
+    let bad = |objects: &str| SpaceScene::parse(&format!("{head}{objects}])")).unwrap_err();
+    let e = bad(
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "нет", do: Open)])"#,
+    );
+    assert!(e.contains("такого предмета нет"), "{e}");
+    let e = bad(
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Open)])"#,
+    );
+    assert!(e.contains("это не дверь"), "{e}");
+    let e = bad(
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), wires: [(on: Pressed, to: "к", do: Open)])"#,
+    );
+    assert!(e.contains("нет button"), "{e}");
+    let e = bad(r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), door: (), body: ())"#);
+    assert!(e.contains("не бывает телом"), "{e}");
+    let e = bad(
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Signal)])"#,
+    );
+    assert!(e.contains("нет скрипта"), "{e}");
+    // Слова логики общие с 2D (С.0), но объём пока умеет не все.
+    let e = bad(
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Touched, to: "к", do: Open)])"#,
+    );
+    assert!(e.contains("в 3D пока есть Pressed"), "{e}");
+    let e = bad(
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Hide)])"#,
+    );
+    assert!(e.contains("в 3D пока есть Open"), "{e}");
+}
+
+#[test]
+fn blast_wakes_the_pile() {
+    let s = scene(
+        r#"(name: "a", material: "м", at: (0.0, 0.15, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+           (name: "b", material: "м", at: (0.0, 0.45, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ())"#,
+    );
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 3.0);
+    assert_eq!(p.stats().awake, 0);
+    assert_eq!(p.blast([0.5, 0.2, 0.0], 2.0, 6.0), 2);
+    run(&mut p, 0.3);
+    let moved = p.places().iter().all(|q| q.at[0] < -0.2);
+    assert!(moved, "{:?}", p.places());
+}
+
+#[test]
+fn bad_bodies_are_named() {
+    let head = r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: ["#;
+    let e = SpaceScene::parse(&format!(
+        r#"{head}(name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0), body: ())])"#
+    ))
+    .unwrap_err();
+    assert!(e.contains("«пол»") && e.contains("плоскости"), "{e}");
+    let e = SpaceScene::parse(&format!(
+        r#"{head}(name: "ящик", material: "м", shape: Sphere(radius: 0.1), spin: (0.0, 10.0, 0.0), body: ())])"#
+    ))
+    .unwrap_err();
+    assert!(e.contains("движение задаёт физика"), "{e}");
+    let e = SpaceScene::parse(&format!(
+        r#"{head}(name: "ящик", material: "м", shape: Sphere(radius: 0.1), body: (density: 0.0))])"#
+    ))
+    .unwrap_err();
+    assert!(e.contains("density"), "{e}");
+}
+
+#[test]
+fn debug_view_lights_the_wire_and_names_states() {
+    let s = scene(
+        r#"(name: "свет", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
+               button: (mode: Switch), wires: [(on: Pressed, to: "дверь", do: Open)]),
+           (name: "дверь", material: "м", at: (3.0, 1.0, 0.0), shape: Box(size: (1.0, 2.0, 0.1)), door: (by: (0.0, 2.0, 0.0), time: 0.5)),
+           (name: "ящик", material: "м", at: (1.0, 0.5, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ())"#,
+    );
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.1);
+    let eye = [0.0, 1.0, 2.0];
+    let v = p.debug_view(eye, 20.0);
+    assert_eq!(v.lines.count(DebugKind::Wire), 1, "провод молчит");
+    assert_eq!(v.lines.count(DebugKind::WireLive), 0);
+    assert!(v.lines.count(DebugKind::Moving) + v.lines.count(DebugKind::Asleep) >= 12);
+    assert!(v.lines.count(DebugKind::Kinematic) >= 12, "дверь");
+    assert!(
+        v.labels.iter().any(|(_, t)| t == "дверь: закрыта"),
+        "{:?}",
+        v.labels
+    );
+    assert!(v.labels.iter().any(|(_, t)| t == "свет: отпущена"));
+    assert_eq!(p.press(eye, [0.0, 0.0, -1.0]).as_deref(), Some("свет"));
+    run(&mut p, 0.1);
+    let v = p.debug_view(eye, 20.0);
+    assert_eq!(v.lines.count(DebugKind::WireLive), 1, "сигнал прошёл");
+    assert!(
+        v.labels.iter().any(|(_, t)| t == "дверь: открывается"),
+        "{:?}",
+        v.labels
+    );
+    assert!(v.labels.iter().any(|(_, t)| t == "свет: нажата"));
+    // Через секунду провод гаснет.
+    run(&mut p, 1.2);
+    let v = p.debug_view(eye, 20.0);
+    assert_eq!(v.lines.count(DebugKind::WireLive), 0);
+    assert!(v.labels.iter().any(|(_, t)| t == "дверь: открыта"));
+}
+
+/// `scene.hide` и `scene.show` в 3D (С.6): спрятанная полка не держит ящик и уходит из
+/// кадра, показанная снова — держит; сохранение помнит спрятанное.
+#[test]
+fn a_script_hides_a_shelf_and_the_crate_falls() {
+    let dir = std::env::temp_dir().join(format!("reyvec-hide3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hider.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "hide" then scene.hide("полка") end
+    if name == "show" then scene.show("полка") end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "полка", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (2.0, 0.2, 2.0))),
+            (name: "ящик", material: "м", at: (0.0, 1.4, 0.0), shape: Box(size: (0.4, 0.4, 0.4)), body: (density: 300.0)),
+            (name: "сторож", material: "м", at: (5.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "hider.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let shelf = s.objects().iter().position(|o| o.name == "полка").unwrap();
+    let send = |p: &mut SpacePhysics, name: &str| {
+        let sys = p.scripts.as_mut().unwrap();
+        let k = sys.by_name("сторож").unwrap();
+        sys.send(k, name, "проверка");
+    };
+    run(&mut p, 1.0);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let on_shelf = place_of(&p, &s, "ящик").at[1];
+    assert!((on_shelf - 1.3).abs() < 0.05, "ящик на полке: {on_shelf}");
+    assert!(p.hidden().is_empty());
+
+    send(&mut p, "hide");
+    run(&mut p, 1.5);
+    assert_eq!(p.hidden(), vec![shelf]);
+    let on_floor = place_of(&p, &s, "ящик").at[1];
+    assert!(
+        (on_floor - 0.2).abs() < 0.05,
+        "ящик упал на пол: {on_floor}"
+    );
+    // Кадр спрятанного не рисует.
+    let mut frame = s.frame_with(0.0, &p.places());
+    let all = frame.shapes.len();
+    assert!(frame.remove_objects(&p.hidden())[shelf]);
+    assert_eq!(frame.shapes.len(), all - 1);
+
+    // Сохранение помнит спрятанное.
+    let save = p.save();
+    assert_eq!(save.hidden, vec![(shelf, "полка".to_owned())]);
+    send(&mut p, "show");
+    run(&mut p, 0.2);
+    assert!(p.hidden().is_empty());
+    p.load(&save).unwrap();
+    assert_eq!(p.hidden(), vec![shelf]);
+
+    // Показанная снова полка снова держит: ящик, поставленный над ней, не проваливается.
+    send(&mut p, "show");
+    run(&mut p, 0.2);
+    let id = p.bodies[0].1;
+    p.world.set_body(
+        id,
+        [0.0, 1.6, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0; 3],
+        [0.0; 3],
+    );
+    run(&mut p, 1.5);
+    let again = place_of(&p, &s, "ящик").at[1];
+    assert!((again - 1.3).abs() < 0.05, "ящик снова на полке: {again}");
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// С.6б: `scene.ray` с шестью-семью числами — луч в объёме. Видит полку сверху и пол
+/// сбоку от неё, называет предмет, спрятанное не видит.
+#[test]
+fn a_script_ray_finds_things_in_the_volume() {
+    let dir = std::env::temp_dir().join(format!("reyvec-ray3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("eye.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "hide" then scene.hide("полка") end
+end
+function update(me, hero, dt)
+    local hit = scene.ray(0, 3, 0, 0, -1, 0, 10)
+    scene.set(me, "what", hit and hit.name or "ничего")
+    scene.set(me, "y", hit and hit.y or -1)
+    scene.set(me, "ny", hit and hit.ny or 0)
+    scene.set(me, "dist", hit and hit.dist or -1)
+    local far = scene.ray(0, 3, 0, 0, 1, 0)
+    scene.set(me, "sky", far == nil)
+    local side = scene.ray(-4, 1.1, 0, 1, 0, 0, 2)
+    scene.set(me, "short", side == nil)
+end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "полка", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (2.0, 0.2, 2.0))),
+            (name: "глаз", material: "м", at: (5.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "eye.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let eye = s.objects().iter().position(|o| o.name == "глаз").unwrap();
+    let prop = |p: &SpacePhysics, key: &str| p.scripts.as_ref().unwrap().props[eye][key].clone();
+    run(&mut p, 0.2);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    assert_eq!(prop(&p, "what"), crate::Prop::Text("полка".into()));
+    let (y, ny, dist) = (
+        prop(&p, "y").number().unwrap(),
+        prop(&p, "ny").number().unwrap(),
+        prop(&p, "dist").number().unwrap(),
+    );
+    assert!((y - 1.1).abs() < 0.01, "верх полки: {y}");
+    assert!((ny - 1.0).abs() < 0.01, "нормаль вверх: {ny}");
+    assert!((dist - 1.9).abs() < 0.01, "до полки: {dist}");
+    assert_eq!(prop(&p, "sky"), crate::Prop::Flag(true), "вверх — пусто");
+    assert_eq!(
+        prop(&p, "short"),
+        crate::Prop::Flag(true),
+        "короткий луч не достал"
+    );
+
+    // Спрятанную полку луч не видит: дальше пол.
+    let sys = p.scripts.as_mut().unwrap();
+    let k = sys.by_name("глаз").unwrap();
+    sys.send(k, "hide", "проверка");
+    run(&mut p, 0.2);
+    assert_eq!(prop(&p, "what"), crate::Prop::Text("пол".into()));
+    let dist = prop(&p, "dist").number().unwrap();
+    assert!((dist - 3.0).abs() < 0.01, "до пола: {dist}");
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// С.6в: `scene.sound` и `scene.shake` в скриптах 3D — звук уходит программе, тряска
+/// затухает за свой срок.
+#[test]
+fn a_script_plays_a_sound_and_shakes_the_camera() {
+    let dir = std::env::temp_dir().join(format!("reyvec-cue3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("bell.luau"),
+        r#"
+function on_signal(me, name, from)
+    scene.sound("metal", me.x, me.y, 1.5)
+    scene.shake(0.1, 0.5)
+    scene.burst("wood", me.x, me.y)
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "колокол", material: "м", at: (2.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "bell.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.1);
+    assert!(p.take_cues().is_empty());
+    assert_eq!(p.shake(), 0.0);
+
+    let sys = p.scripts.as_mut().unwrap();
+    let k = sys.by_name("колокол").unwrap();
+    sys.send(k, "бом", "проверка");
+    p.advance(1.0 / 60.0);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let cues = p.take_cues();
+    assert_eq!(
+        cues,
+        vec![crate::GameEvent::Cue {
+            at: [2.0, 1.0],
+            cue: crate::Cue::Metal,
+            power: 1.5,
+            dir: 0.0,
+            sound: true,
+            burst: false,
+        }]
+    );
+    assert!(
+        (p.shake() - 0.1).abs() < 1e-4,
+        "тряска началась: {}",
+        p.shake()
+    );
+    run(&mut p, 0.25);
+    let half = p.shake();
+    assert!(half > 0.03 && half < 0.07, "тряска затухает: {half}");
+    run(&mut p, 0.4);
+    assert_eq!(p.shake(), 0.0);
+    assert!(p.take_cues().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// С.6г: `scene.spawn` в скриптах 3D — образец в мире не виден, скрипт бросает его копии;
+/// запас кончился — берётся самая старая, через `life` секунд копия исчезает.
+#[test]
+fn a_script_spawns_bodies_from_a_sample() {
+    let dir = std::env::temp_dir().join(format!("reyvec-spawn3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("gun.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "раз" then scene.spawn("ядро", 0, 2, 0) end
+    if name == "вбок" then scene.spawn("ядро", 3, 2, 0, 2, 0, 0) end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "ядро", material: "м", at: (0.0, 50.0, 0.0), shape: Sphere(radius: 0.2),
+                body: (density: 500.0), spawn: (max: 2, life: 1.0)),
+            (name: "пушка", material: "м", at: (5.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "gun.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    assert_eq!(s.objects().len(), 5, "две копии образца в конце списка");
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    let send = |p: &mut SpacePhysics, name: &str| {
+        let sys = p.scripts.as_mut().unwrap();
+        let k = sys.by_name("пушка").unwrap();
+        sys.send(k, name, "проверка");
+    };
+    let height = |p: &SpacePhysics, object: usize| {
+        let id = p.bodies.iter().find(|(o, _)| *o == object).unwrap().1;
+        p.world.place(id).unwrap().0
+    };
+    run(&mut p, 0.2);
+    // Образец и обе копии спрятаны и не падают.
+    assert_eq!(p.hidden(), vec![1, 3, 4]);
+    assert!((height(&p, 1)[1] - 50.0).abs() < 1e-3);
+
+    send(&mut p, "раз");
+    run(&mut p, 0.5);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    assert_eq!(p.hidden(), vec![1, 4]);
+    let y = height(&p, 3)[1];
+    assert!(y < 1.5 && y > 0.1, "ядро падает: {y}");
+
+    // Вторая копия летит вбок; третьей нет — берётся самая старая (первая).
+    send(&mut p, "вбок");
+    run(&mut p, 0.3);
+    assert_eq!(p.hidden(), vec![1]);
+    assert!(height(&p, 4)[0] > 3.3, "ядро летит вбок");
+    send(&mut p, "раз");
+    run(&mut p, 0.1);
+    assert!(height(&p, 3)[1] > 1.5, "старая копия брошена заново");
+
+    // Через `life` секунд копии исчезают.
+    run(&mut p, 1.2);
+    assert_eq!(p.hidden(), vec![1, 3, 4]);
+
+    // Образцу нужно тело.
+    let bad = text.replace("body: (density: 500.0), ", "");
+    let e = SpaceScene::parse_in(&bad, Some(&dir)).unwrap_err();
+    assert!(e.contains("spawn"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

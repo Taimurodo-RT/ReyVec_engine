@@ -7,12 +7,16 @@
 //! - [`Scene`]: снимок мира 2D, готовый к рисованию, и [`Scene::lerp`] между двумя снимками;
 //! - [`GameEvent`]: события игры для звука, частиц и интерфейса;
 //! - [`Action`]: действия игрока; [`PlayScript`], [`PlayStep`], [`Accepted`]: игра без окна и смена мира;
+//! - [`Signal`], [`WireAction`]: слова логики уровня, одни для плоского уровня и объёма (С.0);
+//! - [`Place3`], [`Sheet`]: место в объёме и лист — плоский уровень в объёме (С.0);
 //! - [`Collider`], [`Obstacle`]: твёрдое уровня и препятствия для частиц;
 //! - [`PhysicsStats`], [`ScriptInfo`], [`WaterInfo`], [`EarthInfo`]: счётчики для панели.
 
 mod events;
 mod geom;
 mod input;
+mod logic;
+mod place;
 mod play;
 mod scene;
 mod stats;
@@ -20,6 +24,8 @@ mod stats;
 pub use events::EventCursor;
 pub use geom::{Aabb, Collider, Obstacle, ObstacleShape};
 pub use input::{Action, GAME_ACTIONS};
+pub use logic::{ButtonMode, Prop, SPACE_NAME, Signal, StoryLink, WireAction, split_name};
+pub use place::{Place3, SHEET_SCALE, Sheet};
 pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
     Background, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, PlayerView, Scene,

@@ -53,6 +53,9 @@ pub struct AppConfig {
     pub scene_file: Option<std::path::PathBuf>,
     /// Файл сцены «3D», за которым следить (7.5): после сохранения сцена обновляется.
     pub space_file: Option<std::path::PathBuf>,
+    /// Файл уровня (С.1), если программа открыта с ним: объём и лист из него уже лежат
+    /// в `files`, а мир узнаёт отсюда, где лист стоит в объёме.
+    pub world: Option<reyvec_scene::WorldFile>,
     /// Закрыть окно после стольких нарисованных кадров (для автопроверок).
     pub max_frames: Option<u64>,
     /// Закрыть окно через столько секунд (для автопроверок).
@@ -103,11 +106,15 @@ pub fn run_with(
     }
     let event_loop = EventLoop::new().map_err(|e| AppError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
+    let mut game = crate::GameHost::new();
+    if let Some(world) = config.world.clone() {
+        game.set_world(world);
+    }
     let mut app = App {
         config,
         window: None,
         renderer: None,
-        game: crate::GameHost::new(),
+        game,
         panel: None,
         ime: (false, None),
         last_snapshot: None,
@@ -732,6 +739,12 @@ impl App {
             // Сигналы кнопок и дверей 3D (9.17б) — в журнал.
             for e in self.game.space_events() {
                 tracing::info!("Логика 3D: «{}» — {:?}", e.name, e.signal);
+            }
+            // Звуки из скриптов 3D (С.6в): те же отклики, что у листа, по центру.
+            for cue in self.game.space.take_cues() {
+                if let Some((sound, decibels, _)) = crate::sound::sound_for(&cue) {
+                    self.audio.play(sound, decibels, 0.0);
+                }
             }
         } else {
             self.close_up = None;

@@ -12,12 +12,37 @@
 //! - `scene.signal(предмет, "имя")` — `on_signal` скрипта другого предмета;
 //! - получать `on_signal(me, сигнал, от кого)` от провода `do: Signal`.
 //!
-//! Чего в 3D пока нет: свойства (`scene.set` меняет только то, что видят скрипты),
-//! `scene.hide`, заготовки, звуки, тряска, луч. Такие вызовы не ломают скрипт: движок
-//! один раз пишет в журнал, что в 3D это не работает.
+//! - свойства и метки (С.2д): `props` и `tags` из файла видны в `me.props`, `me.tags`,
+//!   `scene.get`, `scene.tagged`; `scene.set` меняет свойство для всех скриптов, и оно
+//!   попадает в сохранение;
+//! - сюжет и данные (С.2д): таблицы `story`, `quest` и `data`, как на листе. Сюжет у
+//!   мира один: в мире из файла уровня — сюжет листа.
+//!
+//! `scene.hide` и `scene.show` (С.6) прячут и возвращают предмет: спрятанный не рисуется
+//! и ни с чем не сталкивается.
+//!
+//! `scene.ray(x, y, z, dx, dy, dz, длина)` (С.6б) — луч в объёме: `{ x, y, z, nx, ny, nz,
+//! dist, name, id }` или `nil`. Видит тела, детали, неподвижные предметы и землю;
+//! человечка и спрятанное не видит.
+//!
+//! `scene.sound("hit", x, y, сила)` и `scene.shake(размах, секунды)` (С.6в) — те же звуки
+//! и та же тряска камеры, что на листе (размах — в метрах).
+//!
+//! `scene.spawn("образец", x, y, z, vx, vy, vz)` (С.6г) бросает в мир копию предмета с
+//! телом и полем `spawn` в файле.
+//!
+//! Чего в 3D пока нет: частицы (`scene.burst`) — их нет в кадре 3D. Такой вызов не
+//! ломает скрипт: движок один раз пишет в журнал, что в 3D это не работает.
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use crate::{Prop, PropScript as _};
 use glam::Vec3;
-use reyvec_script::{Actor, ActorIn, HeroIn, SceneCommand, ScriptEvent, Scripts, ViewItem};
+use reyvec_game::physics3d::{BodyId3, Physics3D};
+use reyvec_script::{
+    Actor, ActorIn, HeroIn, PropValue, SceneCommand, ScriptEvent, Scripts, ViewItem,
+};
 use reyvec_space::{ObjectPlace, SpaceScene};
 
 use super::{PartKind, SpacePhysics, Target};
@@ -48,12 +73,17 @@ pub(super) struct ScriptSys {
     /// Имена и места из файла всех предметов (для `scene.find`).
     names: Vec<String>,
     homes: Vec<Vec3>,
+    /// Свойства и метки предметов по номеру (С.2д): из файла, потом `scene.set`.
+    pub(super) props: Vec<BTreeMap<String, Prop>>,
+    tags: Vec<Vec<String>>,
     until_check: u32,
     time: f64,
     /// Сглаженное время скриптов за шаг, мс.
     step_ms: f64,
     /// Что уже сказали в журнал о вызовах, которых в 3D нет.
     warned: Vec<&'static str>,
+    /// Пустой мир-заглушка на время, пока настоящий отдан лучу (`lend_world`).
+    spare: Option<Physics3D>,
 }
 
 impl ScriptSys {
@@ -64,6 +94,14 @@ impl ScriptSys {
             return None;
         }
         let mut scripts = Scripts::new();
+        // Данные игры (Д.3): папка `data/` рядом со сценой или выше, как у листа.
+        if let Some(dir) = scene.dir.as_deref().and_then(crate::world::find_data_dir) {
+            let (data, problems) = reyvec_data::Data::load_dir(&dir);
+            for p in &problems {
+                tracing::warn!("данные (объём): {} {}: {}", p.file, p.place, p.text);
+            }
+            scripts.set_data(&data);
+        }
         let mut actors = Vec::new();
         for (i, o) in objects.iter().enumerate() {
             let Some(file) = &o.script else {
@@ -78,6 +116,12 @@ impl ScriptSys {
                 continue;
             };
             scripts.set_actor_name(&actor, &o.name, i as u64);
+            let props: Vec<(String, PropValue)> = o
+                .props
+                .iter()
+                .map(|(k, v)| (k.clone(), v.script()))
+                .collect();
+            scripts.set_props(&actor, &props, &o.tags);
             actors.push(ScriptActor {
                 object: i,
                 name: o.name.clone(),
@@ -92,16 +136,52 @@ impl ScriptSys {
         for e in scripts.errors() {
             tracing::warn!("Скрипт 3D: {e}");
         }
+        // Имена откликов для `scene.sound` (С.6в): те же, что у листа.
+        scripts
+            .view()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cues = crate::Cue::NAMES.iter().map(|(n, _)| *n).collect();
+        {
+            let view = scripts.view().clone();
+            let mut view = view.lock().unwrap_or_else(|e| e.into_inner());
+            view.volume = true;
+            view.spawners = scene.spawn_pools().iter().map(|p| p.name.clone()).collect();
+        }
         Some(Self {
             scripts,
             actors,
             names: objects.iter().map(|o| o.name.clone()).collect(),
             homes: objects.iter().map(|o| Vec3::from(o.at)).collect(),
+            props: objects.iter().map(|o| o.props.clone()).collect(),
+            tags: objects.iter().map(|o| o.tags.clone()).collect(),
             until_check: CHECK_STEPS,
             time: 0.0,
             step_ms: 0.0,
             warned: Vec::new(),
+            spare: None,
         })
+    }
+
+    /// Свойства из сохранения (С.2д): у предметов из списка — ровно они, у остальных —
+    /// пусто; `me.props` скриптов — заново.
+    pub(super) fn load_props(&mut self, saved: &[(usize, String, BTreeMap<String, Prop>)]) {
+        for p in &mut self.props {
+            p.clear();
+        }
+        for (object, _, props) in saved {
+            if let Some(p) = self.props.get_mut(*object) {
+                p.clone_from(props);
+            }
+        }
+        for a in &self.actors {
+            let props: Vec<_> = self.props[a.object]
+                .iter()
+                .map(|(k, v)| (k.clone(), v.script()))
+                .collect();
+            self.scripts
+                .set_props(&a.actor, &props, &self.tags[a.object]);
+        }
     }
 
     /// Номер скрипта предмета с именем `name`.
@@ -185,12 +265,58 @@ impl SpacePhysics {
         (at, Vec3::ZERO)
     }
 
+    /// Луч скриптам (С.6б): на время шага скриптов мир столкновений уходит в общий
+    /// ящик, из которого его читает `scene.ray`; на его месте — пустой запасной. После
+    /// шага мир возвращается (`run_scripts`).
+    fn lend_world(&mut self, sys: &mut ScriptSys) -> Arc<Mutex<Option<Physics3D>>> {
+        let mut names: Vec<(BodyId3, u64, String)> = Vec::new();
+        let owners = self
+            .bodies
+            .iter()
+            .chain(&self.fixed_of)
+            .copied()
+            .chain(self.parts.iter().map(|p| (p.object, p.id)));
+        for (object, id) in owners {
+            if let Some(name) = sys.names.get(object).filter(|n| !n.is_empty()) {
+                names.push((id, object as u64, name.clone()));
+            }
+        }
+        let spare = sys.spare.take().unwrap_or_else(|| Physics3D::new(0.0));
+        let lent = Arc::new(Mutex::new(Some(std::mem::replace(&mut self.world, spare))));
+        let world = Arc::clone(&lent);
+        let ray: reyvec_script::Ray3Fn = Box::new(move |at, dir, max| {
+            let guard = world.lock().unwrap_or_else(|e| e.into_inner());
+            let from = at.map(|v| v as f32);
+            let d = Vec3::from(dir.map(|v| v as f32)).normalize_or(Vec3::Z);
+            let (body, dist, normal) = guard.as_ref()?.ray_hit(from, d.to_array(), max as f32)?;
+            let hit = Vec3::from(from) + d * dist;
+            Some(reyvec_script::Ray3Hit {
+                at: hit.to_array().map(f64::from),
+                normal: normal.map(f64::from),
+                dist: f64::from(dist),
+                item: body.and_then(|b| {
+                    names
+                        .iter()
+                        .find(|(id, _, _)| *id == b)
+                        .map(|(_, object, name)| (*object, name.clone()))
+                }),
+            })
+        });
+        let view = sys.scripts.view().clone();
+        view.lock().unwrap_or_else(|e| e.into_inner()).ray3 = Some(ray);
+        lent
+    }
+
     /// Шаг скриптов (в конце логики шага): вид сцены, обработчики, `update`, команды.
     pub(super) fn run_scripts(&mut self, dt: f32) {
         let Some(mut sys) = self.scripts.take() else {
             return;
         };
         let started = std::time::Instant::now();
+        // Сюжет мира (С.2д): тот, что слышит объём (с листа или свой).
+        if let Some(story) = self.story() {
+            sys.scripts.share_story(story);
+        }
         sys.time += f64::from(dt);
         sys.until_check = sys.until_check.saturating_sub(1);
         if sys.until_check == 0 {
@@ -223,7 +349,12 @@ impl SpacePhysics {
                     }),
                     body: self.bodies.iter().any(|&(o, _)| o == i),
                     scripted: sys.actors.iter().any(|a| a.object == i),
-                    ..ViewItem::default()
+                    props: sys.props[i]
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.script()))
+                        .collect(),
+                    tags: sys.tags[i].clone(),
+                    hidden: self.is_hidden(i),
                 }
             })
             .collect();
@@ -241,9 +372,16 @@ impl SpacePhysics {
             },
             None => HeroIn::default(),
         };
-        for k in 0..sys.actors.len() {
+        // Места предметов со скриптами: скрипты мир не двигают (их команды — после шага),
+        // так что места можно узнать заранее и на время шага отдать мир лучу.
+        let nows: Vec<(Vec3, Vec3)> = sys
+            .actors
+            .iter()
+            .map(|a| self.object_with(Some(&sys), a.object))
+            .collect();
+        let lent = self.lend_world(&mut sys);
+        for (k, &(at, vel)) in nows.iter().enumerate() {
             let object = sys.actors[k].object;
-            let (at, vel) = self.object_with(Some(&sys), object);
             for (name, from) in std::mem::take(&mut sys.actors[k].inbox) {
                 let event = ScriptEvent::Signal { name, from };
                 sys.scripts
@@ -278,8 +416,12 @@ impl SpacePhysics {
         let commands = {
             let view = sys.scripts.view().clone();
             let mut v = view.lock().unwrap_or_else(|e| e.into_inner());
+            v.ray3 = None;
             v.take_commands()
         };
+        if let Some(world) = lent.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            sys.spare = Some(std::mem::replace(&mut self.world, world));
+        }
         for c in commands {
             match c {
                 SceneCommand::Door { id, open } => {
@@ -311,11 +453,50 @@ impl SpacePhysics {
                         sys.send(k, &name, &from);
                     }
                 }
-                SceneCommand::Set { .. } => sys.warn_once("scene.set (свойства)"),
-                SceneCommand::Show { .. } => sys.warn_once("scene.show и scene.hide"),
-                SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
-                SceneCommand::Cue { .. } => sys.warn_once("scene.sound и scene.burst"),
-                SceneCommand::Shake { .. } => sys.warn_once("scene.shake"),
+                SceneCommand::Set { id, key, value } => {
+                    if let Some(props) = sys.props.get_mut(id as usize) {
+                        match value {
+                            Some(v) => {
+                                props.insert(key, Prop::from_script(&v));
+                            }
+                            None => {
+                                props.remove(&key);
+                            }
+                        }
+                    }
+                }
+                SceneCommand::Show { id, shown } => self.set_hidden(id as usize, !shown),
+                SceneCommand::Spawn { .. } => {}
+                SceneCommand::Spawn3 { name, at, vel } => {
+                    self.spawn(&name, at.map(|v| v as f32), vel.map(|v| v as f32));
+                }
+                SceneCommand::Cue {
+                    cue,
+                    at,
+                    power,
+                    dir,
+                    sound,
+                    burst,
+                } => {
+                    if burst {
+                        sys.warn_once("scene.burst");
+                    }
+                    if let (true, Some(cue)) = (sound, crate::Cue::named(&cue)) {
+                        self.cues.push(crate::GameEvent::Cue {
+                            at: [at[0] as f32, at[1] as f32],
+                            cue,
+                            power: power as f32,
+                            dir: dir as f32,
+                            sound: true,
+                            burst: false,
+                        });
+                    }
+                }
+                SceneCommand::Shake { power, time } => {
+                    if time > 0.0 && power > 0.0 {
+                        self.shake = [power as f32, time as f32, time as f32];
+                    }
+                }
                 SceneCommand::Dig { .. } => {
                     sys.warn_once("scene.dig и scene.fill с тремя числами (в 3D — x, y, z, радиус)")
                 }

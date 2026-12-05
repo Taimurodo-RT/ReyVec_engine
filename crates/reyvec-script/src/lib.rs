@@ -29,7 +29,8 @@ use reyvec_story::Value;
 mod data;
 mod scene;
 pub use scene::{
-    InputView, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView, ViewItem,
+    InputView, Ray3Fn, Ray3Hit, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView,
+    ViewItem,
 };
 mod story;
 pub use story::{
@@ -478,6 +479,18 @@ impl Scripts {
         }
         self.story = Some(Arc::clone(&host));
         host
+    }
+
+    /// Даёт скриптам уже идущий сюжет `host` (С.2д): объём мира и лист видят одни и те
+    /// же переменные и задания.
+    pub fn share_story(&mut self, host: SharedStory) {
+        if self.story.as_ref().is_some_and(|s| Arc::ptr_eq(s, &host)) {
+            return;
+        }
+        if let Err(e) = story::install(&self.lua, &host) {
+            tracing::warn!("сюжет для скриптов: {e}");
+        }
+        self.story = Some(host);
     }
 
     /// Таблицы данных игры для `data.*` (Д.3): кладутся один раз, только на чтение.

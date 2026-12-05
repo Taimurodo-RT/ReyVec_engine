@@ -52,7 +52,7 @@ use reyvec_vector::{
 };
 
 /// Во сколько раз уровень больше в объёме, чем на плоскости.
-pub(crate) const LEVEL_SCALE: f32 = 4.0;
+pub(crate) const LEVEL_SCALE: f32 = reyvec_frame::SHEET_SCALE;
 /// Передний и задний края твёрдого, метры по Z.
 pub(crate) const SOLID_FRONT: f32 = 1.0;
 pub(crate) const SOLID_BACK: f32 = -0.6;
@@ -164,6 +164,10 @@ pub(crate) struct Level3d {
     bounds: HashMap<ShapeId, Option<kurbo::Rect>>,
     /// Поле уровня (7.18в).
     field: FieldState,
+    /// Лист в мире с объёмом (С.4): материалы объёма. Тогда у уровня нет своей стены и
+    /// земли (за листом виден объём), а его материалы идут после материалов объёма: номера
+    /// в картинке поля уровня — те же, что в общем списке кадра.
+    world: Option<Vec<Material3>>,
 }
 
 /// Полоса поля уровня `B`, метры (0020): дальше от неподвижного поле только оценка.
@@ -602,6 +606,15 @@ impl Materials {
 }
 
 impl Level3d {
+    /// Уровень — лист мира с объёмом, у которого материалы `space` (С.4), или (`None`)
+    /// отдельный 2.5D-вид. Смена забывает поле: номера материалов в нём другие.
+    pub fn set_world(&mut self, space: Option<&[Material3]>) {
+        if self.world.as_deref() != space {
+            self.world = space.map(<[Material3]>::to_vec);
+            self.clear();
+        }
+    }
+
     /// Забывает формы фигур и поле уровня (сцена сменилась).
     pub fn clear(&mut self) {
         self.clear_cache();
@@ -749,7 +762,10 @@ impl Level3d {
         // цвета (подвижное, новые фигуры) идут следом.
         let mut materials = match &self.field.baked {
             Some(b) if field_mode => b.materials.clone(),
-            _ => Materials::default(),
+            _ => Materials {
+                list: self.world.clone().unwrap_or_default(),
+                index: HashMap::new(),
+            },
         };
         let mut shapes = Vec::new();
         // Форма неподвижного (в поле её не будет, если поле готово и она в нём).
@@ -766,31 +782,33 @@ impl Level3d {
         let mut held: Vec<u64> = Vec::new();
         let s = LEVEL_SCALE;
 
-        // Стена и земля.
-        let wall = materials.get(WALL, 0.0);
-        shapes.push(
-            Shape3::Plane {
-                normal: [0.0, 0.0, 1.0],
-                offset: SOLID_BACK,
-            }
-            .paint(wall),
-        );
-        still.push(Still::Moving);
-        let ground_y = scene
-            .solids
-            .iter()
-            .map(|c| c.aabb.min[1] as f32)
-            .fold(f32::INFINITY, f32::min);
-        if ground_y.is_finite() {
-            let ground = materials.get(GROUND, 0.0);
+        // Стена и земля (у листа в мире с объёмом их нет: за ним виден объём).
+        if self.world.is_none() {
+            let wall = materials.get(WALL, 0.0);
             shapes.push(
                 Shape3::Plane {
-                    normal: [0.0, 1.0, 0.0],
-                    offset: ground_y * s,
+                    normal: [0.0, 0.0, 1.0],
+                    offset: SOLID_BACK,
                 }
-                .paint(ground),
+                .paint(wall),
             );
             still.push(Still::Moving);
+            let ground_y = scene
+                .solids
+                .iter()
+                .map(|c| c.aabb.min[1] as f32)
+                .fold(f32::INFINITY, f32::min);
+            if ground_y.is_finite() {
+                let ground = materials.get(GROUND, 0.0);
+                shapes.push(
+                    Shape3::Plane {
+                        normal: [0.0, 1.0, 0.0],
+                        offset: ground_y * s,
+                    }
+                    .paint(ground),
+                );
+                still.push(Still::Moving);
+            }
         }
 
         // Твёрдое: бруски.
@@ -1589,6 +1607,123 @@ pub(crate) fn camera(center: [f64; 2], zoom: f64, orbit: [f32; 2]) -> Camera3D {
             pitch.cos() * yaw.cos(),
         ) * distance;
     Camera3D::looking_at(eye, target)
+}
+
+/// Плоский вид мира с объёмом (С.4): глаз стоит на столько метров перед листом (у листа
+/// размера [`LEVEL_SCALE`]) и смотрит на него без перспективы. Всё, что дальше от листа к
+/// зрителю, срезано — так объём перед листом не закрывает игру (ответ Романа 2026-12-04:
+/// «весь объём без перспективы, то, что перед листом, прячется»). Чуть дальше ламп
+/// уровня: их огоньки видны.
+pub(crate) const FLAT_CUT: f32 = LAMP_Z + 0.3;
+
+/// Место кадра 2.5D-вида в объёме (С.4). Кадр уровня строится как всегда — лист в
+/// плоскости XY, увеличенный в [`LEVEL_SCALE`] раз, — и потом целиком ставится на место
+/// листа: сдвиг и поворот листа, размер `sheet.scale / LEVEL_SCALE`. Это тот же
+/// пересчёт, что [`reyvec_frame::Sheet::to_space`] (тест
+/// `sheet_place_matches_the_contract`), только для всего кадра сразу.
+pub(crate) fn sheet_place(sheet: &reyvec_frame::Sheet) -> reyvec_frame::Place3 {
+    reyvec_frame::Place3 {
+        scale: sheet.scale / LEVEL_SCALE,
+        ..sheet.place()
+    }
+}
+
+/// Ставит кадр уровня `level` на место листа `sheet` и добавляет его в кадр объёма
+/// `space` (С.4): формы и светящееся — под сдвиг листа, треугольники и лампы —
+/// пересчётом точек. Формы листа для отсева «движутся» (кадр уровня собирается
+/// заново каждый кадр). Лампы уровня `lamps` (ближние к виду первыми) идут первыми: у
+/// первых двух тени, а игра — на листе. Всего ламп не больше [`MAX_LAMPS`].
+pub(crate) fn merge_sheet(
+    space: &mut SpaceFrame,
+    level: SpaceFrame,
+    lamps: Vec<Lamp3>,
+    sheet: &reyvec_frame::Sheet,
+) {
+    let place = sheet_place(sheet);
+    let identity = place == reyvec_frame::Place3::default();
+    let put = |shape: Shape3| {
+        if identity {
+            shape
+        } else {
+            Shape3::Move {
+                at: place.at,
+                turn: place.turn,
+                scale: place.scale,
+                shape: Box::new(shape),
+            }
+        }
+    };
+    let rot = place.rotation();
+    let point = |p: Vec3| place.to_space(p);
+    let with_still = space.still.len() == space.shapes.len() + space.proxies.len();
+    let added = level.shapes.len();
+    let at = space.shapes.len();
+    space.shapes.extend(level.shapes.into_iter().map(put));
+    if with_still {
+        space
+            .still
+            .splice(at..at, std::iter::repeat_n(false, added));
+    }
+    space.glows.extend(level.glows.into_iter().map(put));
+    space.meshes.extend(level.meshes.into_iter().map(|mut m| {
+        for t in &mut m.triangles {
+            *t = t.map(point);
+        }
+        for n in &mut m.normals {
+            *n = n.map(|v| rot * v);
+        }
+        m
+    }));
+    let mut all: Vec<Lamp3> = lamps
+        .into_iter()
+        .map(|l| Lamp3 {
+            at: point(Vec3::from(l.at)).to_array(),
+            range: l.range * place.scale,
+            ..l
+        })
+        .collect();
+    all.extend(std::mem::take(&mut space.lamps));
+    all.truncate(MAX_LAMPS);
+    space.lamps = all;
+}
+
+/// Камера мира с объёмом на листе (С.4): в объёмном виде — камера 2.5D-вида
+/// ([`camera`]), поставленная на место листа; в плоском — без перспективы, прямо на лист,
+/// с тем же кадром, что у плоской 2D-камеры (`center`, `zoom`), и срезом перед листом
+/// ([`FLAT_CUT`]).
+pub(crate) fn sheet_camera(
+    sheet: &reyvec_frame::Sheet,
+    center: [f64; 2],
+    zoom: f64,
+    orbit: [f32; 2],
+    volume: bool,
+) -> Camera3D {
+    let place = sheet_place(sheet);
+    let s = LEVEL_SCALE;
+    let middle = Vec2::new(center[0] as f32, center[1] as f32) * s;
+    if volume {
+        let c = camera(center, zoom, orbit);
+        let target = place.to_space(middle.extend(SOLID_FRONT));
+        let mut out = Camera3D::looking_at(place.to_space(c.eye), target);
+        out.near = c.near * place.scale.min(1.0);
+        return out;
+    }
+    let eye = place.to_space(middle.extend(FLAT_CUT));
+    let back = -(place.rotation() * Vec3::Z);
+    let mut out = Camera3D::looking_at(eye, eye + back);
+    out.projection = reyvec_sdf::camera3d::Projection::Orthographic {
+        height: 2.0 / zoom.max(1e-6) as f32 * s * place.scale,
+    };
+    out.near = 0.01;
+    out.far = 1000.0;
+    out
+}
+
+/// Точка уровня `at` (единицы плоской сцены) на передней плоскости твёрдого — в объёме
+/// мира (С.4): над ней плашки интерфейса.
+pub(crate) fn sheet_point(sheet: &reyvec_frame::Sheet, at: [f32; 2]) -> Vec3 {
+    let s = LEVEL_SCALE;
+    sheet_place(sheet).to_space(Vec3::new(at[0] * s, at[1] * s, SOLID_FRONT))
 }
 
 /// Контур бруска твёрдого на плоскости (единицы 2D), против часовой стрелки:
@@ -3369,5 +3504,185 @@ mod tests {
                 assert!((d - truth).abs() < 1e-4, "{p}: сетка {d}, правда {truth}");
             }
         }
+    }
+
+    /// Пустой кадр объёма.
+    fn empty_frame() -> SpaceFrame {
+        SpaceFrame {
+            shapes: Vec::new(),
+            lamps: Vec::new(),
+            meshes: Vec::new(),
+            proxies: Vec::new(),
+            glows: Vec::new(),
+            still: Vec::new(),
+            terrain: None,
+            flow: None,
+        }
+    }
+
+    /// Лист у стены (С.4): сдвинут, повёрнут на 90° вокруг Y и вдвое меньше уровня 2.5D.
+    fn turned_sheet() -> reyvec_frame::Sheet {
+        reyvec_frame::Sheet {
+            name: "цех".into(),
+            at: [3.0, 1.0, -2.0],
+            turn: [0.0, 90.0, 0.0],
+            scale: 2.0,
+        }
+    }
+
+    /// Пересчёт кадра уровня на место листа (С.4) — тот же, что у договора
+    /// `Sheet::to_space`: точка уровня (XY × LEVEL_SCALE, Z — метры перед листом) попадает
+    /// туда же, куда точку листа ставит договор.
+    #[test]
+    fn sheet_place_matches_the_contract() {
+        let sheet = turned_sheet();
+        let place = sheet_place(&sheet);
+        let k = sheet.scale / LEVEL_SCALE;
+        for (p, front) in [(Vec2::new(0.7, -1.3), 0.4), (Vec2::ZERO, SOLID_FRONT)] {
+            let level = (p * LEVEL_SCALE).extend(front);
+            let want = sheet.to_space(p, front * k);
+            assert!(
+                (place.to_space(level) - want).length() < 1e-4,
+                "{p} {front}"
+            );
+        }
+        // Обычный лист стоит там, где 2.5D-вид всегда ставил уровень.
+        assert_eq!(
+            sheet_place(&reyvec_frame::Sheet::default()),
+            reyvec_frame::Place3::default()
+        );
+    }
+
+    /// Кадр листа в кадре объёма (С.4): формы листа там же, где их точки по договору,
+    /// метки «неподвижен» не съезжают (сначала формы, потом заменители), лампы листа —
+    /// первыми и пересчитаны, всего не больше MAX_LAMPS.
+    #[test]
+    fn merged_sheet_keeps_places_marks_and_lamps() {
+        let sheet = turned_sheet();
+        let ball = |at: [f32; 3]| Shape3::Sphere { radius: 0.1 }.at(at).paint(0);
+        let lamp = |x: f32| Lamp3 {
+            at: [x, 0.0, LAMP_Z],
+            color: [1.0; 3],
+            power: 1.0,
+            range: 4.0,
+        };
+        let mut space = SpaceFrame {
+            shapes: vec![ball([0.0; 3]), ball([1.0, 0.0, 0.0])],
+            proxies: vec![ball([2.0, 0.0, 0.0])],
+            still: vec![true, true, true],
+            lamps: (0..MAX_LAMPS).map(|i| lamp(i as f32)).collect(),
+            ..empty_frame()
+        };
+        let level = SpaceFrame {
+            shapes: vec![ball([4.0, 2.0, SOLID_FRONT])],
+            glows: vec![ball([0.0, 0.0, LAMP_Z])],
+            ..empty_frame()
+        };
+        merge_sheet(&mut space, level, vec![lamp(4.0)], &sheet);
+        assert_eq!(space.shapes.len(), 3);
+        assert_eq!(space.still, vec![true, true, false, true]);
+        assert_eq!(space.glows.len(), 1);
+        // Середина формы листа — по договору.
+        let want = sheet.to_space(Vec2::new(1.0, 0.5), SOLID_FRONT * sheet.scale / LEVEL_SCALE);
+        let d = space.shapes[2].distance(want);
+        assert!((d + 0.1 * sheet.scale / LEVEL_SCALE).abs() < 1e-4, "{d}");
+        assert_eq!(space.lamps.len(), MAX_LAMPS);
+        let first = Vec3::from(space.lamps[0].at);
+        assert!((first - sheet.to_space(Vec2::new(1.0, 0.0), LAMP_Z * 0.5)).length() < 1e-4);
+        assert!((space.lamps[0].range - 2.0).abs() < 1e-6);
+        assert_eq!(
+            space.lamps[1].at,
+            [0.0, 0.0, LAMP_Z],
+            "лампы объёма — следом"
+        );
+    }
+
+    /// Плоский вид мира (С.4) видит лист так же, как плоская 2D-камера: точка листа на
+    /// экране там же, где её рисует 2D-вид; глаз — на FLAT_CUT перед листом, и что ближе к
+    /// зрителю, срезано. Объёмный вид смотрит на ту же середину.
+    #[test]
+    fn flat_world_camera_frames_the_sheet_like_the_2d_camera() {
+        let aspect = 16.0 / 9.0;
+        let (center, zoom) = ([1.5, -0.4], 0.8);
+        for sheet in [reyvec_frame::Sheet::default(), turned_sheet()] {
+            let k = sheet.scale / LEVEL_SCALE;
+            let flat = sheet_camera(&sheet, center, zoom, [0.0; 2], false);
+            for at in [[1.5f32, -0.4], [2.0, 0.1], [0.9, -1.0]] {
+                let p = flat
+                    .project(sheet_point(&sheet, at), aspect)
+                    .expect("перед камерой");
+                let want = [
+                    ((at[0] as f64 - center[0]) * zoom) as f32 / aspect,
+                    ((at[1] as f64 - center[1]) * zoom) as f32,
+                ];
+                assert!(
+                    (p.x - want[0]).abs() < 1e-4 && (p.y - want[1]).abs() < 1e-4,
+                    "{at:?}: {p} против {want:?}"
+                );
+            }
+            let middle = Vec2::new(center[0] as f32, center[1] as f32);
+            let cut = sheet.to_space(middle, FLAT_CUT * k);
+            assert!((flat.eye - cut).length() < 1e-4);
+            assert!(flat.forward().dot(-sheet.normal()) > 0.9999);
+            let volume = sheet_camera(&sheet, center, zoom, [0.0; 2], true);
+            let p = volume
+                .project(sheet_point(&sheet, [1.5, -0.4]), aspect)
+                .expect("перед камерой");
+            assert!(p.x.abs() < 1e-3 && p.y.abs() < 1e-3, "{p}");
+        }
+    }
+
+    /// Лист мира с объёмом (С.4): без своей стены и земли, его материалы — после
+    /// материалов объёма (номера в поле листа общие с кадром). Без мира — как раньше.
+    #[test]
+    fn a_sheet_in_a_volume_has_no_backdrop_and_follows_its_materials() {
+        use reyvec_scene::game::{Aabb, Collider};
+        let library = ShapeLibrary::new(0.01);
+        let mut scene = reyvec_frame::Scene::default();
+        scene.solids.push(Collider {
+            aabb: Aabb {
+                min: [-1.0, -0.2],
+                max: [1.0, 0.0],
+            },
+            oneway: false,
+            id: 1,
+            moved: [0.0; 2],
+            slope: 0.0,
+        });
+        let planes = |frame: &SpaceFrame| {
+            frame
+                .shapes
+                .iter()
+                .filter(|s| matches!(s, Shape3::Paint { shape, .. } if matches!(**shape, Shape3::Plane { .. })))
+                .count()
+        };
+        let mut level = Level3d::default();
+        let alone = level.frame(&scene, &library, LevelRender::Sdf);
+        assert_eq!(planes(&alone.frame), 2, "стена и земля");
+        let space = vec![
+            Material3 {
+                color: [0.9, 0.1, 0.1],
+                glow: 0.0,
+                grid: true,
+                texture: 0,
+                shine: 0.0,
+                rough: 0.0,
+                bulb: false,
+            };
+            3
+        ];
+        level.set_world(Some(&space));
+        let sheet = level.frame(&scene, &library, LevelRender::Sdf);
+        assert_eq!(planes(&sheet.frame), 0);
+        assert_eq!(&sheet.materials[..3], &space[..]);
+        assert!(sheet.materials.len() > 3, "свои материалы следом");
+        let first = sheet.frame.shapes.iter().find_map(|s| match s {
+            Shape3::Paint { material, .. } => Some(*material),
+            _ => None,
+        });
+        assert!(first.is_some_and(|m| m >= 3), "{first:?}");
+        level.set_world(None);
+        let again = level.frame(&scene, &library, LevelRender::Sdf);
+        assert_eq!(planes(&again.frame), 2);
     }
 }

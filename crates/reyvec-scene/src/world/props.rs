@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::Prop;
+use crate::PropScript as _;
 
 /// Свойства и метки предмета из файла.
 #[derive(Component, Clone, Debug, Default, PartialEq)]

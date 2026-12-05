@@ -549,13 +549,9 @@ impl Default for ButtonDesc {
 }
 
 /// Плита нажата, пока на ней стоит герой или лежит тело (`Pressed`, сошли — `Released`);
-/// переключатель от удара героя по очереди нажат и отпущен.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-pub enum ButtonMode {
-    #[default]
-    Plate,
-    Switch,
-}
+/// переключатель от удара героя по очереди нажат и отпущен; нажатие от удара каждый раз
+/// `Pressed`. Одни слова с объёмом (шаг С.2).
+pub use reyvec_frame::ButtonMode;
 
 /// Дверь: насколько сдвигается открытая (`by`), за сколько секунд (`time`), открыта ли с
 /// начала (`open`).
@@ -600,178 +596,25 @@ pub struct WireDesc {
     pub after: f64,
 }
 
-/// Сигнал предмета (9.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum Signal {
-    /// Кнопку нажали.
-    Pressed,
-    /// Кнопку отпустили.
-    Released,
-    /// Герой начал касаться предмета (прямоугольник `touch` или фигур).
-    Touched,
-    /// Герой вошёл в зону предмета.
-    Entered,
-    /// Герой вышел из зоны.
-    Left,
-    /// Враг разбит.
-    Broken,
-    /// Сработал таймер.
-    Timer,
-    /// Платформа по пути доехала до точки (9.11).
-    Arrived,
-    /// Герой коснулся контрольной точки, и она стала текущей (9.11).
-    Reached,
-    /// Счётчик набрал сколько нужно (9.11).
-    Unlocked,
-    /// Счётчик снова меньше нужного (9.11).
-    Locked,
-    /// Дверь открылась до конца (9.14).
-    Opened,
-    /// Дверь закрылась до конца (9.14).
-    Closed,
-    /// Герой поднял предмет или взялся его тянуть (9.14).
-    Taken,
-    /// Датчик залило водой (10.12).
-    Flooded,
-    /// Вода с датчика ушла (10.12).
-    Drained,
-}
-
-impl Signal {
-    pub const ALL: [Signal; 16] = [
-        Self::Pressed,
-        Self::Released,
-        Self::Touched,
-        Self::Entered,
-        Self::Left,
-        Self::Broken,
-        Self::Timer,
-        Self::Arrived,
-        Self::Reached,
-        Self::Unlocked,
-        Self::Locked,
-        Self::Opened,
-        Self::Closed,
-        Self::Taken,
-        Self::Flooded,
-        Self::Drained,
-    ];
-
-    /// Имя, как в файле сцены и в сюжете (`Pressed`).
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Pressed => "Pressed",
-            Self::Released => "Released",
-            Self::Touched => "Touched",
-            Self::Entered => "Entered",
-            Self::Left => "Left",
-            Self::Broken => "Broken",
-            Self::Timer => "Timer",
-            Self::Arrived => "Arrived",
-            Self::Reached => "Reached",
-            Self::Unlocked => "Unlocked",
-            Self::Locked => "Locked",
-            Self::Opened => "Opened",
-            Self::Closed => "Closed",
-            Self::Taken => "Taken",
-            Self::Flooded => "Flooded",
-            Self::Drained => "Drained",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Signal> {
-        Self::ALL.into_iter().find(|s| s.name() == name)
-    }
-}
+pub use reyvec_frame::{Signal, WireAction};
 
 /// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
-/// делается `do`, снова неверным — `else` (если есть). `(when: "quest.dver.state ==
-/// 'done'", do: Show)`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StoryLinkDesc {
-    pub when: String,
-    #[serde(rename = "do")]
-    pub action: WireAction,
-    #[serde(default, rename = "else")]
-    pub otherwise: Option<WireAction>,
+/// делается `do`, снова неверным — `else` (если есть). Общая с объёмом (С.2в).
+pub use reyvec_frame::StoryLink as StoryLinkDesc;
+
+/// Значение свойства предмета (9.8): общее с объёмом (С.2в).
+pub use reyvec_frame::Prop;
+
+/// Свойство и значение скрипта (9.10): туда и обратно.
+pub trait PropScript {
+    /// Из скрипта.
+    fn from_script(v: &reyvec_script::PropValue) -> Self;
+    /// Для скрипта.
+    fn script(&self) -> reyvec_script::PropValue;
 }
 
-/// Что провод делает с предметом (9.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub enum WireAction {
-    /// Открыть дверь.
-    Open,
-    /// Закрыть дверь.
-    Close,
-    /// Открыть закрытую, закрыть открытую.
-    Toggle,
-    /// Показать предмет (и его твёрдое).
-    Show,
-    /// Спрятать предмет: не виден и не твёрдый.
-    Hide,
-    /// Сказать скрипту предмета (9.10): его `on_signal(me, сигнал, от кого)`.
-    Signal,
-    /// Платформа по пути поехала (9.11).
-    Start,
-    /// Платформа по пути встала, где была (9.11).
-    Stop,
-    /// Счётчику плюс один (9.11).
-    Count,
-    /// Счётчику минус один (9.11).
-    Uncount,
-    /// Счётчик снова с начального числа (9.11).
-    Reset,
-    /// Начать разговор предмета (Л.4): его диалог из `talk`.
-    Talk,
-}
-
-impl WireAction {
-    /// Действие только для двери.
-    pub fn needs_door(self) -> bool {
-        matches!(self, Self::Open | Self::Close | Self::Toggle)
-    }
-
-    /// Чего это действие требует у цели: имя поля в файле, если что-то нужно.
-    pub fn needs(self) -> Option<&'static str> {
-        match self {
-            Self::Open | Self::Close | Self::Toggle => Some("door"),
-            Self::Signal => Some("script"),
-            // Платформа по пути или насос (10.12).
-            Self::Start | Self::Stop => Some("path"),
-            Self::Count | Self::Uncount | Self::Reset => Some("counter"),
-            Self::Talk => Some("talk"),
-            Self::Show | Self::Hide => None,
-        }
-    }
-}
-
-/// Значение свойства предмета (9.8).
-#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
-#[serde(untagged)]
-pub enum Prop {
-    Flag(bool),
-    Number(f64),
-    Text(String),
-}
-
-impl Prop {
-    pub fn number(&self) -> Option<f64> {
-        match self {
-            Self::Number(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    pub fn flag(&self) -> Option<bool> {
-        match self {
-            Self::Flag(b) => Some(*b),
-            _ => None,
-        }
-    }
-
-    /// Из скрипта (9.10).
-    pub fn from_script(v: &reyvec_script::PropValue) -> Self {
+impl PropScript for Prop {
+    fn from_script(v: &reyvec_script::PropValue) -> Self {
         match v {
             reyvec_script::PropValue::Flag(b) => Self::Flag(*b),
             reyvec_script::PropValue::Number(n) => Self::Number(*n),
@@ -779,8 +622,7 @@ impl Prop {
         }
     }
 
-    /// Для скрипта.
-    pub fn script(&self) -> reyvec_script::PropValue {
+    fn script(&self) -> reyvec_script::PropValue {
         match self {
             Self::Flag(b) => reyvec_script::PropValue::Flag(*b),
             Self::Number(n) => reyvec_script::PropValue::Number(*n),
@@ -3167,8 +3009,10 @@ impl SceneWatcher {
 }
 
 mod assets;
+pub mod bridge;
 mod game2d;
 mod game3d;
+mod level_game;
 mod loader;
 mod logic;
 mod physics_desc;
@@ -3185,8 +3029,10 @@ pub mod space_logic;
 pub mod space_physics;
 mod tiles;
 mod world;
+mod world_file;
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use game3d::Game3d;
+pub use level_game::Game;
 pub use loader::{LoadJob, LoadResult, Loaded, Loader};
 pub use logic::{STEP, SceneLogic, TIME_SCALE};
 /// Игровые системы (этап 6): ввод и контроллер персонажа.
@@ -3200,11 +3046,14 @@ pub use world::{
     BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
     SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneDebug, SceneTime, SceneWorld, SdfShape,
-    ShapeMail, SvgPicture, VectorShape,
+    ShapeMail, SheetLink, SvgPicture, VectorShape,
 };
+pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_bridge;
 #[cfg(test)]
 mod tests_logic;
 #[cfg(test)]

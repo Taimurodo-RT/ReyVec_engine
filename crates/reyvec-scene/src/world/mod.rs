@@ -8,6 +8,7 @@
 //! - `parts` — компоненты предметов, ресурсы шага и постоянные;
 //! - `spawn` — сборка мира из файла сцены;
 //! - `places` — движение по времени, позы костей, твёрдые прямоугольники, итоговые места;
+//! - `sheet` — лист в объёме: сечение объёма 3D как твёрдое сцены (С.3);
 //! - `play` — герой и враги: контроллер, удар, попадания;
 //! - `physics` и `phys` — шаг Rapier, обломки, полигон (сочленения, мягкие тела, мышь);
 //! - `scripts` — скрипты Luau и сюжет;
@@ -50,6 +51,7 @@ mod ragdoll;
 mod save;
 mod script_api;
 mod scripts;
+mod sheet;
 mod signals;
 mod spawn;
 mod water;
@@ -71,6 +73,8 @@ pub use ragdoll::Ragdoll;
 pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState};
 use script_api::{script_commands, script_view};
 use scripts::*;
+pub use sheet::SheetLink;
+use sheet::{SheetRes, sheet_pushes, sheet_solids};
 pub use signals::{Button, Checkpoint, Counter, Door, Mover};
 use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_key, travel};
 use spawn::*;
@@ -106,12 +110,14 @@ impl SceneWorld {
         });
         world.init_resource::<Snapshot>();
         world.init_resource::<Solids>();
+        world.init_resource::<SheetRes>();
         world.init_resource::<GameInput>();
         world.init_resource::<LastPress>();
         world.init_resource::<Combat>();
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
         world.init_resource::<Logic>();
+        world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));
         world.insert_resource(PhysicsRes {
@@ -280,9 +286,9 @@ impl SceneWorld {
                 animate,
                 travel,
                 propagate,
-                gather_solids,
+                (gather_solids, sheet_solids).chain(),
                 talk_by_key,
-                play,
+                (play, sheet_pushes).chain(),
                 hazards,
                 signals,
                 earth::earth_step,
@@ -604,6 +610,16 @@ impl SceneWorld {
         self.world.get::<Door>(e).copied()
     }
 
+    /// Ящик листа на общей почте частей мира (шаг С.2): провода к объёму и другим листам
+    /// и обратно.
+    pub fn set_mailbox(&mut self, mail: Option<crate::bridge::Mailbox>) {
+        // Сюжет у мира один (С.2в): объём слышит и спрашивает сюжет листа.
+        if let Some(m) = &mail {
+            m.post.set_story(self.story());
+        }
+        self.world.resource_mut::<signals::Mail>().0 = mail;
+    }
+
     /// Сделать с предметом `name` то же, что провод (`Open`, `Start`…): для проверок и
     /// консоли. `false` — предмета нет.
     pub fn wire(&mut self, name: &str, action: crate::WireAction) -> bool {
@@ -684,7 +700,7 @@ impl SceneWorld {
 /// Папка `story/` проекта: рядом со сценой или в одной из папок выше (сцены обычно лежат
 /// в `scenes/`, сюжет — в корне проекта).
 /// Папка `data/` проекта: рядом со сценой или до трёх папок выше, с файлами `.ron`.
-fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     scene_dir
         .ancestors()
         .take(4)
@@ -696,7 +712,7 @@ fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
         })
 }
 
-fn find_story_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn find_story_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     scene_dir
         .ancestors()
         .take(4)

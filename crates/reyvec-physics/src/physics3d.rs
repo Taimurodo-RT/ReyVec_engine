@@ -18,6 +18,9 @@ use rapier3d::parry::shape::{Capsule, Cuboid};
 use rapier3d::prelude::*;
 
 mod debug;
+mod section;
+
+pub use section::SectionPiece;
 
 /// Ровный шаг физики, секунды.
 pub const STEP: f32 = 1.0 / 60.0;
@@ -287,6 +290,13 @@ pub struct Physics3D {
     kinematic: usize,
     /// Куски земли (10.16): номер куска → неподвижное тело с его картой высот.
     ground: std::collections::HashMap<usize, RigidBodyHandle>,
+    /// Меняется с неподвижным миром: сечение листом режется заново (С.3).
+    still_version: u64,
+    /// Какую версию неподвижного мира уже видело дерево поиска (лучи): в мире, где
+    /// ничто не движется, шагов нет, и дерево обновляет один шаг после правки.
+    tree_version: u64,
+    /// Пластины героев листа (С.3в): их сечение листу не нужно — это сам герой.
+    plates: Vec<RigidBodyHandle>,
     /// Время, ещё не отшагнутое (меньше шага).
     left: f32,
     steps: u64,
@@ -318,6 +328,9 @@ impl Physics3D {
             belts: Vec::new(),
             kinematic: 0,
             ground: std::collections::HashMap::new(),
+            still_version: 0,
+            tree_version: u64::MAX,
+            plates: Vec::new(),
             left: 0.0,
             steps: 0,
             step_ms: 0.0,
@@ -335,13 +348,33 @@ impl Physics3D {
         shape: &Shape3D,
         at: [f32; 3],
         rot: [f32; 4],
-    ) -> Result<(), String> {
+    ) -> Result<BodyId3, String> {
         let c = shape.collider()?.friction(0.7).build();
         let h = self
             .bodies
             .insert(RigidBodyBuilder::fixed().pose(Self::pose(at, rot)).build());
         self.colliders.insert_with_parent(c, h, &mut self.bodies);
-        Ok(())
+        self.still_version += 1;
+        Ok(BodyId3(h))
+    }
+
+    /// Убрать тело или неподвижную часть из мира (`on` — нет) или вернуть (С.6:
+    /// `scene.hide` и `scene.show` скриптов). Убранное ни с чем не сталкивается, луч и
+    /// сечение листом его не видят; подвижные тела будятся — вдруг они на нём лежали.
+    pub fn set_enabled(&mut self, id: BodyId3, on: bool) {
+        let Some(b) = self.bodies.get_mut(id.0) else {
+            return;
+        };
+        if b.is_enabled() == on {
+            return;
+        }
+        b.set_enabled(on);
+        self.still_version += 1;
+        for &h in &self.moving {
+            if let Some(b) = self.bodies.get_mut(h) {
+                b.wake_up(true);
+            }
+        }
     }
 
     /// Кусок земли номер `key` (10.16): форма `shape` (обычно [`Shape3D::HeightField`])
@@ -365,6 +398,7 @@ impl Physics3D {
         shapes: &[Shape3D],
         at: [f32; 3],
     ) -> Result<(), String> {
+        self.still_version += 1;
         if let Some(old) = self.ground.remove(&key) {
             self.bodies.remove(
                 old,
@@ -449,6 +483,7 @@ impl Physics3D {
             self.kinematic += 1;
             RigidBodyBuilder::kinematic_position_based()
         } else {
+            self.still_version += 1;
             RigidBodyBuilder::fixed()
         };
         let h = self.bodies.insert(b.pose(Self::pose(at, rot)).build());
@@ -482,6 +517,34 @@ impl Physics3D {
         let (collider, toi) = queries.cast_ray(&ray, max, true)?;
         let parent = self.colliders.get(collider)?.parent()?;
         Some((BodyId3(parent), toi))
+    }
+
+    /// Луч для скриптов (С.6б): первое твёрдое на луче из `from` по `dir` не дальше `max`
+    /// метров (человечки не в счёт). Отвечает и про неподвижное без номера (земля):
+    /// тело (если есть), расстояние и нормаль поверхности.
+    pub fn ray_hit(
+        &self,
+        from: [f32; 3],
+        dir: [f32; 3],
+        max: f32,
+    ) -> Option<(Option<BodyId3>, f32, [f32; 3])> {
+        let mut filter = QueryFilter::default().exclude_sensors();
+        let walkers: Vec<RigidBodyHandle> = self.walkers.iter().flatten().map(|w| w.body).collect();
+        let skip =
+            |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|p| !walkers.contains(&p));
+        filter = filter.predicate(&skip);
+        let queries = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+        let d = Vector::new(dir[0], dir[1], dir[2]).normalize_or(Vector::Z);
+        let ray = Ray::new(Vector::new(from[0], from[1], from[2]), d);
+        let (collider, hit) = queries.cast_ray_and_get_normal(&ray, max, true)?;
+        let body = self.colliders.get(collider)?.parent().map(BodyId3);
+        let n = hit.normal;
+        Some((body, hit.time_of_impact, [n.x, n.y, n.z]))
     }
 
     /// Стоит ли что-то подвижное (тело или человечек) на теле `id` (9.17б: нажимная
@@ -542,6 +605,67 @@ impl Physics3D {
         if let Some(b) = self.bodies.get_mut(id.0) {
             b.set_next_kinematic_position(Self::pose(at, rot));
         }
+    }
+
+    /// Пластина героя листа (С.3в): кинематическая коробка с половинами сторон `half`.
+    /// Тела объёма о неё бьются и на ней лежат, как на герое; в сечение листа она не идёт
+    /// (на листе герой — это сам герой).
+    pub fn add_plate(&mut self, half: [f32; 3], at: [f32; 3], rot: [f32; 4]) -> BodyId3 {
+        let c = ColliderBuilder::cuboid(half[0].max(1e-3), half[1].max(1e-3), half[2].max(1e-3))
+            .friction(0.7)
+            .build();
+        let h = self.bodies.insert(
+            RigidBodyBuilder::kinematic_position_based()
+                .pose(Self::pose(at, rot))
+                .build(),
+        );
+        self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        self.kinematic += 1;
+        self.plates.push(h);
+        BodyId3(h)
+    }
+
+    /// Переставить тело логики сразу, без пути: тела, мимо которых оно «пролетело», не
+    /// получают удара (герой листа появился на новом месте).
+    pub fn teleport_kinematic(&mut self, id: BodyId3, at: [f32; 3], rot: [f32; 4]) {
+        if let Some(b) = self.bodies.get_mut(id.0) {
+            let pose = Self::pose(at, rot);
+            b.set_position(pose, true);
+            b.set_next_kinematic_position(pose);
+        }
+    }
+
+    /// Толчок героя листа (С.3в): тело разгоняется вдоль `dir` (единичный) к скорости
+    /// `speed` (м/с) тем медленнее, чем тяжелее толкающего (`pusher`, кг), — как тела 2D
+    /// под героем (`Physics::push`). `accel` — разгон при равных массах, м/с².
+    pub fn push_along(
+        &mut self,
+        id: BodyId3,
+        dir: [f32; 3],
+        speed: f32,
+        pusher: f32,
+        accel: f32,
+        dt: f32,
+    ) {
+        let Some(b) = self.bodies.get_mut(id.0) else {
+            return;
+        };
+        if !b.is_dynamic() {
+            return;
+        }
+        let dir = Vector::new(dir[0], dir[1], dir[2]);
+        let mass = b.mass().max(1e-6);
+        let share = pusher / (pusher + mass);
+        let target = (speed * (share.clamp(0.05, 0.95) * 1.6)).clamp(-speed.abs(), speed.abs());
+        let vel = b.linvel();
+        let cur = vel.dot(dir);
+        let towards = (target > 0.0 && cur < target) || (target < 0.0 && cur > target);
+        if !towards {
+            return;
+        }
+        let a = accel * share * 2.0;
+        let dv = (target - cur).clamp(-a * dt, a * dt);
+        b.set_linvel(vel + dir * dv, true);
     }
 
     /// Лента (9.18): всё подвижное, что лежит на теле `id`, едет со скоростью `velocity`
@@ -615,6 +739,9 @@ impl Physics3D {
     pub fn advance(&mut self, dt: f32) -> u32 {
         if self.moving.is_empty() && self.kinematic == 0 && self.walkers.iter().all(Option::is_none)
         {
+            if self.tree_version != self.still_version {
+                self.step();
+            }
             return 0;
         }
         self.left = (self.left + dt.max(0.0)).min(STEP * MAX_STEPS as f32);
@@ -653,6 +780,7 @@ impl Physics3D {
             &(),
         );
         self.steps += 1;
+        self.tree_version = self.still_version;
     }
 
     /// Вода на время `dt` (10.22, как `Physics::float` в 2D): `water(точка)` — где
@@ -751,6 +879,31 @@ impl Physics3D {
     pub fn velocity(&self, id: BodyId3) -> Option<[f32; 3]> {
         let v = self.bodies.get(id.0)?.linvel();
         Some([v.x, v.y, v.z])
+    }
+
+    /// Вращение тела, рад/с (для сохранения, С.2г).
+    pub fn spin(&self, id: BodyId3) -> Option<[f32; 3]> {
+        let w = self.bodies.get(id.0)?.angvel();
+        Some([w.x, w.y, w.z])
+    }
+
+    /// Поставить подвижное тело на место с поворотом `rot` (`[x, y, z, w]`), скоростью
+    /// `vel` и вращением `spin` и разбудить (загрузка сохранения, С.2г).
+    pub fn set_body(
+        &mut self,
+        id: BodyId3,
+        at: [f32; 3],
+        rot: [f32; 4],
+        vel: [f32; 3],
+        spin: [f32; 3],
+    ) {
+        if let Some(b) = self.bodies.get_mut(id.0)
+            && b.is_dynamic()
+        {
+            b.set_position(Self::pose(at, rot), true);
+            b.set_linvel(Vector::new(vel[0], vel[1], vel[2]), true);
+            b.set_angvel(Vector::new(spin[0], spin[1], spin[2]), true);
+        }
     }
 
     /// Спит ли тело (лежит и не двигается — физика его не считает).
