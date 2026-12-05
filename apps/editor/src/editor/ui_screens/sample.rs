@@ -357,7 +357,9 @@ pub(crate) fn find(src: &str) -> Found {
             continue;
         }
         // Поле элемента списка: `item.name`.
+        // `item.index` — номер элемента, его подставляет сам экран.
         if let Some((item, field)) = text.split_once('.')
+            && field != "index"
             && let Some(i) = lists.iter().position(|(n, _)| n == item)
         {
             let fields = &mut found.lists[i].1;
@@ -580,7 +582,7 @@ screen Hud {
     Slider($settings.audio.volume)
     for item in game.inventory.items {
         Text(item.name)
-        Text("\(item.count)")
+        Text("\(item.count)").drag(item.index)
     }
 }
 "#;
