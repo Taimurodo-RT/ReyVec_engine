@@ -58,6 +58,7 @@ mod files;
 mod live;
 mod logic;
 mod panels;
+mod sample;
 mod shots;
 mod style;
 mod tabs;
@@ -381,6 +382,12 @@ pub(crate) struct UiScreens {
     text: Option<RuiText>,
     split: f32,
     text_right: bool,
+    /// Пример данных игры для просмотра (И.13б): значения проекта, что читает открытый
+    /// экран (по вкладке и разбору), переложить ли пример заново, открыто ли окно.
+    sample: sample::Sample,
+    sample_found: Option<((u64, u64), sample::Found)>,
+    sample_dirty: bool,
+    sample_open: bool,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).

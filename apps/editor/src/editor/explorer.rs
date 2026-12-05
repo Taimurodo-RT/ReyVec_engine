@@ -32,9 +32,11 @@ mod dialogs;
 mod files;
 mod glyphs;
 mod keys;
+mod look;
 mod marks;
 mod nav;
 mod ops;
+mod player;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -201,8 +203,6 @@ pub(crate) struct Explorer {
     band: Option<(Pos2, Vec<PathBuf>)>,
     /// Миниатюры моделей и сцен 3D (Э.3).
     thumbs: Thumbs,
-    /// Где используется выбранный: для какого файла посчитано и что нашлось.
-    used: Option<(PathBuf, Vec<(PathBuf, usize)>)>,
     /// Последнее сообщение внизу: текст и ошибка ли.
     note: Option<(String, bool)>,
     /// Прокрутить к выбранному в следующем кадре.
@@ -235,6 +235,8 @@ pub(crate) struct Explorer {
     busy_now: (Option<PathBuf>, bool),
     /// Итог «Проверить проект» (окно открыто, пока `Some`).
     check: Option<Vec<super::project_check::Finding>>,
+    /// Быстрый просмотр по пробелу (А.1).
+    look: look::Look,
 }
 
 impl Explorer {
@@ -273,7 +275,6 @@ impl Explorer {
             redo: Vec::new(),
             creating: None,
             band: None,
-            used: None,
             note: None,
             scroll_to: false,
             pending_drop: None,
@@ -291,6 +292,7 @@ impl Explorer {
             out: Vec::new(),
             busy_now: (None, false),
             check: None,
+            look: look::Look::default(),
         }
     }
 
@@ -303,7 +305,6 @@ impl Explorer {
         self.listed_at = None;
         self.reload_labels();
         self.about = None;
-        self.used = None;
         self.bin_counted = None;
     }
 
@@ -455,6 +456,7 @@ impl Explorer {
         self.labels_dialog(&ctx);
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
+        self.look_window(&ctx);
         // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
         // следующем, и он нужен сразу, а не когда шевельнут мышью.
         if self.listed_at.is_none() {

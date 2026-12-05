@@ -438,6 +438,33 @@ pub(crate) fn users_by_ext(project: &Path, ext: &str) -> BTreeMap<String, Vec<Pa
     out
 }
 
+/// Ссылки на файлы проекта в тексте `text` файла `file`: (строка с 1, куда ведёт). Те же
+/// правила, что у [`used_in`]: строка в кавычках, путь от папки файла или выше (у моделей
+/// — от `models`), файл есть на диске. Для указателя ссылок (К.4б, `refs.rs`).
+pub(crate) fn refs_in(project: &Path, file: &Path, text: &str) -> Vec<(usize, PathBuf)> {
+    let mut out = Vec::new();
+    let mut bases_once = None;
+    let mut line = 1;
+    let mut counted = 0;
+    for (a, b) in quoted(text) {
+        let s = &text[a..b];
+        if s.is_empty() || s.len() > 400 || s.contains(['\n', '\\']) {
+            continue;
+        }
+        let bases = bases_once.get_or_insert_with(|| bases(file, project));
+        if let Some((_, t, _)) = resolve(s, bases) {
+            // Ссылка «на саму папку» без «/» — скорее имя материала, чем путь.
+            if t.is_dir() && !s.contains('/') {
+                continue;
+            }
+            line += text[counted..a].matches('\n').count();
+            counted = a;
+            out.push((line, t));
+        }
+    }
+    out
+}
+
 /// Ключ пути для [`users_by_ext`]: одинаковый для разных написаний одного файла.
 pub(crate) fn path_key(p: &Path) -> String {
     key(p)

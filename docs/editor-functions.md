@@ -17,6 +17,8 @@
 | Общая история шагов с подписями; «Правка → Отменить: сдвиг «Ящик»» | `undo_redo_keep_labels_and_limit`, `history_steps_are_labelled` |
 | Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
 | Ссылка «файл + место» текстом и обратно; файл уходит в свою вкладку | `link_text_roundtrip`, `files_go_to_their_tabs` |
+| Указатель ссылок: кто ссылается на файл или папку, со строками (сцены, скрипты, экраны) | `index_finds_users_with_lines` |
+| «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
@@ -37,6 +39,7 @@
 | Автосохранение через секунду, Ctrl+S сразу | руками |
 | Поиск таблиц и строк, столбцы ↑ ↓, настройка столбца, «Проверка» | руками |
 | Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки «⧉» / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
+| Ячейка «файл проекта»: картинка, выбор из файлов проекта «…» с поиском, «файла нет» в «Проверке» (Д.5) | `asset_cells_list_files_and_report_missing_ones`, `scan_lists_assets_without_service_folders`, `missing_file_is_a_problem`, `raster_thumb_is_read_once`; меню «…» — руками |
 
 ## «Сюжет»
 
@@ -78,6 +81,7 @@
 | Текстовый режим: записывается только правильный текст, ошибка видна | `text_mode_writes_only_text_that_parses` |
 | Подсветка текста `.rui` | `rui_text_is_coloured_without_gaps` |
 | «Отладка»: мёртвые кнопки и нет функции, экраны движка без ошибок, число на ярлыке | `finds_dead_buttons_and_missing_functions`, `engine_demo_screens_have_no_errors` |
+| Пример данных игры: пути и списки из текста экрана, придуманные значения, окно «Данные игры для просмотра», «Симуляцию» не затирает | `finds_game_paths_and_lists_in_screen_text`, `sample_fills_engine_screens_and_keeps_live_changes`, `sample_window_feeds_the_open_screen` |
 | Настройки просмотра (тема, язык, уровень позади), дерево блоков: глаз, замок, «Переименовать» | руками |
 
 ## «Ассеты»
@@ -104,6 +108,7 @@
 | Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
 | Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
+| Быстрый просмотр по пробелу: картинка, рисунок, звук с волной и прослушиванием, шрифт, текст, модель; стрелки ведут просмотр, Esc и пробел закрывают, Enter открывает | `space_looks_arrows_follow_and_esc_closes`, `pictures_svg_fonts_text_and_sound_load`, `mono_goes_to_both_ears_and_stops_at_the_end`, `half_rate_file_is_stretched_between_samples` |
 
 ## «Логика»
 

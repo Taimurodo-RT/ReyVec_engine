@@ -19,9 +19,11 @@ pub(crate) struct Finding {
     /// Файл (путь от папки проекта, через «/») и, если известна, строка.
     pub file: String,
     pub text: String,
-    /// Полный путь — открыть файл щелчком.
-    pub path: Option<PathBuf>,
+    /// Куда ведёт щелчок: файл и, если известна, строка (К.4б).
+    pub link: Option<Link>,
 }
+
+use super::link::Link;
 
 fn rel(project: &Path, p: &Path) -> String {
     p.strip_prefix(project)
@@ -59,13 +61,13 @@ fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
 /// Проверить весь проект.
 pub(crate) fn check(project: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
-    let mut add = |warning, area, file: String, text: String, path: Option<PathBuf>| {
+    let mut add = |warning, area, file: String, text: String, link: Option<Link>| {
         out.push(Finding {
             warning,
             area,
             file,
             text,
-            path,
+            link,
         });
     };
 
@@ -83,7 +85,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
                 .map(|e| e.to_string())
         };
         if let Some(e) = err {
-            add(false, "Уровни", rel(project, &p), e, Some(p));
+            add(false, "Уровни", rel(project, &p), e, Some(Link::file(p)));
         }
     }
 
@@ -94,7 +96,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
                 continue;
             };
             if let Err(e) = reyvec_sdf::shape_model::ModelFile::parse(&text) {
-                add(false, "Модели", rel(project, &p), e, Some(p));
+                add(false, "Модели", rel(project, &p), e, Some(Link::file(p)));
             }
         }
     }
@@ -111,11 +113,11 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
             if let Some(problem) = super::luau_text::check(&lua, &name, &text)
                 .filter(|pr| !(root == "ui" && pr.text.contains("update(")))
             {
-                let file = match problem.line {
-                    0 => rel(project, &p),
-                    n => format!("{}:{n}", rel(project, &p)),
+                let (file, link) = match problem.line {
+                    0 => (rel(project, &p), Link::file(p)),
+                    n => (format!("{}:{n}", rel(project, &p)), Link::line(p, n)),
                 };
-                add(false, "Скрипты", file, problem.text, Some(p));
+                add(false, "Скрипты", file, problem.text, Some(link));
             }
         }
     }
@@ -133,7 +135,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
                 "Экраны",
                 rel(project, &p),
                 e.to_string(),
-                Some(p.clone()),
+                Some(Link::file(p.clone())),
             );
         }
     }
@@ -144,7 +146,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
             rel(project, &project.join(&r)),
             "экран вне папки ui/: игра его не видит («Интерфейс» → «Открыть» → «Перенести в ui/»)"
                 .into(),
-            Some(project.join(&r)),
+            Some(Link::file(project.join(&r))),
         );
     }
 
@@ -159,7 +161,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
                 "Сюжет",
                 format!("story/{} · {}", p.file, p.place),
                 p.text,
-                Some(story_dir.join(&p.file)),
+                Some(Link::file(story_dir.join(&p.file))),
             );
         }
     }
@@ -173,7 +175,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
                 "Данные",
                 format!("data/{} · {}", p.file, p.place),
                 p.text,
-                Some(data_dir.join(&p.file)),
+                Some(Link::file(data_dir.join(&p.file))),
             );
         }
     }
@@ -185,7 +187,7 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
             "Ссылки",
             format!("{}:{line}", rel(project, &p)),
             format!("ссылка на «{s}», а такого файла нет"),
-            Some(p),
+            Some(Link::line(p, line)),
         );
     }
     out.sort_by_key(|f| f.warning);
@@ -244,7 +246,14 @@ mod tests {
                 .iter()
                 .any(|f| f.area == "Экраны" && f.warning && f.file == "other/out.rui")
         );
-        assert!(found.iter().all(|f| f.path.is_some()));
+        assert!(found.iter().all(|f| f.link.is_some()));
+        // Битая ссылка ведёт прямо на строку, ошибка скрипта — тоже.
+        let at = |a: &str| found.iter().find(|f| f.area == a).unwrap().link.clone();
+        assert_eq!(at("Ссылки"), Some(Link::line(dir.join("scenes/a.ron"), 1)));
+        assert!(matches!(
+            at("Скрипты").unwrap().at,
+            super::super::link::At::Line(_)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
