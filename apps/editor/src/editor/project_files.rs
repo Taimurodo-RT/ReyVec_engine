@@ -470,6 +470,36 @@ pub(crate) fn path_key(p: &Path) -> String {
     key(p)
 }
 
+/// Ссылки на переносимое, которые перенос сам не перепишет: в скриптах (`.luau`), экранах
+/// (`.rui`) и текстах вне `scenes`, `assets`, `data` (К.4в). Движок ищет пути в них
+/// по-своему, поэтому редактор их не трогает, а называет: (файл, строка первой ссылки).
+pub(crate) fn unfixed_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, usize)> {
+    let fixed: std::collections::HashSet<String> =
+        text_files(project).iter().map(|p| key(p)).collect();
+    let mut out = Vec::new();
+    for file in super::refs::texts(project) {
+        if fixed.contains(&key(&file))
+            || moves
+                .iter()
+                .any(|(f, _)| same(f, &file) || inside(&file, f))
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let hit = refs_in(project, &file, &text).into_iter().find(|(_, t)| {
+            moves
+                .iter()
+                .any(|(from, _)| same(t, from) || inside(t, from))
+        });
+        if let Some((line, _)) = hit {
+            out.push((file, line));
+        }
+    }
+    out
+}
+
 /// Перенести или переименовать файлы и папки, переписав ссылки на них.
 pub(crate) fn move_all(project: &Path, moves: Vec<(PathBuf, PathBuf)>) -> Result<Done, String> {
     for (from, to) in &moves {
@@ -970,6 +1000,42 @@ mod tests {
             relative(Path::new("/p/s/m/завод/a"), Path::new("/p/s/m")),
             "завод/a"
         );
+    }
+
+    /// К.4в: перенос правит пути в сценах, а ссылки из скрипта и экрана называет.
+    #[test]
+    fn move_names_refs_it_does_not_fix() {
+        let dir = std::env::temp_dir().join(format!("reyvec-unfixed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["scenes", "assets", "ui"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("assets/box.svg"), "<svg/>").unwrap();
+        std::fs::write(
+            dir.join("scenes/room.ron"),
+            "(image: \"../assets/box.svg\")",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("scenes/a.luau"),
+            "-- звук\nlocal p = \"../assets/box.svg\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/m.rui"),
+            "screen M {\n  Image(\"../assets/box.svg\")\n}\n",
+        )
+        .unwrap();
+        let moves = vec![(dir.join("assets/box.svg"), dir.join("assets/crate.svg"))];
+        let unfixed = unfixed_refs(&dir, &moves);
+        assert_eq!(
+            unfixed,
+            vec![(dir.join("scenes/a.luau"), 2), (dir.join("ui/m.rui"), 2)]
+        );
+        move_all(&dir, moves).unwrap();
+        let scene = std::fs::read_to_string(dir.join("scenes/room.ron")).unwrap();
+        assert!(scene.contains("crate.svg"), "{scene}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
