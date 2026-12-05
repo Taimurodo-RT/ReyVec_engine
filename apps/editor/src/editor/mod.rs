@@ -17,6 +17,7 @@
 
 mod arrange;
 mod assets;
+mod backup;
 mod clay_edit;
 mod code;
 mod contour;
@@ -228,6 +229,14 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         .map(versions::upgrade_project)
         .unwrap_or_default();
     let mut ui = EditorUi::new(config.project.as_deref());
+    // Копия проекта раз в день — в своём потоке; не в автопроверках (К.5б).
+    let automated = config.snapshot.is_some()
+        || config.max_frames.is_some()
+        || config.max_seconds.is_some()
+        || config.tour;
+    if let Some(project) = config.project.clone().filter(|_| !automated) {
+        ui.backup_done = Some(backup::daily_in_background(project));
+    }
     for (bad, text) in &upgraded {
         if *bad {
             tracing::warn!("{text}");
@@ -1159,11 +1168,38 @@ impl Editor {
             Action::ToggleMaximize => w.set_maximized(!w.is_maximized()),
             Action::Close => self.close_or_ask(event_loop),
             Action::ShowProjects => self.ui.open_projects(false),
+            Action::ShowBackups => self.ui.open_backups(),
             Action::OpenProject(dir) => {
                 // Окно «Проекты» само не даёт открыть другой проект с несохранённым.
                 tracing::info!("Открываю проект «{}»: перезапуск редактора", dir.display());
                 self.reopen = Some(dir);
                 self.close(event_loop);
+            }
+            Action::RestoreBackup(day) => {
+                let unsaved = self.doc.as_ref().is_some_and(SceneDoc::dirty)
+                    || self.level_dirty()
+                    || self.ui.code_dirty()
+                    || self.ui.tabs_unsaved();
+                let Some(project) = self.config.project.clone() else {
+                    return;
+                };
+                if unsaved {
+                    self.ui.push_log([(
+                        theme::BAD,
+                        "Резервная копия не возвращена: сначала сохраните правки".to_owned(),
+                    )]);
+                    return;
+                }
+                match backup::restore(&project, &day) {
+                    Ok(line) => {
+                        tracing::info!("{line}; перезапуск редактора");
+                        self.reopen = Some(project);
+                        self.close(event_loop);
+                    }
+                    Err(e) => self
+                        .ui
+                        .push_log([(theme::BAD, format!("Резервная копия не возвращена: {e}"))]),
+                }
             }
             Action::ForceClose => self.close(event_loop),
             Action::SaveAndClose => {
