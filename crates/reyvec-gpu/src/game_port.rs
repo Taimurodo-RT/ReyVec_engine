@@ -100,6 +100,13 @@ pub trait GamePort {
     /// `None` — тогда рисуется прежняя (кадры без окна; в окне программа зовёт игру сама).
     fn space_load(&mut self, text: &str, dir: Option<&Path>) -> Option<SpaceScene>;
 
+    /// Мир с объёмом и листом (С.4): где лист стоит в объёме. `None` — обычные сцены
+    /// (2D-уровень, сцена «3D» отдельно). Графика узнаёт это один раз, когда хозяин
+    /// открывает мир ([`crate::WindowRenderer::set_world_sheet`]).
+    fn sheet(&self) -> Option<reyvec_frame::Sheet> {
+        None
+    }
+
     /// Мир к кадру по просьбе графики: хозяин зовёт это перед
     /// [`crate::WindowRenderer::render`] и отдаёт результат в кадр. `library` — набор
     /// фигур графики ([`crate::WindowRenderer::shapes_mut`]): новые формы мира ложатся в
