@@ -700,7 +700,7 @@ impl SceneWorld {
 /// Папка `story/` проекта: рядом со сценой или в одной из папок выше (сцены обычно лежат
 /// в `scenes/`, сюжет — в корне проекта).
 /// Папка `data/` проекта: рядом со сценой или до трёх папок выше, с файлами `.ron`.
-fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     scene_dir
         .ancestors()
         .take(4)

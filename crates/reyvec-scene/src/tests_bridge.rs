@@ -441,3 +441,43 @@ fn a_volume_save_from_another_scene_is_refused() {
     let e = p.load(&saved).unwrap_err();
     assert!(e.contains("другое"), "{e}");
 }
+
+#[test]
+fn volume_scripts_get_props_story_and_save_them() {
+    let dir = story_project("scripts");
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/tablo.luau"),
+        r#"function update(me, hero, dt)
+            if me.props.cena == 5 and me.tags.vazhno then
+                scene.set(me, "cena", 7)
+                story.set("vorota.otkryt", true)
+            end
+        end"#,
+    )
+    .unwrap();
+    let s = space_in(
+        &dir,
+        &format!(
+            r#"(name: "табло", material: "м", at: (0.0, 2.0, -2.0), shape: Box(size: (0.4, 0.2, 0.05)),
+                script: "scripts/tablo.luau", props: {{"cena": 5}}, tags: ["vazhno"]),
+            {STORY_ROOM}"#
+        ),
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    run_space(&mut p, 0.6);
+    assert!(
+        (height_of(&p, &s, "ворота") - 3.0).abs() < 1e-3,
+        "скрипт объёма не записал переменную сюжета"
+    );
+    assert_eq!(p.script_errors(), Vec::<String>::new());
+    let saved = p.save();
+    let (_, name, props) = saved.props.first().expect("свойства в сохранении");
+    assert_eq!(name, "табло");
+    assert_eq!(props.get("cena"), Some(&Prop::Number(7.0)));
+    // Загрузка возвращает свойства: другое значение — снова 7.
+    let mut other = saved.clone();
+    other.props[0].2.insert("cena".into(), Prop::Number(1.0));
+    p.load(&other).unwrap();
+    assert_eq!(p.save().props[0].2.get("cena"), Some(&Prop::Number(1.0)));
+}

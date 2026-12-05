@@ -22,6 +22,13 @@ pub struct SpaceSave {
     pub bodies: Vec<Body3State>,
     #[serde(default)]
     pub parts: Vec<Part3State>,
+    /// Свойства предметов (С.2д): номер предмета, имя и все его свойства, если они есть.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<(
+        usize,
+        String,
+        std::collections::BTreeMap<String, crate::Prop>,
+    )>,
 }
 
 /// Тело: номер предмета в файле «3D», его имя, место, поворот (`[x, y, z, w]`),
@@ -99,7 +106,19 @@ impl SpacePhysics {
                 s
             })
             .collect();
-        SpaceSave { bodies, parts }
+        let props = self.scripts.as_ref().map_or_else(Vec::new, |s| {
+            s.props
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !p.is_empty())
+                .map(|(i, p)| (i, self.names[i].clone(), p.clone()))
+                .collect()
+        });
+        SpaceSave {
+            bodies,
+            parts,
+            props,
+        }
     }
 
     /// Кладёт сохранение поверх объёма. Ошибка — сцена «3D» поменялась после
@@ -126,6 +145,14 @@ impl SpacePhysics {
                 Some(k) if self.parts[k].name == p.name => parts.push((k, p)),
                 _ => return Err(changed(&p.name)),
             }
+        }
+        for (object, name, _) in &s.props {
+            if self.names.get(*object) != Some(name) {
+                return Err(changed(name));
+            }
+        }
+        if let Some(sys) = self.scripts.as_mut() {
+            sys.load_props(&s.props);
         }
         for (id, b) in bodies {
             self.world.set_body(id, b.at, b.rot, b.vel, b.spin);

@@ -91,6 +91,13 @@ pub struct ObjectEntry {
     /// дверь открывается (`do: Open`), лента или мотор включается (`do: Start`)…
     #[serde(default)]
     pub story: Vec<reyvec_frame::StoryLink>,
+    /// Свойства предмета (С.2д), как у предмета листа: скрипты читают их в `me.props`,
+    /// меняют `scene.set`. `props: {"цена": 5, "имя": "ящик"}`.
+    #[serde(default)]
+    pub props: std::collections::BTreeMap<String, reyvec_frame::Prop>,
+    /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// Лента конвейера 3D.
