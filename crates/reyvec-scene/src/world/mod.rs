@@ -74,7 +74,7 @@ pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveI
 use script_api::{script_commands, script_view};
 use scripts::*;
 pub use sheet::SheetLink;
-use sheet::{SheetRes, sheet_solids};
+use sheet::{SheetRes, sheet_pushes, sheet_solids};
 pub use signals::{Button, Checkpoint, Counter, Door, Mover};
 use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_key, travel};
 use spawn::*;
@@ -287,7 +287,7 @@ impl SceneWorld {
                 propagate,
                 (gather_solids, sheet_solids).chain(),
                 talk_by_key,
-                play,
+                (play, sheet_pushes).chain(),
                 hazards,
                 signals,
                 earth::earth_step,
