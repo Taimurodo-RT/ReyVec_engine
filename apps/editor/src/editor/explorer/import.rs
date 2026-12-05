@@ -1,0 +1,168 @@
+//! Файлы из проводника Windows прямо в окно (А.3).
+//!
+//! Пока файлы несут над окном, поверх проводника видна подсказка, куда они лягут. Брошенные
+//! копируются в открытую папку (в корень «Проект» класть нельзя — тогда в `assets`), как
+//! вставка из буфера: занятое имя получает « - копия», Ctrl+Z уносит копии в корзину.
+//! Если среди них есть то, что движку неудобно (MP3 и FLAC, BMP, TGA, GIF, WebP, картинки
+//! больше 2048 точек по стороне), сразу открывается окно «Конвертировать…» для них.
+//!
+//! Куда именно над окном отпустили, Windows во время переноса файлов не сообщает (мышь в это
+//! время «у системы»), поэтому место одно — открытая папка.
+
+use super::*;
+use crate::editor::convert::{self, Media};
+
+/// Картинка больше этой стороны — предложить уменьшить.
+const BIG_SIDE: u32 = 2048;
+
+/// Стоит ли предложить конвертацию этого файла и уменьшать ли картинку.
+pub(super) fn wants_convert(path: &Path) -> Option<(Media, bool)> {
+    let media = convert::media_of(path)?;
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match media {
+        Media::Sound => matches!(ext.as_str(), "mp3" | "flac").then_some((media, false)),
+        Media::Picture => {
+            let big = image::image_dimensions(path).is_ok_and(|(w, h)| w.max(h) > BIG_SIDE);
+            let odd = matches!(ext.as_str(), "bmp" | "tga" | "gif" | "webp");
+            (big || odd).then_some((media, big))
+        }
+    }
+}
+
+impl Explorer {
+    /// Брошенные в окно файлы: скопировать в открытую папку и, если надо, предложить
+    /// конвертацию. Вызывается в начале кадра проводника.
+    pub(super) fn take_drops(&mut self, ui: &Ui) {
+        let dropped: Vec<PathBuf> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        self.import(dropped);
+    }
+
+    /// Скопировать файлы снаружи в открытую папку (в `assets`, если открыт корень).
+    pub(super) fn import(&mut self, files: Vec<PathBuf>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.in_bin || self.label_view.is_some() {
+            self.in_bin = false;
+            self.label_view = None;
+        }
+        let mut dir = self.dir.clone();
+        if self.is_root(&dir) {
+            dir = project.join("assets");
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                return self.say(format!("Папка assets не создаётся: {e}"), true);
+            }
+            self.go(dir.clone());
+        }
+        match pf::copy_into(&project, &dir, &files) {
+            Ok(done) => {
+                let made = match &done {
+                    Done::Created(made) => made.clone(),
+                    _ => Vec::new(),
+                };
+                self.redo.clear();
+                self.remember_as(
+                    format!("перенос из Windows: {}", things_word(files.len())),
+                    done,
+                );
+                self.selected = made.clone();
+                self.scroll_to = true;
+                self.offer_convert(&made, files.len());
+            }
+            Err(e) => self.say(e, true),
+        }
+    }
+
+    /// После переноса: если что-то движку неудобно, открыть «Конвертировать…» для этого.
+    fn offer_convert(&mut self, made: &[PathBuf], count: usize) {
+        let mut sounds = Vec::new();
+        let mut pictures = Vec::new();
+        let mut shrink = false;
+        for p in made {
+            match wants_convert(p) {
+                Some((Media::Sound, _)) => sounds.push(p.clone()),
+                Some((Media::Picture, big)) => {
+                    pictures.push(p.clone());
+                    shrink |= big;
+                }
+                None => {}
+            }
+        }
+        let copied = format!("Скопировано из Windows: {}", things_word(count));
+        // Окно конвертации — для одного вида: где таких файлов больше.
+        let (group, what) = if sounds.len() >= pictures.len() {
+            (sounds, "звук MP3 или FLAC")
+        } else {
+            (pictures, "картинка большая или в редком формате")
+        };
+        if group.is_empty() || self.converting_job.is_some() {
+            return self.say(copied, false);
+        }
+        self.selected = group;
+        self.ask_convert();
+        if let Some(c) = &mut self.converting {
+            c.shrink = shrink;
+        }
+        self.say(
+            format!(
+                "{copied}. Есть что конвертировать ({what}) — окно открыто, Esc — оставить как есть"
+            ),
+            false,
+        );
+    }
+
+    /// Подсказка, пока файлы несут над окном.
+    pub(super) fn drop_hint(&self, ctx: &egui::Context) {
+        let hovering = ctx.input(|i| i.raw.hovered_files.len());
+        if hovering == 0 {
+            return;
+        }
+        let into = if self.is_root(&self.dir) {
+            "assets".to_string()
+        } else {
+            pf::file_name(&self.dir)
+        };
+        let rect = ctx.content_rect();
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("explorer-drop-hint"),
+        ));
+        p.rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+        let card = Rect::from_center_size(rect.center(), vec2(460.0, 120.0));
+        p.rect(
+            card,
+            RADIUS_L,
+            PANEL,
+            Stroke::new(2.0, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        paint_glyph(&p, card.center() - vec2(0.0, 24.0), Glyph::Import, ACCENT);
+        p.text(
+            card.center() + vec2(0.0, 10.0),
+            Align2::CENTER_CENTER,
+            format!("Отпустите — скопировать в «{into}»"),
+            FontId::proportional(FONT_HEADING),
+            TEXT,
+        );
+        p.text(
+            card.center() + vec2(0.0, 34.0),
+            Align2::CENTER_CENTER,
+            format!("Файлов: {hovering}"),
+            FontId::proportional(FONT_SMALL),
+            MUTED,
+        );
+    }
+}

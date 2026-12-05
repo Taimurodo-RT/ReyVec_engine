@@ -1,0 +1,18 @@
+// Задание сцены «Двое» (9.14): идёт само, от событий сцены, без скрипта.
+// start_on — событие, которое начинает задание; on у цели — событие, которое её двигает.
+// Событие — сигнал предмета сцены по имени, как у проводов: Pressed, Entered, Opened, Taken…
+// Сцена в ответ меняет свои предметы: у огонька «награда» story: [(when: …, do: Show)].
+(
+    format: "reyvec-quest",
+    version: 1,
+    id: "dver",
+    title: "Двое за дверью",
+    description: "Дверь открыта, только пока кто-то стоит на плите. Провести за неё обоих.",
+    start_on: (signal: "Pressed", from: "плита перед дверью"),
+    stages: [
+        (id: "otkryt", journal: "Плита держит дверь открытой. Дождаться, пока дверь откроется.", goals: [(id: "dver", text: "Дверь открыта", on: (signal: "Opened", from: "дверь"))], next: "vdvoem"),
+        (id: "vdvoem", journal: "Пройти за дверь и встать на плиту за ней, чтобы прошёл и второй.", goals: [(id: "plita", text: "Плита за дверью", on: (signal: "Pressed", from: "плита за дверью"))], next: "naverh"),
+        (id: "naverh", journal: "Оба за дверью. Подняться героем к финишу.", goals: [(id: "finish", text: "Финиш", on: (signal: "Entered", from: "финиш"))]),
+    ],
+    rewards: [(var: "dvoe.proshli", to: true)],
+)

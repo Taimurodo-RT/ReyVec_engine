@@ -611,3 +611,264 @@ fn check_quests(story: &mut Story, out: &mut Vec<Problem>) {
         }
     }
 }
+
+// ---- Умная проверка (Сю.15): то, что не ошибка формата, но почти наверняка ошибка автора.
+
+/// Что меняет переменные сюжета вне сюжета — скрипты проекта (`story.set`). Редактор
+/// собирает это из `.luau`; игре умная проверка не нужна.
+#[derive(Clone, Debug, Default)]
+pub struct Outside {
+    pub writes: BTreeSet<String>,
+}
+
+/// Умная проверка: карточки, до которых не дойти; разговоры, которые не кончаются;
+/// переменные, которые условия читают, но никто не меняет. Всё — предупреждения.
+/// «Меняют, но не читают» не ищется: переменную может читать экран игры или таблица. Тупики заданий видит редактор по дорожкам (Сх.2): там нужны скрипты.
+pub fn deep(story: &Story, outside: &Outside) -> Vec<Problem> {
+    let mut out = Vec::new();
+    // Куда входят из других диалогов (карточка «Перейти» с карточкой).
+    let mut entries: BTreeSet<(String, String)> = BTreeSet::new();
+    for d in story.dialogs.values() {
+        for n in &d.nodes {
+            if let Node::Jump { dialog, node, .. } = n
+                && !node.is_empty()
+            {
+                entries.insert((dialog.clone(), node.clone()));
+            }
+        }
+    }
+    for d in story.dialogs.values() {
+        dialog_paths(story, d, &entries, &mut out);
+    }
+    vars_use(story, outside, &mut out);
+    out
+}
+
+/// Карточка кончает разговор или уводит из диалога.
+fn exits(n: &Node) -> bool {
+    match n {
+        Node::End { .. } | Node::Jump { .. } => true,
+        Node::Line { next, choices, .. } => next.is_empty() && choices.is_empty(),
+        Node::Generate { next, .. } => next.is_empty(),
+        _ => false,
+    }
+}
+
+fn dialog_paths(
+    story: &Story,
+    d: &crate::Dialog,
+    entries: &BTreeSet<(String, String)>,
+    out: &mut Vec<Problem>,
+) {
+    let file = story.dialog_file(&d.id).to_string();
+    let Some(start) = d.start_node().filter(|s| d.node(s).is_some()) else {
+        return; // нет начала — это уже ошибка обычной проверки
+    };
+    // Вперёд от начала и от входов из других диалогов.
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut todo: Vec<&str> = vec![start];
+    todo.extend(
+        entries
+            .iter()
+            .filter(|(dl, _)| *dl == d.id)
+            .map(|(_, n)| n.as_str()),
+    );
+    while let Some(id) = todo.pop() {
+        let Some(n) = d.node(id) else { continue };
+        if !seen.insert(n.id()) {
+            continue;
+        }
+        todo.extend(n.targets().into_iter().filter(|t| !t.is_empty()));
+    }
+    for n in &d.nodes {
+        if !seen.contains(n.id()) {
+            out.push(Problem::warning(
+                &file,
+                n.id(),
+                "до карточки не дойти: ни одна стрелка не ведёт сюда от начала",
+            ));
+        }
+    }
+    // Назад от выходов: из каких карточек разговор может кончиться.
+    let mut ends: BTreeSet<&str> = d.nodes.iter().filter(|n| exits(n)).map(Node::id).collect();
+    loop {
+        let before = ends.len();
+        for n in &d.nodes {
+            if !ends.contains(n.id()) && n.targets().iter().any(|t| ends.contains(t)) {
+                ends.insert(n.id());
+            }
+        }
+        if ends.len() == before {
+            break;
+        }
+    }
+    // Первая по порядку карточка, откуда не выйти, — одно предупреждение на петлю.
+    if let Some(n) = d
+        .nodes
+        .iter()
+        .find(|n| seen.contains(n.id()) && !ends.contains(n.id()))
+    {
+        out.push(Problem::warning(
+            &file,
+            n.id(),
+            "отсюда разговор не кончится: дорожки ходят по кругу без «Конца»",
+        ));
+    }
+}
+
+/// Читает ли выражение переменную целиком (`hero.money`, но не `hero.money_max`).
+fn reads_var(expr: &str, var: &str) -> bool {
+    !expr.is_empty()
+        && expr.contains(var)
+        && crate::rename::rename_in_expr(&mut expr.to_string(), var, var) > 0
+}
+
+fn vars_use(story: &Story, outside: &Outside, out: &mut Vec<Problem>) {
+    // Где переменную читает условие: (файл, место) первого такого места.
+    let mut read_at: std::collections::BTreeMap<&str, (String, String)> = Default::default();
+    let mut written: BTreeSet<&str> = BTreeSet::new();
+    for var in story.vars.keys() {
+        let v = var.as_str();
+        let mut note = |file: &str, place: &str| {
+            read_at
+                .entry(v)
+                .or_insert_with(|| (file.to_string(), place.to_string()));
+        };
+        for d in story.dialogs.values() {
+            let file = story.dialog_file(&d.id);
+            for n in &d.nodes {
+                match n {
+                    Node::Check { when, .. } if reads_var(when, v) => note(file, n.id()),
+                    Node::Line { choices, .. } if choices.iter().any(|c| reads_var(&c.when, v)) => {
+                        note(file, n.id());
+                    }
+                    Node::Set { changes, .. } if changes.iter().any(|c| c.var == *var) => {
+                        written.insert(v);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for q in story.quests.values() {
+            let file = story
+                .files
+                .get(&format!("q:{}", q.id))
+                .map_or("quests", String::as_str);
+            if reads_var(&q.fail_when, v) {
+                note(file, "fail_when");
+            }
+            for s in &q.stages {
+                if reads_var(&s.done_when, v) {
+                    note(file, &s.id);
+                }
+            }
+            if q.rewards.iter().any(|r| r.var == *var) {
+                written.insert(v);
+            }
+        }
+        for c in story.characters.values() {
+            let file = story
+                .files
+                .get(&format!("c:{}", c.id))
+                .map_or("characters", String::as_str);
+            if c.chats.iter().any(|ch| reads_var(&ch.when, v)) {
+                note(file, "chats");
+            }
+        }
+    }
+    for (var, (file, place)) in read_at {
+        if !written.contains(var) && !outside.writes.contains(var) {
+            out.push(Problem::warning(
+                &file,
+                &place,
+                format!(
+                    "«{var}» читает условие, но нигде не меняют: оно всегда видит значение \
+                     из начала игры"
+                ),
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use crate::EXAMPLE;
+
+    fn with(extra: &[(&str, &str)]) -> Story {
+        let mut files: Vec<(&str, &str)> = EXAMPLE.to_vec();
+        files.extend_from_slice(extra);
+        Story::from_texts(&files).0
+    }
+
+    #[test]
+    fn example_has_no_deep_problems() {
+        let s = with(&[]);
+        assert_eq!(deep(&s, &Outside::default()), Vec::new());
+    }
+
+    /// Карточка без входа, петля без выхода, условие на переменную, которую никто не
+    /// меняет (а меняет скрипт — уже не беда).
+    #[test]
+    fn dead_cards_loops_and_frozen_vars() {
+        let d = r#"(
+            format: "reyvec-dialog",
+            id: "test.krug",
+            nodes: [
+                Line(id: "a", who: "kuznec", text: "Привет.", choices: [
+                    (text: "Ещё", next: "b"),
+                    (text: "Если стыдно", when: "dvoe.proshli", next: "a"),
+                ]),
+                Line(id: "b", who: "kuznec", text: "Ещё раз.", next: "a"),
+                Line(id: "sirota", who: "kuznec", text: "Меня никто не зовёт."),
+                End(id: "konec"),
+            ],
+        )"#;
+        let s = with(&[("dialogs/test.krug.ron", d)]);
+        let p: Vec<(String, String)> = deep(&s, &Outside::default())
+            .into_iter()
+            .map(|p| (p.place.clone(), p.text.clone()))
+            .collect();
+        assert!(
+            p.iter()
+                .any(|(at, t)| at == "sirota" && t.contains("не дойти")),
+            "{p:?}"
+        );
+        assert!(
+            p.iter()
+                .any(|(at, t)| at == "konec" && t.contains("не дойти")),
+            "{p:?}"
+        );
+        assert!(
+            p.iter()
+                .any(|(at, t)| at == "a" && t.contains("не кончится")),
+            "{p:?}"
+        );
+        // dvoe.proshli меняет награда задания «dver» — не беда. А новая переменная — беда.
+        assert!(!p.iter().any(|(_, t)| t.contains("dvoe.proshli")), "{p:?}");
+        let d2 = d.replace("dvoe.proshli", "hero.styd");
+        let vars = include_str!("../../../story/vars.ron").replacen(
+            "vars: {",
+            "vars: {\n        \"hero.styd\": false,",
+            1,
+        );
+        let mut files: Vec<(&str, &str)> = EXAMPLE
+            .iter()
+            .copied()
+            .filter(|(f, _)| *f != "vars.ron")
+            .collect();
+        files.push(("vars.ron", &vars));
+        files.push(("dialogs/test.krug.ron", &d2));
+        let s = Story::from_texts(&files).0;
+        let frozen = |o: &Outside| {
+            deep(&s, o)
+                .into_iter()
+                .any(|p| p.text.contains("«hero.styd» читает условие"))
+        };
+        assert!(frozen(&Outside::default()));
+        let scripts = Outside {
+            writes: ["hero.styd".to_string()].into(),
+        };
+        assert!(!frozen(&scripts), "скрипт меняет переменную");
+    }
+}

@@ -61,6 +61,7 @@ mod panels;
 mod sample;
 mod shots;
 mod style;
+mod style_card;
 mod tabs;
 pub(crate) mod text;
 mod text_mode;

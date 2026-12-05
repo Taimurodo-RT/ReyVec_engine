@@ -14,7 +14,7 @@ use reyvec_ui::UiScreen;
 pub(crate) struct Finding {
     /// Ошибка (не заработает) или предупреждение (похоже, задумано не так).
     pub warning: bool,
-    /// Раздел: «Уровни», «Модели», «Скрипты», «Экраны», «Сюжет», «Данные», «Ссылки».
+    /// Раздел: «Уровни», «Модели», «Скрипты», «Экраны», «Сюжет», «Данные», «Ссылки», «Версии».
     pub area: &'static str,
     /// Файл (путь от папки проекта, через «/») и, если известна, строка.
     pub file: String,
@@ -189,6 +189,10 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
             format!("ссылка на «{s}», а такого файла нет"),
             Some(Link::line(p, line)),
         );
+    }
+    // Файлы из более нового редактора (К.5а).
+    for (p, text) in super::versions::newer(project) {
+        add(false, "Версии", rel(project, &p), text, Some(Link::file(p)));
     }
     out.sort_by_key(|f| f.warning);
     out

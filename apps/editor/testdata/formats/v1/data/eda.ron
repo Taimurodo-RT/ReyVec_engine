@@ -1,0 +1,25 @@
+// Пример «Данных»: еда, как таблица еды у Dead Cells. Лечит — сколько здоровья
+// возвращает, состав — из каких предметов готовится, значок — картинка из assets/eda
+// (путь от папки проекта).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Еда",
+    note: "Что можно съесть. Скрипт берёт значения так: data.eda.yabloko.lechit.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "lechit", title: "Лечит", kind: Int(min: 0, max: 100)),
+        (id: "vid", title: "Вид", kind: Choice(["frukt", "vypechka", "myaso"])),
+        (id: "cvet", title: "Цвет значка", kind: Color),
+        (id: "sostav", title: "Состав", kind: List([
+            (id: "chto", title: "Что", kind: Ref("predmety")),
+            (id: "skolko", title: "Сколько", kind: Int(min: 1)),
+        ])),
+        (id: "znachok", title: "Значок", kind: Asset),
+    ],
+    rows: [
+        (id: "yabloko", values: {"name": "Яблоко", "lechit": 10, "vid": "frukt", "cvet": "#D9483B", "znachok": "assets/eda/yabloko.png"}),
+        (id: "hleb", values: {"name": "Хлеб", "lechit": 15, "vid": "vypechka", "cvet": "#C89B5A", "znachok": "assets/eda/hleb.png"}),
+        (id: "pirog", values: {"name": "Пирог с мясом", "lechit": 40, "vid": "vypechka", "cvet": "#B5651D", "sostav": [{"chto": "muka", "skolko": 2}], "znachok": "assets/eda/pirog.png"}),
+    ],
+)

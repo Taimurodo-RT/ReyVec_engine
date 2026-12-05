@@ -1700,7 +1700,7 @@ mod tests {
         let before = format!("{:?}", d.nodes);
         let id = g.add(&mut d, Kind::Check, "kuznec");
         assert_eq!(id, "razvilka_1");
-        assert_eq!(d.nodes.len(), 13);
+        assert_eq!(d.nodes.len(), 15);
         // Удаление «vopros» обрывает стрелки, что в неё вели.
         g.remove(&mut d, "vopros");
         assert!(d.node("vopros").is_none());
@@ -1719,7 +1719,7 @@ mod tests {
         assert_eq!(format!("{:?}", d.nodes), before);
         assert!(!g.undo(&mut d));
         assert!(g.redo(&mut d));
-        assert_eq!(d.nodes.len(), 13);
+        assert_eq!(d.nodes.len(), 15);
     }
 
     /// Правки полей (текст реплики) отменяются Ctrl+Z: буквы одного поля — один шаг.
