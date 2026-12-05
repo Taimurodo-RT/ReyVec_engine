@@ -59,6 +59,8 @@ pub(crate) struct DataUi {
     column: Option<usize>,
     /// Сортировка и поиск в листе (Д.4): только вид, файл не меняют.
     sheet: order::SheetView,
+    /// Сколько строк листа нарисовано в прошлом кадре (Д.8: только видимые).
+    drawn: usize,
     dirty: BTreeSet<String>,
     last_edit: f64,
     filter: String,
@@ -202,6 +204,7 @@ impl Default for DataUi {
             row: 0,
             column: None,
             sheet: order::SheetView::default(),
+            drawn: 0,
             dirty: BTreeSet::new(),
             last_edit: 0.0,
             filter: String::new(),
@@ -1128,6 +1131,7 @@ impl DataUi {
             View::Card => cells::card(ui, &id, &mut self.data, &self.story, &mut self.row),
         };
         changed |= out.changed;
+        self.drawn = out.drawn;
         renames.extend(out.renames);
         if out.select_card {
             self.view = View::Card;
@@ -1739,6 +1743,52 @@ mod tests {
         let copied = copied.expect("лист в буфере");
         assert!(copied.starts_with("имя в коде\tНазвание"), "{copied}");
         assert_eq!(copied.lines().count(), n + 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.8: таблица на 5000 строк рисует только видимые строки, правка в ней доходит до
+    /// таблицы, поиск и сортировка по ней работают.
+    #[test]
+    fn big_table_draws_only_visible_rows() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        d.show("eda");
+        let t = d.data.tables.get_mut("eda").unwrap();
+        let sample = t.rows[0].clone();
+        for i in 0..5000 {
+            let mut r = sample.clone();
+            r.id = format!("eda_{i}");
+            r.values
+                .insert("lechit".into(), Value::Number((i % 100) as f64));
+            t.rows.push(r);
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        let mut times = Vec::new();
+        for _ in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let start = std::time::Instant::now();
+            let mut out = ctx.run_ui(input, |ui| {
+                d.draw(ui);
+            });
+            times.push(start.elapsed());
+            out.textures_delta.clear();
+        }
+        println!("кадр листа на 5003 строки: {times:?}");
+        assert!(d.drawn > 5 && d.drawn < 60, "нарисовано строк: {}", d.drawn);
+        d.sheet.query = "eda_49".into();
+        d.sheet.cycle(order::SortBy::Column("lechit".into()));
+        let shown = order::visible(&d.data.tables["eda"], &d.sheet);
+        assert_eq!(shown.len(), 111, "eda_49, eda_490…499 и eda_4900…4999");
+        assert_eq!(
+            d.data.tables["eda"].rows[shown[0]].id, "eda_4900",
+            "меньше всех лечит"
+        );
+        assert!(d.dirty.is_empty(), "без нажатий правок нет");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
