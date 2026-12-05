@@ -1634,58 +1634,146 @@ pub(crate) fn sheet_place(sheet: &reyvec_frame::Sheet) -> reyvec_frame::Place3 {
     }
 }
 
+/// Кусок листа со сгибами в кадре (С.7в): место куска и плоскости-срезы на его сгибах в
+/// координатах кадра уровня (нормаль наружу куска, сдвиг — как у [`Shape3::Plane`]).
+struct PartPlace {
+    place: reyvec_frame::Place3,
+    cuts: Vec<(Vec3, f32)>,
+}
+
+impl PartPlace {
+    /// Точка кадра уровня — на этом куске (по обе стороны срезов).
+    fn holds(&self, p: Vec3) -> bool {
+        self.cuts.iter().all(|&(n, d)| p.dot(n) <= d)
+    }
+}
+
+/// Куски листа для кадра (С.7в). Срез на сгибе идёт по биссектрисе угла между соседними
+/// кусками: оба куска кончаются на одной плоскости, без щели и без наложения.
+fn part_places(sheet: &reyvec_frame::Sheet) -> Vec<PartPlace> {
+    let parts = sheet.parts();
+    let mut out: Vec<PartPlace> = parts
+        .iter()
+        .map(|p| PartPlace {
+            place: sheet_place(&p.sheet),
+            cuts: Vec::new(),
+        })
+        .collect();
+    for (k, bend) in sheet.bends.iter().enumerate() {
+        let t = bend.turn.to_radians();
+        let pivot = Vec3::new(bend.at * LEVEL_SCALE, 0.0, 0.0);
+        // В своих осях куска «до» следующий кусок уходит вдоль (cos t, 0, −sin t).
+        let before = Vec3::new(1.0 + t.cos(), 0.0, -t.sin()).normalize_or(Vec3::X);
+        let after = -Vec3::new(1.0 + t.cos(), 0.0, t.sin()).normalize_or(Vec3::X);
+        out[k].cuts.push((before, pivot.dot(before)));
+        out[k + 1].cuts.push((after, pivot.dot(after)));
+    }
+    out
+}
+
+/// Форма кадра уровня на куске листа: целиком, обрезанная срезами куска или никак
+/// (`None`), если она на этот кусок не попадает.
+fn on_part(shape: &Shape3, part: &PartPlace, alone: bool) -> Option<Shape3> {
+    let mut clip = !part.cuts.is_empty();
+    if let Some((lo, hi)) = shape.bounds_box() {
+        let corners = (0..8).map(|i| {
+            Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            )
+        });
+        let mut inside = true;
+        for &(n, d) in &part.cuts {
+            let sides: Vec<bool> = corners.clone().map(|c| c.dot(n) <= d).collect();
+            if sides.iter().all(|s| !s) {
+                return None;
+            }
+            inside &= sides.iter().all(|s| *s);
+        }
+        clip = !inside;
+    }
+    let shape = if clip {
+        let mut shapes = vec![shape.clone()];
+        shapes.extend(part.cuts.iter().map(|&(n, d)| Shape3::Plane {
+            normal: n.to_array(),
+            offset: d,
+        }));
+        Shape3::Intersect {
+            shapes,
+            smooth: 0.0,
+        }
+    } else {
+        shape.clone()
+    };
+    let place = part.place;
+    if alone && place == reyvec_frame::Place3::default() {
+        return Some(shape);
+    }
+    Some(Shape3::Move {
+        at: place.at,
+        turn: place.turn,
+        scale: place.scale,
+        shape: Box::new(shape),
+    })
+}
+
 /// Ставит кадр уровня `level` на место листа `sheet` и добавляет его в кадр объёма
 /// `space` (С.4): формы и светящееся — под сдвиг листа, треугольники и лампы —
 /// пересчётом точек. Формы листа для отсева «движутся» (кадр уровня собирается
 /// заново каждый кадр). Лампы уровня `lamps` (ближние к виду первыми) идут первыми: у
 /// первых двух тени, а игра — на листе. Всего ламп не больше [`MAX_LAMPS`].
+///
+/// У листа со сгибами (С.7в) каждая форма встаёт на свой кусок; форма, которая лежит
+/// через сгиб (длинный пол, поле уровня), ставится на оба куска и на каждом обрезается
+/// плоскостью сгиба.
 pub(crate) fn merge_sheet(
     space: &mut SpaceFrame,
     level: SpaceFrame,
     lamps: Vec<Lamp3>,
     sheet: &reyvec_frame::Sheet,
 ) {
-    let place = sheet_place(sheet);
-    let identity = place == reyvec_frame::Place3::default();
-    let put = |shape: Shape3| {
-        if identity {
-            shape
-        } else {
-            Shape3::Move {
-                at: place.at,
-                turn: place.turn,
-                scale: place.scale,
-                shape: Box::new(shape),
-            }
-        }
+    let parts = part_places(sheet);
+    let alone = parts.len() == 1;
+    let put = |shape: Shape3| -> Vec<Shape3> {
+        parts
+            .iter()
+            .filter_map(|part| on_part(&shape, part, alone))
+            .collect()
     };
-    let rot = place.rotation();
-    let point = |p: Vec3| place.to_space(p);
+    // Точка и направление — на куске, где лежит точка `by`.
+    let part_of = |by: Vec3| parts.iter().find(|p| p.holds(by)).unwrap_or(&parts[0]);
     let with_still = space.still.len() == space.shapes.len() + space.proxies.len();
-    let added = level.shapes.len();
     let at = space.shapes.len();
-    space.shapes.extend(level.shapes.into_iter().map(put));
+    space.shapes.extend(level.shapes.into_iter().flat_map(put));
+    let added = space.shapes.len() - at;
     if with_still {
         space
             .still
             .splice(at..at, std::iter::repeat_n(false, added));
     }
-    space.glows.extend(level.glows.into_iter().map(put));
+    space.glows.extend(level.glows.into_iter().flat_map(put));
     space.meshes.extend(level.meshes.into_iter().map(|mut m| {
-        for t in &mut m.triangles {
-            *t = t.map(point);
-        }
-        for n in &mut m.normals {
-            *n = n.map(|v| rot * v);
+        for i in 0..m.triangles.len() {
+            let t = m.triangles[i];
+            let place = part_of((t[0] + t[1] + t[2]) / 3.0).place;
+            m.triangles[i] = t.map(|p| place.to_space(p));
+            if let Some(n) = m.normals.get_mut(i) {
+                let rot = place.rotation();
+                *n = n.map(|v| rot * v);
+            }
         }
         m
     }));
     let mut all: Vec<Lamp3> = lamps
         .into_iter()
-        .map(|l| Lamp3 {
-            at: point(Vec3::from(l.at)).to_array(),
-            range: l.range * place.scale,
-            ..l
+        .map(|l| {
+            let place = part_of(Vec3::from(l.at) * Vec3::new(1.0, 1.0, 0.0)).place;
+            Lamp3 {
+                at: place.to_space(Vec3::from(l.at)).to_array(),
+                range: l.range * place.scale,
+                ..l
+            }
         })
         .collect();
     all.extend(std::mem::take(&mut space.lamps));
@@ -1693,10 +1781,36 @@ pub(crate) fn merge_sheet(
     space.lamps = all;
 }
 
+/// Поворот вида на отметке `x` листа (единицы листа) и поворот куска под ней (С.7в). На
+/// ровном куске камера смотрит ему в лицо; за `reach` до сгиба начинает плавно
+/// доворачиваться к следующему куску и заканчивает через `reach` после.
+fn view_turn(sheet: &reyvec_frame::Sheet, x: f32, reach: f32) -> glam::Quat {
+    let parts = sheet.parts();
+    let k = parts.iter().position(|p| x <= p.to).unwrap_or(0);
+    let own = parts[k].sheet.place().rotation();
+    let reach = reach.max(1e-3);
+    // Ближний сгиб: слева (k − 1) или справа (k).
+    let near = [k.checked_sub(1), (k < sheet.bends.len()).then_some(k)]
+        .into_iter()
+        .flatten()
+        .min_by(|a, b| {
+            (sheet.bends[*a].at - x)
+                .abs()
+                .total_cmp(&(sheet.bends[*b].at - x).abs())
+        });
+    let Some(b) = near else { return own };
+    let t = ((x - sheet.bends[b].at) / reach * 0.5 + 0.5).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let before = parts[b].sheet.place().rotation();
+    let after = parts[b + 1].sheet.place().rotation();
+    before.slerp(after, t)
+}
+
 /// Камера мира с объёмом на листе (С.4): в объёмном виде — камера 2.5D-вида
 /// ([`camera`]), поставленная на место листа; в плоском — без перспективы, прямо на лист,
 /// с тем же кадром, что у плоской 2D-камеры (`center`, `zoom`), и срезом перед листом
-/// ([`FLAT_CUT`]).
+/// ([`FLAT_CUT`]). У листа со сгибами (С.7в) камера стоит у точки листа под серединой
+/// кадра и поворачивается вместе с ним ([`view_turn`]).
 pub(crate) fn sheet_camera(
     sheet: &reyvec_frame::Sheet,
     center: [f64; 2],
@@ -1704,21 +1818,24 @@ pub(crate) fn sheet_camera(
     orbit: [f32; 2],
     volume: bool,
 ) -> Camera3D {
-    let place = sheet_place(sheet);
-    let s = LEVEL_SCALE;
-    let middle = Vec2::new(center[0] as f32, center[1] as f32) * s;
+    let k = sheet.scale / LEVEL_SCALE;
+    let middle = Vec2::new(center[0] as f32, center[1] as f32);
+    // Плоский вид показывает по высоте 2 / zoom единиц листа: на столько же в стороны
+    // от сгиба камера доворачивается.
+    let turn = view_turn(sheet, middle.x, 1.0 / zoom.max(1e-3) as f32);
     if volume {
         let c = camera(center, zoom, orbit);
-        let target = place.to_space(middle.extend(SOLID_FRONT));
-        let mut out = Camera3D::looking_at(place.to_space(c.eye), target);
-        out.near = c.near * place.scale.min(1.0);
+        let level_target = (middle * LEVEL_SCALE).extend(SOLID_FRONT);
+        let target = sheet.to_space(middle, SOLID_FRONT * k);
+        let eye = target + turn * (c.eye - level_target) * k;
+        let mut out = Camera3D::looking_at(eye, target);
+        out.near = c.near * k.min(1.0);
         return out;
     }
-    let eye = place.to_space(middle.extend(FLAT_CUT));
-    let back = -(place.rotation() * Vec3::Z);
-    let mut out = Camera3D::looking_at(eye, eye + back);
+    let eye = sheet.to_space(middle, 0.0) + turn * Vec3::Z * (FLAT_CUT * k);
+    let mut out = Camera3D::looking_at(eye, eye - turn * Vec3::Z);
     out.projection = reyvec_sdf::camera3d::Projection::Orthographic {
-        height: 2.0 / zoom.max(1e-6) as f32 * s * place.scale,
+        height: 2.0 / zoom.max(1e-6) as f32 * LEVEL_SCALE * k,
     };
     out.near = 0.01;
     out.far = 1000.0;
@@ -1728,8 +1845,7 @@ pub(crate) fn sheet_camera(
 /// Точка уровня `at` (единицы плоской сцены) на передней плоскости твёрдого — в объёме
 /// мира (С.4): над ней плашки интерфейса.
 pub(crate) fn sheet_point(sheet: &reyvec_frame::Sheet, at: [f32; 2]) -> Vec3 {
-    let s = LEVEL_SCALE;
-    sheet_place(sheet).to_space(Vec3::new(at[0] * s, at[1] * s, SOLID_FRONT))
+    sheet.to_space(Vec2::from(at), SOLID_FRONT * sheet.scale / LEVEL_SCALE)
 }
 
 /// Контур бруска твёрдого на плоскости (единицы 2D), против часовой стрелки:
@@ -3602,6 +3718,100 @@ mod tests {
             [0.0, 0.0, LAMP_Z],
             "лампы объёма — следом"
         );
+    }
+
+    /// Лист со сгибом (С.7в): форма до сгиба стоит на первом куске, за сгибом — на втором
+    /// (по договору `Sheet::to_space`), а длинный пол через сгиб лежит на обоих кусках и
+    /// на каждом кончается у сгиба. Лампа за сгибом тоже встаёт на свой кусок.
+    #[test]
+    fn a_bent_sheet_puts_each_shape_on_its_part() {
+        let sheet = reyvec_frame::Sheet {
+            bends: vec![reyvec_frame::Bend {
+                at: 2.0,
+                turn: 90.0,
+            }],
+            ..turned_sheet()
+        };
+        let k = sheet.scale / LEVEL_SCALE;
+        let s = LEVEL_SCALE;
+        let ball = |x: f32| {
+            Shape3::Sphere { radius: 0.1 }
+                .at([x * s, 2.0, 0.0])
+                .paint(0)
+        };
+        let floor = Shape3::Box {
+            size: [6.0 * s, 0.4, 0.4],
+            round: 0.0,
+        }
+        .at([2.0 * s, 0.0, 0.0]);
+        let level = SpaceFrame {
+            shapes: vec![ball(1.0), ball(3.5), floor],
+            ..empty_frame()
+        };
+        let mut space = empty_frame();
+        let lamp = Lamp3 {
+            at: [3.5 * s, 0.0, 0.0],
+            color: [1.0; 3],
+            power: 1.0,
+            range: 4.0,
+        };
+        merge_sheet(&mut space, level, vec![lamp], &sheet);
+        assert_eq!(
+            space.shapes.len(),
+            4,
+            "шары по одному, пол — на двух кусках"
+        );
+        for (i, x) in [(0, 1.0), (1, 3.5)] {
+            let want = sheet.to_space(Vec2::new(x, 2.0 / s), 0.0);
+            let d = space.shapes[i].distance(want);
+            assert!((d + 0.1 * k).abs() < 1e-4, "шар {i}: {d}");
+        }
+        // Пол: внутри на обоих кусках, и ни один кусок не торчит за сгиб прямо.
+        let inside = |p: Vec3| space.shapes[2..].iter().any(|f| f.distance(p) < 0.0);
+        assert!(inside(sheet.to_space(Vec2::new(0.5, 0.0), 0.0)));
+        assert!(inside(sheet.to_space(Vec2::new(4.0, 0.0), 0.0)));
+        let straight = reyvec_frame::Sheet {
+            bends: Vec::new(),
+            ..sheet.clone()
+        };
+        assert!(!inside(straight.to_space(Vec2::new(4.0, 0.0), 0.0)));
+        let at = Vec3::from(space.lamps[0].at);
+        assert!((at - sheet.to_space(Vec2::new(3.5, 0.0), 0.0)).length() < 1e-4);
+    }
+
+    /// Камера листа со сгибом (С.7в): вдали от сгиба смотрит в лицо своему куску, на
+    /// самом сгибе — посередине между кусками; точка под серединой кадра остаётся в
+    /// середине экрана.
+    #[test]
+    fn the_camera_turns_with_the_bent_sheet() {
+        let sheet = reyvec_frame::Sheet {
+            bends: vec![reyvec_frame::Bend {
+                at: 2.0,
+                turn: 90.0,
+            }],
+            ..reyvec_frame::Sheet::default()
+        };
+        let zoom = 1.0;
+        let look = |x: f64, volume: bool| sheet_camera(&sheet, [x, 0.5], zoom, [0.0; 2], volume);
+        for volume in [false, true] {
+            for x in [-3.0, 0.5, 2.0, 3.5, 8.0] {
+                let p = look(x, volume)
+                    .project(sheet_point(&sheet, [x as f32, 0.5]), 16.0 / 9.0)
+                    .expect("середина кадра видна");
+                // На самом сгибе камера стоит наискось к куску: точка чуть в стороне.
+                let near = if x == 2.0 { 0.1 } else { 1e-3 };
+                assert!(p[0].abs() < near && p[1].abs() < near, "{x}: {p:?}");
+            }
+        }
+        let forward = |x: f64| look(x, false).forward();
+        assert!(forward(0.5).dot(-sheet.normal_at(0.5)) > 0.9999);
+        assert!(forward(3.5).dot(-sheet.normal_at(3.5)) > 0.9999);
+        let mid = forward(2.0);
+        let (a, b) = (
+            mid.dot(-sheet.normal_at(0.5)),
+            mid.dot(-sheet.normal_at(3.5)),
+        );
+        assert!((a - b).abs() < 1e-3 && a > 0.7, "{a} {b}");
     }
 
     /// Плоский вид мира (С.4) видит лист так же, как плоская 2D-камера: точка листа на
