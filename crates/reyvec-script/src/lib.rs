@@ -29,7 +29,8 @@ use reyvec_story::Value;
 mod data;
 mod scene;
 pub use scene::{
-    InputView, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView, ViewItem,
+    InputView, Ray3Fn, Ray3Hit, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView,
+    ViewItem,
 };
 mod story;
 pub use story::{

@@ -21,13 +21,19 @@
 //! `scene.hide` и `scene.show` (С.6) прячут и возвращают предмет: спрятанный не рисуется
 //! и ни с чем не сталкивается.
 //!
-//! Чего в 3D пока нет: заготовки, звуки, тряска, луч (им нужна графика и звук объёма). Такие вызовы не ломают скрипт: движок один раз пишет в журнал, что в 3D
-//! это не работает.
+//! `scene.ray(x, y, z, dx, dy, dz, длина)` (С.6б) — луч в объёме: `{ x, y, z, nx, ny, nz,
+//! dist, name, id }` или `nil`. Видит тела, детали, неподвижные предметы и землю;
+//! человечка и спрятанное не видит.
+//!
+//! Чего в 3D пока нет: заготовки, звуки, тряска (им нужна графика и звук объёма). Такие
+//! вызовы не ломают скрипт: движок один раз пишет в журнал, что в 3D это не работает.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use crate::{Prop, PropScript as _};
 use glam::Vec3;
+use reyvec_game::physics3d::{BodyId3, Physics3D};
 use reyvec_script::{
     Actor, ActorIn, HeroIn, PropValue, SceneCommand, ScriptEvent, Scripts, ViewItem,
 };
@@ -70,6 +76,8 @@ pub(super) struct ScriptSys {
     step_ms: f64,
     /// Что уже сказали в журнал о вызовах, которых в 3D нет.
     warned: Vec<&'static str>,
+    /// Пустой мир-заглушка на время, пока настоящий отдан лучу (`lend_world`).
+    spare: Option<Physics3D>,
 }
 
 impl ScriptSys {
@@ -133,6 +141,7 @@ impl ScriptSys {
             time: 0.0,
             step_ms: 0.0,
             warned: Vec::new(),
+            spare: None,
         })
     }
 
@@ -238,6 +247,48 @@ impl SpacePhysics {
         (at, Vec3::ZERO)
     }
 
+    /// Луч скриптам (С.6б): на время шага скриптов мир столкновений уходит в общий
+    /// ящик, из которого его читает `scene.ray`; на его месте — пустой запасной. После
+    /// шага мир возвращается (`run_scripts`).
+    fn lend_world(&mut self, sys: &mut ScriptSys) -> Arc<Mutex<Option<Physics3D>>> {
+        let mut names: Vec<(BodyId3, u64, String)> = Vec::new();
+        let owners = self
+            .bodies
+            .iter()
+            .chain(&self.fixed_of)
+            .copied()
+            .chain(self.parts.iter().map(|p| (p.object, p.id)));
+        for (object, id) in owners {
+            if let Some(name) = sys.names.get(object).filter(|n| !n.is_empty()) {
+                names.push((id, object as u64, name.clone()));
+            }
+        }
+        let spare = sys.spare.take().unwrap_or_else(|| Physics3D::new(0.0));
+        let lent = Arc::new(Mutex::new(Some(std::mem::replace(&mut self.world, spare))));
+        let world = Arc::clone(&lent);
+        let ray: reyvec_script::Ray3Fn = Box::new(move |at, dir, max| {
+            let guard = world.lock().unwrap_or_else(|e| e.into_inner());
+            let from = at.map(|v| v as f32);
+            let d = Vec3::from(dir.map(|v| v as f32)).normalize_or(Vec3::Z);
+            let (body, dist, normal) = guard.as_ref()?.ray_hit(from, d.to_array(), max as f32)?;
+            let hit = Vec3::from(from) + d * dist;
+            Some(reyvec_script::Ray3Hit {
+                at: hit.to_array().map(f64::from),
+                normal: normal.map(f64::from),
+                dist: f64::from(dist),
+                item: body.and_then(|b| {
+                    names
+                        .iter()
+                        .find(|(id, _, _)| *id == b)
+                        .map(|(_, object, name)| (*object, name.clone()))
+                }),
+            })
+        });
+        let view = sys.scripts.view().clone();
+        view.lock().unwrap_or_else(|e| e.into_inner()).ray3 = Some(ray);
+        lent
+    }
+
     /// Шаг скриптов (в конце логики шага): вид сцены, обработчики, `update`, команды.
     pub(super) fn run_scripts(&mut self, dt: f32) {
         let Some(mut sys) = self.scripts.take() else {
@@ -303,9 +354,16 @@ impl SpacePhysics {
             },
             None => HeroIn::default(),
         };
-        for k in 0..sys.actors.len() {
+        // Места предметов со скриптами: скрипты мир не двигают (их команды — после шага),
+        // так что места можно узнать заранее и на время шага отдать мир лучу.
+        let nows: Vec<(Vec3, Vec3)> = sys
+            .actors
+            .iter()
+            .map(|a| self.object_with(Some(&sys), a.object))
+            .collect();
+        let lent = self.lend_world(&mut sys);
+        for (k, &(at, vel)) in nows.iter().enumerate() {
             let object = sys.actors[k].object;
-            let (at, vel) = self.object_with(Some(&sys), object);
             for (name, from) in std::mem::take(&mut sys.actors[k].inbox) {
                 let event = ScriptEvent::Signal { name, from };
                 sys.scripts
@@ -340,8 +398,12 @@ impl SpacePhysics {
         let commands = {
             let view = sys.scripts.view().clone();
             let mut v = view.lock().unwrap_or_else(|e| e.into_inner());
+            v.ray3 = None;
             v.take_commands()
         };
+        if let Some(world) = lent.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            sys.spare = Some(std::mem::replace(&mut self.world, world));
+        }
         for c in commands {
             match c {
                 SceneCommand::Door { id, open } => {
