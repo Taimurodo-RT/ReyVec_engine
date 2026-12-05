@@ -68,6 +68,11 @@ pub struct SpacePhysics {
     far: Vec<(String, String)>,
     /// Ящик объёма на почте частей мира (С.2); `None` — объём играет один.
     mail: Option<crate::bridge::Mailbox>,
+    /// Связи деталей с сюжетом (С.2в).
+    story_links: Vec<parts::StoryLink3>,
+    /// Свой сюжет (папка `story/` рядом со сценой или выше), когда объём играет без
+    /// листа. С листом объём берёт сюжет листа с почты.
+    own_story: Option<reyvec_script::SharedStory>,
     /// Скрипты Luau предметов (10.4); `None` — в сцене их нет.
     scripts: Option<scripts::ScriptSys>,
     events: Vec<Event3>,
@@ -173,6 +178,8 @@ impl SpacePhysics {
             pending: Vec::new(),
             far: Vec::new(),
             mail: None,
+            story_links: Vec::new(),
+            own_story: None,
             scripts: None,
             flash: Vec::new(),
             events: Vec::new(),
@@ -335,6 +342,7 @@ impl SpacePhysics {
             }
         }
         out.scripts = scripts::ScriptSys::new(scene, &out);
+        out.load_story(scene);
         // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
         for (k, part) in out.parts.iter().enumerate() {
             for w in &scene.objects()[part.object].wires {

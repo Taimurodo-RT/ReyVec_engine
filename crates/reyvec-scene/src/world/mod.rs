@@ -613,6 +613,10 @@ impl SceneWorld {
     /// Ящик листа на общей почте частей мира (шаг С.2): провода к объёму и другим листам
     /// и обратно.
     pub fn set_mailbox(&mut self, mail: Option<crate::bridge::Mailbox>) {
+        // Сюжет у мира один (С.2в): объём слышит и спрашивает сюжет листа.
+        if let Some(m) = &mail {
+            m.post.set_story(self.story());
+        }
         self.world.resource_mut::<signals::Mail>().0 = mail;
     }
 
@@ -708,7 +712,7 @@ fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
         })
 }
 
-fn find_story_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn find_story_dir(scene_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     scene_dir
         .ancestors()
         .take(4)

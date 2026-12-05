@@ -99,6 +99,16 @@ impl Part {
     }
 }
 
+/// Связь детали с сюжетом (С.2в): деталь, связь из файла, прошлый ответ условия (нет —
+/// ещё не считалось) и показана ли уже ошибка условия.
+#[derive(Clone, Debug)]
+pub(super) struct StoryLink3 {
+    part: usize,
+    link: reyvec_frame::StoryLink,
+    last: Option<bool>,
+    failed: bool,
+}
+
 /// Сигнал детали логики 3D: имя предмета и что случилось (для подсказок и проверок).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event3 {
@@ -214,6 +224,7 @@ impl SpacePhysics {
                 self.signal(k, signal);
             }
         }
+        self.story_links();
         self.run_scripts(dt);
     }
 
@@ -223,6 +234,7 @@ impl SpacePhysics {
             name: self.parts[k].name.clone(),
             signal,
         });
+        self.tell_story(k, signal);
         self.flash.resize(self.wires.len(), 0.0);
         let wires: Vec<_> = self
             .wires
@@ -286,6 +298,120 @@ impl SpacePhysics {
             }
             PartKind::Motor { on, .. } => *on = switch(*on),
             PartKind::Button { .. } => {}
+        }
+    }
+
+    /// Связи с сюжетом из файла (С.2в) и свой сюжет: папка `story/` рядом со сценой или
+    /// выше. Свой сюжет нужен, только когда объём играет без листа (у листа он главный).
+    pub(super) fn load_story(&mut self, scene: &reyvec_space::SpaceScene) {
+        for (k, part) in self.parts.iter().enumerate() {
+            for link in &scene.objects()[part.object].story {
+                self.story_links.push(StoryLink3 {
+                    part: k,
+                    link: link.clone(),
+                    last: None,
+                    failed: false,
+                });
+            }
+        }
+        let Some(dir) = scene.dir.as_deref().and_then(crate::world::find_story_dir) else {
+            return;
+        };
+        let (story, problems) = reyvec_story::Story::load_dir(&dir);
+        for p in &problems {
+            tracing::warn!("сюжет (объём): {} {}: {}", p.file, p.place, p.text);
+        }
+        self.own_story = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            reyvec_script::StoryHost::new(story),
+        )));
+    }
+
+    /// Сюжет, который слышит объём: сюжет листа с почты, иначе свой.
+    pub fn story(&self) -> Option<reyvec_script::SharedStory> {
+        self.mail
+            .as_ref()
+            .and_then(|m| m.post.story())
+            .or_else(|| self.own_story.clone())
+    }
+
+    /// Сюжет слышит сигналы деталей (С.2в): задания, которые ждут «Pressed от рычаг»,
+    /// идут дальше, как от предметов листа.
+    fn tell_story(&self, k: usize, signal: Signal3) {
+        let Some(host) = self.story() else {
+            return;
+        };
+        // Задание может звать деталь просто по имени или полным именем «объём/имя».
+        let short = self.parts[k].name.clone();
+        let full = format!("{}/{short}", reyvec_frame::SPACE_NAME);
+        let mut h = reyvec_script::lock_story(&host);
+        let ears = h.story.scene_ears();
+        let names: Vec<&String> = [&short, &full]
+            .into_iter()
+            .filter(|n| ears.iter().any(|e| e.is(signal.name(), n)))
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let names: Vec<String> = names.into_iter().cloned().collect();
+        let reyvec_script::StoryHost { story, state, .. } = &mut *h;
+        let mut problems = Vec::new();
+        for name in names {
+            if let Err(e) = story.scene_event(state, signal.name(), &name) {
+                problems.push(format!("событие {} «{name}»: {e}", signal.name()));
+            }
+        }
+        for p in problems {
+            h.problem(p);
+        }
+    }
+
+    /// Условия связей с сюжетом (С.2в): перемена ответа — действие с деталью, как у
+    /// предметов листа (`story_links` в `world/signals.rs`).
+    fn story_links(&mut self) {
+        if self.story_links.is_empty() {
+            return;
+        }
+        let Some(host) = self.story() else {
+            return;
+        };
+        let mut acts = Vec::new();
+        {
+            let mut h = reyvec_script::lock_story(&host);
+            let mut problems = Vec::new();
+            let reyvec_script::StoryHost { story, state, .. } = &mut *h;
+            for (i, l) in self.story_links.iter_mut().enumerate() {
+                match story.eval(&l.link.when, state) {
+                    Ok(now) => {
+                        l.failed = false;
+                        let was = l.last.replace(now);
+                        if was == Some(now) {
+                            continue;
+                        }
+                        if now {
+                            acts.push((l.part, l.link.action));
+                        } else if was == Some(true)
+                            && let Some(a) = l.link.otherwise
+                        {
+                            acts.push((l.part, a));
+                        }
+                    }
+                    Err(err) if !l.failed => {
+                        l.failed = true;
+                        problems.push(format!(
+                            "предмет «{}» (объём), связь с сюжетом {}: {err}",
+                            self.parts[l.part].name,
+                            i + 1
+                        ));
+                    }
+                    Err(_) => {}
+                }
+            }
+            for p in problems {
+                h.problem(p);
+            }
+        }
+        for (k, a) in acts {
+            self.act_on(k, a);
         }
     }
 

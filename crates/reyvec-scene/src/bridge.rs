@@ -32,10 +32,21 @@ pub struct Far {
 }
 
 /// Общая почта частей мира: ящик на часть и замеченные ошибки проводов.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Post {
     boxes: Mutex<HashMap<String, Vec<Far>>>,
     problems: Mutex<Vec<String>>,
+    /// Сюжет мира (С.2в): его кладёт лист, объём его слышит и спрашивает.
+    story: Mutex<Option<reyvec_script::SharedStory>>,
+}
+
+impl std::fmt::Debug for Post {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Post")
+            .field("boxes", &lock(&self.boxes).len())
+            .field("story", &lock(&self.story).is_some())
+            .finish()
+    }
 }
 
 impl Post {
@@ -65,6 +76,16 @@ impl Post {
             tracing::warn!("Провод через границу: {text}");
             all.push(text);
         }
+    }
+
+    /// Сюжет мира: его кладёт лист, у которого есть папка `story/` (С.2в).
+    pub fn set_story(&self, story: Option<reyvec_script::SharedStory>) {
+        *lock(&self.story) = story;
+    }
+
+    /// Сюжет мира, если лист его положил.
+    pub fn story(&self) -> Option<reyvec_script::SharedStory> {
+        lock(&self.story).clone()
     }
 
     /// Ошибки проводов через границу с начала игры.
