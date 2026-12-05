@@ -30,6 +30,7 @@ mod lanes;
 mod lang;
 mod machine;
 mod map;
+mod page;
 mod schema;
 mod tree;
 mod undo;
@@ -139,18 +140,22 @@ pub(crate) enum Item {
     Dialog(String),
     Quest(String),
     Lang(String),
+    /// Свободная заметка (Сю.14): `story/notes/<имя>.md`.
+    Page(String),
 }
 
 /// Папки дерева.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Folder {
+    Pages,
     Characters,
     Dialogs,
     Quests,
     Lang,
 }
 
-const FOLDERS: [(Folder, &str); 4] = [
+const FOLDERS: [(Folder, &str); 5] = [
+    (Folder::Pages, "Заметки"),
     (Folder::Characters, "Персонажи"),
     (Folder::Dialogs, "Диалоги"),
     (Folder::Quests, "Задания"),
@@ -270,6 +275,10 @@ pub(crate) struct StoryUi {
     conflict: bool,
     /// Отмена в заметках персонажа, задания, переменных (К.3в).
     notes_undo: undo::NoteUndo,
+    /// Свободная заметка: вид, подсказка, набранный заголовок (Сю.14).
+    page: page::PageView,
+    /// Следит за текстами свободных заметок (`.md`) в `story/`.
+    watch_md: crate::editor::disk::FolderWatch,
     /// Время кадра (для автосохранения после отмены из меню).
     now: f64,
 }
@@ -297,6 +306,8 @@ impl Default for StoryUi {
             out: Vec::new(),
             graph: DialogGraph::default(),
             notes_undo: undo::NoteUndo::default(),
+            page: page::PageView::default(),
+            watch_md: crate::editor::disk::FolderWatch::default(),
             now: 0.0,
             player: Player::default(),
             script: false,
@@ -450,6 +461,7 @@ impl StoryUi {
     fn rewatch(&mut self) {
         if let Some(dir) = &self.dir {
             self.watch.reset(dir, "ron");
+            self.watch_md.reset(dir, reyvec_story::pages::EXT);
         }
     }
 
@@ -459,7 +471,11 @@ impl StoryUi {
         let Some(dir) = self.dir.clone() else {
             return;
         };
-        if !self.watch.poll(&dir, "ron") {
+        // Оба отпечатка снимаются в каждом кадре проверки: иначе второй запомнит
+        // перемену позже и скажет о ней ещё раз.
+        let ron = self.watch.poll(&dir, "ron");
+        let md = self.watch_md.poll(&dir, reyvec_story::pages::EXT);
+        if !ron && !md {
             return;
         }
         if self.dirty.is_empty() {
@@ -543,6 +559,10 @@ impl StoryUi {
                         .unwrap_or_default();
                     (file_of(&self.story, &item), format::write(&words))
                 }
+                Item::Page(name) => match self.story.pages.get(name) {
+                    Some(t) => (file_of(&self.story, &item), t.clone()),
+                    None => continue,
+                },
             };
             let path = dir.join(&rel);
             let res = path
@@ -631,6 +651,9 @@ impl StoryUi {
         }
         for code in &r.langs {
             self.dirty.insert(Item::Lang(code.clone()));
+        }
+        for name in &r.pages {
+            self.dirty.insert(Item::Page(name.clone()));
         }
         if r.vars {
             self.dirty.insert(Item::Vars);
@@ -828,6 +851,11 @@ impl StoryUi {
             ui.add_space(GAP_L);
             let cur = self.current();
             for (g, hint, item) in [
+                (
+                    Glyph::Pencil,
+                    "Заметки: мир, история, места, замыслы",
+                    self.first(Folder::Pages),
+                ),
                 (Glyph::Globe, "Мир: переменные сюжета", Some(Item::Vars)),
                 (Glyph::Person, "Персонажи", self.first(Folder::Characters)),
                 (Glyph::Bubble, "Диалоги", self.first(Folder::Dialogs)),
@@ -876,6 +904,11 @@ impl StoryUi {
                 .keys()
                 .map(|code| (Item::Lang(code.clone()), lang_name(code)))
                 .collect(),
+            Folder::Pages => s
+                .pages
+                .keys()
+                .map(|n| (Item::Page(n.clone()), n.clone()))
+                .collect(),
         }
     }
 
@@ -915,6 +948,7 @@ impl StoryUi {
             }
             Item::Vars => self.story.vars.keys().any(|k| has(k)),
             Item::Lang(code) => has(code),
+            Item::Page(name) => self.story.pages.get(name).is_some_and(|t| has(t)),
         }
     }
 
@@ -926,11 +960,14 @@ impl StoryUi {
                 let plus = glyph_button(
                     ui,
                     Glyph::Plus,
-                    "Создать: персонажа, диалог, задание, язык перевода",
+                    "Создать: заметку, персонажа, диалог, задание, язык перевода",
                     false,
                 );
                 egui::Popup::menu(&plus).show(|ui| {
                     ui.set_min_width(170.0);
+                    if ui.button("Новая заметка").clicked() {
+                        self.create(Folder::Pages);
+                    }
                     if ui.button("Новый персонаж").clicked() {
                         self.create(Folder::Characters);
                     }
@@ -1186,6 +1223,10 @@ impl StoryUi {
                 Item::Quest(id)
             }
             Folder::Lang => return,
+            Folder::Pages => {
+                self.create_page(None);
+                return;
+            }
         };
         self.edited(&item, 0.0);
         self.save_dirty();
@@ -1382,6 +1423,7 @@ impl StoryUi {
                             Item::Dialog(id) => self.dialog_view(ui, id),
                             Item::Quest(id) => self.quest_view(ui, id),
                             Item::Lang(code) => self.lang_view(ui, code),
+                            Item::Page(name) => self.page_view(ui, name),
                         };
                         if let Item::Dialog(id) = &item {
                             self.track_dialog(ui, id, changed);
@@ -1817,6 +1859,7 @@ impl StoryUi {
                 Item::Dialog(_) => "Диалоги",
                 Item::Quest(_) => "Задания",
                 Item::Lang(_) => "Переводы",
+                Item::Page(_) => "Заметки",
             };
             let title = item_title(&self.story, item);
             ui.with_layout(
@@ -2519,6 +2562,12 @@ impl StoryUi {
                                 .map(|s| (s.id.clone(), s.journal.chars().take(40).collect()))
                                 .collect()
                         }),
+                        Item::Page(name) => self.story.pages.get(name).map_or_else(Vec::new, |t| {
+                            reyvec_story::pages::headings(t)
+                                .into_iter()
+                                .map(|(level, title, _)| (title, "#".repeat(level)))
+                                .collect()
+                        }),
                         _ => Vec::new(),
                     };
                     if marks.is_empty() {
@@ -2627,6 +2676,7 @@ impl StoryUi {
                     Item::Dialog(_) => "Диалоги",
                     Item::Quest(_) => "Задания",
                     Item::Lang(_) => "Переводы",
+                    Item::Page(_) => "Заметки",
                 };
                 let r = ui.horizontal(|ui| {
                     let r = ui.add(
@@ -2676,6 +2726,7 @@ fn exists(s: &Story, item: &Item) -> bool {
         Item::Dialog(id) => s.dialogs.contains_key(id),
         Item::Quest(id) => s.quests.contains_key(id),
         Item::Lang(c) => s.lang.contains_key(c),
+        Item::Page(n) => s.pages.contains_key(n),
     }
 }
 
@@ -2684,6 +2735,7 @@ fn file_of(s: &Story, item: &Item) -> String {
     let (key, dir, id) = match item {
         Item::Vars => return "vars.ron".into(),
         Item::Lang(code) => return format!("lang/{code}.ron"),
+        Item::Page(name) => return s.page_file(name),
         Item::Character(id) => ("c", "characters", id),
         Item::Dialog(id) => ("d", "dialogs", id),
         Item::Quest(id) => ("q", "quests", id),
@@ -2700,6 +2752,13 @@ fn item_of_file(s: &Story, file: &str) -> Option<Item> {
     }
     if let Some(code) = file.strip_prefix("lang/") {
         return Some(Item::Lang(code.trim_end_matches(".ron").into()));
+    }
+    if let Some((key, _)) = s
+        .files
+        .iter()
+        .find(|(k, f)| k.starts_with("p:") && *f == file)
+    {
+        return Some(Item::Page(key[2..].into()));
     }
     s.files.iter().find(|(_, f)| *f == file).and_then(|(k, _)| {
         let (kind, id) = k.split_once(':')?;
@@ -2727,6 +2786,7 @@ fn item_title(s: &Story, item: &Item) -> String {
             .get(id)
             .map_or_else(|| id.clone(), |q| title_or_id(&q.title, &q.id)),
         Item::Lang(code) => lang_name(code),
+        Item::Page(name) => name.clone(),
     }
 }
 
@@ -2831,12 +2891,32 @@ pub(crate) fn backlinks(s: &Story, item: &Item) -> Vec<(Item, String)> {
             out.push((Item::Character(c.id.clone()), why.join(", ")));
         }
     }
+    // Ссылки `[[…]]` из свободных заметок (Сю.14).
+    if let Some(t) = page::target_of(item) {
+        for (name, n) in s.pages_linking(&t) {
+            let why = if n == 1 {
+                "ссылка в тексте".to_string()
+            } else {
+                format!("ссылок в тексте: {n}")
+            };
+            out.push((Item::Page(name), why));
+        }
+    }
     out
 }
 
 /// На что ссылается заметка.
 fn outlinks(s: &Story, item: &Item) -> Vec<Item> {
     let mut out = BTreeSet::new();
+    if let Item::Page(name) = item {
+        // По порядку в тексте, как написаны.
+        return s
+            .page_links(name)
+            .into_iter()
+            .map(page::item_of_target)
+            .filter(|i| i != item)
+            .collect();
+    }
     if let Item::Dialog(id) = item
         && let Some(d) = s.dialogs.get(id)
     {
@@ -3633,7 +3713,11 @@ mod tests {
         let (s, problems) = Story::from_texts(reyvec_story::EXAMPLE);
         assert!(problems.is_empty());
         let smith = backlinks(&s, &Item::Character("kuznec".into()));
-        assert_eq!(smith.len(), 3, "{smith:?}");
+        assert_eq!(smith.len(), 4, "{smith:?}");
+        assert!(
+            smith.contains(&(Item::Page("Кузня".into()), "ссылка в тексте".into())),
+            "свободная заметка ссылается на кузнеца: {smith:?}"
+        );
         let boy = backlinks(&s, &Item::Character("uchenik".into()));
         assert!(
             boy.contains(&(
@@ -3656,8 +3740,22 @@ mod tests {
         assert!(ids.contains(&Item::Dialog("kuznec.privet".into())));
         assert!(ids.contains(&Item::Dialog("kuznec.ruda".into())));
         let ruda = backlinks(&s, &Item::Dialog("kuznec.ruda".into()));
-        assert_eq!(ruda.len(), 1);
+        assert_eq!(
+            ruda.len(),
+            2,
+            "переход и ссылка из заметки «Кузня»: {ruda:?}"
+        );
         assert!(ruda[0].1.contains("переход"), "{ruda:?}");
+        assert_eq!(ruda[1].0, Item::Page("Кузня".into()));
+        let page = outlinks(&s, &Item::Page("Кузня".into()));
+        assert_eq!(
+            page[..2],
+            [
+                Item::Character("kuznec".into()),
+                Item::Character("uchenik".into())
+            ],
+            "ссылки отсюда — по порядку в тексте"
+        );
         assert_eq!(
             smith[0].1,
             "говорит: #spasibo, #chuzhak, #po_imeni, #vopros, #pro_mech, #proshchai"

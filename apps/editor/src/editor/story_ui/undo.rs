@@ -21,6 +21,7 @@ enum Snap {
     Vars(BTreeMap<String, Value>),
     Character(Character),
     Quest(Quest),
+    Page(String),
 }
 
 fn snap(story: &Story, item: &Item) -> Option<Snap> {
@@ -28,6 +29,7 @@ fn snap(story: &Story, item: &Item) -> Option<Snap> {
         Item::Vars => Some(Snap::Vars(story.vars.clone())),
         Item::Character(id) => story.characters.get(id).cloned().map(Snap::Character),
         Item::Quest(id) => story.quests.get(id).cloned().map(Snap::Quest),
+        Item::Page(n) => story.pages.get(n).cloned().map(Snap::Page),
         Item::Dialog(_) | Item::Lang(_) => None,
     }
 }
@@ -40,6 +42,9 @@ fn put(story: &mut Story, item: &Item, s: Snap) {
         }
         (Item::Quest(id), Snap::Quest(q)) => {
             story.quests.insert(id.clone(), q);
+        }
+        (Item::Page(n), Snap::Page(t)) => {
+            story.pages.insert(n.clone(), t);
         }
         _ => {}
     }
@@ -57,7 +62,10 @@ pub(super) struct NoteUndo {
 impl NoteUndo {
     /// Своя ли история у заметки (у диалога и перевода — нет).
     pub(super) fn covers(item: &Item) -> bool {
-        matches!(item, Item::Vars | Item::Character(_) | Item::Quest(_))
+        matches!(
+            item,
+            Item::Vars | Item::Character(_) | Item::Quest(_) | Item::Page(_)
+        )
     }
 
     /// Кадр заметки `item` нарисован; `changed` — её поправили в этом кадре, `focus` — поле
