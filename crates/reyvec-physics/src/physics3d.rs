@@ -18,6 +18,9 @@ use rapier3d::parry::shape::{Capsule, Cuboid};
 use rapier3d::prelude::*;
 
 mod debug;
+mod section;
+
+pub use section::SectionPiece;
 
 /// Ровный шаг физики, секунды.
 pub const STEP: f32 = 1.0 / 60.0;
@@ -287,6 +290,10 @@ pub struct Physics3D {
     kinematic: usize,
     /// Куски земли (10.16): номер куска → неподвижное тело с его картой высот.
     ground: std::collections::HashMap<usize, RigidBodyHandle>,
+    /// Меняется с неподвижным миром: сечение листом режется заново (С.3).
+    still_version: u64,
+    /// Пластины героев листа (С.3в): их сечение листу не нужно — это сам герой.
+    plates: Vec<RigidBodyHandle>,
     /// Время, ещё не отшагнутое (меньше шага).
     left: f32,
     steps: u64,
@@ -318,6 +325,8 @@ impl Physics3D {
             belts: Vec::new(),
             kinematic: 0,
             ground: std::collections::HashMap::new(),
+            still_version: 0,
+            plates: Vec::new(),
             left: 0.0,
             steps: 0,
             step_ms: 0.0,
@@ -341,6 +350,7 @@ impl Physics3D {
             .bodies
             .insert(RigidBodyBuilder::fixed().pose(Self::pose(at, rot)).build());
         self.colliders.insert_with_parent(c, h, &mut self.bodies);
+        self.still_version += 1;
         Ok(())
     }
 
@@ -365,6 +375,7 @@ impl Physics3D {
         shapes: &[Shape3D],
         at: [f32; 3],
     ) -> Result<(), String> {
+        self.still_version += 1;
         if let Some(old) = self.ground.remove(&key) {
             self.bodies.remove(
                 old,
@@ -449,6 +460,7 @@ impl Physics3D {
             self.kinematic += 1;
             RigidBodyBuilder::kinematic_position_based()
         } else {
+            self.still_version += 1;
             RigidBodyBuilder::fixed()
         };
         let h = self.bodies.insert(b.pose(Self::pose(at, rot)).build());

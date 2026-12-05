@@ -3069,7 +3069,7 @@ pub use world::{
     BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
     SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneDebug, SceneTime, SceneWorld, SdfShape,
-    ShapeMail, SvgPicture, VectorShape,
+    ShapeMail, SheetLink, SvgPicture, VectorShape,
 };
 pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 

@@ -23,6 +23,7 @@
 | `--scene-file <файл.ron>`, `--space-file <файл.ron>` | тест, ПК | ✓ тесты; глазами — ✓ ПК 04.12 вечер |
 | `--world-file <файл.ron>` (С.1): объём и лист уровня открываются как сцены «3D» и «из файла» | тест, ПК | ✓ тесты; глазами — ждёт ПК |
 | `--world-file scenes\worlds\door-room.ron` (С.4): лист в кадре объёма; F2 — плоский вид (объём без перспективы, перед листом срезано) или объёмный; I — облёт того же мира | тест, CI-кадр, ПК | ✓ тесты и кадр CI; глазами — ждёт ПК |
+| `--world-file scenes\worlds\sheet-floor.ron` (С.3): герой листа стоит на полу, ступенях, горке и ящике объёма, упирается в его стенки; F6 показывает сечение | тесты `world::sheet`, ПК | ✓ тесты; глазами — ждёт ПК |
 | `--msaa off/2/4/8`, `--editor-edges`, `--fill shape/triangles/stencil`, `--zoom` | эталоны `vector-*` | ✓ CI |
 | `--svg <файл>`, `--motif <файл>` | эталоны `svg-msaa4`, `motif-2.5s` | ✓ CI |
 | `--frames <N>`, `--seconds <S>` | CI (окно закрывается само) | ✓ CI |
@@ -46,7 +47,7 @@
 | I | сцена «3D» (`scenes/3d/space.ron`), файл выбирается на панели | эталоны `space-*`, кадры CI `hills`, `valley` | ✓ CI |
 | — | слои, маски, поток фигур (только `--scene` и панель) | эталоны `layers-*`, `masks-*`, `stream-25s` | ✓ CI |
 
-Файлы сцен 2D: `first-room`, `logic-room`, `puzzle-room`, `physics-polygon`, `physics-stress`, `scripts-stress`, `two-heroes`, `earth-hills`, `sluices`, `water-methods`. Файлы 3D: `space`, `conveyor`, `door-room`, `effects`, `factory`, `forge`, `hills`, `lamps`, `mirrors`, `mixed`, `models`, `physics-stress`, `screens`, `script-room`, `showroom`, `stress`, `valley`, `vector`, `warehouse`, `warehouse-physics`, `world`. Каждая открывается и ведёт себя как сейчас (что в ней происходит, проверяют тесты `reyvec-scene`; что видно — ПК).
+Файлы сцен 2D: `first-room`, `logic-room`, `puzzle-room`, `physics-polygon`, `physics-stress`, `scripts-stress`, `two-heroes`, `earth-hills`, `sluices`, `water-methods`. Файлы 3D: `space`, `conveyor`, `door-room`, `effects`, `factory`, `forge`, `hills`, `lamps`, `mirrors`, `mixed`, `models`, `physics-stress`, `screens`, `script-room`, `showroom`, `stress`, `valley`, `vector`, `warehouse`, `warehouse-physics`, `world`, `sheet-floor`. Каждая открывается и ведёт себя как сейчас (что в ней происходит, проверяют тесты `reyvec-scene`; что видно — ПК).
 
 ## Клавиши в окне
 
