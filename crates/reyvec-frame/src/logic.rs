@@ -137,11 +137,45 @@ impl WireAction {
     }
 }
 
+/// Как нажимается кнопка (С.2): одни слова для листа и объёма. Значение по умолчанию у
+/// каждого файла своё (как было до слияния): на листе — плита, в объёме — нажатие.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+pub enum ButtonMode {
+    /// Нажимная плита: `Pressed`, пока на ней стоит герой или лежит тело, `Released`,
+    /// когда ушли. Рукой (ударом, клавишей) не нажимается.
+    Plate,
+    /// Переключатель: от удара героя (лист) или клавиши E (объём) по очереди `Pressed` и
+    /// `Released`.
+    Switch,
+    /// Кнопка-нажатие: от удара героя (лист) или клавиши E (объём) каждый раз `Pressed`.
+    Push,
+}
+
+impl ButtonMode {
+    pub const ALL: [ButtonMode; 3] = [Self::Plate, Self::Switch, Self::Push];
+
+    /// Имя, как в файле сцены (`Plate`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plate => "Plate",
+            Self::Switch => "Switch",
+            Self::Push => "Push",
+        }
+    }
+}
+
+/// Имя объёма в проводах с листа (С.2): `объём/ворота` — предмет `ворота` объёма. Лист
+/// так назвать нельзя.
+pub const SPACE_NAME: &str = "объём";
+
 /// Имя предмета через границу листа и объёма (С.0): `лист/имя` — предмет `имя` листа
-/// `лист`; без косой черты — предмет там же, где его спросили.
+/// `лист`, `объём/имя` ([`SPACE_NAME`]) — предмет объёма; без косой черты — предмет там
+/// же, где его спросили. `./имя` — свой вложенный предмет, а не другой лист.
 pub fn split_name(name: &str) -> (Option<&str>, &str) {
     match name.split_once('/') {
-        Some((sheet, rest)) if !sheet.is_empty() && !rest.is_empty() => (Some(sheet), rest),
+        Some((sheet, rest)) if !sheet.is_empty() && sheet != "." && !rest.is_empty() => {
+            (Some(sheet), rest)
+        }
         _ => (None, name),
     }
 }
@@ -149,6 +183,15 @@ pub fn split_name(name: &str) -> (Option<&str>, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_mode_names_differ() {
+        for (i, a) in ButtonMode::ALL.iter().enumerate() {
+            for b in &ButtonMode::ALL[i + 1..] {
+                assert_ne!(a.name(), b.name());
+            }
+        }
+    }
 
     #[test]
     fn every_signal_parses_from_its_name() {
@@ -163,5 +206,7 @@ mod tests {
         assert_eq!(split_name("цех/дверь"), (Some("цех"), "дверь"));
         assert_eq!(split_name("дверь"), (None, "дверь"));
         assert_eq!(split_name("/дверь"), (None, "/дверь"));
+        assert_eq!(split_name("./огонь"), (None, "./огонь"));
+        assert_eq!(split_name("объём/ворота"), (Some(SPACE_NAME), "ворота"));
     }
 }
