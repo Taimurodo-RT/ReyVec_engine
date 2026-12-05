@@ -248,6 +248,7 @@ pub(super) fn new_file(
     project: &Path,
     folder: &str,
     name: &str,
+    text: &str,
 ) -> Result<(PathBuf, String), String> {
     let base = name.trim().trim_end_matches(".rui");
     if base.is_empty() {
@@ -278,7 +279,7 @@ pub(super) fn new_file(
         return Err(format!("Файл {} уже есть", ui_path(folder, &file)));
     }
     std::fs::create_dir_all(&dir)
-        .and_then(|()| crate::editor::disk::write(dir.join(&file), NEW_FILE))
+        .and_then(|()| crate::editor::disk::write(dir.join(&file), text))
         .map_err(|e| format!("Файл не создан: {e}"))?;
     Ok((dir, file))
 }

@@ -1,0 +1,60 @@
+// Сумка (готовый экран из библиотеки редактора): ячейки сеткой по 5 в ряд, по одной на
+// каждый предмет. Предметы даёт игра: game.bag.count — сколько их, game.bag.0.name и
+// game.bag.0.count — имя и число первого, дальше .1, .2… В редакторе их пример —
+// шестерёнка → «Данные игры».
+
+style panel {
+    .padding(32)
+    .background(#171A21F2)
+    .radius(18)
+    .border(#FFFFFF1A, 1)
+    .color(#E8ECF2)
+}
+style cell {
+    .size(132, 104)
+    .background(#00000060)
+    .radius(10)
+    .border(#FFFFFF1A, 1)
+    .hover { .border(#F5A54A, 2) }
+}
+style Button {
+    .padding(10, 22)
+    .background(#262B36)
+    .radius(10)
+    .font(22)
+    .hover { .background(#343B4A) }
+    .focus { .border(#F5A54A, 2) }
+}
+
+screen Inventory {
+    Column(spacing: 16, align: stretch) {
+        Row(align: center) {
+            Text("Сумка").font(44).color(#F5A54A)
+            Spacer()
+            Text("\(game.bag.count) предм.").color(#9AA3B5)
+        }
+        Scroll {
+            Grid(columns: 5, spacing: 10) {
+                for item in game.bag {
+                    Column(spacing: 4, align: center) {
+                        Text("\(item.name)").font(18)
+                        Text("×\(item.count)").font(22).color(#F5A54A)
+                    }
+                    .class(cell)
+                }
+            }
+            if game.bag.count == 0 {
+                Text("Сумка пуста").color(#9AA3B5)
+            }
+        }
+        .height(360)
+        Row {
+            Spacer()
+            Button("Закрыть") { close() }
+        }
+    }
+    .width(760)
+    .class(panel)
+    .align(center)
+    .enter(right, 0.25)
+}

@@ -131,6 +131,7 @@ impl UiScreens {
                         name: free_name(&project.join(UI_FOLDER)),
                         folder: String::new(),
                         note: None,
+                        template: None,
                     });
                 }
                 if named_icon(
@@ -184,7 +185,7 @@ impl UiScreens {
                                 .sense(Sense::click_and_drag()),
                         )
                         .on_hover_text(*hint);
-                    r.dnd_set_drag_payload(Dragged::New(text));
+                    r.dnd_set_drag_payload(Dragged::New((*text).to_owned()));
                     if r.clicked()
                         && let Some(place) = target
                     {
@@ -193,6 +194,7 @@ impl UiScreens {
                 }
             });
         }
+        self.own_pieces(ui, &mut ops, target);
         self.run(ops);
     }
 

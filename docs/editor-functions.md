@@ -64,6 +64,7 @@
 | Граф диалога: добавить, убрать, отменить, повторить (с подписями «удаление «vopros»»), правки полей | `add_remove_undo_redo`, `field_edits_undo_by_field`, `new_nodes_pass_parse_after_write` |
 | Подсказки модели заменяют строку и добавляют ответы | `model_suggestions_replace_the_line_and_add_answers` |
 | Переводы: ключи как у игрока, таблица наружу и обратно, пометки «машинный» | `translation_keys_match_player`, `new_language_table_out_and_back`, `marks_roundtrip`, `request_body_and_reply` |
+| Готовые экраны читаются без ошибок отладчика и влезают; экраны в открытый файл получают свободные имена; свои куски пишутся и ставятся; всё мышью | `every_ready_screen_reads_without_problems`, `template_screens_get_free_names_in_an_open_file`, `piece_is_saved_and_read_back`, `ready_screens_and_pieces_with_the_mouse` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |

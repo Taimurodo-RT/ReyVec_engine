@@ -31,9 +31,12 @@ impl UiScreens {
                     }
                     keep
                 }
-                Dialog::Create { name, folder, note } => {
-                    self.create_dialog(ui, &project, name, folder, note)
-                }
+                Dialog::Create {
+                    name,
+                    folder,
+                    note,
+                    template,
+                } => self.create_dialog(ui, &project, name, folder, note, template),
                 Dialog::Import {
                     at,
                     typed,
@@ -266,6 +269,7 @@ impl UiScreens {
         name: &mut String,
         folder: &mut String,
         note: &mut Option<String>,
+        template: &mut Option<usize>,
     ) -> bool {
         ui.label(
             RichText::new("Новый файл экрана")
@@ -300,6 +304,8 @@ impl UiScreens {
                 });
                 ui.end_row();
             });
+        Self::template_picker(ui, template);
+        ui.add_space(GAP_S);
         ui.label(
             RichText::new(format!("Будет файл {}", ui_path(folder, &rui_name(name))))
                 .small()
@@ -319,17 +325,25 @@ impl UiScreens {
         if let Some(o) = self.open.as_ref() {
             ui.separator();
             let file = o.file.clone();
+            let label = match template {
+                Some(i) => format!("Экран «{}» в открытом файле", templates::SCREENS[*i].0),
+                None => "Новый экран в открытом файле".to_owned(),
+            };
             if ui
-                .button("Новый экран в открытом файле")
-                .on_hover_text(format!("Пустой экран в конце {file}"))
+                .button(label)
+                .on_hover_text(format!("Экраны дописываются в конец {file}"))
                 .clicked()
             {
-                self.run(vec![Op::NewScreen]);
+                match *template {
+                    Some(i) => self.add_template_screens(i),
+                    None => self.run(vec![Op::NewScreen]),
+                }
                 keep = false;
             }
         }
         if go {
-            match new_file(project, folder, name) {
+            let text = template.map_or(NEW_FILE, |i| templates::SCREENS[i].3);
+            match new_file(project, folder, name, text) {
                 Ok((dir, file)) => {
                     if Some(&dir) == self.dir.as_ref() {
                         self.files = rui_files(&dir);

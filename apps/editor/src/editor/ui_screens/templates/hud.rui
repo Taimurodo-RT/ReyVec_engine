@@ -1,0 +1,31 @@
+// Экран игры поверх мира: здоровье и монеты (готовый экран из библиотеки редактора).
+// Данные даёт игра: game.hero.hp и game.hero.hp_max — здоровье сейчас и всего,
+// game.hero.coins — монеты. В редакторе их пример — шестерёнка → «Данные игры».
+
+style plate {
+    .padding(10, 18)
+    .background(#00000080)
+    .radius(10)
+    .color(#E8ECF2)
+}
+
+screen Hud {
+    Column(spacing: 10) {
+        Row(spacing: 12, align: center) {
+            Text("Здоровье").font(20)
+            Bar(game.hero.hp / game.hero.hp_max)
+                .size(260, 16)
+                .background(#00000099)
+                .fill(#E0473F)
+                .radius(8)
+            Text("\(game.hero.hp) / \(game.hero.hp_max)").font(20)
+        }
+        .class(plate)
+        Row(spacing: 10, align: center) {
+            Rect().size(18, 18).radius(9).background(#FFCD46)
+            Text("\(game.hero.coins)").font(22)
+        }
+        .class(plate)
+    }
+    .anchor(top_left, margin: 24)
+}
