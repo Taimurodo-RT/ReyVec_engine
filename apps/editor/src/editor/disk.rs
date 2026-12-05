@@ -265,8 +265,15 @@ mod tests {
                 }
             }
         }
-        // `mouse_build.rs` — весь файл тестовый (подключён под cfg(test)).
-        bad.retain(|l| !l.starts_with("mouse_build.rs") && !l.starts_with("monkey.rs"));
+        // `mouse_build.rs` — весь файл тестовый (подключён под cfg(test)), как и любой `tests.rs`.
+        bad.retain(|l| {
+            !l.starts_with("mouse_build.rs")
+                && !l.starts_with("monkey.rs")
+                && !l
+                    .split(':')
+                    .next()
+                    .is_some_and(|f| f.ends_with("/tests.rs"))
+        });
         assert!(
             bad.is_empty(),
             "файлы пишут в обход службы disk::write:\n{}",
