@@ -757,3 +757,52 @@ fn filter_by_kind_label_and_age_looks_into_subfolders() {
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
 }
+
+/// «Быстрый доступ» (А.6): открытый файл попадает в недавние, закреплённая папка
+/// запоминается в `.dostup.ron`, переименование папки ведёт запись за ней.
+#[test]
+fn quick_access_remembers_pins_and_recent_and_follows_renames() {
+    let t = project(&[("assets/sounds/a.ogg", ""), ("assets/b.luau", "")]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let sounds = t.0.join("assets/sounds");
+    let b = t.0.join("assets/b.luau");
+    ex.go(t.0.join("assets"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.quick.set_pinned(&t.0.clone(), &sounds, true);
+    ex.selected = vec![b.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    let saved = std::fs::read_to_string(t.0.join(quick::FILE)).unwrap();
+    assert!(
+        saved.contains("assets/sounds") && saved.contains("assets/b.luau"),
+        "{saved}"
+    );
+    assert!(ex.quick.is_pinned(&t.0, &sounds));
+    // Переименование папки в проводнике — закрепление едет за ней.
+    ex.selected = vec![sounds.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    ex.renaming = Some((sounds.clone(), "audio".into(), false));
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    let audio = t.0.join("assets/audio");
+    assert!(audio.is_dir(), "папка переименована");
+    assert!(ex.quick.is_pinned(&t.0, &audio));
+    // Новый проводник читает то же из файла.
+    let again = Explorer::new(Some(&t.0));
+    assert!(again.quick.is_pinned(&t.0, &audio));
+}

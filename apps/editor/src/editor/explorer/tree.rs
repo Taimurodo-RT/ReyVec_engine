@@ -82,6 +82,7 @@ impl Explorer {
             self.go(dir.to_path_buf());
             ui.close();
         }
+        self.pin_menu_item(ui, dir);
         if ui
             .add_enabled(!root, egui::Button::new("Создать здесь…"))
             .clicked()
