@@ -49,6 +49,7 @@
 | Обмен листом с Excel и Google-таблицами: «Копировать» / Ctrl+C, Ctrl+V — вставка одним шагом отмены, обновление строк по имени (Д.7) | `paste_from_excel_is_one_undo_step_and_copy_fills_clipboard`, `copy_and_paste_back_is_the_same_table`, `excel_rows_without_header_and_with_russian_numbers`, `header_by_titles_updates_matching_rows_and_reports_unknown`, `quoted_cells_keep_tabs_and_newlines`, `names_from_titles`; настоящий Excel — руками |
 | Большие таблицы: рисуются только видимые строки (Д.8) | `big_table_draws_only_visible_rows`, `window_takes_visible_rows_with_spare`; прокрутка на ПК — руками |
 | Ячейка «условие Luau»: ошибки Luau и опечатки в `data.…`, подсказка по Tab (Д.9) | `expressions_and_blocks_are_checked_like_the_engine`, `suggestions_after_data_and_words`; Tab в поле — руками |
+| Правка многих строк: галочки, «=», «+», «×», «пусто», удаление выбранных; смена вида столбца переводит значения (Д.10) | `set_add_multiply_and_clear_selected_rows`, `selected_rows_bar_and_bulk_labels`, `new_kind_converts_values`; кнопки полосы — руками |
 
 ## «Сюжет»
 

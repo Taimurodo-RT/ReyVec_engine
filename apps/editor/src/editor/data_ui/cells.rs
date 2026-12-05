@@ -59,6 +59,9 @@ pub(super) fn sheet(
     let Some(t) = data.tables.get(id) else {
         return out;
     };
+    // Выбор строк правится рядом с сортировкой: берём его на время кадра.
+    let mut picked = std::mem::take(&mut view.selected);
+    let selected = &mut picked;
     let columns = t.columns.clone();
     let n_rows = t.rows.len();
     let shown = order::visible(t, view);
@@ -99,7 +102,25 @@ pub(super) fn sheet(
                 .striped(true)
                 .spacing(spacing)
                 .show(ui, |ui| {
-                    ui.label("");
+                    // Галочка «все видимые» (Д.10).
+                    let ids: Vec<String> = shown
+                        .iter()
+                        .map(|&i| data.tables[id].rows[i].id.clone())
+                        .collect();
+                    let mut on = !ids.is_empty() && ids.iter().all(|r| selected.contains(r));
+                    if ui
+                        .checkbox(&mut on, "")
+                        .on_hover_text("Выбрать все видимые строки (для правки разом)")
+                        .changed()
+                    {
+                        for r in ids {
+                            if on {
+                                selected.insert(r);
+                            } else {
+                                selected.remove(&r);
+                            }
+                        }
+                    }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("имя в коде").color(MUTED).size(FONT_SMALL));
                         if sort_button(ui, view.arrow(&SortBy::Id)) {
@@ -154,16 +175,33 @@ pub(super) fn sheet(
                     for &ri in &shown[range.clone()] {
                         let mut r = data.tables[id].rows[ri].clone();
                         let salt = Id::unique(("data-cell", id, ri));
-                        let handle = if plain {
-                            ui.dnd_drag_source(salt.with("drag"), RowDrag(ri), |ui| {
-                                ui.label(RichText::new("⠿").color(MUTED));
+                        let handle = ui
+                            .horizontal(|ui| {
+                                let mut on = selected.contains(&r.id);
+                                if ui
+                                    .checkbox(&mut on, "")
+                                    .on_hover_text("Выбрать строку (для правки разом)")
+                                    .changed()
+                                {
+                                    if on {
+                                        selected.insert(r.id.clone());
+                                    } else {
+                                        selected.remove(&r.id);
+                                    }
+                                }
+                                if plain {
+                                    ui.dnd_drag_source(salt.with("drag"), RowDrag(ri), |ui| {
+                                        ui.label(RichText::new("⠿").color(MUTED));
+                                    })
+                                    .response
+                                    .on_hover_text("Перетащить строку")
+                                } else {
+                                    ui.label(RichText::new("⠿").color(BORDER)).on_hover_text(
+                                        "Перетаскивать можно, когда нет сортировки и поиска",
+                                    )
+                                }
                             })
-                            .response
-                            .on_hover_text("Перетащить строку")
-                        } else {
-                            ui.label(RichText::new("⠿").color(BORDER))
-                                .on_hover_text("Перетаскивать можно, когда нет сортировки и поиска")
-                        };
+                            .inner;
                         let row_top = handle.rect.top();
                         if let Some(new) = id_field(ui, salt.with("id"), &r.id, 120.0) {
                             out.renames.push((r.id.clone(), new));
@@ -286,6 +324,7 @@ pub(super) fn sheet(
             }
         });
     out.drawn = spans.len();
+    view.selected = picked;
     if let Some(by) = sort_click {
         view.cycle(by);
     }

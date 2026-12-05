@@ -15,12 +15,15 @@ pub(super) enum SortBy {
     Column(String),
 }
 
-/// Вид листа: сортировка и поиск. Сбрасывается при открытии другой таблицы.
+/// Вид листа: сортировка, поиск и выбранные строки. Сбрасывается при открытии другой
+/// таблицы.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SheetView {
     /// Столбец и «по убыванию».
     pub sort: Option<(SortBy, bool)>,
     pub query: String,
+    /// Строки, выбранные галочками (Д.10), по имени в коде.
+    pub selected: std::collections::BTreeSet<String>,
 }
 
 impl SheetView {
