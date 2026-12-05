@@ -25,8 +25,12 @@
 //! dist, name, id }` или `nil`. Видит тела, детали, неподвижные предметы и землю;
 //! человечка и спрятанное не видит.
 //!
-//! Чего в 3D пока нет: заготовки, звуки, тряска (им нужна графика и звук объёма). Такие
-//! вызовы не ломают скрипт: движок один раз пишет в журнал, что в 3D это не работает.
+//! `scene.sound("hit", x, y, сила)` и `scene.shake(размах, секунды)` (С.6в) — те же звуки
+//! и та же тряска камеры, что на листе (размах — в метрах).
+//!
+//! Чего в 3D пока нет: заготовки (`scene.spawn`) и частицы (`scene.burst`) — им нужны
+//! новые предметы в кадре. Такие вызовы не ломают скрипт: движок один раз пишет в
+//! журнал, что в 3D это не работает.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -130,6 +134,12 @@ impl ScriptSys {
         for e in scripts.errors() {
             tracing::warn!("Скрипт 3D: {e}");
         }
+        // Имена откликов для `scene.sound` (С.6в): те же, что у листа.
+        scripts
+            .view()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cues = crate::Cue::NAMES.iter().map(|(n, _)| *n).collect();
         Some(Self {
             scripts,
             actors,
@@ -449,8 +459,33 @@ impl SpacePhysics {
                 }
                 SceneCommand::Show { id, shown } => self.set_hidden(id as usize, !shown),
                 SceneCommand::Spawn { .. } => sys.warn_once("scene.spawn"),
-                SceneCommand::Cue { .. } => sys.warn_once("scene.sound и scene.burst"),
-                SceneCommand::Shake { .. } => sys.warn_once("scene.shake"),
+                SceneCommand::Cue {
+                    cue,
+                    at,
+                    power,
+                    dir,
+                    sound,
+                    burst,
+                } => {
+                    if burst {
+                        sys.warn_once("scene.burst");
+                    }
+                    if let (true, Some(cue)) = (sound, crate::Cue::named(&cue)) {
+                        self.cues.push(crate::GameEvent::Cue {
+                            at: [at[0] as f32, at[1] as f32],
+                            cue,
+                            power: power as f32,
+                            dir: dir as f32,
+                            sound: true,
+                            burst: false,
+                        });
+                    }
+                }
+                SceneCommand::Shake { power, time } => {
+                    if time > 0.0 && power > 0.0 {
+                        self.shake = [power as f32, time as f32, time as f32];
+                    }
+                }
                 SceneCommand::Dig { .. } => {
                     sys.warn_once("scene.dig и scene.fill с тремя числами (в 3D — x, y, z, радиус)")
                 }

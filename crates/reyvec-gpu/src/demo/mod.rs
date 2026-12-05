@@ -910,6 +910,8 @@ pub(crate) struct Space3dPass {
     space_time: Option<f32>,
     /// Насколько достано то, что в руке, и поднесено к лицу (И.7г), от 0 до 1.
     space_hand: [f32; 2],
+    /// Сдвиг камеры 3D от тряски в прошлом кадре (С.6в).
+    shake_offset: glam::Vec3,
     /// Считать ли значки над моделями сцены «3D» (И.9б) и они сами в последнем кадре.
     space_marks_on: bool,
     space_marks: Vec<SpaceMark>,
@@ -1390,6 +1392,7 @@ impl Demo {
                 world_screens: Vec::new(),
                 space_time: None,
                 space_hand: [0.0; 2],
+                shake_offset: glam::Vec3::ZERO,
                 space_marks_on: false,
                 space_marks: Vec::new(),
                 space_mark_turn: 0,

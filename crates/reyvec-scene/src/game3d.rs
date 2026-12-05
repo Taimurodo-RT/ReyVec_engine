@@ -145,6 +145,7 @@ impl Game3d {
             terrain_edits: logic.take_terrain_edits(),
             places: logic.places(f64::from(time)),
             hidden: logic.hidden(),
+            shake: logic.shake(),
             flow: logic.flow(),
         })
     }
@@ -198,7 +199,15 @@ impl Game3d {
         self.logic.as_ref()?.press(eye, dir)
     }
 
-    /// Сигналы кнопок и дверей с прошлого вызова.
+    /// Звуки из скриптов с прошлого вызова (С.6в).
+    pub fn take_cues(&self) -> Vec<crate::GameEvent> {
+        self.logic
+            .as_ref()
+            .map(SpaceLogic::take_cues)
+            .unwrap_or_default()
+    }
+
+    /// Сигналы кнопок и дверей с прошлого вызова (9.17б).
     pub fn take_events(&self) -> Vec<Event3> {
         self.logic
             .as_ref()
