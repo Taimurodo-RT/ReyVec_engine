@@ -216,6 +216,12 @@ mod tests {
         let mut s = StoryScreen::default();
         s.sync(&h);
         assert!(flag(&s, "story.talking") && flag(&s, "story.say.waiting"));
+        for (path, _) in s.slots() {
+            assert!(
+                reyvec_story::bridge::key_of(&path).is_some(),
+                "{path} нет в KEYS"
+            );
+        }
         assert_eq!(
             text(&s, "story.say.text"),
             "Чего надо, чужак? Я кузнец, если что."
