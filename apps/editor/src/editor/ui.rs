@@ -4408,20 +4408,22 @@ mod tests {
                 .unwrap()
                 .shape,
         );
+        let at = |name: &str| WORKSPACES.iter().position(|w| w.name == name).unwrap();
         for (ws, play, menu, shape) in [
             (START_WORKSPACE, PlayState::Edit, false, false),
             (START_WORKSPACE, PlayState::Playing, false, false),
-            (1, PlayState::Edit, false, false),
-            (0, PlayState::Edit, false, false),
+            (at(DATA_WORKSPACE), PlayState::Edit, false, false),
+            (at(ASSETS_WORKSPACE), PlayState::Edit, false, false),
+            (at(STORY_WORKSPACE), PlayState::Edit, false, false),
             // «Сюжет» ещё дважды: задание и персонаж (вид заметок, Сю.2).
-            (0, PlayState::Paused, false, false),
-            (0, PlayState::Playing, false, false),
-            (3, PlayState::Edit, false, false),
-            (5, PlayState::Edit, false, false),
+            (at(STORY_WORKSPACE), PlayState::Paused, false, false),
+            (at(STORY_WORKSPACE), PlayState::Playing, false, false),
+            (at(LOGIC_WORKSPACE), PlayState::Edit, false, false),
+            (at(UI_WORKSPACE), PlayState::Edit, false, false),
             // Пауза в «Мире» снимается с профайлером внизу: широкая панель, много колонок.
             (START_WORKSPACE, PlayState::Paused, false, false),
             (START_WORKSPACE, PlayState::Edit, true, false),
-            (START_WORKSPACE, PlayState::Edit, false, true),
+            (at(SHAPES_WORKSPACE), PlayState::Edit, false, true),
         ] {
             ui.world.shape_selected = vec![3, 0];
             // «Формы» — с ручками размера по осям у выбранной части (М.4г).
@@ -4461,7 +4463,7 @@ mod tests {
             } else {
                 Vec::new()
             };
-            if ws == 1 {
+            if WORKSPACES[ws].name == ASSETS_WORKSPACE {
                 // Проводник «Ассетов» (Э.1): модели цеха плитками с миниатюрами, выбран
                 // конвейер — справа его крупная миниатюра и в какой сцене он используется.
                 let dir = root.join("scenes/3d/models/завод");
@@ -4469,7 +4471,7 @@ mod tests {
                 ui.explorer.view = super::super::explorer::ViewKind::Tiles;
                 ui.explorer.selected = vec![dir.join("конвейер.rshape")];
             }
-            if ws == 0 {
+            if WORKSPACES[ws].name == STORY_WORKSPACE {
                 use crate::editor::story_ui::Item;
                 ui.story.sync(Some(&root));
                 let item = match play {
@@ -4482,7 +4484,7 @@ mod tests {
                     ui.story.preview_play("kuznec.privet");
                 }
             }
-            if ws == 5 {
+            if WORKSPACES[ws].name == "Сборка" {
                 // Сборка: профайлер справа; и он же внизу «Мира» в отдельной картинке ниже.
                 ui.frames = (0..FRAME_HISTORY)
                     .map(|i| 3.0 + (i as f32 * 0.21).sin() + if i % 37 == 0 { 3.5 } else { 0.0 })
@@ -4515,12 +4517,14 @@ mod tests {
                     scene: false,
                     root: std::path::Path::new("."),
                 });
+                info.shapes_side = true;
             }
             let mut out = None;
             // Ассетам дать время: миниатюры снимаются в своём потоке.
-            let frames: u32 = if ws == 1 { 40 } else { 12 };
+            let assets = WORKSPACES[ws].name == ASSETS_WORKSPACE;
+            let frames: u32 = if assets { 40 } else { 12 };
             for frame in 0..frames {
-                if ws == 1 {
+                if assets {
                     std::thread::sleep(std::time::Duration::from_millis(250));
                 }
                 let mut events = Vec::new();
@@ -4644,7 +4648,7 @@ mod tests {
             let menu = if menu { "-меню" } else { "" };
             let name = if shape {
                 "Формы-стеллаж.png".to_owned()
-            } else if ws == 0 {
+            } else if WORKSPACES[ws].name == STORY_WORKSPACE {
                 let what = match play {
                     PlayState::Edit => "диалог",
                     PlayState::Paused => "задание",
