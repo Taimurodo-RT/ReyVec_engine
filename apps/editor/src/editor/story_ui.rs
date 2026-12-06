@@ -24,6 +24,7 @@ use super::story_play::Player;
 use super::story_refs::{self, Rename, RenameAnswer, Script};
 use super::theme::*;
 
+mod board;
 mod bottom;
 mod character;
 mod folders;
@@ -178,9 +179,28 @@ enum Side {
 }
 
 /// Значки, нарисованные линиями.
+/// Широкий вид посередине вместо заметки.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum Wide {
+    #[default]
+    Off,
+    /// Карта сюжета (Сх.3).
+    Map,
+    /// Доска глав (Сю.27).
+    Board,
+}
+
+impl Wide {
+    /// Щелчок по значку вида: открыть его или закрыть, если уже открыт.
+    fn toggle(self, to: Wide) -> Wide {
+        if self == to { Wide::Off } else { to }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Glyph {
     Map,
+    Board,
     Person,
     Bubble,
     Flag,
@@ -202,8 +222,9 @@ pub(crate) struct StoryUi {
     /// Таблицы данных проекта (`data/`): виды блоков персонажей и ссылки в них (Бл.1).
     data: reyvec_data::Data,
     data_at: f64,
-    /// Карта сюжета (Сх.3) посередине вместо заметки, её фильтры и поиск.
-    map_open: bool,
+    /// Что посередине вместо заметки: карта сюжета (Сх.3), доска глав (Сю.27)…
+    wide: Wide,
+    /// Фильтры и поиск карты сюжета.
     map_hidden: BTreeSet<&'static str>,
     map_find: String,
     map_hover: Option<schema::SNode>,
@@ -223,6 +244,9 @@ pub(crate) struct StoryUi {
     closed_dirs: BTreeSet<String>,
     /// Окно «имя папки».
     folder_ask: Option<folders::FolderAsk>,
+    /// Порядок доски глав (Сю.27) и выбранная на ней сцена.
+    board: board::BoardFile,
+    board_sel: Option<String>,
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
@@ -314,6 +338,8 @@ impl Default for StoryUi {
             subdirs: std::collections::HashMap::new(),
             closed_dirs: BTreeSet::new(),
             folder_ask: None,
+            board: board::BoardFile::default(),
+            board_sel: None,
             side: Side::Links,
             switcher: None,
             switch_new_tab: false,
@@ -334,7 +360,7 @@ impl Default for StoryUi {
             scripts_at: f64::NEG_INFINITY,
             data: reyvec_data::Data::default(),
             data_at: f64::NEG_INFINITY,
-            map_open: false,
+            wide: Wide::Off,
             map_hidden: BTreeSet::new(),
             map_find: String::new(),
             map_hover: None,
@@ -394,6 +420,7 @@ impl StoryUi {
         };
         let (story, problems) = Story::load_dir(&dir);
         self.favorites = tree::load_favorites(&dir);
+        self.board = board::BoardFile::load(&dir);
         self.story = story;
         self.problems = problems;
         let smart = self.smart_problems();
@@ -438,7 +465,7 @@ impl StoryUi {
         let Some(item) = item_of_file(&self.story, &rel) else {
             return false;
         };
-        self.map_open = false;
+        self.wide = Wide::Off;
         self.open(item, false);
         if let super::link::At::Name(name) = &link.at {
             self.scroll_to = Some(name.clone());
@@ -653,7 +680,7 @@ impl StoryUi {
             .map(story_refs::project_scripts)
             .unwrap_or_default();
         self.scripts_at = now;
-        if self.side == Side::Schema || self.schema_big || self.map_open {
+        if self.side == Side::Schema || self.schema_big || (self.wide != Wide::Off) {
             self.refresh_levels();
         }
     }
@@ -876,7 +903,11 @@ impl StoryUi {
         // пока видны ссылки или открыто переименование.
         let schema = self.side == Side::Schema || self.schema_big;
         let lanes = self.quest_lanes && matches!(self.current(), Some(Item::Quest(_)));
-        if (self.side == Side::Links || schema || lanes || self.map_open || self.renaming.is_some())
+        if (self.side == Side::Links
+            || schema
+            || lanes
+            || (self.wide != Wide::Off)
+            || self.renaming.is_some())
             && now - self.scripts_at > 2.0
         {
             self.reload_scripts(now);
@@ -936,11 +967,21 @@ impl StoryUi {
                 ui,
                 Glyph::Map,
                 "Карта сюжета: всё сразу — уровни, скрипты, персонажи, диалоги, задания, переменные",
-                self.map_open,
+                self.wide == Wide::Map,
             )
             .clicked()
             {
-                self.map_open = !self.map_open;
+                self.wide = self.wide.toggle(Wide::Map);
+            }
+            if glyph_button(
+                ui,
+                Glyph::Board,
+                "Доска глав: главы столбцами, сцены карточками",
+                self.wide == Wide::Board,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Board);
             }
             ui.add_space(GAP_L);
             let cur = self.current();
@@ -1269,6 +1310,8 @@ impl StoryUi {
                         } else {
                             vec![who.clone()]
                         },
+                        about: String::new(),
+                        place: String::new(),
                         start: String::new(),
                         lines: LineSettings::default(),
                         notes: Default::default(),
@@ -1368,7 +1411,7 @@ impl StoryUi {
     fn track_note(&mut self, ctx: &egui::Context, now: f64) {
         let Some(item) = self
             .current()
-            .filter(|i| !self.map_open && undo::NoteUndo::covers(i))
+            .filter(|i| !(self.wide != Wide::Off) && undo::NoteUndo::covers(i))
         else {
             return;
         };
@@ -1384,7 +1427,7 @@ impl StoryUi {
     /// отменяет само поле).
     fn note_undo_keys(&mut self, ctx: &egui::Context) {
         if self.current().is_none_or(|i| !undo::NoteUndo::covers(&i))
-            || self.map_open
+            || (self.wide != Wide::Off)
             || ctx.memory(|m| m.focused().is_some())
         {
             return;
@@ -1433,7 +1476,7 @@ impl StoryUi {
 
     /// Открытая заметка под вкладками.
     fn note(&mut self, ui: &mut Ui, now: f64) {
-        if self.map_open {
+        if self.wide != Wide::Off {
             let mut s = ui.new_child(
                 UiBuilder::new()
                     .max_rect(
@@ -1442,7 +1485,10 @@ impl StoryUi {
                     )
                     .layout(Layout::top_down(Align::Min)),
             );
-            self.map_view(&mut s);
+            match self.wide {
+                Wide::Board => self.board_view(&mut s),
+                _ => self.map_view(&mut s),
+            }
             return;
         }
         let Some(item) = self.current() else {
@@ -3811,6 +3857,18 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
             p.line_segment([b, d], s);
             for q in [a, b, d] {
                 p.circle_filled(q, 2.4, s.color);
+            }
+        }
+        Glyph::Board => {
+            // Три столбца карточек: доска глав.
+            for (x, n) in [(-5.0, 3), (0.0, 2), (5.0, 3)] {
+                for i in 0..n {
+                    p.rect_filled(
+                        Rect::from_center_size(v(x, -5.0 + i as f32 * 4.5), vec2(3.6, 3.2)),
+                        0.8,
+                        s.color,
+                    );
+                }
             }
         }
         Glyph::Globe => {

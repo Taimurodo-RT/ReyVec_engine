@@ -5,6 +5,8 @@
     id: "kuznec.ruda",
     title: "Кузнец: руда принесена",
     with: ["kuznec"],
+    about: "Герой приносит руду, кузнец берётся ковать",
+    place: "kuznya",
     nodes: [
         Line(id: "nachalo", at: (0, -85), who: "kuznec", text: "Ого, три куска! Хорошая руда.", settings: (mood: "dobryi"), next: "otdat"),
         Set(id: "otdat", at: (390, -55), changes: [(var: "hero.ruda", add: -3), (var: "kuznec.nastroenie", add: 1)], next: "etap"),

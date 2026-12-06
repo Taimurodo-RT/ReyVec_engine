@@ -5,6 +5,8 @@
     id: "kuznec.privet",
     title: "Кузнец: приветствие",
     with: ["kuznec", "hero"],
+    about: "Герой знакомится с кузнецом и берёт задание на меч",
+    place: "kuznya",
     nodes: [
         Check(id: "nachalo", at: (0, -55), when: "kuznec.znakom", yes: "pomnit", no: "znakomstvo"),
         // Сю.9: кузнец помнит руду — встречает теплее.
