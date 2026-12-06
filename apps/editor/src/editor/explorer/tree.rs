@@ -30,16 +30,22 @@ impl Explorer {
             chevron(ui.painter(), arrow.center(), is_open);
         }
         let folder_at = pos2(arrow.right() + 9.0, rect.center().y);
-        paint_glyph(
+        // У полки «Движок» — папка с замком: только чтение.
+        let folder = if self.is_shelf(dir) {
+            "folder-lock"
+        } else {
+            Glyph::Folder.lucide()
+        };
+        crate::editor::icons::paint(
             ui.painter(),
             folder_at,
-            Glyph::Folder,
+            folder,
             if current { ACCENT } else { MUTED },
         );
         let name = if self.is_root(dir) {
             "Проект".to_owned()
         } else if self.is_shelf(dir) {
-            "Движок · только чтение".to_owned()
+            "Движок".to_owned()
         } else {
             pf::file_name(dir)
         };
