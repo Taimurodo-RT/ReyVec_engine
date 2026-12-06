@@ -73,7 +73,7 @@ fn own_signals(n: &NodeDesc) -> Vec<Signal> {
     out
 }
 
-pub(crate) const ACTIONS: [WireAction; 12] = [
+pub(crate) const ACTIONS: [WireAction; 13] = [
     WireAction::Open,
     WireAction::Close,
     WireAction::Toggle,
@@ -86,6 +86,7 @@ pub(crate) const ACTIONS: [WireAction; 12] = [
     WireAction::Uncount,
     WireAction::Reset,
     WireAction::Talk,
+    WireAction::Enter,
 ];
 
 pub(crate) fn action_title(a: WireAction) -> &'static str {
@@ -102,6 +103,7 @@ pub(crate) fn action_title(a: WireAction) -> &'static str {
         WireAction::Uncount => "минус один",
         WireAction::Reset => "сбросить",
         WireAction::Talk => "заговорить",
+        WireAction::Enter => "войти",
     }
 }
 
@@ -119,6 +121,7 @@ fn action_name(a: WireAction) -> &'static str {
         WireAction::Uncount => "Uncount",
         WireAction::Reset => "Reset",
         WireAction::Talk => "Talk",
+        WireAction::Enter => "Enter",
     }
 }
 

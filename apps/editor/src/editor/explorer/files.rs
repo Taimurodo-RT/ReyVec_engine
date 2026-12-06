@@ -39,7 +39,9 @@ impl Explorer {
         let mut rects: Vec<(PathBuf, Rect)> = Vec::new();
         bg.context_menu(|ui| self.folder_menu(ui, busy));
         if self.items.is_empty() {
-            let text = if self.filter.active() {
+            let text = if self.waiting_for_refs() {
+                "Ищу ссылки по проекту…"
+            } else if self.filter.active() {
                 "Под фильтр ничего не подходит. «×» рядом с «Фильтр» — снять его"
             } else if self.label_view.is_some() {
                 "С этой меткой файлов больше нет"
@@ -155,6 +157,10 @@ impl Explorer {
                     });
                 }
             });
+        #[cfg(test)]
+        {
+            self.shown = rects.clone();
+        }
         if let Some((rect, keep)) = band {
             let p = ui.painter();
             p.rect_filled(rect, 2, SELECT.gamma_multiply(0.12));
@@ -199,7 +205,10 @@ impl Explorer {
             return;
         };
         let id = egui::Id::unique("explorer-rename");
-        let edit = ui.put(
+        // Своя дочерняя область поверх подписи: `ui.put` сдвинул бы раскладку плиток, и
+        // плитки после переименуемой съезжали на новый ряд.
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(*rect));
+        let edit = over.put(
             *rect,
             egui::TextEdit::singleline(text)
                 .id(id)

@@ -40,6 +40,9 @@ impl Explorer {
     /// Нельзя трогать: открыто в редакторе или папка проекта.
     pub(super) fn blocked(&self, paths: &[PathBuf], busy: &Busy) -> Option<String> {
         for p in paths {
+            if self.in_shelf(p) {
+                return Some(shelf::READ_ONLY.into());
+            }
             if self.is_fixed(p) {
                 return Some(format!(
                     "Папку «{}» проекта не переименовать и не удалить",
@@ -86,6 +89,13 @@ impl Explorer {
                 "Прямо в «Проект» класть нельзя: только в scenes или assets",
                 true,
             );
+        }
+        if self.in_shelf(dir) {
+            return self.say(shelf::READ_ONLY, true);
+        }
+        // Из «Движка» не переносят, а копируют в проект.
+        if !items.is_empty() && items.iter().all(|p| self.in_shelf(p)) {
+            return self.copy_items_into(items, dir.to_path_buf());
         }
         let moves: Vec<(PathBuf, PathBuf)> = items
             .into_iter()
@@ -202,8 +212,9 @@ impl Explorer {
         let Some(project) = self.project.clone() else {
             return;
         };
-        // Удалённое, на которое ссылаются сцены, сломает их: предупредить словами.
-        let used: usize = items.iter().map(|p| pf::used_in(&project, p).len()).sum();
+        // Удалённое, на которое ссылаются сцены, сломает их: предупредить словами. Из
+        // общего указателя ссылок: обход всего проекта здесь останавливал окно.
+        let used = refs_from_outside(&project, &items);
         match pf::trash(&project, &items) {
             Ok(done) => {
                 self.did(done);
@@ -235,11 +246,19 @@ impl Explorer {
                 true,
             );
         }
+        if self.in_shelf(&dir) {
+            return self.say(shelf::READ_ONLY, true);
+        }
         if cut {
             self.move_into(items, &dir, busy);
             self.clipboard = None;
             return;
         }
+        self.copy_items_into(items, dir);
+    }
+
+    /// Скопировать в папку проекта (вставка из буфера, перетаскивание из «Движка»).
+    pub(super) fn copy_items_into(&mut self, items: Vec<PathBuf>, dir: PathBuf) {
         let Some(project) = self.project.clone() else {
             return;
         };
@@ -257,11 +276,8 @@ impl Explorer {
 
     /// Открыть окно «Создать» для папки `dir`.
     pub(crate) fn ask_create(&mut self, dir: PathBuf, kind: NewKind) {
-        if self.is_root(&dir) {
-            return self.say(
-                "Прямо в «Проект» класть нельзя: откройте scenes или assets",
-                true,
-            );
+        if self.in_shelf(&dir) {
+            return self.say(shelf::READ_ONLY, true);
         }
         self.renaming = None;
         self.creating = Some(Creating {
@@ -283,6 +299,20 @@ impl Explorer {
     ) -> Result<(), String> {
         let name = format!("{}{}", stem.trim(), kind.ext());
         pf::check_name(&name)?;
+        // Из корня «Проекта» — в стандартную папку своего вида (скрипт в `scenes/scripts`).
+        let routed;
+        let dir = match self.project.clone().filter(|_| self.is_root(dir)) {
+            Some(project) => {
+                routed = project.join(super::super::project::home_for(
+                    &name,
+                    kind == NewKind::Folder,
+                ));
+                std::fs::create_dir_all(&routed)
+                    .map_err(|e| format!("Папка «{}» не создаётся: {e}", pf::file_name(&routed)))?;
+                routed.as_path()
+            }
+            None => dir,
+        };
         if dir.join(&name).exists() {
             return Err(format!("В «{}» уже есть «{name}»", pf::file_name(dir)));
         }
@@ -364,4 +394,21 @@ impl Explorer {
             Err(e) => self.say(e, true),
         }
     }
+}
+
+/// Сколько файлов вне `items` ссылается на них (по готовому указателю ссылок; пока он
+/// собирается — 0, предупреждения нет).
+pub(super) fn refs_from_outside(project: &Path, items: &[PathBuf]) -> usize {
+    let Some(index) = crate::editor::refs::current(project) else {
+        return 0;
+    };
+    let mut files: Vec<PathBuf> = items
+        .iter()
+        .flat_map(|p| index.users_of(p))
+        .map(|u| u.file)
+        .filter(|f| !items.iter().any(|i| f == i || pf::inside(f, i)))
+        .collect();
+    files.sort();
+    files.dedup();
+    files.len()
 }

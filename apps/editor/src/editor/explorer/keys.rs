@@ -73,6 +73,7 @@ impl Explorer {
             || self.creating.is_some()
             || self.naming.is_some()
             || self.converting.is_some()
+            || self.many.is_some()
         {
             // Пока печатают имя или поиск, клавиши принадлежат полю.
             return per_row;
@@ -129,11 +130,14 @@ impl Explorer {
         if k(Modifiers::NONE, Key::Delete) {
             self.delete(busy);
         }
-        if k(Modifiers::NONE, Key::F2)
-            && let Some(p) = self.selected.last().cloned()
-            && !self.is_fixed(&p)
-        {
-            self.renaming = Some((p.clone(), pf::file_name(&p), true));
+        if k(Modifiers::NONE, Key::F2) {
+            if self.selected.len() > 1 {
+                self.ask_many();
+            } else if let Some(p) = self.selected.last().cloned()
+                && !self.is_fixed(&p)
+            {
+                self.renaming = Some((p.clone(), pf::file_name(&p), true));
+            }
         }
         if k(Modifiers::NONE, Key::Enter)
             && let Some(p) = self.selected.last().cloned()

@@ -65,6 +65,9 @@
 | Граф диалога: добавить, убрать, отменить, повторить (с подписями «удаление «vopros»»), правки полей | `add_remove_undo_redo`, `field_edits_undo_by_field`, `new_nodes_pass_parse_after_write` |
 | Подсказки модели заменяют строку и добавляют ответы | `model_suggestions_replace_the_line_and_add_answers` |
 | Переводы: ключи как у игрока, таблица наружу и обратно, пометки «машинный» | `translation_keys_match_player`, `new_language_table_out_and_back`, `marks_roundtrip`, `request_body_and_reply` |
+| Готовые экраны читаются без ошибок отладчика и влезают; экраны в открытый файл получают свободные имена; свои куски пишутся и ставятся; всё мышью | `every_ready_screen_reads_without_problems`, `template_screens_get_free_names_in_an_open_file`, `piece_is_saved_and_read_back`, `ready_screens_and_pieces_with_the_mouse` |
+| Несколько блоков (Shift+щелчок в дереве и на экране): выравнивание обоих, Ctrl+C / Ctrl+V в другой файл, не-блоки не вставляются, Delete одним шагом отмены; `.align` прижимает блок; расстояния с Alt; все размеры окна сразу | `shift_choice_skips_root_inner_and_button_text`, `align_words_and_distances`, `many_blocks_align_copy_and_paste_with_the_mouse`, `all_window_sizes_with_the_mouse` |
+| Режимы — значки; вкладки, которые не помещаются, узкие (первые буквы), видимая широкая и не залезает на значки | `narrow_tab_letters`, `mode_icons_and_narrow_tabs_with_the_mouse` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |
@@ -72,6 +75,8 @@
 | Свободные заметки (Сю.14): создать, писать, ссылки `[[…]]`, переименовать с правкой ссылок, ссылка в никуда создаёт заметку, удалить; «Правка» и «Чтение» | `notes_are_created_written_renamed_and_drawn`, `typed_link_is_completed`, `candidates_after_brackets`, `highlight_keeps_every_letter`, `example_note_links_resolve`, `renames_fix_links_in_notes` |
 | Умная проверка (Сю.15): карточки, до которых не дойти, разговоры без конца, условия на переменные, которые никто не меняет (и скрипты), тупики заданий; на примере — одна настоящая дыра | `dead_cards_loops_and_frozen_vars`, `example_has_no_deep_problems`, `smart_check_of_engine_example` |
 | Места (Сю.16): раздел «Места», список места в распорядке, цвет места на полосе дня, «Кто здесь бывает», опечатка места в проверке, переименование правит распорядки | `places_are_drawn_created_and_renamed`, `hours_at_a_place_go_round_the_clock`, `locations_typos_and_rename`, `relation_words_and_place_colors` |
+| Портреты (Сю.17): картинки по настроениям в `story/characters/<id>/`, перетаскивание на лист, портрет на листе, карточке реплики и в «Тесте», предупреждение о настроении без картинки, папка переезжает при переименовании | `portraits_are_dropped_drawn_checked_and_moved`, `pictures_load_small_and_reload_when_changed`, `mood_then_usual_then_first`, `pictures_are_found_in_the_character_folder` |
+| Подпапки и метки (Сю.18): папки в разделах, перенос мышью, создать/переименовать/удалить пустую папку, игра читает подпапки, метки `#слово` и поиск по ним | `folders_are_made_filled_renamed_and_tags_filter`, `folder_names_and_order`, `files_in_subfolders_are_read`, `tags_are_words_after_a_hash` |
 
 ## «Интерфейс»
 
@@ -126,7 +131,13 @@
 | Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
 | Файлы из Windows перетаскиванием: копия в открытую папку (из корня — в `assets`), выбраны, MP3/FLAC и большие или редкие картинки — сразу окно «Конвертировать…», Ctrl+Z уносит | `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
 | Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
+| Фильтр «не используются нигде» (ассеты без ссылок) и «со ссылками на пропавшие файлы» | `unused_assets_and_files_with_missing_links_are_found` |
+| Поле переименования не сдвигает плитки | `rename_field_keeps_tiles_in_place` |
+| «Движок»: полка только для чтения, перетаскивание с неё — копия | `engine_shelf_is_read_only_and_drag_copies` |
+| Стандартные папки: создаются, закрыты от переименования и удаления, «Создать» и перенос из Windows раскладывают по виду | `standard_folders_are_made_locked_and_used_for_new_files`, `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
+| Удаление предупреждает о ссылках снаружи по указателю ссылок, без обхода проекта в кадре | `delete_counts_outside_users_from_index` |
 | «Быстрый доступ»: закреплённые папки и недавние файлы в `.dostup.ron`, переименование ведёт запись | `quick_access_remembers_pins_and_recent_and_follows_renames`, `moves_carry_pins_and_recent_including_inside_folders` |
+| Переименование нескольких: «Заменить», «Добавить», «Нумерация» по порядку папки, окончание остаётся, повторы и занятые имена не пускают, один шаг отмены | `f2_with_several_selected_numbers_them_in_one_step`, `replace_affix_and_number_keep_the_ending`, `repeats_and_bad_names_are_problems` |
 | Быстрый просмотр по пробелу: картинка, рисунок, звук с волной и прослушиванием, шрифт, текст, модель; стрелки ведут просмотр, Esc и пробел закрывают, Enter открывает | `space_looks_arrows_follow_and_esc_closes`, `pictures_svg_fonts_text_and_sound_load`, `mono_goes_to_both_ears_and_stops_at_the_end`, `half_rate_file_is_stretched_between_samples` |
 
 ## «Логика»

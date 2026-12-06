@@ -20,13 +20,19 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     // 0. Основа.
     ("reyvec-vector", 0, &[]),
     ("reyvec-data", 0, &[]),
+    // Где лежит файл, названный в другом файле: один поиск пути для всех (Дв.1а).
+    ("reyvec-files", 0, &[]),
     // Договор между миром и службами: снимок кадра, события, счётчики (Д.2).
     ("reyvec-frame", 0, &["reyvec-vector"]),
     // 1. Службы и материалы, из которых их собирают.
     ("reyvec-text", 1, &["reyvec-vector"]),
     ("reyvec-svg", 1, &["reyvec-vector"]),
     ("reyvec-motif", 1, &["reyvec-vector"]),
-    ("reyvec-ui", 1, &["reyvec-text", "reyvec-vector"]),
+    (
+        "reyvec-ui",
+        1,
+        &["reyvec-files", "reyvec-text", "reyvec-vector"],
+    ),
     ("reyvec-audio", 1, &[]),
     ("reyvec-water", 1, &[]),
     ("reyvec-terrain", 1, &[]),
@@ -41,7 +47,12 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     (
         "reyvec-space",
         1,
-        &["reyvec-sdf", "reyvec-terrain", "reyvec-frame"],
+        &[
+            "reyvec-files",
+            "reyvec-sdf",
+            "reyvec-terrain",
+            "reyvec-frame",
+        ],
     ),
     (
         "reyvec-gpu",
@@ -63,6 +74,7 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
         "reyvec-scene",
         2,
         &[
+            "reyvec-files",
             "reyvec-frame",
             "reyvec-vector",
             "reyvec-svg",

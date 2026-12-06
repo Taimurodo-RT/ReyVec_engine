@@ -28,7 +28,7 @@ impl Explorer {
         let mut p = self.dir.clone();
         while let Some(parent) = p.parent().map(Path::to_path_buf) {
             self.open.insert(parent.clone());
-            if self.is_root(&parent) {
+            if self.is_root(&parent) || self.is_shelf(&parent) {
                 break;
             }
             p = parent;
@@ -91,8 +91,7 @@ impl Explorer {
                 find(&self.dir, &q, &mut found, 0);
                 found.into_iter().filter_map(Item::read).collect()
             } else if self.is_root(&self.dir) {
-                ROOTS
-                    .iter()
+                super::super::project::top_folders()
                     .filter_map(|r| Item::read(self.dir.join(r)))
                     .collect()
             } else {
@@ -121,8 +120,7 @@ impl Explorer {
             return v.clone();
         }
         let v: Vec<PathBuf> = if self.is_root(dir) {
-            ROOTS
-                .iter()
+            super::super::project::top_folders()
                 .map(|r| dir.join(r))
                 .filter(|p| p.is_dir())
                 .collect()
@@ -217,6 +215,8 @@ impl Explorer {
             self.label_title(i)
         } else if self.is_root(&self.dir) {
             "Проект".into()
+        } else if self.is_shelf(&self.dir) {
+            "Движок".into()
         } else {
             pf::file_name(&self.dir)
         }
@@ -245,7 +245,7 @@ impl Explorer {
         }
         let mut chain = vec![self.dir.clone()];
         let mut p = self.dir.clone();
-        while p != root {
+        while p != root && !self.is_shelf(&p) {
             match p.parent() {
                 Some(parent) => {
                     chain.push(parent.to_path_buf());
@@ -265,6 +265,8 @@ impl Explorer {
                 }
                 let name = if *dir == root {
                     "Проект".to_owned()
+                } else if self.is_shelf(dir) {
+                    "Движок".to_owned()
                 } else {
                     pf::file_name(dir)
                 };

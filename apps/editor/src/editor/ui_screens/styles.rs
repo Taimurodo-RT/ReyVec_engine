@@ -33,6 +33,8 @@ const MOVABLE: [&str; 12] = [
     "knob",
 ];
 
+// Таблица темы (И.14д) будет править переменные этими же функциями.
+#[cfg_attr(not(test), allow(dead_code))]
 /// Переменная темы в тексте файла.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Var {
@@ -95,6 +97,8 @@ fn braces(code: &str) -> i32 {
     d
 }
 
+// Таблица темы (И.14д) будет править переменные этими же функциями.
+#[cfg_attr(not(test), allow(dead_code))]
 /// Переменные тем файла по порядку.
 pub(crate) fn theme_vars(src: &str) -> Vec<Var> {
     let mut out = Vec::new();
@@ -137,6 +141,8 @@ pub(crate) fn theme_vars(src: &str) -> Vec<Var> {
     out
 }
 
+// Таблица темы (И.14д) будет править переменные этими же функциями.
+#[cfg_attr(not(test), allow(dead_code))]
 /// Новое значение переменной: остальное в файле как было.
 pub(crate) fn set_var(src: &str, v: &Var, value: &str) -> String {
     let mut s = src.to_owned();
@@ -219,6 +225,8 @@ pub(crate) fn make_style(src: &str, line: u32, column: u32, name: &str) -> Resul
     Ok(text)
 }
 
+// Таблица темы (И.14д) будет править переменные этими же функциями.
+#[allow(dead_code)]
 /// Цвет `#RRGGBB[AA]` из текста.
 fn parse_hex(v: &str) -> Option<[u8; 4]> {
     let h = v.strip_prefix('#')?;
@@ -231,7 +239,8 @@ fn parse_hex(v: &str) -> Option<[u8; 4]> {
 }
 
 impl UiScreens {
-    /// Разделы «Тема» и «Стили» во вкладке «Стиль», под свойствами блока.
+    /// Раздел «Стили» во вкладке «Стиль», под свойствами блока. Тема здесь не правится
+    /// (И.14а): её правят, открыв файл темы.
     pub(super) fn theme_and_styles(&mut self, ui: &mut Ui) {
         let Some(open) = self.open.as_ref() else {
             return;
@@ -240,72 +249,15 @@ impl UiScreens {
             return;
         };
         let files: Vec<PathBuf> = screen.files().to_vec();
-        let theme = screen.theme().map(str::to_owned);
         let origins: Vec<String> = open
             .selected
             .as_ref()
             .and_then(|p| screen.element(p))
             .map(|el| el.origins.iter().map(|(_, f)| f.clone()).collect())
             .unwrap_or_default();
-        let mut write: Option<(PathBuf, String)> = None;
         let mut jump: Option<(PathBuf, u32)> = None;
 
         ui.add_space(GAP_L);
-        if let Some(theme) = &theme {
-            heading(ui, &format!("ТЕМА «{theme}»"));
-            ui.label(
-                RichText::new("Правка видна на всех экранах с этой темой")
-                    .small()
-                    .color(MUTED),
-            );
-            egui::Grid::new("ui-theme-vars")
-                .num_columns(2)
-                .spacing([GAP_L, GAP_S])
-                .show(ui, |ui| {
-                    for f in &files {
-                        let Ok(src) = std::fs::read_to_string(f) else {
-                            continue;
-                        };
-                        for v in theme_vars(&src).into_iter().filter(|v| v.theme == *theme) {
-                            let now = &src[v.value.clone()];
-                            ui.label(RichText::new(&v.name).monospace());
-                            if let Some(rgba) = parse_hex(now) {
-                                let mut c = Color32::from_rgba_unmultiplied(
-                                    rgba[0], rgba[1], rgba[2], rgba[3],
-                                );
-                                if egui::color_picker::color_edit_button_srgba(
-                                    ui,
-                                    &mut c,
-                                    egui::color_picker::Alpha::OnlyBlend,
-                                )
-                                .changed()
-                                {
-                                    let hex = reyvec_ui::edit::hex(c.to_srgba_unmultiplied());
-                                    write = Some((f.clone(), set_var(&src, &v, &hex)));
-                                }
-                            } else if let Ok(mut n) = now.parse::<f32>() {
-                                let r = ui.add(egui::DragValue::new(&mut n).speed(0.5));
-                                if r.changed() && !r.dragged() || r.drag_stopped() {
-                                    write = Some((
-                                        f.clone(),
-                                        set_var(&src, &v, &reyvec_ui::edit::number(n)),
-                                    ));
-                                }
-                            } else if ui
-                                .link(RichText::new(now).monospace().small())
-                                .on_hover_text(
-                                    "Выражение — правится в тексте: щелчок откроет строку",
-                                )
-                                .clicked()
-                            {
-                                jump = Some((f.clone(), v.line));
-                            }
-                            ui.end_row();
-                        }
-                    }
-                });
-            ui.add_space(GAP_L);
-        }
         heading(ui, "СТИЛИ");
         let mut any = false;
         for f in &files {
@@ -344,12 +296,6 @@ impl UiScreens {
             ui.label(RichText::new("Стилей нет").color(MUTED));
         }
 
-        if let Some((path, text)) = write {
-            match crate::editor::disk::write(&path, text) {
-                Ok(()) => self.reload(),
-                Err(e) => self.said.push((BAD, format!("тема не записана: {e}"))),
-            }
-        }
         if let Some((path, line)) = jump {
             self.set_mode(Mode::Text);
             if let Ok(mut t) = RuiText::open(&path) {

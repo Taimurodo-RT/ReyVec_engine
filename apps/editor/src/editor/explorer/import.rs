@@ -1,8 +1,8 @@
 //! Файлы из проводника Windows прямо в окно (А.3).
 //!
 //! Пока файлы несут над окном, поверх проводника видна подсказка, куда они лягут. Брошенные
-//! копируются в открытую папку (в корень «Проект» класть нельзя — тогда в `assets`), как
-//! вставка из буфера: занятое имя получает « - копия», Ctrl+Z уносит копии в корзину.
+//! копируются в открытую папку, а из корня и верхних стандартных папок — каждый в папку
+//! своего вида (`assets/sounds`, `assets/pictures`…), как вставка из буфера: занятое имя получает « - копия», Ctrl+Z уносит копии в корзину.
 //! Если среди них есть то, что движку неудобно (MP3 и FLAC, BMP, TGA, GIF, WebP, картинки
 //! больше 2048 точек по стороне), сразу открывается окно «Конвертировать…» для них.
 //!
@@ -50,7 +50,9 @@ impl Explorer {
         self.import(dropped);
     }
 
-    /// Скопировать файлы снаружи в открытую папку (в `assets`, если открыт корень).
+    /// Скопировать файлы снаружи в открытую папку. Если открыт корень проекта или верхняя
+    /// стандартная папка (`assets`, `scenes`…), каждый файл едет в папку своего вида:
+    /// звук в `assets/sounds`, картинка в `assets/pictures`, скрипт в `scenes/scripts`.
     pub(super) fn import(&mut self, files: Vec<PathBuf>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -59,31 +61,60 @@ impl Explorer {
             self.in_bin = false;
             self.label_view = None;
         }
-        let mut dir = self.dir.clone();
-        if self.is_root(&dir) {
-            dir = project.join("assets");
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                return self.say(format!("Папка assets не создаётся: {e}"), true);
+        let open = self.dir.clone();
+        let by_kind = self.is_root(&open)
+            || self.in_shelf(&open)
+            || super::super::project::top_folders().any(|t| open == project.join(t));
+        // Куда что: по порядку первого появления, чтобы перейти в папку первого файла.
+        let mut groups: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        for f in &files {
+            let dir = if by_kind {
+                project.join(super::super::project::home_for(
+                    &pf::file_name(f),
+                    f.is_dir(),
+                ))
+            } else {
+                open.clone()
+            };
+            match groups.iter_mut().find(|(d, _)| *d == dir) {
+                Some((_, g)) => g.push(f.clone()),
+                None => groups.push((dir, vec![f.clone()])),
             }
-            self.go(dir.clone());
         }
-        match pf::copy_into(&project, &dir, &files) {
-            Ok(done) => {
-                let made = match &done {
-                    Done::Created(made) => made.clone(),
-                    _ => Vec::new(),
-                };
-                self.redo.clear();
-                self.remember_as(
-                    format!("перенос из Windows: {}", things_word(files.len())),
-                    done,
+        let mut made = Vec::new();
+        for (dir, group) in &groups {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                self.say(
+                    format!("Папка «{}» не создаётся: {e}", pf::file_name(dir)),
+                    true,
                 );
-                self.selected = made.clone();
-                self.scroll_to = true;
-                self.offer_convert(&made, files.len());
+                break;
             }
-            Err(e) => self.say(e, true),
+            match pf::copy_into(&project, dir, group) {
+                Ok(Done::Created(m)) => made.extend(m),
+                Ok(_) => {}
+                Err(e) => {
+                    self.say(e, true);
+                    break;
+                }
+            }
         }
+        if made.is_empty() {
+            return;
+        }
+        if let Some((first, _)) = groups.first()
+            && *first != self.dir
+        {
+            self.go(first.clone());
+        }
+        self.redo.clear();
+        self.remember_as(
+            format!("перенос из Windows: {}", things_word(made.len())),
+            Done::Created(made.clone()),
+        );
+        self.selected = made.clone();
+        self.scroll_to = true;
+        self.offer_convert(&made, made.len());
     }
 
     /// После переноса: если что-то движку неудобно, открыть «Конвертировать…» для этого.
@@ -130,11 +161,11 @@ impl Explorer {
         if hovering == 0 {
             return;
         }
-        let into = if self.is_root(&self.dir) {
-            "assets".to_string()
-        } else {
-            pf::file_name(&self.dir)
-        };
+        let by_kind = self.is_root(&self.dir)
+            || self.in_shelf(&self.dir)
+            || self.project.as_ref().is_some_and(|pr| {
+                super::super::project::top_folders().any(|t| self.dir == pr.join(t))
+            });
         let rect = ctx.content_rect();
         let p = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -153,7 +184,11 @@ impl Explorer {
         p.text(
             card.center() + vec2(0.0, 10.0),
             Align2::CENTER_CENTER,
-            format!("Отпустите — скопировать в «{into}»"),
+            if by_kind {
+                "Отпустите — разложить по папкам своего вида".to_string()
+            } else {
+                format!("Отпустите — скопировать в «{}»", pf::file_name(&self.dir))
+            },
             FontId::proportional(FONT_HEADING),
             TEXT,
         );

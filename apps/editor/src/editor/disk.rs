@@ -39,13 +39,27 @@ fn key(path: &Path) -> PathBuf {
 /// Записать файл целиком. Как `std::fs::write`, только не оставляет файл записанным
 /// наполовину. Папку не создаёт (как и `std::fs::write`).
 pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
-    let path = path.as_ref();
-    let contents = contents.as_ref();
+    write_with(path.as_ref(), contents.as_ref(), true)
+}
+
+/// Как [`write`], но без ожидания, пока диск подтвердит запись (`sync_all` на Windows —
+/// десятки миллисекунд, кадр проседает). Для мелких служебных заметок, потеря которых
+/// при выключении питания ничего не ломает: «откуда удалено» в корзине.
+pub(crate) fn write_light(
+    path: impl AsRef<Path>,
+    contents: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    write_with(path.as_ref(), contents.as_ref(), false)
+}
+
+fn write_with(path: &Path, contents: &[u8], sync: bool) -> std::io::Result<()> {
     let tmp = tmp_path(path);
     let swapped = (|| {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(contents)?;
-        f.sync_all()?;
+        if sync {
+            f.sync_all()?;
+        }
         drop(f);
         std::fs::rename(&tmp, path)
     })();

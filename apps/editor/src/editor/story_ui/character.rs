@@ -22,7 +22,7 @@ use reyvec_story::rename::Kind;
 use super::super::theme::*;
 use super::{
     FONT_H2, FONT_NOTE, Glyph, StoryUi, glyph_button, inline_title, line_settings, parse_hex,
-    rename_button,
+    portrait, rename_button,
 };
 
 /// Ширина листа: шире обычной заметки, чтобы встали две колонки.
@@ -100,9 +100,42 @@ impl StoryUi {
             .count();
         let names = super::super::data_ui::StoryNames::of(&self.story);
         self.refresh_data(ui.input(|i| i.time));
+        // Портреты (Сю.17): перетащенные на лист картинки ложатся в папку персонажа.
+        let dropped: Vec<std::path::PathBuf> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if let (false, Some(dir)) = (dropped.is_empty(), self.dir.clone()) {
+            match portrait::take_dropped(&dir, id, &dropped) {
+                Ok(0) => {}
+                Ok(n) => {
+                    self.portraits.dirty();
+                    self.portraits
+                        .refresh(&dir, self.story.characters.keys(), self.now);
+                    self.out.push(super::StoryOut::FilesChanged);
+                    tracing::info!("Портретов добавлено: {n}");
+                }
+                Err(e) => self.out.push(super::StoryOut::Log(
+                    BAD,
+                    format!("Портрет не скопировался: {e}"),
+                )),
+            }
+        }
+        let moods = self.portraits.moods(id).to_vec();
+        let faces: Vec<_> = moods
+            .iter()
+            .map(|m| self.portraits.texture(ui.ctx(), &m.file))
+            .collect();
+        let mut faces_out = portrait::CardOut::default();
         let Some(c) = self.story.characters.get_mut(id) else {
             return false;
         };
+        let face = reyvec_story::portraits::pick(&moods, c.lines.mood.as_deref())
+            .and_then(|p| moods.iter().position(|m| m == p))
+            .and_then(|i| faces[i]);
         let color = parse_hex(&c.color).unwrap_or(TEXT_DIM);
 
         // Плашка: портрет, имя, первая фраза характера, сведения.
@@ -114,7 +147,14 @@ impl StoryUi {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_top(|ui| {
-                    portrait(ui, &c.name, color);
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(PORTRAIT, PORTRAIT), Sense::hover());
+                    ui.painter().circle_filled(
+                        rect.center() + vec2(0.0, 3.0),
+                        PORTRAIT / 2.0,
+                        Color32::from_black_alpha(90),
+                    );
+                    portrait::medallion(ui, rect, face, &c.name, color);
                     ui.add_space(GAP_XXL + GAP_S);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = GAP_S;
@@ -176,6 +216,7 @@ impl StoryUi {
 
         // Две колонки карточек (узко — одна под другой).
         let width = ui.available_width();
+        let c_name = c.name.clone();
         let reyvec_story::Character {
             id: cid,
             about,
@@ -215,6 +256,27 @@ impl StoryUi {
                 |ui| {
                     ui.spacing_mut().item_spacing.y = GAP_XS;
                     line_settings(ui, lines, "char")
+                },
+            );
+            ui.add_space(GAP_XL);
+            changed |= sheet_card(
+                ui,
+                color,
+                "Портреты",
+                "Картинки персонажа по настроениям: папка characters/<имя в коде>/ рядом с \
+                 файлом персонажа, имя картинки — настроение. Реплика выбирает настроение \
+                 списком на карточке, без него — обычное (выделено). Нет картинок — портрет \
+                 рисуется буквами.",
+                |ui| {
+                    portrait::card(
+                        ui,
+                        &moods,
+                        &faces,
+                        &mut lines.mood,
+                        &c_name,
+                        color,
+                        &mut faces_out,
+                    )
                 },
             );
             changed
@@ -296,6 +358,21 @@ impl StoryUi {
         }
         ui.add_space(GAP_XL);
         changed |= blocks_section(ui, cid, blocks, &self.data, &names);
+        if faces_out.open_folder
+            && let Some(dir) = &self.dir
+        {
+            let folder = reyvec_story::portraits::folder(dir, id);
+            match std::fs::create_dir_all(&folder) {
+                Ok(()) => self.out.push(super::StoryOut::OpenFile(folder)),
+                Err(e) => self.out.push(super::StoryOut::Log(
+                    BAD,
+                    format!("Папка портретов не создалась: {e}"),
+                )),
+            }
+        }
+        if let Some(f) = faces_out.reveal {
+            self.out.push(super::StoryOut::Reveal(f));
+        }
         if rename {
             self.ask_rename(Kind::Character, id);
         }
@@ -476,37 +553,6 @@ fn blocks_section(
         }
     }
     changed
-}
-
-/// Портрет-медальон: круг в цвете персонажа с первыми буквами имени.
-fn portrait(ui: &mut Ui, name: &str, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(PORTRAIT, PORTRAIT), Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    let r = PORTRAIT / 2.0;
-    p.circle_filled(c + vec2(0.0, 3.0), r, Color32::from_black_alpha(90));
-    p.circle_filled(c, r, mix(CARD, color, 0.28));
-    p.circle_filled(c, r * 0.82, mix(BG, color, 0.18));
-    p.circle_stroke(c, r - 1.5, Stroke::new(3.0, color));
-    p.circle_stroke(c, r * 0.82, Stroke::new(LINE, color.gamma_multiply(0.5)));
-    p.text(
-        c,
-        Align2::CENTER_CENTER,
-        initials(name),
-        FontId::proportional(PORTRAIT * 0.36),
-        Color32::WHITE,
-    );
-}
-
-/// Первые буквы имени (до двух слов): «Кузнец Борис» → «КБ».
-fn initials(name: &str) -> String {
-    let s: String = name
-        .split_whitespace()
-        .take(2)
-        .filter_map(|w| w.chars().next())
-        .flat_map(char::to_uppercase)
-        .collect();
-    if s.is_empty() { "?".into() } else { s }
 }
 
 /// Первая фраза текста (до точки, «!» или «?»), не длиннее 120 знаков.
@@ -1166,7 +1212,7 @@ fn chats_edit(
 }
 
 /// Смесь цветов: `t` = 0 — `a`, 1 — `b`.
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub(super) fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
@@ -1177,9 +1223,9 @@ mod tests {
 
     #[test]
     fn initials_and_tagline() {
-        assert_eq!(initials("Кузнец Борис"), "КБ");
-        assert_eq!(initials("петька"), "П");
-        assert_eq!(initials("  "), "?");
+        assert_eq!(portrait::initials("Кузнец Борис"), "КБ");
+        assert_eq!(portrait::initials("петька"), "П");
+        assert_eq!(portrait::initials("  "), "?");
         assert_eq!(
             first_sentence("Ворчливый, но добрый. Говорит коротко."),
             "Ворчливый, но добрый."

@@ -130,6 +130,8 @@ const SHEET_PLATE_JUMP: f32 = 0.5;
 struct SheetSide {
     link: crate::SheetLink,
     sheet: reyvec_frame::Sheet,
+    /// Номер места листа в связи, для которого взят `sheet` (С.7г).
+    place: u64,
     /// Номер неподвижного мира, с которого нарезано сечение.
     version: u64,
     /// Пластины героев листа (С.3в), по героям.
@@ -547,12 +549,28 @@ impl SpacePhysics {
     pub fn set_sheet(&mut self, link: Option<crate::SheetLink>) {
         self.sheet = link.map(|link| SheetSide {
             sheet: link.sheet(),
+            place: link.place(),
             link,
             version: u64::MAX,
             plates: Vec::new(),
             bodies: std::collections::HashMap::new(),
         });
         self.publish_sheet(true);
+    }
+
+    /// Связь перешла на другой лист уровня (С.7г): сечение режется заново по нему.
+    /// Зовётся потоком объёма на каждом проходе.
+    pub fn follow_sheet(&mut self) {
+        let Some(side) = &mut self.sheet else {
+            return;
+        };
+        let place = side.link.place();
+        if place != side.place {
+            side.place = place;
+            side.sheet = side.link.sheet();
+            side.version = u64::MAX;
+            self.publish_sheet(true);
+        }
     }
 
     /// Сечение листом: тела — если `moved`, неподвижное — если оно поменялось.
@@ -563,7 +581,8 @@ impl SpacePhysics {
         let now = self.world.still_version();
         if side.version != now {
             side.version = now;
-            side.link.set_still(self.world.section_still(&side.sheet));
+            side.link
+                .set_still(side.place, self.world.section_still(&side.sheet));
         }
         if moved {
             let pieces = self.world.section_moving(&side.sheet);

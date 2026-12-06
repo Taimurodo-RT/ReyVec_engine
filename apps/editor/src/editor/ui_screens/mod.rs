@@ -51,6 +51,7 @@ use crate::editor::ui::{paint_eye, paint_lock};
 use text::RuiText;
 
 pub(crate) mod actions;
+mod canvas;
 pub(crate) mod debug;
 mod dialogs;
 mod edit;
@@ -65,11 +66,13 @@ mod style;
 mod style_card;
 mod styles;
 mod tabs;
+mod templates;
 pub(crate) mod text;
 mod text_mode;
 mod tree;
 mod view;
 
+use canvas::*;
 use edit::*;
 pub(crate) use files::screen_files;
 use files::*;
@@ -173,7 +176,7 @@ const NEW_FILE: &str = "// Новый экран. Блоки добавляют�
 #[derive(Clone, Debug)]
 enum Dragged {
     Block(Vec<usize>),
-    New(&'static str),
+    New(String),
 }
 
 /// Правка строения экрана.
@@ -234,7 +237,9 @@ const UI_FOLDER: &str = "ui";
 const SKIP_DIRS: [&str; 3] = ["target", "node_modules", "build"];
 /// Служебные папки внутри `ui/`: стили, темы, шрифты, языки, картинки, эффекты. Экраны
 /// в них не кладут, в списке экранов их нет (И.11п).
-const SERVICE_DIRS: [&str; 6] = ["styles", "themes", "fonts", "lang", "images", "fx"];
+const SERVICE_DIRS: [&str; 7] = [
+    "styles", "themes", "fonts", "lang", "images", "fx", "library",
+];
 
 /// Окно поверх редактора.
 enum Dialog {
@@ -251,6 +256,8 @@ enum Dialog {
         name: String,
         folder: String,
         note: Option<String>,
+        /// Готовый экран, с которого начать (И.13ж); `None` — пустой.
+        template: Option<usize>,
     },
     /// «Импорт»: папка, которую смотрят, её путь в поле, отмеченные файлы, итог.
     Import {
@@ -279,6 +286,8 @@ struct Open {
     /// Растёт при каждом разборе: по нему видеокарта перезагружает атлас букв.
     key: u64,
     selected: Option<Vec<usize>>,
+    /// Ещё выбранные блоки (Shift+щелчок, И.13и), кроме главного `selected`.
+    also: Vec<Vec<usize>>,
     hovered: Option<Vec<usize>>,
     /// Свёрнутые ветки дерева.
     closed: HashSet<Vec<usize>>,
@@ -397,6 +406,13 @@ pub(crate) struct UiScreens {
     style_name: Option<String>,
     /// «Сделать переводимым…» (И.13е): набираемый ключ.
     tr_key: Option<String>,
+    /// «В библиотеку…» (И.13ж): набираемое имя своего куска.
+    piece_name: Option<String>,
+    /// Буфер блоков (И.13и): тексты скопированных блоков, общий для всех экранов.
+    clip: Vec<String>,
+    /// Окно «Все размеры окна» и его снимки (ключ — разбор и длина текста файла).
+    sizes_open: bool,
+    sizes: Option<((u64, u64), Vec<SizeShot>)>,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).
@@ -663,14 +679,17 @@ mod tests {
 
         // «Создать»: имя проверяется, папка — внутри проекта.
         assert_eq!(free_name(&ui_dir), "new_screen");
-        assert!(new_file(&dir, "", " ").is_err());
-        assert!(new_file(&dir, "../x", "m").is_err());
-        assert!(new_file(&dir, "", "a/b").is_err());
-        assert!(new_file(&dir, "", "a").is_err(), "a.rui уже есть");
-        assert!(new_file(&dir, "styles", "m").is_err(), "служебная папка");
+        assert!(new_file(&dir, "", " ", NEW_FILE).is_err());
+        assert!(new_file(&dir, "../x", "m", NEW_FILE).is_err());
+        assert!(new_file(&dir, "", "a/b", NEW_FILE).is_err());
+        assert!(new_file(&dir, "", "a", NEW_FILE).is_err(), "a.rui уже есть");
+        assert!(
+            new_file(&dir, "styles", "m", NEW_FILE).is_err(),
+            "служебная папка"
+        );
         assert_eq!(ui_path("", "a.rui"), "ui/a.rui");
         assert_eq!(ui_path("/hud/", "a.rui"), "ui/hud/a.rui");
-        let (d, f) = new_file(&dir, "hud", "life.rui").unwrap();
+        let (d, f) = new_file(&dir, "hud", "life.rui", NEW_FILE).unwrap();
         assert_eq!((d, f.as_str()), (ui_dir.join("hud"), "life.rui"));
         assert!(UiScreen::load(&ui_dir.join("hud"), "life.rui").is_ok());
 

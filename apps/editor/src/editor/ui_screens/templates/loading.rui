@@ -1,0 +1,18 @@
+// Экран загрузки (готовый экран из библиотеки редактора). game.loading — сколько
+// загружено, от 0 до 1; game.tip — совет, пока ждут. В редакторе их пример —
+// шестерёнка → «Данные игры».
+
+screen Loading {
+    Rect().size(100%, 100%).background(gradient(#10141C, #050608))
+    Column(spacing: 14, align: stretch) {
+        Text("Загрузка…").font(34).color(#E8ECF2)
+        Bar(game.loading)
+            .size(640, 10)
+            .background(#FFFFFF1A)
+            .fill(#F5A54A)
+            .radius(5)
+        Text("\(game.tip)").font(20).color(#9AA3B5)
+    }
+    .width(640)
+    .anchor(bottom, margin: 96)
+}

@@ -26,12 +26,14 @@ use super::theme::*;
 
 mod bottom;
 mod character;
+mod folders;
 mod lanes;
 mod lang;
 mod machine;
 mod map;
 mod page;
 mod place;
+pub(crate) mod portrait;
 mod schema;
 mod tree;
 mod undo;
@@ -215,6 +217,12 @@ pub(crate) struct StoryUi {
     last_edit: f64,
     filter: String,
     closed: BTreeSet<u8>,
+    /// Подпапки разделов на диске (Сю.18): папка раздела → пути подпапок.
+    subdirs: std::collections::HashMap<&'static str, Vec<String>>,
+    /// Свёрнутые подпапки: `dialogs/Глава 1`.
+    closed_dirs: BTreeSet<String>,
+    /// Окно «имя папки».
+    folder_ask: Option<folders::FolderAsk>,
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
@@ -282,6 +290,8 @@ pub(crate) struct StoryUi {
     notes_undo: undo::NoteUndo,
     /// Свободная заметка: вид, подсказка, набранный заголовок (Сю.14).
     page: page::PageView,
+    /// Картинки портретов (Сю.17).
+    portraits: portrait::Portraits,
     /// Следит за текстами свободных заметок (`.md`) в `story/`.
     watch_md: crate::editor::disk::FolderWatch,
     /// Время кадра (для автосохранения после отмены из меню).
@@ -301,6 +311,9 @@ impl Default for StoryUi {
             last_edit: 0.0,
             filter: String::new(),
             closed: BTreeSet::new(),
+            subdirs: std::collections::HashMap::new(),
+            closed_dirs: BTreeSet::new(),
+            folder_ask: None,
             side: Side::Links,
             switcher: None,
             switch_new_tab: false,
@@ -312,6 +325,7 @@ impl Default for StoryUi {
             graph: DialogGraph::default(),
             notes_undo: undo::NoteUndo::default(),
             page: page::PageView::default(),
+            portraits: portrait::Portraits::default(),
             watch_md: crate::editor::disk::FolderWatch::default(),
             now: 0.0,
             player: Player::default(),
@@ -388,6 +402,7 @@ impl StoryUi {
         self.dirty.clear();
         self.conflict = false;
         self.rewatch();
+        self.rescan_folders();
         self.tabs.retain(|t| exists(&self.story, t));
         if self.tabs.is_empty()
             && let Some(id) = self.story.dialogs.keys().next()
@@ -625,6 +640,9 @@ impl StoryUi {
                 }
             }
         }
+        if let Some(dir) = &self.dir {
+            out.extend(mood_problems(&self.story, dir));
+        }
         out
     }
 
@@ -719,6 +737,23 @@ impl StoryUi {
             self.out
                 .push((BAD, format!("Сюжет: не убрать старый файл {from}: {e}")).into());
         }
+        // Папка портретов переезжает вместе с персонажем (Сю.17).
+        if kind == Kind::Character
+            && let Some(dir) = &self.dir
+        {
+            let (from, to) = (
+                reyvec_story::portraits::folder(dir, old),
+                reyvec_story::portraits::folder(dir, new),
+            );
+            if from.is_dir() && !to.exists() {
+                match std::fs::rename(&from, &to) {
+                    Ok(()) => self.portraits.dirty(),
+                    Err(e) => self
+                        .out
+                        .push((BAD, format!("Сюжет: папка портретов не переехала: {e}")).into()),
+                }
+            }
+        }
         // Скрипты проекта: свежие с диска, чтобы не затереть правки из редактора кода.
         self.reload_scripts(self.scripts_at.max(0.0));
         let mut in_scripts = 0;
@@ -781,6 +816,10 @@ impl StoryUi {
         self.now = now;
         self.keys(ui);
         self.poll_disk();
+        if let Some(dir) = self.dir.clone() {
+            self.portraits
+                .refresh(&dir, self.story.characters.keys(), now);
+        }
         if !self.dirty.is_empty() {
             if now - self.last_edit > AUTOSAVE_S {
                 self.save_dirty();
@@ -832,6 +871,7 @@ impl StoryUi {
         self.switcher(ui.ctx());
         self.rename_window(ui.ctx());
         self.delete_window(ui.ctx());
+        self.folder_window(ui.ctx());
         // Скрипты могли поменяться в редакторе кода: перечитываются раз в пару секунд,
         // пока видны ссылки или открыто переименование.
         let schema = self.side == Side::Schema || self.schema_big;
@@ -977,6 +1017,10 @@ impl StoryUi {
         if q.is_empty() {
             return true;
         }
+        // Сю.18: «#метка» в поиске — заметки с этой меткой.
+        if let Some(m) = folders::tag_match(&self.filter, item, &self.story) {
+            return m;
+        }
         let has = |t: &str| t.to_lowercase().contains(&q);
         if has(title) {
             return true;
@@ -1117,6 +1161,8 @@ impl StoryUi {
                     let open = !self.closed.contains(&(i as u8)) || !self.filter.trim().is_empty();
                     let fr = folder_row(ui, name, items.len(), open);
                     self.folder_menu(&fr, *f);
+                    // Заметку, брошенную на заголовок раздела, — обратно в корень.
+                    self.drop_into(ui, &fr, *f, "");
                     if fr.clicked() {
                         if open {
                             self.closed.insert(i as u8);
@@ -1125,26 +1171,7 @@ impl StoryUi {
                         }
                     }
                     if open {
-                        for (item, title) in items {
-                            let r = self.item_row(ui, "tree", &item, &title, INDENT);
-                            let r = r.on_hover_text(
-                                "Ctrl+щелчок или средняя кнопка — в новой вкладке, правая — меню",
-                            );
-                            self.item_clicks(ui, &r, &item);
-                            self.item_menu(&r, &item);
-                            let mine: Vec<_> = hits.iter().filter(|h| h.item == item).collect();
-                            for h in mine.iter().take(SNIPPETS) {
-                                if snippet_row(ui, &h.text, &query).clicked() {
-                                    jump = Some((*h).clone());
-                                }
-                            }
-                            if mine.len() > SNIPPETS {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(INDENT * 2.0 + 8.0);
-                                    muted(ui, &format!("и ещё {}", mine.len() - SNIPPETS));
-                                });
-                            }
-                        }
+                        self.section_rows(ui, *f, items, &hits, &query, &mut jump);
                     }
                 }
             });
@@ -1769,10 +1796,19 @@ impl StoryUi {
             .story
             .characters
             .values()
-            .map(|c| Speaker {
-                id: c.id.clone(),
-                name: c.name.clone(),
-                color: parse_hex(&c.color).unwrap_or(TEXT),
+            .map(|c| {
+                let moods = self.portraits.moods(&c.id).to_vec();
+                let faces = moods
+                    .iter()
+                    .map(|m| self.portraits.texture(ui.ctx(), &m.file))
+                    .collect();
+                Speaker {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    color: parse_hex(&c.color).unwrap_or(TEXT),
+                    moods,
+                    faces,
+                }
             })
             .collect();
         let dialogs: Vec<String> = self.story.dialogs.keys().cloned().collect();
@@ -2833,6 +2869,43 @@ fn file_of(s: &Story, item: &Item) -> String {
         .unwrap_or_else(|| format!("{dir}/{id}.ron"))
 }
 
+/// Настроения без картинки (Сю.17): реплика просит «zloy», а у персонажа есть картинки,
+/// но не эта. У персонажа совсем без картинок портрет рисуется буквами — это не ошибка.
+fn mood_problems(s: &Story, dir: &Path) -> Vec<Problem> {
+    let mut known: std::collections::HashMap<String, Vec<reyvec_story::portraits::Mood>> =
+        std::collections::HashMap::new();
+    let mut out = Vec::new();
+    let mut check = |who: &str, mood: Option<&String>, file: &str, place: &str| {
+        let Some(mood) = mood else { return };
+        let moods = known
+            .entry(who.to_string())
+            .or_insert_with(|| reyvec_story::portraits::moods(dir, who));
+        if !moods.is_empty() && !moods.iter().any(|m| m.name.eq_ignore_ascii_case(mood)) {
+            out.push(Problem::warning(
+                file,
+                place,
+                format!("у «{who}» нет картинки настроения «{mood}» — покажется обычная"),
+            ));
+        }
+    };
+    for c in s.characters.values() {
+        let file = file_of(s, &Item::Character(c.id.clone()));
+        check(&c.id, c.lines.mood.as_ref(), &file, "");
+    }
+    for d in s.dialogs.values() {
+        let file = file_of(s, &Item::Dialog(d.id.clone()));
+        for n in &d.nodes {
+            if let Node::Line {
+                id, who, settings, ..
+            } = n
+            {
+                check(who, settings.mood.as_ref(), &file, id);
+            }
+        }
+    }
+    out
+}
+
 fn item_of_file(s: &Story, file: &str) -> Option<Item> {
     if file == "vars.ron" {
         return Some(Item::Vars);
@@ -3631,7 +3704,11 @@ fn snippet_row(ui: &mut Ui, text: &str, query: &str) -> egui::Response {
 }
 
 fn tree_row(ui: &mut Ui, title: &str, indent: f32, on: bool, dirty: bool) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    // Тянуть можно: заметку перекладывают мышью в папку (Сю.18).
+    let (rect, r) = ui.allocate_exact_size(
+        vec2(ui.available_width(), ROW_HEIGHT),
+        Sense::click_and_drag(),
+    );
     if on {
         ui.painter().rect_filled(rect, RADIUS_S, SELECT_BG);
     } else if r.hovered() {

@@ -181,15 +181,16 @@ fn bad_id(id: &str) -> String {
 }
 
 fn check_vars(story: &Story, out: &mut Vec<Problem>) {
+    let file = story.vars_file_name();
     for name in story.vars.keys() {
         if !valid_id(name) {
-            out.push(Problem::error("vars.ron", name, bad_id(name)));
+            out.push(Problem::error(file, name, bad_id(name)));
         }
         // `kuznec` и `kuznec.znakom` вместе нельзя: в условиях `kuznec` — таблица.
         let prefix = format!("{name}.");
         if story.vars.keys().any(|o| o.starts_with(&prefix)) {
             out.push(Problem::error(
-                "vars.ron",
+                file,
                 name,
                 format!("«{name}» — и переменная, и начало других имён ({name}.…)"),
             ));
@@ -201,7 +202,7 @@ fn check_vars(story: &Story, out: &mut Vec<Problem>) {
         ] {
             if name == taken || name.starts_with(&format!("{taken}.")) {
                 out.push(Problem::error(
-                    "vars.ron",
+                    file,
                     name,
                     format!("имя {taken} занято {what}"),
                 ));

@@ -1,0 +1,53 @@
+// Меню паузы (готовый экран из библиотеки редактора). Затемнение мира — прямоугольник
+// во весь экран: он же забирает щелчки, в игру они не попадут.
+// close() — спрятать меню и продолжить игру, open(Confirm) — окно «Вы уверены?».
+
+style panel {
+    .padding(36)
+    .background(#171A21EE)
+    .radius(18)
+    .border(#FFFFFF1A, 1)
+    .shadow(#000000A0, 40, y: 12)
+    .color(#E8ECF2)
+}
+style title { .font(48).color(#F5A54A) }
+style Button {
+    .padding(12, 24)
+    .background(#262B36)
+    .radius(10)
+    .font(24)
+    .transition(0.12)
+    .hover { .background(#343B4A).color(#F5A54A) }
+    .focus { .border(#F5A54A, 2) }
+}
+
+screen Pause {
+    Rect().size(100%, 100%).background(#00000096)
+    Column(spacing: 12, align: stretch) {
+        Text("Пауза").class(title)
+        Rect().height(6)
+        Button("Продолжить") { close() }
+        Button("Сохранить") { log("сохранить") }
+        Button("Выйти в меню") { open(Confirm) }
+    }
+    .width(400)
+    .class(panel)
+    .align(center)
+    .enter(fade, 0.2)
+}
+
+screen Confirm {
+    Rect().size(100%, 100%).background(#00000096)
+    Column(spacing: 18, align: stretch) {
+        Text("Выйти в главное меню?").font(30)
+        Text("Несохранённое пропадёт").color(#9AA3B5)
+        Row(spacing: 12) {
+            Button("Выйти") { log("в меню") }.color(#E5484D)
+            Spacer()
+            Button("Остаться") { back() }
+        }
+    }
+    .width(460)
+    .class(panel)
+    .align(center)
+}

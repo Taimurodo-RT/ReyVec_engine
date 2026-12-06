@@ -35,11 +35,13 @@ mod glyphs;
 mod import;
 mod keys;
 mod look;
+mod many;
 mod marks;
 mod nav;
 mod ops;
 mod player;
 mod quick;
+mod shelf;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -177,6 +179,11 @@ struct Dragged(Vec<PathBuf>);
 
 /// Состояние проводника.
 pub(crate) struct Explorer {
+    /// Где нарисованы плитки и ряды в прошлом кадре (для тестов раскладки).
+    #[cfg(test)]
+    shown: Vec<(PathBuf, Rect)>,
+    /// Полка «Движок»: базовые файлы движка, только для чтения (Дв.3).
+    shelf: Option<PathBuf>,
     project: Option<PathBuf>,
     /// Открытая папка; сама папка проекта — корень «Проект».
     dir: PathBuf,
@@ -248,11 +255,17 @@ pub(crate) struct Explorer {
     filter: filter::Filter,
     /// Закреплённые папки и недавние файлы (А.6).
     quick: quick::Quick,
+    /// Окно «Переименовать несколько» (А.7).
+    many: Option<many::Many>,
 }
 
 impl Explorer {
     pub(crate) fn new(project: Option<&Path>) -> Self {
         let project = project.map(Path::to_path_buf);
+        // Недостающие стандартные папки появляются и в старом проекте (пустыми).
+        if let Some(p) = project.as_deref().filter(|p| super::project::is_project(p)) {
+            super::project::make_standard(p);
+        }
         let dir = project
             .as_ref()
             .map(|p| p.join(ROOTS[1]))
@@ -287,6 +300,9 @@ impl Explorer {
             desc: false,
             search: String::new(),
             renaming: None,
+            #[cfg(test)]
+            shown: Vec::new(),
+            shelf: shelf::shelf_root(),
             undo: Vec::new(),
             redo: Vec::new(),
             creating: None,
@@ -310,6 +326,7 @@ impl Explorer {
             check: None,
             look: look::Look::default(),
             filter: filter::Filter::default(),
+            many: None,
         }
     }
 
@@ -344,7 +361,8 @@ impl Explorer {
     fn is_fixed(&self, p: &Path) -> bool {
         self.project
             .as_ref()
-            .is_some_and(|r| p == r || ROOTS.iter().any(|n| p == r.join(n)))
+            .is_some_and(|r| p == r || super::project::is_standard(r, p))
+            || self.in_shelf(p)
     }
 
     /// Рисует проводник на всё место `ui`; возвращает просьбы к редактору.
@@ -431,6 +449,9 @@ impl Explorer {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         self.quick_tree(ui);
+                        if let Some(shelf) = self.shelf.clone() {
+                            self.tree_row(ui, &shelf, 0, busy);
+                        }
                         if let Some(root) = self.project.clone() {
                             self.tree_row(ui, &root, 0, busy);
                         }
@@ -476,6 +497,7 @@ impl Explorer {
         self.convert_dialog(&ctx);
         self.check_dialog(&ctx);
         self.look_window(&ctx);
+        self.many_dialog(&ctx);
         self.drop_hint(&ctx);
         // Файлы поменяли в этом кадре (удалили, перенесли, создали): папка перечитается в
         // следующем, и он нужен сразу, а не когда шевельнут мышью.
