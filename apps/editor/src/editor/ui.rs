@@ -23,8 +23,8 @@ use super::doc::{Change, Edit};
 use super::explorer::Explorer;
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab,
-    UI_WORKSPACE, WORKSPACES, Workspace,
+    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, SHAPES_WORKSPACE, START_WORKSPACE,
+    STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES, Workspace,
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::model_params;
@@ -361,10 +361,10 @@ pub(crate) struct Info<'a> {
     pub simulating: bool,
     /// Открыта модель во «Формах»: окно сцены показывает её, а не сцену.
     pub shape: Option<ShapeInfo<'a>>,
-    /// Модели сейчас на стороне «Ассетов»: `shape` — модель из проводника, а не уровень 3D
+    /// Модели сейчас на стороне «Форм»: `shape` — модель формы, а не уровень 3D
     /// «Мира». Вкладку переключили, а модели ещё не поменялись местами — один кадр
     /// `shape` от другой вкладки.
-    pub shape_in_assets: bool,
+    pub shapes_side: bool,
     /// Показ логики и физики во время игры (Л.7): что нарисовать поверх сцены.
     pub debug: Option<&'a reyvec_app::for_editor::DebugFrame>,
     /// Файл открытого уровня поменяли в другом месте, а в «Мире» есть несохранённые
@@ -397,7 +397,7 @@ pub(crate) struct EditorUi {
     explorer: Explorer,
     /// В прошлом кадре вместо сцены был проводник: сцену можно не рисовать.
     files_shown: bool,
-    /// Открытый в «Ассетах» скрипт (С.1): вместо проводника.
+    /// Открытый скрипт (С.1): во вкладке «Текст скрипта» «Логики».
     pub(crate) code: Option<CodeEditor>,
     /// Где сцена в прошлом кадре (точки интерфейса).
     viewport: Option<Rect>,
@@ -584,13 +584,15 @@ impl EditorUi {
                 self.actions.push(Action::OpenShape(link.file.clone()));
             }
             Opens::Script => {
+                // Скрипты правят в «Логике», во вкладке «Текст скрипта» внизу.
+                self.show_script(&link.file);
                 if self.code.as_ref().is_none_or(|c| c.path != link.file) {
-                    self.open_code(&link.file);
+                    // Не открылся: почему — `show_script` уже написал в консоль.
+                    return None;
                 }
                 if let (Some(c), At::Line(n)) = (self.code.as_mut(), &link.at) {
                     c.go_line(*n);
                 }
-                self.open_workspace(ASSETS_WORKSPACE);
             }
             Opens::Table | Opens::Screen | Opens::Story => {
                 let ws = match link::opens(&link.file, project.as_deref()) {
@@ -615,9 +617,11 @@ impl EditorUi {
         let name = WORKSPACES[self.workspace].name;
         let link = if let Some(t) = self.tool(name) {
             t.here()
-        } else if name == ASSETS_WORKSPACE {
-            // Скрипт в редакторе кода; модель и проводник — просто «Ассеты».
+        } else if name == LOGIC_WORKSPACE && self.script_shown() {
+            // Скрипт в «Тексте скрипта»; проводник и модель — просто вкладка.
             self.code.as_ref().map(|c| Link::file(c.path.clone()))
+        } else if name == ASSETS_WORKSPACE || name == SHAPES_WORKSPACE {
+            None
         } else {
             info.level.map(Link::file)
         };
@@ -794,9 +798,21 @@ impl EditorUi {
         }
     }
 
-    /// Открыта вкладка «Ассеты» (с проводником или моделью во «Формах»).
-    pub(crate) fn in_assets(&self) -> bool {
-        WORKSPACES[self.workspace].name == ASSETS_WORKSPACE
+    /// Открыта вкладка «Формы»: окно сцены показывает модель, а не уровень «Мира».
+    pub(crate) fn in_shapes(&self) -> bool {
+        WORKSPACES[self.workspace].name == SHAPES_WORKSPACE
+    }
+
+    /// В «Логике» видна вкладка «Текст скрипта» с открытым скриптом.
+    fn script_shown(&self) -> bool {
+        let ws = &WORKSPACES[self.workspace];
+        ws.name == LOGIC_WORKSPACE
+            && self.code.is_some()
+            && !self.bottom_closed[self.workspace]
+            && ws
+                .tabs(Side::Bottom)
+                .get(self.tabs[self.workspace][Side::Bottom.index()])
+                == Some(&Tab::ScriptText)
     }
 
     /// Спросить, сохранить ли правки сцены перед тем, как открыть уровень `path`.
@@ -832,9 +848,14 @@ impl EditorUi {
         self.files_shown
     }
 
-    /// Открыто пространство «Ассеты» и в нём не открыт редактор ассета: видно проводник.
-    fn files_mode(&self, info: &Info) -> bool {
-        WORKSPACES[self.workspace].name == ASSETS_WORKSPACE && info.shape.is_none()
+    /// Открыто пространство «Ассеты»: видно проводник.
+    fn files_mode(&self) -> bool {
+        WORKSPACES[self.workspace].name == ASSETS_WORKSPACE
+    }
+
+    /// «Формы» без открытой модели: вместо сцены список моделей проекта.
+    fn no_shape(&self, info: &Info) -> bool {
+        self.in_shapes() && info.shape.is_none()
     }
 
     /// Что попросили сделать с прошлого вызова.
@@ -966,8 +987,8 @@ impl EditorUi {
                     .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
             )
             .show(ui, |ui| status_bar(ui, info, &self.status));
-        // «Играть» из «Ассетов» — игру видно только в «Мире».
-        if self.in_assets()
+        // «Играть» из «Ассетов» и «Форм» — игру видно только в «Мире».
+        if (self.in_shapes() || self.files_mode())
             && self
                 .actions
                 .iter()
@@ -990,10 +1011,10 @@ impl EditorUi {
             self.overlays(&ctx, info);
             return;
         }
-        if info.play == PlayState::Edit && self.in_assets() != info.shape_in_assets {
-            // Вкладку только что переключили между «Ассетами» и остальными: модель «Ассетов»
+        if info.play == PlayState::Edit && self.in_shapes() != info.shapes_side {
+            // Вкладку только что переключили между «Формами» и остальными: модель «Форм»
             // и уровень «Мира» поменяются местами к следующему кадру. Этот кадр пустой,
-            // иначе на миг мелькнёт чужое окно (уровень во «Ассетах» или модель в «Мире»).
+            // иначе на миг мелькнёт чужое окно (уровень в «Формах» или модель в «Мире»).
             self.files_shown = true;
             self.viewport = None;
             self.viewport_hovered = false;
@@ -1003,12 +1024,27 @@ impl EditorUi {
             ctx.request_repaint();
             return;
         }
-        self.files_shown = self.files_mode(info);
+        self.files_shown = self.files_mode();
         if self.files_shown {
             // Проводник на всё место между верхней и нижней полосами: сцены и панелей нет.
             self.viewport = None;
             self.viewport_hovered = false;
             egui::CentralPanel::no_frame().show(ui, |ui| self.files(ui, info));
+            self.overlays(&ctx, info);
+            return;
+        }
+        if self.no_shape(info) {
+            // «Формы» без модели: панелям нечего показать, сцене — тоже.
+            self.files_shown = true;
+            self.viewport = None;
+            self.viewport_hovered = false;
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(BG)
+                        .inner_margin(Margin::same(GAP_XL as i8)),
+                )
+                .show(ui, |ui| self.shape_list(ui));
             self.overlays(&ctx, info);
             return;
         }
@@ -1074,9 +1110,11 @@ impl EditorUi {
         }
     }
 
-    /// Открыть скрипт во вкладке «Текст скрипта» «Логики» (Л.5). Несохранённый другой
-    /// скрипт не закрывается: сначала его сохраняют.
+    /// Открыть скрипт во вкладке «Текст скрипта» «Логики» (Л.5), из любой вкладки — она
+    /// переключается на «Логику». Несохранённый другой скрипт не закрывается: сначала его
+    /// сохраняют.
     pub(crate) fn show_script(&mut self, path: &Path) {
+        self.open_workspace(LOGIC_WORKSPACE);
         if self.code.as_ref().is_some_and(|c| c.path == path) {
             // Уже открыт.
         } else if self.code_dirty() {
@@ -1093,6 +1131,7 @@ impl EditorUi {
             .position(|t| *t == Tab::ScriptText)
         {
             self.tabs[self.workspace][Side::Bottom.index()] = i;
+            self.bottom_closed[self.workspace] = false;
         }
     }
 
@@ -1124,11 +1163,28 @@ impl EditorUi {
         true
     }
 
+    /// «Формы» без открытой модели: подсказка и модели проекта (двойной щелчок открывает).
+    fn shape_list(&mut self, ui: &mut Ui) {
+        ui.label(
+            RichText::new("Модель не открыта")
+                .size(FONT_TITLE)
+                .color(TEXT),
+        );
+        ui.label(
+            RichText::new(
+                "Двойной щелчок по модели ниже или по файлу .rshape в «Ассетах». Новая модель — \
+                 «Создать → Модель» в «Ассетах».",
+            )
+            .color(TEXT_DIM),
+        );
+        ui.add_space(GAP_M);
+        if let Some(path) = self.assets.draw(ui) {
+            self.actions.push(Action::OpenShape(path));
+        }
+    }
+
     /// Проводник «Ассетов» и то, что он просит.
     fn files(&mut self, ui: &mut Ui, info: &Info) {
-        if self.code_view(ui) {
-            return;
-        }
         self.explorer.set_busy(info.scene_path, info.dirty);
         let requests = tab::Tool::draw(&mut self.explorer, ui);
         self.handle_requests(requests);
@@ -1245,7 +1301,7 @@ impl EditorUi {
             self.nav_forward();
         }
         // В проводнике свои клавиши (Ctrl+C, Delete, F2…): они про файлы, а не про сцену.
-        if self.files_mode(info) {
+        if self.files_mode() {
             return;
         }
         // Ctrl+Shift+S — во всех вкладках, раньше их своих Ctrl+S (К.1в).
@@ -1270,7 +1326,9 @@ impl EditorUi {
         {
             return;
         }
-        let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+        // Ctrl+S при видном несохранённом скрипте — его (редактор кода заберёт сам).
+        let save = !(self.script_shown() && self.code_dirty())
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
         if save {
             self.actions.push(Action::Save);
         }
@@ -1380,13 +1438,9 @@ impl EditorUi {
         let mut pick = None;
         // Меню «Правка» — про вкладку, которую видно (К.3б): у вкладок со своей историей
         // своя, иначе — сцена «Мира».
-        // Проводник «Ассетов» — со своей историей переносов файлов; в редакторе кода Ctrl+Z
-        // у поля, меню там не про сцену.
-        let explorer = self.files_mode(info) && self.code.is_none();
-        let code = self.files_mode(info) && self.code.is_some();
-        let own = if code {
-            Some((None, None))
-        } else {
+        // Проводник «Ассетов» — со своей историей переносов файлов.
+        let explorer = self.files_mode();
+        let own = {
             let t: Option<&dyn tab::Tool> = if explorer {
                 Some(&self.explorer)
             } else {
@@ -2934,7 +2988,7 @@ mod tests {
             time_scale: 1.0,
             simulating: false,
             shape: None,
-            shape_in_assets: false,
+            shapes_side: false,
             controls: None,
             debug: None,
         }
@@ -2977,6 +3031,29 @@ mod tests {
         }
     }
 
+    /// Ссылка на скрипт из любой вкладки ведёт в «Логику», во «Текст скрипта» (решение
+    /// Романа 2026-12-06: редакторы — во вкладках по делу, «Ассеты» — только файлы).
+    #[test]
+    fn script_links_open_in_logic() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        ui.open_workspace(ASSETS_WORKSPACE);
+        let lw = WORKSPACES
+            .iter()
+            .position(|w| w.name == LOGIC_WORKSPACE)
+            .unwrap();
+        ui.bottom_closed[lw] = true;
+        let script = root.join("scenes/scripts/coin.luau");
+        ui.handle_requests_for_test(vec![Request::Go(Link::file(script.clone()))]);
+        assert_eq!(ui.workspace_name(), LOGIC_WORKSPACE);
+        assert_eq!(ui.code.as_ref().map(|c| c.path.clone()), Some(script));
+        assert!(ui.script_shown(), "вкладка «Текст скрипта» видна");
+        // Модель — во «Формы» (через действие, модель открывает сам редактор).
+        let model = root.join("scenes/3d/models/завод/стеллаж.rshape");
+        ui.handle_requests_for_test(vec![Request::Go(Link::file(model.clone()))]);
+        assert_eq!(ui.take_actions(), vec![Action::OpenShape(model)]);
+    }
+
     /// Все пространства раскладываются без окна, сцена остаётся посередине.
     #[test]
     fn every_workspace_lays_out() {
@@ -2994,9 +3071,10 @@ mod tests {
             if space.name == ASSETS_WORKSPACE
                 || space.name == STORY_WORKSPACE
                 || space.name == DATA_WORKSPACE
+                || space.name == SHAPES_WORKSPACE
             {
-                // Во «Ассетах» без открытого ассета — проводник вместо сцены, в «Сюжете» —
-                // заметки сюжета (Сю.2).
+                // Во «Ассетах» — проводник вместо сцены, в «Сюжете» — заметки сюжета
+                // (Сю.2), в «Формах» без модели — список моделей.
                 assert!(ui.viewport().is_none() && ui.scene_hidden());
                 continue;
             }
@@ -3084,13 +3162,13 @@ mod tests {
         }
         frame(&ctx, &mut ui, &shape_info, vec![esc]);
         assert!(ui.take_actions().is_empty());
-        // «Играть» из «Ассетов» с открытой моделью — переход в «Мир».
-        ui.open_workspace(ASSETS_WORKSPACE);
-        assert!(ui.in_assets());
+        // «Играть» из «Форм» с открытой моделью — переход в «Мир».
+        ui.open_workspace(SHAPES_WORKSPACE);
+        assert!(ui.in_shapes());
         let f5 = key(egui::Key::F5, egui::Modifiers::NONE);
         frame(&ctx, &mut ui, &shape_info, vec![f5]);
         assert_eq!(ui.take_actions(), vec![Action::Play]);
-        assert!(!ui.in_assets());
+        assert!(!ui.in_shapes());
     }
 
     /// Все подписи кадра (accesskit): по ним видно, что показала панель.
@@ -3168,7 +3246,7 @@ mod tests {
     /// Переход «Мир» → «Ассеты» с открытым уровнем 3D: в кадр переключения уровень ещё
     /// не убран (модели меняются местами после кадра), и окно уровня мелькало.
     #[test]
-    fn switch_to_assets_does_not_flash_level() {
+    fn switch_to_shapes_does_not_flash_level() {
         let ctx = new_ctx();
         let mut ui = EditorUi::new(None);
         let mut level = info(None, PlayState::Edit);
@@ -3194,15 +3272,15 @@ mod tests {
         ui.open_workspace("Мир");
         frame(&ctx, &mut ui, &level, Vec::new());
         assert!(ui.viewport().is_some(), "в «Мире» уровень на месте");
-        ui.open_workspace(ASSETS_WORKSPACE);
+        ui.open_workspace(SHAPES_WORKSPACE);
         frame(&ctx, &mut ui, &level, Vec::new());
         assert!(
             ui.viewport().is_none() && ui.scene_hidden(),
             "уровень мелькнул"
         );
-        // Следующий кадр: уровень отложен, во «Ассетах» проводник.
+        // Следующий кадр: уровень отложен, в «Формах» без модели — список моделей.
         let mut files = info(None, PlayState::Edit);
-        files.shape_in_assets = true;
+        files.shapes_side = true;
         frame(&ctx, &mut ui, &files, Vec::new());
         assert!(ui.viewport().is_none() && ui.scene_hidden());
     }
