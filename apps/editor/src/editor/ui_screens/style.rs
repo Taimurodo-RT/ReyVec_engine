@@ -69,10 +69,17 @@ impl UiScreens {
     /// Правая панель «Стиль»: свойства выбранного блока (настройки просмотра — под
     /// шестерёнкой в строке вкладок, И.11н).
     pub(crate) fn props(&mut self, ui: &mut Ui) {
+        let table = self.theme_table();
         egui::ScrollArea::vertical()
             .id_salt("ui-props")
             .auto_shrink(false)
-            .show(ui, |ui| self.block_props(ui));
+            .show(ui, |ui| {
+                if table {
+                    self.theme_props(ui);
+                } else {
+                    self.block_props(ui);
+                }
+            });
     }
 
     /// Свойства выбранного блока.
@@ -194,6 +201,7 @@ impl UiScreens {
                     );
                 ui.end_row();
             });
+        self.screen_head_settings(ui);
     }
 
     /// Что за блок: имя, файл, место, классы. `false` — блок не выбран.

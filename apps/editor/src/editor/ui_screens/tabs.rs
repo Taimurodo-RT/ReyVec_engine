@@ -105,8 +105,23 @@ impl UiScreens {
         let (Some(dir), Some(file)) = (link.file.parent(), link.file.file_name()) else {
             return false;
         };
-        if !link.file.extension().is_some_and(|e| e == "rui") {
-            return false;
+        match link.file.extension().and_then(|e| e.to_str()) {
+            // Экраны и темы (тема — таблицей, И.14д) — во вкладке.
+            Some("rui" | "ruit") => {}
+            // Файл стилей — текстом (И.14г).
+            Some("ruis") => {
+                self.set_mode(Mode::Text);
+                match RuiText::open(&link.file) {
+                    Ok(t) => self.text = Some(t),
+                    Err(e) => {
+                        if let Some(o) = self.open.as_mut() {
+                            o.note = Some(e);
+                        }
+                    }
+                }
+                return true;
+            }
+            _ => return false,
         }
         self.open_at(dir, &file.to_string_lossy());
         true
@@ -202,6 +217,7 @@ impl UiScreens {
             locked: HashSet::new(),
             renaming: None,
             flash: None,
+            table: false,
             grab: None,
         });
         self.reload();
@@ -256,6 +272,7 @@ impl UiScreens {
         open.key = open.key.wrapping_add(1);
         let main = dir.join(file);
         open.src = std::fs::read_to_string(&main).unwrap_or_default();
+        open.table = theme_table::is_theme_file(&main);
         match load(&dir, file) {
             Ok((mut screen, langs, gaps)) => {
                 open.gaps = gaps;
