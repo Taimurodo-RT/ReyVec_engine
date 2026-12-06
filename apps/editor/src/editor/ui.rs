@@ -1021,12 +1021,14 @@ impl EditorUi {
             .size_range(SIDE_RANGE)
             .frame(panel_frame)
             .show(ui, |ui| self.area(ui, ws, Side::Left, info));
-        egui::Panel::right("editor-right")
-            .resizable(true)
-            .default_size(RIGHT_WIDTH)
-            .size_range(SIDE_RANGE)
-            .frame(panel_frame)
-            .show(ui, |ui| self.area(ui, ws, Side::Right, info));
+        if !self.tool(ws.name).is_some_and(|t| t.hides(Side::Right)) {
+            egui::Panel::right("editor-right")
+                .resizable(true)
+                .default_size(RIGHT_WIDTH)
+                .size_range(SIDE_RANGE)
+                .frame(panel_frame)
+                .show(ui, |ui| self.area(ui, ws, Side::Right, info));
+        }
         if self.bottom_closed[self.workspace] {
             // Свёрнутая нижняя область — только строка вкладок; щелчок разворачивает.
             egui::Panel::bottom("editor-bottom-closed")

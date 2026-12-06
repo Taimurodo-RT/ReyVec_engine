@@ -60,6 +60,7 @@ mod langs;
 mod live;
 mod logic;
 mod panels;
+mod quick;
 mod sample;
 mod shots;
 mod style;
