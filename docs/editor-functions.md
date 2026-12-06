@@ -91,6 +91,7 @@
 | Паутина отношений (Сю.30): персонажи кругами, отношения стрелками (цвет — знак, толщина — сила, «начало → куда дойдёт»), щелчок по стрелке — где меняется, со ссылками на диалоги | `relations_of_example_start_and_change` |
 | Сводка главы (Сю.31): «≡» у главы на доске — сцены, реплики, слова, без голоса, где кончаются задания; список дел со ссылками (ошибки, нет «что происходит» или места, перевод, задание без конца) | `summary_counts_lines_and_lists_what_to_finish`, `quest_that_never_ends_is_a_red_todo` |
 | Сыграть отсюда (Сю.32): с карточки схемы, сцены доски или главы — раньше стоящие сцены сыграны сами, путь до карточки пройден, подогнанное — строками «Подогнано» | `play_from_a_card_after_earlier_scenes`, `walk_to_a_card_sets_the_world_on_the_way`, `walk_says_what_it_had_to_force` |
+| Глава одним текстом (Сю.33): «текст» у главы на доске — сцены подряд `=== Название [имя]`, правка сразу в диалоги, новая сцена — новый диалог в папке главы, порядок текста — порядок доски | `chapter_text_edits_scenes_and_adds_a_new_one`, `chapter_goes_to_text_and_back_unchanged`, `new_scene_written_in_text_becomes_a_dialog`, `errors_point_to_lines_of_the_whole_chapter` |
 
 ## «Интерфейс»
 
