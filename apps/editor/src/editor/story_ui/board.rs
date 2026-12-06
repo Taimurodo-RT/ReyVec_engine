@@ -26,7 +26,7 @@ const COLUMN: f32 = 270.0;
 /// Портрет на карточке.
 const FACE: f32 = 40.0;
 /// Имя столбца диалогов без папки.
-const NO_CHAPTER: &str = "Без главы";
+pub(super) const NO_CHAPTER: &str = "Без главы";
 
 /// Порядок глав и сцен на доске.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -161,6 +161,7 @@ impl StoryUi {
         ui.add_space(GAP_M);
         let mut drop: Option<(String, usize)> = None;
         let mut open = None;
+        let mut open_item = None;
         let mut new_scene = None;
         let mut changed = None;
         let dragging = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
@@ -183,6 +184,11 @@ impl StoryUi {
                                 CardAct::Open(id) => open = Some(id),
                                 CardAct::Edited(id) => changed = Some(id),
                             }
+                        }
+                        if self.board_summary.as_deref() == Some(col.chapter.as_str())
+                            && let Some(item) = self.summary_column(ui, &col.chapter)
+                        {
+                            open_item = Some(item);
                         }
                     }
                     let add = egui::Button::new(RichText::new("+ глава").color(GOOD))
@@ -242,8 +248,11 @@ impl StoryUi {
             self.wide = Wide::Board;
         }
         if let Some(id) = open {
+            open_item = Some(Item::Dialog(id));
+        }
+        if let Some(item) = open_item {
             self.wide = Wide::Off;
-            self.open(Item::Dialog(id), false);
+            self.open(item, false);
         }
     }
 
@@ -277,6 +286,17 @@ impl StoryUi {
                         .color(MUTED)
                         .size(FONT_SMALL),
                 );
+                let on = self.board_summary.as_deref() == Some(col.chapter.as_str());
+                let b =
+                    egui::Button::new(RichText::new("≡").color(if on { ACCENT } else { MUTED }))
+                        .frame(false);
+                if ui
+                    .add(b)
+                    .on_hover_text("Сводка главы: сколько написано и что доделать")
+                    .clicked()
+                {
+                    self.board_summary = if on { None } else { Some(col.chapter.clone()) };
+                }
             });
             ui.add_space(GAP_S);
             for id in &col.scenes {
