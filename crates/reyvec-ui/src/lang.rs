@@ -1,7 +1,7 @@
 //! Тексты на языках (шаг И.2в, `docs/game-ui.md`).
 //!
 //! В экране пишется ключ: `Text(tr("menu.title"))`, а слова лежат в файлах языков
-//! `ui/lang/ru.ron`, `ui/lang/en.ron` — по файлу на язык, имя файла и есть код языка
+//! `ui/lang/ru.rlang`, `ui/lang/en.rlang` (старые `.ron` тоже читаются) — по файлу на язык, имя файла и есть код языка
 //! (тот же, что в `.when(lang: en)`):
 //!
 //! ```text
@@ -51,20 +51,47 @@ struct LangFile {
     texts: BTreeMap<String, String>,
 }
 
+/// Расширение файла языка: `ui/lang/ru.rlang`. Старые `ru.ron` читаются, как раньше.
+pub const LANG_EXT: &str = "rlang";
+
+/// Файлы языков в папке `dir`: код языка (имя файла) и путь, по имени. Есть и
+/// `ru.rlang`, и старый `ru.ron` — берётся `.rlang`.
+pub fn lang_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let mut out: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        let Some(ext) = p.extension().and_then(|x| x.to_str()) else {
+            continue;
+        };
+        if ext != LANG_EXT && ext != "ron" {
+            continue;
+        }
+        let Some(code) = p.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let newer = out
+            .get(&code)
+            .is_some_and(|q| q.extension().is_some_and(|x| x == LANG_EXT));
+        if !newer {
+            out.insert(code, p);
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
 impl Texts {
-    /// Читает все `*.ron` из папки `dir` (обычно `ui/lang`). Главный язык — `main`, если
+    /// Читает все языки из папки `dir` (обычно `ui/lang`, см. [`lang_files`]). Главный язык — `main`, если
     /// такой файл есть, иначе первый по имени.
     pub fn load(dir: &Path, main: &str) -> Result<Self, UiError> {
         let folder = dir.file_name().map_or_else(
             || dir.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        let mut found: Vec<PathBuf> = lang_files(dir)
             .map_err(|e| file_error(&folder, &format!("папку не прочитать: {e}")))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "ron"))
+            .into_iter()
+            .map(|(_, p)| p)
             .collect();
-        found.sort();
         if let Some(i) = found
             .iter()
             .position(|p| p.file_stem().is_some_and(|s| s == main))
@@ -78,7 +105,11 @@ impl Texts {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let name = format!("{folder}/{code}.ron");
+            let ext = p
+                .extension()
+                .map(|x| x.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name = format!("{folder}/{code}.{ext}");
             let src = std::fs::read_to_string(&p)
                 .map_err(|e| file_error(&name, &format!("файл не прочитать: {e}")))?;
             texts.add(&code, &src, &name)?;
@@ -282,6 +313,30 @@ fn file_error(file: &str, message: &str) -> UiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_lang_files_win_over_old_ones() {
+        let dir = std::env::temp_dir().join(format!("reyvec-rlang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, word: &str| {
+            let text = format!(r#"(name: "{word}", texts: {{ "a": "{word}" }})"#);
+            std::fs::write(dir.join(name), text).unwrap();
+        };
+        file("ru.rlang", "Новый");
+        file("ru.ron", "Старый");
+        file("en.ron", "Old");
+        file("notes.txt", "-");
+        let codes: Vec<_> = lang_files(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|(c, p)| format!("{c}:{}", p.extension().unwrap().to_string_lossy()))
+            .collect();
+        assert_eq!(codes, ["en:ron", "ru:rlang"]);
+        let t = Texts::load(&dir, "ru").unwrap();
+        assert_eq!(t.files.len(), 2);
+        assert!(t.files[0].ends_with("ru.rlang"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     impl Texts {
         fn word(&self, lang: &str, key: &str, pos: Pos) -> Result<String, UiError> {
