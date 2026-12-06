@@ -66,6 +66,7 @@ mod quick;
 mod quick_more;
 mod sample;
 mod shots;
+mod signs;
 mod style;
 mod style_card;
 mod styles;

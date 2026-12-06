@@ -36,6 +36,8 @@ pub(crate) struct RuiText {
     pub(crate) disk: crate::editor::disk_watch::DiskWatch,
     /// Открытая быстрая панель (И.14б).
     pub(crate) quick: Option<Quick>,
+    /// Слово под мышью для подсказки (раунд 6, п. 4): где оно и с какого времени.
+    pub(crate) sign: Option<(std::ops::Range<usize>, Instant)>,
 }
 
 impl RuiText {
@@ -51,6 +53,7 @@ impl RuiText {
             jump: None,
             disk: Default::default(),
             quick: None,
+            sign: None,
         })
     }
 
@@ -173,6 +176,7 @@ impl RuiText {
         }
         let mut open: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
         let mut hint: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
+        let mut sign: Option<(std::ops::Range<usize>, super::signs::Sign, Rect)> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             scroll.show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -251,6 +255,28 @@ impl RuiText {
                             open = Some((r, Value::Color(c), quick::below(sq)));
                         }
                     }
+                    // Слово под мышью — подсказка «как пишется».
+                    if let Some(pos) = out.response.hover_pos() {
+                        let c = out.galley.cursor_from_pos(pos - origin);
+                        let byte = self
+                            .text
+                            .char_indices()
+                            .nth(c.index.0)
+                            .map_or(self.text.len(), |(b, _)| b);
+                        // Курсор встаёт и за половиной буквы: проверить и букву левее.
+                        let found = super::signs::sign_at(&self.text, byte).or_else(|| {
+                            let prev = self.text[..byte].char_indices().last()?.0;
+                            super::signs::sign_at(&self.text, prev)
+                        });
+                        if let Some((r, s)) = found {
+                            let a = at_char(self.text[..r.start].chars().count());
+                            let b = at_char(self.text[..r.end].chars().count());
+                            let word = Rect::from_min_max(a.min, pos2(b.left(), a.bottom()));
+                            if word.contains(pos) {
+                                sign = Some((r, s, word));
+                            }
+                        }
+                    }
                     // Ctrl+щелчок или Ctrl+Пробел на значении.
                     if (out.response.clicked() && ctrl || ctrl_space)
                         && let Some(c) = out.cursor_range
@@ -326,6 +352,7 @@ impl RuiText {
             self.insert_hint(ui);
         }
         self.quick_panel(ui);
+        self.sign_card(ui, sign);
         if self.edited.is_some() {
             ui.ctx().request_repaint_after(CHECK_AFTER);
         }
@@ -358,6 +385,55 @@ impl RuiText {
         {
             self.jump = Some(*line);
         }
+    }
+}
+
+impl RuiText {
+    /// Карточка подсказки у слова под мышью: после [`super::signs::SIGN_AFTER`] или сразу с
+    /// Alt; не поверх открытой быстрой панели.
+    fn sign_card(
+        &mut self,
+        ui: &Ui,
+        sign: Option<(std::ops::Range<usize>, super::signs::Sign, Rect)>,
+    ) {
+        let Some((range, s, word)) = sign else {
+            self.sign = None;
+            return;
+        };
+        let since = match &self.sign {
+            Some((r, t)) if *r == range => *t,
+            _ => {
+                let now = Instant::now();
+                self.sign = Some((range, now));
+                now
+            }
+        };
+        let alt = ui.input(|i| i.modifiers.alt);
+        let wait = super::signs::SIGN_AFTER.saturating_sub(since.elapsed());
+        if self.quick.is_some() || ui.ctx().dragged_id().is_some() {
+            return;
+        }
+        if !alt && !wait.is_zero() {
+            ui.ctx().request_repaint_after(wait);
+            return;
+        }
+        egui::Area::new(self.id().with("sign"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(pos2(word.left(), word.bottom() + 4.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(460.0);
+                    ui.label(
+                        RichText::new(s.head)
+                            .font(FontId::monospace(FONT - 1.0))
+                            .color(Color32::from_rgb(97, 175, 239)),
+                    );
+                    if !s.about.is_empty() {
+                        ui.label(RichText::new(s.about).color(TEXT_DIM));
+                    }
+                });
+            });
     }
 }
 
