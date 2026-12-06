@@ -37,6 +37,7 @@ mod keys;
 mod look;
 mod many;
 mod marks;
+mod migrate;
 mod nav;
 mod ops;
 mod player;
@@ -241,6 +242,8 @@ pub(crate) struct Explorer {
     /// Окно «Конвертировать…» (Э.6) и идущая конвертация.
     converting: Option<convert_ui::Converting>,
     converting_job: Option<convert_ui::ConvertJob>,
+    /// Окно «Скопировать в другой проект» (А.10).
+    migrating: Option<migrate::Migrating>,
     /// Сведения о звуке или картинке выбранного: для какого файла и что прочитано.
     about: Option<(PathBuf, Option<String>)>,
     out: Vec<Out>,
@@ -320,6 +323,7 @@ impl Explorer {
             naming: None,
             converting: None,
             converting_job: None,
+            migrating: None,
             about: None,
             out: Vec::new(),
             busy_now: (None, false),
@@ -495,6 +499,7 @@ impl Explorer {
         self.erase_dialog(&ctx);
         self.labels_dialog(&ctx);
         self.convert_dialog(&ctx);
+        self.migrate_dialog(&ctx);
         self.check_dialog(&ctx);
         self.look_window(&ctx);
         self.many_dialog(&ctx);

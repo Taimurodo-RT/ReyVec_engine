@@ -82,6 +82,12 @@ impl Index {
     }
 }
 
+/// Файл — текст, в котором бывают ссылки на другие файлы (сцена, экран, скрипт…).
+pub(crate) fn is_ref_text(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|x| EXTS.iter().any(|e| x.eq_ignore_ascii_case(e)))
+}
+
 /// Тексты проекта, где ищутся ссылки.
 pub(crate) fn texts(project: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
