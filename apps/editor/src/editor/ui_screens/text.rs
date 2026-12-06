@@ -76,6 +76,16 @@ impl RuiText {
         if let Some(t) = self.disk.poll(&self.path, &self.written, dirty) {
             self.take(t);
         }
+        self.mine_on_disk();
+    }
+
+    /// На диске уже ровно наш текст (его только что записала эта же вкладка, а
+    /// «записано» ещё не отмечено): это не чужая правка, плашка не нужна.
+    pub(crate) fn mine_on_disk(&mut self) {
+        if self.disk.other.as_ref() == Some(&self.text) {
+            self.written = self.text.clone();
+            self.disk.other = None;
+        }
     }
 
     fn take(&mut self, t: String) {
@@ -571,6 +581,29 @@ pub(crate) fn error_line(e: &reyvec_ui::UiError) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ложная плашка с ПК Романа: вкладка записала свой же текст, перечиталась и
+    /// заглянула в файл раньше, чем отметила «записано», — это не чужая правка.
+    #[test]
+    fn own_write_is_not_a_change_from_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("reyvec-rui-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.rui");
+        std::fs::write(&file, "old").unwrap();
+        let mut t = RuiText::open(&file).unwrap();
+        t.text = "new".into();
+        std::fs::write(&file, "new").unwrap();
+        t.disk.check(&file, &t.written, t.dirty());
+        assert!(t.disk.other.is_some(), "так плашка и появлялась");
+        t.mine_on_disk();
+        assert!(t.disk.other.is_none() && !t.dirty());
+        // Чужая правка по-прежнему видна.
+        t.text = "mine".into();
+        std::fs::write(&file, "theirs").unwrap();
+        t.follow_file();
+        assert_eq!(t.disk.other.as_deref(), Some("theirs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn rui_text_is_coloured_without_gaps() {

@@ -40,12 +40,16 @@ impl UiScreens {
             Some(t) => {
                 let mut text_rect = text_rect;
                 if t.disk.other.is_some() {
-                    // Файл поменяли в другом месте, а здесь незаписанный текст.
-                    let strip = Rect::from_min_size(text_rect.min, vec2(text_rect.width(), 44.0));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
-                        t.disk_banner(ui);
-                    });
-                    text_rect.min.y = strip.bottom();
+                    // Файл поменяли в другом месте, а здесь незаписанный текст. Высота —
+                    // сколько заняла плашка: в узком окне кнопки уходят на вторую строку.
+                    let room = Rect::from_min_size(text_rect.min, vec2(text_rect.width(), 160.0));
+                    let used = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                            t.disk_banner(ui);
+                        })
+                        .response
+                        .rect;
+                    text_rect.min.y = used.bottom().max(text_rect.min.y);
                 }
                 t.draw(ui, text_rect);
             }
@@ -96,6 +100,9 @@ impl UiScreens {
                     if let Some(t) = self.text.as_mut() {
                         t.written = text;
                         t.error = None;
+                        // Запись перечитала вкладку, а та заглянула в файл раньше, чем
+                        // здесь отметили «записано», — своя запись не чужая правка.
+                        t.mine_on_disk();
                     }
                 }
                 Err(e) => {
