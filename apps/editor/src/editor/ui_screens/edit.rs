@@ -79,12 +79,17 @@ pub(super) fn find_at(s: &UiScreen, line: u32, column: u32) -> Option<Vec<usize>
 pub(super) fn op_label(op: &Op) -> &'static str {
     match op {
         Op::Insert(..) => "новый блок",
-        Op::Move(..) => "перенос блока",
+        Op::Move(..) | Op::MoveFree(..) => "перенос блока",
         Op::Remove(_) => "удаление блока",
         Op::Duplicate(_) => "копия блока",
         Op::Rename(..) => "имя блока",
         Op::NewScreen => "новый экран",
     }
+}
+
+/// Аргументы `.free(x, y)`: целые пиксели экрана 1920×1080.
+pub(super) fn free_args(x: f32, y: f32) -> String {
+    format!("{}, {}", x.round(), y.round())
 }
 
 /// Подпись шага отмены для правки выбранного блока.
@@ -123,6 +128,16 @@ impl UiScreens {
                 Op::Move(from, place) => match pos_of(from) {
                     Some((l, c)) => self.with_src(|src| {
                         reyvec_ui::edit::move_block(src, l, c, *place)
+                            .map(|p| (p.text, Some((p.line, p.column))))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
+                Op::MoveFree(from, place, [x, y]) => match pos_of(from) {
+                    Some((l, c)) => self.with_src(|src| {
+                        // Свойство дописывается в сам блок, начало блока не сдвигается.
+                        let set =
+                            reyvec_ui::edit::set_modifier(src, l, c, "free", &free_args(*x, *y))?;
+                        reyvec_ui::edit::move_block(&set, l, c, *place)
                             .map(|p| (p.text, Some((p.line, p.column))))
                     }),
                     None => Err("блок из другого файла: его правят там".into()),

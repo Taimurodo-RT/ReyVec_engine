@@ -194,6 +194,9 @@ enum Dragged {
 enum Op {
     Insert(Place, String),
     Move(Vec<usize>, Place),
+    /// Свободный блок, брошенный с Ctrl в другой контейнер (круг 6): переносится туда, и
+    /// его `.free` — новые x, y от угла нового родителя (блок остаётся на месте экрана).
+    MoveFree(Vec<usize>, Place, [f32; 2]),
     Remove(Vec<usize>),
     Duplicate(Vec<usize>),
     /// Имя блока (`.id`); пустое — убрать.
@@ -338,6 +341,9 @@ struct Open {
     lens_to: Option<lens::Lens>,
     lens_for: Option<Instant>,
     ppp: f32,
+    /// Свободный блок тянут мышью (круг 6): какой, его `.free` в начале и сдвиг мыши
+    /// (пиксели экрана) в прошлом кадре.
+    free_drag: Option<(Vec<usize>, [f32; 2], egui::Vec2)>,
 }
 
 /// Ручка рамки, которую тянут: какая и что было в начале (пиксели окна).

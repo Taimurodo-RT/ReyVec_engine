@@ -649,6 +649,106 @@ mod tests {
         bot.settle();
     }
 
+    /// Свободные блоки мышью (круг 6, Роман 2026-12-06): «Положение → Свободно» оставляет
+    /// блок на месте; тащится он куда угодно; с Ctrl ложится в контейнер под мышью и
+    /// остаётся на том же месте экрана; «По раскладке» — обратно в столбец.
+    #[test]
+    fn free_blocks_with_the_mouse() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-free-bot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let a = dir.join("ui/a.rui");
+        std::fs::write(
+            &a,
+            "screen Main {\n    Row {\n        Column {\n            Text(\"Один\")\n            Text(\"Метка\")\n        }\n        .size(600, 300)\n        Column {\n            Text(\"Два\")\n        }\n        .size(600, 300)\n    }\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text «Метка»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        let read = || std::fs::read_to_string(&a).unwrap();
+        let free_of = |t: &str| -> [f32; 2] {
+            let i = t.find(".free(").expect("есть .free");
+            let rest = &t[i + 6..];
+            let inner = &rest[..rest.find(')').unwrap()];
+            let v: Vec<f32> = inner
+                .split(',')
+                .map(|x| x.trim().parse().unwrap())
+                .collect();
+            [v[0], v[1]]
+        };
+        bot.select_ui("Text «Метка»");
+        let rect_of = |bot: &Bot, p: &[usize]| {
+            let open = bot.ui.ui_screens().open.as_ref().unwrap();
+            let s = open.screen.as_ref().unwrap();
+            let view = bot.ui.viewport().unwrap();
+            let (r, ppp) = open.lens.virtual_view(view, open.ppp);
+            let b = s.block_rect(p).unwrap();
+            egui::Rect::from_min_max(
+                pos2(r.min.x + b[0] / ppp, r.min.y + b[1] / ppp),
+                pos2(r.min.x + b[2] / ppp, r.min.y + b[3] / ppp),
+            )
+        };
+        let before = rect_of(&bot, &[0, 0, 1]);
+        bot.choose("По раскладке", "Свободно");
+        let t = read();
+        assert!(t.contains(".free("), "{t}");
+        // Блок остался, где стоял.
+        let now = rect_of(&bot, &[0, 0, 1]);
+        assert!(
+            (now.min - before.min).length() < 1.0,
+            "{before:?} → {now:?}"
+        );
+        // Тащим вправо и вниз — блок едет, раскладка столбца не меняется.
+        let start = free_of(&t);
+        let k = {
+            let open = bot.ui.ui_screens().open.as_ref().unwrap();
+            1080.0 / screen_height(open.screen.as_ref().unwrap()) * open.ppp
+        };
+        bot.drag(now.center(), now.center() + vec2(50.0, 30.0));
+        let t = read();
+        let moved = free_of(&t);
+        assert!(
+            (moved[0] - start[0] - 50.0 * k).abs() <= 1.0,
+            "{start:?} → {moved:?} k {k}"
+        );
+        assert!(
+            (moved[1] - start[1] - 30.0 * k).abs() <= 1.0,
+            "{start:?} → {moved:?}"
+        );
+        // С Ctrl — во второй столбец, на том же месте экрана.
+        let before = rect_of(&bot, &[0, 0, 1]);
+        let into = rect_of(&bot, &[0, 1]).center();
+        bot.drag_with(before.center(), into, egui::Modifiers::COMMAND);
+        let t = read();
+        let second = t.find("Text(\"Два\")").unwrap();
+        let label = t.find("Text(\"Метка\")").unwrap();
+        assert!(label > second, "Метка во втором столбце: {t}");
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        let s = open.screen.as_ref().unwrap();
+        let path = (0..2)
+            .flat_map(|i| (0..3).map(move |j| vec![0, i, j]))
+            .find(|p| s.element(p).is_some_and(|e| e.placement.free.is_some()))
+            .expect("свободный блок");
+        assert_eq!(path[1], 1);
+        let after = rect_of(&bot, &path);
+        let want = before.min + (into - before.center());
+        assert!((after.min - want).length() < 2.0, "{want:?} → {after:?}");
+        // «По раскладке» — без .free.
+        bot.select_ui("Text «Метка»");
+        bot.choose("Свободно", "По раскладке");
+        assert!(!read().contains(".free("), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.13и мышкой: Shift-выбор в дереве, выравнивание обоих, копия в другой файл
     /// (Ctrl+C, Ctrl+V), удаление обоих одним шагом и отмена.
     #[test]

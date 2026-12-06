@@ -891,13 +891,28 @@ impl UiScreens {
         }
         // Блок тащат с экрана; бросают на блок (внутрь столбца, перед или после) или на
         // пустое место (в конец экрана).
+        // Блок — тот, где нажали, а не где мышь, когда сдвиг стал перетаскиванием.
         if response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(p) = response
-                .interact_pointer_pos()
+            && let Some(p) = ui
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos())
                 .and_then(pick)
                 .map(|p| own_block(screen, p))
         {
-            response.dnd_set_drag_payload(Dragged::Block(p));
+            // Свободный блок (`.free`, круг 6) тащится куда угодно; с Ctrl — бросается
+            // внутрь контейнера под мышью. Остальные — как раньше, в раскладку.
+            match screen
+                .element(&p)
+                .filter(|e| e.pos.file == 0)
+                .and_then(|e| e.placement.free)
+            {
+                Some(xy) => {
+                    open.selected = Some(p.clone());
+                    open.also.clear();
+                    open.free_drag = Some((p, xy, egui::Vec2::ZERO));
+                }
+                None => response.dnd_set_drag_payload(Dragged::Block(p)),
+            }
         }
         let pointer = ui.ctx().pointer_latest_pos();
         let drop_at = |p: egui::Pos2| -> Option<(Place, Rect, Zone)> {
@@ -1008,6 +1023,60 @@ impl UiScreens {
                 );
                 frame_edit = done.map(|e| (e, el.pos));
                 frame_now = now.map(|e| (e, el.pos));
+            }
+        }
+        // Свободный блок едет за мышью (показом, файл пишется, когда отпустят); с Ctrl
+        // синяя черта показывает, в какой контейнер он ляжет.
+        if let Some((path, from, last)) = open.free_drag.clone()
+            && let Some(el) = screen.element(&path)
+            && let Some(block) = screen.block_rect(&path)
+        {
+            let k = 1080.0 / screen_height(screen);
+            // В кадре, где отпустили, начала нажатия уже нет: тогда — прошлый сдвиг.
+            let moved = ui
+                .input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos()))
+                .map_or(last, |(a, b)| (b - a) * ppp);
+            if let Some(d) = open.free_drag.as_mut() {
+                d.2 = moved;
+            }
+            let xy = [from[0] + moved.x * k, from[1] + moved.y * k];
+            let ctrl = ui.input(|i| i.modifiers.command);
+            let target = pointer.filter(|_| ctrl).and_then(|p| {
+                let t = screen.block_at(to_px(p)).map(|t| own_block(screen, t))?;
+                if t.is_empty() || t.starts_with(&path) {
+                    return None;
+                }
+                let tel = screen.element(&t)?;
+                let r = to_rect(screen.block_rect(&t)?);
+                let z = zone(r, p.y, is_container(tel));
+                let parent = if z == Zone::Inside {
+                    t.clone()
+                } else {
+                    t[..t.len() - 1].to_vec()
+                };
+                let pr = screen.block_rect(&parent)?;
+                let at = [
+                    (block[0] + moved.x - pr[0]) * k,
+                    (block[1] + moved.y - pr[1]) * k,
+                ];
+                Some((z.place(tel), r, z, at))
+            });
+            if let Some((_, r, z, _)) = target {
+                mark(&painter, r, z);
+            }
+            if response.drag_stopped() {
+                open.free_drag = None;
+                match target {
+                    Some((place, _, _, at)) => ops.push(Op::MoveFree(path, place, at)),
+                    None => {
+                        frame_edit =
+                            Some((vec![Edit::Set("free", free_args(xy[0], xy[1]))], el.pos));
+                    }
+                }
+            } else if response.dragged() {
+                frame_now = Some((vec![Edit::Set("free", free_args(xy[0], xy[1]))], el.pos));
+            } else {
+                open.free_drag = None;
             }
         }
         if let Some(e) = &open.error {

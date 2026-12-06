@@ -3695,6 +3695,21 @@ fn build(
         }
         None => {}
     }
+    // Свободный блок (`.free`, круг 6) не занимает места среди соседей и стоит на x, y от
+    // угла родителя. В стопке и сетке тоже: клетка ему не нужна.
+    if let Some([x, y]) = p.free {
+        style.position = taffy::Position::Absolute;
+        style.inset = Rect {
+            left: LengthPercentageAuto::length(x),
+            top: LengthPercentageAuto::length(y),
+            right: LengthPercentageAuto::auto(),
+            bottom: LengthPercentageAuto::auto(),
+        };
+        style.justify_self = None;
+        style.align_self = None;
+        style.grid_row = Line::default();
+        style.grid_column = Line::default();
+    }
     // Блок над предметом мира (И.9) не занимает места среди соседей: его ставит точка.
     if el.follow.is_some() {
         style.position = taffy::Position::Absolute;
@@ -3804,6 +3819,45 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
             .collect()
+    }
+
+    /// `.free(x, y)` (круг 6): блок вне раскладки на x, y от угла родителя; соседи
+    /// стоят, будто его нет; с окном другого размера всё растёт вместе, как `.size`.
+    #[test]
+    fn free_block_stands_from_parent_corner() {
+        let src = r##"screen A {
+            Column {
+                Rect().size(100, 50).background(#FF0000)
+                Rect().size(20, 20).background(#00FF00).free(x: 30, y: 200)
+                Rect().size(100, 50).background(#0000FF)
+            }.padding(10).free(400, 100)
+        }"##;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let at = |ui: &mut UiScreen, size: [f32; 2]| {
+            let d = ui.draw(size);
+            let mut b: Vec<[f32; 4]> = blocks(d).iter().map(|q| q.rect).collect();
+            b.sort_by(|a, c| a[1].total_cmp(&c[1]).then(a[0].total_cmp(&c[0])));
+            b
+        };
+        let full = at(&mut ui, [1920.0, 1080.0]);
+        // Столбец на 400, 100 от угла экрана; красный и синий — подряд (зелёный не
+        // занимает места); зелёный — на 30, 200 от угла столбца.
+        assert_eq!(full[0], [410.0, 110.0, 510.0, 160.0]);
+        assert_eq!(full[1], [410.0, 160.0, 510.0, 210.0]);
+        assert_eq!(full[2], [430.0, 300.0, 450.0, 320.0]);
+        // Окно вдвое больше — всё вдвое дальше и больше, блок не уезжает.
+        let big = at(&mut ui, [3840.0, 2160.0]);
+        for (a, b) in full.iter().zip(&big) {
+            for k in 0..4 {
+                assert!((a[k] * 2.0 - b[k]).abs() < 0.01, "{full:?} {big:?}");
+            }
+        }
+        let Err(e) = UiScreen::parse("screen A { Text(\"!\").follow(game.boss).free(1, 2) }")
+        else {
+            panic!(".free и .follow вместе разобрались");
+        };
+        assert!(e.to_string().contains(".free и .follow"), "{e}");
+        assert!(UiScreen::parse("screen A { }.free(1, 2)").is_err());
     }
 
     #[test]
