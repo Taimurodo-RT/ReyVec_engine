@@ -29,7 +29,13 @@ fn texture(ctx: &egui::Context, name: &str, px: u32, weight: f32) -> Option<Text
     if let Some(t) = map.get(&key) {
         return Some(t.clone());
     }
-    let svg = reyvec_icons::svg(name, weight, "#FFFFFF")?;
+    // `ph:имя` — Phosphor с полки движка (И.14в2б): для поиска значков игры.
+    let svg = match reyvec_icons::phosphor::bare(name) {
+        Some(bare) => {
+            reyvec_icons::phosphor::svg(reyvec_files::engine_root(), bare, "regular", "#FFFFFF")?
+        }
+        None => reyvec_icons::svg(name, weight, "#FFFFFF")?,
+    };
     let vector = reyvec_ui::image::UiVector::parse(svg.as_bytes()).ok()?;
     let img = vector.raster(px, px);
     let color = egui::ColorImage::from_rgba_unmultiplied(
@@ -47,7 +53,10 @@ fn texture(ctx: &egui::Context, name: &str, px: u32, weight: f32) -> Option<Text
 
 /// Значок `name` стороной `size` с серединой в `c`, цветом `color`.
 pub(crate) fn paint_sized(p: &egui::Painter, c: Pos2, size: f32, name: &str, color: Color32) {
-    debug_assert!(reyvec_icons::has(name), "нет значка «{name}» в Lucide");
+    debug_assert!(
+        reyvec_icons::has(name) || name.starts_with(reyvec_icons::phosphor::PREFIX),
+        "нет значка «{name}» в Lucide"
+    );
     let ctx = p.ctx();
     let ppp = ctx.pixels_per_point();
     let px = (size * ppp).round().max(1.0) as u32;

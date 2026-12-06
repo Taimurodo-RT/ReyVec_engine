@@ -306,11 +306,15 @@ pub struct IconSpec {
 }
 
 /// Толщина линий значка Lucide по словам, как у весов Phosphor.
+/// `fill` и `duotone` — веса только Phosphor (залитый и двухцветный); у Lucide вместо
+/// них обычная толщина.
 pub const WEIGHTS: &[(&str, f32)] = &[
     ("thin", 1.0),
     ("light", 1.5),
     ("regular", 2.0),
     ("bold", 2.5),
+    ("fill", 10.0),
+    ("duotone", 11.0),
 ];
 
 /// Элемент экрана.
@@ -1090,13 +1094,11 @@ fn icon_name(arg: &Arg) -> Result<String, UiError> {
     let Value::Text(t) = &arg.value else {
         return Err(meaning(arg.pos, help));
     };
-    if t.starts_with("ph:") {
-        return Err(meaning(
-            arg.pos,
-            "значки Phosphor (ph:…) подключим следующим шагом; пока — Lucide и свои файлы ui/icons/имя.svg",
-        ));
-    }
-    let name = t.strip_prefix("lucide:").unwrap_or(t);
+    // Phosphor (И.14в2б) — с приставкой `ph:`, она остаётся в имени.
+    let (set, name) = match t.strip_prefix("ph:") {
+        Some(n) => ("ph:", n),
+        None => ("", t.strip_prefix("lucide:").unwrap_or(t)),
+    };
     if name.is_empty()
         || !name
             .chars()
@@ -1104,7 +1106,7 @@ fn icon_name(arg: &Arg) -> Result<String, UiError> {
     {
         return Err(meaning(arg.pos, help));
     }
-    Ok(name.to_owned())
+    Ok(format!("{set}{name}"))
 }
 
 fn container_args(node: &Node, p: &mut Placement) -> Result<(), UiError> {

@@ -626,11 +626,25 @@ fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
         .iter()
         .filter(|n| n.contains(&q))
         .map(|n| (n.clone(), true));
-    let lucide = reyvec_icons::search(&q, ICON_RESULTS)
-        .into_iter()
-        .filter(|n| !i.own.iter().any(|o| o == n))
-        .map(|n| (n.to_owned(), false));
-    own.chain(lucide).take(ICON_RESULTS).collect()
+    // Набор — как у значка сейчас; `ph:` в начале поиска переключает на Phosphor.
+    let ph = reyvec_icons::phosphor::PREFIX;
+    let phosphor = q.starts_with(ph) || (q.is_empty() && i.name.starts_with(ph));
+    let set: Vec<String> = if phosphor {
+        let q = q.strip_prefix(ph).unwrap_or(&q);
+        reyvec_icons::phosphor::search(reyvec_files::engine_root(), q, ICON_RESULTS)
+            .into_iter()
+            .map(|n| format!("{ph}{n}"))
+            .collect()
+    } else {
+        reyvec_icons::search(&q, ICON_RESULTS)
+            .into_iter()
+            .filter(|n| !i.own.iter().any(|o| o == n))
+            .map(str::to_owned)
+            .collect()
+    };
+    own.chain(set.into_iter().map(|n| (n, false)))
+        .take(ICON_RESULTS)
+        .collect()
 }
 
 /// Папка `ui/` проекта, где лежит файл `path` (ближайшая вверх).
@@ -1347,7 +1361,7 @@ impl Quick {
                         Value::Icon(i) => {
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut i.query)
-                                    .hint_text("Поиск: sword, heart, settings…")
+                                    .hint_text("Поиск: sword, heart; ph:sword — Phosphor")
                                     .desired_width(240.0),
                             );
                             r.widget_info(|| {
@@ -1622,6 +1636,9 @@ mod tests {
         let found = icon_results(&i);
         assert_eq!(found[0], ("sword-gold".to_owned(), true), "свои — первыми");
         assert!(found.iter().any(|(n, own)| n == "sword" && !own));
+        // «ph:» — поиск по Phosphor с полки движка.
+        i.query = "ph:dagger".into();
+        assert!(icon_results(&i).iter().any(|(n, _)| n == "ph:sword"));
         i.name = "sword".into();
         assert_eq!(write(&Value::Icon(i)), "\"sword\"");
         let _ = std::fs::remove_dir_all(&dir);
