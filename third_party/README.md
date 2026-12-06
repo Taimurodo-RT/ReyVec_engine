@@ -35,3 +35,5 @@ Apache-2.0) и удалены `Cargo.lock` пакетов.
 | Где | Что это | Версия | Откуда | Лицензия |
 | --- | --- | --- | --- | --- |
 | `crates/reyvec-icons/lucide` | значки Lucide (И.14в): `icons.txt`, `tags.txt` | 1.88.0 | npm `lucide-static` | ISC (часть значков из Feather — MIT), `lucide/LICENSE` |
+| `crates/reyvec-app/assets/fonts` | шрифты окон: Inter (обычный и полужирный), JetBrains Mono, Noto Sans Symbols 2, Noto Emoji; таблица и откуда — в `README.md` той папки | Inter 4.0, JetBrains Mono 2.304, Symbols 2 2.008, Emoji 3.006 | github.com/rsms/inter, Debian, Google Fonts | SIL OFL 1.1 (JetBrains Mono этой сборки — Apache-2.0), тексты `OFL-*.txt` рядом |
+| `ui/fonts/NotoSansJP-ui.ttf` | урезанный Noto Sans JP для японского в игре | — | Google Fonts | SIL OFL 1.1, `ui/fonts/OFL-NotoSansJP.txt` |
