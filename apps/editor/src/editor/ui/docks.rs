@@ -7,7 +7,7 @@
 //! слева, справа и снизу от сцены. Сцена — тоже вкладка, но без строки вкладок.
 
 use egui::{Color32, CornerRadius, Id, Margin, Stroke, Ui};
-use egui_dock::{DockState, NodeIndex, Style, TabStyle, TabViewer, Tree};
+use egui_dock::{DockState, Node, NodeIndex, Style, TabStyle, TabViewer, Tree};
 
 use super::super::layout::{Side, Tab, Workspace};
 use super::super::theme::*;
@@ -161,6 +161,58 @@ pub(crate) fn tidy(dock: &mut DockState<Pane>) {
             leaf.tab_bar_hidden = leaf.tabs.len() == 1;
         }
     }
+}
+
+/// В поддереве `node` есть окно сцены.
+fn has_scene(tree: &Tree<Pane>, node: NodeIndex) -> bool {
+    if node.0 >= tree.len() {
+        return false;
+    }
+    match &tree[node] {
+        Node::Leaf(leaf) => leaf.tabs.contains(&Pane::Scene),
+        Node::Horizontal(_) | Node::Vertical(_) => {
+            has_scene(tree, node.left()) || has_scene(tree, node.right())
+        }
+        Node::Empty => false,
+    }
+}
+
+/// Вкладку отпустили у края сцены — `egui_dock` делит место пополам, и боковая панель
+/// выходит в полэкрана. Новое деление (доля ровно 0.5, у старых своя) между сценой и
+/// панелью получает прежний размер панели: слева 280, справа 320, сверху и снизу 220
+/// точек. Деления внутри области панелей не трогаем. `true` — что-то поправили.
+pub(crate) fn fit_new(dock: &mut DockState<Pane>) -> bool {
+    let tree = dock.main_surface_mut();
+    let mut changed = false;
+    for i in 0..tree.len() {
+        let node = NodeIndex(i);
+        let (split, horizontal) = match &tree[node] {
+            Node::Horizontal(s) => (s, true),
+            Node::Vertical(s) => (s, false),
+            _ => continue,
+        };
+        let rect = split.rect;
+        if split.fraction != 0.5 || !rect.is_finite() || rect.area() <= 0.0 {
+            continue;
+        }
+        let (first, second) = (has_scene(tree, node.left()), has_scene(tree, node.right()));
+        if first == second {
+            continue;
+        }
+        let (whole, panel) = if horizontal {
+            let panel = if second { LEFT_WIDTH } else { RIGHT_WIDTH };
+            (rect.width(), panel)
+        } else {
+            (rect.height(), BOTTOM_HEIGHT)
+        };
+        let part = (panel / whole).clamp(0.1, 0.5);
+        let fraction = if second { part } else { 1.0 - part };
+        if let Node::Horizontal(s) | Node::Vertical(s) = &mut tree[node] {
+            s.fraction = fraction;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Стиль `egui_dock` из цветов `theme.rs`: как прежние панели.

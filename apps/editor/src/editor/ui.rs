@@ -1781,16 +1781,18 @@ impl EditorUi {
             if let Some((tab, was_active)) = panes.clicked {
                 docks::clicked(&mut dock, tab, was_active);
             }
-            // Кнопки вкладки с панелями («Интерфейс»: «Открыть», «Создать»…) — справа в
-            // строке вкладок её области, левее стрелки «свернуть».
+            if docks::fit_new(&mut dock) {
+                ui.ctx().request_repaint();
+            }
+            // Кнопки вкладки с панелями («Интерфейс»: «Открыть», «Создать»…) — у правого
+            // края строки вкладок её области.
             if let Some(tool) = self.tool_mut(ws.name) {
                 for (_, leaf) in dock.iter_leaves() {
                     let Some(docks::Pane::Tab(tab)) = leaf.tabs.get(leaf.active.0).copied() else {
                         continue;
                     };
                     let r = leaf.rect;
-                    let strip =
-                        Rect::from_min_max(r.min, pos2(r.max.x - TAB_HEIGHT, r.min.y + TAB_HEIGHT));
+                    let strip = Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + TAB_HEIGHT));
                     if !leaf.tab_bar_hidden && strip.width() > 0.0 {
                         tool.panel_header(ui, tab, strip);
                     }
@@ -3094,6 +3096,60 @@ mod tests {
         step(&mut ui, vec![press(to, false)]);
         step(&mut ui, Vec::new());
         assert_eq!(leaf_of(&ui, Tab::Console), leaf_of(&ui, Tab::Hierarchy));
+    }
+
+    /// Роман (2026-12-06): панель, брошенная у края сцены, выходила в полэкрана. Теперь
+    /// она встаёт прежней ширины — справа 320 точек.
+    #[test]
+    fn panel_dropped_by_the_scene_keeps_its_width() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let info = info(Some(&file), PlayState::Edit);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let w = ui.workspace;
+        let from = tab_center(&ctx, &mut ui, &info, "Консоль");
+        let scene = ui.viewport().unwrap();
+        // Кнопка «вправо» в знаке посередине сцены (`OverlayType::Widgets`): кнопка до
+        // 100 точек, между кнопками отступ значков.
+        let to = scene.center() + vec2(100.0 + ctx.global_style().spacing.icon_spacing, 0.0);
+        let press = |at: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut t = 0.0;
+        let mut step = |ui: &mut EditorUi, events: Vec<egui::Event>| {
+            t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &info));
+            out.textures_delta.clear();
+        };
+        step(&mut ui, vec![egui::Event::PointerMoved(from)]);
+        step(&mut ui, vec![press(from, true)]);
+        for k in 1..=20 {
+            let at = from + (to - from) * (k as f32 / 20.0);
+            step(&mut ui, vec![egui::Event::PointerMoved(at)]);
+        }
+        step(&mut ui, vec![press(to, false)]);
+        for _ in 0..3 {
+            step(&mut ui, Vec::new());
+        }
+        let path = ui.docks[w]
+            .find_tab(&docks::Pane::Tab(Tab::Console))
+            .unwrap();
+        let leaf = ui.docks[w].main_surface()[path.node].get_leaf().unwrap();
+        let width = leaf.rect.width();
+        assert!(
+            (width - RIGHT_WIDTH).abs() < 30.0,
+            "ширина панели {width}, а не {RIGHT_WIDTH}"
+        );
     }
 
     /// Роман (2026-12-01): с открытым 3D-уровнем «Интерфейс» показывал уровень и писал
