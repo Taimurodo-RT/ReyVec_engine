@@ -212,7 +212,8 @@ impl RuiText {
                             .char_indices()
                             .nth(ci)
                             .map_or(self.text.len(), |(b, _)| b);
-                        if let Some((r, v)) = quick::value_at(&self.text, byte) {
+                        if let Some((r, mut v)) = quick::value_at(&self.text, byte) {
+                            quick::fill(&mut v, &self.path, &self.text);
                             let glyph = at_char(self.text[..r.start].chars().count());
                             open = Some((r, v, quick::below(glyph)));
                         }

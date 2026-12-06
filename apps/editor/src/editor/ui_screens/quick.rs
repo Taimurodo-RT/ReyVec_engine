@@ -8,8 +8,11 @@
 //!
 //! Панели: цвет (№1 плана) и число (№2) — И.14б; в скобках модификаторов (И.14е1):
 //! размер `.size` (№3), место `.align` (№4), отступы `.padding` / `.margin` (№5), тень и
-//! свечение (№9), плавность `.transition` (№15). Остальные из утверждённого списка
-//! (шрифт, картинки, градиент, переменные темы, переводы…) — И.14е2 и дальше.
+//! свечение (№9), плавность `.transition` (№15). В скобках вызова (И.14е2): `gradient`
+//! (№8), `image` / `shape` / `frame` — плитки картинок `ui/images` (№7), `var` —
+//! переменные темы экрана (№10); `.class` — стили-классы файла и его стилей (№14).
+//! Панель шрифта (№6) не нужна: в `.rui` у `.font` только размер, шрифты — запасные
+//! из `ui/fonts`. Переводы, переходы, функции и подсказки после точки — И.14е3.
 
 use std::ops::Range;
 
@@ -36,6 +39,58 @@ pub(crate) enum Value {
     Shadow(Shade),
     /// `.transition(…)` (№15): что перетекает (пусто — всё) и за сколько секунд.
     Transition(Vec<String>, Num),
+    /// `gradient(#верх, #низ, угол)` (№8).
+    Gradient(Paint, Paint, Num),
+    /// `image("…")`, `shape("…")`, `frame("…", slice: N)` (№7): путь от `ui/`.
+    Picture(Picture),
+    /// `var(имя)` (№10): имя и переменные темы экрана (имя, значение).
+    Var(String, Vec<(String, String)>),
+    /// `.class(a, b)` (№14): включённые классы и все стили-классы рядом.
+    Class(Vec<String>, Vec<String>),
+}
+
+/// Цвет и как он написан в файле (пишется как был, пока его не трогали).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Paint {
+    color: Color32,
+    hex: String,
+}
+
+impl Paint {
+    fn parse(text: &str) -> Option<Self> {
+        Some(Self {
+            color: color_of(text)?,
+            hex: text.to_owned(),
+        })
+    }
+
+    /// Кнопка цвета; `true` — поменяли.
+    fn button(&mut self, ui: &mut Ui) -> bool {
+        let ch = egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut self.color,
+            egui::color_picker::Alpha::OnlyBlend,
+        )
+        .changed();
+        if ch {
+            self.hex = reyvec_ui::edit::hex(self.color.to_srgba_unmultiplied());
+        }
+        ch
+    }
+}
+
+/// Картинка в скобках `image`, `shape`, `frame`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Picture {
+    /// `image`, `shape` или `frame`.
+    kind: String,
+    path: String,
+    /// Край рамки из 9 частей (только у `frame`).
+    slice: Option<Num>,
+    /// Файлы папки `ui/images` нужного вида (пути от `ui/`).
+    choices: Vec<String>,
+    /// Папка `ui/` проекта: для миниатюр.
+    ui_dir: Option<std::path::PathBuf>,
 }
 
 /// Тень или свечение.
@@ -171,8 +226,9 @@ pub(super) fn color_of(text: &str) -> Option<Color32> {
     Some(Color32::from_rgba_unmultiplied(r, g, b, a))
 }
 
-/// Модификатор, в скобках которого стоит байт `at`: имя и что в скобках (байты).
-fn modifier_at(text: &str, at: usize) -> Option<(&str, Range<usize>)> {
+/// Самый внутренний вызов, в скобках которого стоит байт `at`: имя, что в скобках
+/// (байты) и модификатор ли это (`.имя(…)`, а не `имя(…)`).
+fn call_at(text: &str, at: usize) -> Option<(&str, Range<usize>, bool)> {
     let b = text.as_bytes();
     let mut depth = 0;
     let mut i = at.min(b.len());
@@ -193,9 +249,10 @@ fn modifier_at(text: &str, at: usize) -> Option<(&str, Range<usize>)> {
     let name_start = text[..open]
         .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .map_or(0, |n| n + 1);
-    if name_start == 0 || b[name_start - 1] != b'.' || name_start == open {
+    if name_start == 0 || name_start == open {
         return None;
     }
+    let dotted = b[name_start - 1] == b'.';
     let mut depth = 0;
     let close = text[open..].char_indices().find_map(|(n, c)| {
         match c {
@@ -211,7 +268,7 @@ fn modifier_at(text: &str, at: usize) -> Option<(&str, Range<usize>)> {
         }
         None
     })?;
-    (close != usize::MAX).then(|| (&text[name_start..open], open + 1..close))
+    (close != usize::MAX).then(|| (&text[name_start..open], open + 1..close, dotted))
 }
 
 /// Части в скобках через запятую (без вложенных скобок): имя (`x:`) и значение.
@@ -285,6 +342,13 @@ fn modifier_value(name: &str, inside: &str) -> Option<Value> {
             }
             Some(Value::Shadow(sh))
         }
+        "class" => {
+            let names: Vec<String> = a
+                .iter()
+                .map(|(k, v)| (k.is_none()).then(|| v.to_string()))
+                .collect::<Option<_>>()?;
+            Some(Value::Class(names, Vec::new()))
+        }
         "transition" => {
             let (time, props) = a.split_last()?;
             if time.0.is_some() {
@@ -303,13 +367,66 @@ fn modifier_value(name: &str, inside: &str) -> Option<Value> {
     }
 }
 
+/// Панель вызова внутри значения: `gradient(…)`, `image(…)`, `var(…)`.
+fn call_value(name: &str, inside: &str) -> Option<Value> {
+    match name {
+        "gradient" => {
+            let a = args(inside)?;
+            if a.iter().any(|(k, _)| k.is_some()) || !(2..=3).contains(&a.len()) {
+                return None;
+            }
+            let angle = a
+                .get(2)
+                .map_or(Some(Num::whole(0.0)), |(_, v)| Num::parse(v))?;
+            Some(Value::Gradient(
+                Paint::parse(a[0].1)?,
+                Paint::parse(a[1].1)?,
+                angle,
+            ))
+        }
+        "image" | "shape" | "frame" => {
+            let t = inside.trim();
+            let q = t.strip_prefix('"')?;
+            let end = q.find('"')?;
+            let path = q[..end].to_owned();
+            let rest = q[end + 1..].trim();
+            let slice = match (name, rest) {
+                (_, "") => None,
+                ("frame", r) => {
+                    let r = r.strip_prefix(',')?.trim();
+                    let r = r.strip_prefix("slice:").unwrap_or(r).trim();
+                    Some(Num::parse(r)?)
+                }
+                _ => return None,
+            };
+            Some(Value::Picture(Picture {
+                kind: name.to_owned(),
+                path,
+                slice,
+                choices: Vec::new(),
+                ui_dir: None,
+            }))
+        }
+        "var" => {
+            let n = inside.trim();
+            (!n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                .then(|| Value::Var(n.to_owned(), Vec::new()))
+        }
+        _ => None,
+    }
+}
+
 /// Значение под байтом `at` текста: где оно и что это. В скобках модификатора с
 /// панелью (`.size`, `.align`, `.padding`, `.shadow`, `.transition`…) — панель
 /// модификатора на всё, что в скобках; иначе число или цвет. Минус перед числом —
 /// часть числа.
 pub(crate) fn value_at(text: &str, at: usize) -> Option<(Range<usize>, Value)> {
-    if let Some((name, inside)) = modifier_at(text, at)
-        && let Some(v) = modifier_value(name, &text[inside.clone()])
+    if let Some((name, inside, dotted)) = call_at(text, at)
+        && let Some(v) = if dotted {
+            modifier_value(name, &text[inside.clone()])
+        } else {
+            call_value(name, &text[inside.clone()])
+        }
     {
         // Без пробелов по краям: правка не трогает их.
         let lead = text[inside.clone()].len() - text[inside.clone()].trim_start().len();
@@ -374,7 +491,145 @@ pub(crate) fn write(v: &Value) -> String {
             parts.push(t.text());
             parts.join(", ")
         }
+        Value::Gradient(a, b, angle) if angle.value == 0.0 => format!("{}, {}", a.hex, b.hex),
+        Value::Gradient(a, b, angle) => format!("{}, {}, {}", a.hex, b.hex, angle.text()),
+        Value::Picture(p) => match &p.slice {
+            Some(n) => format!("{}, slice: {}", reyvec_ui::edit::quote(&p.path), n.text()),
+            None => reyvec_ui::edit::quote(&p.path),
+        },
+        Value::Var(name, _) => name.clone(),
+        Value::Class(names, _) => names.join(", "),
     }
+}
+
+/// Папка `ui/` проекта, где лежит файл `path` (ближайшая вверх).
+fn ui_dir_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    path.ancestors()
+        .skip(1)
+        .find(|p| p.file_name().is_some_and(|n| n == "ui"))
+        .map(std::path::Path::to_path_buf)
+}
+
+/// Текст файла из `head` (путь от папки файла `dir`): системная тема, с расширением или
+/// первый, что есть, из `.ruit`, `.ruis`, `.rui`.
+fn head_file(dir: &std::path::Path, written: &str) -> Option<String> {
+    if let Some(name) = written.strip_prefix(reyvec_ui::SYSTEM) {
+        return reyvec_ui::system_theme(name).map(str::to_owned);
+    }
+    let has_ext = reyvec_ui::EXTENSIONS
+        .iter()
+        .any(|e| written.ends_with(&format!(".{e}")));
+    let tries: Vec<String> = if has_ext {
+        vec![written.to_owned()]
+    } else {
+        reyvec_ui::EXTENSIONS
+            .iter()
+            .rev()
+            .map(|e| format!("{written}.{e}"))
+            .collect()
+    };
+    tries
+        .iter()
+        .find_map(|p| std::fs::read_to_string(dir.join(p)).ok())
+}
+
+/// Дополнить панель тем, что знает проект: картинки `ui/images`, переменные темы из
+/// `head` файла (или его собственные), стили-классы файла и его файлов стилей.
+pub(crate) fn fill(v: &mut Value, path: &std::path::Path, text: &str) {
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    match v {
+        Value::Picture(p) => {
+            p.ui_dir = ui_dir_of(path);
+            let ext = if p.kind == "shape" { "svg" } else { "png" };
+            p.choices = images(p.ui_dir.as_deref(), ext);
+        }
+        Value::Var(_, list) => {
+            let (theme, _) = super::theme_table::head_of(text);
+            let src = theme
+                .and_then(|t| head_file(dir, &t))
+                .unwrap_or_else(|| text.to_owned());
+            *list = super::styles::theme_vars(&src)
+                .into_iter()
+                .map(|var| (var.name.clone(), src[var.value].to_owned()))
+                .collect();
+        }
+        Value::Class(_, list) => {
+            let (_, styles) = super::theme_table::head_of(text);
+            let mut all: Vec<String> = std::iter::once(text.to_owned())
+                .chain(styles.iter().filter_map(|s| head_file(dir, s)))
+                .flat_map(|src| {
+                    super::styles::rules(&src)
+                        .into_iter()
+                        .map(|r| r.selector)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|s| s.starts_with(|c: char| c.is_ascii_lowercase()))
+                .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                .collect();
+            all.sort();
+            all.dedup();
+            *list = all;
+        }
+        _ => {}
+    }
+}
+
+/// Картинки папки `ui/images` (и подпапок) с окончанием `ext`: пути от `ui/`.
+fn images(ui_dir: Option<&std::path::Path>, ext: &str) -> Vec<String> {
+    let Some(root) = ui_dir else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![root.join("images")];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p
+                .extension()
+                .is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case(ext))
+                && let Ok(rel) = p.strip_prefix(root)
+            {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Миниатюра картинки проекта (одна на файл, хранится в памяти egui).
+fn thumb(ctx: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(("rui-quick-thumb", file));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let bytes = std::fs::read(file).ok()?;
+    let pic = if file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        reyvec_ui::image::UiVector::parse(&bytes)
+            .ok()?
+            .raster(96, 96)
+    } else {
+        reyvec_ui::image::UiImage::decode_png(&bytes).ok()?
+    };
+    let img = egui::ColorImage::from_rgba_unmultiplied(
+        [pic.size[0] as usize, pic.size[1] as usize],
+        &pic.pixels,
+    );
+    let t = ctx.load_texture(
+        format!("rui-quick-{}", file.display()),
+        img,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    Some(t)
 }
 
 /// Открытая быстрая панель.
@@ -410,6 +665,12 @@ impl Quick {
             Value::Shadow(s) if s.glow => "Быстрая панель: свечение",
             Value::Shadow(_) => "Быстрая панель: тень",
             Value::Transition(..) => "Быстрая панель: плавность",
+            Value::Gradient(..) => "Быстрая панель: градиент",
+            Value::Picture(p) if p.kind == "frame" => "Быстрая панель: рамка из 9 частей",
+            Value::Picture(p) if p.kind == "shape" => "Быстрая панель: рисунок SVG",
+            Value::Picture(_) => "Быстрая панель: картинка",
+            Value::Var(..) => "Быстрая панель: переменная темы",
+            Value::Class(..) => "Быстрая панель: классы",
         };
         let area = egui::Area::new(egui::Id::unique("rui-quick-panel"))
             .order(egui::Order::Foreground)
@@ -647,6 +908,163 @@ impl Quick {
                                 }
                             }
                         }
+                        Value::Gradient(a, b, angle) => {
+                            // Полоса градиента сверху вниз (без угла) и точки цвета.
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(240.0, 22.0), egui::Sense::hover());
+                            let mut mesh = egui::Mesh::default();
+                            mesh.colored_vertex(rect.left_top(), a.color);
+                            mesh.colored_vertex(rect.right_top(), b.color);
+                            mesh.colored_vertex(rect.right_bottom(), b.color);
+                            mesh.colored_vertex(rect.left_bottom(), a.color);
+                            mesh.add_triangle(0, 1, 2);
+                            mesh.add_triangle(0, 2, 3);
+                            ui.painter().add(mesh);
+                            ui.horizontal(|ui| {
+                                ui.label("Начало");
+                                changed |= a.button(ui);
+                                ui.label("Конец");
+                                changed |= b.button(ui);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Угол, °");
+                                changed |= num_field(ui, angle, "Угол");
+                                for (deg, hint) in [(0.0, "сверху вниз"), (90.0, "слева направо")]
+                                {
+                                    if ui
+                                        .small_button(format!("{deg}"))
+                                        .on_hover_text(hint)
+                                        .clicked()
+                                    {
+                                        angle.value = deg;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        }
+                        Value::Picture(p) => {
+                            if p.choices.is_empty() {
+                                ui.label(
+                                    RichText::new("В папке ui/images нет картинок этого вида")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        for c in p.choices.clone() {
+                                            let on = c == p.path;
+                                            let tex = p
+                                                .ui_dir
+                                                .as_ref()
+                                                .and_then(|d| thumb(ui.ctx(), &d.join(&c)));
+                                            let r = match tex {
+                                                Some(t) => ui.add(
+                                                    egui::Button::image(
+                                                        egui::Image::new(&t)
+                                                            .fit_to_exact_size(vec2(48.0, 48.0)),
+                                                    )
+                                                    .selected(on),
+                                                ),
+                                                None => {
+                                                    ui.add(egui::Button::selectable(on, c.as_str()))
+                                                }
+                                            }
+                                            .on_hover_text(c.as_str());
+                                            let name = c.clone();
+                                            r.widget_info(move || {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    &name,
+                                                )
+                                            });
+                                            if r.clicked() && !on {
+                                                p.path = c;
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                });
+                            if let Some(n) = p.slice.as_mut() {
+                                ui.horizontal(|ui| {
+                                    ui.label("Край, пикселей картинки");
+                                    changed |= num_field(ui, n, "Край");
+                                });
+                            }
+                        }
+                        Value::Var(name, list) => {
+                            if list.is_empty() {
+                                ui.label(
+                                    RichText::new("У темы экрана нет переменных")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            egui::ScrollArea::vertical()
+                                .max_height(260.0)
+                                .show(ui, |ui| {
+                                    for (n, raw) in list.iter() {
+                                        ui.horizontal(|ui| {
+                                            match color_of(raw) {
+                                                Some(c) => {
+                                                    let (r, _) = ui.allocate_exact_size(
+                                                        vec2(14.0, 14.0),
+                                                        egui::Sense::hover(),
+                                                    );
+                                                    ui.painter().rect_filled(r, 2, c);
+                                                }
+                                                None => {
+                                                    ui.add_space(
+                                                        14.0 + ui.spacing().item_spacing.x,
+                                                    );
+                                                }
+                                            }
+                                            let on = n == name;
+                                            if ui
+                                                .selectable_label(on, n.as_str())
+                                                .on_hover_text(raw.as_str())
+                                                .clicked()
+                                                && !on
+                                            {
+                                                *name = n.clone();
+                                                changed = true;
+                                            }
+                                            ui.label(
+                                                RichText::new(raw.as_str()).small().color(MUTED),
+                                            );
+                                        });
+                                    }
+                                });
+                        }
+                        Value::Class(names, list) => {
+                            if list.is_empty() {
+                                ui.label(
+                                    RichText::new("Стилей-классов в файле и его стилях нет")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            for c in list.iter() {
+                                let mut on = names.contains(c);
+                                if ui.checkbox(&mut on, c.as_str()).changed() {
+                                    if on {
+                                        names.push(c.clone());
+                                    } else {
+                                        names.retain(|n| n != c);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                            if names.is_empty() {
+                                // Пустой .class() не читается: хоть один класс остаётся.
+                                ui.label(
+                                    RichText::new("Нужен хотя бы один класс").small().color(BAD),
+                                );
+                            }
+                        }
                     }
                     ui.add_space(GAP_S);
                     ui.label(
@@ -789,10 +1207,82 @@ mod tests {
         };
         p.push("color".into());
         assert_eq!(write(&Value::Transition(p, tm)), "background, color, 0.15");
-        // var(…) в скобках — панели модификатора нет, и числа там нет.
-        assert!(open("var(gap)", 5).is_none());
+        // var(…) в скобках — не панель отступов, а панель переменной (И.14е2).
+        assert!(matches!(open("var(gap)", 5), Some((_, Value::Var(..)))));
         // Вне скобок — как раньше.
         assert!(open("Rect", 1).is_none());
+    }
+
+    #[test]
+    fn picture_gradient_var_and_class_panels_know_the_project() {
+        let dir = std::env::temp_dir().join(format!("reyvec-quick-e2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/images/icons")).unwrap();
+        std::fs::create_dir_all(dir.join("ui/themes")).unwrap();
+        std::fs::create_dir_all(dir.join("ui/styles")).unwrap();
+        for f in ["plate.png", "icons/sword.png", "line.svg"] {
+            std::fs::write(dir.join("ui/images").join(f), b"x").unwrap();
+        }
+        std::fs::write(
+            dir.join("ui/themes/my.ruit"),
+            "theme My {\n    accent = #F5A54A\n    gap = 14\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/styles/s.ruis"),
+            "style card { .radius(4) }\nstyle Button { }\n",
+        )
+        .unwrap();
+        let path = dir.join("ui/menu.rui");
+        let src = "head { theme(\"themes/my\") styles(\"styles/s\") }\nstyle big { .font(40) }\nscreen M {\n    Rect().background(gradient(#2A2F3A, #0C0E12, 90)).class(card)\n    Rect().background(frame(\"images/plate.png\", slice: 12)).padding(var(gap))\n    Rect().background(shape(\"images/line.svg\"))\n}\n";
+        let at = |s: &str| src.find(s).unwrap();
+        let open = |s: &str, k: usize| {
+            let (r, mut v) = value_at(src, at(s) + k).unwrap();
+            fill(&mut v, &path, src);
+            (&src[r], v)
+        };
+        // Градиент: в скобках gradient, а не весь .background.
+        let (t, v) = open("#2A2F3A", 1);
+        assert_eq!(t, "#2A2F3A, #0C0E12, 90");
+        let Value::Gradient(a, b, mut angle) = v else {
+            panic!()
+        };
+        angle.value = 0.0;
+        assert_eq!(write(&Value::Gradient(a, b, angle)), "#2A2F3A, #0C0E12");
+        // Рамка: картинки .png из ui/images (и подпапок), край.
+        let (t, v) = open("plate.png", 1);
+        assert_eq!(t, "\"images/plate.png\", slice: 12");
+        let Value::Picture(mut p) = v else { panic!() };
+        assert_eq!(p.choices, ["images/icons/sword.png", "images/plate.png"]);
+        p.path = "images/icons/sword.png".into();
+        assert_eq!(
+            write(&Value::Picture(p)),
+            "\"images/icons/sword.png\", slice: 12"
+        );
+        let (_, v) = open("line.svg", 1);
+        let Value::Picture(p) = v else { panic!() };
+        assert_eq!(p.choices, ["images/line.svg"]);
+        // Переменная: переменные темы из head экрана.
+        let (t, v) = open("var(gap)", 5);
+        assert_eq!(t, "gap");
+        let Value::Var(_, list) = v else { panic!() };
+        assert_eq!(
+            list,
+            [
+                ("accent".into(), "#F5A54A".into()),
+                ("gap".into(), "14".into())
+            ]
+        );
+        // Классы: стили-классы файла и его стилей (виды блоков — не классы).
+        let (t, v) = open("card)", 1);
+        assert_eq!(t, "card");
+        let Value::Class(mut names, list) = v else {
+            panic!()
+        };
+        assert_eq!(list, ["big", "card"]);
+        names.push("big".into());
+        assert_eq!(write(&Value::Class(names, list)), "card, big");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn esc(bot: &mut crate::editor::mouse_build::Bot) {
