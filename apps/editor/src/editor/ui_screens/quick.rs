@@ -56,7 +56,23 @@ pub(crate) enum Value {
     Tr(Tr),
     /// Подсказка после точки (№17): набранное начало и какая строка выбрана.
     Hint(String, usize),
+    /// `Icon("имя")` (№16, И.14в2): поиск значка Lucide и свои `ui/icons/*.svg`.
+    Icon(IconPick),
 }
+
+/// Значок и поиск по библиотеке.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct IconPick {
+    name: String,
+    /// Что набрано в поиске (англ. слова Lucide: «sword», «heart», «settings»).
+    query: String,
+    /// Свои значки игры: имена файлов `ui/icons/*.svg` без `.svg`.
+    own: Vec<String>,
+    ui_dir: Option<std::path::PathBuf>,
+}
+
+/// Сколько значков панель показывает за раз.
+const ICON_RESULTS: usize = 60;
 
 /// Функция кнопки и что есть рядом.
 #[derive(Clone, Debug, PartialEq)]
@@ -459,6 +475,18 @@ fn call_value(name: &str, inside: &str) -> Option<Value> {
             (!n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
                 .then(|| Value::Var(n.to_owned(), Vec::new()))
         }
+        "Icon" => {
+            let q = inside.trim().strip_prefix('"')?;
+            let name = q.strip_suffix('"')?;
+            (!name.contains('"')).then(|| {
+                Value::Icon(IconPick {
+                    name: name.to_owned(),
+                    query: String::new(),
+                    own: Vec::new(),
+                    ui_dir: None,
+                })
+            })
+        }
         _ => None,
     }
 }
@@ -562,6 +590,7 @@ pub(crate) fn write(v: &Value) -> String {
         Value::Screen(n, _) => n.clone(),
         Value::Func(f) => f.name.clone(),
         Value::Tr(t) => t.inside.clone(),
+        Value::Icon(i) => reyvec_ui::edit::quote(&i.name),
         Value::Hint(prefix, chosen) => super::quick_more::hints_for(prefix)
             .get(*chosen)
             .map_or_else(
@@ -569,6 +598,39 @@ pub(crate) fn write(v: &Value) -> String {
                 |(n, _)| super::quick_more::hint_insert(n).0,
             ),
     }
+}
+
+/// Свои значки игры: `ui/icons/*.svg`, имена без `.svg`, по алфавиту.
+fn own_icons(ui_dir: Option<&std::path::Path>) -> Vec<String> {
+    let Some(Ok(rd)) = ui_dir.map(|d| std::fs::read_dir(d.join("icons"))) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("svg"))
+                .then(|| p.file_stem()?.to_str().map(str::to_owned))?
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Значки по поиску: свои (имя содержит набранное), потом Lucide.
+fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
+    let q = i.query.trim().to_lowercase();
+    let own = i
+        .own
+        .iter()
+        .filter(|n| n.contains(&q))
+        .map(|n| (n.clone(), true));
+    let lucide = reyvec_icons::search(&q, ICON_RESULTS)
+        .into_iter()
+        .filter(|n| !i.own.iter().any(|o| o == n))
+        .map(|n| (n.to_owned(), false));
+    own.chain(lucide).take(ICON_RESULTS).collect()
 }
 
 /// Папка `ui/` проекта, где лежит файл `path` (ближайшая вверх).
@@ -626,6 +688,10 @@ pub(crate) fn fill(v: &mut Value, path: &std::path::Path, text: &str) {
         Value::Func(f) => {
             f.choices = super::quick_more::functions_near(dir);
             f.screen = path.to_path_buf();
+        }
+        Value::Icon(i) => {
+            i.ui_dir = ui_dir_of(path);
+            i.own = own_icons(i.ui_dir.as_deref());
         }
         Value::Tr(t) => {
             if let Some(ui) = ui_dir_of(path) {
@@ -758,6 +824,7 @@ impl Quick {
             Value::Func(_) => "Быстрая панель: функция кнопки",
             Value::Tr(_) => "Быстрая панель: перевод",
             Value::Hint(..) => "Подсказка: модификаторы",
+            Value::Icon(_) => "Быстрая панель: значок",
         };
         let area = egui::Area::new(egui::Id::unique("rui-quick-panel"))
             .order(egui::Order::Foreground)
@@ -1277,6 +1344,98 @@ impl Quick {
                                 ui.label(RichText::new(n.as_str()).small().color(BAD));
                             }
                         }
+                        Value::Icon(i) => {
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut i.query)
+                                    .hint_text("Поиск: sword, heart, settings…")
+                                    .desired_width(240.0),
+                            );
+                            r.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::TextInput,
+                                    true,
+                                    "Поиск значка",
+                                )
+                            });
+                            if self.opened + 1 >= ctx.cumulative_pass_nr() {
+                                r.request_focus();
+                            }
+                            let found = icon_results(i);
+                            if found.is_empty() {
+                                ui.label(
+                                    RichText::new("Ничего не нашлось: слова Lucide английские")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (n, own) in found {
+                                            let on = n == i.name;
+                                            let label = if own {
+                                                format!("{n} (свой, ui/icons)")
+                                            } else {
+                                                n.clone()
+                                            };
+                                            let r = if own {
+                                                let tex = i.ui_dir.as_ref().and_then(|d| {
+                                                    thumb(
+                                                        ui.ctx(),
+                                                        &d.join(format!("icons/{n}.svg")),
+                                                    )
+                                                });
+                                                match tex {
+                                                    Some(t) => ui.add(
+                                                        egui::Button::image(
+                                                            egui::Image::new(&t).fit_to_exact_size(
+                                                                vec2(22.0, 22.0),
+                                                            ),
+                                                        )
+                                                        .selected(on),
+                                                    ),
+                                                    None => ui.add(egui::Button::selectable(
+                                                        on,
+                                                        n.as_str(),
+                                                    )),
+                                                }
+                                            } else {
+                                                if on {
+                                                    let rect = egui::Rect::from_min_size(
+                                                        ui.cursor().min,
+                                                        vec2(28.0, 28.0),
+                                                    );
+                                                    ui.painter()
+                                                        .rect_filled(rect, RADIUS_S, SELECT_BG);
+                                                }
+                                                crate::editor::icons::button(
+                                                    ui, &n, 28.0, &n, "", true,
+                                                )
+                                            };
+                                            let r = r.on_hover_text(label.as_str());
+                                            if own {
+                                                r.widget_info(move || {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Button,
+                                                        true,
+                                                        &label,
+                                                    )
+                                                });
+                                            }
+                                            if r.clicked() && !on {
+                                                i.name = n;
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                });
+                            ui.label(
+                                RichText::new("Цвет — .color, размер — .font, толщина — .weight")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
                         Value::Hint(prefix, chosen) => {
                             let list = super::quick_more::hints_for(prefix);
                             let rows = super::quick_more::HINT_ROWS;
@@ -1444,6 +1603,28 @@ mod tests {
         assert!(matches!(open("var(gap)", 5), Some((_, Value::Var(..)))));
         // Вне скобок — как раньше.
         assert!(open("Rect", 1).is_none());
+    }
+
+    #[test]
+    fn icon_panel_searches_lucide_and_the_game_icons() {
+        let dir = std::env::temp_dir().join(format!("reyvec-quick-icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/icons")).unwrap();
+        std::fs::write(dir.join("ui/icons/sword-gold.svg"), b"<svg/>").unwrap();
+        let path = dir.join("ui/menu.rui");
+        let src = "screen M {\n    Icon(\"star\").font(32)\n}\n";
+        let (r, mut v) = value_at(src, src.find("star").unwrap() + 1).unwrap();
+        assert_eq!(&src[r], "\"star\"");
+        fill(&mut v, &path, src);
+        let Value::Icon(mut i) = v else { panic!() };
+        assert_eq!(i.own, ["sword-gold"]);
+        i.query = "sword".into();
+        let found = icon_results(&i);
+        assert_eq!(found[0], ("sword-gold".to_owned(), true), "свои — первыми");
+        assert!(found.iter().any(|(n, own)| n == "sword" && !own));
+        i.name = "sword".into();
+        assert_eq!(write(&Value::Icon(i)), "\"sword\"");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -101,8 +101,13 @@ const CONTAINERS: [&str; 8] = [
 ];
 
 /// Библиотека: название, подсказка, текст блока для файла.
-pub(crate) const LIBRARY: [(&str, &str, &str); 13] = [
+pub(crate) const LIBRARY: [(&str, &str, &str); 14] = [
     ("Текст", "Надпись", "Text(\"Текст\")"),
+    (
+        "Значок",
+        "Значок Lucide цветом букв; имя — Ctrl+щелчок по нему",
+        "Icon(\"star\").font(32)",
+    ),
     (
         "Кнопка",
         "Нажатие пишет в консоль; действие правится в файле",
@@ -164,7 +169,7 @@ pub(crate) const READY: [(&str, &str, &str); 4] = [
     (
         "Здоровье героя",
         "Подпись и полоска от здоровья героя",
-        "Row(spacing: 8, align: center) {\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
+        "Row(spacing: 8, align: center) {\n    Icon(\"heart\").color(#E5484D)\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
     ),
     (
         "Громкость",

@@ -124,6 +124,9 @@ pub struct Look {
     pub rotate: f32,
     /// `.animation(Pulse, 1.5, repeat)` (И.6д): какая анимация блока играет.
     pub motion: Option<MotionUse>,
+    /// `.weight(1.5)` у значка `Icon` (И.14в2): толщина линий в клетках 24×24; 0 — как
+    /// у темы (`icon_weight`) или набора.
+    pub weight: f32,
 }
 
 /// Как блок играет анимацию: номер в [`Element::motions`], длина, задержка, по кругу.
@@ -251,6 +254,7 @@ impl Default for Look {
             offset: [0.0, 0.0],
             rotate: 0.0,
             motion: None,
+            weight: 0.0,
         }
     }
 }
@@ -286,7 +290,28 @@ pub enum Kind {
     /// Прокрутка (И.8б): дети столбцом, как у `Column`; что не влезло в высоту блока,
     /// прокручивается колесом мыши, а выбранная клавишами кнопка сама въезжает в окно.
     Scroll,
+    /// Значок (И.14в2): `Icon("sword")` — из библиотеки Lucide (`reyvec-icons`) или своим
+    /// файлом `ui/icons/sword.svg` (свой файл важнее). Рисуется цветом букв (`.color`),
+    /// размер по умолчанию — размер букв (`.font`), толщина линий — `.weight`.
+    Icon(IconSpec),
 }
+
+/// Значок `Icon("…")`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IconSpec {
+    /// Имя без приставки набора: `sword`.
+    pub name: String,
+    /// Толщина линий из темы (`icon_weight`); 0 — как у набора.
+    pub weight: f32,
+}
+
+/// Толщина линий значка Lucide по словам, как у весов Phosphor.
+pub const WEIGHTS: &[(&str, f32)] = &[
+    ("thin", 1.0),
+    ("light", 1.5),
+    ("regular", 2.0),
+    ("bold", 2.5),
+];
 
 /// Элемент экрана.
 #[derive(Clone, Debug, PartialEq)]
@@ -458,6 +483,7 @@ pub(crate) const KINDS: &[&str] = &[
     "Spacer",
     "Button",
     "Bar",
+    "Icon",
     "Slider",
     "Toggle",
     "TextField",
@@ -491,6 +517,7 @@ const MODIFIERS: &[&str] = &[
     "animation",
     "font",
     "color",
+    "weight",
     "id",
     "drag",
     "drop",
@@ -1022,6 +1049,18 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 el.look.fill = Some(color(&m.args[0], &what)?);
             }
         }
+        "weight" => {
+            count(1..=1)?;
+            let help = ".weight: толщина линий значка Icon — число от 0.5 до 4 (у Lucide 2) или thin, light, regular, bold";
+            if !matches!(el.kind, Kind::Icon(_)) {
+                return Err(meaning(
+                    m.pos,
+                    ".weight бывает только у значка: Icon(\"sword\").weight(1.5)",
+                ));
+            }
+            el.look.weight =
+                weight_of(&m.args[0].value).ok_or_else(|| meaning(m.args[0].pos, help))?;
+        }
         // У контейнера — для текстов внутри него (наследование, как в CSS).
         "font" | "color" => {
             count(1..=1)?;
@@ -1034,6 +1073,38 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         _ => unreachable!("имя проверено выше"),
     }
     Ok(())
+}
+
+/// Толщина линий значка: число от 0.5 до 4 или слово из [`WEIGHTS`].
+fn weight_of(v: &Value) -> Option<f32> {
+    match v {
+        Value::Number(n) if (0.5..=4.0).contains(n) => Some(*n),
+        Value::Name(w) => WEIGHTS.iter().find(|(n, _)| n == w).map(|(_, x)| *x),
+        _ => None,
+    }
+}
+
+/// Имя значка: `sword`, `lucide:sword`; буквы a–z, цифры и `-`.
+fn icon_name(arg: &Arg) -> Result<String, UiError> {
+    let help = "Icon: имя значка в кавычках, Icon(\"sword\"); имена — как на lucide.dev, свои значки — файлы ui/icons/имя.svg";
+    let Value::Text(t) = &arg.value else {
+        return Err(meaning(arg.pos, help));
+    };
+    if t.starts_with("ph:") {
+        return Err(meaning(
+            arg.pos,
+            "значки Phosphor (ph:…) подключим следующим шагом; пока — Lucide и свои файлы ui/icons/имя.svg",
+        ));
+    }
+    let name = t.strip_prefix("lucide:").unwrap_or(t);
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err(meaning(arg.pos, help));
+    }
+    Ok(name.to_owned())
 }
 
 fn container_args(node: &Node, p: &mut Placement) -> Result<(), UiError> {
@@ -1404,6 +1475,14 @@ fn replay(el: &mut Element, font: f32, color: Color, states: u8, env: &Env) -> R
     el.script = script;
     result?;
     keyframe_looks(el, states, env)?;
+    // Значок без своего размера — размером с буквы.
+    if let Kind::Icon(_) = el.kind {
+        for len in [&mut el.placement.width, &mut el.placement.height] {
+            if *len == Len::Auto {
+                *len = Len::Px(el.font);
+            }
+        }
+    }
     if let Kind::Text(spec) = &mut el.kind {
         spec.size = el.font;
         spec.color = el.color;
@@ -2193,6 +2272,25 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         "Spacer" => {
             initial.grow = 1.0;
             Kind::Spacer
+        }
+        "Icon" => {
+            if kids.is_some() {
+                return Err(meaning(node.pos, "у Icon не бывает вложенных блоков в { }"));
+            }
+            let name = match &node.args[..] {
+                [a] if a.name.is_none() => icon_name(a)?,
+                _ => {
+                    return Err(meaning(
+                        node.pos,
+                        "Icon: одно имя значка в кавычках, Icon(\"sword\")",
+                    ));
+                }
+            };
+            let weight = match ctx.vars.get("icon_weight") {
+                Some(v) => weight_of(v).unwrap_or(0.0),
+                None => 0.0,
+            };
+            Kind::Icon(IconSpec { name, weight })
         }
         "Text" => {
             let text = match &node.args[..] {

@@ -32,8 +32,12 @@ pub(super) fn is_theme_file(path: &Path) -> bool {
 /// Экран-таблица для файла темы `file` (путь от папки экрана): все виды блоков рядами,
 /// подпись слева. Состояния: обычное и выключенное рядом, наведение — мышью.
 pub(super) fn table_text(file: &str) -> String {
-    let rows: [(&str, &str); 9] = [
+    let rows: [(&str, &str); 10] = [
         ("Текст", r#"Text("Обычный текст") Text("Крупный").font(36)"#),
+        (
+            "Значок",
+            r#"Icon("star") Icon("heart").font(36) Button { Icon("settings") }"#,
+        ),
         (
             "Кнопка",
             r#"Button("Кнопка") Button("Выключена").disabled() Button("Ещё одна")"#,

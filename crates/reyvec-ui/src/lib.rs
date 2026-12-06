@@ -515,6 +515,11 @@ pub struct UiScreen {
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
+    /// Свои значки игры (И.14в2): `ui/icons/<имя>.svg` текстом, `currentColor` уже белый,
+    /// и был ли он там (тогда значок красится цветом букв).
+    icon_files: std::collections::HashMap<String, (String, bool)>,
+    /// Готовые значки по имени и толщине: номер, рисунок и красить ли его.
+    icons: std::cell::RefCell<std::collections::HashMap<(String, u32), Option<IconDrawing>>>,
     /// Где мышь (пиксели окна) и какой ползунок она тянет.
     pointer: [f32; 2],
     drag: Option<Vec<usize>>,
@@ -603,8 +608,46 @@ impl UiScreen {
             return Ok(());
         };
         let mut found = Vec::new();
+        let mut icons = Vec::new();
         for s in &self.screens {
             image_paths(&s.root, &mut found);
+            icon_names(&s.root, &mut icons);
+        }
+        for (name, pos) in icons {
+            if self.icon_files.contains_key(&name) {
+                continue;
+            }
+            let path = format!("icons/{name}.svg");
+            let file = reyvec_files::path_of(Some(&dir), &path);
+            if !file.is_file() {
+                if reyvec_icons::has(&name) {
+                    continue;
+                }
+                return Err(self.at_file(
+                    pos,
+                    format!("значка «{name}» нет ни в Lucide (lucide.dev), ни файлом ui/{path}"),
+                ));
+            }
+            let text = std::fs::read(&file)
+                .map_err(|e| read_error(&path, &file, &e))
+                .and_then(|b| String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned()))
+                .and_then(|t| {
+                    let tint = t.contains("currentColor");
+                    let t = t.replace("currentColor", "#FFFFFF");
+                    image::UiVector::parse(t.as_bytes()).map(|_| (t, tint))
+                });
+            match text {
+                Ok(t) => {
+                    self.icon_files.insert(name.clone(), t);
+                    self.icons.borrow_mut().retain(|k, _| k.0 != name);
+                    if !self.files.contains(&file) {
+                        self.files.push(file);
+                    }
+                }
+                Err(e) => {
+                    return Err(self.at_file(pos, format!("значок «{path}» не прочитан: {e}")));
+                }
+            }
         }
         for (path, pos) in found {
             let id = image::intern(&path);
@@ -642,21 +685,42 @@ impl UiScreen {
                     }
                 }
                 Err(e) => {
-                    let err = UiError::Meaning {
-                        pos,
-                        message: format!("картинка «{path}» не прочитана: {e}"),
-                    };
-                    return Err(match self.names.get(usize::from(pos.file)) {
-                        Some(f) if pos.file > 0 => UiError::File {
-                            file: f.clone(),
-                            source: Box::new(err),
-                        },
-                        _ => err,
-                    });
+                    return Err(self.at_file(pos, format!("картинка «{path}» не прочитана: {e}")));
                 }
             }
         }
         Ok(())
+    }
+
+    /// Ошибка смысла на месте `pos`, с именем подключённого файла, если она в нём.
+    fn at_file(&self, pos: Pos, message: String) -> UiError {
+        let err = UiError::Meaning { pos, message };
+        match self.names.get(usize::from(pos.file)) {
+            Some(f) if pos.file > 0 => UiError::File {
+                file: f.clone(),
+                source: Box::new(err),
+            },
+            _ => err,
+        }
+    }
+
+    /// Рисунок значка `name` толщиной `weight` (0 — как у набора): свой файл игры или
+    /// Lucide. `None` — такого нет.
+    fn icon(&self, name: &str, weight: f32) -> Option<IconDrawing> {
+        let key = (name.to_owned(), weight.to_bits());
+        self.icons
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let (text, tint) = match self.icon_files.get(name) {
+                    Some((t, tint)) => (t.clone(), *tint),
+                    None => (reyvec_icons::svg(name, weight, "#FFFFFF")?, true),
+                };
+                let vector = image::UiVector::parse(text.as_bytes()).ok()?;
+                let id = image::intern(&format!("icon:{name}@{weight}"));
+                Some(IconDrawing { id, vector, tint })
+            })
+            .clone()
     }
 
     /// Разбирает экран `src` (его имя для ошибок — `name`); файлы из `head` даёт `read`
@@ -827,6 +891,8 @@ impl UiScreen {
             vectors: std::collections::HashMap::new(),
             effects: std::collections::HashMap::new(),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
+            icon_files: std::collections::HashMap::new(),
+            icons: std::cell::RefCell::new(std::collections::HashMap::new()),
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
@@ -2730,11 +2796,34 @@ impl UiScreen {
                 });
             }
         }
-        let picture = look.image.and_then(|use_| {
+        // Значок (И.14в2) — тот же векторный рисунок, только из библиотеки или ui/icons/.
+        let icon = match &el.kind {
+            Kind::Icon(spec) => self.icon(
+                &spec.name,
+                if look.weight > 0.0 {
+                    look.weight
+                } else {
+                    spec.weight
+                },
+            ),
+            _ => None,
+        };
+        let shown_image = icon
+            .as_ref()
+            .map(|i| image::ImageUse {
+                id: i.id,
+                slice: 0.0,
+                vector: true,
+            })
+            .or(look.image);
+        let picture = shown_image.and_then(|use_| {
             if !use_.vector {
                 return self.images.get(&use_.id).cloned();
             }
-            let vector = self.vectors.get(&use_.id)?;
+            let vector = match &icon {
+                Some(i) => &i.vector,
+                None => self.vectors.get(&use_.id)?,
+            };
             let px = |v: f32| (v * scale).round().clamp(1.0, 4096.0) as u32;
             let key = (use_.id, px(w), px(h));
             let mut rasters = self.rasters.borrow_mut();
@@ -2745,11 +2834,12 @@ impl UiScreen {
                     .clone(),
             )
         });
-        if let (Some(use_), Some(img)) = (look.image, picture.as_ref())
+        if let (Some(use_), Some(img)) = (shown_image, picture.as_ref())
             && w > 0.0
             && h > 0.0
         {
-            if opacity > 0.0 {
+            // Значок — не плашка: нажатие мимо его линий не забирается у игры.
+            if opacity > 0.0 && icon.is_none() {
                 out.solid.push(rect);
             }
             let index = match out.images.iter().position(|i| i.key == img.key) {
@@ -2759,7 +2849,10 @@ impl UiScreen {
                     out.images.len() - 1
                 }
             } as u32;
-            let color = [1.0, 1.0, 1.0, opacity];
+            let color = match &icon {
+                Some(i) if i.tint => faded(text_color, opacity),
+                _ => [1.0, 1.0, 1.0, opacity],
+            };
             if use_.slice > 0.0 {
                 for (r, uv) in image::nine_parts(rect, use_.slice * scale, use_.slice, img.size) {
                     out.quads.push(UiQuad {
@@ -3153,6 +3246,26 @@ fn clear_dynamic(el: &mut Element) {
     }
 }
 
+/// Готовый значок: номер для картинок под размер, рисунок и красить ли его цветом букв.
+#[derive(Clone)]
+struct IconDrawing {
+    id: image::ImageId,
+    vector: std::sync::Arc<image::UiVector>,
+    tint: bool,
+}
+
+/// Имена значков `Icon("…")` в блоке и внутри, с местом в файле, без повторов.
+fn icon_names(el: &Element, out: &mut Vec<(String, Pos)>) {
+    if let Kind::Icon(spec) = &el.kind
+        && !out.iter().any(|(n, _)| *n == spec.name)
+    {
+        out.push((spec.name.clone(), el.pos));
+    }
+    for c in &el.children {
+        icon_names(c, out);
+    }
+}
+
 /// Пути картинок из модификаторов блока и всего внутри (с состояниями), с местом в файле.
 fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
     fn args(list: &[syntax::Arg], out: &mut Vec<(String, Pos)>) {
@@ -3543,7 +3656,7 @@ fn build(
             }
             return tree.new_leaf_with_context(style, index);
         }
-        Kind::Spacer | Kind::Bar => None,
+        Kind::Spacer | Kind::Bar | Kind::Icon(_) => None,
     };
     if !p.visible {
         style.display = Display::None;
@@ -4249,7 +4362,7 @@ mod tests {
                     r#"head {{ theme("system:{name}") }}
                     screen S {{ Column {{ Text("a") Button("b") Bar(0.5)
                         Slider($settings.v, from: 0, to: 1) Toggle($settings.on) TextField($settings.name)
-                        Rect().size(4) Spacer() }} }}"#
+                        Rect().size(4) Spacer() Icon("star") }} }}"#
                 ),
                 &[],
             );
@@ -5455,6 +5568,78 @@ mod tests {
         assert_eq!(ui.block_at([mid[0], mid[1] - 50.0]), Some(vec![0, 1]));
         let below = ui.block_rect(&[0, 2]).unwrap();
         assert_eq!(below[1], stack[3], "соседи не съехали");
+    }
+
+    /// Значки (И.14в2): `Icon("…")` из Lucide размером с буквы и цветом букв; `.weight`
+    /// и переменная темы `icon_weight` — толщина линий; свой `ui/icons/<имя>.svg` важнее.
+    #[test]
+    fn icons_come_from_lucide_or_the_game_and_take_the_text_color() {
+        let mut ui = UiScreen::parse(
+            r#"screen A {
+                Row {
+                    Icon("sword")
+                    Icon("lucide:heart").font(48).color(#FF0000)
+                    Icon("sword").weight(1)
+                    Icon("sword").size(10, 10).weight(bold)
+                }
+            }"#,
+        )
+        .unwrap();
+        let d = ui.draw([1920.0, 1080.0]);
+        let icons: Vec<&UiQuad> = d
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Image { .. }))
+            .collect();
+        assert_eq!(icons.len(), 4);
+        let size = |q: &UiQuad| (q.rect[2] - q.rect[0], q.rect[3] - q.rect[1]);
+        assert_eq!(size(icons[0]), (model::DEFAULT_FONT, model::DEFAULT_FONT));
+        assert_eq!(size(icons[1]), (48.0, 48.0));
+        assert_eq!(size(icons[3]), (10.0, 10.0));
+        assert_eq!(icons[0].color, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(icons[1].color[0], 1.0);
+        assert_eq!(icons[1].color[1], 0.0, "значок красится цветом букв");
+        // Другая толщина — другой рисунок; одинаковые значки — одна картинка.
+        assert_eq!(d.images.len(), 4, "меч 2, сердце, меч 1, меч 2.5 мелкий");
+        assert!(d.solid.is_empty(), "значок не забирает нажатия, как плашка");
+
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        assert!(e(r#"screen A { Icon(sword) }"#).contains("имя значка в кавычках"));
+        assert!(e(r#"screen A { Icon("ph:sword") }"#).contains("Phosphor"));
+        assert!(e(r#"screen A { Icon("sword").weight(9) }"#).contains("thin, light"));
+        assert!(e(r#"screen A { Rect().weight(1) }"#).contains("только у значка"));
+
+        // Тема задаёт толщину всем значкам; свой файл игры важнее Lucide.
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-icons-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        std::fs::write(
+            dir.join("icons/sword.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2 L22 22" stroke="currentColor"/></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"theme T { icon_weight = 1.5 }
+            screen S { Row { Icon("sword") Icon("heart") } }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        assert!(ui.files().iter().any(|f| f.ends_with("icons/sword.svg")));
+        let d = ui.draw([1920.0, 1080.0]);
+        assert_eq!(d.images.len(), 2);
+        let screen = &ui.screens[0];
+        let Kind::Icon(heart) = &screen.root.children[0].children[1].kind else {
+            panic!("не значок");
+        };
+        assert_eq!(heart.weight, 1.5);
+        assert!(ui.icon_files.contains_key("sword"));
+        std::fs::write(dir.join("t.rui"), r#"screen T { Icon("нет-такого-x") }"#).unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("имя значка"), "{e}");
+        std::fs::write(dir.join("t.rui"), r#"screen T { Icon("no-such-icon") }"#).unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("ни в Lucide"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Картинки (И.6б): читаются из папки экрана вместе с файлом и попадают в `files()`;

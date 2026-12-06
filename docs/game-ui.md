@@ -264,6 +264,7 @@ style MainMenu {                       // внутри экрана MainMenu
 | Картинка | `.background(image("images/anvil.png"))` | Иконки предметов, портреты |
 | Рамка «9 частей» | `.background(frame("images/plate.png", slice: 16))` | Кнопки и окна, которые растягиваются, а углы остаются как нарисованы |
 | Векторный рисунок | `.background(shape("images/divider.svg"))`; файлы Motif — позже | Иконки, рамки с завитками; чёткие на 4K: рисунок перерисовывается под размер блока, когда меняется окно |
+| Значок | `Icon("sword")`, `Icon("heart").color(#E5484D).font(32).weight(1.5)` | Значки кнопок и подписей. Берутся из библиотеки Lucide (lucide.dev, больше 2000 штук) или из своего файла `ui/icons/sword.svg` (свой важнее). Красятся цветом букв, размер по умолчанию — размер букв, `.weight` — толщина линий (число от 0.5 до 4 или `thin`, `light`, `regular`, `bold`), переменная темы `icon_weight` — толщина для всех значков. Phosphor (`Icon("ph:sword")`) — следующим шагом |
 | Программа видеокарты | `.background(shader("fx/sparks.slang"))`, в файле — функция `float4 effect(float2 uv, float2 size, float time)` | Живые фоны, огонь, шум, искры — «всё из кода» |
 | Окно в мир | `View(camera: map_cam)` | Мини-карта, портрет героя в 3D |
 
@@ -482,7 +483,7 @@ flowchart LR
 
 ### Блоки из коробки
 
-`Rect`, `Text`, `Image`, `Shape` (SVG и Motif), `Column`, `Row`, `Grid`, `Stack` (друг на друге), `Scroll`, `Button`, `Toggle`, `Slider`, `Select`, `TextInput`, `Tabs`, `List`, `Bar`, `Tooltip`, `Dialog`, `View` (картинка камеры). Набор «kit» пишется на самом `.rui`, кроме базовых `Rect`, `Text`, `Image`, `Shape`, `View` и раскладок — их делает движок.
+`Rect`, `Text`, `Icon` (значок Lucide или `ui/icons/*.svg`, И.14в2), `Image`, `Shape` (SVG и Motif), `Column`, `Row`, `Grid`, `Stack` (друг на друге), `Scroll`, `Button`, `Toggle`, `Slider`, `Select`, `TextInput`, `Tabs`, `List`, `Bar`, `Tooltip`, `Dialog`, `View` (картинка камеры). Набор «kit» пишется на самом `.rui`, кроме базовых `Rect`, `Text`, `Image`, `Shape`, `View` и раскладок — их делает движок.
 
 ### Модель игры и потоки
 

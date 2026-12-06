@@ -306,6 +306,13 @@ pub(super) fn tree(
 /// Значок вида блока в строке дерева: столбец — полоски друг под другом, строка — рядом,
 /// текст — «T», кнопка — плашка, и так далее.
 pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: Color32) {
+    // Значок показывает себя (И.14в2), если он из Lucide.
+    if let Kind::Icon(spec) = &el.kind
+        && reyvec_icons::has(&spec.name)
+    {
+        crate::editor::icons::paint(p, c, &spec.name, color);
+        return;
+    }
     let shape = match el.type_name.as_str() {
         "Button" => "Button",
         "Rect" => "Rect",
@@ -319,6 +326,7 @@ pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: 
             Kind::Text(_) => "Text",
             Kind::Spacer => "Spacer",
             Kind::Bar => "Bar",
+            Kind::Icon(_) => "Image",
         },
     };
     paint_shape(p, c, shape, color);

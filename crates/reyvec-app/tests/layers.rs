@@ -33,7 +33,13 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     (
         "reyvec-ui",
         1,
-        &["reyvec-files", "reyvec-text", "reyvec-vector"],
+        // Значки `Icon("…")` (И.14в2) — из библиотеки значков.
+        &[
+            "reyvec-files",
+            "reyvec-icons",
+            "reyvec-text",
+            "reyvec-vector",
+        ],
     ),
     ("reyvec-audio", 1, &[]),
     ("reyvec-water", 1, &[]),
