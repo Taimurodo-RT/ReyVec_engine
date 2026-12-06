@@ -234,22 +234,31 @@ pub(super) fn tree(
             view.also.clear();
         }
     }
-    if r.double_clicked() {
-        *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
+    // Двойной щелчок — «Фокус»: лупа холста едет к блоку (Роман, 2026-12-06).
+    // Переименовать — F2 или пункт меню.
+    if r.clicked() && lens::double_click(ui.ctx(), path) {
+        *view.selected = Some(path.clone());
+        *view.flash = Some(Instant::now() + FLASH);
     }
     if r.secondary_clicked() {
         *view.selected = Some(path.clone());
     }
     let in_button = inside_button(s, path);
     r.context_menu(|ui| {
-        if ui.button("Фокус").clicked() {
+        if ui
+            .button("Фокус")
+            .on_hover_text("Крупно посередине окна (или двойной щелчок)")
+            .clicked()
+        {
             *view.selected = Some(path.clone());
             *view.flash = Some(Instant::now() + FLASH);
             ui.close();
         }
         if ui
             .button("Переименовать")
-            .on_hover_text("Имя блока (.id): по нему игра узнаёт, какую кнопку нажали")
+            .on_hover_text(
+                "Имя блока (.id): по нему игра узнаёт, какую кнопку нажали. Клавиша — F2",
+            )
             .clicked()
         {
             *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));

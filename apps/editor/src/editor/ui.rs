@@ -901,6 +901,11 @@ impl EditorUi {
         &self.screens
     }
 
+    #[cfg(test)]
+    pub(crate) fn ui_screens_mut(&mut self) -> &mut super::ui_screens::UiScreens {
+        &mut self.screens
+    }
+
     /// Новые строки журнала программы.
     pub(crate) fn push_log(&mut self, lines: impl IntoIterator<Item = (Color32, String)>) {
         for line in lines {

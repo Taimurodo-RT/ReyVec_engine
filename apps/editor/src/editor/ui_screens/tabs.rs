@@ -219,6 +219,10 @@ impl UiScreens {
             flash: None,
             table: false,
             grab: None,
+            lens: lens::Lens::default(),
+            lens_to: None,
+            lens_for: None,
+            ppp: 1.0,
         });
         self.reload();
     }

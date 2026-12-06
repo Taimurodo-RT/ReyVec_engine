@@ -579,7 +579,12 @@ impl UiScreens {
         });
         let key = (open.key << 40) ^ screen.generation();
         let (draw, atlas) = screen.draw_with_atlas(size);
-        Some((draw, atlas, key))
+        // В симуляции экран как в игре — во всё окно; в правке — с лупой холста.
+        if open.lens.is_plain() || self.live.is_some() {
+            return Some((draw, atlas, key));
+        }
+        open.lens.apply(draw, open.ppp, &mut self.lensed);
+        Some((&self.lensed, atlas, key))
     }
 
     /// Пока тянут ручку рамки, в окне — экран с этой правкой (файл не пишется): блок
@@ -805,17 +810,22 @@ impl UiScreens {
         }
     }
 
-    pub(crate) fn view(&mut self, ui: &mut Ui, rect: Rect, ppp: f32) {
+    pub(crate) fn view(&mut self, ui: &mut Ui, view: Rect, ppp: f32) {
         self.feed_sample();
-        let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        let response = ui.allocate_rect(view, Sense::click_and_drag());
         if self.live.is_some() {
-            self.live_input(ui, rect, ppp, &response);
+            self.live_input(ui, view, ppp, &response);
             return;
         }
         let Some(open) = self.open.as_mut() else {
-            hint(ui, rect, "В папке ui/ проекта нет файлов .rui");
+            hint(ui, view, "В папке ui/ проекта нет файлов .rui");
             return;
         };
+        // Лупа (круг 6): дальше всё считается в окне, каким оно было бы при этом масштабе
+        // (`rect`, `ppp`), а рисуется и обрезается по настоящему окну `view`.
+        open.ppp = ppp;
+        lens_input(ui, &response, view, open);
+        let (rect, ppp) = open.lens.virtual_view(view, ppp);
         let to_px = |p: egui::Pos2| [(p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp];
         let to_rect = |r: [f32; 4]| {
             Rect::from_min_max(
@@ -863,9 +873,25 @@ impl UiScreens {
                 }
             }
         }
+        // Двойной щелчок по блоку — «Фокус» на нём (как двойной щелчок в дереве).
+        if response.clicked()
+            && let Some(p) = open.selected.as_ref()
+            && lens::double_click(ui.ctx(), p)
+        {
+            open.flash = Some(Instant::now() + FLASH);
+        }
+        // «Фокус» (двойной щелчок здесь или в дереве, пункт меню дерева): лупа едет к
+        // выбранному блоку.
+        if open.flash.is_some() && open.flash != open.lens_for {
+            open.lens_for = open.flash;
+            if let Some(r) = open.selected.as_ref().and_then(|p| screen.block_rect(p)) {
+                open.lens_to = Some(lens::Lens::focus(view, open.ppp, r));
+                ui.ctx().request_repaint();
+            }
+        }
         // Блок тащат с экрана; бросают на блок (внутрь столбца, перед или после) или на
         // пустое место (в конец экрана).
-        if response.drag_started()
+        if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(p) = response
                 .interact_pointer_pos()
                 .and_then(pick)
@@ -892,14 +918,14 @@ impl UiScreens {
         if response.dnd_hover_payload::<Dragged>().is_some()
             && let Some((_, r, z)) = pointer.and_then(drop_at)
         {
-            mark(&ui.painter_at(rect), r, z);
+            mark(&ui.painter_at(view), r, z);
         }
         if let Some(d) = response.dnd_release_payload::<Dragged>()
             && let Some((place, ..)) = pointer.and_then(drop_at)
         {
             ops.push(op_for(&d, place));
         }
-        let painter = ui.painter_at(rect);
+        let painter = ui.painter_at(view);
         // Углы рамки блока на окне редактора: с поворотом (И.11ж) рамка повёрнута.
         let corners = |r: [f32; 4], t: reyvec_ui::Turn| {
             [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|p| {
@@ -915,7 +941,7 @@ impl UiScreens {
         if let Some(d) = egui::DragAndDrop::payload::<Dragged>(ui.ctx())
             && let Dragged::Block(p) = d.as_ref()
             && let (Some(at), Some(from)) = (pointer, ui.input(|i| i.pointer.press_origin()))
-            && rect.contains(from)
+            && view.contains(from)
             && let Some((r, t)) = screen.block_frame(p)
         {
             let shift = at - from;
@@ -985,7 +1011,7 @@ impl UiScreens {
             }
         }
         if let Some(e) = &open.error {
-            let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 28.0));
+            let bar = Rect::from_min_size(view.min, vec2(view.width(), 28.0));
             painter.rect_filled(bar, 0, Color32::from_rgba_unmultiplied(60, 16, 16, 230));
             painter.text(
                 bar.left_center() + vec2(GAP_L, 0.0),
@@ -1006,10 +1032,115 @@ impl UiScreens {
         {
             t.go_line(line);
         }
-        self.paint_gaps(ui, &ui.painter_at(rect), rect, ppp);
+        self.paint_gaps(ui, &ui.painter_at(view), rect, ppp);
         if self.mode == Mode::Visual {
             self.clipboard_keys(ui.ctx());
-            self.toolbar(ui, rect);
+            self.toolbar(ui, view);
+            self.lens_badge(ui, view);
+        }
+    }
+}
+
+/// Мышь и клавиши лупы холста: Ctrl+колесо — крупнее и мельче вокруг мыши, колесо —
+/// сдвиг (с Shift — вбок), средняя кнопка тянет экран, Ctrl + «+» / «−» / «0» — шаг
+/// крупнее, мельче, как было. Плавный переход «Фокуса» — тоже здесь.
+fn lens_input(ui: &Ui, response: &egui::Response, view: Rect, open: &mut Open) {
+    if let Some(to) = open.lens_to {
+        if open.lens.ease_to(to) {
+            open.lens_to = None;
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+    let typing = ui.ctx().egui_wants_keyboard_input();
+    let hovered = response.hovered();
+    // Ctrl + «+» и «−» без лупы увеличили бы весь редактор (так делает egui): над
+    // холстом и пока экран увеличен они — лупа.
+    let ours = !typing && (hovered || response.has_focus() || !open.lens.is_plain());
+    let (zoom, scroll, shift, keys) = ui.ctx().input_mut(|i| {
+        let mut keys = (false, false, false);
+        if ours {
+            keys = (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Plus)
+                    | i.consume_key(egui::Modifiers::COMMAND, egui::Key::Equals),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Minus),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Num0),
+            );
+        }
+        let scroll = if hovered {
+            std::mem::take(&mut i.smooth_scroll_delta)
+        } else {
+            egui::Vec2::ZERO
+        };
+        (i.zoom_delta(), scroll, i.modifiers.shift, keys)
+    });
+    let mut moved = false;
+    if hovered
+        && zoom != 1.0
+        && let Some(at) = response.hover_pos()
+    {
+        open.lens.zoom_at(view, at, zoom);
+        moved = true;
+    }
+    if scroll != egui::Vec2::ZERO {
+        // Колесо мыши двигает по вертикали; с Shift — по горизонтали.
+        open.lens.pan += if shift && scroll.x == 0.0 {
+            egui::vec2(scroll.y, 0.0)
+        } else {
+            scroll
+        };
+        moved = true;
+    }
+    if response.dragged_by(egui::PointerButton::Middle) {
+        open.lens.pan += response.drag_delta();
+        moved = true;
+    }
+    if keys.0 {
+        open.lens.zoom_in(view);
+        moved = true;
+    }
+    if keys.1 {
+        open.lens.zoom_out(view);
+        moved = true;
+    }
+    if keys.2 {
+        open.lens = lens::Lens::default();
+        moved = true;
+    }
+    if moved {
+        // Сам двигает — плавный «Фокус» больше не тянет.
+        open.lens_to = None;
+    }
+}
+
+impl UiScreens {
+    /// Значок лупы в правом верхнем углу окна, пока экран не «как есть»: сколько
+    /// процентов; щелчок — вернуть во всё окно.
+    fn lens_badge(&mut self, ui: &mut Ui, view: Rect) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if open.lens.is_plain() && open.lens_to.is_none() {
+            return;
+        }
+        let text = format!("{:.0}%", open.lens.scale * 100.0);
+        let size = vec2(64.0, 24.0);
+        let at = Rect::from_min_size(
+            pos2(view.right() - size.x - GAP_L, view.top() + GAP_L),
+            size,
+        );
+        let r = ui
+            .put(
+                at,
+                egui::Button::new(RichText::new(text).size(FONT_SMALL)).corner_radius(6),
+            )
+            .on_hover_text(
+                "Лупа: Ctrl+колесо — крупнее/мельче, колесо и средняя кнопка — сдвиг. \
+                 Щелчок или Ctrl+0 — экран во всё окно",
+            );
+        if r.clicked() {
+            open.lens_to = Some(lens::Lens::default());
+            open.lens_for = open.flash;
         }
     }
 }
@@ -1017,6 +1148,131 @@ impl UiScreens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Лупа мышью (круг 6): двойной щелчок в дереве — блок крупно посередине окна,
+    /// щелчок по увеличенному экрану выбирает тот блок, что под мышью, видеокарта
+    /// получает увеличенный рисунок, Ctrl+0 — как было, Ctrl+колесо — крупнее.
+    #[test]
+    fn lens_focus_click_and_zoom_with_the_mouse() {
+        use crate::editor::mouse_build::Bot;
+        use egui::{Event, Modifiers, PointerButton};
+        let dir = std::env::temp_dir().join(format!("reyvec-lens-bot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    Column {\n        Text(\"Один\")\n        Text(\"Два\")\n    }\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text «Два»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        // Двойной щелчок по строке дерева.
+        let row = bot
+            .all("Text «Два»")
+            .into_iter()
+            .next()
+            .expect("строка дерева")
+            .rect
+            .center();
+        bot.frame(vec![Event::PointerMoved(row)]);
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                bot.frame(vec![Event::PointerButton {
+                    pos: row,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+        }
+        for _ in 0..60 {
+            bot.frame(vec![]);
+        }
+        let view = bot.ui.viewport().expect("окно просмотра");
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        assert_eq!(open.selected, Some(vec![0, 1]));
+        assert!(
+            open.lens.scale > 1.5,
+            "{:?} flash {:?} for {:?} to {:?}",
+            open.lens,
+            open.flash,
+            open.lens_for,
+            open.lens_to
+        );
+        assert!(open.lens_to.is_none(), "лупа доехала");
+        let screen = open.screen.as_ref().unwrap();
+        let block = screen.block_rect(&[0, 1]).unwrap();
+        let (r, ppp) = open.lens.virtual_view(view, open.ppp);
+        let mid = pos2(
+            r.min.x + (block[0] + block[2]) * 0.5 / ppp,
+            r.min.y + (block[1] + block[3]) * 0.5 / ppp,
+        );
+        assert!(
+            (mid - view.center()).length() < 1.0,
+            "{mid:?} {:?}",
+            view.center()
+        );
+        // Видеокарте — увеличенный рисунок: прямоугольники крупнее, чем без лупы.
+        let scale = open.lens.scale;
+        let size = [view.width(), view.height()];
+        let lensed: Vec<[f32; 4]> = bot
+            .ui
+            .ui_layer(size)
+            .unwrap()
+            .0
+            .quads
+            .iter()
+            .map(|q| q.rect)
+            .collect();
+        bot.ui.ui_screens_mut().open.as_mut().unwrap().lens = lens::Lens::default();
+        let plain: Vec<[f32; 4]> = bot
+            .ui
+            .ui_layer(size)
+            .unwrap()
+            .0
+            .quads
+            .iter()
+            .map(|q| q.rect)
+            .collect();
+        assert_eq!(lensed.len(), plain.len());
+        let w = |r: &[f32; 4]| r[2] - r[0];
+        assert!((w(&lensed[0]) - w(&plain[0]) * scale).abs() < 0.01);
+        bot.ui.ui_screens_mut().open.as_mut().unwrap().lens = lens::Lens::focus(view, 1.0, block);
+        // Щелчок посередине увеличенного экрана выбирает «Два», а не «Один».
+        bot.select_ui("Text «Один»");
+        bot.click_at(view.center());
+        assert_eq!(
+            bot.ui.ui_screens().open.as_ref().unwrap().selected,
+            Some(vec![0, 1])
+        );
+        // Ctrl+0 — экран во всё окно.
+        bot.frame(vec![Event::PointerMoved(view.center())]);
+        bot.frame(vec![Event::Key {
+            key: egui::Key::Num0,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        assert!(bot.ui.ui_screens().open.as_ref().unwrap().lens.is_plain());
+        // Ctrl+колесо над окном — вдвое крупнее, точка под мышью на месте.
+        let at = view.center() + vec2(40.0, 20.0);
+        bot.frame(vec![Event::PointerMoved(at)]);
+        bot.frame(vec![Event::Zoom(2.0)]);
+        let lens = bot.ui.ui_screens().open.as_ref().unwrap().lens;
+        assert!((lens.scale - 2.0).abs() < 1e-3, "{lens:?}");
+        let (r, _) = lens.virtual_view(view, 1.0);
+        assert!(((at - r.min) / 2.0 - (at - view.min)).length() < 1e-2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn narrow_tab_letters() {
