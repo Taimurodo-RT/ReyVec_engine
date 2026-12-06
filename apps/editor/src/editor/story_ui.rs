@@ -3571,6 +3571,8 @@ fn line_settings(ui: &mut Ui, s: &mut LineSettings, salt: &str) -> bool {
     for (key, field, hint) in [
         ("Настроение", &mut s.mood, "—"),
         ("Голос", &mut s.voice, "—"),
+        // Мост «диалог → интерфейс» (МС.5): роль своего экрана игры, например phone.
+        ("Свой экран", &mut s.screen, "— (по виду реплики)"),
     ] {
         prop(ui, key, |ui| {
             let mut t = field.clone().unwrap_or_default();
