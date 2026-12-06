@@ -256,10 +256,9 @@ impl UiScreens {
         heading(ui, "СТИЛИ");
         let mut any = false;
         for f in &files {
-            let Ok(src) = std::fs::read_to_string(f) else {
+            let Some(list) = self.shelf.rules(f) else {
                 continue;
             };
-            let list = rules(&src);
             if list.is_empty() {
                 continue;
             }
@@ -269,7 +268,7 @@ impl UiScreens {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             ui.label(RichText::new(&fname).small().color(TEXT_DIM));
-            for r in list {
+            for r in list.iter() {
                 let mark = format!("{fname}, строка {})", r.line);
                 let on = origins.iter().any(|o| o.ends_with(&mark));
                 let text = RichText::new(format!("style {}", r.selector)).monospace();
