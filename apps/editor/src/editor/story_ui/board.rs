@@ -46,7 +46,7 @@ impl BoardFile {
             .unwrap_or_default()
     }
 
-    fn save(&self, story: &Path) -> std::io::Result<()> {
+    pub(super) fn save(&self, story: &Path) -> std::io::Result<()> {
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(std::io::Error::other)?;
         crate::editor::disk::write(
@@ -142,6 +142,10 @@ fn lead(d: &reyvec_story::Dialog) -> Option<String> {
 impl StoryUi {
     /// Доска глав на всё место посередине.
     pub(super) fn board_view(&mut self, ui: &mut Ui) {
+        if self.chapter_typed.is_some() {
+            self.chapter_text_view(ui);
+            return;
+        }
         let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
         let full = columns(&self.story, &folders, &self.board);
         let cols = self.lens_columns(&full);
@@ -163,6 +167,7 @@ impl StoryUi {
         let mut open = None;
         let mut open_item = None;
         let mut play = None;
+        let mut text = None;
         let mut new_scene = None;
         let mut changed = None;
         let dragging = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
@@ -185,6 +190,7 @@ impl StoryUi {
                                 CardAct::Open(id) => open = Some(id),
                                 CardAct::Edited(id) => changed = Some(id),
                                 CardAct::Play(id) => play = Some(id),
+                                CardAct::Text(ch) => text = Some(ch),
                             }
                         }
                         if self.board_summary.as_deref() == Some(col.chapter.as_str())
@@ -252,6 +258,9 @@ impl StoryUi {
         if let Some(id) = play {
             self.play_from(&id, None);
         }
+        if let Some(ch) = text {
+            self.open_chapter_text(&ch);
+        }
         if let Some(id) = open {
             open_item = Some(Item::Dialog(id));
         }
@@ -301,6 +310,16 @@ impl StoryUi {
                     .clicked()
                 {
                     self.board_summary = if on { None } else { Some(col.chapter.clone()) };
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("текст").color(MUTED).size(FONT_SMALL))
+                            .frame(false),
+                    )
+                    .on_hover_text("Глава одним текстом: все сцены подряд, как пьеса")
+                    .clicked()
+                {
+                    act = Some(CardAct::Text(col.chapter.clone()));
                 }
                 if let Some(first) = col.scenes.first()
                     && ui
@@ -608,6 +627,8 @@ enum CardAct {
     Edited(String),
     /// «Сыграть отсюда» (Сю.32): с начала этой сцены, раньше стоящие сыграны.
     Play(String),
+    /// Открыть главу одним текстом (Сю.33).
+    Text(String),
 }
 
 #[cfg(test)]

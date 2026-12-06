@@ -26,6 +26,7 @@ use super::theme::*;
 
 mod board;
 mod bottom;
+mod chapter_text;
 mod character;
 mod folders;
 mod lanes;
@@ -259,6 +260,8 @@ pub(crate) struct StoryUi {
     board_sel: Option<String>,
     /// Глава, у которой открыта сводка (Сю.31).
     board_summary: Option<String>,
+    /// Глава, открытая одним текстом (Сю.33).
+    chapter_typed: Option<chapter_text::ChapterTyped>,
     /// Линза (Сю.28): через какую главу или персонажа смотреть, и её набор заметок.
     lens: Option<lens::Lens>,
     lens_set: Option<BTreeSet<Item>>,
@@ -362,6 +365,7 @@ impl Default for StoryUi {
             board: board::BoardFile::default(),
             board_sel: None,
             board_summary: None,
+            chapter_typed: None,
             lens: None,
             lens_set: None,
             lens_at: 0.0,
