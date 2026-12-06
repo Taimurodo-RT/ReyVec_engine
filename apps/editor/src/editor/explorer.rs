@@ -259,6 +259,10 @@ pub(crate) struct Explorer {
 impl Explorer {
     pub(crate) fn new(project: Option<&Path>) -> Self {
         let project = project.map(Path::to_path_buf);
+        // Недостающие стандартные папки появляются и в старом проекте (пустыми).
+        if let Some(p) = project.as_deref().filter(|p| super::project::is_project(p)) {
+            super::project::make_standard(p);
+        }
         let dir = project
             .as_ref()
             .map(|p| p.join(ROOTS[1]))
@@ -353,7 +357,7 @@ impl Explorer {
     fn is_fixed(&self, p: &Path) -> bool {
         self.project
             .as_ref()
-            .is_some_and(|r| p == r || ROOTS.iter().any(|n| p == r.join(n)))
+            .is_some_and(|r| p == r || super::project::is_standard(r, p))
     }
 
     /// Рисует проводник на всё место `ui`; возвращает просьбы к редактору.

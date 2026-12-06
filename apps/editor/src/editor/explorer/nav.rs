@@ -91,8 +91,7 @@ impl Explorer {
                 find(&self.dir, &q, &mut found, 0);
                 found.into_iter().filter_map(Item::read).collect()
             } else if self.is_root(&self.dir) {
-                ROOTS
-                    .iter()
+                super::super::project::top_folders()
                     .filter_map(|r| Item::read(self.dir.join(r)))
                     .collect()
             } else {
@@ -121,8 +120,7 @@ impl Explorer {
             return v.clone();
         }
         let v: Vec<PathBuf> = if self.is_root(dir) {
-            ROOTS
-                .iter()
+            super::super::project::top_folders()
                 .map(|r| dir.join(r))
                 .filter(|p| p.is_dir())
                 .collect()
