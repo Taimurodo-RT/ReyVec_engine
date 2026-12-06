@@ -113,7 +113,7 @@ impl UiScreens {
             }
             return;
         }
-        let res = crate::editor::disk::write(&path, &text);
+        let res = crate::editor::disk::write_soon(&path, &text);
         if let Some(t) = self.text.as_mut() {
             match res {
                 Ok(()) => {

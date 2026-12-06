@@ -222,7 +222,7 @@ impl UiScreens {
         if old == text {
             return Ok(());
         }
-        crate::editor::disk::write(&path, &text)
+        crate::editor::disk::write_soon(&path, &text)
             .map_err(|e| format!("Не записать {}: {e}", path.display()))?;
         open.steps.push(label, old);
         self.reload();
@@ -283,7 +283,7 @@ impl UiScreens {
         let done = edit_text(&src, edits, pos);
         match done {
             Ok(out) if out == src => {}
-            Ok(out) => match crate::editor::disk::write(&path, &out) {
+            Ok(out) => match crate::editor::disk::write_soon(&path, &out) {
                 Ok(()) => {
                     let label = edits
                         .first()
@@ -319,7 +319,7 @@ impl UiScreens {
         if done.is_none() {
             return;
         }
-        match crate::editor::disk::write(&path, &text) {
+        match crate::editor::disk::write_soon(&path, &text) {
             Ok(()) => self.reload(),
             Err(e) => {
                 // Не записалось: шаг обратно в свой список.

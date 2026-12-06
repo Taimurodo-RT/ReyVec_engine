@@ -115,6 +115,21 @@ pub enum QuadKind {
     },
 }
 
+/// Что дать экрану до первой сборки ([`UiScreen::load_before`]).
+#[derive(Default)]
+pub struct Before<'a> {
+    /// Слова на языках, как в [`UiScreen::set_texts`].
+    pub texts: Option<Texts>,
+    /// Язык, как в [`UiScreen::set_lang`].
+    pub lang: Option<&'a str>,
+    /// Тема по имени, как в [`UiScreen::set_theme`] (нет такой — первая).
+    pub theme: Option<&'a str>,
+    /// Прежний экран того же файла, который новый заменит: его готовые буквы и
+    /// разложенные тексты и данные игры переходят в новый. После удачной загрузки
+    /// прежний экран рисовать нельзя (его тексты ушли); при ошибке он цел.
+    pub old: Option<&'a mut UiScreen>,
+}
+
 /// Один прямоугольник списка рисования.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiQuad {
@@ -544,36 +559,107 @@ impl UiScreen {
     /// Читает экран `file` из папки `dir` (обычно `ui/`) вместе с темами и стилями из его
     /// `head`. Пути в `head` — от `dir`, `.rui` можно не писать.
     pub fn load(dir: &Path, file: &str) -> Result<Self, UiError> {
-        let main = reyvec_files::path_of(Some(dir), file);
-        let src = std::fs::read_to_string(&main).map_err(|e| UiError::File {
-            file: file.to_owned(),
-            source: Box::new(UiError::Meaning {
-                pos: Pos::default(),
-                message: format!("файл не прочитать: {}", read_error(file, &main, &e)),
-            }),
-        })?;
-        Self::load_text(dir, file, &src)
+        Self::load_before(dir, file, None, Before::default())
     }
 
     /// Как [`Self::load`], но текст файла `file` дан готовым (редактор показывает правку,
     /// пока её тянут мышью, не записывая файл). Стили, темы и картинки — из папки `dir`.
     pub fn load_text(dir: &Path, file: &str, src: &str) -> Result<Self, UiError> {
+        Self::load_before(dir, file, Some(src), Before::default())
+    }
+
+    /// Как [`Self::load`] (или [`Self::load_text`], если `src` дан), но слова, язык, тема
+    /// и прежний экран ставятся до сборки: экран собирается один раз, а не заново после
+    /// каждого `set_texts`, `set_lang`, `set_theme`. Так редактор перечитывает файл после
+    /// каждой правки. Язык или тема, с которыми экран не собрать, заменяются первыми
+    /// (как при отдельном `set_lang` или `set_theme`, которые оставляют прежние).
+    pub fn load_before(
+        dir: &Path,
+        file: &str,
+        src: Option<&str>,
+        before: Before<'_>,
+    ) -> Result<Self, UiError> {
         let main = reyvec_files::path_of(Some(dir), file);
+        let owned;
+        let src = match src {
+            Some(s) => s,
+            None => {
+                owned = std::fs::read_to_string(&main).map_err(|e| UiError::File {
+                    file: file.to_owned(),
+                    source: Box::new(UiError::Meaning {
+                        pos: Pos::default(),
+                        message: format!("файл не прочитать: {}", read_error(file, &main, &e)),
+                    }),
+                })?;
+                owned.as_str()
+            }
+        };
         let mut read = Vec::new();
-        let mut screen = Self::parse_with(src, file, &mut |path| {
+        let mut names = vec![file.to_owned()];
+        let mut screen = Self::assemble(src, &mut names, &mut |path| {
             let p = rui_path(dir, path);
             let text = std::fs::read_to_string(&p)
                 .map_err(|e| format!("файл не прочитать: {}", read_error(path, &p, &e)))?;
             read.push(p);
             Ok(text)
+        })
+        .map_err(|e| match e.pos() {
+            Some(pos) if pos.file > 0 => UiError::File {
+                file: names
+                    .get(usize::from(pos.file))
+                    .cloned()
+                    .unwrap_or_default(),
+                source: Box::new(e),
+            },
+            _ => e,
         })?;
         screen.files.push(main);
         screen.files.extend(read);
         screen.dir = Some(dir.to_path_buf());
+        screen.build_before(before)?;
         // Картинки читаются сразу: тогда их файлы тоже в `files()`, и правку картинки
         // видно, как правку экрана.
         screen.read_images()?;
         Ok(screen)
+    }
+
+    /// Первая сборка с тем, что дано в `before`.
+    fn build_before(&mut self, before: Before<'_>) -> Result<(), UiError> {
+        let Before {
+            texts,
+            lang,
+            theme,
+            old,
+        } = before;
+        if let Some(t) = texts {
+            self.texts = t;
+        }
+        let chosen = theme
+            .and_then(|name| self.styles.themes.iter().position(|t| t.name == name))
+            .or(self.first_theme());
+        let default_lang = std::mem::take(&mut self.env.lang);
+        self.env.lang = lang.map_or_else(|| default_lang.clone(), str::to_owned);
+        let mut old = old;
+        if let Some(o) = old.as_deref_mut() {
+            // Готовые буквы и разложенные тексты прежней сборки (самое долгое в сборке)
+            // и данные игры, которые ему дали (иначе их кладут заново и экран
+            // собирается ещё раз).
+            self.text = std::mem::take(&mut o.text);
+            self.fallback_fonts = o.fallback_fonts.clone();
+            self.env.data = o.env.data.clone();
+        }
+        let mut built = self.rebuild_keep_theme_at(chosen);
+        if built.is_err() && (self.env.lang != default_lang || chosen != self.first_theme()) {
+            self.env.lang = default_lang;
+            built = self.rebuild_keep_theme_at(self.first_theme());
+        }
+        if built.is_err()
+            && let Some(o) = old
+        {
+            // Прежний экран остаётся на виду: буквы возвращаются ему.
+            o.text = std::mem::take(&mut self.text);
+        }
+        built
     }
 
     /// Даёт экрану картинку по пути, как он написан в файле (для экранов, данных текстом,
@@ -759,7 +845,10 @@ impl UiScreen {
         read: &mut dyn FnMut(&str) -> Result<String, String>,
     ) -> Result<Self, UiError> {
         let mut names = vec![name.to_owned()];
-        let result = Self::assemble(src, &mut names, read);
+        let result = Self::assemble(src, &mut names, read).and_then(|mut ui| {
+            ui.rebuild(ui.first_theme())?;
+            Ok(ui)
+        });
         result.map_err(|e| match e.pos() {
             Some(pos) if pos.file > 0 => UiError::File {
                 file: names
@@ -876,7 +965,7 @@ impl UiScreen {
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
         styles.add_defaults(&doc.vars);
-        let mut ui = Self {
+        let ui = Self {
             decls: doc.screens,
             styles,
             names: names.clone(),
@@ -928,9 +1017,12 @@ impl UiScreen {
             changes: Vec::new(),
             typing: None,
         };
-        let first = (!ui.styles.themes.is_empty()).then_some(0);
-        ui.rebuild(first)?;
         Ok(ui)
+    }
+
+    /// Первая тема файла (её включает [`Self::parse_with`]).
+    fn first_theme(&self) -> Option<usize> {
+        (!self.styles.themes.is_empty()).then_some(0)
     }
 
     /// Строит экраны с темой `theme`. При ошибке прежние экраны остаются.
@@ -1024,8 +1116,13 @@ impl UiScreen {
     }
 
     fn rebuild_keep_theme(&mut self) -> Result<(), UiError> {
+        self.rebuild_keep_theme_at(self.theme)
+    }
+
+    /// Сборка с темой `theme`; ошибка в подключённом файле — с его именем.
+    fn rebuild_keep_theme_at(&mut self, theme: Option<usize>) -> Result<(), UiError> {
         let names = self.names.clone();
-        self.rebuild(self.theme).map_err(|e| match e.pos() {
+        self.rebuild(theme).map_err(|e| match e.pos() {
             Some(pos) if pos.file > 0 => UiError::File {
                 file: names[usize::from(pos.file)].clone(),
                 source: Box::new(e),
@@ -4569,6 +4666,57 @@ mod tests {
         assert_eq!(bg(el(&ui, &[0, 0])), [0x6B, 0xB8, 0xF5]);
         assert_eq!(el(&ui, &[0]).placement.spacing, 8.0);
         assert!(!ui.set_theme("Нет").unwrap());
+    }
+
+    /// Редактор перечитывает файл после каждой правки (Роман, 2026-12-06: «кадры
+    /// падают»): язык, тема и прежний экран даются до сборки, и экран собирается один раз,
+    /// забирая у прежнего готовые тексты.
+    #[test]
+    fn load_before_builds_once_with_old_letters() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-before-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::write(dir.join("themes/base.rui"), THEMES).unwrap();
+        let src = r#"head { theme("themes/base") }
+            screen S { Column(spacing: var(gap)) { Text("Привет") } }"#;
+        std::fs::write(dir.join("a.rui"), src).unwrap();
+        let mut old = UiScreen::load(&dir, "a.rui").unwrap();
+        old.set_number("game.hp", 7.0);
+        old.draw([800.0, 600.0]);
+        let before = Before {
+            lang: Some("en"),
+            theme: Some("Ice"),
+            old: Some(&mut old),
+            ..Before::default()
+        };
+        let mut new = UiScreen::load_before(&dir, "a.rui", None, before).unwrap();
+        assert_eq!(new.generation() >> 32, 1, "одна сборка");
+        assert_eq!((new.lang(), new.theme()), ("en", Some("Ice")));
+        assert_eq!(el(&new, &[0]).placement.spacing, 8.0);
+        assert!(
+            new.data().get("game.hp").is_some(),
+            "данные прежнего экрана"
+        );
+        assert!(!new.text.atlas().is_empty(), "буквы прежнего экрана");
+        assert!(new.files().iter().any(|f| f.ends_with("base.rui")));
+        // Тема, которой нет, — первая; ошибка в тексте оставляет буквы прежнему экрану.
+        let before = Before {
+            theme: Some("Нет"),
+            old: Some(&mut new),
+            ..Before::default()
+        };
+        let other = UiScreen::load_before(&dir, "a.rui", None, before).unwrap();
+        assert_eq!(other.theme(), Some("Forge"));
+        let mut kept = other;
+        let letters = kept.text.atlas().len();
+        let before = Before {
+            old: Some(&mut kept),
+            ..Before::default()
+        };
+        let bad = "screen S { Column(spacing: var(nope)) { Text(\"а\") } }";
+        assert!(UiScreen::load_before(&dir, "a.rui", Some(bad), before).is_err());
+        assert_eq!(kept.text.atlas().len(), letters);
+        assert!(!kept.text.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

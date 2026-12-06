@@ -602,14 +602,17 @@ impl UiScreens {
         if self.preview.as_ref().is_some_and(|(t, _)| *t == text) {
             return;
         }
-        let Ok((mut screen, ..)) = load_src(&open.dir, &open.file, Some(&text)) else {
+        let last = self.preview.as_mut().map(|(_, s)| s);
+        let Ok((mut screen, ..)) = load_like(
+            &open.dir,
+            &open.file,
+            Some(&text),
+            open.screen.as_ref(),
+            last,
+        ) else {
             return;
         };
         if let Some(old) = &open.screen {
-            let _ = screen.set_lang(old.lang());
-            if let Some(t) = old.theme() {
-                let _ = screen.set_theme(t);
-            }
             screen.show(old.current());
         }
         // Появление экрана уже отыграно: виден он сам, а не начало анимации.
