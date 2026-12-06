@@ -131,6 +131,7 @@ impl UiScreens {
                         name: free_name(&project.join(UI_FOLDER)),
                         folder: String::new(),
                         note: None,
+                        template: None,
                     });
                 }
                 if named_icon(
@@ -184,7 +185,7 @@ impl UiScreens {
                                 .sense(Sense::click_and_drag()),
                         )
                         .on_hover_text(*hint);
-                    r.dnd_set_drag_payload(Dragged::New(text));
+                    r.dnd_set_drag_payload(Dragged::New((*text).to_owned()));
                     if r.clicked()
                         && let Some(place) = target
                     {
@@ -193,6 +194,7 @@ impl UiScreens {
                 }
             });
         }
+        self.own_pieces(ui, &mut ops, target);
         self.run(ops);
     }
 
@@ -202,6 +204,7 @@ impl UiScreens {
     pub(crate) fn list(&mut self, ui: &mut Ui) {
         self.dialogs(ui.ctx());
         self.sample_window(ui.ctx());
+        self.sizes_window(ui.ctx());
         if self.project.is_none() {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
@@ -215,6 +218,7 @@ impl UiScreens {
             screen,
             error,
             selected,
+            also,
             hovered,
             closed,
             hidden,
@@ -253,6 +257,7 @@ impl UiScreens {
                 path.push(i);
                 let view = TreeView {
                     selected,
+                    also,
                     hovered,
                     closed,
                     hidden,

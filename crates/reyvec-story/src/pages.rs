@@ -1,7 +1,7 @@
 //! Свободные заметки (Сю.14), как в Obsidian: `story/notes/<имя>.md` — обычный текст с
 //! заголовками, списками и ссылками `[[имя]]`. Игра их не читает: это записи автора о мире,
-//! истории, местах и замыслах. Ссылка ведёт на другую заметку, персонажа, диалог или
-//! задание; `[[kuznec|Кузнец]]` — ссылка с подписью, `[[Кузня#Утро]]` — к заголовку.
+//! истории, местах и замыслах. Ссылка ведёт на другую заметку, персонажа, диалог,
+//! задание или место; `[[kuznec|Кузнец]]` — ссылка с подписью, `[[Кузня#Утро]]` — к заголовку.
 //!
 //! Имя заметки — имя её файла: любые буквы (и кириллица), без знаков, которые Windows не
 //! пускает в имена файлов, и без `[ ] # | ^`, которые значат что-то в ссылке.
@@ -43,6 +43,7 @@ pub enum Target {
     Character(String),
     Dialog(String),
     Quest(String),
+    Location(String),
 }
 
 /// Все ссылки `[[…]]` текста по порядку. Ссылка не переходит на новую строку.
@@ -165,6 +166,46 @@ fn same(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
 
+/// Метки заметки (Сю.18): `#глава1`, `#деревня/кузня` — решётка в начале слова, сразу за
+/// ней буква. Заголовки (`# Текст`), код в обратных кавычках и блоки кода не считаются.
+/// Без решётки, в нижнем регистре, без повторов, по порядку появления.
+pub fn tags(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut fence = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let mut code = false;
+        let mut prev: Option<char> = None;
+        let mut chars = line.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if c == '`' {
+                code = !code;
+            } else if c == '#'
+                && !code
+                && !prev.is_some_and(|p| p.is_alphanumeric() || p == '#' || p == '&')
+                && chars.peek().is_some_and(|(_, n)| n.is_alphabetic())
+            {
+                let rest = &line[i + 1..];
+                let end = rest
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '/'))
+                    .unwrap_or(rest.len());
+                let tag = rest[..end].trim_end_matches('/').to_lowercase();
+                if !tag.is_empty() && !out.contains(&tag) {
+                    out.push(tag);
+                }
+            }
+            prev = Some(c);
+        }
+    }
+    out
+}
+
 /// Заголовки заметки (`#`, `##`, …): (уровень, текст, байт начала строки).
 pub fn headings(text: &str) -> Vec<(usize, String, usize)> {
     let mut out = Vec::new();
@@ -203,6 +244,9 @@ impl Story {
         if self.quests.contains_key(t) {
             return Some(Target::Quest(t.into()));
         }
+        if self.locations.contains_key(t) {
+            return Some(Target::Location(t.into()));
+        }
         if let Some(c) = self.characters.values().find(|c| same(&c.name, t)) {
             return Some(Target::Character(c.id.clone()));
         }
@@ -219,6 +263,9 @@ impl Story {
             .find(|q| !q.title.is_empty() && same(&q.title, t))
         {
             return Some(Target::Quest(q.id.clone()));
+        }
+        if let Some(l) = self.locations.values().find(|l| same(&l.name, t)) {
+            return Some(Target::Location(l.id.clone()));
         }
         None
     }
@@ -298,7 +345,9 @@ impl Story {
         let from = self.page_file(old);
         let text = self.pages.remove(old).unwrap_or_default();
         self.files.remove(&format!("p:{old}"));
-        let to = format!("{DIR}/{new}.{EXT}");
+        // Сю.18: заметка в подпапке остаётся в ней.
+        let folder = from.rsplit_once('/').map_or(DIR, |(d, _)| d);
+        let to = format!("{folder}/{new}.{EXT}");
         self.pages.insert(new.into(), text);
         self.files.insert(format!("p:{new}"), to.clone());
         let mut touched = vec![new.to_string()];
@@ -332,6 +381,14 @@ impl Story {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tags_are_words_after_a_hash() {
+        let text = "# Заголовок\n#глава1 и #Деревня/кузня, ещё #глава1.\n\
+                    Не метка: a#b, `#код`, ## Тоже заголовок, #1, [[x#часть]]\n\
+                    ```\n#внутри_кода\n```\n- [ ] #дело";
+        assert_eq!(tags(text), ["глава1", "деревня/кузня", "дело"]);
+    }
+
     use super::*;
     use crate::EXAMPLE;
 

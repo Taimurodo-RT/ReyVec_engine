@@ -1,0 +1,39 @@
+// Окно «Вы уверены?» (готовый экран из библиотеки редактора). Поменяйте вопрос и что
+// делают кнопки: back() — вернуться на прошлый экран, log("…") — строка в консоль.
+
+style panel {
+    .padding(32)
+    .background(#171A21F2)
+    .radius(16)
+    .border(#FFFFFF1A, 1)
+    .shadow(#000000A0, 40, y: 12)
+    .color(#E8ECF2)
+}
+style Button {
+    .padding(12, 28)
+    .background(#262B36)
+    .radius(10)
+    .font(24)
+    .transition(0.12)
+    .hover { .background(#343B4A) }
+    .focus { .border(#F5A54A, 2) }
+}
+style yes { .background(#8E2A2E).hover { .background(#B0353A) } }
+
+screen Confirm {
+    Rect().size(100%, 100%).background(#0000008C)
+    Column(spacing: 16, align: stretch) {
+        Text("Вы уверены?").font(36).color(#F5A54A)
+        Text("Это действие нельзя отменить").color(#9AA3B5)
+        Rect().height(4)
+        Row(spacing: 12) {
+            Button("Да") { log("да") }.class(yes)
+            Spacer()
+            Button("Нет") { back() }
+        }
+    }
+    .width(480)
+    .class(panel)
+    .align(center)
+    .enter(fade, 0.15)
+}

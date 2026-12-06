@@ -3,7 +3,15 @@
 //! Включённый фильтр ищет и во вложенных папках открытой (как поиск): «Звуки» в корне —
 //! все звуки проекта. Кнопка «Фильтр» в полосе команд горит, пока фильтр включён, рядом —
 //! «×», снять всё. Фильтр живёт, пока его не сняли: переход в другую папку его не сбрасывает.
+//!
+//! «Не используются нигде» (А.4) — ассеты (модели, сетки, картинки, рисунки, звуки,
+//! шрифты, скрипты), на которые не ссылается ни один файл проекта, по указателю ссылок
+//! каркаса (`refs.rs`). Сцены, таблицы и заметки сюжета сюда не попадают: их никто и не
+//! должен упоминать. «Со ссылками на пропавшее» — файлы, в которых есть ссылка на файл,
+//! которого нет (`project_files::broken_refs`).
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::*;
@@ -103,6 +111,27 @@ pub(super) struct Filter {
     /// Метка (нет — любая или без меток).
     pub(super) label: Option<u8>,
     pub(super) age: Age,
+    /// Только ассеты, на которые никто не ссылается (А.4).
+    pub(super) unused: bool,
+    /// Только файлы со ссылками на пропавшие файлы (А.4).
+    pub(super) broken: bool,
+}
+
+/// Что фильтру нужно знать о проекте целиком (собирается один раз на перечитывание).
+#[derive(Default)]
+pub(super) struct Facts {
+    /// Указатель ссылок (`None` — ещё собирается).
+    pub(super) index: Option<Arc<crate::editor::refs::Index>>,
+    /// Файлы со ссылками на пропавшее (ключи путей).
+    pub(super) broken: HashSet<String>,
+}
+
+/// Может ли на такой файл кто-то ссылаться (для «не используются нигде»).
+pub(super) fn is_asset(kind: &str) -> bool {
+    matches!(
+        Group::of(kind),
+        Group::Models | Group::Pictures | Group::Sounds | Group::Fonts | Group::Code
+    )
 }
 
 impl Filter {
@@ -115,11 +144,28 @@ impl Filter {
         usize::from(!self.groups.is_empty())
             + usize::from(self.label.is_some())
             + usize::from(self.age != Age::Any)
+            + usize::from(self.unused)
+            + usize::from(self.broken)
     }
 
     /// Проходит ли файл. Папки фильтр не показывает: он ищет файлы.
-    pub(super) fn keeps(&self, item: &Item, marks: &[u8], now: SystemTime) -> bool {
+    pub(super) fn keeps(&self, item: &Item, marks: &[u8], now: SystemTime, facts: &Facts) -> bool {
         if item.folder {
+            return false;
+        }
+        if self.unused {
+            if !is_asset(item.kind) {
+                return false;
+            }
+            // Указатель ещё собирается: пока не показываем никого (список скажет «Ищу ссылки…»).
+            let Some(index) = &facts.index else {
+                return false;
+            };
+            if !index.users_of(&item.path).is_empty() {
+                return false;
+            }
+        }
+        if self.broken && !facts.broken.contains(&pf::path_key(&item.path)) {
             return false;
         }
         if !self.groups.is_empty() && !self.groups.contains(&Group::of(item.kind)) {
@@ -149,13 +195,46 @@ impl Explorer {
     /// Оставить в списке только то, что проходит фильтр.
     pub(super) fn apply_filter(&self, items: &mut Vec<Item>) {
         let now = SystemTime::now();
-        items.retain(|i| self.filter.keeps(i, &self.marks(&i.path), now));
+        let facts = self.facts();
+        items.retain(|i| self.filter.keeps(i, &self.marks(&i.path), now, &facts));
+    }
+
+    /// Указатель ссылок и файлы с пропавшими ссылками — только если фильтр о них спрашивает.
+    fn facts(&self) -> Facts {
+        let Some(project) = &self.project else {
+            return Facts::default();
+        };
+        Facts {
+            index: self
+                .filter
+                .unused
+                .then(|| crate::editor::refs::current(project))
+                .flatten(),
+            broken: if self.filter.broken {
+                pf::broken_refs(project)
+                    .into_iter()
+                    .map(|(f, ..)| pf::path_key(&f))
+                    .collect()
+            } else {
+                HashSet::new()
+            },
+        }
+    }
+
+    /// Указатель ссылок ещё собирается, а фильтр «не используются» включён.
+    pub(super) fn waiting_for_refs(&self) -> bool {
+        self.filter.unused
+            && self
+                .project
+                .as_ref()
+                .is_some_and(|p| crate::editor::refs::current(p).is_none())
     }
 
     /// Все файлы открытой папки и вложенных, которые проходят фильтр (не больше
     /// `SEARCH_LIMIT`: считаются только подошедшие).
     pub(super) fn filtered_walk(&self) -> Vec<Item> {
         let now = SystemTime::now();
+        let facts = self.facts();
         let mut out = Vec::new();
         let mut stack = vec![(self.dir.clone(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
@@ -170,7 +249,10 @@ impl Explorer {
                     if depth < 10 {
                         stack.push((item.path, depth + 1));
                     }
-                } else if self.filter.keeps(&item, &self.marks(&item.path), now) {
+                } else if self
+                    .filter
+                    .keeps(&item, &self.marks(&item.path), now, &facts)
+                {
                     out.push(item);
                 }
             }
@@ -217,6 +299,15 @@ impl Explorer {
                     self.filter.label = Some(i);
                 }
             }
+            ui.separator();
+            ui.label(RichText::new("Ссылки").color(MUTED).small());
+            ui.checkbox(&mut self.filter.unused, "Не используются нигде")
+                .on_hover_text(
+                    "Модели, картинки, звуки, шрифты и скрипты, на которые не ссылается ни \
+                     одна сцена, модель, таблица, экран или скрипт проекта",
+                );
+            ui.checkbox(&mut self.filter.broken, "Со ссылками на пропавшие файлы")
+                .on_hover_text("Файлы, где упомянут файл, которого больше нет");
             ui.separator();
             ui.label(RichText::new("Изменён").color(MUTED).small());
             for a in Age::ALL {

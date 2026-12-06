@@ -195,19 +195,19 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--scene-file" => {
                 out.scene_file = Some(
                     it.next()
-                        .ok_or("после --scene-file нужен путь к файлу сцены .ron")?,
+                        .ok_or("после --scene-file нужен путь к файлу сцены (.rscene или .ron)")?,
                 );
             }
             "--space-file" => {
-                out.space_file = Some(
-                    it.next()
-                        .ok_or("после --space-file нужен путь к файлу сцены 3D .ron")?,
-                );
+                out.space_file =
+                    Some(it.next().ok_or(
+                        "после --space-file нужен путь к файлу сцены 3D (.rspace или .ron)",
+                    )?);
             }
             "--world-file" => {
                 out.world_file = Some(
                     it.next()
-                        .ok_or("после --world-file нужен путь к файлу уровня .ron")?,
+                        .ok_or("после --world-file нужен путь к файлу уровня (.rlevel или .ron)")?,
                 );
             }
             "--level-view" => {

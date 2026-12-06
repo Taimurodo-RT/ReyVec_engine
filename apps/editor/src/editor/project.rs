@@ -66,6 +66,83 @@ pub(crate) fn first_scene(dir: &Path) -> Option<PathBuf> {
         .find(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("\"reyvec-scene\"")))
 }
 
+/// Стандартные папки проекта. Создаются в каждом проекте (и в открытом старом — те, которых
+/// нет), даже пустыми; их нельзя переименовать, удалить или перенести, внутри — что угодно.
+/// Это места по умолчанию, а не условие работы: файл в своей папке работает так же, ссылки
+/// идут по пути. Модели — в `scenes/models`, потому что `Use(model: …)` ищет их в папках
+/// `models` у сцены и выше.
+pub(crate) const STANDARD: [&str; 14] = [
+    "scenes",
+    "scenes/worlds",
+    "scenes/models",
+    "scenes/scripts",
+    "scenes/parts",
+    "scenes/anims",
+    "assets",
+    "assets/pictures",
+    "assets/sounds",
+    "assets/fonts",
+    "assets/prefabs",
+    "data",
+    "story",
+    "ui",
+];
+
+/// Верхние папки проекта (то, что видно в корне «Проект»).
+pub(crate) fn top_folders() -> impl Iterator<Item = &'static str> {
+    STANDARD.into_iter().filter(|s| !s.contains('/'))
+}
+
+/// Создать недостающие стандартные папки. Ответ — сколько создано.
+pub(crate) fn make_standard(dir: &Path) -> usize {
+    let mut made = 0;
+    for s in STANDARD {
+        let p = dir.join(s);
+        if !p.exists() && std::fs::create_dir_all(&p).is_ok() {
+            made += 1;
+        }
+    }
+    made
+}
+
+/// `p` — стандартная папка проекта `dir`.
+pub(crate) fn is_standard(dir: &Path, p: &Path) -> bool {
+    p.strip_prefix(dir).is_ok_and(|rel| {
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        STANDARD.iter().any(|s| {
+            if cfg!(windows) {
+                s.eq_ignore_ascii_case(&rel)
+            } else {
+                *s == rel
+            }
+        })
+    })
+}
+
+/// Стандартная папка для файла с именем `name` (`folder` — это папка): куда его кладут
+/// «Создать» и перенос из Windows, если открыт корень проекта или общая папка.
+pub(crate) fn home_for(name: &str, folder: bool) -> &'static str {
+    let lower = name.to_lowercase();
+    let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
+    if folder {
+        return "assets";
+    }
+    if lower.ends_with(".shape.ron") {
+        return "scenes/models";
+    }
+    match ext {
+        "luau" | "lua" => "scenes/scripts",
+        "ron" => "scenes",
+        "glb" | "gltf" | "clay" => "scenes/models",
+        "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" | "svg" => "assets/pictures",
+        "wav" | "ogg" | "mp3" | "flac" => "assets/sounds",
+        "ttf" | "otf" => "assets/fonts",
+        "rui" => "ui",
+        "md" => "story",
+        _ => "assets",
+    }
+}
+
 /// С чего начать новый проект.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Template {
@@ -90,13 +167,7 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
         return Err(format!("В «{}» уже есть «{name}»", pf::file_name(parent)));
     }
     let made = (|| -> std::io::Result<()> {
-        for sub in [
-            "scenes",
-            "scenes/scripts",
-            "assets",
-            "assets/svg",
-            "assets/prefabs",
-        ] {
+        for sub in STANDARD {
             std::fs::create_dir_all(dir.join(sub))?;
         }
         let scene = match template {

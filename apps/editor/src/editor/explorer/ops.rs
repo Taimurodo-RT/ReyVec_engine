@@ -23,8 +23,11 @@ impl Explorer {
     }
 
     pub(super) fn remember_as(&mut self, label: String, done: Done) {
-        if matches!(done, Done::Moved { .. }) {
+        if let Done::Moved { moves, .. } = &done {
             self.thumbs.forget();
+            if let Some(project) = self.project.clone() {
+                self.quick.follow(&project, moves);
+            }
         }
         self.undo.push((label, done));
         if self.undo.len() > UNDO_DEPTH {
@@ -199,8 +202,9 @@ impl Explorer {
         let Some(project) = self.project.clone() else {
             return;
         };
-        // Удалённое, на которое ссылаются сцены, сломает их: предупредить словами.
-        let used: usize = items.iter().map(|p| pf::used_in(&project, p).len()).sum();
+        // Удалённое, на которое ссылаются сцены, сломает их: предупредить словами. Из
+        // общего указателя ссылок: обход всего проекта здесь останавливал окно.
+        let used = refs_from_outside(&project, &items);
         match pf::trash(&project, &items) {
             Ok(done) => {
                 self.did(done);
@@ -254,12 +258,6 @@ impl Explorer {
 
     /// Открыть окно «Создать» для папки `dir`.
     pub(crate) fn ask_create(&mut self, dir: PathBuf, kind: NewKind) {
-        if self.is_root(&dir) {
-            return self.say(
-                "Прямо в «Проект» класть нельзя: откройте scenes или assets",
-                true,
-            );
-        }
         self.renaming = None;
         self.creating = Some(Creating {
             dir,
@@ -280,6 +278,20 @@ impl Explorer {
     ) -> Result<(), String> {
         let name = format!("{}{}", stem.trim(), kind.ext());
         pf::check_name(&name)?;
+        // Из корня «Проекта» — в стандартную папку своего вида (скрипт в `scenes/scripts`).
+        let routed;
+        let dir = match self.project.clone().filter(|_| self.is_root(dir)) {
+            Some(project) => {
+                routed = project.join(super::super::project::home_for(
+                    &name,
+                    kind == NewKind::Folder,
+                ));
+                std::fs::create_dir_all(&routed)
+                    .map_err(|e| format!("Папка «{}» не создаётся: {e}", pf::file_name(&routed)))?;
+                routed.as_path()
+            }
+            None => dir,
+        };
         if dir.join(&name).exists() {
             return Err(format!("В «{}» уже есть «{name}»", pf::file_name(dir)));
         }
@@ -361,4 +373,21 @@ impl Explorer {
             Err(e) => self.say(e, true),
         }
     }
+}
+
+/// Сколько файлов вне `items` ссылается на них (по готовому указателю ссылок; пока он
+/// собирается — 0, предупреждения нет).
+pub(super) fn refs_from_outside(project: &Path, items: &[PathBuf]) -> usize {
+    let Some(index) = crate::editor::refs::current(project) else {
+        return 0;
+    };
+    let mut files: Vec<PathBuf> = items
+        .iter()
+        .flat_map(|p| index.users_of(p))
+        .map(|u| u.file)
+        .filter(|f| !items.iter().any(|i| f == i || pf::inside(f, i)))
+        .collect();
+    files.sort();
+    files.dedup();
+    files.len()
 }

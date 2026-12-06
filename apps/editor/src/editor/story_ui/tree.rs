@@ -32,6 +32,7 @@ fn item_key(item: &Item) -> String {
         Item::Quest(id) => format!("q:{id}"),
         Item::Lang(code) => format!("l:{code}"),
         Item::Page(name) => format!("p:{name}"),
+        Item::Location(id) => format!("m:{id}"),
     }
 }
 
@@ -47,6 +48,7 @@ fn key_item(key: &str) -> Option<Item> {
         "q" => Item::Quest(id),
         "l" => Item::Lang(id),
         "p" => Item::Page(id),
+        "m" => Item::Location(id),
         _ => return None,
     })
 }
@@ -275,10 +277,11 @@ impl StoryUi {
         r.context_menu(|ui| {
             ui.set_min_width(200.0);
             match f {
-                Folder::Characters | Folder::Dialogs | Folder::Quests => {
+                Folder::Characters | Folder::Dialogs | Folder::Quests | Folder::Locations => {
                     let name = match f {
                         Folder::Characters => "Создать персонажа",
                         Folder::Dialogs => "Создать диалог",
+                        Folder::Locations => "Создать место",
                         _ => "Создать задание",
                     };
                     if ui.button(name).clicked() {
@@ -310,6 +313,10 @@ impl StoryUi {
                         }
                     });
                 }
+            }
+            if f != Folder::Lang && ui.button("Новая папка…").clicked() {
+                self.ask_new_folder(f);
+                ui.close();
             }
         });
     }
@@ -408,6 +415,10 @@ impl StoryUi {
             Item::Page(name) => {
                 s.files.remove(&format!("p:{name}"));
                 s.pages.remove(name).is_some()
+            }
+            Item::Location(id) => {
+                s.files.remove(&format!("m:{id}"));
+                s.locations.remove(id).is_some()
             }
         };
         if !removed {

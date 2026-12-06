@@ -287,10 +287,24 @@ pub fn write_table(t: &Table) -> String {
         .unwrap_or_default()
 }
 
-/// Имя таблицы по файлу: `predmety/eda.ron` → `eda`.
+/// Окончание файла таблицы: `eda.rtable` (внутри — RON).
+pub const EXT: &str = "rtable";
+/// Прежнее окончание; движок читает и его.
+pub const OLD_EXT: &str = "ron";
+
+/// Файл с таким именем — таблица (новое окончание или старое).
+pub fn is_table_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXT) || e.eq_ignore_ascii_case(OLD_EXT))
+}
+
+/// Имя таблицы по файлу: `predmety/eda.rtable` → `eda` (и старое `eda.ron` → `eda`).
 pub fn table_id(rel: &str) -> String {
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    name.strip_suffix(".ron").unwrap_or(name).to_string()
+    name.strip_suffix(".rtable")
+        .or_else(|| name.strip_suffix(".ron"))
+        .unwrap_or(name)
+        .to_string()
 }
 
 impl Data {
@@ -334,7 +348,10 @@ impl Data {
                     if depth < 6 {
                         walk(&p, base, depth + 1, out);
                     }
-                } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron"))
+                } else if is_table_file(&p)
+                    // Рядом лежит тот же файл с новым окончанием — старый не нужен.
+                    && !(p.extension().is_some_and(|e| e.eq_ignore_ascii_case(OLD_EXT))
+                        && p.with_extension(EXT).is_file())
                     && let Ok(text) = std::fs::read_to_string(&p)
                 {
                     let rel = p
@@ -360,7 +377,7 @@ impl Data {
         self.files
             .get(table)
             .cloned()
-            .unwrap_or_else(|| format!("{table}.ron"))
+            .unwrap_or_else(|| format!("{table}.{EXT}"))
     }
 
     /// Проверка: имена, виды значений, пределы, обязательные поля, ссылки.

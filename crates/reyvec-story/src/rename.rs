@@ -16,6 +16,8 @@ pub enum Kind {
     Quest,
     Character,
     Var,
+    /// Место (Сю.16): имя в распорядке дня.
+    Location,
 }
 
 /// Что изменилось в сюжете: какие файлы переписать (и какой файл переехал).
@@ -28,6 +30,8 @@ pub struct Renamed {
     pub langs: Vec<String>,
     /// Свободные заметки (Сю.14), где поправлены ссылки `[[…]]`.
     pub pages: Vec<String>,
+    /// Места (по новым именам).
+    pub locations: Vec<String>,
     pub vars: bool,
     /// Файл переименованного: (было, стало) относительно `story/`, если имя файла шло
     /// от имени (`dialogs/kuznec.privet.ron`).
@@ -49,7 +53,7 @@ fn luau_funcs(kind: Kind) -> &'static [&'static str] {
             "quest.fail",
         ],
         Kind::Var => &["story.get", "story.set"],
-        Kind::Character => &[],
+        Kind::Character | Kind::Location => &[],
     }
 }
 
@@ -222,6 +226,7 @@ impl Story {
             Kind::Quest => self.quests.contains_key(id),
             Kind::Character => self.characters.contains_key(id),
             Kind::Var => self.vars.contains_key(id),
+            Kind::Location => self.locations.contains_key(id),
         }
     }
 
@@ -255,6 +260,7 @@ impl Story {
             Kind::Dialog => ("d", "dialogs"),
             Kind::Quest => ("q", "quests"),
             Kind::Character => ("c", "characters"),
+            Kind::Location => ("m", "places"),
             Kind::Var => ("", ""),
         };
         // Само имя и его файл.
@@ -282,14 +288,39 @@ impl Story {
                 self.vars.insert(new.into(), v);
                 r.vars = true;
             }
+            Kind::Location => {
+                let mut l = self.locations.remove(old).expect("проверено");
+                l.id = new.into();
+                self.locations.insert(new.into(), l);
+                r.locations.push(new.into());
+                // Распорядок дня персонажей.
+                for c in self.characters.values_mut() {
+                    let mut n = 0;
+                    for day in &mut c.day {
+                        if day.place == old {
+                            day.place = new.into();
+                            n += 1;
+                        }
+                    }
+                    if n > 0 {
+                        r.places += n;
+                        if !r.characters.contains(&c.id) {
+                            r.characters.push(c.id.clone());
+                        }
+                    }
+                }
+            }
         }
         r.places += 1;
         if kind != Kind::Var
             && let Some(file) = self.files.remove(&format!("{key}:{old}"))
         {
-            let named = format!("{dir}/{old}.ron");
-            let file = if file == named {
-                let to = format!("{dir}/{new}.ron");
+            // Сю.18: файл в подпапке остаётся в ней.
+            let (folder, name) = file.rsplit_once('/').unwrap_or((dir, file.as_str()));
+            // Окончание файла остаётся каким было (новое или старое `.ron`).
+            let end = name.rsplit_once('.').map_or("", |(_, e)| e);
+            let file = if file.starts_with(&format!("{dir}/")) && name == format!("{old}.{end}") {
+                let to = format!("{folder}/{new}.{end}");
                 r.moved = Some((file, to.clone()));
                 to
             } else {
@@ -451,7 +482,7 @@ impl Story {
                 Kind::Var => rename_in_expr(e, old, new),
                 Kind::Quest => rename_in_expr(e, &quest_ref.0, &quest_ref.1),
                 Kind::Character => rename_npc_in_expr(e, old, new),
-                Kind::Dialog => 0,
+                Kind::Dialog | Kind::Location => 0,
             };
             n += fix(&mut q.fail_when);
             for s in &mut q.stages {

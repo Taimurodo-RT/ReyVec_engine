@@ -97,7 +97,9 @@ impl UiScreens {
         if self.about(ui) {
             self.block_buttons(ui);
             self.edit_card(ui);
+            self.translations(ui);
             self.style_from_block(ui);
+            self.piece_from_block(ui);
             self.origins(ui);
         }
         self.theme_and_styles(ui);
@@ -106,7 +108,11 @@ impl UiScreens {
     /// «Настройки»: в каком окне, теме и языке смотреть экран и что позади.
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         heading(ui, "НАСТРОЙКИ ПРОСМОТРА");
-        let (frame, level) = (&mut self.frame, &mut self.level_behind);
+        let (frame, level, sizes_open) = (
+            &mut self.frame,
+            &mut self.level_behind,
+            &mut self.sizes_open,
+        );
         let screen = self.open.as_mut().and_then(|o| o.screen.as_mut());
         egui::Grid::new("ui-settings")
             .num_columns(2)
@@ -126,6 +132,10 @@ impl UiScreens {
                     .on_hover_text(
                         "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
                     );
+                ui.end_row();
+                ui.label("");
+                ui.toggle_value(sizes_open, "Все размеры…")
+                    .on_hover_text("Экран сразу во всех размерах окна: где что не влезло");
                 ui.end_row();
                 if let Some(screen) = screen {
                     // Тема и язык: как экран выглядит в других темах и как помещаются слова.

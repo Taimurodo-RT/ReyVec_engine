@@ -281,7 +281,12 @@ fn keys_rename_delete_undo_and_open() {
     let mut time = 0.0;
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(ex.dir(), t.0.join("assets"));
-    let names: Vec<_> = ex.items().iter().map(|i| i.name.as_str()).collect();
+    let names: Vec<_> = ex
+        .items()
+        .iter()
+        .filter(|i| !i.folder)
+        .map(|i| i.name.as_str())
+        .collect();
     assert_eq!(names, ["a.svg", "m.shape.ron"]);
     // F2, «b», Enter: выделено имя без окончания, печать заменяет его.
     ex.selected = vec![t.0.join("assets/a.svg")];
@@ -649,6 +654,7 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
     let ctx = ctx();
     let mut ex = Explorer::new(Some(&t.0));
     let mut time = 0.0;
+    ex.go(t.0.clone());
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert!(ex.is_root(&ex.dir.clone()), "открыт корень проекта");
     let drop = |ex: &mut Explorer, time: &mut f64, files: &[&PathBuf]| {
@@ -671,11 +677,13 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
         out.textures_delta.clear();
     };
     drop(&mut ex, &mut time, &[&mp3, &txt]);
+    // Из корня каждый файл едет в папку своего вида: звук в assets/sounds, текст в assets.
     let assets = t.0.join("assets");
-    assert_eq!(ex.dir, assets);
-    assert!(assets.join("тон.mp3").is_file() && assets.join("note.txt").is_file());
+    let sounds = assets.join("sounds");
+    assert_eq!(ex.dir, sounds, "открыта папка первого файла");
+    assert!(sounds.join("тон.mp3").is_file() && assets.join("note.txt").is_file());
     assert!(mp3.is_file(), "исходник остался на месте");
-    assert_eq!(ex.selected, vec![assets.join("тон.mp3")]);
+    assert_eq!(ex.selected, vec![sounds.join("тон.mp3")]);
     assert!(ex.converting.is_some(), "MP3 — окно «Конвертировать…»");
     // Esc закрывает окно, файлы остаются как есть.
     frame(
@@ -685,7 +693,8 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
         vec![key(Key::Escape, Modifiers::NONE)],
     );
     assert!(ex.converting.is_none());
-    // Ещё раз тот же текст — копия рядом, без окна конвертации.
+    // Ещё раз тот же текст из assets — копия рядом, без окна конвертации.
+    ex.go(assets.clone());
     drop(&mut ex, &mut time, &[&txt]);
     assert!(assets.join("note - копия.txt").is_file());
     assert!(ex.converting.is_none());
@@ -702,7 +711,34 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
         &mut time,
         vec![key(Key::Z, Modifiers::COMMAND)],
     );
-    assert!(!assets.join("тон.mp3").exists() && !assets.join("note.txt").exists());
+    assert!(!sounds.join("тон.mp3").exists() && !assets.join("note.txt").exists());
+}
+
+/// Стандартные папки (структура проекта): появляются в открытом проекте, их нельзя
+/// переименовать или удалить, а созданное в корне уходит в папку своего вида.
+#[test]
+fn standard_folders_are_made_locked_and_used_for_new_files() {
+    let t = project(&[("scenes/room.ron", "()"), ("assets/svg/a.svg", "")]);
+    let mut ex = Explorer::new(Some(&t.0));
+    for s in crate::editor::project::STANDARD {
+        assert!(t.0.join(s).is_dir(), "есть {s}");
+    }
+    let busy = Busy::default();
+    for s in ["assets/sounds", "scenes/scripts", "story", "ui"] {
+        assert!(ex.blocked(&[t.0.join(s)], &busy).is_some(), "{s} закрыта");
+    }
+    assert!(
+        ex.blocked(&[t.0.join("assets/svg")], &busy).is_none(),
+        "своя папка — свободна"
+    );
+    ex.go(t.0.clone());
+    ex.list(0.0);
+    let top: Vec<_> = ex.items().iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(top, ["assets", "data", "scenes", "story", "ui"]);
+    ex.create_named(&t.0.clone(), "ход", NewKind::Script)
+        .unwrap();
+    assert!(t.0.join("scenes/scripts/ход.luau").is_file());
+    assert_eq!(ex.dir, t.0.join("scenes/scripts"));
 }
 
 /// Фильтр (А.5): по виду — и во вложенных папках, папки не показываются; по метке; по
@@ -756,4 +792,204 @@ fn filter_by_kind_label_and_age_looks_into_subfolders() {
     ex.listed_at = None;
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
+}
+
+/// «Быстрый доступ» (А.6): открытый файл попадает в недавние, закреплённая папка
+/// запоминается в `.dostup.ron`, переименование папки ведёт запись за ней.
+#[test]
+fn quick_access_remembers_pins_and_recent_and_follows_renames() {
+    let t = project(&[("assets/zvuki/a.ogg", ""), ("assets/b.luau", "")]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let sounds = t.0.join("assets/zvuki");
+    let b = t.0.join("assets/b.luau");
+    ex.go(t.0.join("assets"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.quick.set_pinned(&t.0.clone(), &sounds, true);
+    ex.selected = vec![b.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    let saved = std::fs::read_to_string(t.0.join(quick::FILE)).unwrap();
+    assert!(
+        saved.contains("assets/zvuki") && saved.contains("assets/b.luau"),
+        "{saved}"
+    );
+    assert!(ex.quick.is_pinned(&t.0, &sounds));
+    // Переименование папки в проводнике — закрепление едет за ней.
+    ex.selected = vec![sounds.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    ex.renaming = Some((sounds.clone(), "audio".into(), false));
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    let audio = t.0.join("assets/audio");
+    assert!(audio.is_dir(), "папка переименована");
+    assert!(ex.quick.is_pinned(&t.0, &audio));
+    // Новый проводник читает то же из файла.
+    let again = Explorer::new(Some(&t.0));
+    assert!(again.quick.is_pinned(&t.0, &audio));
+}
+
+/// Несколько файлов сразу (А.7): F2 при двух выбранных открывает окно, «Нумерация» и Enter
+/// переименовывают оба одним шагом, Ctrl+Z возвращает оба имени.
+#[test]
+fn f2_with_several_selected_numbers_them_in_one_step() {
+    let t = project(&[
+        ("assets/b.svg", ""),
+        ("assets/a.svg", ""),
+        ("assets/c.svg", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let dir = t.0.join("assets");
+    ex.go(dir.clone());
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.selected = vec![dir.join("b.svg"), dir.join("a.svg")];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    let m = ex.many.as_mut().expect("окно открыто");
+    // Порядок — как в папке (по имени), а не как выбирали.
+    assert_eq!(m.files, [dir.join("a.svg"), dir.join("b.svg")]);
+    m.mode = many::Mode::Number;
+    m.base = "лист".into();
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(ex.many.is_none(), "окно закрылось");
+    assert!(dir.join("лист 01.svg").is_file() && dir.join("лист 02.svg").is_file());
+    assert!(!dir.join("a.svg").exists() && dir.join("c.svg").is_file());
+    assert_eq!(ex.history().undo, Some("переименование: 2 элемента"));
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Z, Modifiers::COMMAND)],
+    );
+    assert!(dir.join("a.svg").is_file() && dir.join("b.svg").is_file());
+}
+
+/// «Не используются нигде» и «со ссылками на пропавшие» (А.4): по указателю ссылок.
+#[test]
+fn unused_assets_and_files_with_missing_links_are_found() {
+    let t = project(&[
+        (
+            "scenes/room.ron",
+            "(svg: \"../assets/svg/a.svg\", other: \"../assets/svg/нет.svg\")\n",
+        ),
+        ("scenes/hall.ron", "(svg: \"../assets/svg/a.svg\")\n"),
+        ("assets/svg/a.svg", "<svg/>"),
+        ("assets/svg/b.svg", "<svg/>"),
+        ("assets/sounds/c.ogg", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let names = |ex: &Explorer| {
+        let mut v: Vec<String> = ex.items.iter().map(|i| i.name.clone()).collect();
+        v.sort();
+        v
+    };
+    // В корне проекта — по всему проекту; сцены сюда не попадают.
+    ex.go(t.0.clone());
+    ex.filter.unused = true;
+    // Указатель — одна служба на редактор: тесты окна рядом могут пересобрать его для
+    // своего проекта, тогда собираем наш ещё раз.
+    for _ in 0..50 {
+        crate::editor::refs::rebuild_now(&t.0);
+        ex.listed_at = None;
+        frame(&ctx, &mut ex, &mut time, vec![]);
+        if !ex.items.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(names(&ex), ["b.svg", "c.ogg"]);
+    ex.filter = filter::Filter {
+        broken: true,
+        ..Default::default()
+    };
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["room.ron"]);
+}
+
+/// Поле нового имени не сдвигает плитки: те, что после переименуемой, остаются на местах
+/// (раньше `ui.put` двигал раскладку, и хвост ряда съезжал вниз).
+#[test]
+fn rename_field_keeps_tiles_in_place() {
+    let files: Vec<(String, &str)> = (0..7)
+        .map(|i| (format!("assets/svg/f{i}.svg"), ""))
+        .collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let t = project(&refs);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    ex.go(t.0.join("assets/svg"));
+    for _ in 0..3 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    let before = ex.shown.clone();
+    assert_eq!(before.len(), 7);
+    let third = t.0.join("assets/svg/f3.svg");
+    ex.selected = vec![third.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    assert!(ex.renaming.is_some(), "F2 начало переименование");
+    for _ in 0..2 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    assert!(ex.renaming.is_some());
+    assert_eq!(ex.shown, before, "плитки на тех же местах");
+}
+
+/// Удаление предупреждает о ссылках по общему указателю, не обходя проект заново;
+/// ссылки изнутри удаляемой папки не считаются.
+#[test]
+fn delete_counts_outside_users_from_index() {
+    let t = project(&[
+        ("assets/pic.svg", "<svg/>"),
+        ("assets/kit/a.svg", "<svg/>"),
+        ("assets/kit/use.ron", "(pic: \"a.svg\")"),
+        (
+            "scenes/one.ron",
+            "(pic: \"../assets/pic.svg\", k: \"../assets/kit/a.svg\")",
+        ),
+        ("scenes/two.ron", "(pic: \"../assets/pic.svg\")"),
+    ]);
+    let mut n = 0;
+    for _ in 0..50 {
+        crate::editor::refs::rebuild_now(&t.0);
+        n = super::ops::refs_from_outside(&t.0, &[t.0.join("assets/pic.svg")]);
+        if n == 2 {
+            break;
+        }
+    }
+    assert_eq!(n, 2, "две сцены ссылаются на картинку");
+    let kit = super::ops::refs_from_outside(&t.0, &[t.0.join("assets/kit")]);
+    assert_eq!(kit, 1, "только сцена снаружи папки");
 }

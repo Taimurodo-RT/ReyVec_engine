@@ -51,6 +51,7 @@ pub(super) fn name_of(item: &Item) -> Option<(Kind, &str)> {
         Item::Dialog(id) => Some((Kind::Dialog, id)),
         Item::Quest(id) => Some((Kind::Quest, id)),
         Item::Character(id) => Some((Kind::Character, id)),
+        Item::Location(id) => Some((Kind::Location, id)),
         Item::Vars | Item::Lang(_) | Item::Page(_) => None,
     }
 }
@@ -103,6 +104,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Quest => "задание",
         Kind::Character => "персонажа",
         Kind::Var => "переменную",
+        Kind::Location => "место",
     }
 }
 
@@ -262,6 +264,14 @@ pub(super) fn search(story: &Story, query: &str) -> Vec<Hit> {
             for g in &s.goals {
                 add(&it, &s.id, &g.text);
             }
+        }
+    }
+    for l in story.locations.values() {
+        let it = Item::Location(l.id.clone());
+        add(&it, "", &l.name);
+        add(&it, "", &l.id);
+        for line in l.about.lines() {
+            add(&it, "", line);
         }
     }
     for (name, text) in &story.pages {

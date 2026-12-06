@@ -219,6 +219,8 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/snapshot-check.sh ./target/debug/reyvec-sandbox
           # Камера мышью: колесо приближает, перетаскивание двигает (два снимка F12 разные).
           xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/camera-check.sh ./target/debug/reyvec-sandbox
+          # Дверь между листами уровня (С.7г): герой сам доходит до двери, снимок на втором листе.
+          xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/door-check.sh ./target/debug/reyvec-sandbox
       # Окно всё время меняет размер: swapchain пересоздаётся без остановки видеокарты,
       # старый удаляется по заборам показа. Второй прогон: запасной путь без заборов.
       - name: Window resizing with validation (present fences and fallback)

@@ -92,7 +92,13 @@ impl StoryUi {
                     .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .show(&mut t, |ui| {
-                        self.player.talk(ui, &mut self.story, dialog.as_deref());
+                        let portraits = &mut self.portraits;
+                        self.player.talk(
+                            ui,
+                            &mut self.story,
+                            dialog.as_deref(),
+                            &mut |ctx, who, mood| portraits.face(ctx, who, mood),
+                        );
                     });
                 let mut w = ui.new_child(
                     UiBuilder::new()

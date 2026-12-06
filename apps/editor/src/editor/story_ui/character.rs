@@ -22,7 +22,7 @@ use reyvec_story::rename::Kind;
 use super::super::theme::*;
 use super::{
     FONT_H2, FONT_NOTE, Glyph, StoryUi, glyph_button, inline_title, line_settings, parse_hex,
-    rename_button,
+    portrait, rename_button,
 };
 
 /// Ширина листа: шире обычной заметки, чтобы встали две колонки.
@@ -71,6 +71,7 @@ impl StoryUi {
             })
             .collect();
         let dialogs: Vec<String> = self.story.dialogs.keys().cloned().collect();
+        let places = Places::of(&self.story);
         // Кто сам заговаривает с этим персонажем (его разговоры с нами).
         let incoming: Vec<(String, Color32, String)> = self
             .story
@@ -99,9 +100,42 @@ impl StoryUi {
             .count();
         let names = super::super::data_ui::StoryNames::of(&self.story);
         self.refresh_data(ui.input(|i| i.time));
+        // Портреты (Сю.17): перетащенные на лист картинки ложатся в папку персонажа.
+        let dropped: Vec<std::path::PathBuf> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if let (false, Some(dir)) = (dropped.is_empty(), self.dir.clone()) {
+            match portrait::take_dropped(&dir, id, &dropped) {
+                Ok(0) => {}
+                Ok(n) => {
+                    self.portraits.dirty();
+                    self.portraits
+                        .refresh(&dir, self.story.characters.keys(), self.now);
+                    self.out.push(super::StoryOut::FilesChanged);
+                    tracing::info!("Портретов добавлено: {n}");
+                }
+                Err(e) => self.out.push(super::StoryOut::Log(
+                    BAD,
+                    format!("Портрет не скопировался: {e}"),
+                )),
+            }
+        }
+        let moods = self.portraits.moods(id).to_vec();
+        let faces: Vec<_> = moods
+            .iter()
+            .map(|m| self.portraits.texture(ui.ctx(), &m.file))
+            .collect();
+        let mut faces_out = portrait::CardOut::default();
         let Some(c) = self.story.characters.get_mut(id) else {
             return false;
         };
+        let face = reyvec_story::portraits::pick(&moods, c.lines.mood.as_deref())
+            .and_then(|p| moods.iter().position(|m| m == p))
+            .and_then(|i| faces[i]);
         let color = parse_hex(&c.color).unwrap_or(TEXT_DIM);
 
         // Плашка: портрет, имя, первая фраза характера, сведения.
@@ -113,7 +147,14 @@ impl StoryUi {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_top(|ui| {
-                    portrait(ui, &c.name, color);
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(PORTRAIT, PORTRAIT), Sense::hover());
+                    ui.painter().circle_filled(
+                        rect.center() + vec2(0.0, 3.0),
+                        PORTRAIT / 2.0,
+                        Color32::from_black_alpha(90),
+                    );
+                    portrait::medallion(ui, rect, face, &c.name, color);
                     ui.add_space(GAP_XXL + GAP_S);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = GAP_S;
@@ -149,8 +190,8 @@ impl StoryUi {
                             match routine_at(&c.day, START_HOUR) {
                                 Some(r) => chip(
                                     ui,
-                                    &format!("в 8:00 — {}", place_doing(r)),
-                                    place_color(&c.day, &r.place),
+                                    &format!("в 8:00 — {}", place_doing(r, &places)),
+                                    place_color(&c.day, &r.place, &places),
                                 ),
                                 None => chip(ui, "без распорядка", MUTED),
                             }
@@ -175,6 +216,7 @@ impl StoryUi {
 
         // Две колонки карточек (узко — одна под другой).
         let width = ui.available_width();
+        let c_name = c.name.clone();
         let reyvec_story::Character {
             id: cid,
             about,
@@ -216,6 +258,27 @@ impl StoryUi {
                     line_settings(ui, lines, "char")
                 },
             );
+            ui.add_space(GAP_XL);
+            changed |= sheet_card(
+                ui,
+                color,
+                "Портреты",
+                "Картинки персонажа по настроениям: папка characters/<имя в коде>/ рядом с \
+                 файлом персонажа, имя картинки — настроение. Реплика выбирает настроение \
+                 списком на карточке, без него — обычное (выделено). Нет картинок — портрет \
+                 рисуется буквами.",
+                |ui| {
+                    portrait::card(
+                        ui,
+                        &moods,
+                        &faces,
+                        &mut lines.mood,
+                        &c_name,
+                        color,
+                        &mut faces_out,
+                    )
+                },
+            );
             changed
         };
         let mut right = |ui: &mut Ui| {
@@ -236,7 +299,7 @@ impl StoryUi {
                 "С какого часа где персонаж и чем занят. День идёт по кругу: до первой \
                  строки действует последняя. Игра начинается в 8 утра, час игры — минута. \
                  Скрипты читают место так: npc.place(\"кто\").",
-                |ui| day_edit(ui, day),
+                |ui| day_edit(ui, day, &places),
             );
             ui.add_space(GAP_XL);
             changed |= sheet_card(
@@ -295,6 +358,21 @@ impl StoryUi {
         }
         ui.add_space(GAP_XL);
         changed |= blocks_section(ui, cid, blocks, &self.data, &names);
+        if faces_out.open_folder
+            && let Some(dir) = &self.dir
+        {
+            let folder = reyvec_story::portraits::folder(dir, id);
+            match std::fs::create_dir_all(&folder) {
+                Ok(()) => self.out.push(super::StoryOut::OpenFile(folder)),
+                Err(e) => self.out.push(super::StoryOut::Log(
+                    BAD,
+                    format!("Папка портретов не создалась: {e}"),
+                )),
+            }
+        }
+        if let Some(f) = faces_out.reveal {
+            self.out.push(super::StoryOut::Reveal(f));
+        }
         if rename {
             self.ask_rename(Kind::Character, id);
         }
@@ -475,37 +553,6 @@ fn blocks_section(
         }
     }
     changed
-}
-
-/// Портрет-медальон: круг в цвете персонажа с первыми буквами имени.
-fn portrait(ui: &mut Ui, name: &str, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(PORTRAIT, PORTRAIT), Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    let r = PORTRAIT / 2.0;
-    p.circle_filled(c + vec2(0.0, 3.0), r, Color32::from_black_alpha(90));
-    p.circle_filled(c, r, mix(CARD, color, 0.28));
-    p.circle_filled(c, r * 0.82, mix(BG, color, 0.18));
-    p.circle_stroke(c, r - 1.5, Stroke::new(3.0, color));
-    p.circle_stroke(c, r * 0.82, Stroke::new(LINE, color.gamma_multiply(0.5)));
-    p.text(
-        c,
-        Align2::CENTER_CENTER,
-        initials(name),
-        FontId::proportional(PORTRAIT * 0.36),
-        Color32::WHITE,
-    );
-}
-
-/// Первые буквы имени (до двух слов): «Кузнец Борис» → «КБ».
-fn initials(name: &str) -> String {
-    let s: String = name
-        .split_whitespace()
-        .take(2)
-        .filter_map(|w| w.chars().next())
-        .flat_map(char::to_uppercase)
-        .collect();
-    if s.is_empty() { "?".into() } else { s }
 }
 
 /// Первая фраза текста (до точки, «!» или «?»), не длиннее 120 знаков.
@@ -793,11 +840,37 @@ fn relation_word(n: i64) -> &'static str {
     }
 }
 
-/// Цвет места на полосе суток: места персонажа по порядку первого появления получают
-/// разные цвета (девятое и дальше повторяют), неизвестное место — серое.
-fn place_color(day: &[Routine], place: &str) -> Color32 {
+/// Места сюжета (Сю.16) для распорядка дня: имя в коде, название, свой цвет.
+pub(super) struct Places(Vec<(String, String, Option<Color32>)>);
+
+impl Places {
+    pub(super) fn of(s: &reyvec_story::Story) -> Self {
+        Self(
+            s.locations
+                .values()
+                .map(|l| (l.id.clone(), l.name.clone(), parse_hex(&l.color)))
+                .collect(),
+        )
+    }
+
+    /// Название места (неизвестное — как написано).
+    fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.0
+            .iter()
+            .find(|(i, ..)| i == id)
+            .map_or(id, |(_, n, _)| if n.is_empty() { id } else { n })
+    }
+}
+
+/// Цвет места на полосе суток: свой цвет места, если он задан; иначе места персонажа по
+/// порядку первого появления получают разные цвета (девятое и дальше повторяют),
+/// неизвестное место — серое.
+fn place_color(day: &[Routine], place: &str, places: &Places) -> Color32 {
     if place.is_empty() {
         return KIND_PLAIN;
+    }
+    if let Some((_, _, Some(c))) = places.0.iter().find(|(i, ..)| i == place) {
+        return *c;
     }
     let mut seen: Vec<&str> = Vec::new();
     for r in day {
@@ -810,15 +883,16 @@ fn place_color(day: &[Routine], place: &str) -> Color32 {
         .map_or(KIND_PLAIN, |i| PLACE_COLORS[i % PLACE_COLORS.len()])
 }
 
-fn place_doing(r: &Routine) -> String {
+fn place_doing(r: &Routine, places: &Places) -> String {
+    let place = places.name(&r.place);
     match (r.place.is_empty(), r.doing.is_empty()) {
         (true, _) => "где-то".into(),
-        (false, true) => r.place.clone(),
-        (false, false) => format!("{}, {}", r.place, r.doing),
+        (false, true) => place.to_string(),
+        (false, false) => format!("{place}, {}", r.doing),
     }
 }
 
-fn clock(h: f64) -> String {
+pub(super) fn clock(h: f64) -> String {
     let h = h.rem_euclid(24.0);
     format!(
         "{:02}:{:02}",
@@ -828,12 +902,15 @@ fn clock(h: f64) -> String {
 }
 
 /// Распорядок дня (Сю.12): полоса суток и строки «с какого часа где и чем занят».
-fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>) -> bool {
+fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>, places: &Places) -> bool {
     let mut changed = false;
-    day_strip(ui, day);
+    day_strip(ui, day, places);
     ui.add_space(GAP_L);
     let mut remove = None;
-    let colors: Vec<Color32> = day.iter().map(|r| place_color(day, &r.place)).collect();
+    let colors: Vec<Color32> = day
+        .iter()
+        .map(|r| place_color(day, &r.place, places))
+        .collect();
     for (i, r) in day.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             let (sw, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
@@ -848,10 +925,17 @@ fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>) -> bool {
                 .on_hover_text("С какого часа (тяни мышью)")
                 .changed();
             let w = ((ui.available_width() - 50.0) / 2.0).clamp(70.0, 160.0);
-            for (text, hint) in [
-                (&mut r.place, "место: kuznya"),
-                (&mut r.doing, "занят: rabotaet"),
-            ] {
+            // Места есть — выбор из списка (опечатку не сделать), нет — имя словом.
+            let fields: Vec<(&mut String, &str)> = if places.0.is_empty() {
+                vec![
+                    (&mut r.place, "место: kuznya"),
+                    (&mut r.doing, "занят: rabotaet"),
+                ]
+            } else {
+                changed |= place_combo(ui, &mut r.place, places, w, i);
+                vec![(&mut r.doing, "занят: rabotaet")]
+            };
+            for (text, hint) in fields {
                 changed |= ui
                     .add(
                         TextEdit::singleline(text)
@@ -893,8 +977,35 @@ fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>) -> bool {
     changed
 }
 
+/// Выбор места строки распорядка из мест сюжета; место, которого нет, — красным.
+fn place_combo(ui: &mut Ui, place: &mut String, places: &Places, w: f32, row: usize) -> bool {
+    let known = places.0.iter().any(|(i, ..)| i == place);
+    let shown = if place.is_empty() {
+        RichText::new("место…").color(MUTED)
+    } else if known {
+        RichText::new(places.name(place)).color(TEXT)
+    } else {
+        RichText::new(format!("{place} — нет такого")).color(BAD)
+    };
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(("day-place", row))
+        .selected_text(shown)
+        .width(w)
+        .show_ui(ui, |ui| {
+            for (id, name, color) in &places.0 {
+                let label = RichText::new(if name.is_empty() { id } else { name })
+                    .color(color.unwrap_or(TEXT));
+                if ui.selectable_label(place == id, label).clicked() && place != id {
+                    *place = id.clone();
+                    changed = true;
+                }
+            }
+        });
+    changed
+}
+
 /// Полоса суток 0–24 ч: отрезки мест своими цветами, деления и метка начала игры.
-fn day_strip(ui: &mut Ui, day: &[Routine]) {
+fn day_strip(ui: &mut Ui, day: &[Routine], places: &Places) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, DAY_STRIP + 16.0), Sense::hover());
     let strip = Rect::from_min_size(rect.min, vec2(width, DAY_STRIP));
@@ -923,9 +1034,13 @@ fn day_strip(ui: &mut Ui, day: &[Routine]) {
             Pos2::new(x_of(*to), strip.bottom()),
         )
         .shrink2(vec2(0.5, 0.0));
-        let c = place_color(day, &r.place);
+        let c = place_color(day, &r.place, places);
         p.rect_filled(seg, RADIUS_S, c.gamma_multiply(0.75));
-        let label = if r.place.is_empty() { "—" } else { &r.place };
+        let label = if r.place.is_empty() {
+            "—"
+        } else {
+            places.name(&r.place)
+        };
         let galley = p.layout_no_wrap(
             label.to_string(),
             FontId::proportional(FONT_SMALL),
@@ -943,7 +1058,7 @@ fn day_strip(ui: &mut Ui, day: &[Routine]) {
             "{}–{}: {}",
             clock(*from),
             clock(*to),
-            place_doing(r)
+            place_doing(r, places)
         ));
     }
     if spans.is_empty() {
@@ -1097,7 +1212,7 @@ fn chats_edit(
 }
 
 /// Смесь цветов: `t` = 0 — `a`, 1 — `b`.
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub(super) fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
@@ -1108,9 +1223,9 @@ mod tests {
 
     #[test]
     fn initials_and_tagline() {
-        assert_eq!(initials("Кузнец Борис"), "КБ");
-        assert_eq!(initials("петька"), "П");
-        assert_eq!(initials("  "), "?");
+        assert_eq!(portrait::initials("Кузнец Борис"), "КБ");
+        assert_eq!(portrait::initials("петька"), "П");
+        assert_eq!(portrait::initials("  "), "?");
         assert_eq!(
             first_sentence("Ворчливый, но добрый. Говорит коротко."),
             "Ворчливый, но добрый."
@@ -1132,10 +1247,20 @@ mod tests {
                 doing: String::new(),
             })
             .collect();
-        assert_eq!(place_color(&day, "kuznya"), PLACE_COLORS[0]);
-        assert_eq!(place_color(&day, "ploshad"), PLACE_COLORS[1]);
-        assert_eq!(place_color(&day, "dom"), PLACE_COLORS[2]);
-        assert_eq!(place_color(&day, ""), KIND_PLAIN);
-        assert_eq!(place_color(&day, "les"), KIND_PLAIN);
+        let none = Places(Vec::new());
+        assert_eq!(place_color(&day, "kuznya", &none), PLACE_COLORS[0]);
+        assert_eq!(place_color(&day, "ploshad", &none), PLACE_COLORS[1]);
+        assert_eq!(place_color(&day, "dom", &none), PLACE_COLORS[2]);
+        assert_eq!(place_color(&day, "", &none), KIND_PLAIN);
+        assert_eq!(place_color(&day, "les", &none), KIND_PLAIN);
+        // У места сюжета (Сю.16) свой цвет и название.
+        let story = reyvec_story::Story::from_texts(reyvec_story::EXAMPLE).0;
+        let places = Places::of(&story);
+        assert_eq!(
+            place_color(&day, "kuznya", &places),
+            Color32::from_rgb(0xD9, 0x82, 0x2B)
+        );
+        assert_eq!(places.name("kuznya"), "Кузня");
+        assert_eq!(places.name("les"), "les");
     }
 }

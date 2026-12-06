@@ -88,6 +88,17 @@ impl Post {
             .unwrap_or_default()
     }
 
+    /// Часть из `parts`, которой пришло письмо `Enter` (С.7г): герой входит на этот
+    /// лист. Письмо остаётся в ящике — его заберёт сам лист, когда загрузится.
+    pub fn entered(&self, parts: &[&str]) -> Option<usize> {
+        let boxes = lock(&self.boxes);
+        parts.iter().position(|part| {
+            boxes
+                .get(*part)
+                .is_some_and(|l| l.iter().any(|f| f.action == WireAction::Enter))
+        })
+    }
+
     /// Провод через границу не сработал (нет предмета, не то действие). Одна и та же
     /// ошибка пишется в журнал один раз.
     pub fn problem(&self, text: String) {

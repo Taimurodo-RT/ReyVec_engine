@@ -1,0 +1,8 @@
+(
+    format: "reyvec-place",
+    version: 1,
+    id: "dom",
+    name: "Дом",
+    color: "#8A7BB8",
+    about: "Дома жителей. Ночью здесь спят.",
+)

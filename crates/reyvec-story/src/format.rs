@@ -145,6 +145,25 @@ pub struct Character {
     pub blocks: BTreeMap<String, BTreeMap<String, reyvec_data::Value>>,
 }
 
+/// Место (Сю.16): `story/places/<id>.ron`. Распорядок дня персонажей ссылается на место
+/// по `id`; игра пока знает только имя (двигать персонажа к месту — дело скриптов).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Location {
+    pub format: String,
+    #[serde(default = "version")]
+    pub version: u32,
+    pub id: String,
+    /// Название для автора и игрока.
+    pub name: String,
+    /// Цвет места на полосе суток, `#RRGGBB`.
+    #[serde(default)]
+    pub color: String,
+    /// Что это за место — для автора и позже для модели.
+    #[serde(default)]
+    pub about: String,
+}
+
 /// Вариант ответа игрока у реплики.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

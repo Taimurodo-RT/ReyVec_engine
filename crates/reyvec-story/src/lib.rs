@@ -8,6 +8,7 @@
 //!   characters/*.ron       персонажи: имя, характер, настройки реплик по умолчанию
 //!   dialogs/*.ron          диалоги: карточки (реплика, развилка, событие, …) и стрелки
 //!   quests/*.ron           задания: стадии, цели, записи журнала
+//!   places/*.ron           места: куда ходят персонажи по распорядку дня
 //!   lang/<язык>.ron        переводы: ключ реплики → текст
 //!   notes/*.md             свободные заметки автора со ссылками [[…]] (игра не читает)
 //! ```
@@ -24,6 +25,7 @@ pub mod life;
 pub mod memory;
 pub mod pages;
 pub mod play;
+pub mod portraits;
 pub mod quest;
 pub mod rename;
 pub mod text;
@@ -34,7 +36,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 pub use check::Problem;
-pub use format::{Character, Dialog, LineSettings, Node, Quest, SceneEvent, Value, VarsFile, View};
+pub use format::{
+    Character, Dialog, LineSettings, Location, Node, Quest, SceneEvent, Value, VarsFile, View,
+};
 pub use play::{Generated, Shown, ShownChoice, Step, Talk};
 pub use quest::{QuestState, Status};
 
@@ -79,6 +83,18 @@ pub const EXAMPLE: &[(&str, &str)] = &[
     ),
     ("lang/en.ron", include_str!("../../../story/lang/en.ron")),
     (
+        "places/kuznya.ron",
+        include_str!("../../../story/places/kuznya.ron"),
+    ),
+    (
+        "places/ploshad.ron",
+        include_str!("../../../story/places/ploshad.ron"),
+    ),
+    (
+        "places/dom.ron",
+        include_str!("../../../story/places/dom.ron"),
+    ),
+    (
         "notes/Кузня.md",
         include_str!("../../../story/notes/Кузня.md"),
     ),
@@ -91,12 +107,17 @@ pub struct Story {
     pub characters: BTreeMap<String, Character>,
     pub dialogs: BTreeMap<String, Dialog>,
     pub quests: BTreeMap<String, Quest>,
+    /// Места (Сю.16).
+    pub locations: BTreeMap<String, Location>,
     /// Язык → ключ → текст.
     pub lang: BTreeMap<String, HashMap<String, String>>,
     /// Свободные заметки (Сю.14): имя → текст. Игра их не читает.
     pub pages: BTreeMap<String, String>,
     /// Из какого файла пришёл персонаж, диалог, задание или заметка (для сообщений).
     pub files: HashMap<String, String>,
+    /// Как назван прочитанный файл переменных (`vars.rvars` или старое `vars.ron`).
+    /// Пусто — файла не было.
+    pub vars_file: String,
     pub(crate) conds: cond::Conditions,
     /// Модель для карточек «Сгенерировать» (Сю.10). Нет — звучит запасной текст.
     pub writer: Option<Box<dyn writer::Writer>>,
@@ -125,6 +146,16 @@ pub struct State {
 }
 
 impl Story {
+    /// Имя файла переменных для сообщений и записи: прочитанное, а если файла не было —
+    /// новое ([`ext::VARS_FILE`]).
+    pub fn vars_file_name(&self) -> &str {
+        if self.vars_file.is_empty() {
+            ext::VARS_FILE
+        } else {
+            &self.vars_file
+        }
+    }
+
     /// Читает сюжет из текстов «путь в `story/` → содержимое». Ошибки чтения и проверки —
     /// в списке; сюжет собирается из того, что прочиталось.
     pub fn from_texts(files: &[(&str, &str)]) -> (Story, Vec<Problem>) {
@@ -144,33 +175,29 @@ impl Story {
     pub fn load_dir(dir: &Path) -> (Story, Vec<Problem>) {
         let mut texts = Vec::new();
         let mut problems = Vec::new();
-        let vars = dir.join("vars.ron");
-        if vars.exists() {
-            match std::fs::read_to_string(&vars) {
-                Ok(t) => texts.push(("vars.ron".to_string(), t)),
-                Err(e) => problems.push(Problem::error("vars.ron", "", e.to_string())),
+        // Файл переменных: новое имя, а если его нет — старое.
+        for name in [ext::VARS_FILE, ext::OLD_VARS_FILE] {
+            let vars = dir.join(name);
+            if vars.exists() {
+                match std::fs::read_to_string(&vars) {
+                    Ok(t) => texts.push((name.to_string(), t)),
+                    Err(e) => problems.push(Problem::error(name, "", e.to_string())),
+                }
+                break;
             }
         }
         for (sub, ext) in [
-            ("characters", "ron"),
-            ("dialogs", "ron"),
-            ("quests", "ron"),
-            ("lang", "ron"),
+            ("characters", ext::CHARACTER),
+            ("dialogs", ext::DIALOG),
+            ("quests", ext::QUEST),
+            ("places", ext::PLACE),
+            ("lang", ext::LANG),
             (pages::DIR, pages::EXT),
         ] {
-            let Ok(rd) = std::fs::read_dir(dir.join(sub)) else {
-                continue;
-            };
-            let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            paths.sort();
-            for p in paths {
-                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-                    continue;
-                }
-                let name = format!(
-                    "{sub}/{}",
-                    p.file_name().unwrap_or_default().to_string_lossy()
-                );
+            // Сю.18: в разделах можно заводить подпапки (главы, деревни) — до 4 уровней.
+            // Переводы — по одному файлу на язык, без подпапок.
+            let depth = if sub == "lang" { 0 } else { MAX_DEPTH };
+            for (name, p) in files_in(dir, sub, ext, depth) {
                 match std::fs::read_to_string(&p) {
                     Ok(t) => texts.push((name, t)),
                     Err(e) => problems.push(Problem::error(&name, "", e.to_string())),
@@ -189,7 +216,8 @@ impl Story {
     fn add(&mut self, path: &str, text: &str) -> Result<(), String> {
         let kind = path.split('/').next().unwrap_or("");
         match kind {
-            "vars.ron" => {
+            ext::VARS_FILE | ext::OLD_VARS_FILE => {
+                self.vars_file = kind.to_string();
                 let f: VarsFile = format::parse(text)?;
                 expect_format(&f.format, "reyvec-story-vars")?;
                 self.vars = f.vars;
@@ -218,14 +246,18 @@ impl Story {
                     return Err("задание с таким именем уже есть".into());
                 }
             }
+            "places" => {
+                let l: Location = format::parse(text)?;
+                expect_format(&l.format, "reyvec-place")?;
+                self.files.insert(format!("m:{}", l.id), path.into());
+                if self.locations.insert(l.id.clone(), l).is_some() {
+                    return Err("место с таким именем уже есть".into());
+                }
+            }
             "lang" => {
                 let words: HashMap<String, String> = format::parse(text)?;
-                let code = path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(".ron")
-                    .to_string();
+                let code = path.rsplit('/').next().unwrap_or("");
+                let code = ext::stem(code).to_string();
                 self.lang.insert(code, words);
             }
             pages::DIR => {
@@ -235,6 +267,9 @@ impl Story {
                     .unwrap_or(file)
                     .to_string();
                 pages::check_name(&name)?;
+                if self.pages.contains_key(&name) {
+                    return Err("заметка с таким именем уже есть в другой папке".into());
+                }
                 self.files.insert(format!("p:{name}"), path.into());
                 // Блокнот Windows пишет переводы строк как \r\n; в памяти — \n.
                 self.pages.insert(name, text.replace("\r\n", "\n"));
@@ -364,4 +399,109 @@ pub fn valid_id(id: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
         && !id.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Сколько уровней подпапок читается в разделе сюжета (Сю.18).
+pub const MAX_DEPTH: usize = 4;
+
+/// Окончания файлов сюжета (внутри — RON). Старое окончание `.ron` движок тоже читает.
+pub mod ext {
+    /// Переменные мира: `vars.rvars`.
+    pub const VARS: &str = "rvars";
+    pub const VARS_FILE: &str = "vars.rvars";
+    pub const OLD_VARS_FILE: &str = "vars.ron";
+    /// Персонаж: `characters/*.rchar`.
+    pub const CHARACTER: &str = "rchar";
+    /// Диалог: `dialogs/*.rdlg`.
+    pub const DIALOG: &str = "rdlg";
+    /// Задание: `quests/*.rquest`.
+    pub const QUEST: &str = "rquest";
+    /// Место: `places/*.rplace`.
+    pub const PLACE: &str = "rplace";
+    /// Перевод: `lang/*.rlang`.
+    pub const LANG: &str = "rlang";
+    /// Прежнее окончание всех этих файлов.
+    pub const OLD: &str = "ron";
+
+    /// Окончание файлов раздела `dir` (`characters`, `dialogs`…), если раздел такой есть.
+    pub fn of_dir(dir: &str) -> Option<&'static str> {
+        Some(match dir {
+            "characters" => CHARACTER,
+            "dialogs" => DIALOG,
+            "quests" => QUEST,
+            "places" => PLACE,
+            "lang" => LANG,
+            _ => return None,
+        })
+    }
+
+    /// Имя файла без окончания: `kuznec.privet.rdlg` → `kuznec.privet`.
+    pub fn stem(file: &str) -> &str {
+        file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+    }
+}
+
+/// Файлы раздела `sub` с расширением `ext`, с подпапками до `depth` уровней: путь от папки
+/// сюжета (`dialogs/Глава 1/kuznec.privet.ron`) и полный путь. Порядок — по алфавиту,
+/// сначала файлы папки, потом подпапки.
+pub fn files_in(
+    dir: &Path,
+    sub: &str,
+    ext: &str,
+    depth: usize,
+) -> Vec<(String, std::path::PathBuf)> {
+    let mut out = Vec::new();
+    walk(&dir.join(sub), sub, ext, depth, &mut out);
+    out
+}
+
+fn walk(
+    at: &Path,
+    rel: &str,
+    ext: &str,
+    depth: usize,
+    out: &mut Vec<(String, std::path::PathBuf)>,
+) {
+    let Ok(rd) = std::fs::read_dir(at) else {
+        return;
+    };
+    let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    let mut dirs = Vec::new();
+    for p in paths {
+        let file = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if p.is_dir() {
+            if depth > 0 && !file.starts_with('.') {
+                dirs.push((format!("{rel}/{file}"), p));
+            }
+        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+            out.push((format!("{rel}/{file}"), p));
+        } else if ext != pages::EXT
+            && p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(ext::OLD))
+        {
+            // Старое окончание `.ron`: читается, пока рядом нет того же файла с новым.
+            if p.with_extension(ext).is_file() {
+                tracing::warn!(
+                    "Сюжет: «{}» пропущен, рядом есть файл с новым окончанием .{ext}",
+                    p.display()
+                );
+            } else {
+                out.push((format!("{rel}/{file}"), p));
+            }
+        }
+    }
+    for (rel, p) in dirs {
+        walk(&p, &rel, ext, depth - 1, out);
+    }
+}
+
+/// Подпапка файла внутри раздела: `dialogs/Глава 1/a.ron` → `Глава 1`, `dialogs/a.ron` → ``.
+pub fn subfolder(path: &str) -> &str {
+    let inner = path.split_once('/').map_or("", |(_, r)| r);
+    inner.rsplit_once('/').map_or("", |(d, _)| d)
 }

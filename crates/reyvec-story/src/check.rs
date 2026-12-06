@@ -55,6 +55,16 @@ impl std::fmt::Display for Problem {
 /// Проверяет весь сюжет и заодно разбирает все условия.
 pub fn check(story: &mut Story) -> Vec<Problem> {
     let mut out = Vec::new();
+    for l in story.locations.values() {
+        let file = story
+            .files
+            .get(&format!("m:{}", l.id))
+            .cloned()
+            .unwrap_or_default();
+        if !valid_id(&l.id) {
+            out.push(Problem::error(&file, "", bad_id(&l.id)));
+        }
+    }
     story.conds.characters = story.characters.keys().cloned().collect();
     story.conds.quests = story.quests.keys().cloned().collect();
     check_vars(story, &mut out);
@@ -111,6 +121,13 @@ fn check_life(story: &mut Story, out: &mut Vec<Problem>) {
             }
             if !valid_id(&r.place) {
                 out.push(Problem::error(&file, "day", bad_id(&r.place)));
+            } else if !story.locations.is_empty() && !story.locations.contains_key(&r.place) {
+                // Мест нет совсем — старый проект, имена мест просто слова.
+                out.push(Problem::warning(
+                    &file,
+                    "day",
+                    format!("места «{}» нет среди мест сюжета — опечатка?", r.place),
+                ));
             }
         }
         for ch in &c.chats {
@@ -164,15 +181,16 @@ fn bad_id(id: &str) -> String {
 }
 
 fn check_vars(story: &Story, out: &mut Vec<Problem>) {
+    let file = story.vars_file_name();
     for name in story.vars.keys() {
         if !valid_id(name) {
-            out.push(Problem::error("vars.ron", name, bad_id(name)));
+            out.push(Problem::error(file, name, bad_id(name)));
         }
         // `kuznec` и `kuznec.znakom` вместе нельзя: в условиях `kuznec` — таблица.
         let prefix = format!("{name}.");
         if story.vars.keys().any(|o| o.starts_with(&prefix)) {
             out.push(Problem::error(
-                "vars.ron",
+                file,
                 name,
                 format!("«{name}» — и переменная, и начало других имён ({name}.…)"),
             ));
@@ -184,7 +202,7 @@ fn check_vars(story: &Story, out: &mut Vec<Problem>) {
         ] {
             if name == taken || name.starts_with(&format!("{taken}.")) {
                 out.push(Problem::error(
-                    "vars.ron",
+                    file,
                     name,
                     format!("имя {taken} занято {what}"),
                 ));
@@ -870,5 +888,39 @@ mod deep_tests {
             writes: ["hero.styd".to_string()].into(),
         };
         assert!(!frozen(&scripts), "скрипт меняет переменную");
+    }
+
+    /// Места (Сю.16): у примера все места распорядка известны; опечатка — предупреждение;
+    /// переименование места правит распорядок и ссылки в заметках.
+    #[test]
+    fn locations_typos_and_rename() {
+        let mut s = with(&[]);
+        assert_eq!(s.locations.len(), 3);
+        assert!(check(&mut s).is_empty());
+        s.characters.get_mut("uchenik").unwrap().day[0].place = "kuznja".into();
+        let p = check(&mut s);
+        assert!(
+            p.iter()
+                .any(|p| p.warning && p.text.contains("места «kuznja» нет")),
+            "{p:?}"
+        );
+        let mut s = with(&[]);
+        let r = s
+            .rename(crate::rename::Kind::Location, "kuznya", "kuznica")
+            .unwrap();
+        assert_eq!(
+            r.moved,
+            Some(("places/kuznya.ron".into(), "places/kuznica.ron".into()))
+        );
+        assert!(r.characters.contains(&"kuznec".to_string()));
+        assert!(r.pages.contains(&"Кузня".to_string()));
+        assert!(
+            s.characters["uchenik"]
+                .day
+                .iter()
+                .any(|d| d.place == "kuznica")
+        );
+        assert!(s.pages["Кузня"].contains("[[kuznica]]"));
+        assert!(check(&mut s).is_empty());
     }
 }
