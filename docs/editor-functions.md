@@ -87,6 +87,7 @@
 | Доска глав (Сю.27): главы столбцами, сцены карточками (портрет, место, «что происходит»), перенос мышью между главами и внутри, порядок в `story/doska.ron`, место сцены в проверке и переименовании | `board_orders_chapters_and_moves_scenes`, `lead_is_first_speaker_who_is_not_the_hero`, `locations_typos_and_rename` |
 | Линза (Сю.28): глава или персонаж — дерево, карта, доска и «Проверка» только про него и его связи на шаг; перенос карточки под линзой встаёт рядом с видимыми | `lens_keeps_a_chapter_or_a_person_with_their_links`, `drop_under_a_lens_lands_next_to_the_visible_cards` |
 | Карта мест (Сю.29): места кружками, ползунок часа и «▶», кто где по распорядку, кто может заговорить, сцен в месте; расстановка в `story/karta-mest.ron` | `who_is_where_follows_the_daily_routine`, `new_places_stand_on_a_circle_and_moved_ones_stay` |
+| Паутина отношений (Сю.30): персонажи кругами, отношения стрелками (цвет — знак, толщина — сила, «начало → куда дойдёт»), щелчок по стрелке — где меняется, со ссылками на диалоги | `relations_of_example_start_and_change` |
 
 ## «Интерфейс»
 
