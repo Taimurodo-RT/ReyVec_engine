@@ -552,6 +552,16 @@ impl EditorUi {
                 Request::Go(link) => {
                     if let Some(e) = self.open_link(&link) {
                         logs.push((BAD, e));
+                    } else if super::project_files::in_shelf(&link.file) {
+                        // Полка движка (Дв.4): смотреть можно, сохранить — только копию.
+                        logs.push((
+                            WARN,
+                            format!(
+                                "{} — файл «Движка»: только просмотр, правки не сохранятся. \
+                                 Чтобы менять, скопируйте его в проект",
+                                link.text(None)
+                            ),
+                        ));
                     }
                 }
                 Request::OpenFile(path) => self.actions.push(Action::OpenFile(path)),

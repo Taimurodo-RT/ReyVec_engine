@@ -55,11 +55,22 @@ impl Link {
     }
 
     /// Ссылка текстом, путь от папки проекта: `scenes/room.ron#Ящик`, `scripts/a.luau:12`.
+    /// Файл полки движка — `engine:/fonts/x.ttf` (Дв.4), как его пишут сцены и экраны.
     pub(crate) fn text(&self, project: Option<&Path>) -> String {
+        let shelf = super::project_files::shelf_root()
+            .and_then(|s| self.file.strip_prefix(s).ok().map(Path::to_path_buf));
+        if let Some(rest) = shelf {
+            let rest = rest.to_string_lossy().replace('\\', "/");
+            return self.with_at(format!("{}{rest}", reyvec_files::ENGINE_PREFIX));
+        }
         let rel = project
             .and_then(|p| self.file.strip_prefix(p).ok())
             .unwrap_or(&self.file);
-        let rel = rel.to_string_lossy().replace('\\', "/");
+        self.with_at(rel.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// Путь `rel` и место внутри файла: `a.luau:12`, `b.ron#Ящик`.
+    fn with_at(&self, rel: String) -> String {
         match &self.at {
             At::File => rel,
             At::Line(n) => format!("{rel}:{n}"),
@@ -84,6 +95,9 @@ impl Link {
         } else {
             (text, At::File)
         };
+        if let Some(file) = super::project_files::engine_file(path) {
+            return Some(Self { file, at });
+        }
         let path = Path::new(path);
         let file = match project {
             Some(p) if path.is_relative() => p.join(path),

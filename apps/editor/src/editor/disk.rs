@@ -52,7 +52,18 @@ pub(crate) fn write_light(
     write_with(path.as_ref(), contents.as_ref(), false)
 }
 
+/// Почему не записать файл на полку движка.
+pub(crate) const SHELF_READ_ONLY: &str =
+    "файл «Движка» только для чтения: скопируйте его в проект и меняйте копию";
+
 fn write_with(path: &Path, contents: &[u8], sync: bool) -> std::io::Result<()> {
+    // Полка движка (Дв.4) общая для всех проектов: редактор её не меняет.
+    if super::project_files::in_shelf(path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            SHELF_READ_ONLY,
+        ));
+    }
     let tmp = tmp_path(path);
     let swapped = (|| {
         let mut f = std::fs::File::create(&tmp)?;
