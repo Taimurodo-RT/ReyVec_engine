@@ -40,6 +40,9 @@ impl Explorer {
     /// Нельзя трогать: открыто в редакторе или папка проекта.
     pub(super) fn blocked(&self, paths: &[PathBuf], busy: &Busy) -> Option<String> {
         for p in paths {
+            if self.in_shelf(p) {
+                return Some(shelf::READ_ONLY.into());
+            }
             if self.is_fixed(p) {
                 return Some(format!(
                     "Папку «{}» проекта не переименовать и не удалить",
@@ -86,6 +89,13 @@ impl Explorer {
                 "Прямо в «Проект» класть нельзя: только в scenes или assets",
                 true,
             );
+        }
+        if self.in_shelf(dir) {
+            return self.say(shelf::READ_ONLY, true);
+        }
+        // Из «Движка» не переносят, а копируют в проект.
+        if !items.is_empty() && items.iter().all(|p| self.in_shelf(p)) {
+            return self.copy_items_into(items, dir.to_path_buf());
         }
         let moves: Vec<(PathBuf, PathBuf)> = items
             .into_iter()
@@ -236,11 +246,19 @@ impl Explorer {
                 true,
             );
         }
+        if self.in_shelf(&dir) {
+            return self.say(shelf::READ_ONLY, true);
+        }
         if cut {
             self.move_into(items, &dir, busy);
             self.clipboard = None;
             return;
         }
+        self.copy_items_into(items, dir);
+    }
+
+    /// Скопировать в папку проекта (вставка из буфера, перетаскивание из «Движка»).
+    pub(super) fn copy_items_into(&mut self, items: Vec<PathBuf>, dir: PathBuf) {
         let Some(project) = self.project.clone() else {
             return;
         };
@@ -258,6 +276,9 @@ impl Explorer {
 
     /// Открыть окно «Создать» для папки `dir`.
     pub(crate) fn ask_create(&mut self, dir: PathBuf, kind: NewKind) {
+        if self.in_shelf(&dir) {
+            return self.say(shelf::READ_ONLY, true);
+        }
         self.renaming = None;
         self.creating = Some(Creating {
             dir,

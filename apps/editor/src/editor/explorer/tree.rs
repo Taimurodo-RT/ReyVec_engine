@@ -38,6 +38,8 @@ impl Explorer {
         );
         let name = if self.is_root(dir) {
             "Проект".to_owned()
+        } else if self.is_shelf(dir) {
+            "Движок · только чтение".to_owned()
         } else {
             pf::file_name(dir)
         };
@@ -76,7 +78,7 @@ impl Explorer {
 
     /// Меню папки в дереве: открыть, создать, вставить, переименовать, удалить.
     pub(super) fn tree_menu(&mut self, ui: &mut Ui, dir: &Path, busy: &Busy) {
-        let root = self.is_root(dir);
+        let root = self.is_root(dir) || self.in_shelf(dir);
         let fixed = self.is_fixed(dir);
         if ui.button("Открыть").clicked() {
             self.go(dir.to_path_buf());

@@ -63,6 +63,7 @@ impl Explorer {
         }
         let open = self.dir.clone();
         let by_kind = self.is_root(&open)
+            || self.in_shelf(&open)
             || super::super::project::top_folders().any(|t| open == project.join(t));
         // Куда что: по порядку первого появления, чтобы перейти в папку первого файла.
         let mut groups: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
@@ -161,6 +162,7 @@ impl Explorer {
             return;
         }
         let by_kind = self.is_root(&self.dir)
+            || self.in_shelf(&self.dir)
             || self.project.as_ref().is_some_and(|pr| {
                 super::super::project::top_folders().any(|t| self.dir == pr.join(t))
             });
