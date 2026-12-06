@@ -539,7 +539,7 @@ impl UiScreen {
     /// Читает экран `file` из папки `dir` (обычно `ui/`) вместе с темами и стилями из его
     /// `head`. Пути в `head` — от `dir`, `.rui` можно не писать.
     pub fn load(dir: &Path, file: &str) -> Result<Self, UiError> {
-        let main = dir.join(file);
+        let main = reyvec_files::path_of(Some(dir), file);
         let src = std::fs::read_to_string(&main).map_err(|e| UiError::File {
             file: file.to_owned(),
             source: Box::new(UiError::Meaning {
@@ -553,7 +553,7 @@ impl UiScreen {
     /// Как [`Self::load`], но текст файла `file` дан готовым (редактор показывает правку,
     /// пока её тянут мышью, не записывая файл). Стили, темы и картинки — из папки `dir`.
     pub fn load_text(dir: &Path, file: &str, src: &str) -> Result<Self, UiError> {
-        let main = dir.join(file);
+        let main = reyvec_files::path_of(Some(dir), file);
         let mut read = Vec::new();
         let mut screen = Self::parse_with(src, file, &mut |path| {
             let p = rui_path(dir, path);
@@ -616,7 +616,7 @@ impl UiScreen {
             {
                 continue;
             }
-            let file = dir.join(&path);
+            let file = reyvec_files::path_of(Some(&dir), &path);
             let bytes = std::fs::read(&file).map_err(|e| e.to_string());
             let read = if lower.ends_with(".slang") {
                 bytes.and_then(|b| {
@@ -3180,7 +3180,7 @@ fn first_text(el: &Element) -> Option<String> {
 }
 
 fn rui_path(dir: &Path, path: &str) -> PathBuf {
-    dir.join(with_rui(path))
+    reyvec_files::path_of(Some(dir), &with_rui(path))
 }
 
 fn with_rui(path: &str) -> String {
