@@ -32,6 +32,8 @@ enum Pending {
 }
 
 /// Что показать или сделать.
+// Шаг бывает раз на реплику, не в каждом кадре: коробка для `Shown` ничего не даст.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// Реплика. Если у неё есть варианты — ждём [`Talk::choose`].

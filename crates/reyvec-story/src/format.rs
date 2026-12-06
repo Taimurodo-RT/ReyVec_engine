@@ -96,6 +96,10 @@ pub struct LineSettings {
     pub camera: Option<bool>,
     /// Пауза после реплики, секунды.
     pub pause: Option<f32>,
+    /// Свой экран: роль экрана интерфейса (`phone`), которая покажет реплику вместо
+    /// окна или пузыря (мост «диалог → интерфейс», [`crate::bridge::Role`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 impl LineSettings {
@@ -107,6 +111,7 @@ impl LineSettings {
             voice: self.voice.clone().or_else(|| under.voice.clone()),
             camera: self.camera.or(under.camera),
             pause: self.pause.or(under.pause),
+            screen: self.screen.clone().or_else(|| under.screen.clone()),
         }
     }
 }
