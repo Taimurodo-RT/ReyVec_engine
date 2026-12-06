@@ -118,13 +118,17 @@ impl Sample {
     pub(crate) fn value(&self, found: &Found, path: &str, sort: Sort) -> Val {
         match self.values.get(path) {
             Some(v) => v.clone(),
-            None => guess(path, sort, &found.values, false),
+            None => story_guess(path).unwrap_or_else(|| guess(path, sort, &found.values, false)),
         }
     }
 
     /// Число элементов списка: своё или [`LIST_COUNT`].
     pub(crate) fn count(&self, list: &str) -> usize {
-        self.lists.get(list).map_or(LIST_COUNT, |l| l.count)
+        self.lists
+            .get(list)
+            .map(|l| l.count)
+            .or_else(|| story_count(list))
+            .unwrap_or(LIST_COUNT)
     }
 
     /// Значение поля элементов списка: своё или придуманное.
@@ -137,7 +141,8 @@ impl Sample {
     ) -> Val {
         match self.lists.get(list).and_then(|l| l.fields.get(field)) {
             Some(v) => v.clone(),
-            None => guess(field, sort, fields, true),
+            None => story_guess(&format!("{list}.N.{field}"))
+                .unwrap_or_else(|| guess(field, sort, fields, true)),
         }
     }
 
@@ -163,6 +168,62 @@ impl Sample {
                 }
             }
         }
+    }
+}
+
+/// Пример разговора для экранов сюжета (МС.5): ключи `story.*` из
+/// [`reyvec_story::bridge::KEYS`] получают значения, как в настоящем диалоге, — экран
+/// «Сюжета» в редакторе выглядит живым, а не «Текст» и «12». Поля элементов списков —
+/// путь с `N` (`story.choices.N.text`), `#` в тексте — номер элемента.
+const STORY_SAMPLE: &[(&str, &str)] = &[
+    ("story.role", "say"),
+    ("story.say.who", "kuznec"),
+    ("story.say.name", "Кузнец"),
+    ("story.say.color", "#F5A54A"),
+    (
+        "story.say.text",
+        "Меч будет готов к утру. Заходи на рассвете, и не опаздывай: горн ждать не любит.",
+    ),
+    ("story.say.mood", "spokoiny"),
+    ("story.say.voice", ""),
+    ("story.choices.N.text", "Вариант ответа #"),
+    ("story.history.N.who", "kuznec"),
+    ("story.history.N.name", "Кузнец"),
+    ("story.history.N.text", "Реплика # из прошлого разговора."),
+];
+
+/// Да или нет у разговора: что идёт и ждёт игрока — «да», остальное — «нет».
+const STORY_YES: &[&str] = &["story.talking", "story.say.waiting"];
+
+/// Сколько элементов у списков разговора в примере.
+fn story_count(list: &str) -> Option<usize> {
+    match list {
+        "story.choices" => Some(3),
+        "story.history" => Some(5),
+        _ => None,
+    }
+}
+
+/// Вид ключа разговора по списку ключей сюжета.
+fn story_sort(path: &str) -> Option<Sort> {
+    use reyvec_story::bridge::{KEYS, Kind};
+    let key = KEYS.iter().find(|k| k.path == path)?;
+    Some(match key.kind {
+        Kind::Text => Sort::Text,
+        Kind::Flag => Sort::Flag,
+        Kind::Number | Kind::Count => Sort::Number,
+    })
+}
+
+/// Значение ключа разговора для примера; `None` — путь не из сюжета.
+fn story_guess(path: &str) -> Option<Val> {
+    if let Some((_, v)) = STORY_SAMPLE.iter().find(|(p, _)| *p == path) {
+        return Some(Val::Text((*v).to_owned()));
+    }
+    match story_sort(path)? {
+        Sort::Flag => Some(Val::Flag(STORY_YES.contains(&path))),
+        Sort::Text => Some(Val::Text(String::new())),
+        Sort::Number => None,
     }
 }
 
@@ -355,7 +416,8 @@ pub(crate) fn find(src: &str) -> Found {
             }
             if !found.values.iter().any(|(p, _)| p == text) {
                 let last = text.rsplit('.').next().unwrap_or(text);
-                found.values.push((text.to_owned(), sort_of(w, last)));
+                let sort = story_sort(text).unwrap_or_else(|| sort_of(w, last));
+                found.values.push((text.to_owned(), sort));
             }
             continue;
         }
@@ -365,10 +427,12 @@ pub(crate) fn find(src: &str) -> Found {
             && field != "index"
             && let Some(i) = lists.iter().position(|(n, _)| n == item)
         {
-            let fields = &mut found.lists[i].1;
+            let (list, fields) = &mut found.lists[i];
             if !fields.iter().any(|(f, _)| f == field) {
                 let last = field.rsplit('.').next().unwrap_or(field);
-                fields.push((field.to_owned(), sort_of(w, last)));
+                let sort =
+                    story_sort(&format!("{list}.N.{field}")).unwrap_or_else(|| sort_of(w, last));
+                fields.push((field.to_owned(), sort));
             }
         }
     }
@@ -476,7 +540,7 @@ impl UiScreens {
                 ui.add_space(GAP_M);
                 if found.is_empty() {
                     ui.label(
-                        RichText::new("Этот экран не читает данных игры (game.…, settings.…)")
+                        RichText::new("Этот экран не читает данных игры (game.…, settings.…, story.…)")
                             .color(MUTED),
                     );
                     return;
@@ -492,7 +556,11 @@ impl UiScreens {
                                 .show(ui, |ui| {
                                     for (path, sort) in &found.values {
                                         let mut v = self.sample.value(&found, path, *sort);
-                                        let (c, d) = val_row(ui, path, &mut v, path);
+                                        let hint = reyvec_story::bridge::KEYS
+                                            .iter()
+                                            .find(|k| k.path == path)
+                                            .map_or(path.as_str(), |k| k.about);
+                                        let (c, d) = val_row(ui, path, &mut v, hint);
                                         if c {
                                             self.sample.values.insert(path.clone(), v);
                                             changed = true;
@@ -621,6 +689,55 @@ screen Hud {
             Val::Number(100.0)
         );
         assert_eq!(s.value(&f, "game.hero.hp", Sort::Number), Val::Number(75.0));
+    }
+
+    /// Стандартный экран разговора с полки движка в редакторе — с живым примером
+    /// реплики, а не «Текст» и «12» (МС.5).
+    #[test]
+    fn story_screen_gets_a_dialog_sample() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content/ui");
+        let src = std::fs::read_to_string(dir.join("story.rui")).unwrap();
+        let f = find(&src);
+        let sort = |p: &str| f.values.iter().find(|(v, _)| v == p).map(|(_, s)| *s);
+        assert_eq!(sort("story.say.waiting"), Some(Sort::Flag));
+        assert_eq!(sort("story.skip"), Some(Sort::Flag));
+        assert_eq!(sort("story.say.name"), Some(Sort::Text));
+        let choices = f.lists.iter().find(|(l, _)| l == "story.choices").unwrap();
+        assert!(
+            choices.1.contains(&("seen".into(), Sort::Flag)),
+            "{choices:?}"
+        );
+        let (mut say, ..) = load(&dir, "story.rui").expect("story.rui");
+        let s = Sample::default();
+        s.apply(&f, &mut say, true);
+        say.draw([1920.0, 1080.0]);
+        assert!(say.problem().is_none(), "{:?}", say.problem());
+        use reyvec_ui::syntax::Value;
+        let d = say.data();
+        assert_eq!(d.get("story.say.name"), Some(&Value::Text("Кузнец".into())));
+        assert_eq!(
+            d.get("story.say.waiting"),
+            Some(&Value::Name("true".into()))
+        );
+        assert_eq!(d.get("story.skip"), Some(&Value::Name("false".into())));
+        assert_eq!(d.get("story.choices.count"), Some(&Value::Number(3.0)));
+        assert_eq!(
+            d.get("story.choices.1.text"),
+            Some(&Value::Text("Вариант ответа 2".into()))
+        );
+        assert_eq!(
+            d.get("story.choices.0.seen"),
+            Some(&Value::Name("false".into()))
+        );
+        // Свои значения по-прежнему сильнее примера сюжета.
+        let mut mine = Sample::default();
+        mine.values
+            .insert("story.say.name".into(), Val::Text("Мельник".into()));
+        mine.apply(&f, &mut say, true);
+        assert_eq!(
+            say.data().get("story.say.name"),
+            Some(&Value::Text("Мельник".into()))
+        );
     }
 
     #[test]
