@@ -340,6 +340,7 @@ impl Explorer {
                     Done::Moved { moves, .. } => moves.iter().map(|(_, t)| t.clone()).collect(),
                     Done::Created(paths) => paths.clone(),
                     Done::Trashed(_) => Vec::new(),
+                    Done::Swapped { made, .. } => made.clone(),
                 };
                 self.remember_as(label.clone(), done);
                 self.say(format!("Повторено: {label}"), false);
