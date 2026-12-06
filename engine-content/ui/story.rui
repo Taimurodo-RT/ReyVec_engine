@@ -1,0 +1,84 @@
+// Стандартный экран разговора с полки движка (engine:/ui/story.rui, шаг МС.2).
+// Его видит игрок, когда в игре идёт диалог из вкладки «Сюжет», а своего файла
+// ui/story.rui у игры нет. Хочешь свой вид — скопируй файл в папку ui игры и меняй.
+//
+// Что даёт сюжет (ключи story.*, полный список — в путеводителе):
+//   story.talking        — идёт разговор (true или false)
+//   story.say.name       — кто говорит, story.say.text — что говорит
+//   story.say.waiting    — реплика ждёт игрока («Дальше» или выбор)
+//   story.choices        — варианты ответа: story.choices.count — сколько их,
+//                          .0.text — текст первого, .0.seen — его уже выбирали
+//   story.history        — что уже сказано: .count, .0.name, .0.text,
+//                          .0.chosen — это выбор игрока
+//   story.skip, story.auto — включены «Пропуск» и «Авто»
+//
+// Что делают кнопки:
+//   story_next()      — дальше (то же — Пробел и Enter)
+//   story_choose(n)   — выбрать вариант, счёт с 0 (то же — цифры 1–9)
+//   story_skip()      — пропускать реплики до ближайшего выбора
+//   story_auto()      — листать само, дав время прочитать
+//   story_history()   — открыть или закрыть историю
+
+head {
+    theme("system:forge")
+}
+
+screen Say {
+    Column(spacing: 8, align: stretch) {
+        Text("\(story.say.name)").font(20).color(var(accent))
+            .visible(story.say.name != "")
+        Text("\(story.say.text)").font(22).color(var(text))
+        Rect().height(4)
+        for choice in story.choices {
+            Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
+                .when(choice.seen) { .opacity(0.6) }
+        }
+        Row(spacing: 10, align: center) {
+            Button("История") { story_history() }
+            Button("Пропуск") { story_skip() }
+                .when(story.skip) { .border(var(accent), 2) }
+            Button("Авто") { story_auto() }
+                .when(story.auto) { .border(var(accent), 2) }
+            Spacer()
+            Button("Дальше") { story_next() }
+                .visible(story.choices.count == 0)
+                .when(story.say.waiting == false) { .opacity(0.4) }
+        }
+    }
+    .width(760)
+    .padding(18)
+    .background(var(panel))
+    .radius(var(radius))
+    .border(var(line), 1)
+    .anchor(bottom, margin: 24)
+}
+
+screen History {
+    Rect().size(100%, 100%).background(#00000096)
+
+    Column(spacing: 10, align: stretch) {
+        Text("История").font(24).color(var(text))
+        Scroll {
+            Column(spacing: 6, align: stretch) {
+                for said in story.history {
+                    Row(spacing: 8) {
+                        Text("\(said.name):").font(18).color(var(accent))
+                            .visible(said.chosen == false)
+                        Text("—").font(18).color(var(muted))
+                            .visible(said.chosen)
+                        Text("\(said.text)").font(18).color(var(text))
+                            .when(said.chosen) { .color(var(muted)) }
+                    }
+                }
+            }
+        }
+        .height(420)
+        Button("Закрыть") { story_history() }
+    }
+    .width(760)
+    .padding(18)
+    .background(var(panel))
+    .radius(var(radius))
+    .border(var(line), 1)
+    .anchor(center)
+}

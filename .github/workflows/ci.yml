@@ -71,7 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The engine shelf (engine:/...) is copied next to the program. Latin only here:
           # Windows PowerShell 5.1 reads this inline script without a BOM.
-          foreach ($f in "fonts\Inter-Regular.otf", "scenes\empty.rscene", "ui\screen.rui") {
+          foreach ($f in "fonts\Inter-Regular.otf", "scenes\empty.rscene", "ui\screen.rui", "ui\story.rui") {
             if (-not (Test-Path (Join-Path "dist\engine-content" $f))) {
               Write-Error "update.ps1 did not put $f into dist\engine-content"
               exit 1

@@ -49,6 +49,7 @@ fn ui_pad(key: PadMenu) -> UiPad {
     }
 }
 use crate::game_ui::{PauseCommand, PauseData};
+use reyvec_story::bridge::{Action as StoryAction, Slot};
 
 /// Экраны и подключённые файлы, если папки репозитория нет рядом (собранная программа
 /// на другом ПК).
@@ -58,6 +59,11 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("pause.rui", include_str!("../../../ui/pause.rui")),
     ("phone.rui", include_str!("../../../ui/phone.rui")),
     ("space.rui", include_str!("../../../ui/space.rui")),
+    // Стандартный экран разговора — с полки движка (МС.2).
+    (
+        "story.rui",
+        include_str!("../../../engine-content/ui/story.rui"),
+    ),
 ];
 const BUILT_IN_FILES: &[(&str, &str)] = &[
     ("themes/base", include_str!("../../../ui/themes/base.rui")),
@@ -423,6 +429,8 @@ pub(crate) enum Request {
     Pause(PauseCommand),
     /// Меню паузы перешло на этот экран (`open(Controls)`, `back()`).
     PauseScreen(&'static str),
+    /// Кнопка экрана разговора (МС.2).
+    Story(StoryAction),
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
@@ -471,6 +479,10 @@ pub(crate) struct RuiDemo {
     /// Меню паузы (И.4в) и было ли оно видно в прошлом кадре.
     pause: Page,
     pause_open: bool,
+    /// Экран разговора (МС.2) и ключи `story.*` этого кадра; `None` — разговора нет.
+    story: Page,
+    talk: Option<Vec<(String, Slot)>>,
+    talk_open: bool,
     choice: Choice,
     /// Функции кнопок из `ui/demo.luau` (И.3б) и куда они складывают команды.
     scripts: Scripts,
@@ -526,6 +538,9 @@ impl RuiDemo {
             hud: Page::new("hud.rui", 2),
             pause: Page::new("pause.rui", 3),
             pause_open: false,
+            story: Page::new("story.rui", 5),
+            talk: None,
+            talk_open: false,
             choice: Choice {
                 theme: None,
                 lang: MAIN_LANG.to_owned(),
@@ -562,6 +577,7 @@ impl RuiDemo {
         demo.hud.load(&demo.dir, &demo.choice);
         demo.pause.load(&demo.dir, &demo.choice);
         demo.space.load(&demo.dir, &demo.choice);
+        demo.story.load(&demo.dir, &demo.choice);
         demo
     }
 
@@ -770,6 +786,84 @@ impl RuiDemo {
     /// Меню паузы из `ui/pause.rui` прочитано без ошибок: окно egui не нужно.
     pub(crate) fn pause_ready(&self) -> bool {
         self.pause.ready()
+    }
+
+    /// Экран разговора `ui/story.rui` прочитан без ошибок: окно egui не нужно.
+    pub(crate) fn story_ready(&self) -> bool {
+        self.story.ready()
+    }
+
+    /// Ключи `story.*` для этого кадра (МС.2); `None` — разговора на экране нет.
+    pub(crate) fn set_story(&mut self, talk: Option<Vec<(String, Slot)>>) {
+        self.talk = talk;
+    }
+
+    /// Мышь для экрана разговора: как у меню паузы.
+    fn story_event(&mut self, event: &WindowEvent, offset: [f32; 2]) -> bool {
+        let Some(screen) = self.story.screen.as_mut() else {
+            return false;
+        };
+        let event = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                screen.pointer_move([position.x as f32 - offset[0], position.y as f32 - offset[1]]);
+                return false;
+            }
+            WindowEvent::CursorLeft { .. } => {
+                screen.pointer_leave();
+                return false;
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => return screen.pointer_down(),
+                ElementState::Released => match screen.pointer_up() {
+                    Some(e) => e,
+                    None => return false,
+                },
+            },
+            _ => return false,
+        };
+        let UiEvent::Click { actions, .. } = event;
+        self.run_story(&actions);
+        true
+    }
+
+    /// Действия кнопки экрана разговора: ответы уходят сюжету просьбами, историю
+    /// открывает сам экран (экран `History` файла, если он есть).
+    fn run_story(&mut self, actions: &[UiAction]) {
+        for a in actions {
+            if matches!(a.name.as_str(), "open" | "back") {
+                continue;
+            }
+            let arg = match a.args.first() {
+                Some(Value::Number(n)) => Some(f64::from(*n)),
+                _ => None,
+            };
+            match StoryAction::parse(&a.name, arg) {
+                Some(StoryAction::History) => {
+                    if let Some(s) = self.story.screen.as_mut()
+                        && !s.back()
+                    {
+                        s.open("History");
+                    }
+                }
+                Some(action) => self.requests.push(Request::Story(action)),
+                None => {
+                    self.story.show_text(&format!(
+                        "story.rui, {}: такого действия у разговора нет: {}(). Есть: {}",
+                        a.pos,
+                        a.name,
+                        StoryAction::NAMES.join("(), ") + "()"
+                    ));
+                    return;
+                }
+            }
+        }
     }
 
     /// Клавиша меню паузы (стрелки, W и S, Enter): выбор кнопки и нажатие. Esc сюда не
@@ -1004,6 +1098,7 @@ impl RuiDemo {
             &mut self.hud,
             &mut self.pause,
             &mut self.space,
+            &mut self.story,
         ] {
             if let Some(s) = page.screen.as_mut()
                 && let Err(e) = s.set_lang(&next)
@@ -1041,7 +1136,11 @@ impl RuiDemo {
         if self.world_event(event, shift) {
             return true;
         }
-        pause && self.pause_open && self.pause.ready() && self.pause_event(event, offset)
+        if pause && self.pause_open && self.pause.ready() {
+            return self.pause_event(event, offset);
+        }
+        // Разговор (МС.2): под меню паузы, пока оно закрыто.
+        self.talk_open && self.story.ready() && self.story_event(event, offset)
     }
 
     fn demo_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
@@ -1241,6 +1340,7 @@ impl RuiDemo {
             &mut self.hud,
             &mut self.pause,
             &mut self.space,
+            &mut self.story,
         ] {
             if let Some(s) = page.screen.as_mut() {
                 s.set_ui_scale(self.ui_scale);
@@ -1265,6 +1365,17 @@ impl RuiDemo {
                 show_plates(s, &self.plates);
             }
             layers.extend(self.hud.frame(&self.dir, viewport, &self.choice));
+        }
+        // Разговор (МС.2): над полоской здоровья, под меню.
+        match self.talk.take() {
+            Some(slots) => {
+                if let Some(s) = self.story.screen.as_mut() {
+                    show_story(s, &slots, !self.talk_open);
+                }
+                self.talk_open = true;
+                layers.extend(self.story.frame(&self.dir, viewport, &self.choice));
+            }
+            None => self.talk_open = false,
         }
         if self.shown {
             layers.extend(self.demo.frame(&self.dir, viewport, &self.choice));
@@ -1294,7 +1405,7 @@ impl RuiDemo {
         for (name, pixels) in wanted {
             if !self.world.iter().any(|(n, _, _)| n == name) {
                 // Свой номер атласа у каждого экрана: после меню, полоски и паузы.
-                let slot = 5 + self.world.len() as u64;
+                let slot = 6 + self.world.len() as u64;
                 let mut page = Page::new(&format!("{name}.rui"), slot);
                 page.load(&self.dir, &self.choice);
                 self.world.push((name.clone(), *pixels, page));
@@ -1562,6 +1673,23 @@ fn show_machines(s: &mut UiScreen, machines: &[Machine], time: f32) {
 }
 
 /// Сумка в данные экрана: число предметов и имя с числом каждого.
+/// Ключи разговора — в экран. `opened` — разговор только начался: с первого экрана
+/// файла (история закрыта) и с въездом.
+fn show_story(s: &mut UiScreen, slots: &[(String, Slot)], opened: bool) {
+    if opened {
+        while s.back() {}
+        s.restart_enter();
+    }
+    for (path, slot) in slots {
+        match slot {
+            Slot::Text(t) => s.set_text(path, t),
+            Slot::Number(n) => s.set_number(path, *n),
+            Slot::Flag(f) => s.set_flag(path, *f),
+            Slot::Count(n) => s.set_count(path, *n),
+        }
+    }
+}
+
 fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
     s.set_count("game.inventory.items", bag.len());
     for (i, (name, n)) in bag.iter().enumerate() {
@@ -2106,6 +2234,133 @@ mod tests {
             .iter()
             .map(|t| (t.name.clone(), t.rect))
             .collect()
+    }
+
+    /// Ключи разговора, как их даёт сюжет: реплика и варианты.
+    fn talk(choices: &[&str]) -> Vec<(String, Slot)> {
+        let text = |p: &str, t: &str| (p.to_owned(), Slot::Text(t.to_owned()));
+        let mut out = vec![
+            ("story.talking".to_owned(), Slot::Flag(true)),
+            text("story.say.name", "Кузнец"),
+            text("story.say.text", "Что тебе нужно?"),
+            ("story.say.waiting".to_owned(), Slot::Flag(true)),
+            ("story.skip".to_owned(), Slot::Flag(false)),
+            ("story.auto".to_owned(), Slot::Flag(false)),
+            ("story.choices".to_owned(), Slot::Count(choices.len())),
+            ("story.history".to_owned(), Slot::Count(1)),
+            text("story.history.0.name", "Кузнец"),
+            text("story.history.0.text", "Что тебе нужно?"),
+            ("story.history.0.chosen".to_owned(), Slot::Flag(false)),
+        ];
+        for (i, c) in choices.iter().enumerate() {
+            out.push(text(&format!("story.choices.{i}.text"), c));
+            out.push((format!("story.choices.{i}.seen"), Slot::Flag(i == 0)));
+        }
+        out
+    }
+
+    fn story_buttons(demo: &mut RuiDemo) -> Vec<(String, [f32; 4])> {
+        let s = demo.story.screen.as_mut().unwrap();
+        for _ in 0..3 {
+            s.advance(1.0);
+        }
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        s.draw([1920.0, 1080.0])
+            .targets
+            .iter()
+            .map(|t| (t.name.clone(), t.rect))
+            .collect()
+    }
+
+    /// Щелчок мышью по кнопке экрана разговора.
+    fn story_click(demo: &mut RuiDemo, name: &str) {
+        let buttons = story_buttons(demo);
+        let r = buttons
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("нет кнопки «{name}»: {buttons:?}"))
+            .1;
+        let s = demo.story.screen.as_mut().unwrap();
+        s.pointer_move([(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
+        assert!(s.pointer_down());
+        let UiEvent::Click { actions, .. } = s.pointer_up().expect("щелчок по кнопке");
+        demo.run_story(&actions);
+    }
+
+    #[test]
+    fn story_screen_shows_the_talk_and_answers() {
+        let mut demo = RuiDemo::new();
+        assert!(demo.story_ready(), "{:?}", demo.story.problem);
+        // Разговора нет — экрана нет.
+        assert!(demo.frame([1920.0, 1080.0], None, sound(), None).is_empty());
+        demo.set_story(Some(talk(&[])));
+        assert_eq!(demo.frame([1920.0, 1080.0], None, sound(), None).len(), 1);
+        let names: Vec<String> = story_buttons(&mut demo).into_iter().map(|b| b.0).collect();
+        assert_eq!(names, ["История", "Пропуск", "Авто", "Дальше"]);
+        story_click(&mut demo, "Дальше");
+        story_click(&mut demo, "Пропуск");
+        story_click(&mut demo, "Авто");
+        assert_eq!(
+            demo.take_requests(),
+            [
+                Request::Story(StoryAction::Next),
+                Request::Story(StoryAction::Skip),
+                Request::Story(StoryAction::Auto)
+            ]
+        );
+        // Варианты: кнопка на каждый, «Дальше» прячется; номер уходит сюжету с 0.
+        demo.set_story(Some(talk(&["Мне нужен меч.", "Просто смотрю."])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let buttons = story_buttons(&mut demo);
+        let names: Vec<&str> = buttons.iter().map(|b| b.0.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "1. Мне нужен меч.",
+                "2. Просто смотрю.",
+                "История",
+                "Пропуск",
+                "Авто"
+            ]
+        );
+        for (name, r) in &buttons {
+            assert!(
+                r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 1920.0 && r[3] <= 1080.0,
+                "«{name}» за краем окна: {r:?}"
+            );
+        }
+        story_click(&mut demo, "2. Просто смотрю.");
+        assert_eq!(
+            demo.take_requests(),
+            [Request::Story(StoryAction::Choose(1))]
+        );
+        // История открывается и закрывается самим экраном, сюжету не уходит.
+        story_click(&mut demo, "История");
+        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "History");
+        demo.set_story(Some(talk(&[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        story_click(&mut demo, "Закрыть");
+        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "Say");
+        assert!(demo.take_requests().is_empty());
+        // Разговор кончился и начался снова: опять с реплики, а не с истории.
+        story_click(&mut demo, "История");
+        demo.set_story(None);
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        demo.set_story(Some(talk(&[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "Say");
+    }
+
+    #[test]
+    fn story_screen_actions_need_known_names() {
+        let mut demo = RuiDemo::new();
+        demo.run_story(&[UiAction {
+            name: "story_jump".into(),
+            args: Vec::new(),
+            pos: Default::default(),
+        }]);
+        assert!(demo.story.error.is_some(), "плашка с подсказкой");
+        assert!(demo.take_requests().is_empty());
     }
 
     #[test]

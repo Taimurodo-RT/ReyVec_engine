@@ -17,6 +17,8 @@ use reyvec_scene::{Answer, Heard, Screen, SharedStory, lock_story};
 use winit::keyboard::KeyCode;
 
 use crate::controls::{Input, controls_path};
+use crate::story_screen::StoryScreen;
+use reyvec_story::bridge::Action;
 
 /// Сколько вариантов ответа можно выбрать цифрой.
 const DIGITS: [KeyCode; 9] = [
@@ -54,7 +56,13 @@ impl StoryWindow {
     }
 
     /// Нажатие клавиши в игре. `true` — оно досталось сюжету (не герою и не песочнице).
-    pub(crate) fn key(&mut self, story: &SharedStory, input: Input, down: bool) -> bool {
+    pub(crate) fn key(
+        &mut self,
+        story: &SharedStory,
+        talk: &mut StoryScreen,
+        input: Input,
+        down: bool,
+    ) -> bool {
         // Отпускание всегда игре: иначе клавиша, нажатая до разговора, «залипнет».
         let (Input::Key(code), true) = (input, down) else {
             return false;
@@ -63,7 +71,7 @@ impl StoryWindow {
             self.journal = !self.journal;
             return true;
         }
-        let mut h = lock_story(story);
+        let h = lock_story(story);
         if !h.busy() {
             return false;
         }
@@ -75,14 +83,15 @@ impl StoryWindow {
             None => return matches!(code, KeyCode::Space | KeyCode::Enter),
         };
         let answer = if let Some(i) = DIGITS.iter().position(|&d| d == code) {
-            (i < choices).then_some(Answer::Choose(i))
+            (i < choices).then_some(Action::Choose(i))
         } else if matches!(code, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) {
-            (choices == 0).then_some(Answer::Next)
+            (choices == 0).then_some(Action::Next)
         } else {
             return false;
         };
+        drop(h);
         if let Some(a) = answer {
-            h.answer = Some(a);
+            talk.act(story, a);
         }
         true
     }
@@ -109,12 +118,21 @@ impl StoryWindow {
     }
 
     /// Рисует окно диалога и журнал.
-    pub(crate) fn draw(&mut self, ctx: &egui::Context, story: &SharedStory) {
+    ///
+    /// `window` — рисовать и окно реплики: `false`, когда разговор показывает экран
+    /// `ui/story.rui` (МС.2). Журнал и подслушанное пока рисуются здесь всегда.
+    pub(crate) fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        story: &SharedStory,
+        talk: &mut StoryScreen,
+        window: bool,
+    ) {
         let (screen, problem, journal, heard) = {
             let h = lock_story(story);
             let journal = self.journal.then(|| h.story.journal(&h.state));
             (
-                h.screen.clone().filter(|_| h.busy()),
+                h.screen.clone().filter(|_| h.busy() && window),
                 h.problems.last().cloned(),
                 journal,
                 h.heard.clone(),
@@ -126,7 +144,13 @@ impl StoryWindow {
         if let Some(screen) = screen
             && let Some(answer) = dialog_window(ctx, &screen, problem.as_deref())
         {
-            lock_story(story).answer = Some(answer);
+            talk.act(
+                story,
+                match answer {
+                    Answer::Next => Action::Next,
+                    Answer::Choose(i) => Action::Choose(i),
+                },
+            );
         }
         if let Some(entries) = journal {
             let mut open = true;
@@ -291,10 +315,11 @@ mod tests {
     fn keys_answer_the_talk_and_open_the_journal() {
         let s = story();
         let mut w = StoryWindow::at(std::env::temp_dir().join("reyvec-test-story.ron"));
+        let mut t = StoryScreen::default();
         let key = |c| Input::Key(c);
         // Разговора нет: пробел — герою.
-        assert!(!w.key(&s, key(KeyCode::Space), true));
-        assert!(w.key(&s, key(KeyCode::KeyJ), true));
+        assert!(!w.key(&s, &mut t, key(KeyCode::Space), true));
+        assert!(w.key(&s, &mut t, key(KeyCode::KeyJ), true));
         assert!(w.journal);
         {
             let mut h = lock_story(&s);
@@ -303,20 +328,20 @@ mod tests {
         }
         // Реплика без вариантов: цифра забирается, но ничего не выбирает; пробел —
         // «дальше»; отпускание — игре.
-        assert!(w.key(&s, key(KeyCode::Digit1), true));
+        assert!(w.key(&s, &mut t, key(KeyCode::Digit1), true));
         assert_eq!(lock_story(&s).answer, None);
-        assert!(!w.key(&s, key(KeyCode::Space), false));
-        assert!(w.key(&s, key(KeyCode::Space), true));
+        assert!(!w.key(&s, &mut t, key(KeyCode::Space), false));
+        assert!(w.key(&s, &mut t, key(KeyCode::Space), true));
         assert_eq!(lock_story(&s).answer, Some(Answer::Next));
         lock_story(&s).advance(0.0);
         // Варианты: пробел забирается (герой не прыгает), но ничего не выбирает.
-        assert!(w.key(&s, key(KeyCode::Space), true));
+        assert!(w.key(&s, &mut t, key(KeyCode::Space), true));
         assert_eq!(lock_story(&s).answer, None);
-        assert!(w.key(&s, key(KeyCode::Digit2), true));
+        assert!(w.key(&s, &mut t, key(KeyCode::Digit2), true));
         assert_eq!(lock_story(&s).answer, Some(Answer::Choose(1)));
         // Третьего видимого варианта нет.
         lock_story(&s).answer = None;
-        w.key(&s, key(KeyCode::Digit3), true);
+        w.key(&s, &mut t, key(KeyCode::Digit3), true);
         assert_eq!(lock_story(&s).answer, None);
     }
 
@@ -359,9 +384,12 @@ mod tests {
             h.advance(0.0);
         }
         let mut w = StoryWindow::at(std::env::temp_dir().join("reyvec-test-story.ron"));
+        let mut t = StoryScreen::default();
         w.journal = true;
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| w.draw(ui.ctx(), &s));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            w.draw(ui.ctx(), &s, &mut t, true)
+        });
         assert!(!out.shapes.is_empty());
         out.textures_delta.clear();
     }

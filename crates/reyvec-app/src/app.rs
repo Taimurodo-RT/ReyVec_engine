@@ -938,6 +938,7 @@ impl App {
         };
         self.game_ui.file_hud = self.rui_demo.hud_ready();
         self.game_ui.file_menu = self.rui_demo.pause_ready();
+        self.game_ui.file_story = self.rui_demo.story_ready();
         let game_ui = &mut self.game_ui;
         let in_game = renderer.scene() == DemoScene::File;
         let ui = self.panel.as_mut().and_then(|panel| {
@@ -1077,6 +1078,7 @@ impl App {
                 }
                 crate::rui_demo::Request::Pause(c) => self.game_ui.pause_command(c),
                 crate::rui_demo::Request::PauseScreen(n) => self.game_ui.set_menu_screen(n),
+                crate::rui_demo::Request::Story(a) => self.game_ui.story_action(a),
             }
         }
         // Меню паузы из ui/pause.rui (И.4в) показывает то, что знает GameUi.
@@ -1125,6 +1127,9 @@ impl App {
                 .collect()
         });
         self.rui_demo.set_machines(machines);
+        // Разговор сюжета (МС.2): ключи story.* для экрана ui/story.rui.
+        self.rui_demo
+            .set_story(in_game.then(|| self.game_ui.story_slots()).flatten());
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
             hero,
