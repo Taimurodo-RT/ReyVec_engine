@@ -1053,3 +1053,59 @@ fn explorer_glyphs_are_lucide_icons() {
         assert!(reyvec_icons::has(n), "{n}");
     }
 }
+
+/// Дв.5: «Сделать копию в проекте» кладёт файл «Движка» в папку своего вида и переводит
+/// ссылки `engine:/` на копию; «Вернуть базовый» — обратно; оба шага отменяются Ctrl+Z.
+#[test]
+fn engine_file_copies_into_project_and_back() {
+    let t = project(&[
+        (
+            "ui/main.rui",
+            "screen Main {\n  Text(\"А\").font(\"engine:/fonts/a.ttf\")\n}\n",
+        ),
+        (
+            "scenes/room.rscene",
+            "(font: \"engine:/fonts/a.ttf\", other: \"x\")",
+        ),
+    ]);
+    let shelf = project(&[("fonts/a.ttf", "шрифт")]);
+    pf::set_test_shelf(Some(shelf.0.clone()));
+    let mut ex = Explorer::new(Some(&t.0));
+    ex.shelf = Some(pf::normalize(&shelf.0));
+    let root = ex.project.clone().unwrap();
+    let base = pf::normalize(&shelf.0.join("fonts/a.ttf"));
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let copy = root.join("assets/fonts/a.ttf");
+
+    ex.copy_from_base(&base);
+    assert!(copy.is_file() && base.is_file());
+    assert!(
+        read("ui/main.rui").contains("\"../assets/fonts/a.ttf\""),
+        "{}",
+        read("ui/main.rui")
+    );
+    assert_eq!(
+        read("scenes/room.rscene"),
+        "(font: \"../assets/fonts/a.ttf\", other: \"x\")"
+    );
+    assert_eq!(pf::base_of(&copy), Some(base.clone()));
+
+    ex.undo();
+    assert!(!copy.exists());
+    assert!(read("ui/main.rui").contains("\"engine:/fonts/a.ttf\""));
+    ex.redo();
+    assert!(copy.is_file());
+    assert!(read("scenes/room.rscene").contains("../assets/fonts/a.ttf"));
+
+    ex.back_to_base(&copy);
+    assert!(!copy.exists(), "копия в корзине");
+    assert_eq!(
+        read("scenes/room.rscene"),
+        "(font: \"engine:/fonts/a.ttf\", other: \"x\")"
+    );
+    assert!(read("ui/main.rui").contains("\"engine:/fonts/a.ttf\""));
+    ex.undo();
+    assert!(copy.is_file());
+    assert!(read("ui/main.rui").contains("\"../assets/fonts/a.ttf\""));
+    pf::set_test_shelf(None);
+}

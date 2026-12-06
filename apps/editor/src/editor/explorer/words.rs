@@ -181,5 +181,10 @@ pub(super) fn done_label(done: &Done) -> String {
             [(p, _)] => format!("удаление {}", name(p)),
             many => format!("удаление: {} шт.", many.len()),
         },
+        Done::Swapped { made, gone, .. } => match (made.as_slice(), gone.as_slice()) {
+            ([p], _) => format!("копия из «Движка» {}", name(p)),
+            (_, [(p, _)]) => format!("возврат к базовому {}", name(p)),
+            _ => "замена файлов «Движка»".to_owned(),
+        },
     }
 }

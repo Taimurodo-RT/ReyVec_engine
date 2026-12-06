@@ -167,6 +167,7 @@ impl Explorer {
             self.out.push(Out::OpenFile(item.path.clone()));
             ui.close();
         }
+        self.base_menu_items(ui, item);
         if item.folder
             && !self.is_root(&item.path)
             && ui
