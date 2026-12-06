@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI check: a door between two sheets of one level (scenes/worlds/two-paths.ron).
+# CI check: a door between two sheets of one level (scenes/worlds/two-paths.rlevel).
 # Holds the Right key until the hero walks into the door, expects the log line about
 # entering the second sheet, takes an F12 snapshot there and expects no Vulkan
 # validation errors. Prints the snapshot as base64 so it can be looked at.
@@ -10,7 +10,7 @@ BIN=$1
 DIR="$(dirname "$BIN")/snapshots"
 rm -rf "$DIR"
 LOG=$(mktemp)
-"$BIN" --validation --world-file scenes/worlds/two-paths.ron --seconds 40 >"$LOG" 2>&1 &
+"$BIN" --validation --world-file scenes/worlds/two-paths.rlevel --seconds 40 >"$LOG" 2>&1 &
 pid=$!
 win=""
 for _ in $(seq 1 50); do
