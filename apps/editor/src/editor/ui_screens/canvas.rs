@@ -85,26 +85,17 @@ pub(super) const ALIGN_BUTTONS: [(&str, bool, Edge); 6] = [
     ("Выровнять вниз", false, Edge::End),
 ];
 
-/// Значок выравнивания: черта края и две полоски разной длины, прижатые к ней.
+/// Значок выравнивания из Lucide (И.14в): черта края и полоски, прижатые к ней.
 pub(super) fn paint_align(p: &egui::Painter, c: egui::Pos2, h: bool, edge: Edge, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    // В осях кнопки: `a` — вдоль выравнивания, `b` — поперёк.
-    let at = |a: f32, b: f32| if h { c + vec2(a, b) } else { c + vec2(b, a) };
-    let line_a = match edge {
-        Edge::Start => -7.0,
-        Edge::End => 7.0,
-        _ => 0.0,
+    let name = match (h, edge) {
+        (true, Edge::Start) => "align-start-vertical",
+        (true, Edge::End) => "align-end-vertical",
+        (true, _) => "align-center-vertical",
+        (false, Edge::Start) => "align-start-horizontal",
+        (false, Edge::End) => "align-end-horizontal",
+        (false, _) => "align-center-horizontal",
     };
-    p.line_segment([at(line_a, -8.0), at(line_a, 8.0)], s);
-    for (b, len) in [(-3.5, 11.0), (3.5, 7.0)] {
-        let (a0, a1) = match edge {
-            Edge::Start => (-5.5, -5.5 + len),
-            Edge::End => (5.5 - len, 5.5),
-            _ => (-len * 0.5, len * 0.5),
-        };
-        let r = Rect::from_two_pos(at(a0, b - 1.5), at(a1, b + 1.5));
-        p.rect_filled(r, 1, col);
-    }
+    crate::editor::icons::paint(p, c, name, col);
 }
 
 /// Отрезки расстояний от блока `a` до блока `b` (прямоугольники в пикселях окна): если

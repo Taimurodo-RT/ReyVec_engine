@@ -82,7 +82,7 @@ impl UiScreens {
             let can = open.steps.can_undo();
             if named_icon(
                 ui,
-                Glyph::Undo,
+                "undo-2",
                 ICON,
                 "Отменить",
                 "Вернуть файл, каким он был до последней правки отсюда",
@@ -325,7 +325,7 @@ impl UiScreens {
         ui.horizontal_wrapped(|ui| {
             if named_icon(
                 ui,
-                Glyph::Copy,
+                "copy",
                 ICON,
                 "Копия",
                 "Такой же блок сразу после этого",
@@ -337,7 +337,7 @@ impl UiScreens {
             }
             if named_icon(
                 ui,
-                Glyph::Up,
+                "arrow-up",
                 ICON,
                 "Выше",
                 "Поменять местами с блоком перед ним",
@@ -350,7 +350,7 @@ impl UiScreens {
             }
             if named_icon(
                 ui,
-                Glyph::Down,
+                "arrow-down",
                 ICON,
                 "Ниже",
                 "Поменять местами с блоком после него",
@@ -363,7 +363,7 @@ impl UiScreens {
             }
             if named_icon(
                 ui,
-                Glyph::Trash,
+                "trash",
                 ICON,
                 "Убрать",
                 "Убрать блок со всем, что внутри (можно отменить)",
