@@ -139,4 +139,20 @@ mod tests {
         let repo = root_from(None, Some(&exe_dir));
         assert!(repo.ends_with(ENGINE_FOLDER) && repo != exe_dir.join(ENGINE_FOLDER));
     }
+
+    /// Полка в репозитории на месте и в ней лежит обещанное (`engine-content/README.md`).
+    #[test]
+    fn the_repository_shelf_holds_what_its_readme_names() {
+        let shelf = root_from(None, None);
+        for file in [
+            "engine:/fonts/Inter-Regular.otf",
+            "engine:/fonts/JetBrainsMono-Regular.ttf",
+            "engine:/fonts/NotoSansJP-ui.ttf",
+            "engine:/scenes/empty.rscene",
+            "engine:/ui/screen.rui",
+        ] {
+            let path = path_with(|| &shelf, None, file);
+            assert!(path.is_file(), "нет файла {}", path.display());
+        }
+    }
 }

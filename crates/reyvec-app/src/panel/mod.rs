@@ -792,19 +792,19 @@ fn gpu_chart(ui: &mut egui::Ui, history: &VecDeque<f32>) {
     );
 }
 
-/// Шрифты с кириллицей (лицензии в `assets/fonts/README.md`).
+/// Шрифты с кириллицей (лицензии в `engine-content/README.md`).
 pub fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert(
         "inter".into(),
         Arc::new(FontData::from_static(include_bytes!(
-            "../../assets/fonts/Inter-Regular.otf"
+            "../../../../engine-content/fonts/Inter-Regular.otf"
         ))),
     );
     fonts.font_data.insert(
         "jetbrains-mono".into(),
         Arc::new(FontData::from_static(include_bytes!(
-            "../../assets/fonts/JetBrainsMono-Regular.ttf"
+            "../../../../engine-content/fonts/JetBrainsMono-Regular.ttf"
         ))),
     );
     fonts.families.insert(

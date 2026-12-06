@@ -124,6 +124,16 @@ Copy-Item -Force (Join-Path $Root "target\release\reyvec-sandbox.exe") (Join-Pat
 if ($editorBuilt) {
     Copy-Item -Force (Join-Path $Root "target\release\reyvec-editor.exe") (Join-Path $dist "reyvec-editor.exe")
 }
+# Полка движка (engine:/...): шрифты, пустая сцена, заготовки. Программа ищет её рядом с собой.
+# Старая копия убирается целиком, чтобы в dist не оставались файлы, которых в полке уже нет.
+$shelfFrom = Join-Path $Root "engine-content"
+$shelfTo = Join-Path $dist "engine-content"
+if (Test-Path $shelfFrom) {
+    if (Test-Path $shelfTo) { Remove-Item -Recurse -Force $shelfTo }
+    Copy-Item -Recurse -Force $shelfFrom $shelfTo
+} else {
+    Write-Warn "Нет папки engine-content: файлы с приставкой engine:/ не найдутся. Пришли этот текст разработчику."
+}
 $stamp = Get-Date -Format "yyyy-MM-dd HH:mm"
 @(
     "ReyVec sandbox",
