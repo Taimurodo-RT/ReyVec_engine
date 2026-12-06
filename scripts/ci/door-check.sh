@@ -36,15 +36,17 @@ sleep 2
 xdotool windowfocus "$win" 2>/dev/null || true
 xdotool key F1
 sleep 0.3
-# The hero starts 1.9 units left of the door and runs 1.6 units a second.
+# The hero starts 1.9 units left of the door and runs 1.6 units a second. A step of the
+# volume lies on the way: keep jumping.
 xdotool keydown Right
 entered=0
-for _ in $(seq 1 150); do
+for _ in $(seq 1 50); do
   if grep -aq "герой входит на лист" "$LOG"; then
     entered=1
     break
   fi
-  sleep 0.1
+  xdotool key space
+  sleep 0.3
 done
 xdotool keyup Right
 if [ "$entered" -ne 1 ]; then
