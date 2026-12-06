@@ -6,8 +6,10 @@
 //! панели сразу меняет текст (через [`super::text::CHECK_AFTER`] он проверится и
 //! запишется, как набранный руками), поэтому Ctrl+Z отменяет её как обычную правку.
 //!
-//! Сейчас панели две: цвет (№1 плана) и число (№2). Остальные из утверждённого списка
-//! (размер, выравнивание, отступы, шрифт…) — И.14е.
+//! Панели: цвет (№1 плана) и число (№2) — И.14б; в скобках модификаторов (И.14е1):
+//! размер `.size` (№3), место `.align` (№4), отступы `.padding` / `.margin` (№5), тень и
+//! свечение (№9), плавность `.transition` (№15). Остальные из утверждённого списка
+//! (шрифт, картинки, градиент, переменные темы, переводы…) — И.14е2 и дальше.
 
 use std::ops::Range;
 
@@ -24,7 +26,61 @@ pub(super) const SWATCH: f32 = 1.1;
 pub(crate) enum Value {
     Color(Color32),
     Number(Num),
+    /// `.size(ш, в)` (№3): каждое — число или проценты.
+    Size(Num, Num),
+    /// `.align(место)` (№4): слово места.
+    Align(String),
+    /// `.padding(…)` и `.margin(…)` (№5): верх, право, низ, лево.
+    Sides([Num; 4]),
+    /// `.shadow(…)` и `.glow(…)` (№9): цвет, размытие, сдвиг (у свечения сдвига нет).
+    Shadow(Shade),
+    /// `.transition(…)` (№15): что перетекает (пусто — всё) и за сколько секунд.
+    Transition(Vec<String>, Num),
 }
+
+/// Тень или свечение.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Shade {
+    glow: bool,
+    color: Color32,
+    /// Цвет, как написан в файле: пока его не трогали, пишется как был (`Color32`
+    /// с прозрачностью не возвращает те же цифры).
+    hex: String,
+    blur: f64,
+    x: f64,
+    y: f64,
+}
+
+/// Места `.align(…)` сеткой 3×3: слово и подсказка.
+const PLACES: [[(&str, &str); 3]; 3] = [
+    [
+        ("top_left", "Сверху слева"),
+        ("top", "Сверху"),
+        ("top_right", "Сверху справа"),
+    ],
+    [
+        ("left", "Слева"),
+        ("center", "Посередине"),
+        ("right", "Справа"),
+    ],
+    [
+        ("bottom_left", "Снизу слева"),
+        ("bottom", "Снизу"),
+        ("bottom_right", "Снизу справа"),
+    ],
+];
+
+/// Что может перетекать у `.transition(…)`.
+const FLOWS: [(&str, &str); 8] = [
+    ("background", "фон"),
+    ("color", "цвет текста"),
+    ("border", "рамка"),
+    ("opacity", "прозрачность"),
+    ("shadow", "тень"),
+    ("fill", "заливка полоски"),
+    ("value", "значение"),
+    ("knob", "ручка"),
+];
 
 /// Число в тексте и как его писать обратно.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +93,14 @@ pub(crate) struct Num {
 }
 
 impl Num {
+    fn whole(value: f64) -> Self {
+        Self {
+            value,
+            decimals: 0,
+            percent: false,
+        }
+    }
+
     fn parse(s: &str) -> Option<Self> {
         let (body, percent) = match s.strip_suffix('%') {
             Some(b) => (b, true),
@@ -65,6 +129,17 @@ impl Num {
             s.push('%');
         }
         s
+    }
+
+    /// Число `v` как в файле: целое без точки, дробное до сотых.
+    fn text_any(&self, v: f64) -> String {
+        let decimals = if v.fract().abs() < 1e-9 { 0 } else { 2 };
+        Self {
+            value: v,
+            decimals,
+            percent: false,
+        }
+        .text()
     }
 
     /// Пределы ползунка: проценты 0…100, доли 0…1, остальное — от нуля до вдвое больше.
@@ -96,8 +171,156 @@ pub(super) fn color_of(text: &str) -> Option<Color32> {
     Some(Color32::from_rgba_unmultiplied(r, g, b, a))
 }
 
-/// Значение под байтом `at` текста: где оно и что это. Минус перед числом — часть числа.
+/// Модификатор, в скобках которого стоит байт `at`: имя и что в скобках (байты).
+fn modifier_at(text: &str, at: usize) -> Option<(&str, Range<usize>)> {
+    let b = text.as_bytes();
+    let mut depth = 0;
+    let mut i = at.min(b.len());
+    // Назад до своей «(»: закрытые по дороге скобки пропускаются.
+    let open = loop {
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+        match b[i] {
+            b')' => depth += 1,
+            b'(' if depth == 0 => break i,
+            b'(' => depth -= 1,
+            b'\n' | b'{' | b'}' => return None,
+            _ => {}
+        }
+    };
+    let name_start = text[..open]
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |n| n + 1);
+    if name_start == 0 || b[name_start - 1] != b'.' || name_start == open {
+        return None;
+    }
+    let mut depth = 0;
+    let close = text[open..].char_indices().find_map(|(n, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + n);
+                }
+            }
+            '\n' => return Some(usize::MAX),
+            _ => {}
+        }
+        None
+    })?;
+    (close != usize::MAX).then(|| (&text[name_start..open], open + 1..close))
+}
+
+/// Части в скобках через запятую (без вложенных скобок): имя (`x:`) и значение.
+fn args(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
+    if text.contains(['(', '"']) {
+        return None;
+    }
+    Some(
+        text.split(',')
+            .map(|a| match a.split_once(':') {
+                Some((n, v)) => (Some(n.trim()), v.trim()),
+                None => (None, a.trim()),
+            })
+            .filter(|(_, v)| !v.is_empty())
+            .collect(),
+    )
+}
+
+/// Панель модификатора по тексту его скобок (только простые значения, без `var(…)`).
+fn modifier_value(name: &str, inside: &str) -> Option<Value> {
+    let a = args(inside)?;
+    let plain = |i: usize| a.get(i).filter(|(n, _)| n.is_none()).map(|(_, v)| *v);
+    match name {
+        "size" if a.len() <= 2 => {
+            let w = Num::parse(plain(0)?)?;
+            let h = plain(1).map_or(Some(w.clone()), Num::parse)?;
+            Some(Value::Size(w, h))
+        }
+        "align" if a.len() == 1 => {
+            let w = plain(0)?;
+            (PLACES.iter().flatten().any(|(p, _)| *p == w) || w == "stretch")
+                .then(|| Value::Align(w.to_owned()))
+        }
+        "padding" | "margin" => {
+            let n: Vec<Num> = a
+                .iter()
+                .map(|(k, v)| if k.is_none() { Num::parse(v) } else { None })
+                .collect::<Option<_>>()?;
+            let [t, r, b, l] = match &n[..] {
+                [x] => [x, x, x, x],
+                [v, h] => [v, h, v, h],
+                [t, r, b, l] => [t, r, b, l],
+                _ => return None,
+            };
+            Some(Value::Sides([t, r, b, l].map(Clone::clone)))
+        }
+        "shadow" | "glow" => {
+            let glow = name == "glow";
+            let hex = plain(0)?.to_owned();
+            let color = color_of(&hex)?;
+            let mut sh = Shade {
+                glow,
+                color,
+                hex,
+                blur: 12.0,
+                x: 0.0,
+                y: if glow { 0.0 } else { 4.0 },
+            };
+            let mut at = 0;
+            for (k, v) in &a[1..] {
+                let v: f64 = v.parse().ok()?;
+                match (k, at) {
+                    (Some("blur" | "size"), _) | (None, 0) => sh.blur = v,
+                    (Some("x"), _) | (None, 1) if !glow => sh.x = v,
+                    (Some("y"), _) | (None, 2) if !glow => sh.y = v,
+                    _ => return None,
+                }
+                if k.is_none() {
+                    at += 1;
+                }
+            }
+            Some(Value::Shadow(sh))
+        }
+        "transition" => {
+            let (time, props) = a.split_last()?;
+            if time.0.is_some() {
+                return None;
+            }
+            let t = Num::parse(time.1)?;
+            let props: Vec<String> = props
+                .iter()
+                .map(|(k, v)| {
+                    (k.is_none() && FLOWS.iter().any(|(f, _)| f == v)).then(|| v.to_string())
+                })
+                .collect::<Option<_>>()?;
+            Some(Value::Transition(props, t))
+        }
+        _ => None,
+    }
+}
+
+/// Значение под байтом `at` текста: где оно и что это. В скобках модификатора с
+/// панелью (`.size`, `.align`, `.padding`, `.shadow`, `.transition`…) — панель
+/// модификатора на всё, что в скобках; иначе число или цвет. Минус перед числом —
+/// часть числа.
 pub(crate) fn value_at(text: &str, at: usize) -> Option<(Range<usize>, Value)> {
+    if let Some((name, inside)) = modifier_at(text, at)
+        && let Some(v) = modifier_value(name, &text[inside.clone()])
+    {
+        // Без пробелов по краям: правка не трогает их.
+        let lead = text[inside.clone()].len() - text[inside.clone()].trim_start().len();
+        let r = inside.start + lead..inside.start + lead + text[inside].trim().len();
+        return Some((r, v));
+    }
+    token_at(text, at)
+}
+
+/// Число или цвет под байтом `at`.
+fn token_at(text: &str, at: usize) -> Option<(Range<usize>, Value)> {
     // Курсор внутри значения или сразу за ним (`12|)`).
     let all = tokens(text);
     let value = |t: &Tok| matches!(t, Tok::Color | Tok::Number);
@@ -121,9 +344,36 @@ pub(crate) fn value_at(text: &str, at: usize) -> Option<(Range<usize>, Value)> {
 
 /// Текст значения для файла.
 pub(crate) fn write(v: &Value) -> String {
+    let num = |v: f64| Num::whole(v).text_any(v);
     match v {
         Value::Color(c) => reyvec_ui::edit::hex(c.to_srgba_unmultiplied()),
         Value::Number(n) => n.text(),
+        Value::Size(w, h) if w == h => w.text(),
+        Value::Size(w, h) => format!("{}, {}", w.text(), h.text()),
+        Value::Align(w) => w.clone(),
+        Value::Sides([t, r, b, l]) => {
+            let [t, r, b, l] = [t, r, b, l].map(Num::text);
+            if t == r && r == b && b == l {
+                t
+            } else if t == b && r == l {
+                format!("{t}, {r}")
+            } else {
+                format!("{t}, {r}, {b}, {l}")
+            }
+        }
+        Value::Shadow(s) => {
+            let c = &s.hex;
+            if s.glow {
+                format!("{c}, {}", num(s.blur))
+            } else {
+                format!("{c}, {}, x: {}, y: {}", num(s.blur), num(s.x), num(s.y))
+            }
+        }
+        Value::Transition(props, t) => {
+            let mut parts = props.clone();
+            parts.push(t.text());
+            parts.join(", ")
+        }
     }
 }
 
@@ -151,9 +401,15 @@ impl Quick {
         let ctx = ui.ctx().clone();
         let mut changed = false;
         let mut close = false;
-        let title = match self.value {
+        let title = match &self.value {
             Value::Color(_) => "Быстрая панель: цвет",
             Value::Number(_) => "Быстрая панель: число",
+            Value::Size(..) => "Быстрая панель: размер",
+            Value::Align(_) => "Быстрая панель: место",
+            Value::Sides(_) => "Быстрая панель: отступы",
+            Value::Shadow(s) if s.glow => "Быстрая панель: свечение",
+            Value::Shadow(_) => "Быстрая панель: тень",
+            Value::Transition(..) => "Быстрая панель: плавность",
         };
         let area = egui::Area::new(egui::Id::unique("rui-quick-panel"))
             .order(egui::Order::Foreground)
@@ -227,6 +483,170 @@ impl Quick {
                                 )
                                 .changed();
                         }
+                        Value::Size(w, h) => {
+                            egui::Grid::new("quick-size").num_columns(3).show(ui, |ui| {
+                                for (label, n) in [("Ширина", w), ("Высота", h)] {
+                                    ui.label(label);
+                                    changed |= num_field(ui, n, label);
+                                    let mut pct = n.percent;
+                                    if ui.checkbox(&mut pct, "%").changed() {
+                                        n.percent = pct;
+                                        n.value = if pct { 100.0 } else { 100.0_f64.max(n.value) };
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        }
+                        Value::Align(word) => {
+                            egui::Grid::new("quick-align")
+                                .spacing(vec2(GAP_S, GAP_S))
+                                .show(ui, |ui| {
+                                    for row in PLACES {
+                                        for (w, hint) in row {
+                                            let on = word == w;
+                                            let r = ui
+                                                .add_sized(
+                                                    [28.0, 28.0],
+                                                    egui::Button::selectable(
+                                                        on,
+                                                        if on { "●" } else { "·" },
+                                                    ),
+                                                )
+                                                .on_hover_text(hint);
+                                            r.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    hint,
+                                                )
+                                            });
+                                            if r.clicked() && !on {
+                                                *word = w.to_owned();
+                                                changed = true;
+                                            }
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                            if ui
+                                .selectable_label(
+                                    word == "stretch",
+                                    "Растянуть во всю ширину и высоту",
+                                )
+                                .clicked()
+                                && word != "stretch"
+                            {
+                                *word = "stretch".to_owned();
+                                changed = true;
+                            }
+                        }
+                        Value::Sides(n) => {
+                            let [t, r, b, l] = n;
+                            egui::Grid::new("quick-sides")
+                                .num_columns(3)
+                                .show(ui, |ui| {
+                                    ui.label("");
+                                    changed |= num_field(ui, t, "Сверху");
+                                    ui.label("");
+                                    ui.end_row();
+                                    changed |= num_field(ui, l, "Слева");
+                                    ui.label(RichText::new("▢").color(MUTED));
+                                    changed |= num_field(ui, r, "Справа");
+                                    ui.end_row();
+                                    ui.label("");
+                                    changed |= num_field(ui, b, "Снизу");
+                                    ui.end_row();
+                                });
+                            if ui.button("Все как сверху").clicked() {
+                                let v = t.clone();
+                                *r = v.clone();
+                                *b = v.clone();
+                                *l = v;
+                                changed = true;
+                            }
+                        }
+                        Value::Shadow(sh) => {
+                            if egui::color_picker::color_edit_button_srgba(
+                                ui,
+                                &mut sh.color,
+                                egui::color_picker::Alpha::OnlyBlend,
+                            )
+                            .changed()
+                            {
+                                sh.hex = reyvec_ui::edit::hex(sh.color.to_srgba_unmultiplied());
+                                changed = true;
+                            }
+                            let rows: Vec<(&str, &mut f64, f64, f64)> = if sh.glow {
+                                vec![("Размер", &mut sh.blur, 0.0, 200.0)]
+                            } else {
+                                vec![
+                                    ("Размытие", &mut sh.blur, 0.0, 200.0),
+                                    ("Сдвиг x", &mut sh.x, -100.0, 100.0),
+                                    ("Сдвиг y", &mut sh.y, -100.0, 100.0),
+                                ]
+                            };
+                            for (label, v, lo, hi) in rows {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([70.0, 18.0], egui::Label::new(label));
+                                    let r = ui.add(
+                                        egui::Slider::new(v, lo..=hi)
+                                            .max_decimals(1)
+                                            .clamping(egui::SliderClamping::Never),
+                                    );
+                                    r.widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Slider, true, label)
+                                    });
+                                    changed |= r.changed();
+                                });
+                            }
+                            // Образец: квадратик с этой тенью.
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(240.0, 56.0), egui::Sense::hover());
+                            let card =
+                                egui::Rect::from_center_size(rect.center(), vec2(64.0, 32.0));
+                            let shadow = egui::epaint::Shadow {
+                                offset: [sh.x.round() as i8, sh.y.round() as i8],
+                                blur: sh.blur.clamp(0.0, 255.0) as u8,
+                                spread: 0,
+                                color: sh.color,
+                            };
+                            ui.painter().add(shadow.as_shape(card, 6));
+                            ui.painter().rect_filled(card, 6, HOVER);
+                        }
+                        Value::Transition(props, t) => {
+                            ui.horizontal(|ui| {
+                                ui.label("Время, с");
+                                changed |= num_field(ui, t, "Время");
+                            });
+                            ui.spacing_mut().slider_width = 220.0;
+                            changed |= ui
+                                .add(
+                                    egui::Slider::new(&mut t.value, 0.0..=2.0)
+                                        .max_decimals(2)
+                                        .show_value(false),
+                                )
+                                .changed();
+                            if t.decimals == 0 && t.value.fract() != 0.0 {
+                                t.decimals = 2;
+                            }
+                            ui.label(
+                                RichText::new("Что перетекает (ничего не отмечено — всё):")
+                                    .small()
+                                    .color(TEXT_DIM),
+                            );
+                            for (f, name) in FLOWS {
+                                let mut on = props.iter().any(|p| p == f);
+                                if ui.checkbox(&mut on, name).changed() {
+                                    if on {
+                                        props.push(f.to_owned());
+                                    } else {
+                                        props.retain(|p| p != f);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        }
                     }
                     ui.add_space(GAP_S);
                     ui.label(
@@ -257,6 +677,19 @@ impl Quick {
     }
 }
 
+/// Поле числа с подписью для бота; `true` — поменяли.
+fn num_field(ui: &mut Ui, n: &mut Num, label: &str) -> bool {
+    let speed = if n.decimals > 0 { 0.01 } else { 1.0 };
+    let r = ui.add(
+        egui::DragValue::new(&mut n.value)
+            .speed(speed)
+            .max_decimals(n.decimals),
+    );
+    let label = label.to_owned();
+    r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::SpinButton, true, &label));
+    r.changed()
+}
+
 /// Сдвиг панели от места значения: под строкой.
 pub(super) fn below(rect: egui::Rect) -> Pos2 {
     rect.left_bottom() + vec2(0.0, 4.0)
@@ -269,7 +702,7 @@ mod tests {
 
     #[test]
     fn values_under_the_cursor() {
-        let src = "Text(\"x\").padding(12).opacity(0.5).width(40%).offset(-8).color(#FF8800)";
+        let src = "Text(\"x\").radius(12).opacity(0.5).width(40%).offset(-8).color(#FF8800)";
         let at = |s: &str| src.find(s).unwrap();
         let (r, v) = value_at(src, at("12") + 1).unwrap();
         assert_eq!(&src[r], "12");
@@ -302,10 +735,64 @@ mod tests {
             "#FF000080"
         );
         // Слова и тексты — не значения.
-        assert!(value_at(src, at("padding")).is_none());
+        assert!(value_at(src, at("radius")).is_none());
         assert!(value_at(src, at("\"x\"")).is_none());
         // Неверный цвет панели не открывает.
         assert!(value_at("#XYZ", 1).is_none());
+    }
+
+    #[test]
+    fn modifier_panels_read_and_write_their_brackets() {
+        let src = "Rect().size(300, 50%).align(top_left, margin: 4).align(left)\n.padding(8, 16).margin(4).shadow(#00000080, 16, x: 0, y: 6)\n.glow(#F5A54A66, 12).transition(background, 0.15).padding(var(gap)).size(  40 )";
+        let at = |s: &str| src.find(s).unwrap();
+        let open = |s: &str, k: usize| value_at(src, at(s) + k).map(|(r, v)| (&src[r], v));
+        // Размер: проценты — по своему полю; одно число — квадрат.
+        let (t, v) = open("300", 1).unwrap();
+        assert_eq!(t, "300, 50%");
+        let Value::Size(w, h) = v.clone() else {
+            panic!("{v:?}")
+        };
+        assert_eq!((w.text(), h.text()), ("300".into(), "50%".into()));
+        assert_eq!(write(&v), "300, 50%");
+        let (t, v) = open("40 )", 0).unwrap();
+        assert_eq!(t, "40");
+        assert_eq!(write(&v), "40");
+        // Место: с margin панели нет (там не только слово), просто слово — есть.
+        assert!(open("top_left", 2).is_none());
+        let (t, v) = open("left)", 1).unwrap();
+        assert_eq!((t, v), ("left", Value::Align("left".into())));
+        // Отступы: пишутся кратко.
+        let (t, v) = open("8, 16", 0).unwrap();
+        assert_eq!(t, "8, 16");
+        let Value::Sides(mut n) = v else { panic!() };
+        assert_eq!(write(&Value::Sides(n.clone())), "8, 16");
+        n[3].value = 20.0;
+        assert_eq!(write(&Value::Sides(n.clone())), "8, 16, 8, 20");
+        n = [8.0; 4].map(Num::whole);
+        assert_eq!(write(&Value::Sides(n)), "8");
+        let (_, v) = open("4).shadow", 0).unwrap();
+        assert!(matches!(v, Value::Sides(_)));
+        // Тень и свечение: цвет, размытие, сдвиг.
+        let (t, v) = open("16, x", 0).unwrap();
+        assert_eq!(t, "#00000080, 16, x: 0, y: 6");
+        let Value::Shadow(mut sh) = v else { panic!() };
+        sh.y = 10.0;
+        sh.blur = 20.5;
+        assert_eq!(write(&Value::Shadow(sh)), "#00000080, 20.5, x: 0, y: 10");
+        let (_, v) = open("#F5A54A66", 3).unwrap();
+        assert_eq!(write(&v), "#F5A54A66, 12");
+        // Плавность: что перетекает и время.
+        let (t, v) = open("0.15", 1).unwrap();
+        assert_eq!(t, "background, 0.15");
+        let Value::Transition(mut p, tm) = v else {
+            panic!()
+        };
+        p.push("color".into());
+        assert_eq!(write(&Value::Transition(p, tm)), "background, color, 0.15");
+        // var(…) в скобках — панели модификатора нет, и числа там нет.
+        assert!(open("var(gap)", 5).is_none());
+        // Вне скобок — как раньше.
+        assert!(open("Rect", 1).is_none());
     }
 
     fn esc(bot: &mut crate::editor::mouse_build::Bot) {
@@ -349,7 +836,7 @@ mod tests {
         let file = dir.join("ui/quick.rui");
         std::fs::write(
             &file,
-            "screen QuickPanels {\n    Text(\"x\").background(#FF8800).color(#000000)\n    .padding(12)\n}\n",
+            "screen QuickPanels {\n    Text(\"x\").background(#FF8800).color(#000000)\n    .radius(12)\n    .padding(8, 16)\n}\n",
         )
         .unwrap();
         let scene = dir.join("scenes/empty.ron");
@@ -385,18 +872,30 @@ mod tests {
         // Панель легла на строку ниже: закрыть, чтобы щёлкнуть по числу под ней.
         esc(&mut bot);
         // Ctrl+щелчок по числу 12 в следующей строке — панель числа; «+» правит текст.
+        // (`.radius(12)`: «#» в столбце 25 → «1» в столбце 13.)
         ctrl_click(&mut bot, pos2(x0 + 13.5 * cw, a.center().y + row));
         bot.find("Быстрая панель: число");
         bot.click("Больше на шаг");
         bot.click("Больше на шаг");
         let t = bot.ui.ui_screens().text.as_ref().unwrap();
-        assert!(t.text.contains(".padding(14)"), "{}", t.text);
+        assert!(t.text.contains(".radius(14)"), "{}", t.text);
         // Через паузу правка проверена и записана в файл.
         std::thread::sleep(super::super::text::CHECK_AFTER + std::time::Duration::from_millis(50));
         bot.settle();
         let disk = std::fs::read_to_string(&file).unwrap();
-        assert!(disk.contains(".padding(14)"), "{disk}");
+        assert!(disk.contains(".radius(14)"), "{disk}");
         bot.find("Быстрая панель: число");
+        // И.14е1: Ctrl+щелчок в скобках .padding — панель отступов на четыре стороны.
+        esc(&mut bot);
+        // Над текстом могла появиться строка: место берётся заново.
+        let a2 = bot.find("Цвет #FF8800").rect;
+        ctrl_click(&mut bot, pos2(x0 + 14.5 * cw, a2.center().y + 2.0 * row));
+        bot.find("Быстрая панель: отступы");
+        let left = bot.find("Слева");
+        bot.set_number(&left, 20.0);
+        bot.settle();
+        let t = bot.ui.ui_screens().text.as_ref().unwrap();
+        assert!(t.text.contains(".padding(8, 16, 8, 20)"), "{}", t.text);
         bot.click("Визуальный");
         assert!(!bot.all("Стиль").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
