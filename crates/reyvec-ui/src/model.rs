@@ -64,6 +64,9 @@ pub struct Placement {
     pub justify: Justify,
     /// `.visible(false)`: блока нет ни на экране, ни в раскладке.
     pub visible: bool,
+    /// `.free(x, y)` (круг 6): блок вне раскладки, на `x`, `y` пикселях от левого верхнего
+    /// угла родителя (у корня — экрана), как `position: absolute` в CSS.
+    pub free: Option<[f32; 2]>,
 }
 
 impl Default for Placement {
@@ -79,6 +82,7 @@ impl Default for Placement {
             cross: Edge::Start,
             justify: Justify::Start,
             visible: true,
+            free: None,
         }
     }
 }
@@ -517,6 +521,7 @@ const MODIFIERS: &[&str] = &[
     "transition",
     "enter",
     "offset",
+    "free",
     "rotate",
     "animation",
     "font",
@@ -967,6 +972,28 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             };
             let secs = m.args.get(1).map_or(Ok(0.25), |a| number(a, help))?;
             el.look.enter = Some((kind, secs.max(0.01)));
+        }
+        "free" => {
+            let help = ".free(x: 40, y: 120) или .free(40, 120): блок вне раскладки, в пикселях \
+                        от левого верхнего угла родителя";
+            let mut at = 0;
+            let mut xy = [0.0, 0.0];
+            for a in &m.args {
+                let v = number(a, help)?;
+                match (a.name.as_deref(), at) {
+                    (Some("x"), _) => xy[0] = v,
+                    (Some("y"), _) => xy[1] = v,
+                    (None, 0 | 1) => {
+                        xy[at] = v;
+                        at += 1;
+                    }
+                    _ => return Err(meaning(a.pos, help)),
+                }
+            }
+            if m.args.is_empty() {
+                return Err(meaning(m.pos, help));
+            }
+            el.placement.free = Some(xy);
         }
         "offset" => {
             let help = ".offset(x: 0, y: -6) или .offset(0, -6): сдвиг в пикселях";
@@ -2504,6 +2531,16 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         .collect::<Result<_, _>>()?;
     (el.drag, el.drop) = drag_drop(&node.modifiers, &vars)?;
     el.follow = follow_of(&node.modifiers)?;
+    // Место свободного блока задаёт `.free`, а блока над предметом — `.follow`: вместе
+    // непонятно, где он (`.align` и `.anchor` у свободного блока просто не действуют —
+    // их часто даёт общий стиль).
+    if el.placement.free.is_some() && el.follow.is_some() {
+        return Err(meaning(
+            node.pos,
+            "у блока сразу .free и .follow: свободный блок стоит от угла родителя, а \
+             .follow ставит его над предметом мира — оставьте одно",
+        ));
+    }
     if let Some(children) = &kids {
         if matches!(el.kind, Kind::Text(_) | Kind::Spacer) {
             return Err(meaning(
@@ -2618,7 +2655,7 @@ pub fn screen(
     for (m, from) in from_styles.iter().chain(own.iter()) {
         if matches!(
             m.name.as_str(),
-            "size" | "width" | "height" | "align" | "anchor"
+            "size" | "width" | "height" | "align" | "anchor" | "free"
         ) {
             return Err(meaning(
                 m.pos,

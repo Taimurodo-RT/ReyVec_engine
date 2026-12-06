@@ -223,6 +223,7 @@ impl UiScreens {
             lens_to: None,
             lens_for: None,
             ppp: 1.0,
+            free_drag: None,
         });
         self.reload();
     }
