@@ -1,8 +1,9 @@
 //! Тема — открыть её файл (И.14д): таблица всех базовых видов блоков, нарисованная этой
 //! темой, справа — переменные темы (цвет кнопкой, число полем). Правка пишется в файл
-//! темы и сразу видна в таблице и на всех экранах с этой темой. Базовые стили
-//! (`style Button { … }` внутри темы) правят в «Текстовом» режиме: квадратики цвета и
-//! быстрые панели там же.
+//! темы и сразу видна в таблице и на всех экранах с этой темой. Щелчок по блоку
+//! таблицы (И.14д2) — справа его базовый стиль (`style Button { … }` внутри темы) той же
+//! карточкой, что «Своё у блока»: правка пишется в стиль темы. Текстом — в «Текстовом»
+//! режиме, с квадратиками цвета и быстрыми панелями.
 //!
 //! Там же «Тема и стили экрана» в шестерёнке: какой файл темы (системный или свой) и
 //! какой файл стилей поверх него подключает экран — строки `theme(…)` и `styles(…)` в
@@ -228,6 +229,142 @@ fn files_in(ui_dir: &Path, folder: &str, theme: bool) -> Vec<String> {
         .collect()
 }
 
+/// Конец `{ … }`, открытой на байте `open` (`}`), без кавычек и комментариев `//`.
+fn closing(src: &str, open: usize) -> Option<usize> {
+    let b = src.as_bytes();
+    let (mut depth, mut i, mut in_str) = (0i32, open, false);
+    while i < b.len() {
+        match b[i] {
+            b'"' if i == 0 || b[i - 1] != b'\\' => in_str = !in_str,
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => {
+                i = src[i..].find('\n').map_or(b.len(), |n| i + n);
+                continue;
+            }
+            b'{' if !in_str => depth += 1,
+            b'}' if !in_str => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Строка `word Имя {` на глубине скобок `depth` (считая от байта `from`) между байтами
+/// `from` и `to`: байт начала слова и байт его `{`. Кавычки и `//` не считаются.
+fn opener(
+    src: &str,
+    word: &str,
+    name: Option<&str>,
+    depth: i32,
+    from: usize,
+    to: usize,
+) -> Option<(usize, usize)> {
+    let mut d = 0;
+    let mut at = from;
+    for line in src[from..to].split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let code = line.split("//").next().unwrap_or(line);
+        let t = code.trim_start();
+        let named = |rest: &str| {
+            let n = rest.trim_start().split(['{', ' ', '\t']).next();
+            name.is_none_or(|want| n == Some(want))
+        };
+        if d == depth
+            && let Some(rest) = t.strip_prefix(word)
+            && rest.starts_with(char::is_whitespace)
+            && named(rest)
+            && let Some(b) = code.find('{')
+        {
+            return Some((start + (code.len() - t.len()), start + b));
+        }
+        d += super::styles::braces(code);
+    }
+    None
+}
+
+/// Тело темы `theme` (`None` — первой) в файле: от `{` до `}` (байты).
+fn theme_span(src: &str, theme: Option<&str>) -> Option<(usize, usize)> {
+    let (_, open) = opener(src, "theme", theme, 0, 0, src.len())?;
+    Some((open, closing(src, open)?))
+}
+
+/// Тело базового стиля `kind` темы: что между `{` и `}` (байты).
+pub(super) fn base_style(
+    src: &str,
+    theme: Option<&str>,
+    kind: &str,
+) -> Option<std::ops::Range<usize>> {
+    let (t0, t1) = theme_span(src, theme)?;
+    // Со следующей строки после `theme X {`: стили темы — на глубине 0 от неё.
+    let inner = t0 + src[t0..t1].find('\n')? + 1;
+    let (_, open) = opener(src, "style", Some(kind), 0, inner, t1)?;
+    Some(open + 1..closing(src, open)?)
+}
+
+/// Свои модификаторы базового стиля `kind` темы (без состояний `{ }`).
+pub(super) fn base_own(src: &str, theme: Option<&str>, kind: &str) -> HashSet<String> {
+    let Some(r) = base_style(src, theme, kind) else {
+        return HashSet::new();
+    };
+    let virt = format!("X{}", &src[r]);
+    reyvec_ui::edit::block_at(&virt, 1, 1)
+        .map(|b| {
+            b.mods
+                .into_iter()
+                .filter(|m| !m.inner)
+                .map(|m| m.name)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Текст файла темы после правок `edits` базового стиля `kind` (И.14д2). Стиля ещё нет —
+/// он появляется последним в теме: `style Kind { }`.
+pub(super) fn edit_base(
+    src: &str,
+    theme: Option<&str>,
+    kind: &str,
+    edits: &[Edit],
+) -> Result<String, String> {
+    if edits
+        .iter()
+        .any(|e| matches!(e, Edit::Text(_) | Edit::Actions(_)))
+    {
+        return Err("Текст и действия — у блоков экранов, не в стиле темы".into());
+    }
+    let mut text = src.to_owned();
+    if base_style(&text, theme, kind).is_none() {
+        let (_, close) = theme_span(&text, theme).ok_or("в файле нет темы")?;
+        let line_start = text[..close].rfind('\n').map_or(0, |i| i + 1);
+        text.insert_str(line_start, &format!("    style {kind} {{ }}\n"));
+    }
+    let r = base_style(&text, theme, kind).ok_or("стиль не нашёлся после правки")?;
+    // Тело стиля — цепочка модификаторов: перед ней ставится имя «X», и правка идёт
+    // как у блока на месте строка 1, столбец 1.
+    let virt = format!("X{}", &text[r.clone()]);
+    let pos = reyvec_ui::Pos {
+        file: 0,
+        line: 1,
+        column: 1,
+    };
+    let done = super::style::edit_text(&virt, edits, pos)?;
+    let mut body = done[1..].to_owned();
+    if !body.starts_with(char::is_whitespace) {
+        body.insert(0, ' ');
+    }
+    if !body.ends_with(char::is_whitespace) {
+        body.push(' ');
+    }
+    text.replace_range(r, &body);
+    Ok(text)
+}
+
 impl UiScreens {
     /// Открыта таблица темы.
     pub(crate) fn theme_table(&self) -> bool {
@@ -245,15 +382,23 @@ impl UiScreens {
             .as_ref()
             .and_then(|s| s.theme())
             .map(str::to_owned);
+        let picked = open.selected.is_some();
+        if picked {
+            // Щёлкнули блок таблицы (И.14д2): его базовый стиль — карточкой «Стиля».
+            self.edit_card(ui);
+            ui.add_space(GAP_L);
+        }
         heading(ui, "ТЕМА");
-        ui.label(
-            RichText::new(
-                "Таблица показывает все виды блоков в этой теме. Цвета и числа темы — здесь; \
-                 базовые стили (style Button { … } внутри темы) — в «Текстовом» режиме.",
-            )
-            .small()
-            .color(MUTED),
-        );
+        if !picked {
+            ui.label(
+                RichText::new(
+                    "Таблица показывает все виды блоков в этой теме. Щёлкните блок — здесь \
+                     появится его базовый стиль. Цвета и числа темы — ниже.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        }
         ui.add_space(GAP_M);
         let src = std::fs::read_to_string(&path).unwrap_or_default();
         let vars: Vec<Var> = theme_vars(&src)
@@ -431,6 +576,52 @@ mod tests {
     }
 
     #[test]
+    fn base_styles_of_a_theme_are_edited_in_place() {
+        let src = "// тема\ntheme A {\n    x = 1\n    style Button {\n        .padding(4) // поля\n        .hover { .background(#111111) }\n    }\n    style Text { }\n}\n\ntheme B {\n    style Button { .radius(2) }\n}\n";
+        let set = |s: &str, theme: Option<&str>, kind: &str, e: Edit| {
+            edit_base(s, theme, kind, &[e]).unwrap()
+        };
+        // Своё значение стиля меняется, состояние .hover остаётся последним.
+        let t = set(
+            src,
+            Some("A"),
+            "Button",
+            Edit::Set("background", "#222222".into()),
+        );
+        assert!(
+            t.contains("        .padding(4) // поля\n        .background(#222222)\n        .hover { .background(#111111) }"),
+            "{t}"
+        );
+        assert_eq!(
+            base_own(&t, Some("A"), "Button"),
+            ["padding", "background"].map(String::from).into()
+        );
+        // Пустой стиль и стиль другой темы.
+        let t = set(src, Some("A"), "Text", Edit::Set("font", "30".into()));
+        assert!(t.contains("    style Text { .font(30) }"), "{t}");
+        let t = set(src, Some("B"), "Button", Edit::Set("radius", "8".into()));
+        assert!(t.contains("    style Button { .radius(8) }\n}"), "{t}");
+        assert!(t.contains(".padding(4)"), "тема A не тронута: {t}");
+        // Стиля вида ещё нет — он появляется последним в теме.
+        let t = set(src, Some("B"), "Bar", Edit::Set("fill", "#FF0000".into()));
+        assert!(
+            t.contains("    style Button { .radius(2) }\n    style Bar { .fill(#FF0000) }\n}"),
+            "{t}"
+        );
+        let t = set(src, Some("A"), "Button", Edit::Remove("padding"));
+        assert!(!t.contains(".padding(4)") && t.contains(".hover {"), "{t}");
+        assert!(edit_base(src, Some("A"), "Button", &[Edit::Text("a".into())]).is_err());
+        // Системные темы правятся так же и читаются после правки.
+        for name in ["forge", "light"] {
+            let theme = reyvec_ui::system_theme(name).unwrap();
+            let t = set(theme, None, "Button", Edit::Set("opacity", "0.9".into()));
+            let screen = format!("{t}\nscreen S {{ Button(\"a\") }}");
+            let ui = UiScreen::parse(&screen).expect("читается");
+            assert!((ui.element(&[0]).unwrap().look.opacity - 0.9).abs() < 1e-4);
+        }
+    }
+
+    #[test]
     fn theme_files_and_table_screen() {
         let dir = std::env::temp_dir().join(format!("reyvec-theme-table-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -538,9 +729,30 @@ mod tests {
         bot.set_number(&radius[0], 12.0);
         let t = std::fs::read_to_string(&theme).unwrap();
         assert!(t.contains("radius       = 12"), "{t}");
-        // Блоки таблицы мышью не правятся: файл темы не тронут.
+        // Блоки таблицы мышью не добавляются: файл темы не тронут.
         let before = std::fs::read_to_string(&theme).unwrap();
         bot.click("Добавить текст");
+        assert_eq!(std::fs::read_to_string(&theme).unwrap(), before);
+        // И.14д2: щелчок по кнопке таблицы — справа её базовый стиль; правка — в тему.
+        let at = bot.ui.ui_button_at("Ещё одна").expect("кнопка таблицы");
+        bot.click_at(at);
+        bot.settle();
+        bot.find("БАЗОВЫЙ СТИЛЬ: Button");
+        bot.click("+ Тень");
+        bot.settle();
+        let t = std::fs::read_to_string(&theme).unwrap();
+        let body = base_style(&t, Some("Light"), "Button").expect("стиль кнопки");
+        assert!(
+            t[body].contains(".shadow(#00000080, 16, x: 0, y: 6)"),
+            "{t}"
+        );
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        let path = open.selected.clone().unwrap();
+        let el = open.screen.as_ref().unwrap().element(&path).unwrap();
+        assert!(el.look.shadow.is_some(), "таблица не перерисовалась");
+        // Ctrl+Z возвращает тему, какой была.
+        key(&mut bot, egui::Key::Escape, egui::Modifiers::NONE);
+        key(&mut bot, egui::Key::Z, egui::Modifiers::COMMAND);
         assert_eq!(std::fs::read_to_string(&theme).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }

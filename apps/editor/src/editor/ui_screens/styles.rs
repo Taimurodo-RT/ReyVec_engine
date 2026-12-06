@@ -75,7 +75,7 @@ fn code_lines(src: &str) -> Vec<(usize, &str)> {
 }
 
 /// Глубина скобок `{ }` в строке кода (без кавычек).
-fn braces(code: &str) -> i32 {
+pub(super) fn braces(code: &str) -> i32 {
     let mut in_str = false;
     let mut prev = '\0';
     let mut d = 0;

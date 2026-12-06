@@ -229,22 +229,41 @@ impl UiScreens {
             return;
         };
         let src = open.src.clone();
+        let table = open.table;
         let block = reyvec_ui::edit::block_at(&src, el.pos.line, el.pos.column);
-        let own: HashSet<String> = block
-            .as_ref()
-            .map(|b| {
-                b.mods
-                    .iter()
-                    .filter(|m| !m.inner)
-                    .map(|m| m.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let own: HashSet<String> = if table {
+            // Таблица темы (И.14д2): «своё» — что задано в базовом стиле вида блока.
+            let theme_src = std::fs::read_to_string(Self::path_of(open)).unwrap_or_default();
+            super::theme_table::base_own(&theme_src, screen.theme(), &el.type_name)
+        } else {
+            block
+                .as_ref()
+                .map(|b| {
+                    b.mods
+                        .iter()
+                        .filter(|m| !m.inner)
+                        .map(|m| m.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let mut card = Card {
             own: &own,
             edits: Vec::new(),
         };
-        heading(ui, "СВОЁ У БЛОКА");
+        if table {
+            heading(ui, &format!("БАЗОВЫЙ СТИЛЬ: {}", el.type_name));
+            ui.label(
+                RichText::new(format!(
+                    "Как выглядит каждый {} на экранах с этой темой, если экран не задал своё.",
+                    el.type_name
+                ))
+                .small()
+                .color(MUTED),
+            );
+        } else {
+            heading(ui, "СВОЁ У БЛОКА");
+        }
         let look = el.look;
 
         // Текст.
@@ -253,7 +272,7 @@ impl UiScreens {
                 .as_ref()
                 .and_then(|b| b.args.clone())
                 .is_some_and(|r| src[r].trim_start().starts_with('"'));
-            if matches!(el.kind, Kind::Text(_)) || el.type_name == "Button" {
+            if !table && (matches!(el.kind, Kind::Text(_)) || el.type_name == "Button") {
                 ui.horizontal(|ui| {
                     Card::label(ui, "Текст");
                     if literal {
@@ -648,7 +667,7 @@ impl UiScreens {
         if let Some(n) = &open.note {
             ui.label(RichText::new(n.as_str()).small().color(BAD));
         }
-        if block.is_none() && !src.is_empty() {
+        if !table && block.is_none() && !src.is_empty() {
             ui.label(
                 RichText::new("Блок не нашёлся в тексте файла: файл поменяли, он перечитается.")
                     .small()
