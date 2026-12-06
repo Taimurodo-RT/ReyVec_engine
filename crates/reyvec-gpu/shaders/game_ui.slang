@@ -29,7 +29,16 @@ float4 fs_main(VertexOut input) : SV_Target
     {
         // Картинка: цвета sRGB текстура отдаёт линейными; края скругления сглажены.
         uint tex = asuint(input.params.w);
-        float4 s = textures[NonUniformResourceIndex(tex)].Sample(samplers[0], input.uv);
+        // params.y = 1 — без сглаживания (пиксельная графика): сэмплер 1.
+        float4 s;
+        if (input.params.y > 0.5)
+        {
+            s = textures[NonUniformResourceIndex(tex)].Sample(samplers[1], input.uv);
+        }
+        else
+        {
+            s = textures[NonUniformResourceIndex(tex)].Sample(samplers[0], input.uv);
+        }
         float d = rounded_box(input.local, input.half_size, input.params.x);
         float cover = input.params.x > 0.0 ? saturate(0.5 - d) : 1.0;
         float a = s.a * input.color.a * cover;

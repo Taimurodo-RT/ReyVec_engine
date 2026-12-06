@@ -52,6 +52,9 @@ pub struct UiImage {
     pub key: u64,
     pub size: [u32; 2],
     pub pixels: Vec<u8>,
+    /// Рисовать без сглаживания: пиксельная графика остаётся чёткой (настройка
+    /// импорта `filter: pixel` в записке `.rset` рядом с файлом).
+    pub pixel: bool,
 }
 
 impl UiImage {
@@ -61,6 +64,29 @@ impl UiImage {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
             size: [width, height],
             pixels,
+            pixel: false,
+        })
+    }
+
+    /// Та же картинка с настройками импорта: `pixel` — рисовать без сглаживания,
+    /// `max_side` — уменьшить так, чтобы большая сторона была не длиннее.
+    pub fn imported(self: Arc<Self>, pixel: bool, max_side: Option<u32>) -> Arc<Self> {
+        let [w, h] = self.size;
+        let (size, pixels) = match max_side {
+            Some(max) if max > 0 && w.max(h) > max => {
+                let k = f64::from(max) / f64::from(w.max(h));
+                let nw = ((f64::from(w) * k).round() as u32).max(1);
+                let nh = ((f64::from(h) * k).round() as u32).max(1);
+                ([nw, nh], shrink(&self.pixels, [w, h], [nw, nh]))
+            }
+            _ if pixel == self.pixel => return self,
+            _ => (self.size, self.pixels.clone()),
+        };
+        Arc::new(Self {
+            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            size,
+            pixels,
+            pixel,
         })
     }
 
@@ -258,5 +284,63 @@ mod tests {
         assert_eq!(img.size, [2, 1]);
         assert_eq!(img.pixels, vec![255, 0, 0, 255, 0, 0, 255, 255]);
         assert!(UiImage::decode_png(b"not png").is_err());
+    }
+}
+
+/// Уменьшает картинку RGBA: каждая новая точка — среднее точек старой, которые она
+/// накрыла. Цвет усредняется с весом прозрачности, чтобы у краёв не было тёмной каймы.
+fn shrink(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
+    let (fw, fh) = (from[0] as usize, from[1] as usize);
+    let (tw, th) = (to[0] as usize, to[1] as usize);
+    let mut out = Vec::with_capacity(tw * th * 4);
+    for y in 0..th {
+        let (y0, y1) = (y * fh / th, ((y + 1) * fh).div_ceil(th).min(fh));
+        for x in 0..tw {
+            let (x0, x1) = (x * fw / tw, ((x + 1) * fw).div_ceil(tw).min(fw));
+            let (mut rgb, mut alpha, mut n) = ([0u64; 3], 0u64, 0u64);
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let p = &pixels[(sy * fw + sx) * 4..][..4];
+                    let a = u64::from(p[3]);
+                    for c in 0..3 {
+                        rgb[c] += u64::from(p[c]) * a;
+                    }
+                    alpha += a;
+                    n += 1;
+                }
+            }
+            for c in rgb {
+                out.push((c + alpha / 2).checked_div(alpha).unwrap_or(0) as u8);
+            }
+            out.push(((alpha + n / 2) / n.max(1)) as u8);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn import_settings_shrink_and_mark_pixel_art() {
+        // 4×2: слева красное непрозрачное, справа прозрачное синее.
+        let mut pixels = Vec::new();
+        for _ in 0..2 {
+            pixels.extend([255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 0]);
+        }
+        let img = UiImage::new(4, 2, pixels);
+        let same = img.clone().imported(false, Some(8));
+        assert!(Arc::ptr_eq(&img, &same), "меньше предела — та же картинка");
+        let small = img.clone().imported(true, Some(2));
+        assert_eq!(small.size, [2, 1]);
+        assert!(small.pixel && small.key != img.key);
+        assert_eq!(small.pixels, [255, 0, 0, 255, 0, 0, 0, 0]);
+        // Одна точка: цвет только от непрозрачных, прозрачность — средняя.
+        let one = img.clone().imported(false, Some(1));
+        assert_eq!(one.size, [1, 1]);
+        assert_eq!(one.pixels, [255, 0, 0, 128]);
+        let sharp = img.imported(true, None);
+        assert!(sharp.pixel && sharp.size == [4, 2]);
     }
 }

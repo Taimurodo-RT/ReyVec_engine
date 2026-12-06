@@ -938,7 +938,13 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                 let Some(&tex) = textures.get(image as usize) else {
                     continue;
                 };
-                (uv, [radius, 0.0, 3.0, f32::from_bits(tex)], [0.0; 4])
+                // `y` = 1 — картинка без сглаживания (настройка импорта `filter: pixel`).
+                let pixel = draw.images.get(image as usize).is_some_and(|i| i.pixel);
+                (
+                    uv,
+                    [radius, f32::from(u8::from(pixel)), 3.0, f32::from_bits(tex)],
+                    [0.0; 4],
+                )
             }
             QuadKind::Glyph { uv } => (
                 [
@@ -1158,6 +1164,12 @@ mod tests {
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!((f(9), f(11), f(12), f(14)), (0.25, 1.0, 2.0, 3.0));
         assert_eq!(f(15).to_bits(), 7);
+        // Картинка с настройкой «без сглаживания» говорит это шейдеру в `y`.
+        assert_eq!(f(13), 0.0);
+        draw.images = vec![reyvec_ui::image::UiImage::new(1, 1, vec![0; 4]).imported(true, None)];
+        let bytes = quad_bytes(&draw, [1.0, 1.0], &[7]);
+        let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!(f(13), 1.0);
     }
 
     /// Живой фон со своей программой — свой кусок слоя; без программы (не собрался) —

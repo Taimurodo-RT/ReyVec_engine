@@ -772,8 +772,23 @@ impl UiScreen {
                     self.vectors.insert(id, v);
                 })
             } else {
+                // Настройки импорта (записка `.rset` рядом с картинкой): чёткие пиксели
+                // и уменьшение при чтении. За запиской следим, как за самой картинкой.
+                let note = reyvec_files::import::note_path(&file);
+                if !self.files.contains(&note) {
+                    self.files.push(note);
+                }
                 bytes
                     .and_then(|b| image::UiImage::decode_png(&b))
+                    .and_then(|img| {
+                        use reyvec_files::import::{Filter, ImportSettings, settings_of};
+                        Ok(match settings_of(&file)? {
+                            Some(ImportSettings::Image(s)) => {
+                                img.imported(s.filter == Filter::Pixel, s.max_side)
+                            }
+                            _ => img,
+                        })
+                    })
                     .map(|img| {
                         self.images.insert(id, img);
                     })
@@ -5936,6 +5951,47 @@ mod tests {
         std::fs::write(dir.join("t.rui"), r#"screen T { Icon("no-such-icon") }"#).unwrap();
         let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
         assert!(e.contains("ни в Lucide"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Настройки импорта картинки (записка `.rset` рядом с ней): чёткие пиксели и
+    /// уменьшение при чтении; за запиской экран следит, как за картинкой.
+    #[test]
+    fn image_import_note_is_read_with_the_image() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-rset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, 4, 4);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[200; 64]).unwrap();
+        }
+        std::fs::write(dir.join("images/p.png"), &bytes).unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S { Rect().size(64, 64).background(image("images/p.png")) }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        assert!(ui.files().iter().any(|f| f.ends_with("images/p.png.rset")));
+        let draw = ui.draw([1920.0, 1080.0]);
+        assert!(!draw.images[0].pixel && draw.images[0].size == [4, 4]);
+        std::fs::write(
+            dir.join("images/p.png.rset"),
+            "(filter: pixel, max_side: 2)",
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let draw = ui.draw([1920.0, 1080.0]);
+        assert!(draw.images[0].pixel);
+        assert_eq!(draw.images[0].size, [2, 2]);
+        // Записка с ошибкой — ошибка экрана с её именем.
+        std::fs::write(dir.join("images/p.png.rset"), "(filter: sharp)").unwrap();
+        let e = UiScreen::load(&dir, "s.rui").err().unwrap().to_string();
+        assert!(e.contains("p.png.rset"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
