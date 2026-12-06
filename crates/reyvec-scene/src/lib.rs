@@ -3030,6 +3030,8 @@ pub mod ext {
     pub const OLD_ANIM: &str = ".anim.ron";
     /// Прежнее окончание остальных файлов.
     pub const OLD: &str = "ron";
+    /// Таблица данных: `eda.rtable`.
+    pub use reyvec_data::EXT as TABLE;
 
     fn ends(path: &Path, ext: &str) -> bool {
         path.extension()

@@ -13,6 +13,24 @@ pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug
 /// взрыв, человечек и мир к кадру (`GameHost::feed`) идут через `GameHost`.
 pub use crate::game_host::GameHost;
 pub use crate::panel::fonts;
+
+/// Окончания файлов игры (внутри — RON): редактор создаёт, ищет и переименовывает файлы
+/// по этим именам. Старое окончание — [`ext::OLD`] (`ron`), у поз и моделей свои
+/// ([`ext::OLD_ANIM`], [`ext::OLD_SHAPE`]); движок читает и новые, и старые.
+pub mod ext {
+    /// Сцена 2D, уровень, деталь, позы, таблица и старые окончания.
+    pub use reyvec_scene::ext::{ANIM, LEVEL, OLD, OLD_ANIM, PART, SCENE, TABLE};
+    /// Модель формы, с точкой: `.rshape`.
+    pub use reyvec_sdf::shape_model::EXTENSION as SHAPE;
+    /// Прежнее окончание модели формы, с точкой: `.shape.ron`.
+    pub use reyvec_sdf::shape_model::OLD_EXTENSION as OLD_SHAPE;
+    /// Сцена 3D: `rspace`.
+    pub use reyvec_space::EXT as SPACE;
+    /// Сюжет: переменные, персонаж, диалог, задание, место, перевод.
+    pub use reyvec_story::ext::{
+        CHARACTER, DIALOG, LANG, OLD_VARS_FILE, PLACE, QUEST, VARS, VARS_FILE,
+    };
+}
 /// Правка земли 3D (10.17): кисти «поднять, опустить, сгладить, выкопать, насыпать» и
 /// воронка. Применяют `WindowRenderer::space_edit_terrain` (у рисования) и `Game3d::edit_terrain` (в потоке физики).
 pub use reyvec_space::{Brush as TerrainBrush, TerrainEdit};
