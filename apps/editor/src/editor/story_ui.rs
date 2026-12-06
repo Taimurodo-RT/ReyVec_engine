@@ -40,6 +40,7 @@ pub(crate) mod portrait;
 mod schema;
 mod tree;
 mod undo;
+mod web;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
@@ -192,6 +193,8 @@ enum Wide {
     Board,
     /// Живая карта мест (Сю.29).
     Places,
+    /// Паутина отношений (Сю.30).
+    Web,
 }
 
 impl Wide {
@@ -206,6 +209,7 @@ enum Glyph {
     Map,
     Board,
     Pin,
+    Web,
     Person,
     Bubble,
     Flag,
@@ -259,6 +263,8 @@ pub(crate) struct StoryUi {
     /// Карта мест (Сю.29): расстановка и час; часы идут сами.
     places: places_map::PlacesFile,
     places_play: bool,
+    /// Паутина отношений (Сю.30): выбранная стрелка (кто, к кому).
+    web_sel: Option<(String, String)>,
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
@@ -357,6 +363,7 @@ impl Default for StoryUi {
             lens_at: 0.0,
             places: places_map::PlacesFile::default(),
             places_play: false,
+            web_sel: None,
             side: Side::Links,
             switcher: None,
             switch_new_tab: false,
@@ -1012,6 +1019,16 @@ impl StoryUi {
             {
                 self.wide = self.wide.toggle(Wide::Places);
             }
+            if glyph_button(
+                ui,
+                Glyph::Web,
+                "Паутина отношений: кто к кому как относится и где это меняется",
+                self.wide == Wide::Web,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Web);
+            }
             ui.add_space(GAP_L);
             let cur = self.current();
             for (g, hint, item) in [
@@ -1530,6 +1547,7 @@ impl StoryUi {
             match self.wide {
                 Wide::Board => self.board_view(&mut s),
                 Wide::Places => self.places_view(&mut s),
+                Wide::Web => self.web_view(&mut s),
                 _ => self.map_view(&mut s),
             }
             return;
@@ -3905,6 +3923,15 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
             for q in [a, b, d] {
                 p.circle_filled(q, 2.4, s.color);
             }
+        }
+        Glyph::Web => {
+            // Кружок посередине и три вокруг, связанные стрелками.
+            for q in [v(0.0, -6.0), v(-5.5, 4.5), v(5.5, 4.5)] {
+                p.line_segment([c, q], s);
+                p.circle_filled(q, 2.2, s.color);
+            }
+            p.line_segment([v(-5.5, 4.5), v(5.5, 4.5)], s);
+            p.circle_filled(c, 2.6, s.color);
         }
         Glyph::Pin => {
             // Булавка карты: кружок и острие вниз.
