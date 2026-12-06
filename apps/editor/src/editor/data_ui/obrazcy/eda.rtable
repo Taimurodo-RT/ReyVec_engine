@@ -1,0 +1,17 @@
+// Образец «Еда» (Д.11): что можно съесть и сколько это лечит.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Еда",
+    note: "Что можно съесть. Скрипт: data.<таблица>.<строка>.lechit.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "lechit", title: "Лечит", kind: Int(min: 0, max: 100)),
+        (id: "sytost", title: "Сытость", kind: Int(min: 0, max: 100)),
+        (id: "cena", title: "Цена", kind: Int(min: 0)),
+        (id: "znachok", title: "Значок", kind: Asset),
+    ],
+    rows: [
+        (id: "yabloko", values: {"name": "Яблоко", "lechit": 5, "sytost": 10, "cena": 2}),
+    ],
+)

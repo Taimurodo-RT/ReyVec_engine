@@ -1,0 +1,13 @@
+// Образец вида блока «Рост» (Д.11, Бл.2).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Блок: Рост",
+    note: "Вид блока персонажа: уровень и опыт.",
+    columns: [
+        (id: "uroven", title: "Уровень", kind: Int(min: 1)),
+        (id: "opyt", title: "Опыт", kind: Int(min: 0)),
+        (id: "za_uroven", title: "Опыта до следующего уровня", kind: Code, note: "Формула Luau от уровня, например 100 * uroven"),
+    ],
+    rows: [],
+)

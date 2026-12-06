@@ -583,7 +583,11 @@ mod tests {
         let tables: Vec<_> = std::fs::read_dir(dir.join("data"))
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().is_some_and(|x| x == "ron"))
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x == super::super::ext::TABLE)
+            })
             .collect();
         assert_eq!(tables.len(), 1, "новая таблица записана");
         bot.ui.open_workspace(super::super::layout::STORY_WORKSPACE);
