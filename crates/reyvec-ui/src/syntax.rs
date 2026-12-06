@@ -213,6 +213,10 @@ pub struct Document {
     pub themes: Vec<ThemeDecl>,
     pub styles: Vec<StyleRule>,
     pub animations: Vec<AnimationDecl>,
+    /// Переменные по умолчанию `vars { имя = значение }` (раунд 6): берутся, когда
+    /// у включённой темы такой переменной нет. Так файл стилей несёт свои переменные
+    /// с собой и работает с любой темой.
+    pub vars: Vec<(String, Value, Pos)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -694,6 +698,26 @@ impl Parser {
                     let rule = self.style_rule()?;
                     doc.styles.push(rule);
                 }
+                Tok::Ident(word) if word == "vars" => {
+                    let pos = self.next().1;
+                    let (vars, styles) = self.theme_vars()?;
+                    if let Some(s) = styles.first() {
+                        return Err(UiError::Syntax {
+                            pos: s.pos,
+                            message: "в vars { } только переменные «имя = значение»; стили — style Имя { } рядом".into(),
+                        });
+                    }
+                    for (name, value, at) in vars {
+                        if doc.vars.iter().any(|(n, ..)| *n == name) {
+                            return Err(UiError::Syntax {
+                                pos: at,
+                                message: format!("переменная «{name}» уже есть в vars этого файла"),
+                            });
+                        }
+                        doc.vars.push((name, value, at));
+                    }
+                    let _ = pos;
+                }
                 Tok::Ident(word) if word == "animation" => {
                     let pos = self.next().1;
                     let (name, _) = self.ident("имя анимации после «animation»")?;
@@ -708,7 +732,7 @@ impl Parser {
                 }
                 other => {
                     return Err(self.error(format!(
-                        "файл состоит из head {{ ... }}, «screen Имя {{ ... }}», «layer Имя {{ ... }}», «theme Имя {{ ... }}», «style Имя {{ ... }}» и «animation Имя {{ ... }}», а здесь {}",
+                        "файл состоит из head {{ ... }}, «screen Имя {{ ... }}», «layer Имя {{ ... }}», «theme Имя {{ ... }}», «style Имя {{ ... }}», «vars {{ ... }}» и «animation Имя {{ ... }}», а здесь {}",
                         other.describe()
                     )));
                 }

@@ -80,9 +80,7 @@ pub(crate) fn hint_at(text: &str, at: usize) -> Option<Range<usize>> {
     if at > text.len() || !text.is_char_boundary(at) {
         return None;
     }
-    let start = text[..at]
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .map_or(0, |i| i + 1);
+    let start = super::quick::word_start(text, at);
     let dot = start.checked_sub(1)?;
     if text.as_bytes()[dot] != b'.' {
         return None;
@@ -146,8 +144,11 @@ pub(crate) const COMMANDS: [&str; 9] = [
 /// `{` на той же строке или на своей строке). Где имя (байты).
 pub(crate) fn function_at(text: &str, at: usize) -> Option<Range<usize>> {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let at = at.min(text.len());
-    let start = text[..at].rfind(|c: char| !word(c)).map_or(0, |i| i + 1);
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let start = super::quick::word_start(text, at);
     let end = text[at..]
         .find(|c: char| !word(c))
         .map_or(text.len(), |i| at + i);
@@ -188,6 +189,18 @@ pub(crate) fn write_tr(path: &Path, key: &str, value: &str) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn russian_letters_never_break_the_lookups() {
+        // Ошибка с ПК Романа: «start byte index … is inside 'з'» — слово искалось
+        // с `+ 1` за русской буквой. Каждое место текста с русскими словами — без паники.
+        let src = "// заметка: значок\nscreen М {\n    Button(\"Звук\") { звук() }\n    Text(tr(\"меню.звук\")).заметка\n    Icon(\"star\") Rect().з(1)\n}\n";
+        for at in 0..=src.len() {
+            let _ = function_at(src, at);
+            let _ = hint_at(src, at);
+            let _ = super::super::quick::value_at(src, at);
+        }
+    }
 
     #[test]
     fn hints_screens_and_functions_are_found() {

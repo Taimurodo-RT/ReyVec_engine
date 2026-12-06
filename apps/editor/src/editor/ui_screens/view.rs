@@ -408,6 +408,9 @@ impl UiScreens {
                         (*id, name, path.display().to_string())
                     })
                     .collect();
+                // Записан ли файл вкладки (набранный текст пишется через миг после
+                // последней буквы; с ошибкой — не пишется).
+                let states: Vec<Saved> = tabs.iter().map(|(_, p, _)| self.saved(p)).collect();
                 let wide = |ui: &Ui, name: &str| {
                     ui.painter()
                         .layout_no_wrap(name.to_owned(), font.clone(), TEXT)
@@ -427,7 +430,7 @@ impl UiScreens {
                 let active_room =
                     room - (items.len().saturating_sub(1)) as f32 * (narrow_w + GAP_S) - GAP_S;
                 ui.spacing_mut().item_spacing.x = GAP_S;
-                for (id, name, path) in &items {
+                for ((id, name, path), saved) in items.iter().zip(&states) {
                     let on = now == Some(*id);
                     let short = narrow && !on;
                     let w = if short {
@@ -475,7 +478,12 @@ impl UiScreens {
                     };
                     p.with_clip_rect(text_clip)
                         .text(text_at, align, label, font.clone(), color);
-                    let r = r.on_hover_text(format!("{name}\n{path}"));
+                    let r = r.on_hover_text(format!("{name}\n{path}\n{}", saved.note()));
+                    // Не записано — точка: оранжевая, пока ждёт записи, красная — ошибка.
+                    let dot = saved.color();
+                    if short && let Some(c) = dot {
+                        p.circle_filled(rect.right_top() + vec2(-4.0, 4.0), 3.0, c);
+                    }
                     if r.clicked() {
                         pick = Some(*id);
                     }
@@ -488,16 +496,26 @@ impl UiScreens {
                             pos2(rect.right() - TAB_PAD - SMALL_ICON * 0.5, rect.center().y),
                             vec2(SMALL_ICON, SMALL_ICON),
                         );
-                        let close = ui.put(x, |ui: &mut Ui| {
-                            named_icon(
-                                ui,
-                                "x",
-                                SMALL_ICON,
-                                "Закрыть вкладку",
-                                "Файл уже сохранён: правки пишутся сразу",
-                                true,
-                            )
-                        });
+                        let over = ui.rect_contains_pointer(x);
+                        let close = match dot {
+                            // Вместо крестика — точка, пока мышь не над ней (как в
+                            // редакторах кода): видно сразу, что файл не записан.
+                            Some(c) if !over => {
+                                let r = ui.allocate_rect(x, Sense::click());
+                                ui.painter().circle_filled(x.center(), 4.0, c);
+                                r
+                            }
+                            _ => ui.put(x, |ui: &mut Ui| {
+                                named_icon(
+                                    ui,
+                                    "x",
+                                    SMALL_ICON,
+                                    "Закрыть вкладку",
+                                    saved.note(),
+                                    true,
+                                )
+                            }),
+                        };
                         if close.clicked() {
                             shut = Some(*id);
                         }
@@ -526,6 +544,15 @@ impl UiScreens {
             self.close(id);
         } else if let Some(id) = pick {
             self.activate(id);
+        }
+    }
+
+    /// Записан ли файл вкладки `path`: незаписанный текст есть только в текстовом поле.
+    pub(super) fn saved(&self, path: &std::path::Path) -> Saved {
+        match self.text.as_ref().filter(|t| t.path == path) {
+            Some(t) if t.dirty() && t.error.is_some() => Saved::Error,
+            Some(t) if t.dirty() || t.disk.other.is_some() => Saved::Pending,
+            _ => Saved::Yes,
         }
     }
 
@@ -1057,5 +1084,33 @@ mod tests {
         assert_eq!(bot.ui.ui_screens().mode, Mode::Visual);
         assert!(bot.find("Анимация").disabled);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Записан ли файл вкладки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Saved {
+    Yes,
+    /// Набранное ещё не записано (запишется через миг или ждёт ответа на плашке).
+    Pending,
+    /// Не записано: в тексте ошибка.
+    Error,
+}
+
+impl Saved {
+    fn note(self) -> &'static str {
+        match self {
+            Saved::Yes => "Записано: правки пишутся в файл сразу",
+            Saved::Pending => "Не записано: набранное ещё не в файле",
+            Saved::Error => "Не записано: в тексте ошибка, файл остался прежним",
+        }
+    }
+
+    fn color(self) -> Option<Color32> {
+        match self {
+            Saved::Yes => None,
+            Saved::Pending => Some(ACCENT),
+            Saved::Error => Some(BAD),
+        }
     }
 }
