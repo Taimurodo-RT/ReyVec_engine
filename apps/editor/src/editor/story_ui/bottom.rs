@@ -40,6 +40,21 @@ impl StoryUi {
         self.player.start(&mut self.story, id);
     }
 
+    /// «Сыграть отсюда» (Сю.32): сначала без игрока проигрываются сцены, которые на доске
+    /// глав стоят раньше (ответы — первые видимые), потом диалог проходится до карточки
+    /// `node` (нет — с начала), и с неё разговор идёт как обычно.
+    pub(super) fn play_from(&mut self, id: &str, node: Option<&str>) {
+        let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
+        let order: Vec<String> = super::board::columns(&self.story, &folders, &self.board)
+            .into_iter()
+            .flat_map(|c| c.scenes)
+            .collect();
+        let before: Vec<String> = order.iter().take_while(|d| *d != id).cloned().collect();
+        self.bottom = Bottom::Test;
+        self.bottom_open = true;
+        self.player.start_at(&mut self.story, id, &before, node);
+    }
+
     pub(super) fn bottom_panel(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 0, PANEL);
         ui.painter()

@@ -27,6 +27,7 @@ pub mod pages;
 pub mod play;
 pub mod portraits;
 pub mod quest;
+pub mod reach;
 pub mod rename;
 pub mod text;
 pub mod translate;

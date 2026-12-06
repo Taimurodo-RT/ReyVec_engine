@@ -1935,7 +1935,11 @@ impl StoryUi {
             speakers: &speakers,
             dialogs: &dialogs,
         };
-        self.graph.draw(ui, d, &around)
+        let changed = self.graph.draw(ui, d, &around);
+        if let Some(node) = self.graph.play_from.take() {
+            self.play_from(id, Some(&node));
+        }
+        changed
     }
 
     /// Для снимка вида: проигрыватель справа, разговор дошёл до вариантов.

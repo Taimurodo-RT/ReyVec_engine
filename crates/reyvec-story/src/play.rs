@@ -380,7 +380,12 @@ impl Story {
         })
     }
 
-    fn quest_event(&self, state: &mut State, op: &str, args: &[Value]) -> Result<(), String> {
+    pub(crate) fn quest_event(
+        &self,
+        state: &mut State,
+        op: &str,
+        args: &[Value],
+    ) -> Result<(), String> {
         let text = |i: usize| match args.get(i) {
             Some(Value::Text(t)) => Ok(t.as_str()),
             _ => Err(format!(
