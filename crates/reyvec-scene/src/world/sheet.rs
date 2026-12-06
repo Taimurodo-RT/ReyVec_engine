@@ -21,6 +21,10 @@ pub(super) const SHEET_IDS: u64 = reyvec_frame::SECTION_IDS.start;
 #[derive(Default)]
 struct LinkState {
     sheet: Sheet,
+    /// Номер места листа: растёт, когда связь переходит на другой лист (С.7г).
+    place: u64,
+    /// Для какого места нарезано неподвижное.
+    still_place: u64,
     /// Неподвижное и его номер: новый номер — сечение нарезано заново.
     still: Arc<Vec<SectionPiece>>,
     still_gen: u64,
@@ -63,11 +67,40 @@ impl SheetLink {
         self.lock().sheet.clone()
     }
 
-    /// Новое сечение неподвижного мира объёма.
-    pub fn set_still(&self, pieces: Vec<SectionPiece>) {
+    /// Связь переходит на другой лист уровня (С.7г): герой ушёл на него. Старое сечение
+    /// забыто; новое объём нарежет на своём ближайшем проходе ([`Self::ready`]).
+    pub fn move_to(&self, sheet: Sheet) {
         let mut s = self.lock();
+        s.sheet = sheet;
+        s.place += 1;
+        s.still = Arc::default();
+        s.still_gen += 1;
+        s.moving = Arc::default();
+        s.heroes.clear();
+        s.pushes.clear();
+    }
+
+    /// Номер места листа: другой — связь перешла на другой лист.
+    pub fn place(&self) -> u64 {
+        self.lock().place
+    }
+
+    /// Неподвижное нарезано для нынешнего места листа.
+    pub fn ready(&self) -> bool {
+        let s = self.lock();
+        s.still_place == s.place
+    }
+
+    /// Новое сечение неподвижного мира объёма для места листа номер `place`. Если связь
+    /// уже ушла на другой лист, сечение опоздало и не берётся.
+    pub fn set_still(&self, place: u64, pieces: Vec<SectionPiece>) {
+        let mut s = self.lock();
+        if place != s.place {
+            return;
+        }
         s.still = Arc::new(pieces);
         s.still_gen += 1;
+        s.still_place = place;
     }
 
     /// Сечение тел объёма на этот шаг.
@@ -343,6 +376,95 @@ mod tests {
             "герой не упёрся в стену за углом: {:?}",
             b.pos
         );
+    }
+
+    /// Лист номер `k` уровня `level` — мир со своим ящиком на почте `post` и связью.
+    fn sheet_world(
+        level: &WorldFile,
+        k: usize,
+        post: &std::sync::Arc<crate::bridge::Post>,
+        link: &SheetLink,
+    ) -> SceneWorld {
+        let entry = &level.sheets[k];
+        let path = level.path_of(&entry.file);
+        let file =
+            crate::SceneFile::parse_in(&std::fs::read_to_string(&path).unwrap(), path.parent())
+                .unwrap();
+        let mut world = SceneWorld::new(
+            &file,
+            &mut reyvec_vector::ShapeLibrary::new(0.001),
+            &mut ShapeCache::new(),
+        )
+        .unwrap();
+        world.set_mailbox(Some(crate::bridge::Mailbox::new(&entry.name, post.clone())));
+        world.set_sheet_link(Some(link.clone()));
+        world
+    }
+
+    /// С.7г: две дорожки с дверью (`scenes/worlds/two-paths.ron`). Герой первой дорожки
+    /// доходит до двери — на почте письмо `Enter` второму листу. Связь переходит на
+    /// второй лист, его мир забирает письмо: герой стоит у двери «вход» на полу объёма
+    /// (сечение уже по второму листу) и дверь обратно его тут же не уносит. Отойдя и
+    /// вернувшись в дверь, герой просится обратно.
+    #[test]
+    fn the_hero_walks_through_a_door_to_another_sheet() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
+        let text = std::fs::read_to_string(dir.join("two-paths.ron")).unwrap();
+        let level = WorldFile::parse_in(&text, Some(&dir)).unwrap();
+        let space_path = level.space_path().unwrap();
+        let space_text = std::fs::read_to_string(&space_path).unwrap();
+        let space = reyvec_space::SpaceScene::parse_in(&space_text, space_path.parent()).unwrap();
+        let link = SheetLink::new(level.sheets[0].sheet());
+        let mut p = SpacePhysics::build(&space).unwrap();
+        p.set_sheet(Some(link.clone()));
+        let post = std::sync::Arc::new(crate::bridge::Post::default());
+        let names = ["вглубь"];
+
+        let mut a = sheet_world(&level, 0, &post, &link);
+        let mut t = run(&mut a, &mut p, 0.0, 0.1);
+        stand(&mut a, &mut p, &mut t, [1.4, 0.3]);
+        assert_eq!(post.entered(&names), None, "до двери герой не дошёл");
+        a.set_input(reyvec_game::InputFrame::new(
+            &[reyvec_game::Action::Right],
+            &[],
+        ));
+        t = run(&mut a, &mut p, t, 0.5);
+        assert_eq!(
+            post.entered(&names),
+            Some(0),
+            "дверь не позвала на второй лист"
+        );
+
+        // Переход: связь — на второй лист, объём режет сечение заново.
+        link.move_to(level.sheets[1].sheet());
+        assert!(!link.ready());
+        p.follow_sheet();
+        assert!(link.ready());
+        let mut b = sheet_world(&level, 1, &post, &link);
+        t = run(&mut b, &mut p, t, 1.0);
+        let at = b.player_body().unwrap();
+        assert!(at.on_ground, "герой у входа не стоит: {:?}", at.pos);
+        assert!(
+            (at.pos[0] - 0.3).abs() < 0.01 && (at.pos[1] - 0.14).abs() < 0.005,
+            "герой не у двери «вход»: {:?}",
+            at.pos
+        );
+        assert_eq!(
+            post.entered(&["дорожка"]),
+            None,
+            "дверь унесла героя обратно"
+        );
+        // Ступень за углом объёма (4 м вглубь) — на втором листе на отметке 1,0.
+        let at = stand(&mut b, &mut p, &mut t, [1.0, 0.6]);
+        assert!((at[1] - 0.14 - 0.125).abs() < 0.005, "ступень: {at:?}");
+        // Назад в дверь: теперь она зовёт на первый лист.
+        b.set_input(reyvec_game::InputFrame::new(
+            &[reyvec_game::Action::Left],
+            &[],
+        ));
+        stand(&mut b, &mut p, &mut t, [0.7, 0.3]);
+        run(&mut b, &mut p, t, 0.5);
+        assert_eq!(post.entered(&["дорожка"]), Some(0), "дверь обратно молчит");
     }
 
     #[test]

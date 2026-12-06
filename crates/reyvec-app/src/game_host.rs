@@ -136,6 +136,15 @@ impl GameHost {
         self.load_scene(renderer, text, dir.as_deref(), true);
     }
 
+    /// Герой вошёл в дверь на другой лист уровня (С.7г, провод `Enter`): игра переходит
+    /// на этот лист. Возвращает файл его сцены — хозяин открывает его как другой файл
+    /// ([`Self::switch_scene_file`]) и говорит графике новое место листа
+    /// ([`WindowRenderer::set_world_sheet`]).
+    pub fn enter_wanted_sheet(&mut self) -> Option<std::path::PathBuf> {
+        let k = self.world.wants_sheet()?;
+        self.world.enter_sheet(k)
+    }
+
     /// Новый текст файла сцены «3D» (после сохранения файла). Ошибка — в
     /// [`Self::space_error`], рисуется прошлая сцена.
     pub fn set_space_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
