@@ -191,12 +191,7 @@ impl StoryUi {
                     }
                 }
             });
-            if self.lens.is_some()
-                && ui
-                    .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-                    .on_hover_text("Снять линзу")
-                    .clicked()
-            {
+            if self.lens.is_some() && super::icon_only(ui, "x", "Снять линзу").clicked() {
                 self.lens = None;
             }
         });

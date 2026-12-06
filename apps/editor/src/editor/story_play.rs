@@ -242,13 +242,12 @@ impl Player {
     pub(crate) fn controls(&mut self, ui: &mut Ui, story: &mut Story, dialog: Option<&str>) {
         {
             let target = dialog.unwrap_or(self.dialog.as_str()).to_string();
-            let label = if self.talk.is_some() {
-                "↻ Сначала"
+            let (icon, label) = if self.talk.is_some() {
+                ("rotate-ccw", "Сначала")
             } else {
-                "▶ Начать"
+                ("play", "Начать")
             };
-            if ui
-                .add_enabled(!target.is_empty(), egui::Button::new(label))
+            if super::story_ui::icon_text(ui, icon, label, TEXT, !target.is_empty())
                 .on_hover_text("Пройти диалог с мира «в начале»")
                 .clicked()
             {
@@ -320,7 +319,9 @@ impl Player {
         if let Some(i) = pick {
             self.choose(story, i);
         }
-        if self.next && ui.button("Дальше ▸").clicked() {
+        if self.next
+            && super::story_ui::icon_text(ui, "chevron-right", "Дальше", TEXT, true).clicked()
+        {
             self.go_on(story);
         }
         // Цифры 1–9 выбирают вариант, пробел — «Дальше», как в игре.

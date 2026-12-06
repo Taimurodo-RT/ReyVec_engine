@@ -225,7 +225,10 @@ impl StoryUi {
         }
         ui.add_space(GAP_M);
         if sum.todo.is_empty() {
-            ui.label(RichText::new("✓ Доделывать нечего").color(GOOD));
+            ui.horizontal(|ui| {
+                super::mark(ui, "check", GOOD);
+                ui.label(RichText::new("Доделывать нечего").color(GOOD));
+            });
         } else {
             ui.label(
                 RichText::new(format!("Доделать: {}", sum.todo.len()))
@@ -234,19 +237,25 @@ impl StoryUi {
             );
         }
         for t in &sum.todo {
-            let mark = if t.bad { "●" } else { "○" };
+            let (icon, color) = if t.bad {
+                ("circle-exclamation-point", BAD)
+            } else {
+                ("circle", ACCENT)
+            };
             let r = ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(format!("{mark} {}", t.text)).color(if t.bad {
+                .horizontal(|ui| {
+                    super::mark(ui, icon, color);
+                    ui.add(
+                        egui::Button::new(RichText::new(&t.text).color(if t.bad {
                             BAD
                         } else {
                             TEXT
-                        }),
+                        }))
+                        .frame(false)
+                        .wrap(),
                     )
-                    .frame(false)
-                    .wrap(),
-                )
+                })
+                .inner
                 .on_hover_text("Открыть");
             if r.clicked() {
                 *open = Some(t.item.clone());

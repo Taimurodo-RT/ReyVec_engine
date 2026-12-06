@@ -301,33 +301,31 @@ impl StoryUi {
                         .size(FONT_SMALL),
                 );
                 let on = self.board_summary.as_deref() == Some(col.chapter.as_str());
-                let b =
-                    egui::Button::new(RichText::new("≡").color(if on { ACCENT } else { MUTED }))
-                        .frame(false);
-                if ui
-                    .add(b)
-                    .on_hover_text("Сводка главы: сколько написано и что доделать")
-                    .clicked()
+                if super::icon_only(
+                    ui,
+                    if on { "list-x" } else { "list-checks" },
+                    "Сводка главы: сколько написано и что доделать",
+                )
+                .clicked()
                 {
                     self.board_summary = if on { None } else { Some(col.chapter.clone()) };
                 }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("текст").color(MUTED).size(FONT_SMALL))
-                            .frame(false),
-                    )
-                    .on_hover_text("Глава одним текстом: все сцены подряд, как пьеса")
-                    .clicked()
+                if super::icon_only(
+                    ui,
+                    "file-text",
+                    "Глава одним текстом: все сцены подряд, как пьеса",
+                )
+                .clicked()
                 {
                     act = Some(CardAct::Text(col.chapter.clone()));
                 }
                 if let Some(first) = col.scenes.first()
-                    && ui
-                        .add(egui::Button::new(RichText::new("▶").color(MUTED)).frame(false))
-                        .on_hover_text(
-                            "Сыграть главу: прошлые главы сыграются сами, эта — с первой сцены",
-                        )
-                        .clicked()
+                    && super::icon_only(
+                        ui,
+                        "play",
+                        "Сыграть главу: прошлые главы сыграются сами, эта — с первой сцены",
+                    )
+                    .clicked()
                 {
                     act = Some(CardAct::Play(first.clone()));
                 }
@@ -341,7 +339,7 @@ impl StoryUi {
                 }
                 r.context_menu(|ui| {
                     if ui
-                        .button("▶ Сыграть отсюда")
+                        .button("Сыграть отсюда")
                         .on_hover_text("Сцены, что стоят раньше, сыграются сами; эта — с начала")
                         .clicked()
                     {
@@ -461,10 +459,17 @@ impl StoryUi {
             (None, true) => (format!("{}?", d.place), BAD),
             (None, false) => ("место не задано".into(), MUTED),
         };
+        super::super::icons::paint_sized(
+            &clip,
+            Pos2::new(x + 6.0, rect.min.y + 41.0),
+            12.0,
+            "map-pin",
+            place_color,
+        );
         clip.text(
-            Pos2::new(x, rect.min.y + 34.0),
+            Pos2::new(x + 16.0, rect.min.y + 34.0),
             Align2::LEFT_TOP,
-            format!("◉ {place_text}"),
+            place_text,
             FontId::proportional(FONT_SMALL),
             place_color,
         );
@@ -481,7 +486,7 @@ impl StoryUi {
             color,
         );
         let foot = if problems > 0 {
-            (format!("реплик: {lines} · ⚠ {problems}"), BAD)
+            (format!("реплик: {lines} · замечаний: {problems}"), BAD)
         } else {
             (format!("реплик: {lines}"), MUTED)
         };
