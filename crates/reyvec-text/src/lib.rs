@@ -26,6 +26,7 @@ use parley::{
     LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
 use reyvec_vector::{Color, TextId};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use atlas::{ATLAS_WIDTH, AtlasGlyph, EM_PIXELS, GlyphAtlas, MAX_HEIGHT, RANGE};
@@ -201,6 +202,9 @@ pub struct TextLibrary {
     fallbacks: Vec<String>,
     /// Сколько файлов запасных шрифтов добавлено.
     fallback_files: usize,
+    /// Блоки, убранные последним [`Self::clear_blocks`], по тексту: такой же блок в
+    /// следующей сборке берётся готовым, без новой раскладки.
+    kept: HashMap<String, Vec<(TextBlock, LaidOutText)>>,
 }
 
 impl Default for TextLibrary {
@@ -220,6 +224,7 @@ impl TextLibrary {
             revision: 0,
             fallbacks: Vec::new(),
             fallback_files: 0,
+            kept: HashMap::new(),
         };
         lib.add_font(INTER.to_vec())
             .expect("встроенный шрифт Inter читается");
@@ -235,6 +240,8 @@ impl TextLibrary {
     /// То же, что [`Self::add_font`], без копии данных: один файл шрифта можно отдать
     /// многим библиотекам (у экрана интерфейса библиотека новая при каждой сборке).
     pub fn add_font_shared(&mut self, data: Arc<Vec<u8>>) -> Result<Vec<String>, TextError> {
+        // С новым шрифтом прежняя раскладка может стать другой.
+        self.kept.clear();
         let families = self.fonts.collection.register_fonts(Blob::new(data), None);
         let names: Vec<String> = families
             .iter()
@@ -262,7 +269,14 @@ impl TextLibrary {
 
     /// Раскладывает блок и добавляет его в библиотеку.
     pub fn add(&mut self, block: TextBlock) -> TextId {
-        let laid = self.lay_out(&block);
+        let ready = self.kept.get_mut(&block.text).and_then(|same| {
+            let i = same.iter().position(|(b, _)| *b == block)?;
+            Some(same.swap_remove(i).1)
+        });
+        let laid = match ready {
+            Some(l) => l,
+            None => self.lay_out(&block),
+        };
         self.blocks.push((block, laid));
         self.revision += 1;
         TextId(self.blocks.len() as u32 - 1)
@@ -313,8 +327,13 @@ impl TextLibrary {
     /// Атлас букв всех блоков.
     /// Убрать все блоки, оставив шрифты и готовые буквы атласа: тексты собираются заново
     /// без повторной подготовки букв (у экрана интерфейса — при каждой сборке).
+    /// Убранные блоки остаются в запасе до следующего вызова: такой же блок, добавленный
+    /// снова, не раскладывается заново.
     pub fn clear_blocks(&mut self) {
-        self.blocks.clear();
+        self.kept.clear();
+        for (b, l) in self.blocks.drain(..) {
+            self.kept.entry(b.text.clone()).or_default().push((b, l));
+        }
         self.revision += 1;
     }
 
@@ -471,6 +490,29 @@ mod tests {
         b.clear_blocks();
         assert!(b.is_empty());
         assert_eq!(b.atlas().len(), n);
+    }
+
+    /// Сборка экрана заново (правка в редакторе) берёт тот же блок готовым, а
+    /// изменённый раскладывает по-новому.
+    #[test]
+    fn cleared_blocks_come_back_ready() {
+        let mut lib = TextLibrary::new();
+        let a = TextBlock::new("Привет", 0.1);
+        let b = TextBlock::new("Пока", 0.1).width(0.5);
+        let first = lib.add(a.clone());
+        lib.add(b.clone());
+        let laid = lib.get(first).unwrap().clone();
+        lib.clear_blocks();
+        assert!(lib.is_empty());
+        let again = lib.add(a.clone());
+        assert_eq!(lib.get(again), Some(&laid));
+        let wider = lib.add(b.width(2.0));
+        assert_eq!(lib.block(wider).unwrap().max_width, Some(2.0));
+        // Запас держит только одну прошлую сборку.
+        lib.clear_blocks();
+        lib.clear_blocks();
+        let id = lib.add(a);
+        assert_eq!(lib.get(id), Some(&laid));
     }
 
     #[test]

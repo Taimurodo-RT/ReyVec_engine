@@ -458,6 +458,45 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
 
 /// Как [`load`], но текст файла может быть дан готовым (правка, пока её тянут).
 fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String> {
+    load_as(dir, file, src, None, None, None)
+}
+
+/// Как [`load_src`], но взамен экрана `old`: его язык, тема, данные для просмотра и
+/// готовые буквы переходят в новый, и экран собирается один раз (правка блока не
+/// дёргает кадр, Роман, 2026-12-06). После удачной загрузки `old` рисовать нельзя.
+fn load_over(
+    dir: &Path,
+    file: &str,
+    src: Option<&str>,
+    old: Option<&mut UiScreen>,
+) -> Result<Loaded, String> {
+    let lang = old.as_ref().map(|o| o.lang().to_owned());
+    let theme = old.as_ref().and_then(|o| o.theme().map(str::to_owned));
+    load_as(dir, file, src, lang.as_deref(), theme.as_deref(), old)
+}
+
+/// Как [`load_src`], но сразу с языком и темой экрана `like` (показ правки, пока её
+/// тянут). Готовые буквы берутся у `old` — прошлого показа, который новый заменит.
+fn load_like(
+    dir: &Path,
+    file: &str,
+    src: Option<&str>,
+    like: Option<&UiScreen>,
+    old: Option<&mut UiScreen>,
+) -> Result<Loaded, String> {
+    let lang = like.map(UiScreen::lang);
+    let theme = like.and_then(UiScreen::theme);
+    load_as(dir, file, src, lang, theme, old)
+}
+
+fn load_as(
+    dir: &Path,
+    file: &str,
+    src: Option<&str>,
+    lang: Option<&str>,
+    theme: Option<&str>,
+    old: Option<&mut UiScreen>,
+) -> Result<Loaded, String> {
     if theme_table::is_theme_file(&dir.join(file)) {
         return Ok((
             theme_table::load_table(dir, file, src)?,
@@ -465,22 +504,24 @@ fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String>
             Vec::new(),
         ));
     }
-    let screen = match src {
-        Some(t) => UiScreen::load_text(dir, file, t),
-        None => UiScreen::load(dir, file),
-    };
-    let mut screen = screen.map_err(|e| show(&e, file))?;
     let lang_dir = dir.join("lang");
     let mut langs = Vec::new();
     let mut gaps = Vec::new();
+    let mut texts = None;
     if lang_dir.is_dir() {
-        let texts = Texts::load(&lang_dir, MAIN_LANG).map_err(|e| show(&e, file))?;
-        langs = texts.files().to_vec();
-        gaps = texts.gaps();
-        screen.set_texts(texts).map_err(|e| show(&e, file))?;
-        // Язык по умолчанию — главный.
-        let _ = screen.set_lang(MAIN_LANG);
+        let t = Texts::load(&lang_dir, MAIN_LANG).map_err(|e| show(&e, file))?;
+        langs = t.files().to_vec();
+        gaps = t.gaps();
+        texts = Some(t);
     }
+    let before = reyvec_ui::Before {
+        // Язык по умолчанию — главный.
+        lang: lang.or(texts.as_ref().map(|_| MAIN_LANG)),
+        texts,
+        theme,
+        old,
+    };
+    let screen = UiScreen::load_before(dir, file, src, before).map_err(|e| show(&e, file))?;
     Ok((screen, langs, gaps))
 }
 
@@ -494,6 +535,36 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Правка блока перечитывает экран (Роман, 2026-12-06: «при добавлении элементов
+    /// кадры падают»): экран собирается один раз, с прежними языком и темой.
+    #[test]
+    fn reload_builds_the_screen_once() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-reload-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("lang")).unwrap();
+        let lang = |name: &str, word: &str| {
+            format!("(name: \"{name}\", texts: {{ \"hi\": \"{word}\" }})\n")
+        };
+        std::fs::write(ui_dir.join("lang/ru.ron"), lang("Русский", "Привет")).unwrap();
+        std::fs::write(ui_dir.join("lang/en.ron"), lang("English", "Hello")).unwrap();
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            "theme A { c = #111111 }\ntheme B { c = #222222 }\nscreen Main { Text(tr(\"hi\")) }\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.open_file("main.rui");
+        let screen = s.open.as_mut().unwrap().screen.as_mut().unwrap();
+        screen.set_lang("en").unwrap();
+        assert!(screen.set_theme("B").unwrap());
+        s.reload();
+        let screen = s.open.as_ref().unwrap().screen.as_ref().unwrap();
+        assert_eq!(screen.generation() >> 32, 1, "одна сборка на перечитывание");
+        assert_eq!((screen.lang(), screen.theme()), ("en", Some("B")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Значок «записано / не записано» на вкладке (Роман, 2026-12-06).
     #[test]

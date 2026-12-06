@@ -399,15 +399,15 @@ impl UiScreens {
         {
             return shots.iter().map(SizeShot::copy).collect();
         }
-        let Ok((mut screen, ..)) = load_src(&open.dir, &open.file, Some(&open.src)) else {
+        let Ok((mut screen, ..)) = load_like(
+            &open.dir,
+            &open.file,
+            Some(&open.src),
+            open.screen.as_ref(),
+            None,
+        ) else {
             return Vec::new();
         };
-        if let Some(old) = &open.screen {
-            let _ = screen.set_lang(old.lang());
-            if let Some(t) = old.theme() {
-                let _ = screen.set_theme(t);
-            }
-        }
         screen.show(&current);
         if let Some(found) = self.found().cloned() {
             self.sample.apply(&found, &mut screen, true);

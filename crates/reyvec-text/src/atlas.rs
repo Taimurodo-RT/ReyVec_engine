@@ -60,6 +60,9 @@ pub struct GlyphAtlas {
     shelf_x: u32,
     /// Буквы, которые не поместились (атлас уже наибольший).
     overflow: usize,
+    /// Отпечатки шрифтов по номеру их данных: считать отпечаток (хеш десятков
+    /// килобайт файла) на каждую новую букву дорого.
+    prints: HashMap<u64, u64>,
 }
 
 impl Default for GlyphAtlas {
@@ -79,6 +82,7 @@ impl GlyphAtlas {
             shelf_height: 0,
             shelf_x: 0,
             overflow: 0,
+            prints: HashMap::new(),
         }
     }
 
@@ -120,13 +124,17 @@ impl GlyphAtlas {
         if let Some(g) = self.glyphs.get(&key) {
             return *g;
         }
-        let made = self.make(font, index, glyph);
+        let print = *self
+            .prints
+            .entry(font_key)
+            .or_insert_with(|| font_print(font));
+        let made = self.make(font, print, index, glyph);
         self.glyphs.insert(key, made);
         made
     }
 
-    fn make(&mut self, font: &[u8], index: u32, glyph: u32) -> Option<AtlasGlyph> {
-        let made = made(font, index, glyph)?;
+    fn make(&mut self, font: &[u8], print: u64, index: u32, glyph: u32) -> Option<AtlasGlyph> {
+        let made = made(font, print, index, glyph)?;
         let (w, h) = (made.w, made.h);
         let (ax, ay) = self.place(w, h)?;
         for y in 0..h {
@@ -211,8 +219,8 @@ fn font_print(font: &[u8]) -> u64 {
 }
 
 /// Буква из запаса или посчитанная и положенная в запас.
-fn made(font: &[u8], index: u32, glyph: u32) -> Option<Arc<Made>> {
-    let key = (font_print(font), index, glyph);
+fn made(font: &[u8], print: u64, index: u32, glyph: u32) -> Option<Arc<Made>> {
+    let key = (print, index, glyph);
     if let Some(m) = MADE.lock().ok().and_then(|m| m.get(&key).cloned()) {
         return m;
     }
