@@ -1156,14 +1156,14 @@ impl SpaceScene {
             // Ключ кирпича: та же модель того же размера — тот же кирпич.
             let brick_key = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
-                    let full = dir.map_or_else(|| Path::new(path).to_path_buf(), |d| d.join(path));
+                    let full = reyvec_files::path_of(dir, path);
                     format!("{}|{}", full.display(), scale.to_bits())
                 }
                 mesh => format!("{mesh:?}"),
             };
             let (parts, proxies) = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
-                    let full = dir.map_or_else(|| Path::new(path).to_path_buf(), |d| d.join(path));
+                    let full = reyvec_files::path_of(dir, path);
                     let model = reyvec_sdf::model3d::load(&full, *scale)
                         .map_err(|e| format!("{label}: {e}"))?;
                     let mut parts = Vec::new();

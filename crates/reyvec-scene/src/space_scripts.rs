@@ -107,10 +107,7 @@ impl ScriptSys {
             let Some(file) = &o.script else {
                 continue;
             };
-            let path = match &scene.dir {
-                Some(dir) => dir.join(file),
-                None => std::path::PathBuf::from(file),
-            };
+            let path = reyvec_files::path_of(scene.dir.as_deref(), file);
             let id = scripts.load(&path);
             let Some(actor) = scripts.actor(id) else {
                 continue;

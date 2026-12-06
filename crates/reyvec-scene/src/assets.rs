@@ -95,16 +95,12 @@ pub(crate) struct AssetFile {
 
 impl AssetFile {
     pub fn find(dir: Option<&Path>, rel: &str, kind: &str, extra: &str) -> Result<Self, String> {
-        let rel_path = Path::new(rel);
-        let path = match dir {
-            _ if rel_path.is_absolute() => rel_path.to_path_buf(),
-            Some(dir) => dir.join(rel_path),
-            None => {
-                return Err(format!(
-                    "«{rel}»: не знаю, где лежит файл сцены, путь не от чего считать"
-                ));
-            }
-        };
+        if dir.is_none() && !Path::new(rel).is_absolute() {
+            return Err(format!(
+                "«{rel}»: не знаю, где лежит файл сцены, путь не от чего считать"
+            ));
+        }
+        let path = reyvec_files::path_of(dir, rel);
         let meta = std::fs::metadata(&path)
             .map_err(|e| format!("файл «{}» не открыть: {e}", path.display()))?;
         let modified = meta

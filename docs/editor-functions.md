@@ -134,6 +134,7 @@
 | Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
 | Фильтр «не используются нигде» (ассеты без ссылок) и «со ссылками на пропавшие файлы» | `unused_assets_and_files_with_missing_links_are_found` |
 | Поле переименования не сдвигает плитки | `rename_field_keeps_tiles_in_place` |
+| «Движок»: полка только для чтения, перетаскивание с неё — копия | `engine_shelf_is_read_only_and_drag_copies` |
 | Стандартные папки: создаются, закрыты от переименования и удаления, «Создать» и перенос из Windows раскладывают по виду | `standard_folders_are_made_locked_and_used_for_new_files`, `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
 | Удаление предупреждает о ссылках снаружи по указателю ссылок, без обхода проекта в кадре | `delete_counts_outside_users_from_index` |
 | «Быстрый доступ»: закреплённые папки и недавние файлы в `.dostup.ron`, переименование ведёт запись | `quick_access_remembers_pins_and_recent_and_follows_renames`, `moves_carry_pins_and_recent_including_inside_folders` |

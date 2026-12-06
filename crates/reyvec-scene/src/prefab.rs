@@ -72,7 +72,7 @@ impl Parts {
                 "деталь «{part}»: детали читаются из папки сцены, а она неизвестна"
             ));
         };
-        let path = dir.join(part);
+        let path = reyvec_files::path_of(Some(dir), part);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("деталь «{part}»: не прочитать {}: {e}", path.display()))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);

@@ -996,3 +996,38 @@ fn delete_counts_outside_users_from_index() {
     let kit = super::ops::refs_from_outside(&t.0, &[t.0.join("assets/kit")]);
     assert_eq!(kit, 1, "только сцена снаружи папки");
 }
+
+/// «Движок» (Дв.3): полка видна отдельным корнем, внутри ничего не меняется, а
+/// перетаскивание файла с полки на папку проекта — копия, полка остаётся как была.
+#[test]
+fn engine_shelf_is_read_only_and_drag_copies() {
+    let t = project(&[("scenes/room.ron", "()")]);
+    let shelf = project(&[("assets/fonts/main.ttf", "шрифт"), ("ui/empty.rui", "")]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    ex.shelf = Some(pf::normalize(&shelf.0));
+    let s = ex.shelf.clone().unwrap();
+    let font = s.join("assets/fonts/main.ttf");
+    let mut time = 0.0;
+    ex.go(s.join("assets/fonts"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(ex.dir_title(), "fonts");
+    ex.go(s.clone());
+    assert_eq!(ex.dir_title(), "Движок");
+    let busy = Busy::default();
+    assert!(ex.is_fixed(&font) && ex.is_fixed(&s));
+    assert!(ex.blocked(std::slice::from_ref(&font), &busy).is_some());
+    // Удалить, создать, вставить внутрь — нельзя.
+    ex.delete_items(vec![font.clone()], &busy);
+    assert!(font.is_file());
+    ex.ask_create(s.join("ui"), NewKind::Script);
+    assert!(ex.creating.is_none());
+    ex.clipboard = Some((vec![t.0.join("scenes/room.ron")], false));
+    ex.paste_into(s.join("ui"), &busy);
+    assert!(!s.join("ui/room.ron").exists());
+    // Перетащили шрифт на assets/fonts проекта — копия.
+    let fonts = t.0.join("assets/fonts");
+    ex.move_into(vec![font.clone()], &fonts, &busy);
+    assert!(fonts.join("main.ttf").is_file(), "копия в проекте");
+    assert!(font.is_file(), "на полке остался");
+}

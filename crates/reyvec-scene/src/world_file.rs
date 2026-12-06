@@ -201,10 +201,7 @@ impl WorldFile {
 
     /// Путь части от папки файла уровня.
     pub fn path_of(&self, file: &str) -> PathBuf {
-        match &self.dir {
-            Some(dir) => dir.join(file),
-            None => PathBuf::from(file),
-        }
+        reyvec_files::path_of(self.dir.as_deref(), file)
     }
 
     /// Путь файла объёма, если он есть.
