@@ -30,6 +30,7 @@ mod character;
 mod folders;
 mod lanes;
 mod lang;
+mod lens;
 mod machine;
 mod map;
 mod page;
@@ -247,6 +248,10 @@ pub(crate) struct StoryUi {
     /// Порядок доски глав (Сю.27) и выбранная на ней сцена.
     board: board::BoardFile,
     board_sel: Option<String>,
+    /// Линза (Сю.28): через какую главу или персонажа смотреть, и её набор заметок.
+    lens: Option<lens::Lens>,
+    lens_set: Option<BTreeSet<Item>>,
+    lens_at: f64,
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
@@ -340,6 +345,9 @@ impl Default for StoryUi {
             folder_ask: None,
             board: board::BoardFile::default(),
             board_sel: None,
+            lens: None,
+            lens_set: None,
+            lens_at: 0.0,
             side: Side::Links,
             switcher: None,
             switch_new_tab: false,
@@ -843,6 +851,7 @@ impl StoryUi {
         self.now = now;
         self.keys(ui);
         self.poll_disk();
+        self.refresh_lens(now, false);
         if let Some(dir) = self.dir.clone() {
             self.portraits
                 .refresh(&dir, self.story.characters.keys(), now);
@@ -1153,6 +1162,8 @@ impl StoryUi {
                 .desired_width(f32::INFINITY)
                 .margin(PAD_FIELD),
         );
+        ui.add_space(GAP_S);
+        self.lens_bar(ui);
         ui.add_space(GAP_L);
         if self.dir.as_ref().is_none_or(|d| !d.exists()) {
             ui.label(
@@ -1194,7 +1205,10 @@ impl StoryUi {
                     let items: Vec<_> = self
                         .items(*f)
                         .into_iter()
-                        .filter(|(it, t)| self.matches(it, t) || hits.iter().any(|h| h.item == *it))
+                        .filter(|(it, t)| {
+                            self.in_lens(it)
+                                && (self.matches(it, t) || hits.iter().any(|h| h.item == *it))
+                        })
                         .collect();
                     if items.is_empty() && !self.filter.trim().is_empty() {
                         continue;
