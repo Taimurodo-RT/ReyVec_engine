@@ -3467,6 +3467,16 @@ pub const SYSTEM_THEMES: &[(&str, &str)] = &[
     ("light", include_str!("../themes/light.ruit")),
 ];
 
+/// Виды блоков языка `.rui` (`Column`, `Rect`…): для подсказок редактора.
+pub fn block_kinds() -> &'static [&'static str] {
+    model::KINDS
+}
+
+/// Имена модификаторов языка `.rui` (`padding`, `hover`…): для подсказок редактора.
+pub fn modifier_names() -> &'static [&'static str] {
+    model::MODIFIERS
+}
+
 /// Текст системной темы по имени (без приставки `system:`).
 pub fn system_theme(name: &str) -> Option<&'static str> {
     SYSTEM_THEMES

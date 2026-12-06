@@ -496,7 +496,7 @@ pub(crate) const KINDS: &[&str] = &[
     "Toggle",
     "TextField",
 ];
-const MODIFIERS: &[&str] = &[
+pub(crate) const MODIFIERS: &[&str] = &[
     "class",
     "var",
     "spacing",
