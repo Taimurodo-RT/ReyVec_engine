@@ -95,7 +95,7 @@ pub(crate) struct AssetFile {
 
 impl AssetFile {
     pub fn find(dir: Option<&Path>, rel: &str, kind: &str, extra: &str) -> Result<Self, String> {
-        if dir.is_none() && !Path::new(rel).is_absolute() {
+        if dir.is_none() && !Path::new(rel).is_absolute() && !reyvec_files::is_engine(rel) {
             return Err(format!(
                 "«{rel}»: не знаю, где лежит файл сцены, путь не от чего считать"
             ));

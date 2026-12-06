@@ -57,7 +57,7 @@ impl Spawner<'_> {
         };
         let path = reyvec_files::path_of(self.dir, file);
         let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("позы «{file}»: не прочитать ({e})"))?;
+            .map_err(|e| format!("позы «{file}»: не прочитать {} ({e})", path.display()))?;
         reyvec_game::Rig::parse(&text)
             .map(Arc::new)
             .map_err(|m| format!("позы «{file}», {m}"))
