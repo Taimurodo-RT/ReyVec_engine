@@ -38,6 +38,7 @@ mod place;
 mod places_map;
 pub(crate) mod portrait;
 mod schema;
+mod summary;
 mod tree;
 mod undo;
 mod web;
@@ -256,6 +257,8 @@ pub(crate) struct StoryUi {
     /// Порядок доски глав (Сю.27) и выбранная на ней сцена.
     board: board::BoardFile,
     board_sel: Option<String>,
+    /// Глава, у которой открыта сводка (Сю.31).
+    board_summary: Option<String>,
     /// Линза (Сю.28): через какую главу или персонажа смотреть, и её набор заметок.
     lens: Option<lens::Lens>,
     lens_set: Option<BTreeSet<Item>>,
@@ -358,6 +361,7 @@ impl Default for StoryUi {
             folder_ask: None,
             board: board::BoardFile::default(),
             board_sel: None,
+            board_summary: None,
             lens: None,
             lens_set: None,
             lens_at: 0.0,
