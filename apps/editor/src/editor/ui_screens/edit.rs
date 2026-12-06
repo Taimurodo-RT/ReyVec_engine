@@ -99,7 +99,7 @@ pub(super) fn edit_label(edit: &Edit) -> String {
 }
 
 /// Почему блоки таблицы темы не правятся мышью.
-pub(super) const TABLE_NOTE: &str = "Это таблица темы: её блоки показывают тему. Цвета и числа темы — справа, базовые стили — в «Текстовом» режиме";
+pub(super) const TABLE_NOTE: &str = "Это таблица темы: её блоки показывают тему. Щёлкните блок — справа его базовый стиль; цвета и числа темы — там же";
 
 impl UiScreens {
     /// Правки строения экрана: каждая пишет файл, перечитывает его и выбирает блок.
@@ -243,11 +243,36 @@ impl UiScreens {
             open.note = Some("Блок из другого файла: его правят там".into());
             return;
         }
+        let path = Self::path_of(open);
         if open.table {
-            open.note = Some(TABLE_NOTE.into());
+            // Таблица темы (И.14д2): правка выбранного блока — в базовый стиль его вида.
+            let screen = open.screen.as_ref();
+            let kind = open
+                .selected
+                .as_ref()
+                .and_then(|p| screen?.element(p))
+                .map(|el| el.type_name.clone());
+            let theme = screen.and_then(|s| s.theme()).map(str::to_owned);
+            let Some(kind) = kind else {
+                open.note = Some(TABLE_NOTE.into());
+                return;
+            };
+            let src = std::fs::read_to_string(&path).unwrap_or_default();
+            match super::theme_table::edit_base(&src, theme.as_deref(), &kind, edits) {
+                Ok(out) => {
+                    let label = edits
+                        .first()
+                        .map_or_else(|| "стиль темы".into(), edit_label);
+                    if let Err(e) = self.put(&format!("{kind}: {label}"), out)
+                        && let Some(o) = self.open.as_mut()
+                    {
+                        o.note = Some(e);
+                    }
+                }
+                Err(e) => open.note = Some(e),
+            }
             return;
         }
-        let path = Self::path_of(open);
         let src = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
