@@ -35,6 +35,7 @@ mod machine;
 mod map;
 mod page;
 mod place;
+mod places_map;
 pub(crate) mod portrait;
 mod schema;
 mod tree;
@@ -189,6 +190,8 @@ enum Wide {
     Map,
     /// Доска глав (Сю.27).
     Board,
+    /// Живая карта мест (Сю.29).
+    Places,
 }
 
 impl Wide {
@@ -202,6 +205,7 @@ impl Wide {
 enum Glyph {
     Map,
     Board,
+    Pin,
     Person,
     Bubble,
     Flag,
@@ -252,6 +256,9 @@ pub(crate) struct StoryUi {
     lens: Option<lens::Lens>,
     lens_set: Option<BTreeSet<Item>>,
     lens_at: f64,
+    /// Карта мест (Сю.29): расстановка и час; часы идут сами.
+    places: places_map::PlacesFile,
+    places_play: bool,
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
@@ -348,6 +355,8 @@ impl Default for StoryUi {
             lens: None,
             lens_set: None,
             lens_at: 0.0,
+            places: places_map::PlacesFile::default(),
+            places_play: false,
             side: Side::Links,
             switcher: None,
             switch_new_tab: false,
@@ -429,6 +438,7 @@ impl StoryUi {
         let (story, problems) = Story::load_dir(&dir);
         self.favorites = tree::load_favorites(&dir);
         self.board = board::BoardFile::load(&dir);
+        self.places = places_map::PlacesFile::load(&dir);
         self.story = story;
         self.problems = problems;
         let smart = self.smart_problems();
@@ -992,6 +1002,16 @@ impl StoryUi {
             {
                 self.wide = self.wide.toggle(Wide::Board);
             }
+            if glyph_button(
+                ui,
+                Glyph::Pin,
+                "Карта мест: где кто в этот час, по распорядку дня",
+                self.wide == Wide::Places,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Places);
+            }
             ui.add_space(GAP_L);
             let cur = self.current();
             for (g, hint, item) in [
@@ -1509,6 +1529,7 @@ impl StoryUi {
             );
             match self.wide {
                 Wide::Board => self.board_view(&mut s),
+                Wide::Places => self.places_view(&mut s),
                 _ => self.map_view(&mut s),
             }
             return;
@@ -3884,6 +3905,12 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
             for q in [a, b, d] {
                 p.circle_filled(q, 2.4, s.color);
             }
+        }
+        Glyph::Pin => {
+            // Булавка карты: кружок и острие вниз.
+            p.circle_stroke(v(0.0, -2.5), 4.2, s);
+            p.circle_filled(v(0.0, -2.5), 1.4, s.color);
+            p.line(vec![v(-3.6, 0.0), v(0.0, 7.0), v(3.6, 0.0)], s);
         }
         Glyph::Board => {
             // Три столбца карточек: доска глав.
