@@ -59,7 +59,7 @@ impl Group {
     pub(super) fn of(kind: &str) -> Group {
         match kind {
             "модель формы" | "3D-сетка" | "заготовка" => Group::Models,
-            "сцена" | "сцена 3D" => Group::Scenes,
+            "сцена" | "сцена 2D" | "сцена 3D" => Group::Scenes,
             "картинка" | "рисунок" => Group::Pictures,
             "звук" => Group::Sounds,
             "код" => Group::Code,

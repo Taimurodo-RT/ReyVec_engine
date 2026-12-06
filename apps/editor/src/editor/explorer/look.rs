@@ -45,7 +45,8 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
     if path.is_dir() {
         return Want::Folder;
     }
-    if kind == "модель формы" || kind == "сцена 3D" || kind == "3D-сетка" {
+    if kind == "модель формы" || kind == "сцена 2D" || kind == "сцена 3D" || kind == "3D-сетка"
+    {
         return Want::Model;
     }
     let ext = path
