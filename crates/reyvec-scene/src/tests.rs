@@ -2687,3 +2687,28 @@ fn zones_lift_the_jump_blow_crates_and_report_enter_and_exit() {
     }));
     assert_eq!(zone, vec![(0, true), (0, false)]);
 }
+
+/// Полка движка (Дв.2): пустая сцена с полки читается и собирается в мир с героем.
+#[test]
+fn the_empty_scene_of_the_engine_shelf_builds() {
+    let path = reyvec_files::path_of(None, "engine:/scenes/empty.rscene");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let file = SceneFile::parse_in(&text, path.parent()).expect("пустая сцена корректна");
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    assert!(w.player_body().is_some(), "в пустой сцене есть герой");
+}
+
+/// Деталь с полки движка (Дв.1б): приставка `engine:/` доходит до чтения детали, а если
+/// файла нет, ошибка называет место на диске.
+#[test]
+fn a_part_from_the_engine_shelf_is_looked_for_on_the_shelf() {
+    let text = r#"(format: "reyvec-scene", version: 1,
+        nodes: [(part: "engine:/parts/нет-такой.rpart", name: "ящик")])"#;
+    let dir = std::env::temp_dir();
+    let e = SceneFile::parse_in(text, Some(&dir))
+        .and_then(|f| f.build(&mut library(), &mut ShapeCache::new()).map(|_| ()))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains(reyvec_files::ENGINE_FOLDER), "{e}");
+}

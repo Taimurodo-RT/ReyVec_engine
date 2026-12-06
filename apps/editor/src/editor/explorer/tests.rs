@@ -1031,3 +1031,18 @@ fn engine_shelf_is_read_only_and_drag_copies() {
     assert!(fonts.join("main.ttf").is_file(), "копия в проекте");
     assert!(font.is_file(), "на полке остался");
 }
+
+/// Значки проводника — из Lucide: у каждого есть имя в наборе.
+#[test]
+fn explorer_glyphs_are_lucide_icons() {
+    use Glyph::*;
+    for g in [
+        Back, Forward, Up, Refresh, Search, Cut, Copy, Paste, Rename, Trash, Undo, Redo, Folder,
+        Tiles, List, NewFile, Import, Close,
+    ] {
+        assert!(reyvec_icons::has(g.lucide()), "{g:?} → {}", g.lucide());
+    }
+    for n in ["chevron-down", "chevron-right", "folder-lock"] {
+        assert!(reyvec_icons::has(n), "{n}");
+    }
+}

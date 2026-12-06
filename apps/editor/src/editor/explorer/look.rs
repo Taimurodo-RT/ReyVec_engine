@@ -685,7 +685,7 @@ mod tests {
         assert!(svg.pixels.iter().any(|p| p.a() > 0), "рисунок не пустой");
         assert!(matches!(
             load(
-                &r.join("crates/reyvec-app/assets/fonts/Inter-Regular.otf"),
+                &r.join("engine-content/fonts/Inter-Regular.otf"),
                 Want::Font
             ),
             Loaded::Font(_)
