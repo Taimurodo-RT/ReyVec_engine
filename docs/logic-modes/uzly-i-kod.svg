@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="560" viewBox="0 0 1240 560" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#1a1d24" stroke-width="1"/>
+    </pattern>
+    <filter id="sh" x="-10%" y="-10%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect width="1240" height="560" fill="#101217"/>
+  <!-- заголовок -->
+  <rect width="1240" height="40" fill="#15181e"/>
+  <text x="20" y="26" fill="#e6e8ee" font-size="15" font-weight="600">Логика · ловушка.rlogic</text>
+  <text x="250" y="26" fill="#8a92a5" font-size="13">узлы и код — один и тот же смысл; кнопка «Показать как код» открывает правую часть</text>
+  <!-- холст -->
+  <rect x="0" y="40" width="760" height="520" fill="url(#grid)"/>
+
+  <!-- провода порядка (белые) -->
+  <g fill="none" stroke="#dce0e8" stroke-width="2.5">
+    <path d="M236 128 C276 128 266 128 300 128"/>
+    <path d="M486 128 C530 128 500 128 540 128"/>
+    <path d="M726 150 C760 150 760 250 640 250 C520 250 120 250 60 300 C40 316 50 330 70 330"/>
+    <path d="M256 330 C290 330 270 330 300 330"/>
+  </g>
+  <!-- провод предмета (синий) -->
+  <path d="M236 160 C270 160 250 420 300 420" fill="none" stroke="#5b8cff" stroke-width="2.5"/>
+
+  <!-- 1. событие -->
+  <g filter="url(#sh)">
+    <rect x="40" y="90" width="196" height="96" rx="10" fill="#1c2028" stroke="#2e3340"/>
+    <path d="M40 100 a10 10 0 0 1 10 -10 h176 a10 10 0 0 1 10 10 v24 h-196z" fill="#9b59d0"/>
+  </g>
+  <rect x="50" y="95" width="22" height="22" rx="5" fill="#00000033"/>
+  <text x="56" y="111" fill="#fff" font-size="13">⚡</text>
+  <text x="80" y="111" fill="#fff" font-size="14" font-weight="600">Когда наступили</text>
+  <rect x="52" y="138" width="124" height="22" rx="11" fill="#2a3550"/>
+  <text x="62" y="153" fill="#e6e8ee" font-size="12">плитка ловушки</text>
+  <text x="200" y="164" fill="#aeb5c4" font-size="12">кто</text>
+  <polygon points="230,122 240,128 230,134" fill="#dce0e8"/>
+  <rect x="230" y="155" width="10" height="10" fill="#5b8cff"/>
+
+  <!-- 2. ждать -->
+  <g filter="url(#sh)">
+    <rect x="300" y="90" width="186" height="80" rx="10" fill="#1c2028" stroke="#2e3340"/>
+    <path d="M300 100 a10 10 0 0 1 10 -10 h166 a10 10 0 0 1 10 10 v24 h-186z" fill="#3fa66b"/>
+  </g>
+  <text x="314" y="111" fill="#fff" font-size="14" font-weight="600">⏱  Ждать</text>
+  <rect x="312" y="136" width="160" height="22" rx="11" fill="#20342a"/>
+  <text x="322" y="151" fill="#6be38a" font-size="12">Задержка · 0,5 с</text>
+  <polygon points="296,122 306,128 296,134" fill="#dce0e8"/>
+  <polygon points="480,122 490,128 480,134" fill="#dce0e8"/>
+  <!-- живое значение -->
+  <rect x="330" y="176" width="130" height="20" rx="10" fill="#2a3550"/>
+  <text x="340" y="190" fill="#9fb8ff" font-size="11">в игре: сработал 2 раза</text>
+
+  <!-- 3. показать -->
+  <g filter="url(#sh)">
+    <rect x="540" y="90" width="186" height="96" rx="10" fill="#1c2028" stroke="#2e3340"/>
+    <path d="M540 100 a10 10 0 0 1 10 -10 h166 a10 10 0 0 1 10 10 v24 h-186z" fill="#f5a54a"/>
+  </g>
+  <text x="554" y="111" fill="#1a1206" font-size="14" font-weight="600">👁  Показать</text>
+  <rect x="552" y="136" width="130" height="22" rx="11" fill="#2a3550"/>
+  <text x="562" y="151" fill="#e6e8ee" font-size="12">шипы ловушки</text>
+  <polygon points="536,122 546,128 536,134" fill="#dce0e8"/>
+  <polygon points="720,144 730,150 720,156" fill="#dce0e8"/>
+
+  <!-- 4. звук + ждать в одной строке -->
+  <g filter="url(#sh)">
+    <rect x="70" y="300" width="186" height="96" rx="10" fill="#1c2028" stroke="#2e3340"/>
+    <path d="M70 310 a10 10 0 0 1 10 -10 h166 a10 10 0 0 1 10 10 v24 h-186z" fill="#f5a54a"/>
+  </g>
+  <text x="84" y="321" fill="#1a1206" font-size="14" font-weight="600">🔊  Звук</text>
+  <rect x="82" y="346" width="70" height="22" rx="11" fill="#3a2c1c"/>
+  <text x="92" y="361" fill="#f5a54a" font-size="12">metal</text>
+  <rect x="158" y="346" width="86" height="22" rx="11" fill="#3a2c1c"/>
+  <text x="166" y="361" fill="#f5a54a" font-size="12">громк. 0,8</text>
+  <polygon points="66,324 76,330 66,336" fill="#dce0e8"/>
+  <polygon points="250,324 260,330 250,336" fill="#dce0e8"/>
+
+  <!-- 5. спрятать с ошибкой -->
+  <g filter="url(#sh)">
+    <rect x="300" y="300" width="210" height="140" rx="10" fill="#1c2028" stroke="#ff6b6b" stroke-width="2"/>
+    <path d="M300 310 a10 10 0 0 1 10 -10 h190 a10 10 0 0 1 10 10 v24 h-210z" fill="#f5a54a"/>
+  </g>
+  <text x="314" y="321" fill="#1a1206" font-size="14" font-weight="600">🚪  Открыть</text>
+  <rect x="312" y="346" width="130" height="22" rx="11" fill="#2a3550"/>
+  <text x="322" y="361" fill="#e6e8ee" font-size="12">шипы ловушки</text>
+  <polygon points="296,324 306,330 296,336" fill="#dce0e8"/>
+  <rect x="296" y="415" width="10" height="10" fill="#5b8cff"/>
+  <text x="316" y="424" fill="#aeb5c4" font-size="12">кто</text>
+  <!-- подсказка ошибки -->
+  <rect x="300" y="452" width="440" height="54" rx="8" fill="#3a1d22" stroke="#ff6b6b"/>
+  <text x="314" y="474" fill="#ff6b6b" font-size="13" font-weight="600">«шипы ловушки» — не дверь, открыть нельзя</text>
+  <text x="314" y="494" fill="#e6e8ee" font-size="12">Подойдут: Показать · Спрятать · Сигнал скрипту   [Заменить на «Показать»]</text>
+
+  <!-- рамка-комментарий -->
+  <text x="540" y="370" fill="#8a92a5" font-size="12">Тянешь провод из точки —</text>
+  <text x="540" y="388" fill="#8a92a5" font-size="12">в списке только то,</text>
+  <text x="540" y="406" fill="#8a92a5" font-size="12">что можно подключить.</text>
+
+  <!-- код -->
+  <rect x="760" y="40" width="480" height="520" fill="#171a21"/>
+  <rect x="760" y="40" width="480" height="34" fill="#15181e"/>
+  <text x="776" y="62" fill="#e6e8ee" font-size="13" font-weight="600">ловушка.luau — то же самое текстом</text>
+  <g font-family="JetBrains Mono, Consolas, monospace" font-size="13">
+    <text x="776" y="104" fill="#8a92a5">-- числа видны карточкой в инспекторе</text>
+    <text x="776" y="124"><tspan fill="#c084fc">params</tspan><tspan fill="#e6e8ee"> {</tspan></text>
+    <text x="808" y="144"><tspan fill="#e6e8ee">delay = </tspan><tspan fill="#5b8cff">seconds</tspan><tspan fill="#e6e8ee">(</tspan><tspan fill="#6be38a">0.5</tspan><tspan fill="#e6e8ee">, </tspan><tspan fill="#f472b6">"Задержка"</tspan><tspan fill="#e6e8ee">),</tspan></text>
+    <text x="808" y="164"><tspan fill="#e6e8ee">hold = </tspan><tspan fill="#5b8cff">seconds</tspan><tspan fill="#e6e8ee">(</tspan><tspan fill="#6be38a">1.0</tspan><tspan fill="#e6e8ee">, </tspan><tspan fill="#f472b6">"Держать"</tspan><tspan fill="#e6e8ee">),</tspan></text>
+    <text x="776" y="184" fill="#e6e8ee">}</text>
+    <text x="776" y="220"><tspan fill="#c084fc">function</tspan><tspan fill="#e6e8ee"> on_touch(me, hero)</tspan></text>
+    <text x="808" y="240"><tspan fill="#e6e8ee"></tspan><tspan fill="#5b8cff">wait</tspan><tspan fill="#e6e8ee">(params.delay)</tspan></text>
+    <text x="808" y="260"><tspan fill="#e6e8ee">scene.</tspan><tspan fill="#5b8cff">show</tspan><tspan fill="#e6e8ee">(</tspan><tspan fill="#f472b6">"шипы ловушки"</tspan><tspan fill="#e6e8ee">)</tspan></text>
+    <text x="808" y="280"><tspan fill="#e6e8ee">scene.</tspan><tspan fill="#5b8cff">sound</tspan><tspan fill="#e6e8ee">(</tspan><tspan fill="#f472b6">"metal"</tspan><tspan fill="#e6e8ee">, me.x, me.y, </tspan><tspan fill="#6be38a">0.8</tspan><tspan fill="#e6e8ee">)</tspan></text>
+    <rect x="768" y="288" width="464" height="22" fill="#3a1d22"/>
+    <text x="808" y="304"><tspan fill="#e6e8ee">scene.</tspan><tspan fill="#5b8cff">open</tspan><tspan fill="#e6e8ee">(</tspan><tspan fill="#f472b6">"шипы ловушки"</tspan><tspan fill="#e6e8ee">)</tspan><tspan fill="#ff6b6b">  ← не дверь</tspan></text>
+    <text x="776" y="324" fill="#c084fc">end</text>
+  </g>
+  <rect x="776" y="356" width="448" height="1" fill="#262a33"/>
+  <text x="776" y="384" fill="#aeb5c4" font-size="12">Узлы сохраняются своим файлом и перед игрой</text>
+  <text x="776" y="402" fill="#aeb5c4" font-size="12">переводятся в такой Luau. Ошибка в игре на строке</text>
+  <text x="776" y="420" fill="#aeb5c4" font-size="12">кода подсвечивает узел, из которого строка вышла.</text>
+  <text x="776" y="450" fill="#aeb5c4" font-size="12">Обратно «код → узлы» не переводится: из узлов в код —</text>
+  <text x="776" y="468" fill="#aeb5c4" font-size="12">одна кнопка, но это выход в одну сторону.</text>
+  <text x="776" y="530" fill="#8a92a5" font-size="11">Набросок, не снимок экрана: цвета — как у холста «Сюжета».</text>
+</svg>
