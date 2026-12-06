@@ -41,6 +41,7 @@ mod nav;
 mod ops;
 mod player;
 mod quick;
+mod shelf;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -181,6 +182,8 @@ pub(crate) struct Explorer {
     /// Где нарисованы плитки и ряды в прошлом кадре (для тестов раскладки).
     #[cfg(test)]
     shown: Vec<(PathBuf, Rect)>,
+    /// Полка «Движок»: базовые файлы движка, только для чтения (Дв.3).
+    shelf: Option<PathBuf>,
     project: Option<PathBuf>,
     /// Открытая папка; сама папка проекта — корень «Проект».
     dir: PathBuf,
@@ -299,6 +302,7 @@ impl Explorer {
             renaming: None,
             #[cfg(test)]
             shown: Vec::new(),
+            shelf: shelf::shelf_root(),
             undo: Vec::new(),
             redo: Vec::new(),
             creating: None,
@@ -358,6 +362,7 @@ impl Explorer {
         self.project
             .as_ref()
             .is_some_and(|r| p == r || super::project::is_standard(r, p))
+            || self.in_shelf(p)
     }
 
     /// Рисует проводник на всё место `ui`; возвращает просьбы к редактору.
@@ -444,6 +449,9 @@ impl Explorer {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         self.quick_tree(ui);
+                        if let Some(shelf) = self.shelf.clone() {
+                            self.tree_row(ui, &shelf, 0, busy);
+                        }
                         if let Some(root) = self.project.clone() {
                             self.tree_row(ui, &root, 0, busy);
                         }

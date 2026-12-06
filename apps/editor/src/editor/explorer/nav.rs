@@ -28,7 +28,7 @@ impl Explorer {
         let mut p = self.dir.clone();
         while let Some(parent) = p.parent().map(Path::to_path_buf) {
             self.open.insert(parent.clone());
-            if self.is_root(&parent) {
+            if self.is_root(&parent) || self.is_shelf(&parent) {
                 break;
             }
             p = parent;
@@ -215,6 +215,8 @@ impl Explorer {
             self.label_title(i)
         } else if self.is_root(&self.dir) {
             "Проект".into()
+        } else if self.is_shelf(&self.dir) {
+            "Движок".into()
         } else {
             pf::file_name(&self.dir)
         }
@@ -243,7 +245,7 @@ impl Explorer {
         }
         let mut chain = vec![self.dir.clone()];
         let mut p = self.dir.clone();
-        while p != root {
+        while p != root && !self.is_shelf(&p) {
             match p.parent() {
                 Some(parent) => {
                     chain.push(parent.to_path_buf());
@@ -263,6 +265,8 @@ impl Explorer {
                 }
                 let name = if *dir == root {
                     "Проект".to_owned()
+                } else if self.is_shelf(dir) {
+                    "Движок".to_owned()
                 } else {
                     pf::file_name(dir)
                 };
