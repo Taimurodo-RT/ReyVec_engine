@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use egui::{Color32, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::schema::{Edge, SNode, edges, kind_of};
-use super::{Item, StoryOut, StoryUi, muted};
+use super::{Item, StoryOut, StoryUi, Wide, muted};
 use crate::editor::link::Link;
 use crate::editor::theme::*;
 
@@ -135,7 +135,7 @@ impl StoryUi {
                     .desired_width(180.0),
             );
             if ui.button("Закрыть").clicked() {
-                self.map_open = false;
+                self.wide = Wide::Off;
             }
         });
         ui.label(
@@ -367,7 +367,7 @@ impl StoryUi {
             };
         }
         if let Some(n) = opened {
-            self.map_open = false;
+            self.wide = Wide::Off;
             match n {
                 SNode::Note(it) => self.open(it, false),
                 SNode::Var(_) => self.open(Item::Vars, false),

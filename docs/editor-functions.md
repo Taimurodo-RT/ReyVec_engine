@@ -76,6 +76,7 @@
 | Места (Сю.16): раздел «Места», список места в распорядке, цвет места на полосе дня, «Кто здесь бывает», опечатка места в проверке, переименование правит распорядки | `places_are_drawn_created_and_renamed`, `hours_at_a_place_go_round_the_clock`, `locations_typos_and_rename`, `relation_words_and_place_colors` |
 | Портреты (Сю.17): картинки по настроениям в `story/characters/<id>/`, перетаскивание на лист, портрет на листе, карточке реплики и в «Тесте», предупреждение о настроении без картинки, папка переезжает при переименовании | `portraits_are_dropped_drawn_checked_and_moved`, `pictures_load_small_and_reload_when_changed`, `mood_then_usual_then_first`, `pictures_are_found_in_the_character_folder` |
 | Подпапки и метки (Сю.18): папки в разделах, перенос мышью, создать/переименовать/удалить пустую папку, игра читает подпапки, метки `#слово` и поиск по ним | `folders_are_made_filled_renamed_and_tags_filter`, `folder_names_and_order`, `files_in_subfolders_are_read`, `tags_are_words_after_a_hash` |
+| Доска глав (Сю.27): главы столбцами, сцены карточками (портрет, место, «что происходит»), перенос мышью между главами и внутри, порядок в `story/doska.ron`, место сцены в проверке и переименовании | `board_orders_chapters_and_moves_scenes`, `lead_is_first_speaker_who_is_not_the_hero`, `locations_typos_and_rename` |
 
 ## «Интерфейс»
 

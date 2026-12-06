@@ -309,6 +309,16 @@ impl Story {
                         }
                     }
                 }
+                // Место сцены у диалогов (доска глав).
+                for d in self.dialogs.values_mut() {
+                    if d.place == old {
+                        d.place = new.into();
+                        r.places += 1;
+                        if !r.dialogs.contains(&d.id) {
+                            r.dialogs.push(d.id.clone());
+                        }
+                    }
+                }
             }
         }
         r.places += 1;
