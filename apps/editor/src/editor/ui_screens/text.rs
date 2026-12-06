@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use egui::text::{CCursor, LayoutJob, LayoutSection, TextFormat};
 use egui::{Color32, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
+use super::quick::{self, Did, Quick, Value};
 use crate::editor::theme::*;
 
 /// Через сколько после последней буквы проверять и записывать.
@@ -33,6 +34,8 @@ pub(crate) struct RuiText {
     jump: Option<u32>,
     /// Файл поменяли не отсюда, а здесь незаписанный текст (плашка).
     pub(crate) disk: crate::editor::disk_watch::DiskWatch,
+    /// Открытая быстрая панель (И.14б).
+    pub(crate) quick: Option<Quick>,
 }
 
 impl RuiText {
@@ -47,6 +50,7 @@ impl RuiText {
             error: None,
             jump: None,
             disk: Default::default(),
+            quick: None,
         })
     }
 
@@ -79,6 +83,7 @@ impl RuiText {
         self.written = t;
         self.error = None;
         self.edited = None;
+        self.quick = None;
     }
 
     /// Плашка «поменяли в другом месте» над текстом; ответ — сколько места она заняла.
@@ -130,6 +135,12 @@ impl RuiText {
         }
         let bad = self.error.as_ref().map_or(0, |(l, _)| *l);
         let mut changed = false;
+        let swatch_w = row_h * quick::SWATCH;
+        // Ctrl+Пробел на значении — быстрая панель (забрать клавишу до поля текста).
+        let ctrl_space = ui.ctx().memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space));
+        let ctrl = ui.input(|i| i.modifiers.command);
+        let mut open: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             scroll.show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -139,7 +150,7 @@ impl RuiText {
                         Sense::hover(),
                     );
                     let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _w: f32| {
-                        let job = highlight(buf.as_str(), &font);
+                        let job = highlight(buf.as_str(), &font, swatch_w);
                         ui.fonts_mut(|f| f.layout_job(job))
                     };
                     let out = egui::TextEdit::multiline(&mut self.text)
@@ -153,6 +164,59 @@ impl RuiText {
                         .show(ui);
                     changed = out.response.changed();
                     let origin = out.galley_pos;
+                    let at_char = |ci: usize| {
+                        out.galley
+                            .pos_from_cursor(CCursor::new(ci))
+                            .translate(origin.to_vec2())
+                    };
+                    // Квадратик перед каждым цветом: щелчок — панель цвета.
+                    for (r, tok) in tokens(&self.text) {
+                        let Some(c) = (tok == Tok::Color)
+                            .then(|| quick::color_of(&self.text[r.clone()]))
+                            .flatten()
+                        else {
+                            continue;
+                        };
+                        let glyph = at_char(self.text[..r.start].chars().count());
+                        let sq = Rect::from_min_max(
+                            pos2(glyph.left() - swatch_w + 3.0, glyph.top() + 3.0),
+                            pos2(glyph.left() - 3.0, glyph.bottom() - 3.0),
+                        );
+                        let hit = ui.interact(sq, id.with(("swatch", r.start)), Sense::click());
+                        let label = format!("Цвет {}", &self.text[r.clone()]);
+                        hit.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &label)
+                        });
+                        let p = ui.painter();
+                        p.rect_filled(sq, 2, c);
+                        p.rect_stroke(
+                            sq,
+                            2,
+                            Stroke::new(LINE, if hit.hovered() { ACCENT } else { BORDER }),
+                            egui::StrokeKind::Outside,
+                        );
+                        if hit.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if hit.clicked() {
+                            open = Some((r, Value::Color(c), quick::below(sq)));
+                        }
+                    }
+                    // Ctrl+щелчок или Ctrl+Пробел на значении.
+                    if (out.response.clicked() && ctrl || ctrl_space)
+                        && let Some(c) = out.cursor_range
+                    {
+                        let ci = c.primary.index.0;
+                        let byte = self
+                            .text
+                            .char_indices()
+                            .nth(ci)
+                            .map_or(self.text.len(), |(b, _)| b);
+                        if let Some((r, v)) = quick::value_at(&self.text, byte) {
+                            let glyph = at_char(self.text[..r.start].chars().count());
+                            open = Some((r, v, quick::below(glyph)));
+                        }
+                    }
                     let p = ui.painter();
                     for n in 1..=lines {
                         let y = origin.y + (n - 1) as f32 * row_h;
@@ -194,7 +258,18 @@ impl RuiText {
         });
         if changed {
             self.edited = Some(Instant::now());
+            // Текст набрали руками: место значения могло уехать.
+            self.quick = None;
         }
+        if let Some((range, value, at)) = open {
+            self.quick = Some(Quick {
+                range,
+                value,
+                at,
+                opened: ui.ctx().cumulative_pass_nr(),
+            });
+        }
+        self.quick_panel(ui);
         if self.edited.is_some() {
             ui.ctx().request_repaint_after(CHECK_AFTER);
         }
@@ -230,6 +305,32 @@ impl RuiText {
     }
 }
 
+impl RuiText {
+    /// Быстрая панель у текста: правка в ней сразу меняет значение в тексте.
+    fn quick_panel(&mut self, ui: &Ui) {
+        let Some(q) = self.quick.as_mut() else {
+            return;
+        };
+        let fits = q.range.end <= self.text.len()
+            && self.text.is_char_boundary(q.range.start)
+            && self.text.is_char_boundary(q.range.end);
+        if !fits {
+            self.quick = None;
+            return;
+        }
+        match q.show(ui) {
+            Did::Nothing => {}
+            Did::Close => self.quick = None,
+            Did::Changed => {
+                let new = quick::write(&q.value);
+                self.text.replace_range(q.range.clone(), &new);
+                q.range.end = q.range.start + new.len();
+                self.edited = Some(Instant::now());
+            }
+        }
+    }
+}
+
 /// Номер символа начала строки `line` (с 1).
 fn line_chars(text: &str, line: u32) -> usize {
     if line <= 1 {
@@ -244,7 +345,7 @@ fn line_chars(text: &str, line: u32) -> usize {
 
 /// Вид куска текста `.rui`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tok {
+pub(super) enum Tok {
     Plain,
     Comment,
     Text,
@@ -274,7 +375,7 @@ const WORDS: &[&str] = &[
 ];
 
 /// Куски текста `.rui` и их вид, по порядку и без пропусков.
-fn tokens(text: &str) -> Vec<(std::ops::Range<usize>, Tok)> {
+pub(super) fn tokens(text: &str) -> Vec<(std::ops::Range<usize>, Tok)> {
     let b = text.as_bytes();
     let mut out: Vec<(std::ops::Range<usize>, Tok)> = Vec::new();
     let mut push = |r: std::ops::Range<usize>, t: Tok| {
@@ -357,7 +458,8 @@ fn color_of(t: Tok) -> Color32 {
     }
 }
 
-fn highlight(text: &str, font: &FontId) -> LayoutJob {
+/// Подсветка; перед верным цветом место шириной `swatch` под квадратик.
+fn highlight(text: &str, font: &FontId, swatch: f32) -> LayoutJob {
     let mut job = LayoutJob {
         text: text.to_owned(),
         wrap: egui::text::TextWrapping {
@@ -367,8 +469,9 @@ fn highlight(text: &str, font: &FontId) -> LayoutJob {
         ..Default::default()
     };
     for (range, tok) in tokens(text) {
+        let swatched = tok == Tok::Color && quick::color_of(&text[range.clone()]).is_some();
         job.sections.push(LayoutSection {
-            leading_space: 0.0,
+            leading_space: if swatched { swatch } else { 0.0 },
             byte_range: egui::text::ByteIndex(range.start)..egui::text::ByteIndex(range.end),
             format: TextFormat::simple(font.clone(), color_of(tok)),
         });

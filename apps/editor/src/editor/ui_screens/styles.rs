@@ -225,10 +225,8 @@ pub(crate) fn make_style(src: &str, line: u32, column: u32, name: &str) -> Resul
     Ok(text)
 }
 
-// Таблица темы (И.14д) будет править переменные этими же функциями.
-#[allow(dead_code)]
-/// Цвет `#RRGGBB[AA]` из текста.
-fn parse_hex(v: &str) -> Option<[u8; 4]> {
+/// Цвет `#RRGGBB[AA]` из текста (и для быстрой панели цвета, И.14б).
+pub(super) fn parse_hex(v: &str) -> Option<[u8; 4]> {
     let h = v.strip_prefix('#')?;
     let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
     match h.len() {
