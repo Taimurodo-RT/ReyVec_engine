@@ -2248,6 +2248,10 @@ mod tests {
             ("story.skip".to_owned(), Slot::Flag(false)),
             ("story.auto".to_owned(), Slot::Flag(false)),
             ("story.choices".to_owned(), Slot::Count(choices.len())),
+            text("story.problem", ""),
+            ("story.heard".to_owned(), Slot::Count(0)),
+            ("story.journal".to_owned(), Slot::Flag(false)),
+            ("story.quests".to_owned(), Slot::Count(0)),
             ("story.history".to_owned(), Slot::Count(1)),
             text("story.history.0.name", "Кузнец"),
             text("story.history.0.text", "Что тебе нужно?"),
@@ -2297,7 +2301,7 @@ mod tests {
         demo.set_story(Some(talk(&[])));
         assert_eq!(demo.frame([1920.0, 1080.0], None, sound(), None).len(), 1);
         let names: Vec<String> = story_buttons(&mut demo).into_iter().map(|b| b.0).collect();
-        assert_eq!(names, ["История", "Пропуск", "Авто", "Дальше"]);
+        assert_eq!(names, ["История", "Журнал", "Пропуск", "Авто", "Дальше"]);
         story_click(&mut demo, "Дальше");
         story_click(&mut demo, "Пропуск");
         story_click(&mut demo, "Авто");
@@ -2320,6 +2324,7 @@ mod tests {
                 "1. Мне нужен меч.",
                 "2. Просто смотрю.",
                 "История",
+                "Журнал",
                 "Пропуск",
                 "Авто"
             ]
@@ -2350,6 +2355,67 @@ mod tests {
         demo.set_story(Some(talk(&[])));
         demo.frame([1920.0, 1080.0], None, sound(), None);
         assert_eq!(demo.story.screen.as_ref().unwrap().current(), "Say");
+    }
+
+    /// Журнал заданий и подслушанные реплики — на том же экране, и без разговора.
+    #[test]
+    fn story_screen_shows_journal_and_overheard_lines() {
+        let mut demo = RuiDemo::new();
+        let text = |p: &str, t: &str| (p.to_owned(), Slot::Text(t.to_owned()));
+        let mut slots: Vec<(String, Slot)> = talk(&[])
+            .into_iter()
+            .filter(|(p, _)| {
+                !matches!(
+                    p.as_str(),
+                    "story.talking" | "story.heard" | "story.journal" | "story.quests"
+                )
+            })
+            .collect();
+        slots.extend([
+            ("story.talking".to_owned(), Slot::Flag(false)),
+            ("story.heard".to_owned(), Slot::Count(1)),
+            text("story.heard.0.name", "Ученик"),
+            text("story.heard.0.color", "#81B29A"),
+            text("story.heard.0.text", "Мастер, уголь кончился."),
+            ("story.journal".to_owned(), Slot::Flag(true)),
+            ("story.quests".to_owned(), Slot::Count(1)),
+            text("story.quests.0.title", "Меч"),
+            text("story.quests.0.text", "Принести кузнецу руду"),
+            text("story.quests.0.status", "active"),
+            ("story.quests.0.goals".to_owned(), Slot::Count(1)),
+            text("story.quests.0.goals.0.text", "Руда"),
+            ("story.quests.0.goals.0.done".to_owned(), Slot::Number(1.0)),
+            ("story.quests.0.goals.0.need".to_owned(), Slot::Number(3.0)),
+        ]);
+        demo.set_story(Some(slots));
+        assert_eq!(demo.frame([1920.0, 1080.0], None, sound(), None).len(), 1);
+        // Разговора нет: из кнопок — только «Закрыть» журнала.
+        let names: Vec<String> = story_buttons(&mut demo).into_iter().map(|b| b.0).collect();
+        assert_eq!(names, ["Закрыть"]);
+        fn texts(el: &reyvec_ui::model::Element, out: &mut Vec<String>) {
+            if let reyvec_ui::model::Kind::Text(t) = &el.kind {
+                out.push(t.text.clone());
+            }
+            for c in &el.children {
+                texts(c, out);
+            }
+        }
+        let mut words = Vec::new();
+        texts(
+            demo.story.screen.as_ref().unwrap().root().unwrap(),
+            &mut words,
+        );
+        let words = words.join("|");
+        for part in [
+            "Ученик:",
+            "Мастер, уголь кончился.",
+            "Меч",
+            "• Руда: 1 из 3",
+        ] {
+            assert!(words.contains(part), "нет «{part}» в {words}");
+        }
+        story_click(&mut demo, "Закрыть");
+        assert_eq!(demo.take_requests(), [Request::Story(StoryAction::Journal)]);
     }
 
     #[test]
