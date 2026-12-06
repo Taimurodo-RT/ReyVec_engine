@@ -98,6 +98,9 @@ pub(super) fn edit_label(edit: &Edit) -> String {
     }
 }
 
+/// Почему блоки таблицы темы не правятся мышью.
+pub(super) const TABLE_NOTE: &str = "Это таблица темы: её блоки показывают тему. Цвета и числа темы — справа, базовые стили — в «Текстовом» режиме";
+
 impl UiScreens {
     /// Правки строения экрана: каждая пишет файл, перечитывает его и выбирает блок.
     pub(super) fn run(&mut self, ops: Vec<Op>) {
@@ -203,6 +206,14 @@ impl UiScreens {
 
     /// Записать новый текст файла открытого экрана (прежний — в «Отменить») и перечитать.
     pub(super) fn write(&mut self, label: &str, text: String) -> Result<(), String> {
+        if self.theme_table() {
+            return Err(TABLE_NOTE.into());
+        }
+        self.put(label, text)
+    }
+
+    /// Записать текст файла видимой вкладки как он есть (с шагом «Отменить»).
+    pub(super) fn put(&mut self, label: &str, text: String) -> Result<(), String> {
         let Some(open) = self.open.as_mut() else {
             return Err("файл не открыт".into());
         };
@@ -230,6 +241,10 @@ impl UiScreens {
         };
         if pos.file != 0 {
             open.note = Some("Блок из другого файла: его правят там".into());
+            return;
+        }
+        if open.table {
+            open.note = Some(TABLE_NOTE.into());
             return;
         }
         let path = Self::path_of(open);

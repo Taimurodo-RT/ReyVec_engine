@@ -297,7 +297,8 @@ impl UiScreens {
                                 if enter || ui.button("Создать ключ").clicked() {
                                     make = Some(key.trim().to_owned());
                                 }
-                                cancel = ui.small_button("✕").clicked();
+                                cancel =
+                                    named_icon(ui, "x", SMALL_ICON, "Отмена", "", true).clicked();
                             });
                         }
                     }

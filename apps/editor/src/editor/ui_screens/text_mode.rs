@@ -81,7 +81,7 @@ impl UiScreens {
         let active = self
             .open
             .as_ref()
-            .filter(|o| Self::path_of(o) == path)
+            .filter(|o| Self::path_of(o) == path && !o.table)
             .map(|o| (o.dir.clone(), o.file.clone()));
         if let Some((dir, file)) = active {
             if let Err(e) = UiScreen::load_text(&dir, &file, &text) {
@@ -176,7 +176,7 @@ impl UiScreens {
                 }
             });
         if let Some(p) = pick {
-            if has_screen(&p)
+            if (has_screen(&p) || theme_table::is_theme_file(&p))
                 && let (Some(d), Some(f)) = (p.parent(), p.file_name())
             {
                 self.open_at(d, &f.to_string_lossy());
