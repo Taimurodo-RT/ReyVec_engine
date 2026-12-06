@@ -724,6 +724,13 @@ mod tests {
             again.draw(u);
         });
         out.textures_delta.clear();
+        // Щелчок по заметке в дереве (или ссылке) показывает заметку, а не доску дальше
+        // (Роман, 2026-12-06: доска и карта оставались на месте выбранного файла).
+        for wide in [Wide::Board, Wide::Map, Wide::Places, Wide::Web] {
+            again.wide = wide;
+            again.open(Item::Dialog("kuznec.privet".into()), false);
+            assert_eq!(again.wide, Wide::Off);
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

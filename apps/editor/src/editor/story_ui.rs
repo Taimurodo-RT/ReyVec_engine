@@ -508,7 +508,9 @@ impl StoryUi {
 
     /// Открыть заметку: уже открытую — сделать активной, иначе заменить текущую вкладку
     /// (как обычный щелчок в Obsidian; новая вкладка — с Ctrl).
+    /// Открытая заметка встаёт на место доски, карты и других широких видов.
     pub(crate) fn open(&mut self, item: Item, new_tab: bool) {
+        self.wide = Wide::Off;
         if let Some(cur) = self.current()
             && cur != item
         {
