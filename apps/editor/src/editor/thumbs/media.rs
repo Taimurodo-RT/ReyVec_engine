@@ -371,8 +371,8 @@ mod tests {
             "assets/svg/shapes.svg",
             "apps/editor/testdata/ton.mp3",
             "apps/editor/testdata/ton.flac",
-            "crates/reyvec-app/assets/fonts/Inter-Regular.otf",
-            "crates/reyvec-app/assets/fonts/JetBrainsMono-Regular.ttf",
+            "engine-content/fonts/Inter-Regular.otf",
+            "engine-content/fonts/JetBrainsMono-Regular.ttf",
             "scenes/3d/models/crate.glb",
             "scenes/3d/models/machine.glb",
         ] {
@@ -425,7 +425,7 @@ mod tests {
             .chunks_exact(4)
             .all(|c| c[3] == 0);
         assert!(top_row_empty, "волна не до самого края");
-        let font = render(&r.join("crates/reyvec-app/assets/fonts/Inter-Regular.otf"))
+        let font = render(&r.join("engine-content/fonts/Inter-Regular.otf"))
             .unwrap()
             .unwrap();
         // У букв есть и сплошное тело, и мягкий край.
@@ -445,7 +445,7 @@ mod tests {
             "ui/images/anvil.png",
             "assets/svg/illustration.svg",
             "apps/editor/testdata/ton.mp3",
-            "crates/reyvec-app/assets/fonts/Inter-Regular.otf",
+            "engine-content/fonts/Inter-Regular.otf",
             "scenes/3d/models/crate.glb",
             "scenes/3d/models/machine.glb",
         ] {

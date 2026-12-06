@@ -544,7 +544,7 @@ impl UiScreen {
             file: file.to_owned(),
             source: Box::new(UiError::Meaning {
                 pos: Pos::default(),
-                message: format!("файл не прочитать: {e}"),
+                message: format!("файл не прочитать: {}", read_error(file, &main, &e)),
             }),
         })?;
         Self::load_text(dir, file, &src)
@@ -4274,6 +4274,18 @@ mod tests {
         assert_eq!(ui.files().len(), 2);
         assert!(ui.files()[1].ends_with("styles/s.rui"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Полка движка (Дв.2): заготовка экрана читается по пути `engine:/…` из любой папки.
+    #[test]
+    fn the_screen_template_of_the_engine_shelf_works() {
+        let dir = std::env::temp_dir();
+        let mut ui = UiScreen::load(&dir, "engine:/ui/screen.rui").unwrap();
+        assert!(!ui.draw([1920.0, 1080.0]).quads.is_empty());
+        let Err(e) = UiScreen::load(&dir, "engine:/ui/нет-такого.rui") else {
+            panic!("файла нет, а экран прочитан");
+        };
+        assert!(e.to_string().contains(reyvec_files::ENGINE_FOLDER), "{e}");
     }
 
     #[test]

@@ -69,6 +69,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\scripts\run.ps1 --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Полка движка (engine:/...) скопирована рядом с программой.
+          foreach ($f in "fonts\Inter-Regular.otf", "scenes\empty.rscene", "ui\screen.rui") {
+            if (-not (Test-Path (Join-Path "dist\engine-content" $f))) {
+              Write-Error "update.ps1 не положил в dist\engine-content файл $f"
+              exit 1
+            }
+          }
           # Редактор собирается отдельно и может не собраться, не ломая песочницу;
           # его сборку проверяет задача «Editor».
           if (Test-Path dist\reyvec-editor.exe) {
