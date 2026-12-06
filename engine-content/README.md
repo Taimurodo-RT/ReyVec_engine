@@ -21,6 +21,7 @@
 | `fonts/NotoSansJP-ui.ttf` | Японские знаки, урезанный набор: только знаки из `ui/lang/ja.ron`. Копия `ui/fonts/NotoSansJP-ui.ttf`; как пересобрать — `ui/fonts/get-fonts.md`. |
 | `scenes/empty.rscene` | Пустая сцена 2D: свет, пол и герой. С неё начинают новую сцену. |
 | `ui/screen.rui` | Заготовка экрана интерфейса: один слой с надписью. |
+| `icons/phosphor/` | Значки [Phosphor](https://phosphoricons.com) 2.1.1 для интерфейсов игры: `Icon("ph:sword")`. По файлу на вес (`thin`, `light`, `regular`, `bold`, `fill`, `duotone`), строка на значок — `имя|<элементы SVG 256×256>`; `tags.txt` — слова для поиска. Около 4 МБ, поэтому не вшиты в программу, а читаются отсюда при первом значке (`reyvec_icons::phosphor`). Лицензия MIT, `icons/phosphor/LICENSE`. Как обновить: пакет `@phosphor-icons/core` с npm, из `assets/<вес>/*.svg` убрать внешний `<svg>`, слова — `tags` из `dist/index.mjs`. |
 
 ## Лицензии шрифтов
 

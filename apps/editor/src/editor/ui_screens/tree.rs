@@ -306,9 +306,11 @@ pub(super) fn tree(
 /// Значок вида блока в строке дерева: столбец — полоски друг под другом, строка — рядом,
 /// текст — «T», кнопка — плашка, и так далее.
 pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: Color32) {
-    // Значок показывает себя (И.14в2), если он из Lucide.
+    // Значок показывает себя (И.14в2), если он из Lucide или Phosphor.
     if let Kind::Icon(spec) = &el.kind
-        && reyvec_icons::has(&spec.name)
+        && (reyvec_icons::has(&spec.name)
+            || reyvec_icons::phosphor::bare(&spec.name)
+                .is_some_and(|n| reyvec_icons::phosphor::has(reyvec_files::engine_root(), n)))
     {
         crate::editor::icons::paint(p, c, &spec.name, color);
         return;
