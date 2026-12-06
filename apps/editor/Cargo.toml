@@ -30,6 +30,9 @@ egui-snarl = "0.13"
 cpal = "0.18"
 # Проверка скриптов в редакторе кода: тот же Luau, что у движка (reyvec-script).
 mlua = { version = "0.12", features = ["luau", "send"] }
+# Разбор Luau деревом (ЛБ.1): подсветка, список функций файла, места ошибок разом.
+tree-sitter = "0.27"
+tree-sitter-luau = "1.2"
 reyvec-app.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true

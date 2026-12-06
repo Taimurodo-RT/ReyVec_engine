@@ -28,13 +28,13 @@ pub(crate) enum Tok {
     Space,
 }
 
-const KEYWORDS: [&str; 19] = [
+pub(crate) const KEYWORDS: [&str; 19] = [
     "and", "break", "continue", "do", "else", "elseif", "end", "for", "function", "if", "in",
     "local", "not", "or", "repeat", "return", "then", "until", "while",
 ];
 
 /// Имена, которые есть у скрипта и без объявления.
-const KNOWN: [&str; 23] = [
+pub(crate) const KNOWN: [&str; 23] = [
     "me", "hero", "dt", "update", "math", "string", "table", "print", "pairs", "ipairs",
     "tostring", "tonumber", "type", "select", "error", "pcall", "bit32", "story", "quest", "npc",
     "data", "scene", "input",
