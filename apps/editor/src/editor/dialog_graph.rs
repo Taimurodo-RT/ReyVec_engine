@@ -302,6 +302,8 @@ pub(crate) struct DialogGraph {
     pub(crate) selected: Option<String>,
     /// Карточка, на которой сейчас проигрыватель (обводится оранжевым).
     pub(crate) playing: Option<String>,
+    /// Попросили «Сыграть с этой карточки» (Сю.32): какую.
+    pub(crate) play_from: Option<String>,
     /// К какой карточке проигрывателя уже сдвигали вид.
     shown_playing: Option<String>,
     /// История каждого диалога: прошлые состояния с подписью («новая карточка»).
@@ -556,6 +558,13 @@ impl DialogGraph {
                     self.selected = Some(id.clone());
                 }
                 out.header.context_menu(|ui| {
+                    if ui
+                        .button("▶ Сыграть с этой карточки")
+                        .on_hover_text("Мир выставится так, будто игрок сюда дошёл")
+                        .clicked()
+                    {
+                        self.play_from = Some(id.clone());
+                    }
                     if ui.button("Сделать началом диалога").clicked() {
                         make_start = Some(id.clone());
                     }

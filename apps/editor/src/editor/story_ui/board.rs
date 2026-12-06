@@ -162,6 +162,7 @@ impl StoryUi {
         let mut drop: Option<(String, usize)> = None;
         let mut open = None;
         let mut open_item = None;
+        let mut play = None;
         let mut new_scene = None;
         let mut changed = None;
         let dragging = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
@@ -183,6 +184,7 @@ impl StoryUi {
                             match c {
                                 CardAct::Open(id) => open = Some(id),
                                 CardAct::Edited(id) => changed = Some(id),
+                                CardAct::Play(id) => play = Some(id),
                             }
                         }
                         if self.board_summary.as_deref() == Some(col.chapter.as_str())
@@ -247,6 +249,9 @@ impl StoryUi {
             }
             self.wide = Wide::Board;
         }
+        if let Some(id) = play {
+            self.play_from(&id, None);
+        }
         if let Some(id) = open {
             open_item = Some(Item::Dialog(id));
         }
@@ -297,6 +302,16 @@ impl StoryUi {
                 {
                     self.board_summary = if on { None } else { Some(col.chapter.clone()) };
                 }
+                if let Some(first) = col.scenes.first()
+                    && ui
+                        .add(egui::Button::new(RichText::new("▶").color(MUTED)).frame(false))
+                        .on_hover_text(
+                            "Сыграть главу: прошлые главы сыграются сами, эта — с первой сцены",
+                        )
+                        .clicked()
+                {
+                    act = Some(CardAct::Play(first.clone()));
+                }
             });
             ui.add_space(GAP_S);
             for id in &col.scenes {
@@ -305,6 +320,18 @@ impl StoryUi {
                 if r.drag_started() {
                     egui::DragAndDrop::set_payload(ui.ctx(), Dragged(id.clone()));
                 }
+                r.context_menu(|ui| {
+                    if ui
+                        .button("▶ Сыграть отсюда")
+                        .on_hover_text("Сцены, что стоят раньше, сыграются сами; эта — с начала")
+                        .clicked()
+                    {
+                        act = Some(CardAct::Play(id.clone()));
+                    }
+                    if ui.button("Открыть").clicked() {
+                        act = Some(CardAct::Open(id.clone()));
+                    }
+                });
                 if r.double_clicked() {
                     act = Some(CardAct::Open(id.clone()));
                 } else if r.clicked() {
@@ -579,6 +606,8 @@ fn full_index(full: &[Column], shown: &Column, at: usize) -> usize {
 enum CardAct {
     Open(String),
     Edited(String),
+    /// «Сыграть отсюда» (Сю.32): с начала этой сцены, раньше стоящие сыграны.
+    Play(String),
 }
 
 #[cfg(test)]
