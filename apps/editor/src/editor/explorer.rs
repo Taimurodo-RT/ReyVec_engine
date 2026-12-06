@@ -133,6 +133,8 @@ impl Item {
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             if text.contains("\"reyvec-space\"") {
                 kind = "сцена 3D";
+            } else if text.contains("\"reyvec-scene\"") {
+                kind = "сцена 2D";
             } else if text.contains(&format!("\"{}\"", reyvec_data::FORMAT)) {
                 // Таблица данных (Д.1): двойной щелчок открывает «Данные».
                 kind = "таблица";
@@ -170,6 +172,8 @@ impl Item {
         !self.folder
             && (self.kind == "модель формы"
                 || self.kind == "сцена 3D"
+                || self.kind == "сцена 2D"
+                || self.name.to_lowercase().ends_with(".rui")
                 || thumbs::has_media_thumb(&self.name))
     }
 }
