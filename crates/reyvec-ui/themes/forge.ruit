@@ -1,0 +1,77 @@
+// Системная тема «forge» (И.14г): тёмная, металл и раскалённый оранжевый.
+// Подключается в head экрана: theme("system:forge"). Тема — это переменные и базовые
+// стили всех видов блоков: экран берёт отсюда всё, что не задал сам. Файл стилей
+// (styles(...)) и стили экрана правят их поверх, модификатор у блока — сильнее всех.
+// Своя тема проекта может начаться с копии этой.
+
+theme Forge {
+    panel        = #171A21E6   // фон окна
+    panel_low    = #0C0E12F0   // низ окна
+    shadow       = #000000A0   // тень под окном
+    glow         = #F5A54A66   // свечение под мышью
+    button       = #262B36     // фон кнопки и дорожки ползунка
+    button_hover = #343B4A
+    button_down  = #1C2028
+    line         = #FFFFFF1A   // тонкая рамка
+    accent       = #F5A54A     // главный цвет
+    text         = #E8ECF2
+    muted        = #9AA3B5
+    danger       = #E5484D
+    field        = #00000050   // фон поля ввода
+    radius       = 10
+    gap          = 14
+    gap_big      = var(gap) * 2
+    font         = 24          // размер букв экрана
+
+    // Цвет (text) и размер букв (font) экрана — из переменных выше; текст наследует их
+    // от окна или кнопки, поэтому у Text своих нет.
+    style Text { }
+    style Column { .spacing(var(gap)) }
+    style Row { .spacing(var(gap)) }
+    style Grid { .spacing(var(gap)) }
+    style Stack { }
+    style Scroll { .spacing(var(gap)) }
+    style Rect { .background(var(button)) .radius(var(radius)) }
+    style Spacer { }
+    style Button {
+        .padding(12, var(gap_big))
+        .background(var(button))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .font(var(font))
+        .color(var(text))
+        .transition(0.12)
+        .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
+        .pressed  { .background(var(button_down)) }
+        .focus    { .border(var(accent), 2) }
+        .disabled { .opacity(0.4) }
+    }
+    style Bar { .height(12) .background(var(button)) .fill(var(accent)) .radius(6) }
+    style Slider {
+        .background(var(button))
+        .fill(var(accent))
+        .radius(4)
+        .hover { .knob(var(accent)) }
+        .focus { .knob(var(accent)) }
+        .disabled { .opacity(0.4) }
+    }
+    style Toggle {
+        .background(var(button))
+        .fill(var(accent))
+        .radius(14)
+        .transition(value, 0.15)
+        .focus { .border(var(accent), 2) }
+        .disabled { .opacity(0.4) }
+    }
+    style TextField {
+        .padding(8, 12)
+        .background(var(field))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .font(var(font))
+        .color(var(text))
+        .hover { .border(var(accent), 1) }
+        .focus { .border(var(accent), 2) }
+        .disabled { .opacity(0.4) }
+    }
+}

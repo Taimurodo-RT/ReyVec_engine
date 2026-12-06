@@ -6,6 +6,9 @@
 //!   «внутри» значит на любой глубине) и модификаторы.
 //! - **Лестница силы** снизу вверх: вид → класс → вложенный → модификатор у блока; на
 //!   одной ступени — записанное позже. Подсчёта «веса», как в CSS, нет.
+//! - **Базовые стили темы** (И.14г, `theme Имя { style Button { … } }`) лежат под всей
+//!   лестницей: действуют, только пока тема включена, и любой стиль из файла стилей или
+//!   экрана сильнее их, какой бы ступени он ни был.
 //!
 //! Сопоставление идёт один раз, когда строится экран, а не каждый кадр.
 
@@ -37,6 +40,8 @@ pub struct FlatRule {
     pub order: usize,
     /// Откуда: «style Menu Button (styles/menu.rui, строка 4)».
     pub origin: String,
+    /// Базовый стиль темы с этим номером в [`StyleSet::themes`] (И.14г); `None` — обычный.
+    pub theme: Option<usize>,
 }
 
 /// Что известно о блоке для сопоставления со стилями.
@@ -59,14 +64,27 @@ pub struct StyleSet {
     /// Анимации `animation Имя { ... }` (И.6д) из всех файлов; у одинаковых имён
     /// действует записанная позже.
     pub animations: Vec<AnimationDecl>,
+    /// Включённая тема: её базовые стили действуют, остальных тем — нет.
+    pub active: Option<usize>,
 }
 
 impl StyleSet {
     /// Добавляет стили файла `file_name` (для «откуда взялось») в конец порядка.
     pub fn add_rules(&mut self, rules: &[StyleRule], file_name: &str) {
         for r in rules {
-            self.flatten(r, &[], file_name);
+            self.flatten(r, &[], file_name, None);
         }
+    }
+
+    /// Добавляет тему и её базовые стили (И.14г). Ответ — номер темы.
+    pub fn add_theme(&mut self, theme: ThemeDecl, file_name: &str) -> usize {
+        let i = self.themes.len();
+        let file = format!("{file_name}, тема {}", theme.name);
+        for r in &theme.styles {
+            self.flatten(r, &[], &file, Some(i));
+        }
+        self.themes.push(theme);
+        i
     }
 
     /// Добавляет анимации файла: позже записанная с тем же именем заменяет прежнюю.
@@ -77,7 +95,13 @@ impl StyleSet {
         }
     }
 
-    fn flatten(&mut self, rule: &StyleRule, prefix: &[Selector], file_name: &str) {
+    fn flatten(
+        &mut self,
+        rule: &StyleRule,
+        prefix: &[Selector],
+        file_name: &str,
+        theme: Option<usize>,
+    ) {
         let mut path = prefix.to_vec();
         path.push(rule.selector.clone());
         if !rule.modifiers.is_empty() {
@@ -99,10 +123,11 @@ impl StyleSet {
                 rung,
                 order: self.rules.len(),
                 origin: format!("style {name} ({file_name}, строка {})", rule.pos.line),
+                theme,
             });
         }
         for n in &rule.nested {
-            self.flatten(n, &path, file_name);
+            self.flatten(n, &path, file_name, theme);
         }
     }
 
@@ -112,6 +137,7 @@ impl StyleSet {
         let mut found: Vec<&FlatRule> = self
             .rules
             .iter()
+            .filter(|r| r.theme.is_none() || r.theme == self.active)
             .filter(|r| {
                 let (last, before) = r.path.split_last().expect("путь не пустой");
                 if !matches(last, me) {
@@ -125,7 +151,8 @@ impl StyleSet {
                     .all(|sel| up.by_ref().any(|a| matches(sel, a)))
             })
             .collect();
-        found.sort_by_key(|r| (r.rung, r.order));
+        // Базовые стили темы — под всей лестницей.
+        found.sort_by_key(|r| (r.theme.is_none(), r.rung, r.order));
         found
     }
 
@@ -204,6 +231,11 @@ fn missing<'a>(name: &str, pos: Pos, known: impl Iterator<Item = &'a str>) -> Ui
 pub struct Vars(Rc<HashMap<String, Value>>);
 
 impl Vars {
+    /// Значение переменной, уже посчитанное.
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.0.get(name)
+    }
+
     /// Копия с переменными `set` поверх.
     pub fn with(&self, set: Vec<(String, Value)>) -> Self {
         if set.is_empty() {
