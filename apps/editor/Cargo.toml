@@ -35,6 +35,8 @@ reyvec-app.workspace = true
 reyvec-data.workspace = true
 # Полка движка «engine:/» (Дв.4): тот же поиск папки, что у движка.
 reyvec-files.workspace = true
+# Какие буквы есть в шрифте: образец для значка и просмотра (те же контуры, что у reyvec-text).
+skrifa.workspace = true
 reyvec-gpu.workspace = true
 # Значки редактора (И.14в): Lucide по имени, рисуются через SVG, а не кодом.
 reyvec-icons.workspace = true

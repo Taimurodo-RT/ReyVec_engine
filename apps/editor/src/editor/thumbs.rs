@@ -22,6 +22,7 @@ use reyvec_space::space_file::{MaterialEntry, SpaceFile};
 use super::shapes::{child_mut, model_of};
 
 mod media;
+pub(crate) use media::font_sample;
 pub(crate) use media::has_media_thumb;
 
 /// Сторона миниатюры, пикселей.

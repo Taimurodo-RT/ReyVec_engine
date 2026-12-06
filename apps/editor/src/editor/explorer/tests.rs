@@ -1009,9 +1009,16 @@ fn engine_shelf_is_read_only_and_drag_copies() {
     let s = ex.shelf.clone().unwrap();
     let font = s.join("assets/fonts/main.ttf");
     let mut time = 0.0;
+    let root = ex.project.clone().unwrap();
     ex.go(s.join("assets/fonts"));
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(ex.dir_title(), "fonts");
+    // Перешли в «Движок»: он раскрыт, «Проект» свёрнут — и наоборот.
+    assert!(ex.open.contains(&s) && ex.open.contains(&s.join("assets")));
+    assert!(!ex.open.contains(&root), "«Проект» свернулся");
+    ex.go(root.join("scenes"));
+    assert!(ex.open.contains(&root) && !ex.open.contains(&s));
+    ex.go(s.join("assets/fonts"));
     ex.go(s.clone());
     assert_eq!(ex.dir_title(), "Движок");
     let busy = Busy::default();
