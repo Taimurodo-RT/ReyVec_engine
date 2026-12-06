@@ -10,7 +10,7 @@ BIN=$1
 DIR="$(dirname "$BIN")/snapshots"
 rm -rf "$DIR"
 LOG=$(mktemp)
-"$BIN" --validation --world-file scenes/worlds/two-paths.ron --seconds 40 >"$LOG" 2>&1 &
+"$BIN" --validation --world-file scenes/worlds/two-paths.ron --seconds 70 >"$LOG" 2>&1 &
 pid=$!
 win=""
 for _ in $(seq 1 50); do
@@ -37,22 +37,36 @@ xdotool windowfocus "$win" 2>/dev/null || true
 xdotool key F1
 sleep 0.3
 # The hero starts 1.9 units left of the door and runs 1.6 units a second. A step of the
-# volume lies on the way: keep jumping.
-xdotool keydown Right
+# volume lies on the way: keep jumping. The jump key is held for a while: a tap gives a
+# short hop that does not always clear the step on a slow machine. Right is pressed again
+# every round: if the window drops the held keys (focus change), the hero walks on.
 entered=0
-for _ in $(seq 1 50); do
+for _ in $(seq 1 60); do
   if grep -aq "герой входит на лист" "$LOG"; then
     entered=1
     break
   fi
-  xdotool key space
+  xdotool windowfocus "$win" 2>/dev/null || true
+  xdotool keydown Right
+  xdotool keydown space
   sleep 0.3
+  xdotool keyup space
+  sleep 0.2
 done
 xdotool keyup Right
 if [ "$entered" -ne 1 ]; then
-  echo "the hero did not enter the second sheet within 15 s"
+  echo "the hero did not enter the second sheet within 30 s"
+  # A snapshot of where the hero got stuck, to look at.
+  xdotool key F12
+  sleep 3
   kill "$pid" 2>/dev/null || true
   tail -40 "$LOG"
+  shot=$(ls "$DIR"/*.png 2>/dev/null | head -1 || true)
+  if [ -n "$shot" ]; then
+    echo "--- PNG door-stuck ---"
+    base64 -w 4000 "$shot"
+    echo "--- конец PNG ---"
+  fi
   exit 1
 fi
 # Let the new sheet load and a few frames pass, then take the snapshot.
