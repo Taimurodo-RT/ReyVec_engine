@@ -3521,6 +3521,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-files"
+version = "0.1.0"
+
+[[package]]
 name = "reyvec-frame"
 version = "0.1.0"
 dependencies = [
@@ -3606,6 +3610,7 @@ dependencies = [
  "glam 0.30.10",
  "notify",
  "reyvec-data",
+ "reyvec-files",
  "reyvec-frame",
  "reyvec-game",
  "reyvec-motif",
@@ -3651,6 +3656,7 @@ name = "reyvec-space"
 version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
+ "reyvec-files",
  "reyvec-frame",
  "reyvec-sdf",
  "reyvec-terrain",
@@ -3706,6 +3712,7 @@ version = "0.1.0"
 dependencies = [
  "png",
  "resvg",
+ "reyvec-files",
  "reyvec-text",
  "reyvec-vector",
  "ron",
