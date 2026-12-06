@@ -632,6 +632,7 @@ fn value_widgets(
                 Some(format!("в сюжете нет имени «{t}»"))
             }
             (Kind::Asset, Value::Text(t)) => super::files::problem(story.project.as_deref(), t),
+            (Kind::Code, Value::Text(t)) => super::formula::problem(t, &story.data),
             _ => None,
         });
     let text = match &v {
@@ -758,6 +759,12 @@ fn value_widgets(
             }
         }
         Kind::List(_) => {}
+        Kind::Code => {
+            // Д.9: проверка Luau и подсказка по Tab.
+            if let Some(s) = super::formula::field(ui, salt, &text, w, &story.data) {
+                new = Some(Value::Text(s));
+            }
+        }
         Kind::Asset => {
             // Д.5: картинка, путь и «…» — выбор из файлов проекта.
             let root = story.project.as_deref();
@@ -783,7 +790,6 @@ fn value_widgets(
         kind => {
             let mut s = text.clone();
             let hint = match kind {
-                Kind::Code => "условие Luau",
                 Kind::Story(StoryKind::Character) => "персонаж",
                 Kind::Story(StoryKind::Dialog) => "диалог",
                 Kind::Story(StoryKind::Quest) => "задание",
@@ -791,7 +797,7 @@ fn value_widgets(
                 _ => "",
             };
             let mut edit = TextEdit::singleline(&mut s).id(salt).hint_text(hint);
-            if matches!(kind, Kind::Code | Kind::Story(_)) {
+            if matches!(kind, Kind::Story(_)) {
                 edit = edit.font(egui::TextStyle::Monospace);
             }
             ui.add_sized([w, 22.0], edit);
