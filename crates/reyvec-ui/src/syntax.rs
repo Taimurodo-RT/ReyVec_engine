@@ -176,11 +176,14 @@ pub struct StyleRule {
     pub pos: Pos,
 }
 
-/// Тема: `theme Имя { имя = значение ... }` — набор переменных.
+/// Тема: `theme Имя { имя = значение ... style Вид { ... } }` — переменные и базовые
+/// стили (И.14г). Базовые стили действуют, только пока тема включена, и слабее всех
+/// остальных стилей: файл стилей и стили экрана правят их поверх.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeDecl {
     pub name: String,
     pub vars: Vec<(String, Value, Pos)>,
+    pub styles: Vec<StyleRule>,
     pub pos: Pos,
 }
 
@@ -575,6 +578,9 @@ fn parse_hex(hex: &str) -> Option<[u8; 4]> {
     ])
 }
 
+/// Переменные и базовые стили темы.
+type ThemeBody = (Vec<(String, Value, Pos)>, Vec<StyleRule>);
+
 struct Parser {
     toks: Vec<(Tok, Pos)>,
     at: usize,
@@ -675,8 +681,13 @@ impl Parser {
                             message: format!("тема «{name}» уже есть в этом файле"),
                         });
                     }
-                    let vars = self.theme_vars()?;
-                    doc.themes.push(ThemeDecl { name, vars, pos });
+                    let (vars, styles) = self.theme_vars()?;
+                    doc.themes.push(ThemeDecl {
+                        name,
+                        vars,
+                        styles,
+                        pos,
+                    });
                 }
                 Tok::Ident(word) if word == "style" => {
                     self.next();
@@ -770,13 +781,19 @@ impl Parser {
         }
     }
 
-    /// `{ имя = значение ... }`
-    fn theme_vars(&mut self) -> Result<Vec<(String, Value, Pos)>, UiError> {
+    /// `{ имя = значение ... style Вид { ... } }`
+    fn theme_vars(&mut self) -> Result<ThemeBody, UiError> {
         self.expect(Tok::LBrace, "«{» после имени темы")?;
         let mut vars: Vec<(String, Value, Pos)> = Vec::new();
+        let mut styles = Vec::new();
         loop {
             match self.next() {
-                (Tok::RBrace, _) => return Ok(vars),
+                (Tok::RBrace, _) => return Ok((vars, styles)),
+                // Базовый стиль темы (И.14г): `style Button { ... }`. Переменная с именем
+                // `style` по-прежнему пишется через «=».
+                (Tok::Ident(name), _) if name == "style" && *self.peek() != Tok::Eq => {
+                    styles.push(self.style_rule()?);
+                }
                 (Tok::Ident(name), pos) => {
                     self.expect(Tok::Eq, &format!("«=» после «{name}»: {name} = значение"))?;
                     let value = self.value()?;

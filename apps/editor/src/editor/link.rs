@@ -130,7 +130,11 @@ pub(crate) fn opens(path: &Path, project: Option<&Path>) -> Opens {
         .is_some_and(|p| p == PREFABS);
     if name.ends_with(".luau") {
         Opens::Script
-    } else if name.ends_with(".rui") {
+    } else if reyvec_ui::EXTENSIONS
+        .iter()
+        .any(|e| name.ends_with(&format!(".{e}")))
+    {
+        // Экраны, темы `.ruit` и стили `.ruis` (И.14г) — «Интерфейс».
         Opens::Screen
     } else if is_shape(&name) {
         Opens::Shape
