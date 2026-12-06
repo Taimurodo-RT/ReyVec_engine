@@ -61,7 +61,7 @@ impl BoardFile {
 struct Dragged(String);
 
 /// Столбец доски: глава и её сцены по порядку.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Column {
     pub chapter: String,
     pub scenes: Vec<String>,
@@ -143,7 +143,8 @@ impl StoryUi {
     /// Доска глав на всё место посередине.
     pub(super) fn board_view(&mut self, ui: &mut Ui) {
         let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
-        let cols = columns(&self.story, &folders, &self.board);
+        let full = columns(&self.story, &folders, &self.board);
+        let cols = self.lens_columns(&full);
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("Доска глав")
@@ -172,7 +173,7 @@ impl StoryUi {
                     for col in &cols {
                         let (hit, add, ch) = self.board_column(ui, col, dragging.as_deref());
                         if let Some(at) = hit {
-                            drop = Some((col.chapter.clone(), at));
+                            drop = Some((col.chapter.clone(), full_index(&full, col, at)));
                         }
                         if add {
                             new_scene = Some(col.chapter.clone());
@@ -512,6 +513,48 @@ impl StoryUi {
     }
 }
 
+impl StoryUi {
+    /// Столбцы под линзой (Сю.28): глава — только её столбец, персонаж — только его сцены.
+    fn lens_columns(&self, full: &[Column]) -> Vec<Column> {
+        match &self.lens {
+            None => full.to_vec(),
+            Some(super::lens::Lens::Chapter(ch)) => {
+                full.iter().filter(|c| c.chapter == *ch).cloned().collect()
+            }
+            Some(super::lens::Lens::Character(_)) => full
+                .iter()
+                .map(|c| Column {
+                    chapter: c.chapter.clone(),
+                    scenes: c
+                        .scenes
+                        .iter()
+                        .filter(|id| self.in_lens(&Item::Dialog((*id).clone())))
+                        .cloned()
+                        .collect(),
+                })
+                .filter(|c| !c.scenes.is_empty())
+                .collect(),
+        }
+    }
+}
+
+/// Место среди всех сцен главы для места `at` среди видимых через линзу:
+/// перед той же видимой карточкой, а в конце — сразу после последней видимой.
+fn full_index(full: &[Column], shown: &Column, at: usize) -> usize {
+    let Some(all) = full.iter().find(|c| c.chapter == shown.chapter) else {
+        return at;
+    };
+    let pos = |id: &String| all.scenes.iter().position(|s| s == id);
+    match shown.scenes.get(at) {
+        Some(id) => pos(id).unwrap_or(at),
+        None => shown
+            .scenes
+            .last()
+            .and_then(pos)
+            .map_or(all.scenes.len(), |p| p + 1),
+    }
+}
+
 /// Что сделали с карточкой.
 enum CardAct {
     Open(String),
@@ -521,6 +564,24 @@ enum CardAct {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_under_a_lens_lands_next_to_the_visible_cards() {
+        let col = |v: &[&str]| Column {
+            chapter: "Г".into(),
+            scenes: v.iter().map(|s| s.to_string()).collect(),
+        };
+        let full = vec![col(&["a", "b", "c", "d"])];
+        let shown = col(&["b", "d"]);
+        assert_eq!(full_index(&full, &shown, 0), 1, "перед b");
+        assert_eq!(full_index(&full, &shown, 1), 3, "перед d");
+        assert_eq!(full_index(&full, &shown, 2), 4, "после d");
+        assert_eq!(
+            full_index(&full, &col(&[]), 0),
+            4,
+            "пустой столбец — в конец"
+        );
+    }
 
     #[test]
     fn board_orders_chapters_and_moves_scenes() {

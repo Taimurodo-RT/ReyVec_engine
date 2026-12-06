@@ -126,15 +126,17 @@ impl StoryUi {
 
     /// Строка вкладок панели; справа — кнопки проигрывателя и «свернуть».
     fn bottom_head(&mut self, ui: &mut Ui, dialog: Option<&str>) {
-        let errors = self.problems.iter().filter(|p| !p.warning).count();
+        let shown = self.lens_problems();
+        let errors = shown.iter().filter(|p| !p.warning).count();
+        let count = shown.len();
         for (tab, name) in [
             (Bottom::Test, "ТЕСТ".to_string()),
             (
                 Bottom::Problems,
-                if self.problems.is_empty() {
+                if count == 0 {
                     "ПРОВЕРКА".to_string()
                 } else {
-                    format!("ПРОВЕРКА  {}", self.problems.len())
+                    format!("ПРОВЕРКА  {count}")
                 },
             ),
         ] {
@@ -203,12 +205,17 @@ impl StoryUi {
 
     /// Ошибки и предупреждения: сначала открытой заметки. Щелчок — открыть место.
     fn problems_list(&mut self, ui: &mut Ui) {
-        if self.problems.is_empty() {
-            ui.label(RichText::new("✓ Сюжет без ошибок").color(GOOD));
+        let mut sorted: Vec<&Problem> = self.lens_problems();
+        if sorted.is_empty() {
+            let text = if self.lens.is_some() && !self.problems.is_empty() {
+                "✓ Под линзой без ошибок"
+            } else {
+                "✓ Сюжет без ошибок"
+            };
+            ui.label(RichText::new(text).color(GOOD));
             return;
         }
         let mine = self.current().map(|i| super::file_of(&self.story, &i));
-        let mut sorted: Vec<&Problem> = self.problems.iter().collect();
         sorted.sort_by_key(|p| (Some(&p.file) != mine.as_ref(), p.warning));
         let mut open = None;
         ui.spacing_mut().item_spacing.y = GAP_XS;
