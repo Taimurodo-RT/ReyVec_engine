@@ -1181,3 +1181,39 @@ fn copy_to_other_project_takes_dependencies() {
     assert!(ex.migrating.is_some());
     pf::set_test_shelf(None);
 }
+
+/// А.12: «Здоровье проекта» находит одинаковые файлы, тяжёлые и неиспользуемые; сведение
+/// одинаковых переводит ссылки на оставшийся и отменяется одним Ctrl+Z.
+#[test]
+fn project_health_finds_same_and_unused_files() {
+    let t = project(&[
+        ("scenes/one.rscene", "(img: \"../assets/pictures/x.png\")"),
+        ("scenes/two.rscene", "(img: \"../assets/pictures/y.png\")"),
+        ("assets/pictures/x.png", "одна и та же картинка"),
+        ("assets/pictures/y.png", "одна и та же картинка"),
+        ("assets/sounds/lost.wav", "звук, который никто не зовёт"),
+    ]);
+    let mut ex = Explorer::new(Some(&t.0));
+    let root = ex.project.clone().unwrap();
+    let index = crate::editor::refs::Index::build(&root);
+    let r = health::scan(&root, &index);
+    assert_eq!(r.same.len(), 1, "{:?}", r.same);
+    let names: Vec<String> = r.same[0].iter().map(|e| pf::file_name(&e.path)).collect();
+    assert_eq!(names, ["x.png", "y.png"]);
+    let unused: Vec<String> = r.unused.iter().map(|e| pf::file_name(&e.path)).collect();
+    assert_eq!(unused, ["lost.wav"]);
+    assert_eq!(pf::file_name(&r.heavy[0].path), "lost.wav");
+
+    let keep = r.same[0][0].path.clone();
+    let dup = r.same[0][1].path.clone();
+    let done = pf::merge_same(&root, &keep, std::slice::from_ref(&dup)).unwrap();
+    ex.did(done);
+    let two = || std::fs::read_to_string(root.join("scenes/two.rscene")).unwrap();
+    assert_eq!(two(), "(img: \"../assets/pictures/x.png\")");
+    assert!(!dup.exists());
+    ex.undo();
+    assert!(dup.is_file());
+    assert_eq!(two(), "(img: \"../assets/pictures/y.png\")");
+    ex.open_health();
+    assert!(ex.health.is_some());
+}
