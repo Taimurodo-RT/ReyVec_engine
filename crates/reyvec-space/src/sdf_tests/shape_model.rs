@@ -136,7 +136,7 @@ fn nested_models_and_errors() {
     assert!(e.contains("по кругу") && e.contains("а → б → а"), "{e}");
     let e = one("нет").unwrap_err();
     assert!(
-        e.contains("модель «нет»") && e.contains("нет.shape.ron"),
+        e.contains("модель «нет»") && e.contains("нет.rshape"),
         "{e}"
     );
     let e = one("../плита").unwrap_err();

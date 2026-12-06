@@ -42,8 +42,16 @@ use crate::shape3d::Shape3;
 
 /// Формат файла модели.
 pub const FORMAT: &str = "reyvec-shape";
-/// Окончание имени файла модели.
-pub const EXTENSION: &str = ".shape.ron";
+/// Окончание имени файла модели (внутри — RON).
+pub const EXTENSION: &str = ".rshape";
+/// Прежнее окончание: такие файлы движок тоже читает.
+pub const OLD_EXTENSION: &str = ".shape.ron";
+
+/// Файл с таким именем — модель (новое окончание или старое).
+pub fn is_model_file(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.ends_with(EXTENSION) || name.ends_with(OLD_EXTENSION)
+}
 /// Глубже модели в модели не ссылаются.
 pub const MAX_NESTING: usize = 8;
 
@@ -98,7 +106,14 @@ pub fn model_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
             "модель «{name}»: имя без «..» и без начала с корня, например \"станки/конвейер\""
         ));
     }
-    Ok(dir.join("models").join(format!("{name}{EXTENSION}")))
+    // Файл с новым окончанием, а если его нет — со старым.
+    let new = dir.join("models").join(format!("{name}{EXTENSION}"));
+    let old = dir.join("models").join(format!("{name}{OLD_EXTENSION}"));
+    Ok(if !new.is_file() && old.is_file() {
+        old
+    } else {
+        new
+    })
 }
 
 /// Путь к файлу глины `name` (`"кузница/заготовка.clay"`) для сцены из папки `dir`.

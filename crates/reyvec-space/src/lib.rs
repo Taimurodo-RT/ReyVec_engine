@@ -5,6 +5,17 @@
 //! отдельно от обоих: математика форм не знает про землю. Файл читает мир игры
 //! (`reyvec_scene::Game3d::load`), графика получает сцену готовой.
 
+/// Окончание файла сцены 3D: `factory.rspace` (внутри — RON).
+pub const EXT: &str = "rspace";
+/// Прежнее окончание; движок читает и его.
+pub const OLD_EXT: &str = "ron";
+
+/// Файл с таким именем — сцена 3D (новое окончание или старое).
+pub fn is_space_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXT) || e.eq_ignore_ascii_case(OLD_EXT))
+}
+
 pub mod space_file;
 pub mod view3d;
 

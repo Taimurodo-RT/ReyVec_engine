@@ -1513,7 +1513,7 @@ fn next_scene_path(current: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut all: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "ron") && p.is_file())
+        .filter(|p| reyvec_scene::ext::is_scene_file(p) && p.is_file())
         .collect();
     all.sort();
     let name = current.file_name()?;
@@ -2370,7 +2370,7 @@ fn run_console(console: &mut crate::console::Console, logic: Option<&reyvec_scen
     }
 }
 
-/// Файлы сцен «3D» (`.ron`) в папке файла `path`, по названию; сам файл — среди них.
+/// Файлы сцен «3D» (`.rspace` и старые `.ron`) в папке файла `path`, по названию; сам файл — среди них.
 fn space_files_beside(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     let Some(dir) = path.parent() else {
         return vec![path.to_path_buf()];
@@ -2380,7 +2380,7 @@ fn space_files_beside(path: &std::path::Path) -> Vec<std::path::PathBuf> {
             entries
                 .filter_map(Result::ok)
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "ron"))
+                .filter(|p| p.is_file() && reyvec_space::is_space_file(p))
                 .collect()
         })
         .unwrap_or_default();
@@ -2481,11 +2481,7 @@ mod tests {
         for name in ["пример", "завод", "склад", "кузница"] {
             assert!(names.iter().any(|n| n == name), "нет «{name}» в {names:?}");
         }
-        assert!(
-            files
-                .iter()
-                .all(|p| p.extension().is_some_and(|e| e == "ron"))
-        );
+        assert!(files.iter().all(|p| reyvec_space::is_space_file(p)));
         assert_eq!(
             files.iter().filter(|p| super::same_file(p, &space)).count(),
             1,
