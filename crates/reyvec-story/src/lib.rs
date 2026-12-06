@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! story/
-//!   vars.ron               переменные мира и их значения в начале игры
+//!   vars.rvars               переменные мира и их значения в начале игры
 //!   characters/*.ron       персонажи: имя, характер, настройки реплик по умолчанию
 //!   dialogs/*.ron          диалоги: карточки (реплика, развилка, событие, …) и стрелки
 //!   quests/*.ron           задания: стадии, цели, записи журнала
@@ -44,55 +44,58 @@ pub use quest::{QuestState, Status};
 
 /// Пример сюжета «кузнец и руда» (папка `story/` в корне репозитория), для тестов.
 pub const EXAMPLE: &[(&str, &str)] = &[
-    ("vars.ron", include_str!("../../../story/vars.ron")),
+    ("vars.rvars", include_str!("../../../story/vars.rvars")),
     (
-        "characters/hero.ron",
-        include_str!("../../../story/characters/hero.ron"),
+        "characters/hero.rchar",
+        include_str!("../../../story/characters/hero.rchar"),
     ),
     (
-        "characters/kuznec.ron",
-        include_str!("../../../story/characters/kuznec.ron"),
+        "characters/kuznec.rchar",
+        include_str!("../../../story/characters/kuznec.rchar"),
     ),
     (
-        "characters/uchenik.ron",
-        include_str!("../../../story/characters/uchenik.ron"),
+        "characters/uchenik.rchar",
+        include_str!("../../../story/characters/uchenik.rchar"),
     ),
     (
-        "dialogs/kuznec.privet.ron",
-        include_str!("../../../story/dialogs/kuznec.privet.ron"),
+        "dialogs/kuznec.privet.rdlg",
+        include_str!("../../../story/dialogs/kuznec.privet.rdlg"),
     ),
     (
-        "dialogs/kuznec.ruda.ron",
-        include_str!("../../../story/dialogs/kuznec.ruda.ron"),
+        "dialogs/kuznec.ruda.rdlg",
+        include_str!("../../../story/dialogs/kuznec.ruda.rdlg"),
     ),
     (
-        "dialogs/kuznec.uchenik.ron",
-        include_str!("../../../story/dialogs/kuznec.uchenik.ron"),
+        "dialogs/kuznec.uchenik.rdlg",
+        include_str!("../../../story/dialogs/kuznec.uchenik.rdlg"),
     ),
     (
-        "dialogs/uchenik.privet.ron",
-        include_str!("../../../story/dialogs/uchenik.privet.ron"),
+        "dialogs/uchenik.privet.rdlg",
+        include_str!("../../../story/dialogs/uchenik.privet.rdlg"),
     ),
     (
-        "quests/mech.ron",
-        include_str!("../../../story/quests/mech.ron"),
+        "quests/mech.rquest",
+        include_str!("../../../story/quests/mech.rquest"),
     ),
     (
-        "quests/dver.ron",
-        include_str!("../../../story/quests/dver.ron"),
-    ),
-    ("lang/en.ron", include_str!("../../../story/lang/en.ron")),
-    (
-        "places/kuznya.ron",
-        include_str!("../../../story/places/kuznya.ron"),
+        "quests/dver.rquest",
+        include_str!("../../../story/quests/dver.rquest"),
     ),
     (
-        "places/ploshad.ron",
-        include_str!("../../../story/places/ploshad.ron"),
+        "lang/en.rlang",
+        include_str!("../../../story/lang/en.rlang"),
     ),
     (
-        "places/dom.ron",
-        include_str!("../../../story/places/dom.ron"),
+        "places/kuznya.rplace",
+        include_str!("../../../story/places/kuznya.rplace"),
+    ),
+    (
+        "places/ploshad.rplace",
+        include_str!("../../../story/places/ploshad.rplace"),
+    ),
+    (
+        "places/dom.rplace",
+        include_str!("../../../story/places/dom.rplace"),
     ),
     (
         "notes/Кузня.md",

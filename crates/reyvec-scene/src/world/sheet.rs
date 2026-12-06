@@ -232,7 +232,7 @@ mod tests {
     use crate::{ShapeCache, WorldFile};
     use std::path::Path;
 
-    /// Уровень-пример `scenes/worlds/sheet-floor.ron`: мир листа и физика объёма,
+    /// Уровень-пример `scenes/worlds/sheet-floor.rlevel`: мир листа и физика объёма,
     /// связанные, как их связывает [`crate::Game`].
     fn example() -> (SceneWorld, SpacePhysics) {
         let (w, p, _) = example_linked();
@@ -240,7 +240,7 @@ mod tests {
     }
 
     fn example_linked() -> (SceneWorld, SpacePhysics, SheetLink) {
-        level("sheet-floor.ron")
+        level("sheet-floor.rlevel")
     }
 
     /// Уровень `file` из `scenes/worlds`: его первый лист и объём, связанные.
@@ -322,12 +322,12 @@ mod tests {
         assert!(at[1] < 0.15, "коробка за листом держит: {at:?}");
     }
 
-    /// С.7: дорожка с поворотом (`scenes/worlds/corner.ron`). Герой стоит на полу и
+    /// С.7: дорожка с поворотом (`scenes/worlds/corner.rlevel`). Герой стоит на полу и
     /// ступенях по обе стороны сгиба, проходит сгиб бегом и упирается в стену за углом;
     /// коробка на продолжении первой части дорожки ему не мешает.
     #[test]
     fn the_hero_runs_round_the_corner() {
-        let (mut w, mut p, _) = level("corner.ron");
+        let (mut w, mut p, _) = level("corner.rlevel");
         let mut t = run(&mut w, &mut p, 0.0, 0.1);
         // До угла: пол и ступень 0,5 м (отметка 0,75).
         let at = stand(&mut w, &mut p, &mut t, [0.0, 0.3]);
@@ -401,7 +401,7 @@ mod tests {
         world
     }
 
-    /// С.7г: две дорожки с дверью (`scenes/worlds/two-paths.ron`). Герой первой дорожки
+    /// С.7г: две дорожки с дверью (`scenes/worlds/two-paths.rlevel`). Герой первой дорожки
     /// доходит до двери — на почте письмо `Enter` второму листу. Связь переходит на
     /// второй лист, его мир забирает письмо: герой стоит у двери «вход» на полу объёма
     /// (сечение уже по второму листу) и дверь обратно его тут же не уносит. Отойдя и
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn the_hero_walks_through_a_door_to_another_sheet() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
-        let text = std::fs::read_to_string(dir.join("two-paths.ron")).unwrap();
+        let text = std::fs::read_to_string(dir.join("two-paths.rlevel")).unwrap();
         let level = WorldFile::parse_in(&text, Some(&dir)).unwrap();
         let space_path = level.space_path().unwrap();
         let space_text = std::fs::read_to_string(&space_path).unwrap();

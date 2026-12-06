@@ -233,7 +233,7 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Lab, 2.0, false)
             },
         },
-        // Этап 5: сцена из файла `scenes/first-room.ron` (встроенная копия примера): предметы
+        // Этап 5: сцена из файла `scenes/first-room.rscene` (встроенная копия примера): предметы
         // с вложенностью (5.2) и движением (5.3): через 1 с лампа отклонилась, стрелки ушли.
         // С 6.1 в комнате герой (уже стоит на полу) и ящики под полкой.
         Case {
@@ -248,115 +248,115 @@ fn cases() -> Vec<Case> {
             name: "space-1s",
             scene: at(DemoScene::Space, 1.0, false),
         },
-        // Опыт 7.6ж: полигональные модели рядом с формами SDF (`scenes/3d/mixed.ron`) —
+        // Опыт 7.6ж: полигональные модели рядом с формами SDF (`scenes/3d/mixed.rspace`) —
         // общий буфер геометрии, тени от заменителей, проход с глубиной.
         Case {
             name: "space-mixed-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/mixed.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/mixed.rspace").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // 8.14: модель из файла glTF (`scenes/3d/models.ron`, станок `models/machine.glb`):
+        // 8.14: модель из файла glTF (`scenes/3d/models.rspace`, станок `models/machine.glb`):
         // цвета материалов файла, та же модель одним материалом, тени от выпуклых кусков.
         Case {
             name: "space-models-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/models.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/models.rspace").into()),
                     space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // М.0б: кузница из моделей форм (`scenes/3d/forge.ron`): рог наковальни — конус,
+        // М.0б: кузница из моделей форм (`scenes/3d/forge.rspace`): рог наковальни — конус,
         // лапы — зеркало, слитки и угли — повтор.
         Case {
             name: "space-forge-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/forge.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/forge.rspace").into()),
                     space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // 8.16: сцена «эффекты» (`scenes/3d/effects.ron`): светящиеся материалы с ореолом
+        // 8.16: сцена «эффекты» (`scenes/3d/effects.rspace`): светящиеся материалы с ореолом
         // и переходом к белому, их отражения в глянцевом полу и хромовом шаре.
         Case {
             name: "space-effects-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/effects.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/effects.rspace").into()),
                     space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // 8.10а: сцена «большой мир» (`scenes/3d/world.ron`): город 400 м с вышками и
+        // 8.10а: сцена «большой мир» (`scenes/3d/world.rspace`): город 400 м с вышками и
         // холмами до 800 м, дымка сцены на 700 м.
         Case {
             name: "space-world-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/world.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/world.rspace").into()),
                     space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // Итог этапа 8: сцена «выставка» (`scenes/3d/showroom.ron`) — формы SDF, модели
+        // Итог этапа 8: сцена «выставка» (`scenes/3d/showroom.rspace`) — формы SDF, модели
         // форм, модели glTF с текстурой, зеркало, глянец, свечение, солнце и лампы разом.
         Case {
             name: "space-showroom-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/showroom.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/showroom.rspace").into()),
                     space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // М.1: склад из стеллажей по 59 деталей (`scenes/3d/warehouse.ron`) — с границами
+        // М.1: склад из стеллажей по 59 деталей (`scenes/3d/warehouse.rspace`) — с границами
         // частей внутри моделей (вид тот же, что без них).
         Case {
             name: "space-warehouse-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/warehouse.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/warehouse.rspace").into()),
                     space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
-        // Л1: резкие отражения (`scenes/3d/mirrors.ron`): зеркальная стена, хромовый
+        // Л1: резкие отражения (`scenes/3d/mirrors.rspace`): зеркальная стена, хромовый
         // шар, чуть блестящий пол.
         Case {
             name: "space-mirrors-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/mirrors.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/mirrors.rspace").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
         // 7.7: векторные контуры, выдавленные и повёрнутые в объёмные формы
-        // (`scenes/3d/vector.ron`).
+        // (`scenes/3d/vector.rspace`).
         Case {
             name: "space-vector-1s",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(include_str!("../../../scenes/3d/vector.ron").into()),
+                    space: Some(include_str!("../../../scenes/3d/vector.rspace").into()),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
@@ -369,7 +369,7 @@ fn cases() -> Vec<Case> {
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
                     space: Some(with_camera(
-                        include_str!("../../../scenes/3d/space.ron"),
+                        include_str!("../../../scenes/3d/space.rspace"),
                         "(eye: (4.9, 0.9, 3.3), look_at: (3.4, 0.6, 2.6))",
                     )),
                     ..Default::default()
@@ -383,7 +383,7 @@ fn cases() -> Vec<Case> {
             name: "space-1s-fragment",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(fragment(include_str!("../../../scenes/3d/space.ron"))),
+                    space: Some(fragment(include_str!("../../../scenes/3d/space.rspace"))),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)
@@ -393,7 +393,7 @@ fn cases() -> Vec<Case> {
             name: "space-mixed-1s-fragment",
             scene: HeadlessScene {
                 files: reyvec_app::UserFiles {
-                    space: Some(fragment(include_str!("../../../scenes/3d/mixed.ron"))),
+                    space: Some(fragment(include_str!("../../../scenes/3d/mixed.rspace"))),
                     ..Default::default()
                 },
                 ..at(DemoScene::Space, 1.0, false)

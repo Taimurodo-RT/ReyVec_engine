@@ -34,7 +34,7 @@ pub struct Renamed {
     pub locations: Vec<String>,
     pub vars: bool,
     /// Файл переименованного: (было, стало) относительно `story/`, если имя файла шло
-    /// от имени (`dialogs/kuznec.privet.ron`).
+    /// от имени (`dialogs/kuznec.privet.rdlg`).
     pub moved: Option<(String, String)>,
     /// Сколько мест поменялось.
     pub places: usize,

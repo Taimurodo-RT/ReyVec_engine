@@ -18,7 +18,7 @@ use reyvec_space::SpaceScene;
 use reyvec_space::space_file::SpaceFile;
 
 /// Окончание файла модели формы.
-pub(crate) const EXTENSION: &str = ".shape.ron";
+pub(crate) const EXTENSION: &str = super::ext::MODEL;
 /// Как часто смотреть, не сохранили ли файл модели.
 const CHECK_EVERY: Duration = Duration::from_millis(300);
 /// Скорость вращения на подставке, радиан в секунду (полный оборот за ~18 с).
@@ -108,14 +108,16 @@ struct Goal {
 
 /// Файл модели формы.
 pub(crate) fn is_shape(name: &str) -> bool {
-    name.ends_with(EXTENSION)
+    super::ext::is_model(name)
 }
 
 /// Где искать модель и как её назвать в `Use`: папка, в которой лежит `models`, и путь
 /// внутри `models` без окончания (`склад/стеллаж`). `None` — файл не в папке `models`.
 pub(crate) fn model_of(path: &Path) -> Option<(PathBuf, String)> {
     let file = path.file_name()?.to_str()?;
-    let stem = file.strip_suffix(EXTENSION)?;
+    let stem = file
+        .strip_suffix(EXTENSION)
+        .or_else(|| file.strip_suffix(super::ext::OLD_MODEL))?;
     let mut parts = vec![stem.to_owned()];
     let mut dir = path.parent()?;
     loop {
@@ -193,11 +195,12 @@ impl ShapeView {
             let dir = path
                 .parent()
                 .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-            (dir, file.trim_end_matches(".ron").to_owned())
+            let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+            (dir, stem.to_owned())
         } else {
             model_of(&path).ok_or_else(|| {
                 format!(
-                    "{} — не модель формы: файл *.shape.ron должен лежать в папке models",
+                    "{} — не модель формы: файл *.rshape должен лежать в папке models",
                     path.display()
                 )
             })?
@@ -1212,7 +1215,7 @@ mod tests {
 
     #[test]
     fn space_scene_opens_picks_and_moves_objects() {
-        let path = scenes().join("forge.ron");
+        let path = scenes().join("forge.rspace");
         let mut view = ShapeView::open(path).expect("сцена");
         assert!(view.scene && !view.spin);
         assert_eq!(view.name, "forge");
@@ -1277,7 +1280,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("зал.ron");
-        let original = std::fs::read_to_string(scenes().join("lamps.ron")).unwrap();
+        let original = std::fs::read_to_string(scenes().join("lamps.rspace")).unwrap();
         std::fs::write(&path, &original).unwrap();
         let mut view = ShapeView::open(path.clone()).unwrap();
         assert!(view.load().is_some());
@@ -1315,7 +1318,7 @@ mod tests {
 
     #[test]
     fn rack_stands_on_the_stand() {
-        let path = scenes().join("models/склад/стеллаж.shape.ron");
+        let path = scenes().join("models/склад/стеллаж.rshape");
         let mut view = ShapeView::open(path).expect("модель");
         assert_eq!(view.name, "склад/стеллаж");
         let text = view.load().expect("сцена подставки");
@@ -1337,7 +1340,7 @@ mod tests {
 
     #[test]
     fn orbit_stops_spin_and_zoom_is_limited() {
-        let mut view = ShapeView::open(scenes().join("models/кузница/молот.shape.ron")).unwrap();
+        let mut view = ShapeView::open(scenes().join("models/кузница/молот.rshape")).unwrap();
         view.load().expect("молот читается");
         assert!(view.spin);
         view.orbit(100.0, 1000.0);
@@ -1368,7 +1371,7 @@ mod tests {
 
     #[test]
     fn views_focus_and_free_flight() {
-        let mut view = ShapeView::open(scenes().join("models/склад/стеллаж.shape.ron")).unwrap();
+        let mut view = ShapeView::open(scenes().join("models/склад/стеллаж.rshape")).unwrap();
         view.load().expect("стеллаж читается");
         // Вид спереди: камера на +Z от середины, смотрит вдоль −Z, вращение стоит.
         view.view(ShapeAngle::Front);
@@ -1444,7 +1447,7 @@ mod tests {
 
     #[test]
     fn hidden_parts_leave_the_stand_but_stay_in_the_file() {
-        let path = scenes().join("models/склад/стеллаж.shape.ron");
+        let path = scenes().join("models/склад/стеллаж.rshape");
         let mut view = ShapeView::open(path.clone()).unwrap();
         let full = view.load().expect("стеллаж");
         let dir = view.root.clone();

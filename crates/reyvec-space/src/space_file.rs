@@ -1,5 +1,5 @@
 //! Файл объёмной сцены (этап 7.5): материалы, лампы и предметы сцены «3D» в тексте RON.
-//! Песочница следит за файлом (`scenes/3d/space.ron`): сохранил — сцена сразу обновилась,
+//! Песочница следит за файлом (`scenes/3d/space.rspace`): сохранил — сцена сразу обновилась,
 //! ошибся — на панели строка с ошибкой, а в окне остаётся прошлая сцена.
 //!
 //! Формы предметов — те же деревья [`Shape3`] (решение 0018). Материалы называются
@@ -20,8 +20,8 @@ use reyvec_sdf::shape3d::{
     Bob, Circle, Lamp3, MAX_MATERIALS, Material3, Shape3, compile, motion_offset, rotation,
 };
 
-/// Встроенный пример: тот же текст, что `scenes/3d/space.ron` в папке проекта.
-pub const EXAMPLE: &str = include_str!("../../../scenes/3d/space.ron");
+/// Встроенный пример: тот же текст, что `scenes/3d/space.rspace` в папке проекта.
+pub const EXAMPLE: &str = include_str!("../../../scenes/3d/space.rspace");
 
 /// Лампа в файле. `bulb` — радиус светящегося шарика на месте лампы (0 — без шарика).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -2095,10 +2095,10 @@ mod tests {
         assert!((body - face.center).dot(face.normal) < 0.0);
     }
 
-    /// Пример экранов в мире (И.7а, `scenes/3d/screens.ron`): телефон и табло.
+    /// Пример экранов в мире (И.7а, `scenes/3d/screens.rspace`): телефон и табло.
     #[test]
     fn screens_example_reads() {
-        let text = include_str!("../../../scenes/3d/screens.ron");
+        let text = include_str!("../../../scenes/3d/screens.rspace");
         let mut scene = SpaceScene::parse(text).unwrap();
         let names: Vec<&str> = scene.screens.iter().map(|s| s.ui.as_str()).collect();
         assert_eq!(names, ["phone", "demo", "phone"]);
@@ -2221,7 +2221,7 @@ mod tests {
     /// в примере сцены «3D» — слизь. Движение целиком (`bob`, `spin`) — не меняется.
     #[test]
     fn only_shapes_with_moving_parts_morph() {
-        let text = include_str!("../../../scenes/3d/space.ron");
+        let text = include_str!("../../../scenes/3d/space.rspace");
         let scene = SpaceScene::parse_in(text, None).expect("сцена");
         let morphing = scene.morphing();
         let frame = scene.frame(0.0);
@@ -2255,7 +2255,7 @@ mod tests {
     #[test]
     fn models_scene_reads_gltf() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/models.ron");
+        let text = include_str!("../../../scenes/3d/models.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         assert_eq!(scene.mesh_count(), 4);
         // 4 материала сцены, 4 — из файла станка (первая модель без material), 1 — доски
@@ -2308,7 +2308,7 @@ mod tests {
         // Сцена-нагрузка 8.7: больше 1000 предметов, 96 станков с одним общим кирпичом
         // поля, часть движется; в кадре все объекты помещаются в предел шейдера.
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/factory.ron");
+        let text = include_str!("../../../scenes/3d/factory.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         assert!(scene.object_count() >= 1000, "{}", scene.object_count());
         assert_eq!(scene.mesh_count(), 96);
@@ -2335,7 +2335,7 @@ mod tests {
         // И.9б: над каждым станком — точка его верха; из камеры сцены сверху видно почти
         // все, а из-за стены цеха — ни одного.
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/factory.ron");
+        let text = include_str!("../../../scenes/3d/factory.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         let tops = scene.model_tops(1.0);
         assert_eq!(tops.len(), 96);
@@ -2391,7 +2391,7 @@ mod tests {
     fn forge_scene_reads_shape_models() {
         // М.0б: кузница из моделей форм с конусом, зеркалом и повтором.
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/forge.ron");
+        let text = include_str!("../../../scenes/3d/forge.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         // Шесть моделей и файл глины заготовки (М.9): её кирпич грузит видеокарта.
         assert_eq!(scene.model_files.len(), 7, "{:?}", scene.model_files);
@@ -2413,7 +2413,7 @@ mod tests {
         // но возле стеллажа считается меньше деталей.
         use reyvec_sdf::shape3d::compile_with;
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/warehouse.ron");
+        let text = include_str!("../../../scenes/3d/warehouse.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         let frame = scene.frame(0.0);
         assert_eq!(frame.shapes.len(), 9);
@@ -2451,7 +2451,7 @@ mod tests {
         // и коробки (по ним сетка отсева решает, где деталь не нужна).
         use reyvec_sdf::shape3d::{compile_parts, compile_with};
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/warehouse.ron");
+        let text = include_str!("../../../scenes/3d/warehouse.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         let frame = scene.frame(0.0);
         // Стеллаж 5 повёрнут на 180°.
@@ -2561,7 +2561,7 @@ mod tests {
 
     #[test]
     fn terrain_edit_reaches_the_rays_and_a_new_frame() {
-        let text = include_str!("../../../scenes/3d/hills.ron");
+        let text = include_str!("../../../scenes/3d/hills.rspace");
         let mut scene = SpaceScene::parse(text).unwrap();
         let before = scene.frame(0.0).terrain.expect("земля");
         let y = scene.terrain().unwrap().height(-30.0, 10.0);
@@ -2591,7 +2591,7 @@ mod tests {
     /// песком, без строки `erosion` — та же земля без размыва.
     #[test]
     fn valley_is_eroded_on_load() {
-        let text = include_str!("../../../scenes/3d/valley.ron");
+        let text = include_str!("../../../scenes/3d/valley.rspace");
         let plain: String = text
             .lines()
             .filter(|l| !l.trim_start().starts_with("erosion:"))
@@ -2625,7 +2625,7 @@ mod tests {
 
     #[test]
     fn hills_scene_has_terrain_by_layers_and_objects_on_it() {
-        let text = include_str!("../../../scenes/3d/hills.ron");
+        let text = include_str!("../../../scenes/3d/hills.rspace");
         let scene = SpaceScene::parse(text).unwrap();
         let map = scene.terrain().expect("земля");
         assert_eq!(map.size(), [256.0, 256.0]);

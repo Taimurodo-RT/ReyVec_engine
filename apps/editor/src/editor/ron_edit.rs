@@ -700,7 +700,7 @@ mod tests {
     #[test]
     fn real_scene_every_node_is_found() {
         let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/first-room.ron"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/first-room.rscene"),
         )
         .unwrap();
         let file = SceneFile::parse(&text).unwrap();
@@ -777,7 +777,7 @@ mod tests {
     #[test]
     fn real_scene_survives_cut_and_paste() {
         let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/first-room.ron"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/first-room.rscene"),
         )
         .unwrap();
         let file = SceneFile::parse(&text).unwrap();

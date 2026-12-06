@@ -363,7 +363,7 @@ pub(crate) fn to_lua(lua: &Lua, v: &Value) -> mlua::Result<Lv> {
     })
 }
 
-/// Значение из Luau того же вида, что переменная в `story/vars.ron`.
+/// Значение из Luau того же вида, что переменная в `story/vars.rvars`.
 fn from_lua(name: &str, was: &Value, v: &Lv) -> Result<Value, String> {
     let bad = |want: &str| format!("story.set: «{name}» — {want}, а пришло {}", v.type_name());
     Ok(match (was, v) {
@@ -417,7 +417,7 @@ pub(crate) fn install(lua: &Lua, host: &SharedStory) -> mlua::Result<()> {
             let v = h.state.vars.get(&name).ok_or_else(|| {
                 err(
                     lua,
-                    format!("story.get: нет переменной «{name}» в story/vars.ron"),
+                    format!("story.get: нет переменной «{name}» в story/vars.rvars"),
                 )
             })?;
             to_lua(lua, v)
@@ -431,7 +431,7 @@ pub(crate) fn install(lua: &Lua, host: &SharedStory) -> mlua::Result<()> {
             let was = h.state.vars.get(&name).ok_or_else(|| {
                 err(
                     lua,
-                    format!("story.set: нет переменной «{name}» в story/vars.ron"),
+                    format!("story.set: нет переменной «{name}» в story/vars.rvars"),
                 )
             })?;
             let new = from_lua(&name, was, &v).map_err(|e| err(lua, e))?;
@@ -929,7 +929,7 @@ mod tests {
                 assert(not npc.knows("kuznec", "ruda_prinesena"))
                 npc.remember("kuznec", "ruda_prinesena", "Герой принёс руду", 8)
                 assert(npc.knows("kuznec", "ruda_prinesena"))
-                -- В начале игры кузнец к герою −1 (story/characters/kuznec.ron).
+                -- В начале игры кузнец к герою −1 (story/characters/kuznec.rchar).
                 assert(npc.relation("kuznec", "hero") == -1)
                 assert(npc.relation("kuznec", "hero", 3) == 2)
             end"#,

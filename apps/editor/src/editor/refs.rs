@@ -21,7 +21,10 @@ use super::project_files::{file_name, path_key, refs_in};
 /// Папки проекта, где бывают ссылки на файлы.
 const DIRS: [&str; 5] = ["scenes", "assets", "data", "story", "ui"];
 /// Тексты, в которых ищутся ссылки.
-const EXTS: [&str; 5] = ["ron", "luau", "rui", "ruit", "ruis"];
+const EXTS: [&str; 18] = [
+    "ron", "luau", "rui", "ruit", "ruis", "rscene", "rlevel", "rspace", "rshape", "rpart", "ranim",
+    "rtable", "rvars", "rchar", "rdlg", "rquest", "rplace", "rlang",
+];
 /// Как часто сверять отпечаток папок (пересборка — только если он поменялся).
 const EVERY: Duration = Duration::from_secs(2);
 

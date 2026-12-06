@@ -583,7 +583,11 @@ mod tests {
         let tables: Vec<_> = std::fs::read_dir(dir.join("data"))
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().is_some_and(|x| x == "ron"))
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x == super::super::ext::TABLE)
+            })
             .collect();
         assert_eq!(tables.len(), 1, "новая таблица записана");
         bot.ui.open_workspace(super::super::layout::STORY_WORKSPACE);
@@ -1096,7 +1100,7 @@ mod tests {
     #[test]
     fn puzzle_room_logic_is_built_with_the_mouse() {
         let dir = root().join("scenes");
-        let scene = dir.join("puzzle-room.ron");
+        let scene = dir.join("puzzle-room.rscene");
         let text = std::fs::read_to_string(&scene).unwrap();
         let goal = SceneFile::parse_in(&text, Some(&dir)).unwrap();
         let mut bot = Bot::new(&root(), scene, without_logic(&text, &dir));

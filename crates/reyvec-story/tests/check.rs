@@ -7,8 +7,8 @@ const KUZNEC: &str = r#"(format: "reyvec-character", id: "kuznec", name: "Куз
 
 fn load(dialog: &str) -> (Story, Vec<String>) {
     let (story, problems) = Story::from_texts(&[
-        ("vars.ron", VARS),
-        ("characters/kuznec.ron", KUZNEC),
+        ("vars.rvars", VARS),
+        ("characters/kuznec.rchar", KUZNEC),
         ("dialogs/d.ron", dialog),
     ]);
     (story, problems.iter().map(ToString::to_string).collect())
@@ -105,7 +105,7 @@ fn conditions_are_sandboxed() {
 
 #[test]
 fn file_roundtrip() {
-    let text = include_str!("../../../story/dialogs/kuznec.privet.ron");
+    let text = include_str!("../../../story/dialogs/kuznec.privet.rdlg");
     let (story, _) = Story::from_texts(&[("dialogs/k.ron", text)]);
     let d = &story.dialogs["kuznec.privet"];
     let again = reyvec_story::format::write(d);

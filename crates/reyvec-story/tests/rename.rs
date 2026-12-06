@@ -18,8 +18,8 @@ fn dialog_rename_fixes_jumps_keys_and_file() {
     assert_eq!(
         r.moved,
         Some((
-            "dialogs/kuznec.ruda.ron".into(),
-            "dialogs/kuznec.ruda2.ron".into()
+            "dialogs/kuznec.ruda.rdlg".into(),
+            "dialogs/kuznec.ruda2.rdlg".into()
         ))
     );
     assert!(r.dialogs.contains(&"kuznec.privet".to_string()), "{r:?}");

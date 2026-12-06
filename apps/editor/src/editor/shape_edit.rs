@@ -1022,7 +1022,7 @@ mod tests {
                     stack.push(path);
                     continue;
                 }
-                if !path.to_string_lossy().ends_with(".shape.ron") {
+                if !crate::editor::ext::is_model(&path.to_string_lossy()) {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();

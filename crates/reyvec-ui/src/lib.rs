@@ -544,7 +544,7 @@ impl UiScreen {
             file: file.to_owned(),
             source: Box::new(UiError::Meaning {
                 pos: Pos::default(),
-                message: format!("файл не прочитать: {e}"),
+                message: format!("файл не прочитать: {}", read_error(file, &main, &e)),
             }),
         })?;
         Self::load_text(dir, file, &src)
@@ -4475,6 +4475,18 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Полка движка (Дв.2): заготовка экрана читается по пути `engine:/…` из любой папки.
+    #[test]
+    fn the_screen_template_of_the_engine_shelf_works() {
+        let dir = std::env::temp_dir();
+        let mut ui = UiScreen::load(&dir, "engine:/ui/screen.rui").unwrap();
+        assert!(!ui.draw([1920.0, 1080.0]).quads.is_empty());
+        let Err(e) = UiScreen::load(&dir, "engine:/ui/нет-такого.rui") else {
+            panic!("файла нет, а экран прочитан");
+        };
+        assert!(e.to_string().contains(reyvec_files::ENGINE_FOLDER), "{e}");
+    }
+
     #[test]
     fn the_demo_file_works() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
@@ -4671,7 +4683,7 @@ mod tests {
         t.add(
             "en",
             r#"(name: "English", texts: { "play": "Play", "coins": "Coins: {n}" })"#,
-            "lang/en.ron",
+            "lang/en.rlang",
         )
         .unwrap();
         t
@@ -4729,7 +4741,7 @@ mod tests {
         t.add(
             "en",
             r#"(name: "English", texts: { "c": "{n} {n|coin|coins}" })"#,
-            "lang/en.ron",
+            "lang/en.rlang",
         )
         .unwrap();
         let mut ui = UiScreen::parse(
@@ -4758,7 +4770,7 @@ mod tests {
         bad.add(
             "en",
             r#"(name: "English", texts: { "c": "{n|coin}" })"#,
-            "lang/en.ron",
+            "lang/en.rlang",
         )
         .unwrap();
         let mut ui = UiScreen::parse(r#"screen S { Text(tr("c", n: 2)) }"#).unwrap();

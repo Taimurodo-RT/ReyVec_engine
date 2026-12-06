@@ -33,9 +33,9 @@ use reyvec_vector::{
 };
 use serde::Deserialize;
 
-/// Пример сцены «первая комната» (`scenes/first-room.ron`): его показывает песочница,
+/// Пример сцены «первая комната» (`scenes/first-room.rscene`): его показывает песочница,
 /// если своего файла нет рядом.
-pub const EXAMPLE: &str = include_str!("../../../scenes/first-room.ron");
+pub const EXAMPLE: &str = include_str!("../../../scenes/first-room.rscene");
 
 /// Папка примера в исходниках: от неё считаются пути к рисункам примера (5.5), когда
 /// пример берётся встроенным, а не из файла.
@@ -423,7 +423,7 @@ pub struct NodeDesc {
     #[serde(default)]
     pub counter: Option<CounterDesc>,
     /// Готовая деталь (9.11б): путь к файлу предмета от папки сцены
-    /// (`"parts/door.ron"`). Поля этого предмета, отличные от значений по умолчанию,
+    /// (`"parts/door.rpart"`). Поля этого предмета, отличные от значений по умолчанию,
     /// заменяют поля детали; `props`, `tags` и `children` дописываются.
     #[serde(default)]
     pub part: Option<String>,
@@ -1165,7 +1165,7 @@ pub struct PlayerDesc {
     pub attack: AttackDesc,
     /// Здоровье героя (6.10б).
     pub hp: u32,
-    /// Файл поз (9.13а) рядом со сценой: `"anims/hero.anim.ron"`. Без него — встроенные
+    /// Файл поз (9.13а) рядом со сценой: `"anims/hero.ranim"`. Без него — встроенные
     /// позы героя ([`reyvec_game::anim::HERO_ANIM`]).
     pub anim: Option<String>,
 }

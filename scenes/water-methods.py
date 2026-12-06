@@ -1,5 +1,5 @@
-# Generates water-methods.ron: the water test bench of stage 10 (task 10.5b). Own work,
-# CC0. Run: python3 water-methods.py (writes water-methods.ron next to it).
+# Generates water-methods.rscene: the water test bench of stage 10 (task 10.5b). Own work,
+# CC0. Run: python3 water-methods.py (writes water-methods.rscene next to it).
 #
 # Left: a grid of water cells 5 x 1.4 units (cell 0.025) with a dam break, a U-tube and
 # a basin under a spring. Right: still water (a pond at a set level).
@@ -140,5 +140,5 @@ text = f"""// Стенд воды (10.5б): способы воды рядом. 
     ],
 )
 """
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "water-methods.ron"), "w", encoding="utf-8") as out:
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "water-methods.rscene"), "w", encoding="utf-8") as out:
     out.write(text)

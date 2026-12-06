@@ -10,11 +10,15 @@ fn tables_with_the_new_extension_read_like_the_old_ones() {
     let _ = std::fs::remove_dir_all(&dir);
     for (name, text) in EXAMPLE {
         // Новый файл, а рядом у первого ещё и старый: он не читается второй раз.
-        let new = dir.join(name.replace(".ron", ".rtable"));
+        let new = dir.join(name);
         std::fs::create_dir_all(new.parent().unwrap()).unwrap();
         std::fs::write(&new, text).unwrap();
     }
-    std::fs::write(dir.join(EXAMPLE[0].0), EXAMPLE[0].1).unwrap();
+    std::fs::write(
+        dir.join(EXAMPLE[0].0.replace(".rtable", ".ron")),
+        EXAMPLE[0].1,
+    )
+    .unwrap();
     let (new, problems) = Data::load_dir(&dir);
     let (old, old_problems) = Data::from_texts(EXAMPLE);
     assert_eq!(problems.len(), old_problems.len(), "{problems:?}");

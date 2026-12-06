@@ -69,6 +69,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\scripts\run.ps1 --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The engine shelf (engine:/...) is copied next to the program. Latin only here:
+          # Windows PowerShell 5.1 reads this inline script without a BOM.
+          foreach ($f in "fonts\Inter-Regular.otf", "scenes\empty.rscene", "ui\screen.rui") {
+            if (-not (Test-Path (Join-Path "dist\engine-content" $f))) {
+              Write-Error "update.ps1 did not put $f into dist\engine-content"
+              exit 1
+            }
+          }
           # Редактор собирается отдельно и может не собраться, не ломая песочницу;
           # его сборку проверяет задача «Editor».
           if (Test-Path dist\reyvec-editor.exe) {
@@ -193,23 +201,23 @@ jobs:
           ./target/debug/reyvec-sandbox --validation --snapshot "$RUNNER_TEMP/level-field.png" --time 1.5 --size 800x450 --level-view field
           test -s "$RUNNER_TEMP/level-field.png"
           # Земля картой высот (10.13): холмы грубой сеткой, снимок в журнал.
-          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/hills.ron --snapshot "$RUNNER_TEMP/hills.png" --time 1.0 --size 640x360
+          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/hills.rspace --snapshot "$RUNNER_TEMP/hills.png" --time 1.0 --size 640x360
           test -s "$RUNNER_TEMP/hills.png"
           echo "--- PNG hills ---"
           base64 -w 4000 "$RUNNER_TEMP/hills.png"
           echo "--- конец PNG ---"
           # Долина, размытая дождём при сборке (10.23).
-          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/valley.ron --snapshot "$RUNNER_TEMP/valley.png" --time 1.0 --size 640x360
+          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/valley.rspace --snapshot "$RUNNER_TEMP/valley.png" --time 1.0 --size 640x360
           test -s "$RUNNER_TEMP/valley.png"
           echo "--- PNG valley ---"
           base64 -w 4000 "$RUNNER_TEMP/valley.png"
           echo "--- конец PNG ---"
           # Лист в объёме (С.4): плоский вид и объёмный (поле слоя) одного мира.
-          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.ron --snapshot "$RUNNER_TEMP/world-flat.png" --time 1.5 --size 640x360
-          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.ron --snapshot "$RUNNER_TEMP/world-3d.png" --time 1.5 --size 640x360 --level-view field
+          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.rlevel --snapshot "$RUNNER_TEMP/world-flat.png" --time 1.5 --size 640x360
+          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.rlevel --snapshot "$RUNNER_TEMP/world-3d.png" --time 1.5 --size 640x360 --level-view field
           # Лист со сгибом (С.7в): дорожка поворачивает за угол объёма.
-          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/corner.ron --snapshot "$RUNNER_TEMP/corner-flat.png" --time 1.5 --size 640x360
-          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/corner.ron --snapshot "$RUNNER_TEMP/corner-3d.png" --time 1.5 --size 640x360 --level-view field
+          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/corner.rlevel --snapshot "$RUNNER_TEMP/corner-flat.png" --time 1.5 --size 640x360
+          ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/corner.rlevel --snapshot "$RUNNER_TEMP/corner-3d.png" --time 1.5 --size 640x360 --level-view field
           for name in world-flat world-3d corner-flat corner-3d; do
             test -s "$RUNNER_TEMP/$name.png"
             echo "--- PNG $name ---"
@@ -282,7 +290,7 @@ jobs:
       # окна), снимок — в лог, как выше.
       - name: Editor shape stand with validation, snapshot
         run: |
-          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --validation --shape "scenes/3d/models/завод/стеллаж.shape.ron" --snapshot "$RUNNER_TEMP/editor-shape.png" --snapshot-after 6
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --validation --shape "scenes/3d/models/завод/стеллаж.rshape" --snapshot "$RUNNER_TEMP/editor-shape.png" --snapshot-after 6
           test -s "$RUNNER_TEMP/editor-shape.png"
           echo "--- PNG editor-shape ---"
           base64 -w 4000 "$RUNNER_TEMP/editor-shape.png"
@@ -290,7 +298,7 @@ jobs:
       # Сцена 3D в редакторе (М.8): кузница с моделями, снимок — в лог.
       - name: Editor 3D scene with validation, snapshot
         run: |
-          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --validation --shape "scenes/3d/forge.ron" --snapshot "$RUNNER_TEMP/editor-space.png" --snapshot-after 6
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-editor --validation --shape "scenes/3d/forge.rspace" --snapshot "$RUNNER_TEMP/editor-space.png" --snapshot-after 6
           test -s "$RUNNER_TEMP/editor-space.png"
           echo "--- PNG editor-space ---"
           base64 -w 4000 "$RUNNER_TEMP/editor-space.png"

@@ -1,6 +1,6 @@
-# Generates physics-stress.ron: the 3D physics load scene of stage 10 (task 10.3), 300
+# Generates physics-stress.rspace: the 3D physics load scene of stage 10 (task 10.3), 300
 # bodies that keep moving. Own work, CC0. Run: python3 physics-stress.py (writes
-# physics-stress.ron next to it).
+# physics-stress.rspace next to it).
 #
 # A walled pit 8 x 8 m. Two motor sweepers (crosses of paddles turning around Y) churn
 # the pile, so the bodies never fall asleep: 150 crates and 150 balls start in a grid
@@ -63,7 +63,7 @@ assert n == 300
 
 text = f"""// Нагрузка физики 3D (10.3): 300 тел, которые не засыпают. Собрана скриптом
 // physics-stress.py (CC0). Запуск: python3 physics-stress.py.
-// В песочнице: клавиша I (сцена «3D»), на панели выбрать файл physics-stress.ron.
+// В песочнице: клавиша I (сцена «3D»), на панели выбрать файл physics-stress.rspace.
 //
 // Яма 8 × 8 м с бортами. Две мешалки (крест лопастей, мотор) крутятся навстречу и
 // всё время ворошат кучу: тела не засыпают. 150 ящиков и 150 мячей падают сверху
@@ -94,5 +94,5 @@ text = f"""// Нагрузка физики 3D (10.3): 300 тел, которы�
     ],
 )
 """
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "physics-stress.ron"), "w", encoding="utf-8") as out:
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "physics-stress.rspace"), "w", encoding="utf-8") as out:
     out.write(text)

@@ -45,56 +45,56 @@ const OBRAZCY: &[Obrazec] = &[
         hint: "Лечит, сытость, цена, значок",
         id: "eda",
         folder: "",
-        text: include_str!("data_ui/obrazcy/eda.ron"),
+        text: include_str!("data_ui/obrazcy/eda.rtable"),
     },
     Obrazec {
         title: "Оружие",
         hint: "Урон, ударов в секунду, дальность, вид, цена",
         id: "oruzhie",
         folder: "",
-        text: include_str!("data_ui/obrazcy/oruzhie.ron"),
+        text: include_str!("data_ui/obrazcy/oruzhie.rtable"),
     },
     Obrazec {
         title: "Враги",
         hint: "Здоровье, урон, скорость, поведение, добыча, опыт",
         id: "vragi",
         folder: "",
-        text: include_str!("data_ui/obrazcy/vragi.ron"),
+        text: include_str!("data_ui/obrazcy/vragi.rtable"),
     },
     Obrazec {
         title: "Добыча",
         hint: "Наборы предметов с шансом выпасть",
         id: "dobycha",
         folder: "",
-        text: include_str!("data_ui/obrazcy/dobycha.ron"),
+        text: include_str!("data_ui/obrazcy/dobycha.rtable"),
     },
     Obrazec {
         title: "Здоровье и защита",
         hint: "Здоровье, броня, стойкость к огню и яду, что при смерти",
         id: "zdorovie",
         folder: "bloki/",
-        text: include_str!("data_ui/obrazcy/blok-zdorovie.ron"),
+        text: include_str!("data_ui/obrazcy/blok-zdorovie.rtable"),
     },
     Obrazec {
         title: "Бой",
         hint: "Оружие, дальность, перезарядка, умения",
         id: "boy",
         folder: "bloki/",
-        text: include_str!("data_ui/obrazcy/blok-boy.ron"),
+        text: include_str!("data_ui/obrazcy/blok-boy.rtable"),
     },
     Obrazec {
         title: "Инвентарь",
         hint: "Что с собой, в руках, надето, деньги",
         id: "inventar",
         folder: "bloki/",
-        text: include_str!("data_ui/obrazcy/blok-inventar.ron"),
+        text: include_str!("data_ui/obrazcy/blok-inventar.rtable"),
     },
     Obrazec {
         title: "Рост",
         hint: "Уровень, опыт, формула опыта до следующего уровня",
         id: "rost",
         folder: "bloki/",
-        text: include_str!("data_ui/obrazcy/blok-rost.ron"),
+        text: include_str!("data_ui/obrazcy/blok-rost.rtable"),
     },
 ];
 
@@ -491,7 +491,7 @@ impl DataUi {
         }
     }
 
-    /// Положить таблицу в `data/<папка>/<имя>.ron` со свободным именем и открыть её.
+    /// Положить таблицу в `data/<папка>/<имя>.rtable` со свободным именем и открыть её.
     fn add_table(&mut self, base: &str, folder: &str, t: Table) {
         let id = (1..)
             .map(|n| {
@@ -506,7 +506,7 @@ impl DataUi {
         self.data.tables.insert(id.clone(), t);
         self.data
             .files
-            .insert(id.clone(), format!("{folder}{id}.ron"));
+            .insert(id.clone(), format!("{folder}{id}.{}", super::ext::TABLE));
         self.edited(&id, 0.0);
         self.save_dirty();
         self.show(&id);
@@ -593,8 +593,8 @@ impl DataUi {
         let dir = self.dir.clone().ok_or("нет проекта")?;
         let old_rel = self.data.file(old);
         let new_rel = match old_rel.rsplit_once('/') {
-            Some((folder, _)) => format!("{folder}/{new}.ron"),
-            None => format!("{new}.ron"),
+            Some((folder, _)) => format!("{folder}/{new}.{}", super::ext::TABLE),
+            None => format!("{new}.{}", super::ext::TABLE),
         };
         if dir.join(&new_rel).exists() {
             return Err(format!("файл data/{new_rel} уже есть"));
@@ -1693,7 +1693,7 @@ mod tests {
             .unwrap();
         d.save_dirty();
         assert!(d.problems.is_empty(), "{:?}", d.problems);
-        let eda = std::fs::read_to_string(tmp.join("data/eda.ron")).unwrap();
+        let eda = std::fs::read_to_string(tmp.join("data/eda.rtable")).unwrap();
         assert!(eda.contains("muka_pshenichnaya"), "{eda}");
         assert!(d.rename_row("predmety", "nozh", "Нож").is_err());
         assert!(d.rename_row("predmety", "nozh", "ruda").is_err());
@@ -1706,10 +1706,10 @@ mod tests {
         let mut d = DataUi::default();
         d.sync(Some(&tmp));
         d.rename_table("predmety", "veshchi").unwrap();
-        assert!(tmp.join("data/veshchi.ron").exists());
-        assert!(!tmp.join("data/predmety.ron").exists());
+        assert!(tmp.join("data/veshchi.rtable").exists());
+        assert!(!tmp.join("data/predmety.rtable").exists());
         assert!(d.problems.is_empty(), "{:?}", d.problems);
-        let eda = std::fs::read_to_string(tmp.join("data/eda.ron")).unwrap();
+        let eda = std::fs::read_to_string(tmp.join("data/eda.rtable")).unwrap();
         assert!(eda.contains("Ref(\"veshchi\")"), "{eda}");
         assert!(d.rename_table("veshchi", "eda").is_err());
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1811,7 +1811,7 @@ mod tests {
         d.sync(Some(&tmp));
         d.create();
         assert_eq!(d.open.as_deref(), Some("novaya_tablica"));
-        assert!(tmp.join("data/novaya_tablica.ron").exists());
+        assert!(tmp.join("data/novaya_tablica.rtable").exists());
         // Правка и отмена.
         d.track("novaya_tablica", None, false);
         d.data.tables.get_mut("novaya_tablica").unwrap().title = "Враги".into();
@@ -1824,7 +1824,7 @@ mod tests {
         assert!(d.step("novaya_tablica", false));
         assert_eq!(d.data.tables["novaya_tablica"].title, "Враги");
         d.delete("novaya_tablica");
-        assert!(!tmp.join("data/novaya_tablica.ron").exists());
+        assert!(!tmp.join("data/novaya_tablica.rtable").exists());
         assert!(!d.data.tables.contains_key("novaya_tablica"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -2046,7 +2046,7 @@ mod tests {
             let t = reyvec_data::parse_table(o.text)
                 .unwrap_or_else(|e| panic!("образец «{}»: {e}", o.title));
             assert!(!t.columns.is_empty(), "{}", o.title);
-            let (_, problems) = Data::from_texts(&[("x.ron", o.text)]);
+            let (_, problems) = Data::from_texts(&[("x.rtable", o.text)]);
             assert!(problems.is_empty(), "«{}»: {problems:?}", o.title);
         }
         let tmp = project();
@@ -2055,10 +2055,10 @@ mod tests {
         let eda = OBRAZCY.iter().position(|o| o.id == "eda").unwrap();
         d.create_from(eda);
         assert_eq!(d.open.as_deref(), Some("eda_2"), "«eda» уже есть в примере");
-        assert!(tmp.join("data/eda_2.ron").is_file());
+        assert!(tmp.join("data/eda_2.rtable").is_file());
         let boy = OBRAZCY.iter().position(|o| o.id == "boy").unwrap();
         d.create_from(boy);
-        assert!(tmp.join("data/bloki/boy.ron").is_file());
+        assert!(tmp.join("data/bloki/boy.rtable").is_file());
         d.reload();
         assert!(d.data.tables.contains_key("boy"), "перечитывается из bloki");
         let _ = std::fs::remove_dir_all(&tmp);

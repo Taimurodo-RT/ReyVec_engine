@@ -48,7 +48,7 @@ pub(crate) fn read(dir: &Path) -> ProjectFile {
     f
 }
 
-/// Сцена, с которой открыть проект: из `project.ron`, иначе `scenes/first-room.ron`,
+/// Сцена, с которой открыть проект: из `project.ron`, иначе `scenes/first-room.rscene`,
 /// иначе первая сцена 2D в `scenes`.
 pub(crate) fn first_scene(dir: &Path) -> Option<PathBuf> {
     if let Some(rel) = read(dir).first_scene {
@@ -57,7 +57,7 @@ pub(crate) fn first_scene(dir: &Path) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let room = dir.join("scenes").join("first-room.ron");
+    let room = dir.join("scenes").join("first-room.rscene");
     if room.is_file() {
         return Some(room);
     }
@@ -127,12 +127,12 @@ pub(crate) fn home_for(name: &str, folder: bool) -> &'static str {
     if folder {
         return "assets";
     }
-    if lower.ends_with(".shape.ron") {
+    if super::ext::is_model(&lower) {
         return "scenes/models";
     }
     match ext {
         "luau" | "lua" => "scenes/scripts",
-        "ron" => "scenes",
+        "ron" | "rscene" | "rspace" | "rlevel" => "scenes",
         "glb" | "gltf" | "clay" => "scenes/models",
         "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" | "svg" => "assets/pictures",
         "wav" | "ogg" | "mp3" | "flac" => "assets/sounds",
@@ -153,7 +153,7 @@ pub(crate) enum Template {
 }
 
 /// Имя первой сцены нового проекта.
-pub(crate) const FIRST_SCENE: &str = "первая сцена.ron";
+pub(crate) const FIRST_SCENE: &str = "первая сцена.rscene";
 
 /// Создать проект `name` в папке `parent`. Возвращает папку проекта.
 pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<PathBuf, String> {

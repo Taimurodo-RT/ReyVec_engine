@@ -8,7 +8,7 @@ fn library() -> ShapeLibrary {
 }
 
 fn polygon() -> SceneWorld {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("physics-polygon.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("physics-polygon.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap()
@@ -421,7 +421,7 @@ fn hero_drags_the_stone_plate_slowly() {
 }
 
 fn stress() -> SceneWorld {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("physics-stress.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("physics-stress.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap()
@@ -536,7 +536,7 @@ fn stress_scene_falls_asleep_and_a_blast_wakes_only_its_corner() {
 /// Сцена-нагрузка скриптов (9.20): 200 предметов со скриптами собираются и шагают.
 #[test]
 fn scripts_stress_scene_runs_200_scripts() {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("scripts-stress.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("scripts-stress.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
@@ -557,7 +557,7 @@ fn scripts_stress_scene_runs_200_scripts() {
 
 #[test]
 fn water_bench_scene_flows_and_draws() {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
@@ -601,7 +601,7 @@ fn water_bench_scene_flows_and_draws() {
 #[test]
 fn earth_hills_hold_hero_and_bodies() {
     use reyvec_game::{Action, InputFrame};
-    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     let mut lib = library();
@@ -656,7 +656,7 @@ fn earth_hills_hold_hero_and_bodies() {
 #[test]
 fn blast_digs_a_crater_and_rebuilds_only_nearby_chunks() {
     use reyvec_terrain::Matter;
-    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("earth-hills.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     let mut lib = library();
@@ -795,7 +795,7 @@ fn wind_zone_piles_cells_water_to_one_side() {
 #[test]
 fn hero_swims_in_the_pond_and_makes_ripples() {
     use reyvec_game::{Action, InputFrame};
-    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
@@ -845,7 +845,7 @@ fn hero_swims_in_the_pond_and_makes_ripples() {
 }
 
 fn water_bench() -> SceneWorld {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("water-methods.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap()
@@ -940,7 +940,7 @@ fn save_keeps_water_and_dug_earth() {
 #[test]
 fn sluices_puzzle_fills_the_pit_and_opens_the_grate() {
     use crate::WireAction;
-    let path = std::path::Path::new(EXAMPLE_DIR).join("sluices.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("sluices.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();

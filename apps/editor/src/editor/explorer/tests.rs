@@ -273,7 +273,7 @@ fn keys_rename_delete_undo_and_open() {
             "(format: \"reyvec-scene\", version: 1, nodes: [(svg: \"../assets/a.svg\")])",
         ),
         ("assets/a.svg", "<svg/>"),
-        ("assets/m.shape.ron", "(format: \"reyvec-shape\")"),
+        ("assets/m.rshape", "(format: \"reyvec-shape\")"),
         ("scenes/zal.ron", "(format: \"reyvec-space\", version: 1)"),
     ]);
     let ctx = ctx();
@@ -287,7 +287,7 @@ fn keys_rename_delete_undo_and_open() {
         .filter(|i| !i.folder)
         .map(|i| i.name.as_str())
         .collect();
-    assert_eq!(names, ["a.svg", "m.shape.ron"]);
+    assert_eq!(names, ["a.svg", "m.rshape"]);
     // F2, «b», Enter: выделено имя без окончания, печать заменяет его.
     ex.selected = vec![t.0.join("assets/a.svg")];
     frame(
@@ -331,7 +331,7 @@ fn keys_rename_delete_undo_and_open() {
     );
     assert!(t.0.join("assets/b.svg").is_file());
     // Enter на модели — открыть её в редакторе; на сцене 2D — в «Мире».
-    ex.selected = vec![t.0.join("assets/m.shape.ron")];
+    ex.selected = vec![t.0.join("assets/m.rshape")];
     let outs = frame(
         &ctx,
         &mut ex,
@@ -339,7 +339,7 @@ fn keys_rename_delete_undo_and_open() {
         vec![key(Key::Enter, Modifiers::NONE)],
     );
     assert!(
-        outs.contains(&Out::Go(Link::file(t.0.join("assets/m.shape.ron")))),
+        outs.contains(&Out::Go(Link::file(t.0.join("assets/m.rshape")))),
         "{outs:?}"
     );
     ex.go(t.0.join("scenes"));
@@ -415,7 +415,7 @@ fn keys_rename_delete_undo_and_open() {
         vec![key(Key::Enter, Modifiers::NONE)],
     );
     frame(&ctx, &mut ex, &mut time, vec![]);
-    // «m.shape.ron» уже есть: окно остаётся и говорит почему.
+    // «m.rshape» уже есть: окно остаётся и говорит почему.
     let c = ex.creating.as_ref().expect("окно открыто");
     assert!(
         c.error.as_deref().is_some_and(|e| e.contains("уже есть")),
@@ -454,15 +454,18 @@ fn keys_rename_delete_undo_and_open() {
 fn data_table_opens_in_data_tab() {
     let eda = reyvec_data::EXAMPLE
         .iter()
-        .find(|(f, _)| *f == "eda.ron")
+        .find(|(f, _)| *f == "eda.rtable")
         .unwrap()
         .1;
-    let t = project(&[("data/eda.ron", eda)]);
+    let t = project(&[("data/eda.rtable", eda)]);
     let mut ex = Explorer::new(Some(&t.0));
-    let item = Item::read(t.0.join("data/eda.ron")).unwrap();
+    let item = Item::read(t.0.join("data/eda.rtable")).unwrap();
     assert_eq!(item.kind, "таблица");
-    ex.open_item(&t.0.join("data/eda.ron"));
-    assert_eq!(ex.out, vec![Out::Go(Link::file(t.0.join("data/eda.ron")))]);
+    ex.open_item(&t.0.join("data/eda.rtable"));
+    assert_eq!(
+        ex.out,
+        vec![Out::Go(Link::file(t.0.join("data/eda.rtable")))]
+    );
 }
 
 #[test]
@@ -1027,4 +1030,19 @@ fn engine_shelf_is_read_only_and_drag_copies() {
     ex.move_into(vec![font.clone()], &fonts, &busy);
     assert!(fonts.join("main.ttf").is_file(), "копия в проекте");
     assert!(font.is_file(), "на полке остался");
+}
+
+/// Значки проводника — из Lucide: у каждого есть имя в наборе.
+#[test]
+fn explorer_glyphs_are_lucide_icons() {
+    use Glyph::*;
+    for g in [
+        Back, Forward, Up, Refresh, Search, Cut, Copy, Paste, Rename, Trash, Undo, Redo, Folder,
+        Tiles, List, NewFile, Import, Close,
+    ] {
+        assert!(reyvec_icons::has(g.lucide()), "{g:?} → {}", g.lucide());
+    }
+    for n in ["chevron-down", "chevron-right", "folder-lock"] {
+        assert!(reyvec_icons::has(n), "{n}");
+    }
 }

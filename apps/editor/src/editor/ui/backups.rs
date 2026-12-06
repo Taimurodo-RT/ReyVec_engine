@@ -60,7 +60,7 @@ impl EditorUi {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (i, c) in s.copies.iter().enumerate() {
                     let text = match c.name.split_once("-до-") {
-                        Some((day, _)) => format!("{day}  (перед возвратом к копии)"),
+                        Some((day, _)) => format!("{day}  (перед большой правкой)"),
                         None => c.name.clone(),
                     };
                     if ui.selectable_label(s.picked == Some(i), text).clicked() {
