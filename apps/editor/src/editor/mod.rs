@@ -306,7 +306,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         autosaved: String::new(),
         shape: None,
         parked: None,
-        shape_in_assets: false,
+        shapes_side: false,
         levels_at: Instant::now(),
         shape_steps: Steps::new(SHAPE_STEPS),
         shape_label: None,
@@ -437,14 +437,14 @@ struct Editor {
     autosave_at: Instant,
     /// Что записано в автосохранение последним.
     autosaved: String,
-    /// Что показано в 3D сейчас: модель во «Формах» «Ассетов» (М.2, на подставке) или
-    /// уровень 3D в «Мире» (Р.12) — смотря какая сторона открыта, см. `shape_in_assets`.
+    /// Что показано в 3D сейчас: модель во «Формах» (М.2, на подставке) или
+    /// уровень 3D в «Мире» (Р.12) — смотря какая сторона открыта, см. `shapes_side`.
     shape: Option<shapes::ShapeView>,
-    /// Модель или уровень 3D другой стороны: в «Ассетах» здесь ждёт уровень «Мира»,
-    /// в «Мире» — модель «Ассетов». Переключили вкладку — они меняются местами.
+    /// Модель или уровень 3D другой стороны: в «Формах» здесь ждёт уровень «Мира»,
+    /// в «Мире» — модель «Форм». Переключили вкладку — они меняются местами.
     parked: Option<ShapeSlot>,
-    /// `shape` — модель «Ассетов» (иначе — уровень 3D «Мира»).
-    shape_in_assets: bool,
+    /// `shape` — модель «Форм» (иначе — уровень 3D «Мира»).
+    shapes_side: bool,
     /// История правок модели (М.3, К.3б): тексты файла или глина до правки, с подписью.
     shape_steps: Steps<clay_edit::ShapeStep>,
     /// Подпись следующего шага модели, если правку назвали заранее («деталь в глину»).
@@ -499,7 +499,7 @@ impl Editor {
         self.send_scene(now);
     }
 
-    /// Открыть модель формы на подставке (М.2) во «Ассетах» или уровень 3D во «Мире»
+    /// Открыть модель формы на подставке (М.2) в «Формах» или уровень 3D во «Мире»
     /// (Р.12): уровень заменяет прежний уровень «Мира».
     fn open_shape(&mut self, path: PathBuf) {
         if self.play != PlayState::Edit {
@@ -517,7 +517,7 @@ impl Editor {
                 return;
             }
         };
-        self.ui.open_workspace(layout::ASSETS_WORKSPACE);
+        self.ui.open_workspace(layout::SHAPES_WORKSPACE);
         self.sync_side();
         self.put_shape(shape);
     }
@@ -590,11 +590,11 @@ impl Editor {
         self.clay_stroke = None;
     }
 
-    /// Вкладку переключили между «Ассетами» и остальными: модель «Ассетов» и уровень 3D
+    /// Вкладку переключили между «Формами» и остальными: модель «Форм» и уровень 3D
     /// «Мира» меняются местами. Во время игры ничего не меняется (играют в «Мире»).
     fn sync_side(&mut self) {
-        let assets = self.ui.in_assets();
-        if assets == self.shape_in_assets || self.play != PlayState::Edit {
+        let shapes = self.ui.in_shapes();
+        if shapes == self.shapes_side || self.play != PlayState::Edit {
             return;
         }
         self.flush_shape();
@@ -604,7 +604,7 @@ impl Editor {
         });
         let had = current.is_some();
         let next = std::mem::replace(&mut self.parked, current);
-        self.shape_in_assets = assets;
+        self.shapes_side = shapes;
         match next {
             Some(slot) => {
                 self.shape_steps = slot.steps;
@@ -615,9 +615,9 @@ impl Editor {
         }
     }
 
-    /// Уровень 3D «Мира» (открыт сейчас или отложен, пока открыты «Ассеты»).
+    /// Уровень 3D «Мира» (открыт сейчас или отложен, пока открыты «Формы»).
     fn level_3d(&self) -> Option<&shapes::ShapeView> {
-        if self.shape_in_assets {
+        if self.shapes_side {
             self.parked.as_ref().map(|s| &s.view)
         } else {
             self.shape.as_ref()
@@ -663,7 +663,7 @@ impl Editor {
 
     /// Сохранить уровень 3D «Мира» (Ctrl+S, Р.13). `false` — не записался.
     fn save_level(&mut self) -> bool {
-        let level = if self.shape_in_assets {
+        let level = if self.shapes_side {
             self.parked.as_mut().map(|s| &mut s.view)
         } else {
             self.shape.as_mut()
@@ -903,7 +903,7 @@ impl Editor {
         let (Some(shape), Some(r)) = (self.shape.as_mut(), self.engine.as_mut()) else {
             return;
         };
-        if !self.shape_in_assets
+        if !self.shapes_side
             && self.level_conflict.is_none()
             && let Some(disk) = shape.changed_under_edits()
         {
@@ -1053,7 +1053,7 @@ impl Editor {
                 | Action::ClayEnd => return self.shape_action(action),
                 // Ctrl+S: уровень 3D сохраняется, как сцена 2D (модель пишется сразу).
                 Action::Save => {
-                    if !self.shape_in_assets {
+                    if !self.shapes_side {
                         self.save_level();
                     }
                     return;
@@ -1241,7 +1241,7 @@ impl Editor {
             Action::ShowInFolder(path) => open_in_system(&path, true),
             Action::CloseShape => {
                 // Уровень «Мира» не закрывают: вместо него открывают другой.
-                if !self.shape_in_assets {
+                if !self.shapes_side {
                     return;
                 }
                 self.flush_shape();
@@ -1614,7 +1614,7 @@ impl Editor {
             tracing::info!("Оставлены правки редактора: Ctrl+S перезапишет файл уровня");
             return;
         }
-        if let Some(shape) = self.shape.as_mut().filter(|_| !self.shape_in_assets) {
+        if let Some(shape) = self.shape.as_mut().filter(|_| !self.shapes_side) {
             match shape.take_disk(disk) {
                 Some(text) => {
                     if let Some(r) = self.engine.as_mut() {
@@ -1884,7 +1884,7 @@ impl Editor {
                 scene: s.scene,
                 root: &s.root,
             }),
-            shape_in_assets: self.shape_in_assets,
+            shapes_side: self.shapes_side,
             controls: Some(&self.controls),
             debug: debug.as_ref(),
             level_conflict: level_conflict_name.as_deref(),

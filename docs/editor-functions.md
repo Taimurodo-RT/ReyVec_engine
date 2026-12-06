@@ -116,7 +116,7 @@
 
 ## «Ассеты»
 
-Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). Редактор кода и редактор моделей пока внутри каркаса: редактор кода общий с «Логикой», редактор моделей работает через движок и переедет вместе с «Миром».
+Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). «Ассеты» — только файлы: проводник, перенос, конвертация, предпросмотр (решение Романа 2026-12-06, К.7). Редактор моделей переехал во вкладку «Формы», редактор кода — во вкладку «Текст скрипта» «Логики»; их строки ниже остались здесь, чтобы тесты не потерялись.
 
 | Умение | Тест |
 |---|---|
@@ -124,7 +124,7 @@
 | Плитки, выделение рамкой, подписи, размеры и порядок | `band_selects_tiles`, `words_sizes_and_order` |
 | Клавиши: переименовать, удалить, отменить, открыть | `keys_rename_delete_undo_and_open` |
 | Подписи шагов отмены: «переименование «a.svg» → «a2.svg»», «удаление «a.svg»» | `labels_follow_files` |
-| Открыть: модель — в редактор моделей, сцену — в «Мир», таблицу — в «Данные» | `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
+| Открыть: модель — в «Формы», скрипт — в «Логику», сцену — в «Мир», таблицу — в «Данные» | `script_links_open_in_logic`, `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
 | Открытую сцену не перенести, корень на месте | `open_scene_cannot_move_and_root_is_fixed` |
 | Перенос и переименование правят ссылки в сценах, моделях, глине; отмена | `rename_svg_rewrites_scene_and_undo_restores`, `moving_model_folder_fixes_use_and_clay`, `moving_scene_keeps_its_own_links` |
 | Копия, корзина проекта, конфликты имён, восстановление | `copy_trash_undo_and_conflicts`, `trash_lists_restores_and_erases`, `bin_restores_undoes_and_erases` |
@@ -138,7 +138,7 @@
 | Редактор кода: проверка типов, подсказки, сохранение, закрытие, пары скобок, поиск, переход к строке | `type_check_complete_save_and_close`, `pairs_comment_find_goto_and_warnings`, `luau_text.rs` (9 тестов) |
 | Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
-| Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
+| Переход «Мир» → «Формы» без мелькания уровня; «Формы» без модели — список моделей | `switch_to_shapes_does_not_flash_level`, `every_workspace_lays_out` |
 | Файлы из Windows перетаскиванием: копия в открытую папку (из корня — в `assets`), выбраны, MP3/FLAC и большие или редкие картинки — сразу окно «Конвертировать…», Ctrl+Z уносит | `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
 | Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
 | Фильтр «не используются нигде» (ассеты без ссылок) и «со ссылками на пропавшие файлы» | `unused_assets_and_files_with_missing_links_are_found` |
