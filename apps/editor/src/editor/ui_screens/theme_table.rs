@@ -498,6 +498,9 @@ mod tests {
         bot.click("ThemedMenu");
         // Шестерёнка: тема и стили экрана пишутся в head.
         bot.click("Настройки просмотра");
+        // Выбор в шестерёнке не закрывает её (раньше выпадающий список закрывал).
+        bot.click("4:3 — 1024×768");
+        assert_eq!(bot.ui.ui_screens().frame, 3);
         bot.click("system:forge");
         let src = std::fs::read_to_string(&menu).unwrap();
         assert!(src.starts_with("head { theme(\"system:forge\") }"), "{src}");

@@ -121,24 +121,23 @@ impl UiScreens {
             &mut self.sizes_open,
         );
         let screen = self.open.as_mut().and_then(|o| o.screen.as_mut());
+        // Выбор — списками, а не выпадающими списками: открытый выпадающий список
+        // закрыл бы само окно шестерёнки (в egui открыто одно всплывающее окно).
+        let pick = |ui: &mut Ui, on: bool, name: &str| ui.selectable_label(on, name).clicked();
         egui::Grid::new("ui-settings")
             .num_columns(2)
             .spacing([GAP_L, GAP_M])
             .show(ui, |ui| {
-                ui.label("Окно игры");
-                egui::ComboBox::from_id_salt("ui_frame")
-                    .selected_text(FRAMES[*frame].0)
-                    .width(200.0)
-                    .height(400.0)
-                    .show_ui(ui, |ui| {
-                        for (i, (name, _)) in FRAMES.iter().enumerate() {
-                            ui.selectable_value(frame, i, *name);
+                ui.label("Окно игры").on_hover_text(
+                    "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
+                );
+                ui.vertical(|ui| {
+                    for (i, (name, _)) in FRAMES.iter().enumerate() {
+                        if pick(ui, *frame == i, name) {
+                            *frame = i;
                         }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
-                    );
+                    }
+                });
                 ui.end_row();
                 ui.label("");
                 ui.toggle_value(sizes_open, "Все размеры…")
@@ -148,19 +147,16 @@ impl UiScreens {
                     // Тема и язык: как экран выглядит в других темах и как помещаются слова.
                     let themes: Vec<String> =
                         screen.themes().iter().map(|t| (*t).to_owned()).collect();
-                    if !themes.is_empty() {
+                    if themes.len() > 1 {
                         let now = screen.theme().unwrap_or("—").to_owned();
                         ui.label("Тема");
-                        egui::ComboBox::from_id_salt("ui-theme")
-                            .selected_text(now.as_str())
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                for t in &themes {
-                                    if ui.selectable_label(*t == now, t.as_str()).clicked() {
-                                        let _ = screen.set_theme(t);
-                                    }
+                        ui.horizontal_wrapped(|ui| {
+                            for t in &themes {
+                                if pick(ui, *t == now, t) {
+                                    let _ = screen.set_theme(t);
                                 }
-                            });
+                            }
+                        });
                         ui.end_row();
                     }
                     let langs: Vec<(String, String)> = screen
@@ -169,21 +165,14 @@ impl UiScreens {
                         .collect();
                     if langs.len() > 1 {
                         let now = screen.lang().to_owned();
-                        let label = langs
-                            .iter()
-                            .find(|(c, _)| *c == now)
-                            .map_or(now.clone(), |(_, n)| n.clone());
                         ui.label("Язык");
-                        egui::ComboBox::from_id_salt("ui-lang")
-                            .selected_text(label)
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                for (code, name) in &langs {
-                                    if ui.selectable_label(*code == now, name.as_str()).clicked() {
-                                        let _ = screen.set_lang(code);
-                                    }
+                        ui.horizontal_wrapped(|ui| {
+                            for (code, name) in &langs {
+                                if pick(ui, *code == now, name) {
+                                    let _ = screen.set_lang(code);
                                 }
-                            });
+                            }
+                        });
                         ui.end_row();
                     }
                 }
