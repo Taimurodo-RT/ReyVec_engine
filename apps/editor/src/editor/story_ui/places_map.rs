@@ -328,10 +328,8 @@ impl StoryUi {
                 .max_rect(row.shrink2(vec2(0.0, GAP_M)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let play = if self.places_play { "⏸" } else { "▶" };
-        if r.button(play)
-            .on_hover_text("Часы идут сами: час в секунду")
-            .clicked()
+        let play = if self.places_play { "pause" } else { "play" };
+        if super::icon_only(&mut r, play, "Часы идут сами: час в секунду").clicked()
         {
             self.places_play = !self.places_play;
             if !self.places_play {

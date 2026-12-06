@@ -223,11 +223,14 @@ impl StoryUi {
         let mut sorted: Vec<&Problem> = self.lens_problems();
         if sorted.is_empty() {
             let text = if self.lens.is_some() && !self.problems.is_empty() {
-                "✓ Под линзой без ошибок"
+                "Под линзой без ошибок"
             } else {
-                "✓ Сюжет без ошибок"
+                "Сюжет без ошибок"
             };
-            ui.label(RichText::new(text).color(GOOD));
+            ui.horizontal(|ui| {
+                super::mark(ui, "check", GOOD);
+                ui.label(RichText::new(text).color(GOOD));
+            });
             return;
         }
         let mine = self.current().map(|i| super::file_of(&self.story, &i));
@@ -240,14 +243,14 @@ impl StoryUi {
             } else {
                 format!("{} #{}", p.file, p.place)
             };
-            let (mark, color) = if p.warning {
-                ("▲", ACCENT)
+            let (icon, color) = if p.warning {
+                ("triangle-exclamation-point", ACCENT)
             } else {
-                ("●", BAD)
+                ("circle-exclamation-point", BAD)
             };
             let r = ui
                 .horizontal(|ui| {
-                    ui.label(RichText::new(mark).color(color).size(FONT_SMALL));
+                    super::mark(ui, icon, color);
                     ui.label(RichText::new(&p.text).color(TEXT));
                     ui.label(RichText::new(place).color(MUTED).size(FONT_SMALL));
                 })

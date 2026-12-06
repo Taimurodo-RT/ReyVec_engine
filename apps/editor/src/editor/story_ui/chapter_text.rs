@@ -59,7 +59,7 @@ impl StoryUi {
         };
         let mut close = false;
         ui.horizontal(|ui| {
-            if ui.button("← Доска").clicked() {
+            if super::icon_text(ui, "arrow-left", "Доска", TEXT, true).clicked() {
                 close = true;
             }
             let name = if t.chapter.is_empty() {

@@ -559,7 +559,7 @@ impl DialogGraph {
                 }
                 out.header.context_menu(|ui| {
                     if ui
-                        .button("▶ Сыграть с этой карточки")
+                        .button("Сыграть с этой карточки")
                         .on_hover_text("Мир выставится так, будто игрок сюда дошёл")
                         .clicked()
                     {
@@ -792,38 +792,38 @@ fn node_card(
                         FontId::proportional(FONT_TITLE),
                         Color32::WHITE,
                     );
-                    let tag = if start {
-                        format!("▶ {id}")
-                    } else {
-                        id.clone()
-                    };
-                    ui.painter().text(
+                    let tag = ui.painter().text(
                         Pos2::new(hrect.max.x - 34.0, hrect.center().y),
                         egui::Align2::RIGHT_CENTER,
-                        tag,
+                        id,
                         FontId::monospace(FONT_SMALL),
                         Color32::from_white_alpha(190),
                     );
+                    if start {
+                        // Начало диалога — значок «играть» перед именем.
+                        super::icons::paint_sized(
+                            ui.painter(),
+                            Pos2::new(tag.min.x - 9.0, hrect.center().y),
+                            12.0,
+                            "play",
+                            Color32::from_white_alpha(190),
+                        );
+                    }
                     let xr = Rect::from_center_size(
                         Pos2::new(hrect.max.x - 16.0, hrect.center().y),
                         vec2(20.0, 20.0),
                     );
                     let x = ui.interact(xr, ui.scope_id().with("x"), Sense::click());
-                    let xs = Stroke::new(
-                        1.4,
+                    super::icons::paint_sized(
+                        ui.painter(),
+                        xr.center(),
+                        14.0,
+                        "x",
                         if x.hovered() {
                             Color32::WHITE
                         } else {
                             Color32::from_white_alpha(170)
                         },
-                    );
-                    ui.painter().line_segment(
-                        [xr.center() + vec2(-4.0, -4.0), xr.center() + vec2(4.0, 4.0)],
-                        xs,
-                    );
-                    ui.painter().line_segment(
-                        [xr.center() + vec2(-4.0, 4.0), xr.center() + vec2(4.0, -4.0)],
-                        xs,
                     );
                     close = x.clicked();
                     if header.hovered() {
@@ -984,10 +984,7 @@ fn card_body(
             let mut drop = None;
             for (i, c) in choices.iter_mut().enumerate() {
                 let r = ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-                        .on_hover_text("Убрать вариант")
-                        .clicked()
+                    if crate::editor::story_ui::icon_only(ui, "x", "Убрать вариант").clicked()
                     {
                         drop = Some(i);
                     }
@@ -1162,7 +1159,8 @@ fn card_body(
         Node::Event { name, args, .. } => {
             ui.horizontal(|ui| {
                 // Готовые события сюжета: задания (Сю.1), память и отношения (Сю.9).
-                let pick = ui.add(egui::Button::new("▾").frame(false));
+                let pick =
+                    crate::editor::story_ui::icon_only(ui, "chevron-down", "Готовые события");
                 egui::Popup::menu(&pick).show(|ui| {
                     ui.set_min_width(300.0);
                     for (e, a, about) in EVENTS {
@@ -1398,11 +1396,7 @@ pub(crate) fn change_row(
         .changed()
     };
     let cross = |ui: &mut Ui, drop: &mut bool| {
-        if ui
-            .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-            .on_hover_text("Убрать")
-            .clicked()
-        {
+        if crate::editor::story_ui::icon_only(ui, "x", "Убрать").clicked() {
             *drop = true;
         }
     };

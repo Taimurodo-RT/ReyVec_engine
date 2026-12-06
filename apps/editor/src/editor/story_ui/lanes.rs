@@ -330,9 +330,10 @@ impl StoryUi {
                                 egui::Label::new(RichText::new(&lane.journal).color(TEXT)).wrap(),
                             );
                             for p in &lane.problems {
-                                ui.label(
-                                    RichText::new(format!("● {p}")).color(BAD).size(FONT_SMALL),
-                                );
+                                ui.horizontal(|ui| {
+                                    super::mark(ui, "circle-exclamation-point", BAD);
+                                    ui.label(RichText::new(p).color(BAD).size(FONT_SMALL));
+                                });
                             }
                             ui.add_space(GAP_S);
                             me.src_rows(ui, "переводят сюда", &lane.setters, &mut open);

@@ -669,13 +669,11 @@ fn sheet_card<R>(
 fn help_dot(ui: &mut Ui, help: &str) {
     let (rect, r) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
     let color = if r.hovered() { TEXT } else { MUTED };
-    ui.painter()
-        .circle_stroke(rect.center(), 7.5, Stroke::new(LINE, color));
-    ui.painter().text(
+    crate::editor::icons::paint_sized(
+        ui.painter(),
         rect.center(),
-        Align2::CENTER_CENTER,
-        "?",
-        FontId::proportional(FONT_SMALL),
+        15.0,
+        "circle-question-mark",
         color,
     );
     r.on_hover_text(help);
