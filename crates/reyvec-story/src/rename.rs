@@ -317,8 +317,10 @@ impl Story {
         {
             // Сю.18: файл в подпапке остаётся в ней.
             let (folder, name) = file.rsplit_once('/').unwrap_or((dir, file.as_str()));
-            let file = if file.starts_with(&format!("{dir}/")) && name == format!("{old}.ron") {
-                let to = format!("{folder}/{new}.ron");
+            // Окончание файла остаётся каким было (новое или старое `.ron`).
+            let end = name.rsplit_once('.').map_or("", |(_, e)| e);
+            let file = if file.starts_with(&format!("{dir}/")) && name == format!("{old}.{end}") {
+                let to = format!("{folder}/{new}.{end}");
                 r.moved = Some((file, to.clone()));
                 to
             } else {

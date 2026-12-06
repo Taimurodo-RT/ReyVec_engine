@@ -707,7 +707,7 @@ pub(crate) fn find_data_dir(scene_dir: &std::path::Path) -> Option<std::path::Pa
         .map(|d| d.join("data"))
         .find(|d| {
             std::fs::read_dir(d).is_ok_and(|mut it| {
-                it.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "ron")))
+                it.any(|e| e.is_ok_and(|e| reyvec_data::is_table_file(&e.path())))
             })
         })
 }
@@ -717,5 +717,9 @@ pub(crate) fn find_story_dir(scene_dir: &std::path::Path) -> Option<std::path::P
         .ancestors()
         .take(4)
         .map(|d| d.join("story"))
-        .find(|d| d.join("vars.ron").is_file() || d.join("dialogs").is_dir())
+        .find(|d| {
+            d.join(reyvec_story::ext::VARS_FILE).is_file()
+                || d.join(reyvec_story::ext::OLD_VARS_FILE).is_file()
+                || d.join("dialogs").is_dir()
+        })
 }

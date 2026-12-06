@@ -2950,11 +2950,12 @@ impl SceneWatcher {
                         }) || p
                             .file_name()
                             .and_then(|n| n.to_str())
-                            .is_some_and(|n| n.to_lowercase().ends_with(".shape.ron")))
+                            .is_some_and(reyvec_sdf::shape_model::is_model_file))
                 };
                 // Готовые детали (9.11б) из папки `parts` рядом со сценой.
                 let part = |p: &Path| {
-                    p.extension().is_some_and(|e| e == "ron")
+                    p.extension()
+                        .is_some_and(|e| e == ext::PART || e == ext::OLD)
                         && p.parent()
                             .and_then(Path::file_name)
                             .is_some_and(|d| d == "parts")
@@ -2963,7 +2964,7 @@ impl SceneWatcher {
                 let anim = |p: &Path| {
                     p.file_name()
                         .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.to_lowercase().ends_with(".anim.ron"))
+                        .is_some_and(ext::is_anim_file)
                 };
                 if event.paths.iter().any(|p| {
                     p.file_name().map(ToOwned::to_owned) == name || model(p) || part(p) || anim(p)
@@ -3010,6 +3011,47 @@ impl SceneWatcher {
 
 mod assets;
 pub mod bridge;
+
+/// Окончания файлов мира игры (внутри — RON). Старое окончание `.ron` движок тоже
+/// читает; по путям, записанным в файлах явно (`part:`, `file:`, `space:`), файл
+/// открывается с любым окончанием.
+pub mod ext {
+    use std::path::Path;
+
+    /// Сцена 2D: `first-room.rscene`.
+    pub const SCENE: &str = "rscene";
+    /// Уровень (объём и листы): `door-room.rlevel`.
+    pub const LEVEL: &str = "rlevel";
+    /// Готовая деталь из папки `parts`: `box.rpart`.
+    pub const PART: &str = "rpart";
+    /// Позы героя: `hero.ranim`.
+    pub const ANIM: &str = "ranim";
+    /// Прежнее окончание файла поз.
+    pub const OLD_ANIM: &str = ".anim.ron";
+    /// Прежнее окончание остальных файлов.
+    pub const OLD: &str = "ron";
+
+    fn ends(path: &Path, ext: &str) -> bool {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext) || e.eq_ignore_ascii_case(OLD))
+    }
+
+    /// Файл с таким именем — сцена 2D (новое окончание или старое).
+    pub fn is_scene_file(path: &Path) -> bool {
+        ends(path, SCENE)
+    }
+
+    /// Файл с таким именем — уровень (новое окончание или старое).
+    pub fn is_level_file(path: &Path) -> bool {
+        ends(path, LEVEL)
+    }
+
+    /// Файл с таким именем — позы героя (`*.ranim` или старое `*.anim.ron`).
+    pub fn is_anim_file(name: &str) -> bool {
+        let name = name.to_lowercase();
+        name.ends_with(".ranim") || name.ends_with(OLD_ANIM)
+    }
+}
 mod game2d;
 mod game3d;
 mod level_game;
