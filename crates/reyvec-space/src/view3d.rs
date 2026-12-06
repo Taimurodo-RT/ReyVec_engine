@@ -454,7 +454,7 @@ mod tests {
     fn culling_keeps_the_picture() {
         let text = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../scenes/3d/stress.ron"
+            "/../../scenes/3d/stress.rspace"
         ))
         .unwrap();
         let scene = SpaceScene::parse(&text).unwrap();

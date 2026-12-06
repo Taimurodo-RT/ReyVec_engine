@@ -253,7 +253,7 @@ fn skipped_shapes_get_no_mesh() {
 /// за сколько — в выводе теста (`--nocapture`).
 #[test]
 fn factory_shapes_mesh() {
-    let text = include_str!("../../../../scenes/3d/factory.ron");
+    let text = include_str!("../../../../scenes/3d/factory.rspace");
     let scene = crate::SpaceScene::parse_in(
         text,
         Some(std::path::Path::new(concat!(

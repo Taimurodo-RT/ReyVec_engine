@@ -2475,7 +2475,7 @@ mod tests {
     #[test]
     fn space_files_list_the_folder() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
-        let space = dir.join("space.ron");
+        let space = dir.join("space.rspace");
         let files = super::space_files_beside(&space);
         let names: Vec<String> = files.iter().map(|p| super::space_file_name(p)).collect();
         for name in ["пример", "завод", "склад", "кузница"] {

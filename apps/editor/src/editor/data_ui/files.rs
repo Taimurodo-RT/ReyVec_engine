@@ -74,11 +74,11 @@ pub(super) fn problem(root: Option<&Path>, value: &str) -> Option<String> {
 pub(super) fn kind_word(path: &str) -> &'static str {
     let p = path.to_lowercase();
     let ext = p.rsplit_once('.').map_or("", |(_, e)| e);
-    if p.ends_with(".shape.ron") {
+    if crate::editor::ext::is_model(&p) {
         "модель"
     } else if p.ends_with(".clay.ron") {
         "глина"
-    } else if p.starts_with("scenes/") && ext == "ron" {
+    } else if p.starts_with("scenes/") && matches!(ext, "ron" | "rscene" | "rspace" | "rlevel") {
         "сцена"
     } else {
         match ext {
@@ -240,7 +240,7 @@ mod tests {
             "assets/zvuki/hrust.ogg",
             "assets/m.shape.ron",
             "scenes/kuznica.ron",
-            "data/eda.ron",
+            "data/eda.rtable",
             "story/kuznec.ron",
             ".thumbs/assets/m.shape.ron.png",
             "target/x.png",

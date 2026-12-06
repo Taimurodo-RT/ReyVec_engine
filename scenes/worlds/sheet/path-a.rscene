@@ -1,0 +1,42 @@
+// Лист «дорожка» уровня-примера two-paths.rlevel (шаг С.7г): герой и дверь на другой лист.
+// Пол и ступени — из объёма (scenes/3d/corner.rspace). Дверь — зона: герой вошёл в неё, и
+// провод Enter переносит его к двери другого листа.
+(
+    format: "reyvec-scene",
+    version: 1,
+    background: Lab,
+    ambient: "#4a505c",
+    lights: [
+        Sun(from: (0.3, 1.0), color: "#fff0d8", power: 0.7, reach: 0.5, size: 0.04),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (0.0, 0.3),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, hp: 5),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.12, 0.2), corner: 0.04, color: "#3b5f8a"),
+                Circle(at: (0.0, 0.09), r: 0.05, color: "#e8c9a0"),
+            ],
+        ),
+        (
+            name: "дверь",
+            at: (1.9, 0.2),
+            depth: 1,
+            zone: (size: (0.16, 0.4)),
+            wires: [(on: Entered, to: "вглубь/вход", do: Enter)],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.2, 0.4), corner: 0.02, color: "#c98a3a"),
+                Rect(at: (0.0, 0.0), size: (0.14, 0.34), corner: 0.01, color: "#1c1f26"),
+            ],
+        ),
+        // Страховочный пол: лист без объёма не роняет героя в бесконечность.
+        (
+            name: "страховка",
+            at: (0.0, -3.0),
+            shapes: [Rect(at: (0.0, 0.0), size: (12.0, 0.2), color: "#3a3f48", solid: true)],
+        ),
+    ],
+)

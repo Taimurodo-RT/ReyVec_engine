@@ -205,7 +205,7 @@ fn story_project(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("reyvec-c2v-{name}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("story/quests")).unwrap();
     std::fs::write(
-        dir.join("story/vars.ron"),
+        dir.join("story/vars.rvars"),
         r#"(format: "reyvec-story-vars", version: 1, vars: {"vorota.otkryt": false})"#,
     )
     .unwrap();

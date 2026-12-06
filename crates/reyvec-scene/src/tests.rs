@@ -587,7 +587,7 @@ fn watcher_sees_saves() {
 fn watcher_with_models_sees_model_saves() {
     let dir = std::env::temp_dir().join(format!("reyvec-space-watch-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("models")).unwrap();
-    let path = dir.join("space.ron");
+    let path = dir.join("space.rspace");
     std::fs::write(&path, "текст сцены").unwrap();
     let mut watcher = SceneWatcher::with_models(&path).unwrap();
     std::thread::sleep(Duration::from_millis(100));
@@ -1731,7 +1731,7 @@ fn hero_takes_own_poses_from_file() {
     let dir = std::env::temp_dir().join(format!("reyvec-9-13a-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("anims")).unwrap();
     std::fs::write(
-        dir.join("anims/robot.anim.ron"),
+        dir.join("anims/robot.ranim"),
         r#"(
             bones: ["корпус", "колесо"],
             blend: 0,
@@ -1753,7 +1753,7 @@ fn hero_takes_own_poses_from_file() {
             ])]"##
         ))
     };
-    let file = SceneFile::parse_in(&scene("anims/robot.anim.ron", "корпус"), Some(&dir)).unwrap();
+    let file = SceneFile::parse_in(&scene("anims/robot.ranim", "корпус"), Some(&dir)).unwrap();
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
     steps(&mut w, 0, 5);
     let angle = |w: &mut SceneWorld| {
@@ -1771,7 +1771,7 @@ fn hero_takes_own_poses_from_file() {
 
     for (anim, bone, want) in [
         (
-            "anims/robot.anim.ron",
+            "anims/robot.ranim",
             "рука",
             "кости «рука» нет в позах героя; есть: корпус, колесо",
         ),

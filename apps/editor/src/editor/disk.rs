@@ -117,8 +117,11 @@ impl Fingerprint {
                     if depth < 6 {
                         walk(&p, ext, depth + 1, out);
                     }
-                } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
-                    && let Ok(m) = e.metadata()
+                } else if p.extension().is_some_and(|e| {
+                    // `ron` — любой текст игры: и прежнее `.ron`, и новые окончания.
+                    e.eq_ignore_ascii_case(ext)
+                        || (ext == "ron" && super::ext::is_game_ext(&e.to_string_lossy()))
+                }) && let Ok(m) = e.metadata()
                 {
                     out.push((p, m.modified().ok(), m.len()));
                 }

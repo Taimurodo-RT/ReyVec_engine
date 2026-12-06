@@ -1,0 +1,74 @@
+// Комната со скриптами (10.4): скрипты Luau в 3D — те же update(me, hero, dt),
+// on_signal и таблица scene, что в 2D-сценах.
+// В песочнице: клавиша I (сцена «3D»), на панели выбрать файл script-room.rspace.
+//
+// U — встать человечком (W A S D, пробел — прыжок), E — нажать кнопку.
+//
+// Синяя кнопка шлёт сигнал «сторожу» проводом do: Signal (scripts/keeper.luau). Сторож
+// переключает ворота и ленту, а через секунду подбрасывает мячи на ленте.
+// Метка над воротами (scripts/marker.luau) плавает и опускается, когда ворота открыты:
+// скрипт двигает предмет, записывая me.y.
+// Встань на оранжевую плиту слева (scripts/jumper.luau): она подбрасывает ящик рядом.
+//
+// Скрипт у предмета: script: "scripts/имя.luau" (путь от папки сцены).
+// Провод к скрипту: (on: Pressed, to: "сторож", do: Signal) → on_signal(me, "Pressed", "кнопка").
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 1.62, 3.2), look_at: (0.0, 1.0, -1.0))),
+
+    materials: [
+        (name: "пол", color: (0.30, 0.30, 0.31), grid: true),
+        (name: "стена", color: "#b9b2a6"),
+        (name: "ворота", color: "#5a6f86"),
+        (name: "кнопка", color: "#2f6fd2"),
+        (name: "сторож", color: "#6f7378"),
+        (name: "метка", color: "#ffd75e", glow: 2.0),
+        (name: "лента", color: "#2c2f33", grid: true),
+        (name: "мяч", color: "#d23a2f"),
+        (name: "плита", color: "#d2862f"),
+        (name: "ящик", color: "#c8a26a"),
+    ],
+
+    lamps: [
+        (at: (0.0, 2.6, 1.5), color: (1.0, 0.95, 0.88), power: 7.0, range: 8.0),
+        (at: (0.0, 2.6, -3.5), color: (1.0, 0.95, 0.88), power: 6.0, range: 7.0),
+    ],
+
+    objects: [
+        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        (name: "стена слева", material: "стена", at: (-3.6, 1.3, -1.5), shape: Box(size: (0.2, 2.6, 8.0))),
+        (name: "стена справа", material: "стена", at: (3.6, 1.3, -1.5), shape: Box(size: (0.2, 2.6, 8.0))),
+        (name: "стена сзади", material: "стена", at: (0.0, 1.3, -5.6), shape: Box(size: (7.4, 2.6, 0.2))),
+
+        // Стена с воротами (z = −3): проём 1,4 × 2,2 м посередине.
+        (name: "стена ворот слева", material: "стена", at: (-2.15, 1.3, -3.0), shape: Box(size: (2.7, 2.6, 0.2))),
+        (name: "стена ворот справа", material: "стена", at: (2.15, 1.3, -3.0), shape: Box(size: (2.7, 2.6, 0.2))),
+        (name: "стена ворот сверху", material: "стена", at: (0.0, 2.4, -3.0), shape: Box(size: (1.6, 0.4, 0.2))),
+        (name: "ворота", material: "ворота", at: (0.0, 1.1, -3.0), shape: Box(size: (1.38, 2.18, 0.08), round: 0.01),
+            door: (by: (1.42, 0.0, 0.0), time: 0.8)),
+        (name: "метка", material: "метка", at: (0.0, 2.0, -2.8), shape: Sphere(radius: 0.08),
+            script: "scripts/marker.luau"),
+
+        // Кнопка на правой стене и сторож под ней.
+        (name: "кнопка", material: "кнопка", at: (3.47, 1.2, -1.0), turn: (0.0, -90.0, 0.0),
+            shape: Box(size: (0.18, 0.18, 0.06), round: 0.015),
+            button: (mode: Push),
+            wires: [(on: Pressed, to: "сторож", do: Signal)]),
+        (name: "сторож", material: "сторож", at: (3.3, 0.3, -1.0), shape: Box(size: (0.3, 0.6, 0.3), round: 0.03),
+            script: "scripts/keeper.luau"),
+
+        // Лента за воротами, стоит, пока сторож её не включит. Мячи на ней.
+        (name: "лента", material: "лента", at: (0.0, 0.3, -4.5), shape: Box(size: (5.0, 0.6, 0.6), round: 0.02),
+            belt: (speed: 0.8, dir: (1.0, 0.0, 0.0), on: false)),
+        (name: "мяч 1", material: "мяч", at: (-1.5, 0.75, -4.5), shape: Sphere(radius: 0.15), body: (density: 150.0, bounce: 0.4)),
+        (name: "мяч 2", material: "мяч", at: (-0.5, 0.75, -4.5), shape: Sphere(radius: 0.15), body: (density: 150.0, bounce: 0.4)),
+        (name: "мяч 3", material: "мяч", at: (0.5, 0.75, -4.5), shape: Sphere(radius: 0.15), body: (density: 150.0, bounce: 0.4)),
+
+        // Прыгучая плита слева и ящик на ней.
+        (name: "плита", material: "плита", at: (-2.2, 0.01, -1.0), shape: Box(size: (1.0, 0.02, 1.0)),
+            script: "scripts/jumper.luau"),
+        (name: "ящик", material: "ящик", at: (-2.2, 0.15, -1.75), shape: Box(size: (0.3, 0.3, 0.3), round: 0.01),
+            body: (density: 300.0)),
+    ],
+)

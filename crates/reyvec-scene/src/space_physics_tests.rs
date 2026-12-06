@@ -103,7 +103,7 @@ fn model_shapes_become_hulls_and_meshes() {
 fn warehouse_rack_splits_into_simple_parts() {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scenes/3d/warehouse.ron"
+        "/../../scenes/3d/warehouse.rspace"
     ))
     .unwrap();
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
@@ -152,7 +152,7 @@ fn crate_lands_on_the_model_rack_shelf() {
 #[test]
 fn warehouse_crates_stay_on_shelves_until_the_blast() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("warehouse-physics.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
     let st = p.stats();
@@ -188,7 +188,7 @@ fn warehouse_crates_stay_on_shelves_until_the_blast() {
 #[test]
 fn warehouse_bodies_settle_into_the_still_world_in_batches() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("warehouse-physics.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
     let body_objects: Vec<usize> = p.bodies.iter().map(|&(o, _)| o).collect();
@@ -245,7 +245,7 @@ fn warehouse_bodies_settle_into_the_still_world_in_batches() {
 #[test]
 fn walker_walks_the_warehouse_pushes_a_ball_and_stops_at_the_rack() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("warehouse-physics.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("warehouse-physics.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
     // Глаза на 2,5 м над полом: человечек падает и встаёт.
@@ -309,7 +309,7 @@ fn scene_without_bodies_can_still_be_walked() {
 #[test]
 fn barrels_roll_down_the_hills_and_the_walker_climbs_them() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("hills.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let map = s.terrain().unwrap().clone();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
@@ -381,7 +381,7 @@ fn barrels_roll_down_the_hills_and_the_walker_climbs_them() {
 /// лучей видит воду над землёй, а правка земли меняет дно воды.
 #[test]
 fn hills_spring_runs_downhill_and_reaches_the_rays() {
-    let scene = SpaceScene::parse(include_str!("../../../scenes/3d/hills.ron")).unwrap();
+    let scene = SpaceScene::parse(include_str!("../../../scenes/3d/hills.rspace")).unwrap();
     let mut p = SpacePhysics::new(&scene).unwrap().unwrap();
     let map = scene.terrain().unwrap().clone();
     assert_eq!(p.flow().map(|f| f.wet()), Some(0));
@@ -488,7 +488,7 @@ fn light_bodies_float_heavy_ones_sink_and_the_walker_swims() {
 
 fn door_room() -> SpaceScene {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("door-room.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("door-room.rspace")).unwrap();
     SpaceScene::parse_in(&text, Some(dir)).unwrap()
 }
 
@@ -615,7 +615,7 @@ fn a_body_on_the_plate_keeps_it_pressed_and_switch_toggles() {
 #[test]
 fn tunnel_through_the_hill_has_floor_roof_and_open_entrance() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("hills.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("hills.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let map = s.terrain().unwrap().clone();
     assert_eq!(map.cuts().len(), 2);
@@ -718,7 +718,7 @@ fn terrain_edits_rebuild_ground_and_scripts_dig() {
 #[test]
 fn scripts_drive_the_3d_room() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("script-room.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("script-room.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
     run(&mut p, 0.5);
@@ -768,7 +768,7 @@ fn scripts_drive_the_3d_room() {
 #[test]
 fn stress_pit_keeps_300_bodies_moving() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("physics-stress.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("physics-stress.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
     assert_eq!(p.stats().bodies, 300);
@@ -804,7 +804,7 @@ fn stress_pit_keeps_300_bodies_moving() {
 #[test]
 fn conveyor_drops_boxes_into_the_crate() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = std::fs::read_to_string(dir.join("conveyor.ron")).unwrap();
+    let text = std::fs::read_to_string(dir.join("conveyor.rspace")).unwrap();
     let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
     let mut p = SpacePhysics::new(&s).unwrap().unwrap();
     let boxes: Vec<usize> = (1..=8)

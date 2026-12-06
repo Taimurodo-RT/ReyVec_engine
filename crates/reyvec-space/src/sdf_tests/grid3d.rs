@@ -82,7 +82,9 @@ fn grid_never_overestimates_example_scene() {
 
 #[test]
 fn grid_never_overestimates_stress_scene() {
-    check(&programs(include_str!("../../../../scenes/3d/stress.ron")));
+    check(&programs(include_str!(
+        "../../../../scenes/3d/stress.rspace"
+    )));
 }
 
 /// Свободное расстояние клетки (7.18д4) — точное расстояние от её коробки до
@@ -139,14 +141,16 @@ fn free_matches_brute_with(objects: &[Program], options: GridOptions) -> (usize,
 #[test]
 fn free_distance_is_exact_and_conservative() {
     free_matches_brute(&programs(crate::space_file::EXAMPLE));
-    free_matches_brute(&programs(include_str!("../../../../scenes/3d/stress.ron")));
+    free_matches_brute(&programs(include_str!(
+        "../../../../scenes/3d/stress.rspace"
+    )));
 }
 
 /// Без свободного расстояния (сравнение на панели) шаг начинается с margin, как до
 /// 7.18д4; с ним — не ближе, а вблизи формы ответ тот же.
 #[test]
 fn free_never_shortens_steps() {
-    let objects = programs(include_str!("../../../../scenes/3d/stress.ron"));
+    let objects = programs(include_str!("../../../../scenes/3d/stress.rspace"));
     let grid = Grid::build(&objects);
     let mut old = grid.clone();
     old.clear_free();
@@ -179,7 +183,7 @@ fn free_never_shortens_steps() {
 #[test]
 fn factory_grid_lists_are_short() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let text = include_str!("../../../../scenes/3d/factory.ron");
+    let text = include_str!("../../../../scenes/3d/factory.rspace");
     let frame = crate::SpaceScene::parse_in(text, Some(dir))
         .unwrap()
         .frame(1.3);
@@ -232,11 +236,13 @@ fn factory_grid_lists_are_short() {
 #[test]
 fn cached_grid_matches_full_build() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-    let factory =
-        crate::SpaceScene::parse_in(include_str!("../../../../scenes/3d/factory.ron"), Some(dir))
-            .unwrap();
+    let factory = crate::SpaceScene::parse_in(
+        include_str!("../../../../scenes/3d/factory.rspace"),
+        Some(dir),
+    )
+    .unwrap();
     let stress =
-        crate::SpaceScene::parse(include_str!("../../../../scenes/3d/stress.ron")).unwrap();
+        crate::SpaceScene::parse(include_str!("../../../../scenes/3d/stress.rspace")).unwrap();
     for (name, scene) in [("завод", &factory), ("стресс", &stress)] {
         let frame = |t: f32| -> Vec<Program> {
             let f = scene.frame(t);
@@ -293,7 +299,8 @@ fn cached_grid_matches_full_build() {
 
 /// Предметы города «большой мир» — как на видеокарте, с флагами неподвижности.
 fn world(time: f32) -> Vec<Program> {
-    let scene = crate::SpaceScene::parse(include_str!("../../../../scenes/3d/world.ron")).unwrap();
+    let scene =
+        crate::SpaceScene::parse(include_str!("../../../../scenes/3d/world.rspace")).unwrap();
     let f = scene.frame(time);
     f.shapes
         .iter()
@@ -394,18 +401,27 @@ fn fine_grid_covers_the_town() {
 fn small_scenes_have_no_fine_grid() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
     for (name, text) in [
-        ("stress", include_str!("../../../../scenes/3d/stress.ron")),
+        (
+            "stress",
+            include_str!("../../../../scenes/3d/stress.rspace"),
+        ),
         (
             "showroom",
-            include_str!("../../../../scenes/3d/showroom.ron"),
+            include_str!("../../../../scenes/3d/showroom.rspace"),
         ),
-        ("effects", include_str!("../../../../scenes/3d/effects.ron")),
-        ("factory", include_str!("../../../../scenes/3d/factory.ron")),
+        (
+            "effects",
+            include_str!("../../../../scenes/3d/effects.rspace"),
+        ),
+        (
+            "factory",
+            include_str!("../../../../scenes/3d/factory.rspace"),
+        ),
         (
             "warehouse",
-            include_str!("../../../../scenes/3d/warehouse.ron"),
+            include_str!("../../../../scenes/3d/warehouse.rspace"),
         ),
-        ("lamps", include_str!("../../../../scenes/3d/lamps.ron")),
+        ("lamps", include_str!("../../../../scenes/3d/lamps.rspace")),
     ] {
         let f = crate::SpaceScene::parse_in(text, Some(dir))
             .unwrap()
@@ -434,7 +450,7 @@ fn small_scenes_have_no_fine_grid() {
 
 #[test]
 fn grid_lists_only_nearby_objects() {
-    let objects = programs(include_str!("../../../../scenes/3d/stress.ron"));
+    let objects = programs(include_str!("../../../../scenes/3d/stress.rspace"));
     let grid = Grid::build(&objects);
     let longest = grid.cells.iter().map(|c| c.count).max().unwrap();
     assert!(longest <= 16, "в клетке {longest} объектов");
@@ -463,7 +479,7 @@ fn field_layer_is_unbounded_and_its_estimate_has_no_material() {
         .unwrap()
     };
     let field = |band: f32| shape(LayerField::from_profile(&profile, band));
-    let plain = programs(include_str!("../../../../scenes/3d/stress.ron"));
+    let plain = programs(include_str!("../../../../scenes/3d/stress.rspace"));
     let mut bounded = plain.clone();
     bounded.push(field(1.0));
     let grid = Grid::build(&bounded);
@@ -534,7 +550,7 @@ fn packed_words_match_the_mirror() {
     use reyvec_sdf::layer_field::LayerField;
     use reyvec_sdf::profile2d::Profile;
     use reyvec_sdf::shape3d::FieldRef;
-    let plain = programs(include_str!("../../../../scenes/3d/stress.ron"));
+    let plain = programs(include_str!("../../../../scenes/3d/stress.rspace"));
     let profile = Profile::new("M -3 -1 L 3 -1 L 3 1 L -3 1 Z").unwrap();
     let mut with_field = plain.clone();
     with_field.push(
@@ -601,7 +617,7 @@ fn normal_shortcut_matches_full_scene() {
     assert!(Grid::build(&on_field).field.is_some());
     let scenes = [
         programs(crate::space_file::EXAMPLE),
-        programs(include_str!("../../../../scenes/3d/stress.ron")),
+        programs(include_str!("../../../../scenes/3d/stress.rspace")),
         touching,
         on_field,
     ];

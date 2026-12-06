@@ -9,7 +9,7 @@ fn temp(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// Пишет пример сюжета в папку; `rename` даёт имя файла на диске.
+/// Пишет пример сюжета (он с новыми окончаниями) в папку; `rename` даёт имя файла на диске.
 fn write(dir: &std::path::Path, rename: impl Fn(&str) -> String) {
     for (name, text) in EXAMPLE {
         let path = dir.join(rename(name));
@@ -18,27 +18,26 @@ fn write(dir: &std::path::Path, rename: impl Fn(&str) -> String) {
     }
 }
 
-/// Имя файла примера с новым окончанием: `dialogs/a.ron` → `dialogs/a.rdlg`.
-fn renamed(name: &str) -> String {
-    if name == ext::OLD_VARS_FILE {
-        return ext::VARS_FILE.into();
+/// Имя файла примера со старым окончанием: `dialogs/a.rdlg` → `dialogs/a.ron`.
+fn old_name(name: &str) -> String {
+    if name == ext::VARS_FILE {
+        return ext::OLD_VARS_FILE.into();
     }
-    let dir = name.split('/').next().unwrap();
-    match (ext::of_dir(dir), name.strip_suffix(".ron")) {
-        (Some(new), Some(stem)) => format!("{stem}.{new}"),
-        _ => name.to_string(),
+    match name.rsplit_once('.') {
+        Some((stem, _)) => format!("{stem}.ron"),
+        None => name.to_string(),
     }
 }
 
 #[test]
 fn a_story_with_new_extensions_reads_like_the_old_one() {
     let old_dir = temp("old");
-    write(&old_dir, |n| n.to_string());
+    write(&old_dir, old_name);
     let (old, old_problems) = Story::load_dir(&old_dir);
     assert_eq!(old.vars_file_name(), "vars.ron");
 
     let new_dir = temp("new");
-    write(&new_dir, renamed);
+    write(&new_dir, |n| n.to_string());
     let (new, new_problems) = Story::load_dir(&new_dir);
     assert_eq!(new.vars_file_name(), "vars.rvars");
     assert!(!new.vars.is_empty() && !new.dialogs.is_empty() && !new.lang.is_empty());
@@ -64,8 +63,8 @@ fn a_story_with_new_extensions_reads_like_the_old_one() {
 #[test]
 fn the_new_file_wins_over_the_old_one_beside_it() {
     let dir = temp("both");
+    write(&dir, old_name);
     write(&dir, |n| n.to_string());
-    write(&dir, renamed);
     let (story, problems) = Story::load_dir(&dir);
     assert_eq!(story.vars_file_name(), "vars.rvars");
     assert!(

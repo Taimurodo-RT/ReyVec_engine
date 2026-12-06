@@ -168,7 +168,7 @@ fn run(seed: u64, steps: usize) {
     let dir = std::env::temp_dir().join(format!("reyvec-monkey-{}-{seed}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy_project(&dir);
-    let scene: PathBuf = dir.join("scenes/first-room.ron");
+    let scene: PathBuf = dir.join("scenes/first-room.rscene");
     let text = std::fs::read_to_string(&scene).expect("сцена примера");
     let mut bot = Bot::new(&dir, scene, text);
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);

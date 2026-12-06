@@ -31,6 +31,7 @@ mod doc;
 mod endless;
 mod engine;
 mod explorer;
+mod ext;
 pub(crate) mod files;
 mod geom;
 mod history;

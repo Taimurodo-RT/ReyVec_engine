@@ -18,9 +18,9 @@ const TRASH: &str = ".trash";
 /// Записка в ячейке корзины: откуда удалили (путь от проекта, через «/»).
 const FROM: &str = ".откуда";
 /// Окончание файла модели формы: «имя.shape.ron» — одно имя, а не «имя.shape» + «.ron».
-const DOUBLE_EXT: [&str; 1] = [".shape.ron"];
+const DOUBLE_EXT: [&str; 1] = [super::ext::OLD_MODEL];
 /// Ссылка на модель пишется без окончания: `Use(model: "завод/конвейер")`.
-const MODEL_EXT: &str = ".shape.ron";
+const MODEL_EXT: &str = super::ext::MODEL;
 
 /// Что сделано с файлами: по этому делается отмена.
 #[derive(Debug)]
@@ -44,7 +44,7 @@ pub(crate) struct RefEdit {
     pub after: String,
 }
 
-/// Имя файла на «основу» и окончание: «стеллаж.shape.ron» → («стеллаж», «.shape.ron»).
+/// Имя файла на «основу» и окончание: «стеллаж.rshape» → («стеллаж», «.shape.ron»).
 pub(crate) fn split_name(name: &str) -> (&str, &str) {
     let lower = name.to_lowercase();
     for ext in DOUBLE_EXT {
@@ -183,10 +183,7 @@ fn text_files(project: &Path) -> Vec<PathBuf> {
                 if depth < 10 {
                     walk(&path, out, depth + 1);
                 }
-            } else if path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("ron"))
-            {
+            } else if super::ext::is_game_text(&path) {
                 out.push(path);
             }
         }
@@ -282,17 +279,21 @@ fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool)
         if looks_like_path(s) && full.exists() {
             return Some((*id, full, false));
         }
-        let model = normalize(&base.join(format!("{s}{MODEL_EXT}")));
-        if model.is_file() {
-            return Some((*id, model, true));
+        for ext in [MODEL_EXT, super::ext::OLD_MODEL] {
+            let model = normalize(&base.join(format!("{s}{ext}")));
+            if model.is_file() {
+                return Some((*id, model, true));
+            }
         }
     }
     None
 }
 
 /// Окончания файлов, на которые ссылаются сцены, модели и таблицы.
-const LINKED: [&str; 13] = [
+const LINKED: [&str; 26] = [
     "svg", "png", "jpg", "jpeg", "ron", "luau", "rui", "ogg", "wav", "mp3", "ttf", "otf", "clay",
+    "rscene", "rlevel", "rspace", "rshape", "rpart", "ranim", "rtable", "rvars", "rchar", "rdlg",
+    "rquest", "rplace", "rlang",
 ];
 
 /// Строка в кавычках — точно путь к файлу: с известным окончанием (`x.svg`, `a/b.ron`)
@@ -362,7 +363,11 @@ pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<Ref
                 continue;
             };
             let mut rel = relative(&new_target, &new_base);
-            if model && let Some(stripped) = rel.strip_suffix(MODEL_EXT) {
+            if model
+                && let Some(stripped) = rel
+                    .strip_suffix(MODEL_EXT)
+                    .or_else(|| rel.strip_suffix(super::ext::OLD_MODEL))
+            {
                 rel = stripped.to_owned();
             }
             if rel != s {
@@ -878,9 +883,9 @@ impl NewKind {
     pub(crate) fn file_name(self) -> &'static str {
         match self {
             NewKind::Folder => "Новая папка",
-            NewKind::Scene2D => "новая сцена.ron",
-            NewKind::Scene3D => "новая сцена 3D.ron",
-            NewKind::Shape => "новая модель.shape.ron",
+            NewKind::Scene2D => "новая сцена.rscene",
+            NewKind::Scene3D => "новая сцена 3D.rspace",
+            NewKind::Shape => "новая модель.rshape",
             NewKind::Script => "новый скрипт.luau",
         }
     }
@@ -983,6 +988,7 @@ mod tests {
     #[test]
     fn names_split_and_check() {
         assert_eq!(split_name("стеллаж.shape.ron"), ("стеллаж", ".shape.ron"));
+        assert_eq!(split_name("стеллаж.rshape"), ("стеллаж", ".rshape"));
         assert_eq!(split_name("a.svg"), ("a", ".svg"));
         assert_eq!(split_name("Новая папка"), ("Новая папка", ""));
         assert!(check_name("ящик.svg").is_ok());

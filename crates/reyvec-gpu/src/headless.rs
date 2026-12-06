@@ -1458,7 +1458,7 @@ pub(crate) mod tests {
             gpu: None,
         };
         let errors = validation_error_count();
-        let text = include_str!("../../../scenes/3d/world.ron");
+        let text = include_str!("../../../scenes/3d/world.rspace");
         let shot = |text: &str| {
             let scene = HeadlessScene {
                 width: 640,
@@ -1551,7 +1551,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/showroom.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/showroom.rspace").into()),
                 space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
@@ -1607,7 +1607,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/hills.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/hills.rspace").into()),
                 space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
@@ -1669,7 +1669,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/factory.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/factory.rspace").into()),
                 space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
@@ -1743,7 +1743,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/effects.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/effects.rspace").into()),
                 ..Default::default()
             },
         };
@@ -1802,7 +1802,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/mirrors.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/mirrors.rspace").into()),
                 ..Default::default()
             },
         };
@@ -1874,7 +1874,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/mirrors.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/mirrors.rspace").into()),
                 ..Default::default()
             },
         };
@@ -1998,8 +1998,8 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         };
-        let mirrors = scene(include_str!("../../../scenes/3d/mirrors.ron"));
-        let hall = scene(include_str!("../../../scenes/3d/lamps.ron"));
+        let mirrors = scene(include_str!("../../../scenes/3d/mirrors.rspace"));
+        let hall = scene(include_str!("../../../scenes/3d/lamps.rspace"));
         LIVE_FRAMES.set(8);
         let mut shots = Vec::new();
         for cache in [false, true] {
@@ -2066,7 +2066,7 @@ pub(crate) mod tests {
             zoom: false,
             files: crate::UserFiles {
                 space: Some(
-                    include_str!("../../../scenes/3d/lamps.ron")
+                    include_str!("../../../scenes/3d/lamps.rspace")
                         .replace(
                             "camera: Some((eye: (6.0, 2.2, 4.5), look_at: (-2.0, 1.0, -2.0))),",
                             "camera: Some((eye: (3.5, 1.4, 1.5), look_at: (8.15, 1.6, 6.15))),",
@@ -2141,7 +2141,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/lamps.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/lamps.rspace").into()),
                 ..Default::default()
             },
         };
@@ -2356,7 +2356,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/warehouse.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/warehouse.rspace").into()),
                 space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
@@ -2475,7 +2475,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/factory.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/factory.rspace").into()),
                 space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
@@ -2557,12 +2557,12 @@ pub(crate) mod tests {
         let scenes = [
             (
                 "завод",
-                include_str!("../../../scenes/3d/factory.ron"),
+                include_str!("../../../scenes/3d/factory.rspace"),
                 (960, 540),
             ),
             (
                 "склад",
-                include_str!("../../../scenes/3d/warehouse.ron"),
+                include_str!("../../../scenes/3d/warehouse.rspace"),
                 (480, 270),
             ),
         ];
@@ -2668,7 +2668,7 @@ pub(crate) mod tests {
             zoom: false,
             files: crate::UserFiles {
                 space: Some(
-                    include_str!("../../../scenes/3d/factory.ron")
+                    include_str!("../../../scenes/3d/factory.rspace")
                         .replacen(
                             ",\n            circle: (radius: (6.0, 2.0), period: 20.0))",
                             ")",
@@ -2777,7 +2777,7 @@ pub(crate) mod tests {
             gpu: None,
         };
         let errors = validation_error_count();
-        let file = include_str!("../../../scenes/3d/models.ron");
+        let file = include_str!("../../../scenes/3d/models.rspace");
         let scene = |text: String| HeadlessScene {
             width: 320,
             height: 240,
@@ -2975,7 +2975,7 @@ pub(crate) mod tests {
     }
 
     /// Сцена «3D» для опыта 7.18б: пол, две лампы и две выдавленные фигуры верхнего
-    /// уровня, как сердце и облако в scenes/3d/vector.ron (со скруглением рёбер и без).
+    /// уровня, как сердце и облако в scenes/3d/vector.rspace (со скруглением рёбер и без).
     fn extruded_scene() -> HeadlessScene {
         const SPACE: &str = r#"(
     format: "reyvec-space",
@@ -3102,7 +3102,7 @@ pub(crate) mod tests {
 
     /// Вид на полую коробку сбоку (как эталон space-hollow-side-2s).
     fn hollow_side() -> HeadlessScene {
-        let space = include_str!("../../../scenes/3d/space.ron").replacen(
+        let space = include_str!("../../../scenes/3d/space.rspace").replacen(
             "version: 1,",
             "version: 1,\n    camera: Some((eye: (4.9, 0.9, 3.3), look_at: (3.4, 0.6, 2.6))),",
             1,
@@ -3127,7 +3127,7 @@ pub(crate) mod tests {
     /// Вид на полую коробку спереди сверху: её низ касается пола наклонной линией (камера
     /// со снимка Романа, 7.11).
     fn hollow_contact(width: u32, height: u32) -> HeadlessScene {
-        let space = include_str!("../../../scenes/3d/space.ron").replacen(
+        let space = include_str!("../../../scenes/3d/space.rspace").replacen(
             "version: 1,",
             "version: 1,\n    camera: Some((eye: (4.4, 1.1, 4.7), look_at: (3.4, 0.4, 2.6))),",
             1,
@@ -3190,7 +3190,7 @@ pub(crate) mod tests {
             validation: true,
             gpu: None,
         };
-        let space = include_str!("../../../scenes/3d/space.ron").replacen(
+        let space = include_str!("../../../scenes/3d/space.rspace").replacen(
             "version: 1,",
             "version: 1,\n    camera: Some((eye: (1.8, 0.3, 0.4), look_at: (2.733, 0.178, 0.74))),",
             1,
@@ -3334,7 +3334,7 @@ pub(crate) mod tests {
             validation: true,
             gpu: None,
         };
-        let space = include_str!("../../../scenes/3d/factory.ron").replacen(
+        let space = include_str!("../../../scenes/3d/factory.rspace").replacen(
             "camera: Some((eye: (0.0, 22.0, 30.0), look_at: (0.0, 0.0, 2.0))),",
             "camera: Some((eye: (-3.3, 1.8, 19.2), look_at: (-1.785, 0.676, 16.867))),",
             1,
@@ -4331,7 +4331,7 @@ pub(crate) mod tests {
             fill: crate::FillMode::default(),
             zoom: false,
             files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/factory.ron").into()),
+                space: Some(include_str!("../../../scenes/3d/factory.rspace").into()),
                 space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },

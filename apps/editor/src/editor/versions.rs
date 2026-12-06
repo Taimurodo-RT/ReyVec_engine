@@ -171,8 +171,7 @@ fn ron_files(project: &Path) -> Vec<PathBuf> {
     super::refs::texts(project)
         .into_iter()
         .filter(|p| {
-            p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron"))
-                && DIRS.iter().any(|d| p.starts_with(project.join(d)))
+            super::ext::is_game_text(p) && DIRS.iter().any(|d| p.starts_with(project.join(d)))
         })
         .collect()
 }
@@ -210,7 +209,7 @@ pub(crate) fn upgrade_project(project: &Path) -> Vec<Note> {
 }
 
 fn upgrade_project_with(project: &Path, formats: &[Format]) -> Vec<Note> {
-    let mut out = Vec::new();
+    let mut out = rename_old_endings(project);
     for p in ron_files(project) {
         if !needs_look(&p, formats) {
             continue;
@@ -261,6 +260,176 @@ fn newer_text(name: &str, version: u32, known: u32) -> String {
     format!(
         "«{name}» из более нового редактора (версия {version}, этот знает {known}): обновите редактор, иначе правки в нём могут потерять новое"
     )
+}
+
+/// Новое имя файла со старым окончанием `.ron` (решение 2026-12-06: свои окончания):
+/// по `format` в начале файла, по папке (`parts`, `story/lang`) или по двойному
+/// окончанию (`.shape.ron`, `.anim.ron`). `None` — не файл игры или уже с новым именем.
+pub(crate) fn new_name(project: &Path, p: &Path) -> Option<PathBuf> {
+    let name = p.file_name()?.to_string_lossy().into_owned();
+    let lower = name.to_lowercase();
+    let stem = |cut: usize| name[..name.len() - cut].to_owned();
+    let to = |stem: String, ext: &str| Some(p.with_file_name(format!("{stem}.{ext}")));
+    if lower.ends_with(super::ext::OLD_MODEL) {
+        return to(stem(super::ext::OLD_MODEL.len()), "rshape");
+    }
+    if lower.ends_with(super::ext::OLD_ANIM) {
+        return to(stem(super::ext::OLD_ANIM.len()), super::ext::ANIM);
+    }
+    if !lower.ends_with(".ron") || lower.ends_with(".clay.ron") {
+        return None;
+    }
+    let stem = stem(4);
+    let mut buf = String::new();
+    {
+        use std::io::Read;
+        let mut bytes = Vec::with_capacity(4096);
+        let f = std::fs::File::open(p).ok()?;
+        f.take(4096).read_to_end(&mut bytes).ok()?;
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    if let Some(ext) = head(&buf).and_then(|(f, _)| super::ext::of_format(&f)) {
+        return to(stem, ext);
+    }
+    let parent = p.parent()?;
+    if parent.file_name().is_some_and(|n| n == "parts") && p.starts_with(project.join("scenes")) {
+        return to(stem, super::ext::PART);
+    }
+    if parent == project.join("story/lang") {
+        return to(stem, super::ext::LANG);
+    }
+    None
+}
+
+/// Файлы со старым окончанием `.ron` — переименовать в свои окончания и поправить ссылки
+/// на них: в сценах, моделях и таблицах (как перенос в «Ассетах»), в скриптах, экранах и
+/// `project.ron` (путь в кавычках, который ведёт к старому файлу). Перед этим — копия
+/// проекта в `.backups`.
+fn rename_old_endings(project: &Path) -> Vec<Note> {
+    let mut out = Vec::new();
+    let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for p in ron_files(project) {
+        let Some(to) = new_name(project, &p) else {
+            continue;
+        };
+        if to.exists() {
+            out.push((
+                true,
+                format!(
+                    "«{}» и «{}» лежат рядом: читается новый, старый не тронут",
+                    rel(project, &p),
+                    rel(project, &to)
+                ),
+            ));
+            continue;
+        }
+        moves.push((p, to));
+    }
+    if moves.is_empty() {
+        return out;
+    }
+    let copy = match super::backup::snapshot(project) {
+        Ok(name) => name,
+        Err(e) => {
+            out.push((
+                true,
+                format!(
+                    "Файлы не переименованы под новые окончания: не сделать копию проекта: {e}"
+                ),
+            ));
+            return out;
+        }
+    };
+    let n = moves.len();
+    let fixed: Vec<(PathBuf, PathBuf)> = moves.clone();
+    if let Err(e) = super::project_files::move_all(project, moves) {
+        out.push((
+            true,
+            format!("Файлы не переименованы под новые окончания: {e}"),
+        ));
+        return out;
+    }
+    let scripts = fix_quoted_paths(project, &fixed);
+    let mut line = format!(
+        "Файлы переименованы под новые окончания (.rscene, .rtable, .rdlg…): {n}, ссылки поправлены"
+    );
+    if scripts > 0 {
+        line.push_str(&format!(", в скриптах и экранах — в {scripts} файлах"));
+    }
+    line.push_str(&format!(
+        ". Прежний вид — копия {copy} («Файл → Резервные копии…»)"
+    ));
+    out.push((false, line));
+    out
+}
+
+/// Пути в кавычках в скриптах, экранах и `project.ron`, которые вели к переименованным
+/// файлам: последний кусок пути меняется на новое имя. Ответ — сколько файлов правлено.
+fn fix_quoted_paths(project: &Path, moves: &[(PathBuf, PathBuf)]) -> usize {
+    use super::project_files::normalize;
+    let moved: Vec<(PathBuf, String, String)> = moves
+        .iter()
+        .map(|(f, t)| {
+            let name = |p: &Path| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            (normalize(f), name(f), name(t))
+        })
+        .collect();
+    let mut files: Vec<PathBuf> = super::refs::texts(project)
+        .into_iter()
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("luau") || e.eq_ignore_ascii_case("rui"))
+        })
+        .collect();
+    files.push(project.join(super::project::FILE));
+    let mut n = 0;
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let bases = [
+            file.parent().map(Path::to_path_buf).unwrap_or_default(),
+            project.to_path_buf(),
+            project.join("scenes"),
+        ];
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        let mut changed = false;
+        while let Some(a) = rest.find('"') {
+            out.push_str(&rest[..=a]);
+            rest = &rest[a + 1..];
+            let Some(b) = rest.find(['"', '\n']) else {
+                break;
+            };
+            let s = &rest[..b];
+            let hit = moved.iter().find(|(full, old, _)| {
+                s.ends_with(old.as_str())
+                    && bases.iter().any(|base| normalize(&base.join(s)) == *full)
+            });
+            match hit {
+                Some((_, old, new)) => {
+                    out.push_str(&s[..s.len() - old.len()]);
+                    out.push_str(new);
+                    changed = true;
+                }
+                None => out.push_str(s),
+            }
+            rest = &rest[b..];
+            if rest.starts_with('"') {
+                out.push('"');
+                rest = &rest[1..];
+            }
+        }
+        out.push_str(rest);
+        if changed && super::disk::write(&file, &out).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Файлы из более нового редактора — для «Проверить проект»: (файл, текст).
@@ -358,6 +527,87 @@ mod tests {
         );
         // Второй раз делать нечего.
         assert!(upgrade_project_with(&dir, TEST).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Старые окончания `.ron` переименовываются в свои, ссылки в сцене, скрипте и
+    /// `project.ron` правятся, перед этим — копия проекта.
+    #[test]
+    fn old_endings_get_new_names_and_links_follow() {
+        let dir = std::env::temp_dir().join(format!("reyvec-endings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in [
+            "scenes/parts",
+            "scenes/scripts",
+            "scenes/3d/models/склад",
+            "data",
+            "story/dialogs",
+            "story/lang",
+        ] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let w = |rel: &str, t: &str| std::fs::write(dir.join(rel), t).unwrap();
+        w(
+            "project.ron",
+            "(name: \"x\", first_scene: Some(\"scenes/room.ron\"))",
+        );
+        w(
+            "scenes/room.ron",
+            "(format: \"reyvec-scene\", nodes: [(part: \"parts/box.ron\"), (script: \"scripts/a.luau\")])",
+        );
+        w("scenes/parts/box.ron", "(name: \"ящик\")");
+        w(
+            "scenes/scripts/a.luau",
+            "spawn(\"parts/box.ron\")\nlocal s = \"не путь\"\n",
+        );
+        w(
+            "scenes/3d/zal.ron",
+            "(format: \"reyvec-space\", objects: [(model: \"склад/стеллаж\")])",
+        );
+        w(
+            "scenes/3d/models/склад/стеллаж.shape.ron",
+            "(format: \"reyvec-shape\", version: 1)",
+        );
+        w("data/eda.ron", "(format: \"reyvec-table\", version: 1)");
+        w(
+            "story/dialogs/a.b.ron",
+            "(format: \"reyvec-dialog\", version: 1)",
+        );
+        w("story/lang/en.ron", "{}");
+        w("scenes/prochee.ron", "(просто: 1)");
+        let notes = rename_old_endings(&dir);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(!notes[0].0 && notes[0].1.contains(": 7"), "{notes:?}");
+        for f in [
+            "scenes/room.rscene",
+            "scenes/parts/box.rpart",
+            "scenes/3d/zal.rspace",
+            "scenes/3d/models/склад/стеллаж.rshape",
+            "data/eda.rtable",
+            "story/dialogs/a.b.rdlg",
+            "story/lang/en.rlang",
+            "scenes/prochee.ron",
+        ] {
+            assert!(dir.join(f).is_file(), "{f}");
+        }
+        let room = std::fs::read_to_string(dir.join("scenes/room.rscene")).unwrap();
+        assert!(room.contains("parts/box.rpart"), "{room}");
+        let zal = std::fs::read_to_string(dir.join("scenes/3d/zal.rspace")).unwrap();
+        assert!(zal.contains("(model: \"склад/стеллаж\")"), "{zal}");
+        let script = std::fs::read_to_string(dir.join("scenes/scripts/a.luau")).unwrap();
+        assert!(
+            script.contains("\"parts/box.rpart\"") && script.contains("\"не путь\""),
+            "{script}"
+        );
+        let proj = std::fs::read_to_string(dir.join("project.ron")).unwrap();
+        assert!(proj.contains("scenes/room.rscene"), "{proj}");
+        assert!(
+            super::super::backup::list(&dir)
+                .iter()
+                .any(|c| c.name.contains("-до-"))
+        );
+        // Второй раз делать нечего.
+        assert!(rename_old_endings(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

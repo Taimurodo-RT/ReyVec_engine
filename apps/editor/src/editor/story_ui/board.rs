@@ -615,7 +615,7 @@ mod tests {
         ui.board_move("kuznec.ruda", "Глава 2", 0);
         ui.board_move("kuznec.privet", "Глава 1", 0);
         ui.board_move("kuznec.uchenik", "Глава 1", 0);
-        assert!(story.join("dialogs/Глава 1/kuznec.privet.ron").exists());
+        assert!(story.join("dialogs/Глава 1/kuznec.privet.rdlg").exists());
         let folders = ui.subdirs["dialogs"].clone();
         let cols = columns(&ui.story, &folders, &ui.board);
         let names: Vec<&str> = cols.iter().map(|c| c.chapter.as_str()).collect();
@@ -637,7 +637,7 @@ mod tests {
         again.story.dialogs.get_mut("kuznec.ruda").unwrap().place = "kuznya".into();
         again.edited(&Item::Dialog("kuznec.ruda".into()), 0.0);
         again.save_dirty();
-        let text = std::fs::read_to_string(story.join("dialogs/Глава 2/kuznec.ruda.ron")).unwrap();
+        let text = std::fs::read_to_string(story.join("dialogs/Глава 2/kuznec.ruda.rdlg")).unwrap();
         assert!(
             text.contains("Герой приносит руду") && text.contains("kuznya"),
             "{text}"

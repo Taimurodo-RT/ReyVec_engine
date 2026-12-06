@@ -223,11 +223,11 @@ mod tests {
         );
         ui.create(super::super::Folder::Locations);
         assert_eq!(ui.current(), Some(Item::Location("novoe_mesto".into())));
-        assert!(tmp.join("story/places/novoe_mesto.ron").exists());
+        assert!(tmp.join("story/places/novoe_mesto.rplace").exists());
         ui.rename(Kind::Location, "kuznya", "kuznica");
-        assert!(tmp.join("story/places/kuznica.ron").exists());
-        assert!(!tmp.join("story/places/kuznya.ron").exists());
-        let boy = std::fs::read_to_string(tmp.join("story/characters/uchenik.ron")).unwrap();
+        assert!(tmp.join("story/places/kuznica.rplace").exists());
+        assert!(!tmp.join("story/places/kuznya.rplace").exists());
+        let boy = std::fs::read_to_string(tmp.join("story/characters/uchenik.rchar")).unwrap();
         assert!(boy.contains("\"kuznica\""), "{boy}");
         let mut again = StoryUi::default();
         again.sync(Some(&tmp));

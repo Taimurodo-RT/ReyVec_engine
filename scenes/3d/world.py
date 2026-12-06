@@ -1,5 +1,5 @@
-# Generates world.ron: the "big world" scene of stage 8 (tasks 8.9-8.11), a town 400 m
-# across seen from a hill. Own work, CC0. Run: python3 world.py (writes world.ron next to it).
+# Generates world.rspace: the "big world" scene of stage 8 (tasks 8.9-8.11), a town 400 m
+# across seen from a hill. Own work, CC0. Run: python3 world.py (writes world.rspace next to it).
 #
 # 15 x 15 blocks, 26 m apart. A block: a house (walls, roof, glowing windows, chimney),
 # a fence, a tree, a street lamp post. Around the town: far towers and a ring of hills.
@@ -197,7 +197,7 @@ count = len(objects) + 1  # + ground
 size = int(2 * (HALF + 130.0 + 80.0))
 header = f"""// Сцена «большой мир» этапа 8 (задачи 8.9–8.11): город {int(2 * HALF + STEP)} м в поперечнике, с вышками
 // и холмами — около {size} м. {count} предметов. Запуск:
-//     .\\run.bat --space-file scenes\\3d\\world.ron
+//     .\\run.bat --space-file scenes\\3d\\world.rspace
 // потом клавиша I. Файл собран скриптом world.py (рядом): {BLOCKS} × {BLOCKS} кварталов.
 // В квартале — дом (стены, крыша, светящиеся окна, труба), забор, дерево, фонарный столб.
 // Посередине площадь с башней. Вокруг вышки с антеннами и холмы. Движутся машины,
@@ -221,6 +221,6 @@ header = f"""// Сцена «большой мир» этапа 8 (задачи 
 """
 text = header + "\n".join(objects) + "\n    ],\n)\n"
 here = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(here, "world.ron"), "w", encoding="utf-8") as out:
+with open(os.path.join(here, "world.rspace"), "w", encoding="utf-8") as out:
     out.write(text)
 print(count, "objects")

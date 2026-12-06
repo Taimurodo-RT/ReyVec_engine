@@ -4683,7 +4683,7 @@ mod tests {
         t.add(
             "en",
             r#"(name: "English", texts: { "play": "Play", "coins": "Coins: {n}" })"#,
-            "lang/en.ron",
+            "lang/en.rlang",
         )
         .unwrap();
         t
@@ -4741,7 +4741,7 @@ mod tests {
         t.add(
             "en",
             r#"(name: "English", texts: { "c": "{n} {n|coin|coins}" })"#,
-            "lang/en.ron",
+            "lang/en.rlang",
         )
         .unwrap();
         let mut ui = UiScreen::parse(
@@ -4770,7 +4770,7 @@ mod tests {
         bad.add(
             "en",
             r#"(name: "English", texts: { "c": "{n|coin}" })"#,
-            "lang/en.ron",
+            "lang/en.rlang",
         )
         .unwrap();
         let mut ui = UiScreen::parse(r#"screen S { Text(tr("c", n: 2)) }"#).unwrap();

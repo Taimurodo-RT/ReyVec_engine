@@ -188,7 +188,7 @@ impl Assets {
                                         opened = Some(dir.path.join(f));
                                     }
                                 } else if !prefabs
-                                    && f.to_lowercase().ends_with(".ron")
+                                    && super::ext::is_game_text(std::path::Path::new(f))
                                     && r.double_clicked()
                                     && is_space_scene(&dir.path.join(f))
                                 {
@@ -332,7 +332,11 @@ pub(crate) fn kind_of(name: &str, folder: bool, prefab: bool) -> (&'static str, 
         _ if folder => ("папка", ACCENT),
         _ if is_shape(&lower) => ("модель формы", FILE_SHAPE),
         "ron" if prefab => ("заготовка", KIND_SCRIPT),
-        "ron" => ("сцена", SELECT),
+        "ron" | "rscene" | "rspace" | "rlevel" => ("сцена", SELECT),
+        "rtable" => ("таблица", SELECT),
+        "rpart" => ("деталь", KIND_SCRIPT),
+        "ranim" => ("позы", KIND_PLAYER),
+        "rchar" | "rdlg" | "rquest" | "rvars" | "rplace" | "rlang" => ("сюжет", SELECT),
         "svg" => ("рисунок", GOOD),
         "png" | "jpg" | "jpeg" | "webp" | "ktx2" => ("картинка", FILE_IMAGE),
         "glb" | "gltf" | "obj" => ("3D-сетка", KIND_PLAYER),
@@ -443,8 +447,8 @@ mod tests {
     #[test]
     fn file_kinds_have_their_own_colours() {
         let kinds = [
-            kind_of("стеллаж.shape.ron", false, false),
-            kind_of("first-room.ron", false, false),
+            kind_of("стеллаж.rshape", false, false),
+            kind_of("first-room.rscene", false, false),
             kind_of("ящик.ron", false, true),
             kind_of("hero.SVG", false, false),
             kind_of("table.glb", false, false),
@@ -473,7 +477,7 @@ mod tests {
         let root = a.root().expect("папка проекта");
         let names: Vec<_> = root.dirs.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ROOTS);
-        assert!(root.dirs[0].files.iter().any(|f| f == "first-room.ron"));
+        assert!(root.dirs[0].files.iter().any(|f| f == "first-room.rscene"));
         assert!(Assets::scan(None).root().is_none());
     }
 

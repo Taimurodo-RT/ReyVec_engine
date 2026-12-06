@@ -91,7 +91,11 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
 
     // Модели форм.
     for root in ["scenes", "assets"] {
-        for p in files(&project.join(root), ".shape.ron") {
+        let roots = project.join(root);
+        let models = files(&roots, super::ext::MODEL)
+            .into_iter()
+            .chain(files(&roots, super::ext::OLD_MODEL));
+        for p in models {
             let Ok(text) = std::fs::read_to_string(&p) else {
                 continue;
             };

@@ -29,7 +29,7 @@ fn files_in_subfolders_are_read() {
     assert_eq!(story.pages.len(), whole.pages.len());
     assert!(!story.lang.contains_key("xx"));
     let file = &story.files["d:kuznec.privet"];
-    assert_eq!(file, "dialogs/Глава 1/Кузня/kuznec.privet.ron");
+    assert_eq!(file, "dialogs/Глава 1/Кузня/kuznec.privet.rdlg");
     assert_eq!(subfolder(file), "Глава 1/Кузня");
     assert_eq!(subfolder("dialogs/a.ron"), "");
     assert_eq!(subfolder(&story.files["p:Кузня"]), "Мир");
@@ -45,8 +45,8 @@ fn files_in_subfolders_are_read() {
     assert_eq!(
         r.moved,
         Some((
-            "dialogs/Глава 1/Кузня/kuznec.privet.ron".into(),
-            "dialogs/Глава 1/Кузня/kuznec.zdravstvui.ron".into()
+            "dialogs/Глава 1/Кузня/kuznec.privet.rdlg".into(),
+            "dialogs/Глава 1/Кузня/kuznec.zdravstvui.rdlg".into()
         ))
     );
     let (_, (_, to)) = story.rename_page("Кузня", "Кузница").unwrap();

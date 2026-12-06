@@ -31,7 +31,7 @@ const HELP: &str = "\
 Запуск: reyvec-editor [флаги]
 
   --project <папка>      какой проект открыть (по умолчанию последний)
-  --scene-file <файл.ron>  какую сцену открыть (по умолчанию первую сцену проекта)
+  --scene-file <файл>      какую сцену открыть (по умолчанию первую сцену проекта)
   --shape <файл>         сразу открыть модель во «Формах»
   --assets               сразу открыть «Ассеты» (проводник файлов проекта)
   --tour                 по очереди открывать все вкладки (для проверок)
@@ -94,13 +94,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--scene-file" => {
                 out.scene_file = Some(
                     it.next()
-                        .ok_or("после --scene-file нужен путь к файлу сцены .ron")?,
+                        .ok_or("после --scene-file нужен путь к файлу сцены .rscene")?,
                 );
             }
             "--shape" => {
                 out.shape = Some(
                     it.next()
-                        .ok_or("после --shape нужен файл модели .shape.ron или сцены 3D .ron")?,
+                        .ok_or("после --shape нужен файл модели .rshape или сцены 3D .rspace")?,
                 );
             }
             "--seconds" => out.seconds = Some(seconds("--seconds", it.next())?),
@@ -388,6 +388,6 @@ mod tests {
     #[test]
     fn project_is_found() {
         let dir = project_dir().expect("папка проекта рядом со сборкой");
-        assert!(dir.join("scenes/first-room.ron").is_file());
+        assert!(dir.join("scenes/first-room.rscene").is_file());
     }
 }
