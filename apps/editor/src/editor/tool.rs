@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, Rect, Ui};
 
-use super::layout::Tab;
+use super::layout::{Side, Tab};
 use super::link::Link;
 
 /// Просьба вкладки к каркасу.
@@ -74,6 +74,11 @@ pub(crate) trait Tool {
 
     /// Вкладка с панелями: каркас рисует общие панели, вкладка — середину и свои вкладки.
     fn panels(&self) -> bool {
+        false
+    }
+    /// Спрятать сейчас общую панель `side` (у «Интерфейса» в текстовом режиме — правую:
+    /// её место занимают быстрые панели у кода). Размер панели каркас помнит.
+    fn hides(&self, _side: Side) -> bool {
         false
     }
     /// Своя вкладка панели. `false` — вкладка не её, рисует каркас.
@@ -216,6 +221,9 @@ impl Tool for super::ui_screens::UiScreens {
     }
     fn panels(&self) -> bool {
         true
+    }
+    fn hides(&self, side: Side) -> bool {
+        side == Side::Right && self.text_mode()
     }
     fn panel(&mut self, ui: &mut Ui, tab: Tab) -> bool {
         match tab {
