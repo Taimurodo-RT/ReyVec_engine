@@ -16,9 +16,7 @@ use egui::{
     Stroke, Ui, pos2, vec2,
 };
 
-use super::luau_text::{
-    self, Func, HERO, Hint, ME, NPC_FUNCS, Problem, QUEST_FUNCS, STORY_FUNCS, Tok, Warning,
-};
+use super::luau_text::{self, FUNC_TABLES, Func, HERO, Hint, ME, Problem, Tok, Warning};
 use super::project_files as pf;
 use super::theme::*;
 
@@ -413,11 +411,18 @@ impl CodeEditor {
         ui.add_space(GAP_L);
         ui.label(RichText::new("dt — шаг игры, секунды").color(TEXT));
         ui.add_space(GAP_L);
-        func_list(ui, "story — сюжет", "story", STORY_FUNCS);
-        ui.add_space(GAP_L);
-        func_list(ui, "quest — задания", "quest", QUEST_FUNCS);
-        ui.add_space(GAP_L);
-        func_list(ui, "npc — память и отношения", "npc", NPC_FUNCS);
+        // Функции из каталога возможностей движка (ЛА.1).
+        for (i, table) in FUNC_TABLES.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(GAP_L);
+            }
+            if let (Some(s), Some(funcs)) = (
+                reyvec_app::for_editor::catalog::section(table),
+                luau_text::funcs_of(table),
+            ) {
+                func_list(ui, s.title, table, funcs);
+            }
+        }
         if !self.story.dialogs.is_empty() {
             ui.label(
                 RichText::new("Имена диалогов и заданий подсказываются прямо в кавычках")
@@ -1034,6 +1039,15 @@ impl CodeEditor {
     /// Список подсказки под курсором; щелчок выбирает.
     fn popup_list(&mut self, ui: &Ui, id: egui::Id, popup: &Popup, at: egui::Pos2) {
         let mut chosen = None;
+        // Чья подсказка: слово перед точкой (`scene.` → функции `scene`).
+        let base = self
+            .text
+            .get(..popup.at)
+            .and_then(|b| b.strip_suffix('.'))
+            .and_then(|b| {
+                b.rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()
+            });
         egui::Area::new(egui::Id::unique("code-popup"))
             .order(egui::Order::Foreground)
             .fixed_pos(at + vec2(0.0, GAP_S))
@@ -1046,20 +1060,7 @@ impl CodeEditor {
                     .show(ui, |ui| {
                         ui.set_min_width(200.0);
                         for (i, name) in popup.items.iter().enumerate() {
-                            let about = ME
-                                .iter()
-                                .chain(HERO.iter())
-                                .find(|h| h.name == name.as_str())
-                                .map(|h| h.about)
-                                .or_else(|| {
-                                    STORY_FUNCS
-                                        .iter()
-                                        .chain(QUEST_FUNCS.iter())
-                                        .chain(NPC_FUNCS.iter())
-                                        .find(|f| f.name == name.as_str())
-                                        .map(|f| f.about)
-                                })
-                                .unwrap_or("");
+                            let about = luau_text::about_of(base, name.as_str()).unwrap_or("");
                             let picked = i == popup.pick;
                             let text = RichText::new(name.as_str()).monospace().color(if picked {
                                 Color32::WHITE

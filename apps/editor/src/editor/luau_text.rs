@@ -34,10 +34,10 @@ const KEYWORDS: [&str; 19] = [
 ];
 
 /// Имена, которые есть у скрипта и без объявления.
-const KNOWN: [&str; 21] = [
+const KNOWN: [&str; 23] = [
     "me", "hero", "dt", "update", "math", "string", "table", "print", "pairs", "ipairs",
     "tostring", "tonumber", "type", "select", "error", "pcall", "bit32", "story", "quest", "npc",
-    "data",
+    "data", "scene", "input",
 ];
 
 /// Разбить текст на куски (байтовые границы); куски идут подряд и покрывают весь текст.
@@ -203,20 +203,38 @@ fn has_update(text: &str) -> bool {
         || words.windows(3).any(|w| w == ["update", "=", "function"])
 }
 
-/// Поля `me` и `hero` описаны в движке (`reyvec-script`) рядом с кодом, который их
-/// заполняет: новое поле движка редактор подсказывает сам.
-pub(crate) use reyvec_script::{Field as Hint, HERO_FIELDS as HERO, ME_FIELDS as ME};
-/// Функции сюжета (Сю.5) тоже описаны в движке.
-pub(crate) use reyvec_script::{Func, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS};
+pub(crate) use catalog::{Cap as Hint, Cap as Func, HERO, ME};
+/// Всё, что движок даёт скрипту, описано в каталоге возможностей движка (ЛА.1): новое
+/// поле или функцию движка редактор подсказывает сам.
+use reyvec_app::for_editor::catalog;
 
-/// Функции таблицы `story` или `quest`.
+/// Таблицы с функциями, которые подсказывает редактор.
+pub(crate) const FUNC_TABLES: [&str; 5] = ["scene", "input", "story", "quest", "npc"];
+
+/// Функции таблицы (`scene`, `input`, `story`, `quest`, `npc`).
 pub(crate) fn funcs_of(table: &str) -> Option<&'static [Func]> {
-    match table {
-        "story" => Some(STORY_FUNCS),
-        "quest" => Some(QUEST_FUNCS),
-        "npc" => Some(NPC_FUNCS),
-        _ => None,
-    }
+    FUNC_TABLES
+        .contains(&table)
+        .then(|| catalog::section(table).map(|s| s.caps))
+        .flatten()
+}
+
+/// Подсказка к имени в списке после точки: из таблицы `base` (`me`, `scene`…), иначе
+/// первое совпадение среди `me` и `hero`.
+pub(crate) fn about_of(base: Option<&str>, name: &str) -> Option<&'static str> {
+    let list: &[Hint] = match base {
+        Some("me") => ME,
+        Some("hero") => HERO,
+        Some(t) => funcs_of(t)?,
+        None => {
+            return ME
+                .iter()
+                .chain(HERO)
+                .find(|f| f.name == name)
+                .map(|f| f.about);
+        }
+    };
+    list.iter().find(|f| f.name == name).map(|f| f.about)
 }
 
 /// Имена из сюжета проекта: на них ссылаются `story.talk("…")`, `quest.add("…")`.
@@ -879,6 +897,8 @@ pub(crate) fn hover(text: &str, at: usize) -> Option<String> {
                 "story" => "story: сюжет — разговоры и переменные мира (story.talk, story.get…)",
                 "quest" => "quest: задания (quest.start, quest.add, quest.state…)",
                 "npc" => "npc: память и отношения персонажей (npc.remember, npc.knows…)",
+                "scene" => "scene: предметы уровня — найти, открыть, показать, толкнуть, звук… (scene.find, scene.open…)",
+                "input" => "input: действия игрока (input.held, input.pressed); только в 2D",
                 "data" => "data: таблицы данных игры из вкладки «Данные» (data.eda.yabloko.lechit), только читать",
                 _ => return None,
             }
@@ -1299,6 +1319,42 @@ mod tests {
             hover("story.talk(x)", 7)
                 .unwrap()
                 .starts_with("story.talk(диалог): ")
+        );
+    }
+
+    /// `scene.` и `input.` подсказываются из каталога возможностей движка (ЛА.1),
+    /// опечатка в имени функции видна до игры.
+    #[test]
+    fn scene_functions_come_from_the_catalog() {
+        let t = "scene.";
+        let items = complete(t, t.len()).unwrap().2;
+        assert!(items.contains(&"open".to_owned()) && items.contains(&"ray".to_owned()));
+        assert_eq!(items.len(), funcs_of("scene").unwrap().len());
+        let t = "scene.open(\"дверь\")";
+        assert!(
+            hover(t, 7)
+                .unwrap()
+                .starts_with("scene.open(дверь): открыть дверь")
+        );
+        assert_eq!(
+            about_of(Some("scene"), "get"),
+            Some("значение свойства или nil")
+        );
+        assert_eq!(
+            about_of(Some("story"), "get"),
+            Some("значение переменной мира")
+        );
+        let w = warnings("scene.shwo(\"шипы\")\ninput.hld(\"прыжок\")");
+        let texts: Vec<&str> = w.iter().map(|w| w.text.as_str()).collect();
+        assert!(
+            texts.contains(&"У scene нет функции shwo. Может, show?"),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with("У input нет функции hld")),
+            "{texts:?}"
         );
     }
 }
