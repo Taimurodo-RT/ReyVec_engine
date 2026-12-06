@@ -140,7 +140,29 @@ impl RuiText {
         let ctrl_space = ui.ctx().memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space));
         let ctrl = ui.input(|i| i.modifiers.command);
+        // Подсказка после точки (И.14е3): стрелки выбирают, Enter или Tab вставляет —
+        // клавиши забираются до поля текста.
+        let mut hint_pick = false;
+        if let Some(q) = self.quick.as_mut()
+            && let Value::Hint(prefix, chosen) = &mut q.value
+            && ui.ctx().memory(|m| m.has_focus(id))
+        {
+            let n = super::quick_more::hints_for(prefix).len();
+            let none = egui::Modifiers::NONE;
+            ui.input_mut(|i| {
+                if i.consume_key(none, egui::Key::ArrowDown) {
+                    *chosen = (*chosen + 1).min(n.saturating_sub(1));
+                }
+                if i.consume_key(none, egui::Key::ArrowUp) {
+                    *chosen = chosen.saturating_sub(1);
+                }
+                if i.consume_key(none, egui::Key::Enter) || i.consume_key(none, egui::Key::Tab) {
+                    hint_pick = true;
+                }
+            });
+        }
         let mut open: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
+        let mut hint: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             scroll.show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -163,6 +185,23 @@ impl RuiText {
                         .layouter(&mut layouter)
                         .show(ui);
                     changed = out.response.changed();
+                    // Набрали точку после блока или модификатора — подсказка.
+                    if changed && let Some(c) = out.cursor_range {
+                        let ci = c.primary.index.0;
+                        let byte = self
+                            .text
+                            .char_indices()
+                            .nth(ci)
+                            .map_or(self.text.len(), |(b, _)| b);
+                        if let Some(r) = super::quick_more::hint_at(&self.text, byte) {
+                            let prefix = self.text[r.clone()].to_owned();
+                            let glyph = out
+                                .galley
+                                .pos_from_cursor(CCursor::new(ci))
+                                .translate(out.galley_pos.to_vec2());
+                            hint = Some((r, Value::Hint(prefix, 0), quick::below(glyph)));
+                        }
+                    }
                     let origin = out.galley_pos;
                     let at_char = |ci: usize| {
                         out.galley
@@ -262,6 +301,9 @@ impl RuiText {
             // Текст набрали руками: место значения могло уехать.
             self.quick = None;
         }
+        if let Some(h) = hint {
+            open = Some(h);
+        }
         if let Some((range, value, at)) = open {
             self.quick = Some(Quick {
                 range,
@@ -269,6 +311,9 @@ impl RuiText {
                 at,
                 opened: ui.ctx().cumulative_pass_nr(),
             });
+        }
+        if hint_pick {
+            self.insert_hint(ui);
         }
         self.quick_panel(ui);
         if self.edited.is_some() {
@@ -322,6 +367,7 @@ impl RuiText {
         match q.show(ui) {
             Did::Nothing => {}
             Did::Close => self.quick = None,
+            Did::Pick => self.insert_hint(ui),
             Did::Changed => {
                 let new = quick::write(&q.value);
                 self.text.replace_range(q.range.clone(), &new);
@@ -329,6 +375,36 @@ impl RuiText {
                 self.edited = Some(Instant::now());
             }
         }
+    }
+}
+
+impl RuiText {
+    /// Вставить выбранный в подсказке модификатор вместо набранного начала; курсор — в
+    /// его скобки.
+    fn insert_hint(&mut self, ui: &Ui) {
+        let Some(q) = self.quick.take() else {
+            return;
+        };
+        let Value::Hint(prefix, chosen) = &q.value else {
+            self.quick = Some(q);
+            return;
+        };
+        let Some((name, _)) = super::quick_more::hints_for(prefix).get(*chosen).copied() else {
+            return;
+        };
+        let (text, back) = super::quick_more::hint_insert(name);
+        if q.range.end > self.text.len() {
+            return;
+        }
+        self.text.replace_range(q.range.clone(), &text);
+        let at = self.text[..q.range.start].chars().count() + back;
+        let id = self.id();
+        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(CCursor::new(at))));
+        state.store(ui.ctx(), id);
+        self.edited = Some(Instant::now());
     }
 }
 

@@ -12,7 +12,8 @@
 //! (№8), `image` / `shape` / `frame` — плитки картинок `ui/images` (№7), `var` —
 //! переменные темы экрана (№10); `.class` — стили-классы файла и его стилей (№14).
 //! Панель шрифта (№6) не нужна: в `.rui` у `.font` только размер, шрифты — запасные
-//! из `ui/fonts`. Переводы, переходы, функции и подсказки после точки — И.14е3.
+//! из `ui/fonts`. Переводы, переходы, функции кнопок и подсказка после точки (И.14е3) —
+//! [`super::quick_more`].
 
 use std::ops::Range;
 
@@ -47,6 +48,38 @@ pub(crate) enum Value {
     Var(String, Vec<(String, String)>),
     /// `.class(a, b)` (№14): включённые классы и все стили-классы рядом.
     Class(Vec<String>, Vec<String>),
+    /// `open(Экран)` (№12): экран и все экраны файла.
+    Screen(String, Vec<String>),
+    /// Функция кнопки `имя()` (№13).
+    Func(Func),
+    /// `tr("ключ")` (№11): слова пишутся прямо в файлы языков, текст экрана не меняется.
+    Tr(Tr),
+    /// Подсказка после точки (№17): набранное начало и какая строка выбрана.
+    Hint(String, usize),
+}
+
+/// Функция кнопки и что есть рядом.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Func {
+    name: String,
+    /// Функции скриптов рядом: имя и файл.
+    choices: Vec<(String, std::path::PathBuf)>,
+    /// Имя новой функции, пока его набирают.
+    new_name: String,
+    /// Файл экрана: рядом с ним ищутся и пишутся скрипты.
+    screen: std::path::PathBuf,
+    note: Option<String>,
+}
+
+/// Ключ перевода и его слова на всех языках.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tr {
+    key: String,
+    /// Что в скобках `tr(…)` — пишется обратно как было.
+    inside: String,
+    /// Язык, файл и слово (`None` — перевода нет).
+    langs: Vec<(String, std::path::PathBuf, Option<String>)>,
+    note: Option<String>,
 }
 
 /// Цвет и как он написан в файле (пишется как был, пока его не трогали).
@@ -407,6 +440,20 @@ fn call_value(name: &str, inside: &str) -> Option<Value> {
                 ui_dir: None,
             }))
         }
+        "open" => {
+            let n = inside.trim();
+            (!n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                .then(|| Value::Screen(n.to_owned(), Vec::new()))
+        }
+        "tr" => {
+            let key = super::langs::tr_key(&format!("tr({inside})"))?;
+            Some(Value::Tr(Tr {
+                key,
+                inside: inside.trim().to_owned(),
+                langs: Vec::new(),
+                note: None,
+            }))
+        }
         "var" => {
             let n = inside.trim();
             (!n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
@@ -432,6 +479,19 @@ pub(crate) fn value_at(text: &str, at: usize) -> Option<(Range<usize>, Value)> {
         let lead = text[inside.clone()].len() - text[inside.clone()].trim_start().len();
         let r = inside.start + lead..inside.start + lead + text[inside].trim().len();
         return Some((r, v));
+    }
+    if let Some(r) = super::quick_more::function_at(text, at) {
+        let name = text[r.clone()].to_owned();
+        return Some((
+            r,
+            Value::Func(Func {
+                name,
+                choices: Vec::new(),
+                new_name: String::new(),
+                screen: std::path::PathBuf::new(),
+                note: None,
+            }),
+        ));
     }
     token_at(text, at)
 }
@@ -499,6 +559,15 @@ pub(crate) fn write(v: &Value) -> String {
         },
         Value::Var(name, _) => name.clone(),
         Value::Class(names, _) => names.join(", "),
+        Value::Screen(n, _) => n.clone(),
+        Value::Func(f) => f.name.clone(),
+        Value::Tr(t) => t.inside.clone(),
+        Value::Hint(prefix, chosen) => super::quick_more::hints_for(prefix)
+            .get(*chosen)
+            .map_or_else(
+                || prefix.clone(),
+                |(n, _)| super::quick_more::hint_insert(n).0,
+            ),
     }
 }
 
@@ -552,6 +621,16 @@ pub(crate) fn fill(v: &mut Value, path: &std::path::Path, text: &str) {
                 .into_iter()
                 .map(|var| (var.name.clone(), src[var.value].to_owned()))
                 .collect();
+        }
+        Value::Screen(_, list) => *list = super::quick_more::screens_in(text),
+        Value::Func(f) => {
+            f.choices = super::quick_more::functions_near(dir);
+            f.screen = path.to_path_buf();
+        }
+        Value::Tr(t) => {
+            if let Some(ui) = ui_dir_of(path) {
+                t.langs = super::quick_more::tr_values(&ui, &t.key);
+            }
         }
         Value::Class(_, list) => {
             let (_, styles) = super::theme_table::head_of(text);
@@ -648,6 +727,8 @@ pub(crate) enum Did {
     Nothing,
     Changed,
     Close,
+    /// В подсказке выбрали строку: вставить модификатор.
+    Pick,
 }
 
 impl Quick {
@@ -655,6 +736,8 @@ impl Quick {
     pub(crate) fn show(&mut self, ui: &Ui) -> Did {
         let ctx = ui.ctx().clone();
         let mut changed = false;
+        // Подсказка: выбрали строку щелчком — вставить.
+        let mut pick = false;
         let mut close = false;
         let title = match &self.value {
             Value::Color(_) => "Быстрая панель: цвет",
@@ -671,6 +754,10 @@ impl Quick {
             Value::Picture(_) => "Быстрая панель: картинка",
             Value::Var(..) => "Быстрая панель: переменная темы",
             Value::Class(..) => "Быстрая панель: классы",
+            Value::Screen(..) => "Быстрая панель: переход",
+            Value::Func(_) => "Быстрая панель: функция кнопки",
+            Value::Tr(_) => "Быстрая панель: перевод",
+            Value::Hint(..) => "Подсказка: модификаторы",
         };
         let area = egui::Area::new(egui::Id::unique("rui-quick-panel"))
             .order(egui::Order::Foreground)
@@ -1065,6 +1152,150 @@ impl Quick {
                                 );
                             }
                         }
+                        Value::Screen(name, list) => {
+                            for n in list.iter() {
+                                let on = n == name;
+                                if ui.selectable_label(on, n.as_str()).clicked() && !on {
+                                    *name = n.clone();
+                                    changed = true;
+                                }
+                            }
+                        }
+                        Value::Func(f) => {
+                            if f.choices.is_empty() {
+                                ui.label(
+                                    RichText::new("Рядом с экраном нет скриптов .luau")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            for (n, file) in f.choices.clone() {
+                                let on = n == f.name;
+                                let hint = file
+                                    .file_name()
+                                    .map(|x| x.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                if ui
+                                    .selectable_label(on, n.as_str())
+                                    .on_hover_text(hint)
+                                    .clicked()
+                                    && !on
+                                {
+                                    f.name = n;
+                                    changed = true;
+                                }
+                            }
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut f.new_name)
+                                        .hint_text("new_game")
+                                        .desired_width(140.0),
+                                );
+                                r.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::TextInput,
+                                        true,
+                                        "Имя новой функции",
+                                    )
+                                });
+                                let enter =
+                                    r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if ui.button("Новая функция").clicked() || enter {
+                                    let dir =
+                                        f.screen.parent().unwrap_or(std::path::Path::new("."));
+                                    let file = f
+                                        .screen
+                                        .file_name()
+                                        .map(|x| x.to_string_lossy().into_owned())
+                                        .unwrap_or_default();
+                                    let name = f.new_name.trim().to_owned();
+                                    match super::actions::add_function(dir, &file, &name) {
+                                        Ok(_) => {
+                                            f.choices = super::quick_more::functions_near(dir);
+                                            f.name = name;
+                                            f.new_name.clear();
+                                            f.note = None;
+                                            changed = true;
+                                        }
+                                        Err(e) => f.note = Some(e),
+                                    }
+                                }
+                            });
+                            if let Some(n) = &f.note {
+                                ui.label(RichText::new(n.as_str()).small().color(BAD));
+                            }
+                        }
+                        Value::Tr(t) => {
+                            ui.label(RichText::new(t.key.as_str()).monospace().color(TEXT_DIM));
+                            if t.langs.is_empty() {
+                                ui.label(
+                                    RichText::new("Нет папки ui/lang с языками")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            let key = t.key.clone();
+                            let mut note = None;
+                            egui::Grid::new("quick-tr").num_columns(2).show(ui, |ui| {
+                                for (code, file, word) in t.langs.iter_mut() {
+                                    let empty = word.as_deref().is_none_or(str::is_empty);
+                                    ui.label(RichText::new(code.as_str()).color(if empty {
+                                        BAD
+                                    } else {
+                                        TEXT
+                                    }));
+                                    let mut w = word.clone().unwrap_or_default();
+                                    let r = ui.add(
+                                        egui::TextEdit::singleline(&mut w)
+                                            .hint_text("нет перевода")
+                                            .desired_width(200.0),
+                                    );
+                                    let label = format!("Перевод {code}");
+                                    r.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::Role::TextInput,
+                                            true,
+                                            &label,
+                                        )
+                                    });
+                                    if r.changed() {
+                                        *word = Some(w.clone());
+                                    }
+                                    if r.lost_focus()
+                                        && let Err(e) = super::quick_more::write_tr(file, &key, &w)
+                                    {
+                                        note = Some(e);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                            if note.is_some() {
+                                t.note = note;
+                            }
+                            if let Some(n) = &t.note {
+                                ui.label(RichText::new(n.as_str()).small().color(BAD));
+                            }
+                        }
+                        Value::Hint(prefix, chosen) => {
+                            let list = super::quick_more::hints_for(prefix);
+                            let rows = super::quick_more::HINT_ROWS;
+                            let first = chosen.saturating_sub(rows - 1);
+                            for (i, (n, about)) in list.iter().enumerate().skip(first).take(rows) {
+                                let on = i == *chosen;
+                                ui.horizontal(|ui| {
+                                    let r = ui.selectable_label(
+                                        on,
+                                        RichText::new(format!(".{n}")).monospace(),
+                                    );
+                                    ui.label(RichText::new(*about).small().color(MUTED));
+                                    if r.clicked() {
+                                        *chosen = i;
+                                        pick = true;
+                                    }
+                                });
+                            }
+                        }
                     }
                     ui.add_space(GAP_S);
                     ui.label(
@@ -1087,6 +1318,8 @@ impl Quick {
         }
         if close {
             Did::Close
+        } else if pick {
+            Did::Pick
         } else if changed {
             Did::Changed
         } else {
@@ -1282,6 +1515,119 @@ mod tests {
         assert_eq!(list, ["big", "card"]);
         names.push("big".into());
         assert_eq!(write(&Value::Class(names, list)), "card, big");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn translation_screen_and_function_panels() {
+        let dir = std::env::temp_dir().join(format!("reyvec-quick-e3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/lang")).unwrap();
+        std::fs::write(
+            dir.join("ui/lang/ru.rlang"),
+            "(\n    name: \"Русский\",\n    texts: {\n        \"menu.play\": \"Играть\",\n    },\n)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/lang/en.ron"),
+            "(\n    name: \"English\",\n    texts: {\n    },\n)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/menu.luau"),
+            "function new_game()\nend\nlocal function hidden()\nend\n",
+        )
+        .unwrap();
+        let path = dir.join("ui/menu.rui");
+        let src = "screen Menu {\n    Button(tr(\"menu.play\")) { new_game() }\n    Button(\"b\") { open(Settings) }\n}\nscreen Settings { }\n";
+        let at = |s: &str| src.find(s).unwrap();
+        let open = |s: &str, k: usize| {
+            let (r, mut v) = value_at(src, at(s) + k).unwrap();
+            fill(&mut v, &path, src);
+            (&src[r], v)
+        };
+        // Перевод: все языки, недостающий — пустой; текст экрана не меняется.
+        let (t, v) = open("menu.play", 2);
+        assert_eq!(t, "\"menu.play\"");
+        assert_eq!(write(&v), "\"menu.play\"");
+        let Value::Tr(tr) = v else { panic!() };
+        let words: Vec<_> = tr
+            .langs
+            .iter()
+            .map(|(c, _, w)| (c.as_str(), w.clone()))
+            .collect();
+        assert_eq!(words, [("ru", Some("Играть".into())), ("en", None)]);
+        super::super::quick_more::write_tr(&tr.langs[1].1, "menu.play", "Play").unwrap();
+        let en = std::fs::read_to_string(dir.join("ui/lang/en.ron")).unwrap();
+        assert!(en.contains("\"menu.play\": \"Play\""), "{en}");
+        // Переход: экраны файла.
+        let (t, v) = open("Settings)", 2);
+        assert_eq!(t, "Settings");
+        assert_eq!(
+            v,
+            Value::Screen("Settings".into(), vec!["Menu".into(), "Settings".into()])
+        );
+        // Функция кнопки: функции скриптов рядом.
+        let (t, v) = open("new_game", 3);
+        assert_eq!(t, "new_game");
+        let Value::Func(f) = v else { panic!() };
+        let names: Vec<_> = f.choices.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["new_game", "hidden"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hint_after_a_dot_inserts_a_modifier() {
+        use crate::editor::mouse_build::Bot;
+        use egui::{Event, Key, Modifiers};
+        let dir = std::env::temp_dir().join(format!("reyvec-quick-hint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hint.rui"),
+            "screen HintScreen {\n    Text(\"x\").background(#FF8800)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Открыть");
+        bot.click("HintScreen");
+        bot.click("Текстовый");
+        // Курсор — в конец строки с текстом: щелчок правее последней буквы.
+        let sw = bot.find("Цвет #FF8800").rect;
+        bot.click_at(pos2(sw.right() + 300.0, sw.center().y));
+        bot.frame(vec![Event::Text(".pa".into())]);
+        bot.settle();
+        bot.find("Подсказка: модификаторы");
+        bot.find(".padding");
+        let key = |bot: &mut Bot, k: Key| {
+            bot.frame(vec![Event::Key {
+                key: k,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            bot.settle();
+        };
+        key(&mut bot, Key::Enter);
+        let t = bot.ui.ui_screens().text.as_ref().unwrap();
+        assert!(
+            t.text
+                .contains("Text(\"x\").background(#FF8800).padding()\n"),
+            "{}",
+            t.text
+        );
+        assert!(t.quick.is_none());
+        // Курсор в скобках: набранное число встаёт туда.
+        bot.frame(vec![Event::Text("12".into())]);
+        bot.settle();
+        let t = bot.ui.ui_screens().text.as_ref().unwrap();
+        assert!(t.text.contains(".padding(12)\n"), "{}", t.text);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

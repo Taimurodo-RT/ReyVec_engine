@@ -62,6 +62,7 @@ mod live;
 mod logic;
 mod panels;
 mod quick;
+mod quick_more;
 mod sample;
 mod shots;
 mod style;
