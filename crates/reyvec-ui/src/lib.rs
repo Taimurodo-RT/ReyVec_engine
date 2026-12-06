@@ -861,6 +861,7 @@ impl UiScreen {
             }
             styles.add_rules(&part.styles, &file);
             styles.add_animations(&part.animations);
+            styles.add_defaults(&part.vars);
         }
         // Темы и стили самого экрана — последними: при равенстве они сильнее.
         for t in &doc.themes {
@@ -874,6 +875,7 @@ impl UiScreen {
         }
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
+        styles.add_defaults(&doc.vars);
         let mut ui = Self {
             decls: doc.screens,
             styles,
@@ -4368,6 +4370,54 @@ mod tests {
             panic!("ждали текст")
         };
         assert_eq!(t.size, model::DEFAULT_FONT);
+    }
+
+    /// Переменные по умолчанию `vars { }` (раунд 6): файл стилей несёт свои цвета и
+    /// работает с любой темой; переменная темы сильнее.
+    #[test]
+    fn file_vars_fill_what_the_theme_lacks() {
+        let styles = "vars {\n    stamina = #7FD36B\n    bar = var(stamina)\n    pad = var(gap) * 2\n}\nstyle Rect { .background(var(bar)) .padding(var(pad)) }\n";
+        let bg = |ui: &UiScreen| {
+            let c = el(ui, &[0]).look.background.unwrap().to_srgb_array();
+            c.map(|v| (v * 255.0).round() as u8)
+        };
+        // Системная тема ничего не знает о выносливости — берётся из vars.
+        let ui = with_files(
+            r#"head { theme("system:forge") styles("s") } screen S { Rect() }"#,
+            &[("s", styles)],
+        )
+        .unwrap();
+        assert_eq!(bg(&ui)[..3], [0x7F, 0xD3, 0x6B]);
+        assert_eq!(
+            el(&ui, &[0]).placement.padding[0],
+            28.0,
+            "vars видят переменные темы"
+        );
+        // Тема со своей переменной сильнее.
+        let ui = with_files(
+            r#"head { theme("t") styles("s") } screen S { Rect() }"#,
+            &[
+                ("t", "theme T { stamina = #010203 gap = 5 }"),
+                ("s", styles),
+            ],
+        )
+        .unwrap();
+        assert_eq!(bg(&ui)[..3], [1, 2, 3]);
+        assert_eq!(el(&ui, &[0]).placement.padding[0], 10.0);
+        // Без темы — тоже работают; нет нигде — прежняя ошибка.
+        let ui = UiScreen::parse("vars { c = #102030 }\nscreen S { Rect().background(var(c)) }")
+            .unwrap();
+        assert_eq!(bg(&ui)[..3], [0x10, 0x20, 0x30]);
+        let e = UiScreen::parse("vars { c = #102030 }\nscreen S { Rect().background(var(d)) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("нет переменной «d»"), "{e}");
+        let e = UiScreen::parse("vars { c = 1 c = 2 }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("уже есть"), "{e}");
     }
 
     #[test]

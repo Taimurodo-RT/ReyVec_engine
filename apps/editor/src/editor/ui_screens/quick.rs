@@ -295,9 +295,7 @@ fn call_at(text: &str, at: usize) -> Option<(&str, Range<usize>, bool)> {
             _ => {}
         }
     };
-    let name_start = text[..open]
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .map_or(0, |n| n + 1);
+    let name_start = word_start(text, open);
     if name_start == 0 || name_start == open {
         return None;
     }
@@ -318,6 +316,17 @@ fn call_at(text: &str, at: usize) -> Option<(&str, Range<usize>, bool)> {
         None
     })?;
     (close != usize::MAX).then(|| (&text[name_start..open], open + 1..close, dotted))
+}
+
+/// Начало слова (буквы a–z, цифры, `_`), которое кончается на байте `at`: сразу за
+/// последним знаком не из слова. Знак может быть русской буквой в два байта — поэтому
+/// не `+ 1`, а его длина (иначе срез попадёт в середину буквы).
+pub(super) fn word_start(text: &str, at: usize) -> usize {
+    text[..at]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_'))
+        .map_or(0, |(i, c)| i + c.len_utf8())
 }
 
 /// Части в скобках через запятую (без вложенных скобок): имя (`x:`) и значение.

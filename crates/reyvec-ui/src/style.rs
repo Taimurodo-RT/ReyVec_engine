@@ -66,6 +66,10 @@ pub struct StyleSet {
     pub animations: Vec<AnimationDecl>,
     /// Включённая тема: её базовые стили действуют, остальных тем — нет.
     pub active: Option<usize>,
+    /// Переменные по умолчанию из `vars { }` всех файлов (раунд 6): слабее темы —
+    /// берутся, только если у включённой темы такой нет. У одинаковых имён действует
+    /// записанная позже.
+    pub defaults: Vec<(String, crate::syntax::Value, Pos)>,
 }
 
 impl StyleSet {
@@ -161,15 +165,38 @@ impl StyleSet {
         self.themes.iter().map(|t| t.name.as_str())
     }
 
-    /// Переменные темы `theme` (номер в [`Self::themes`]), посчитанные до значений.
+    /// Добавляет переменные по умолчанию файла (`vars { }`).
+    pub fn add_defaults(&mut self, vars: &[(String, crate::syntax::Value, Pos)]) {
+        for v in vars {
+            self.defaults.retain(|(n, ..)| *n != v.0);
+            self.defaults.push(v.clone());
+        }
+    }
+
+    /// Переменные темы `theme` (номер в [`Self::themes`]), посчитанные до значений;
+    /// чего у темы нет — из `vars { }` файлов.
     pub fn theme_vars(&self, theme: Option<usize>) -> Result<Vars, UiError> {
-        let Some(t) = theme.and_then(|i| self.themes.get(i)) else {
+        let t = theme.and_then(|i| self.themes.get(i));
+        if t.is_none() && self.defaults.is_empty() {
             return Ok(Vars::default());
+        }
+        // Одна тема из своих переменных и недостающих из vars { }: переменные
+        // по умолчанию могут ссылаться на переменные темы и наоборот.
+        let mut all = ThemeDecl {
+            name: t.map_or_else(|| "по умолчанию".to_owned(), |t| t.name.clone()),
+            vars: t.map(|t| t.vars.clone()).unwrap_or_default(),
+            styles: Vec::new(),
+            pos: t.map_or(Pos::default(), |t| t.pos),
         };
+        for d in &self.defaults {
+            if !all.vars.iter().any(|(n, ..)| *n == d.0) {
+                all.vars.push(d.clone());
+            }
+        }
         let mut done: HashMap<String, Value> = HashMap::new();
-        for (name, ..) in &t.vars {
+        for (name, ..) in &all.vars {
             let mut stack = Vec::new();
-            theme_var(t, name, &mut done, &mut stack)?;
+            theme_var(&all, name, &mut done, &mut stack)?;
         }
         Ok(Vars(Rc::new(done)))
     }

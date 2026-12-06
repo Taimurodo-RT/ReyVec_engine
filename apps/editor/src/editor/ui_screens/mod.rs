@@ -495,6 +495,30 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Значок «записано / не записано» на вкладке (Роман, 2026-12-06).
+    #[test]
+    fn tab_shows_whether_the_file_is_written() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-saved-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        let path = ui_dir.join("main.rui");
+        std::fs::write(&path, "screen Main { Text(\"a\") }\n").unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        assert_eq!(s.saved(&path), view::Saved::Yes, "нечего писать");
+        s.text = text::RuiText::open(&path).ok();
+        assert_eq!(s.saved(&path), view::Saved::Yes);
+        s.text.as_mut().unwrap().text.push_str("// ещё\n");
+        assert_eq!(
+            s.saved(&path),
+            view::Saved::Pending,
+            "набрано, но не записано"
+        );
+        s.text.as_mut().unwrap().error = Some((1, "ошибка".into()));
+        assert_eq!(s.saved(&path), view::Saved::Error, "с ошибкой не пишется");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn project() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
