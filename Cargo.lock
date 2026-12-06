@@ -3742,6 +3742,7 @@ dependencies = [
  "png",
  "resvg",
  "reyvec-files",
+ "reyvec-icons",
  "reyvec-text",
  "reyvec-vector",
  "ron",

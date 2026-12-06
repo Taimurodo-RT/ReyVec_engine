@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 reyvec-files.workspace = true
+reyvec-icons.workspace = true
 reyvec-text.workspace = true
 reyvec-vector.workspace = true
 png.workspace = true

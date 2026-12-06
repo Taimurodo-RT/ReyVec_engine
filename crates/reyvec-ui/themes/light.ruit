@@ -22,10 +22,13 @@ theme Light {
     gap          = 14
     gap_big      = var(gap) * 2
     font         = 24          // размер букв экрана
+    icon_weight  = 2           // толщина линий значков Icon (Lucide — 2)
 
     // Цвет (text) и размер букв (font) экрана — из переменных выше; текст наследует их
     // от окна или кнопки, поэтому у Text своих нет.
     style Text { }
+    // Значок, как текст, берёт цвет и размер букв от окна или кнопки.
+    style Icon { }
     style Column { .spacing(var(gap)) }
     style Row { .spacing(var(gap)) }
     style Grid { .spacing(var(gap)) }
