@@ -382,6 +382,12 @@ pub struct Dialog {
     /// Кто участвует (для поиска «все диалоги кузнеца»).
     #[serde(default)]
     pub with: Vec<String>,
+    /// Что происходит в сцене, одной строкой (доска глав, Сю.27). Игра не читает.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// Где идёт сцена: имя места в коде (`kuznya`). Пусто — не важно.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place: String,
     /// Первая карточка. Пусто — первая в списке.
     #[serde(default)]
     pub start: String,

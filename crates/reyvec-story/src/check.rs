@@ -103,6 +103,21 @@ pub fn check(story: &mut Story) -> Vec<Problem> {
 
 /// Распорядок и разговоры персонажей (Сю.12).
 fn check_life(story: &mut Story, out: &mut Vec<Problem>) {
+    // Место сцены (доска глав, Сю.27) — из мест сюжета.
+    for d in story.dialogs.values() {
+        if !d.place.is_empty() && !story.locations.contains_key(&d.place) {
+            let file = story
+                .files
+                .get(&format!("d:{}", d.id))
+                .cloned()
+                .unwrap_or_default();
+            out.push(Problem::warning(
+                &file,
+                "",
+                format!("сцена идёт в месте «{}», а такого места нет", d.place),
+            ));
+        }
+    }
     let state = story.new_state();
     let chars: Vec<_> = story.characters.values().cloned().collect();
     for c in chars {
@@ -924,6 +939,16 @@ mod deep_tests {
                 .any(|d| d.place == "kuznica")
         );
         assert!(s.pages["Кузня"].contains("[[kuznica]]"));
+        // Место сцены в диалогах тоже переименовано (доска глав, Сю.27).
+        assert!(r.dialogs.contains(&"kuznec.privet".to_string()));
+        assert_eq!(s.dialogs["kuznec.privet"].place, "kuznica");
         assert!(check(&mut s).is_empty());
+        // Сцена в неизвестном месте — предупреждение.
+        s.dialogs.get_mut("kuznec.privet").unwrap().place = "lavka".into();
+        let p = check(&mut s);
+        assert!(
+            p.len() == 1 && p[0].warning && p[0].text.contains("lavka"),
+            "{p:?}"
+        );
     }
 }

@@ -951,9 +951,9 @@ mod tests {
                 frame(&mut ui);
             }
         }
-        ui.map_open = true;
+        ui.wide = super::super::Wide::Map;
         frame(&mut ui);
-        ui.map_open = false;
+        ui.wide = super::super::Wide::Off;
         // К заголовку из «Структуры» — в виде чтения.
         ui.page.reading = false;
         ui.scroll_to = Some("Утро".into());

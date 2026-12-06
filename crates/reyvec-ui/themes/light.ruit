@@ -1,0 +1,77 @@
+// Системная тема «light» (И.14г): светлая, бумага и синий.
+// Подключается в head экрана: theme("system:light"). Тема — это переменные и базовые
+// стили всех видов блоков: экран берёт отсюда всё, что не задал сам. Файл стилей
+// (styles(...)) и стили экрана правят их поверх, модификатор у блока — сильнее всех.
+// Своя тема проекта может начаться с копии этой.
+
+theme Light {
+    panel        = #FFFFFFF2   // фон окна
+    panel_low    = #EEF1F6F2   // низ окна
+    shadow       = #1A22303A   // тень под окном
+    glow         = #2F6FEB33   // свечение под мышью
+    button       = #E6EAF0     // фон кнопки и дорожки ползунка
+    button_hover = #D8DEE8
+    button_down  = #C9D1DE
+    line         = #1A22301F   // тонкая рамка
+    accent       = #2F6FEB     // главный цвет
+    text         = #1B2230
+    muted        = #5E6A7E
+    danger       = #D93036
+    field        = #FFFFFF     // фон поля ввода
+    radius       = 8
+    gap          = 14
+    gap_big      = var(gap) * 2
+    font         = 24          // размер букв экрана
+
+    // Цвет (text) и размер букв (font) экрана — из переменных выше; текст наследует их
+    // от окна или кнопки, поэтому у Text своих нет.
+    style Text { }
+    style Column { .spacing(var(gap)) }
+    style Row { .spacing(var(gap)) }
+    style Grid { .spacing(var(gap)) }
+    style Stack { }
+    style Scroll { .spacing(var(gap)) }
+    style Rect { .background(var(button)) .radius(var(radius)) }
+    style Spacer { }
+    style Button {
+        .padding(12, var(gap_big))
+        .background(var(button))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .font(var(font))
+        .color(var(text))
+        .transition(0.12)
+        .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
+        .pressed  { .background(var(button_down)) }
+        .focus    { .border(var(accent), 2) }
+        .disabled { .opacity(0.4) }
+    }
+    style Bar { .height(12) .background(var(button)) .fill(var(accent)) .radius(6) }
+    style Slider {
+        .background(var(button))
+        .fill(var(accent))
+        .radius(4)
+        .hover { .knob(var(accent)) }
+        .focus { .knob(var(accent)) }
+        .disabled { .opacity(0.4) }
+    }
+    style Toggle {
+        .background(var(button))
+        .fill(var(accent))
+        .radius(14)
+        .transition(value, 0.15)
+        .focus { .border(var(accent), 2) }
+        .disabled { .opacity(0.4) }
+    }
+    style TextField {
+        .padding(8, 12)
+        .background(var(field))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .font(var(font))
+        .color(var(text))
+        .hover { .border(var(accent), 1) }
+        .focus { .border(var(accent), 2) }
+        .disabled { .opacity(0.4) }
+    }
+}

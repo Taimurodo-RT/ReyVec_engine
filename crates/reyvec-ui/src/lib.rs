@@ -698,10 +698,35 @@ impl UiScreen {
                     message: format!("«{}» уже подключён выше", inc.path),
                 });
             }
-            let text = read(&inc.path).map_err(|message| UiError::Meaning {
-                pos: inc.pos,
-                message: format!("{}: {message}", file),
-            })?;
+            // Системная тема (И.14г) — внутри движка, а не файлом проекта.
+            let text = match inc.path.strip_prefix(SYSTEM) {
+                Some(name) => {
+                    if inc.kind != syntax::IncludeKind::Theme {
+                        return Err(UiError::Meaning {
+                            pos: inc.pos,
+                            message: "«system:…» — системные темы, их подключают через theme(...)"
+                                .into(),
+                        });
+                    }
+                    system_theme(name)
+                        .ok_or_else(|| UiError::Meaning {
+                            pos: inc.pos,
+                            message: format!(
+                                "нет системной темы «{name}». Есть: {}",
+                                SYSTEM_THEMES
+                                    .iter()
+                                    .map(|(n, _)| format!("system:{n}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        })?
+                        .to_owned()
+                }
+                None => read(&inc.path).map_err(|message| UiError::Meaning {
+                    pos: inc.pos,
+                    message: format!("{}: {message}", file),
+                })?,
+            };
             let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
             names.push(file.clone());
             let part = syntax::parse_file(&text, id)?;
@@ -740,7 +765,7 @@ impl UiScreen {
                         message: format!("тема «{}» уже есть в другом подключённом файле", t.name),
                     });
                 }
-                styles.themes.push(t);
+                styles.add_theme(t, &file);
             }
             styles.add_rules(&part.styles, &file);
             styles.add_animations(&part.animations);
@@ -753,7 +778,7 @@ impl UiScreen {
                     message: format!("тема «{}» уже есть в подключённом файле", t.name),
                 });
             }
-            styles.themes.push(t.clone());
+            styles.add_theme(t.clone(), &names[0]);
         }
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
@@ -815,6 +840,8 @@ impl UiScreen {
     /// Строит экраны с темой `theme`. При ошибке прежние экраны остаются.
     fn rebuild(&mut self, theme: Option<usize>) -> Result<(), UiError> {
         let vars = self.styles.theme_vars(theme)?;
+        // Базовые стили действуют только у включённой темы (И.14г).
+        let was = std::mem::replace(&mut self.styles.active, theme);
         let names: Vec<String> = self.decls.iter().map(|d| d.name.clone()).collect();
         let screens = self
             .decls
@@ -830,7 +857,8 @@ impl UiScreen {
                     &self.env.data,
                 )
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .inspect_err(|_| self.styles.active = was)?;
         // Шрифты и готовые буквы атласа прежней сборки остаются: подготовка букв —
         // самое долгое в сборке, а после правки или смены языка буквы почти те же.
         let mut text = std::mem::take(&mut self.text);
@@ -1812,8 +1840,8 @@ impl UiScreen {
         // Модификаторы проверены при сборке; ошибка бывает только от данных игры.
         let done = model::restyle(
             &mut screen.root,
-            model::DEFAULT_FONT,
-            Color::WHITE,
+            screen.base_font,
+            screen.base_color,
             0,
             &self.env,
         );
@@ -3189,12 +3217,47 @@ fn read_error(written: &str, on_disk: &Path, e: &std::io::Error) -> String {
     }
 }
 
+/// Приставка системных тем в `head`: `theme("system:forge")` (И.14г).
+pub const SYSTEM: &str = "system:";
+
+/// Системные темы: имя и текст. Каждая задаёт переменные и базовые стили всех видов
+/// блоков; тема проекта может взять любую за образец.
+pub const SYSTEM_THEMES: &[(&str, &str)] = &[
+    ("forge", include_str!("../themes/forge.ruit")),
+    ("light", include_str!("../themes/light.ruit")),
+];
+
+/// Текст системной темы по имени (без приставки `system:`).
+pub fn system_theme(name: &str) -> Option<&'static str> {
+    SYSTEM_THEMES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, t)| *t)
+}
+
+/// Расширения файлов интерфейса (И.14г): экраны `.rui`, темы `.ruit`, стили `.ruis`.
+/// Старые темы и стили в `.rui` читаются, как раньше.
+pub const EXTENSIONS: [&str; 3] = ["rui", "ruit", "ruis"];
+
+/// Путь из `head` к файлу: с расширением — как есть, без него — первый, что есть на
+/// диске, из `.ruit`, `.ruis`, `.rui` (нет ни одного — `.rui`, ошибку скажет чтение).
 fn rui_path(dir: &Path, path: &str) -> PathBuf {
-    reyvec_files::path_of(Some(dir), &with_rui(path))
+    if has_ext(path) {
+        return reyvec_files::path_of(Some(dir), path);
+    }
+    ["ruit", "ruis"]
+        .iter()
+        .map(|e| reyvec_files::path_of(Some(dir), &format!("{path}.{e}")))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| reyvec_files::path_of(Some(dir), &format!("{path}.rui")))
+}
+
+fn has_ext(path: &str) -> bool {
+    EXTENSIONS.iter().any(|e| path.ends_with(&format!(".{e}")))
 }
 
 fn with_rui(path: &str) -> String {
-    if path.ends_with(".rui") {
+    if has_ext(path) || path.starts_with(SYSTEM) {
         path.to_owned()
     } else {
         format!("{path}.rui")
@@ -4107,6 +4170,142 @@ mod tests {
             "{why}"
         );
         assert!(why.contains(".background ← у блока (строка 7)"), "{why}");
+    }
+
+    #[test]
+    fn theme_base_styles_sit_under_everything() {
+        // Системная тема: базовые стили всех видов блоков и буквы экрана.
+        let ui = with_files(
+            r#"head { theme("system:forge") }
+            screen S { Column { Button("Да") Rect().size(4) Text("т") } }"#,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(ui.theme(), Some("Forge"));
+        assert_eq!(bg(el(&ui, &[0, 0])), [0x26, 0x2B, 0x36]);
+        assert_eq!(el(&ui, &[0, 1]).look.radius, 10.0);
+        let Kind::Text(t) = &el(&ui, &[0, 2]).kind else {
+            panic!("ждали текст")
+        };
+        assert_eq!(t.size, 24.0);
+        assert!(
+            (t.color.r - Color::from_srgb8(0xE8, 0xEC, 0xF2).r).abs() < 1e-4,
+            "{:?} {:?}",
+            t.color,
+            Color::from_srgb8(0xE8, 0xEC, 0xF2)
+        );
+        // Файл стилей поверх: даже стиль вида сильнее класса из темы; модификатор у
+        // блока — сильнее всех.
+        let theme = r##"
+            theme Mine {
+                accent = #0000FF
+                style Rect { .background(var(accent)).radius(7) }
+                style Rect.big { .background(#050505) }
+            }
+            theme Other {
+                accent = #00FF00
+                style Rect { .radius(2) }
+            }
+        "##;
+        let mut ui = with_files(
+            r#"head { theme("t") styles("s") }
+            screen S { Rect().size(4) Rect().class(big).size(4) Rect().size(4).radius(1) Text("т") }"#,
+            &[("t", theme), ("s", "style Rect.big { .radius(3) } style Rect { .background(#020202) }")],
+        )
+        .unwrap();
+        assert_eq!(bg(el(&ui, &[0])), [2, 2, 2]);
+        assert_eq!(bg(el(&ui, &[1])), [2, 2, 2]);
+        assert_eq!(el(&ui, &[0]).look.radius, 7.0);
+        assert_eq!(el(&ui, &[1]).look.radius, 3.0);
+        assert_eq!(el(&ui, &[2]).look.radius, 1.0);
+        assert!(ui.explain().contains("тема Mine"), "{}", ui.explain());
+        // Другая тема — её базовые стили, прежние не действуют.
+        assert!(ui.set_theme("Other").unwrap());
+        assert_eq!(el(&ui, &[0]).look.radius, 2.0);
+        // У темы без переменных font/text буквы экрана обычные.
+        let Kind::Text(t) = &el(&ui, &[3]).kind else {
+            panic!("ждали текст")
+        };
+        assert_eq!(t.size, model::DEFAULT_FONT);
+    }
+
+    #[test]
+    fn system_themes_cover_every_block_kind() {
+        for (name, text) in SYSTEM_THEMES {
+            let doc = syntax::parse_file(text, 0).unwrap();
+            assert_eq!(doc.themes.len(), 1, "{name}");
+            let t = &doc.themes[0];
+            for kind in model::KINDS {
+                assert!(
+                    t.styles
+                        .iter()
+                        .any(|r| r.selector.kind.as_deref() == Some(*kind)),
+                    "в теме {name} нет базового стиля {kind}"
+                );
+            }
+            // Тема собирается: экран со всеми видами блоков.
+            let ui = with_files(
+                &format!(
+                    r#"head {{ theme("system:{name}") }}
+                    screen S {{ Column {{ Text("a") Button("b") Bar(0.5)
+                        Slider($settings.v, from: 0, to: 1) Toggle($settings.on) TextField($settings.name)
+                        Rect().size(4) Spacer() }} }}"#
+                ),
+                &[],
+            );
+            assert!(ui.is_ok(), "{name}: {:?}", ui.err());
+        }
+        let e = with_files(
+            r#"head { theme("system:nope") } screen S { Text("a") }"#,
+            &[],
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(
+            e.contains("system:forge") && e.contains("system:light"),
+            "{e}"
+        );
+        let e = with_files(
+            r#"head { styles("system:forge") } screen S { Text("a") }"#,
+            &[],
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("theme(...)"), "{e}");
+    }
+
+    #[test]
+    fn theme_and_styles_files_have_own_extensions() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::create_dir_all(dir.join("styles")).unwrap();
+        std::fs::write(
+            dir.join("themes/t.ruit"),
+            "theme T { c = #030303 style Rect { .background(var(c)) } }",
+        )
+        .unwrap();
+        std::fs::write(dir.join("styles/s.ruis"), "style big { .radius(5) }").unwrap();
+        std::fs::write(dir.join("styles/old.rui"), "style old { .radius(6) }").unwrap();
+        std::fs::write(
+            dir.join("a.rui"),
+            r#"head { theme("themes/t") styles("styles/s") styles("styles/old.rui") }
+            screen S { Rect().size(4).class(big) Rect().size(4).class(old) }"#,
+        )
+        .unwrap();
+        let ui = UiScreen::load(&dir, "a.rui").unwrap();
+        assert_eq!(bg(el(&ui, &[0])), [3, 3, 3]);
+        assert_eq!(el(&ui, &[0]).look.radius, 5.0);
+        assert_eq!(el(&ui, &[1]).look.radius, 6.0);
+        let files: Vec<String> = ui
+            .files()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, ["a.rui", "t.ruit", "s.ruis", "old.rui"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
