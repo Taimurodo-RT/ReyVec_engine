@@ -29,6 +29,7 @@
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
+| Панели вокруг сцены (`egui_dock`): вкладку тащат в другую область; щелчок по открытой вкладке внизу сворачивает область и обратно; скрипт и «Консоль» открываются сами | `tab_moves_to_another_area_by_drag`, `bottom_tabs_open_and_fold_by_click`, `script_links_open_in_logic` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
 
 ## «Данные»

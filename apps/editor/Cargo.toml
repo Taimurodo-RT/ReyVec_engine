@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 egui.workspace = true
 egui-winit.workspace = true
+egui_dock.workspace = true
 glam.workspace = true
 # Конвертеры ассетов (Э.6): звук WAV, OGG Vorbis, MP3, FLAC; картинки PNG, JPEG и др.
 claxon = "0.4"
