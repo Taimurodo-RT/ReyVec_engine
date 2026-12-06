@@ -207,63 +207,8 @@ pub(crate) fn lock(v: &SharedView) -> std::sync::MutexGuard<'_, SceneView> {
     v.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Имена функций таблицы `scene` (подсказки редактора).
-pub const SCENE_FUNCS: &[(&str, &str)] = &[
-    (
-        "find",
-        "scene.find(\"имя\") — предмет { id, name, x, y } или nil",
-    ),
-    (
-        "tagged",
-        "scene.tagged(\"метка\") — список предметов с меткой",
-    ),
-    (
-        "get",
-        "scene.get(предмет, \"свойство\") — значение свойства или nil",
-    ),
-    (
-        "set",
-        "scene.set(предмет, \"свойство\", значение) — damage, burns, hidden, grab действуют сразу",
-    ),
-    ("open", "scene.open(дверь)"),
-    ("close", "scene.close(дверь)"),
-    ("toggle", "scene.toggle(дверь)"),
-    ("show", "scene.show(предмет)"),
-    ("hide", "scene.hide(предмет): не виден и не твёрдый"),
-    (
-        "push",
-        "scene.push(тело, vx, vy, vz) — толкнуть: добавить скорость (vz — в 3D, можно не писать)",
-    ),
-    (
-        "signal",
-        "scene.signal(предмет, \"имя\") — его скрипту on_signal(me, имя, от кого)",
-    ),
-    (
-        "spawn",
-        "scene.spawn(\"образец\", x, y, vx, vy) — новое тело образца с spawn в файле сцены; в 3D — scene.spawn(\"образец\", x, y, z, vx, vy, vz)",
-    ),
-    (
-        "sound",
-        "scene.sound(\"hit\", x, y, сила) — звук: step, pickup, jump, land, dash, swing, hit, hurt, puff, wood, metal, stone, rubber",
-    ),
-    (
-        "burst",
-        "scene.burst(\"wood\", x, y, сила, куда) — частицы тех же откликов (куда: -1, 0, 1)",
-    ),
-    ("shake", "scene.shake(размах, секунды) — тряска камеры"),
-    (
-        "dig",
-        "scene.dig(x, y, радиус) — выкопать круг земли (2D-сцена с earth); в 3D — scene.dig(x, y, z, радиус): яма шаром",
-    ),
-    (
-        "fill",
-        "scene.fill(x, y, радиус, \"earth\") — заполнить круг: earth, stone, sand; в 3D — scene.fill(x, y, z, радиус): насыпь шаром",
-    ),
-    (
-        "ray",
-        "scene.ray(x, y, dx, dy, длина) — луч: { x, y, nx, ny, dist, name, id } или nil; в 3D — scene.ray(x, y, z, dx, dy, dz, длина)",
-    ),
-];
+/// Функции таблицы `scene` (прежнее имя; описаны в каталоге, [`crate::catalog::SCENE`]).
+pub const SCENE_FUNCS: &[crate::catalog::Func] = crate::catalog::SCENE;
 
 fn err(lua: &Lua, text: String) -> mlua::Error {
     let _ = lua;
