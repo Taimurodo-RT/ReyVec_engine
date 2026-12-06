@@ -2158,6 +2158,15 @@ impl ApplicationHandler for Editor {
                     r.release_game_input();
                 }
             }
+            // Файлы из проводника Windows: пока их несут и после броска окно должно
+            // рисоваться (подсказка, новый файл в списке).
+            WindowEvent::HoveredFile(_)
+            | WindowEvent::HoveredFileCancelled
+            | WindowEvent::DroppedFile(_) => {
+                if let (false, Some(w)) = (self.minimized, &self.window) {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => self.cursor = Some(position),
             WindowEvent::CursorLeft { .. } => self.cursor = None,
             WindowEvent::MouseWheel { delta, .. }
@@ -2183,6 +2192,20 @@ impl ApplicationHandler for Editor {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Кадр за кадром держится просьбой перерисовать из конца `redraw`. Windows теряет
+        // такую просьбу, пока идёт перенос файлов из проводника, и окно замирало до
+        // сворачивания. Здесь цикл просит кадр каждый раз, когда событий больше нет.
+        if self.minimized || self.closing {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        event_loop.set_control_flow(ControlFlow::Poll);
+        if let Some(w) = &self.window {
+            w.request_redraw();
         }
     }
 }

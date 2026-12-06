@@ -178,6 +178,9 @@ struct Dragged(Vec<PathBuf>);
 
 /// Состояние проводника.
 pub(crate) struct Explorer {
+    /// Где нарисованы плитки и ряды в прошлом кадре (для тестов раскладки).
+    #[cfg(test)]
+    shown: Vec<(PathBuf, Rect)>,
     project: Option<PathBuf>,
     /// Открытая папка; сама папка проекта — корень «Проект».
     dir: PathBuf,
@@ -290,6 +293,8 @@ impl Explorer {
             desc: false,
             search: String::new(),
             renaming: None,
+            #[cfg(test)]
+            shown: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             creating: None,

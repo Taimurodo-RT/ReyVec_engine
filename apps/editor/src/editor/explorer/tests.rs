@@ -896,3 +896,64 @@ fn unused_assets_and_files_with_missing_links_are_found() {
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(names(&ex), ["room.ron"]);
 }
+
+/// Поле нового имени не сдвигает плитки: те, что после переименуемой, остаются на местах
+/// (раньше `ui.put` двигал раскладку, и хвост ряда съезжал вниз).
+#[test]
+fn rename_field_keeps_tiles_in_place() {
+    let files: Vec<(String, &str)> = (0..7)
+        .map(|i| (format!("assets/svg/f{i}.svg"), ""))
+        .collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let t = project(&refs);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    ex.go(t.0.join("assets/svg"));
+    for _ in 0..3 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    let before = ex.shown.clone();
+    assert_eq!(before.len(), 7);
+    let third = t.0.join("assets/svg/f3.svg");
+    ex.selected = vec![third.clone()];
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::F2, Modifiers::NONE)],
+    );
+    assert!(ex.renaming.is_some(), "F2 начало переименование");
+    for _ in 0..2 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    assert!(ex.renaming.is_some());
+    assert_eq!(ex.shown, before, "плитки на тех же местах");
+}
+
+/// Удаление предупреждает о ссылках по общему указателю, не обходя проект заново;
+/// ссылки изнутри удаляемой папки не считаются.
+#[test]
+fn delete_counts_outside_users_from_index() {
+    let t = project(&[
+        ("assets/pic.svg", "<svg/>"),
+        ("assets/kit/a.svg", "<svg/>"),
+        ("assets/kit/use.ron", "(pic: \"a.svg\")"),
+        (
+            "scenes/one.ron",
+            "(pic: \"../assets/pic.svg\", k: \"../assets/kit/a.svg\")",
+        ),
+        ("scenes/two.ron", "(pic: \"../assets/pic.svg\")"),
+    ]);
+    let mut n = 0;
+    for _ in 0..50 {
+        crate::editor::refs::rebuild_now(&t.0);
+        n = super::ops::refs_from_outside(&t.0, &[t.0.join("assets/pic.svg")]);
+        if n == 2 {
+            break;
+        }
+    }
+    assert_eq!(n, 2, "две сцены ссылаются на картинку");
+    let kit = super::ops::refs_from_outside(&t.0, &[t.0.join("assets/kit")]);
+    assert_eq!(kit, 1, "только сцена снаружи папки");
+}
