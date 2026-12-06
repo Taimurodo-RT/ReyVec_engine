@@ -202,8 +202,9 @@ impl Explorer {
         let Some(project) = self.project.clone() else {
             return;
         };
-        // Удалённое, на которое ссылаются сцены, сломает их: предупредить словами.
-        let used: usize = items.iter().map(|p| pf::used_in(&project, p).len()).sum();
+        // Удалённое, на которое ссылаются сцены, сломает их: предупредить словами. Из
+        // общего указателя ссылок: обход всего проекта здесь останавливал окно.
+        let used = refs_from_outside(&project, &items);
         match pf::trash(&project, &items) {
             Ok(done) => {
                 self.did(done);
@@ -364,4 +365,21 @@ impl Explorer {
             Err(e) => self.say(e, true),
         }
     }
+}
+
+/// Сколько файлов вне `items` ссылается на них (по готовому указателю ссылок; пока он
+/// собирается — 0, предупреждения нет).
+pub(super) fn refs_from_outside(project: &Path, items: &[PathBuf]) -> usize {
+    let Some(index) = crate::editor::refs::current(project) else {
+        return 0;
+    };
+    let mut files: Vec<PathBuf> = items
+        .iter()
+        .flat_map(|p| index.users_of(p))
+        .map(|u| u.file)
+        .filter(|f| !items.iter().any(|i| f == i || pf::inside(f, i)))
+        .collect();
+    files.sort();
+    files.dedup();
+    files.len()
 }

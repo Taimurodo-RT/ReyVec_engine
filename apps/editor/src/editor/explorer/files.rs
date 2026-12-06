@@ -157,6 +157,10 @@ impl Explorer {
                     });
                 }
             });
+        #[cfg(test)]
+        {
+            self.shown = rects.clone();
+        }
         if let Some((rect, keep)) = band {
             let p = ui.painter();
             p.rect_filled(rect, 2, SELECT.gamma_multiply(0.12));
@@ -201,7 +205,10 @@ impl Explorer {
             return;
         };
         let id = egui::Id::unique("explorer-rename");
-        let edit = ui.put(
+        // Своя дочерняя область поверх подписи: `ui.put` сдвинул бы раскладку плиток, и
+        // плитки после переименуемой съезжали на новый ряд.
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(*rect));
+        let edit = over.put(
             *rect,
             egui::TextEdit::singleline(text)
                 .id(id)

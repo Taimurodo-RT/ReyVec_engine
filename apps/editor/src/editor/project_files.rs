@@ -622,7 +622,7 @@ pub(crate) fn trash(project: &Path, items: &[PathBuf]) -> Result<Done, String> {
         }
         if let Ok(rel) = item.strip_prefix(project) {
             let rel = rel.to_string_lossy().replace('\\', "/");
-            let _ = crate::editor::disk::write(slot.join(FROM), rel);
+            let _ = crate::editor::disk::write_light(slot.join(FROM), rel);
         }
         gone.push((item.clone(), to));
     }
