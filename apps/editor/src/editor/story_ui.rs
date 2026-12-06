@@ -39,6 +39,7 @@ mod place;
 mod places_map;
 pub(crate) mod portrait;
 mod schema;
+mod split;
 mod summary;
 mod tree;
 mod undo;
@@ -338,6 +339,9 @@ pub(crate) struct StoryUi {
     notes_undo: undo::NoteUndo,
     /// Свободная заметка: вид, подсказка, набранный заголовок (Сю.14).
     page: page::PageView,
+    /// Вторая заметка справа (Сю.19) и её вид заметки (свой, чтобы не мешать основной).
+    split: Option<Item>,
+    split_page: page::PageView,
     /// Картинки портретов (Сю.17).
     portraits: portrait::Portraits,
     /// Следит за текстами свободных заметок (`.md`) в `story/`.
@@ -383,6 +387,8 @@ impl Default for StoryUi {
             graph: DialogGraph::default(),
             notes_undo: undo::NoteUndo::default(),
             page: page::PageView::default(),
+            split: None,
+            split_page: page::PageView::default(),
             portraits: portrait::Portraits::default(),
             watch_md: crate::editor::disk::FolderWatch::default(),
             now: 0.0,
@@ -1470,7 +1476,18 @@ impl StoryUi {
         );
         n.set_clip_rect(note);
         self.note_undo_keys(ui.ctx());
-        self.note(&mut n, now);
+        if let Some((left, right)) = self.split_rects(note) {
+            let mut n = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(left)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            n.set_clip_rect(left);
+            self.note(&mut n, now);
+            self.split_pane(ui, right, now);
+        } else {
+            self.note(&mut n, now);
+        }
         self.track_note(ui.ctx(), now);
         self.bottom_panel(ui, panel);
         ui.advance_cursor_after_rect(rest);
@@ -1621,6 +1638,13 @@ impl StoryUi {
                 self.edited(&item, now);
             }
         }
+        self.sheet(ui, &item, now, "story-note");
+    }
+
+    /// Заметка листом с прокруткой: персонаж, задание, переменные, перевод, заметка, место,
+    /// диалог «Сценарием». `salt` различает основную половину и правую (Сю.19).
+    fn sheet(&mut self, ui: &mut Ui, item: &Item, now: f64, salt: &str) {
+        let item = item.clone();
         let width = ui.available_width();
         // Лист персонажа шире обычной заметки: в нём две колонки карточек.
         let readable = if matches!(item, Item::Character(_)) {
@@ -1630,7 +1654,7 @@ impl StoryUi {
         };
         let pad = ((width - readable) / 2.0).max(GAP_XXL * 2.0);
         egui::ScrollArea::vertical()
-            .id_salt(("story-note", format!("{item:?}")))
+            .id_salt((salt, format!("{item:?}")))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 Frame::NONE
@@ -1962,6 +1986,7 @@ impl StoryUi {
         let mut x = bar.min.x + GAP_L;
         let mut close = None;
         let mut pick = None;
+        let mut beside = None;
         for (i, item) in self.tabs.iter().enumerate() {
             let title = item_title(&self.story, item);
             let font = FontId::proportional(FONT_BODY);
@@ -2014,6 +2039,18 @@ impl StoryUi {
             if r.middle_clicked() {
                 close = Some(i);
             }
+            if !on {
+                r.context_menu(|ui| {
+                    if ui
+                        .button("Открыть рядом")
+                        .on_hover_text("Справа от открытой заметки: две заметки сразу")
+                        .clicked()
+                    {
+                        beside = Some(item.clone());
+                        ui.close();
+                    }
+                });
+            }
             x += w + 2.0;
         }
         // «+» — открыть ещё одну заметку рядом, в новой вкладке.
@@ -2059,6 +2096,8 @@ impl StoryUi {
             self.close_tab(i);
         } else if let Some(i) = pick {
             self.active = i;
+        } else if let Some(item) = beside {
+            self.open_beside(item);
         }
     }
 

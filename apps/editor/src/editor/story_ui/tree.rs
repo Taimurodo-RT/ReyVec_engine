@@ -1,6 +1,6 @@
 //! Дерево «Сюжета»: меню правой кнопки, удаление с вопросом и «Избранное» (пожелания
 //! Романа). Правая кнопка по разделу — «Создать» элемент этого раздела; по элементу —
-//! «Открыть в новой вкладке», «В избранное», «Переименовать…», «Удалить…».
+//! «Открыть в новой вкладке», «Открыть рядом», «В избранное», «Переименовать…», «Удалить…».
 //!
 //! Избранное хранится в `story/izbrannoe.txt` (по строке на заметку: `d:имя`, `c:имя`,
 //! `q:имя`, `l:код`, `vars`). Это заметка редактора: игра её не читает.
@@ -95,6 +95,8 @@ fn paint_star(p: &egui::Painter, c: Pos2, r: f32, color: egui::Color32) {
 pub(super) enum TreeAction {
     Favorite(Item),
     OpenNew(Item),
+    /// Открыть справа от основной заметки (Сю.19).
+    OpenBeside(Item),
     Rename(reyvec_story::rename::Kind, String),
     Delete(Item),
     Create(Folder),
@@ -116,6 +118,7 @@ impl StoryUi {
             match a {
                 TreeAction::Favorite(item) => self.toggle_favorite(&item),
                 TreeAction::OpenNew(item) => self.open(item, true),
+                TreeAction::OpenBeside(item) => self.open_beside(item),
                 TreeAction::Rename(kind, id) => self.ask_rename(kind, &id),
                 TreeAction::Delete(item) => self.deleting = Some(item),
                 TreeAction::Create(f) => self.create(f),
@@ -214,6 +217,14 @@ impl StoryUi {
             ui.set_min_width(200.0);
             if ui.button("Открыть в новой вкладке").clicked() {
                 self.tree_todo.push(TreeAction::OpenNew(item.clone()));
+                ui.close();
+            }
+            if ui
+                .button("Открыть рядом")
+                .on_hover_text("Справа от открытой заметки: две заметки сразу")
+                .clicked()
+            {
+                self.tree_todo.push(TreeAction::OpenBeside(item.clone()));
                 ui.close();
             }
             let fav = if self.is_favorite(item) {
