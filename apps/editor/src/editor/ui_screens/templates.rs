@@ -291,7 +291,7 @@ impl UiScreens {
                     );
                     go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     go |= ui.button("Сохранить кусок").clicked();
-                    cancel = ui.small_button("✕").clicked();
+                    cancel = named_icon(ui, "x", SMALL_ICON, "Отмена", "", true).clicked();
                 });
             }
         }
