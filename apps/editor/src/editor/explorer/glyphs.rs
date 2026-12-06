@@ -49,10 +49,13 @@ pub(crate) enum Glyph {
     NewFile,
     /// Перенести сюда: стрелка вниз в лоток.
     Import,
+    #[allow(dead_code)] // «Интерфейс» перешёл на значки Lucide (И.14в, `icons.rs`)
     Down,
+    #[allow(dead_code)] // «Интерфейс» перешёл на значки Lucide (И.14в, `icons.rs`)
     Plus,
     Close,
     /// Настройки: шестерёнка.
+    #[allow(dead_code)] // «Интерфейс» перешёл на значки Lucide (И.14в, `icons.rs`)
     Gear,
 }
 

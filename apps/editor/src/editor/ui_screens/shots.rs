@@ -133,13 +133,5 @@ pub(super) fn shot_tile(ui: &mut Ui, shot: &Shot, on: bool) -> egui::Response {
 /// Значок файла в окне «Открыть».
 pub(super) fn paint_file(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
-    let p = ui.painter();
-    let page = Rect::from_center_size(r.center(), vec2(10.0, 13.0));
-    p.rect_stroke(page, 2, Stroke::new(1.3, TEXT_DIM), StrokeKind::Middle);
-    for y in [-2.0, 1.0, 4.0] {
-        p.line_segment(
-            [page.center() + vec2(-2.5, y), page.center() + vec2(2.5, y)],
-            Stroke::new(1.0, TEXT_DIM),
-        );
-    }
+    crate::editor::icons::paint_sized(ui.painter(), r.center(), 14.0, "file-code", TEXT_DIM);
 }

@@ -29,6 +29,7 @@ reyvec-physics = { path = "crates/reyvec-physics" }
 reyvec-audio = { path = "crates/reyvec-audio" }
 reyvec-script = { path = "crates/reyvec-script" }
 reyvec-ui = { path = "crates/reyvec-ui" }
+reyvec-icons = { path = "crates/reyvec-icons" }
 reyvec-story = { path = "crates/reyvec-story" }
 reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }

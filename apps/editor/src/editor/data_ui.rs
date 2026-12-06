@@ -6,9 +6,11 @@
 //! Правки сохраняются сами через секунду. Ctrl+Z / Ctrl+Y вне поля — шаг назад и вперёд
 //! (буквы одного поля подряд — один шаг).
 
+mod bulk;
 pub(super) mod cells;
 mod columns;
 mod files;
+mod formula;
 mod order;
 mod paste;
 
@@ -61,6 +63,8 @@ pub(crate) struct DataUi {
     sheet: order::SheetView,
     /// Сколько строк листа нарисовано в прошлом кадре (Д.8: только видимые).
     drawn: usize,
+    /// Полоса «Задать поле» для выбранных строк (Д.10).
+    bulk: bulk::Bulk,
     dirty: BTreeSet<String>,
     last_edit: f64,
     filter: String,
@@ -95,6 +99,8 @@ pub(super) struct StoryNames {
     /// Папка проекта и её файлы путями от неё (`files::scan`).
     pub project: Option<PathBuf>,
     pub files: Vec<String>,
+    /// Таблицы, строки и поля для ячеек «условие Luau» (Д.9): подсказки и опечатки.
+    pub data: super::luau_text::DataNames,
 }
 
 impl StoryNames {
@@ -118,6 +124,7 @@ impl StoryNames {
             vars: story.vars.keys().cloned().collect(),
             project: None,
             files: Vec::new(),
+            data: Default::default(),
         }
     }
 
@@ -160,6 +167,11 @@ fn story_problems(data: &Data, names: &StoryNames) -> Vec<Problem> {
                         &format!("{at}.{}", c.id),
                         format!("в сюжете нет имени «{t}»"),
                     ));
+                }
+                (Kind::Code, Some(Value::Text(t))) => {
+                    if let Some(p) = formula::problem(t, &names.data) {
+                        out.push(Problem::error(file, &format!("{at}.{}", c.id), p));
+                    }
                 }
                 (Kind::Asset, Some(Value::Text(t))) => {
                     if let Some(p) = files::problem(names.project.as_deref(), t) {
@@ -205,6 +217,7 @@ impl Default for DataUi {
             column: None,
             sheet: order::SheetView::default(),
             drawn: 0,
+            bulk: bulk::Bulk::default(),
             dirty: BTreeSet::new(),
             last_edit: 0.0,
             filter: String::new(),
@@ -244,6 +257,7 @@ impl DataUi {
         let (data, mut problems) = Data::load_dir(&dir);
         self.data = data;
         self.story = StoryNames::load(self.loaded_for.as_deref());
+        self.story.data = formula::names_of(&self.data);
         problems.extend(story_problems(&self.data, &self.story));
         self.problems = problems;
         self.dirty.clear();
@@ -647,6 +661,62 @@ impl DataUi {
         }
     }
 
+    /// Полоса правки выбранных строк (Д.10). `true` — таблица поменялась.
+    fn bulk_bar(&mut self, ui: &mut Ui, id: &str) -> bool {
+        // Строки, которых больше нет (удалили, переименовали), из выбора уходят.
+        let Some(t) = self.data.tables.get(id) else {
+            return false;
+        };
+        self.sheet.selected.retain(|r| t.row(r).is_some());
+        if self.sheet.selected.is_empty() {
+            return false;
+        }
+        let act = bulk::bar(
+            ui,
+            t,
+            &self.data,
+            &self.story,
+            self.sheet.selected.len(),
+            &mut self.bulk,
+        );
+        ui.add_space(GAP_S);
+        if ui.ctx().will_discard() {
+            return false;
+        }
+        let Some(t) = self.data.tables.get_mut(id) else {
+            return false;
+        };
+        match act {
+            Some(bulk::Action::Apply) => {
+                let Some(col) = self.bulk.column.clone() else {
+                    return false;
+                };
+                let n = bulk::apply(
+                    t,
+                    &self.sheet.selected,
+                    &col,
+                    self.bulk.op,
+                    self.bulk.value.get(&col),
+                );
+                self.out
+                    .push(DataOut::Log(GOOD, format!("Поле задано строкам: {n}")));
+                n > 0
+            }
+            Some(bulk::Action::Delete) => {
+                let before = t.rows.len();
+                t.rows.retain(|r| !self.sheet.selected.contains(&r.id));
+                self.sheet.selected.clear();
+                self.row = 0;
+                t.rows.len() != before
+            }
+            Some(bulk::Action::Clear) => {
+                self.sheet.selected.clear();
+                false
+            }
+            None => false,
+        }
+    }
+
     /// Видимые строки листа (с поиском и сортировкой) — в буфер текстом для Excel.
     fn copy_sheet(&mut self, ctx: &egui::Context) {
         let Some(t) = self.open.as_ref().and_then(|id| self.data.tables.get(id)) else {
@@ -707,6 +777,7 @@ impl DataUi {
         if now - self.story_at > 3.0 {
             self.story_at = now;
             self.story = StoryNames::load(self.loaded_for.as_deref());
+            self.story.data = formula::names_of(&self.data);
             if self.dirty.is_empty() {
                 self.recheck();
             }
@@ -1117,6 +1188,9 @@ impl DataUi {
             }
         });
         ui.add_space(GAP_M);
+        if self.view == View::Sheet {
+            changed |= self.bulk_bar(ui, &id);
+        }
         let mut renames = Vec::new();
         let out = match self.view {
             View::Sheet => cells::sheet(
@@ -1348,6 +1422,9 @@ fn table_label(before: &Table, after: &Table) -> String {
             Some(r) => format!("новая строка «{}»", r.id),
             None => "новая строка".into(),
         };
+    }
+    if after.rows.len() + 1 < before.rows.len() {
+        return format!("удаление строк: {}", before.rows.len() - after.rows.len());
     }
     if after.rows.len() < before.rows.len() {
         let gone = before
@@ -1789,6 +1866,55 @@ mod tests {
             "меньше всех лечит"
         );
         assert!(d.dirty.is_empty(), "без нажатий правок нет");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.10: с выбранными строками рисуется полоса «Задать поле», правка многих строк —
+    /// один шаг отмены с подписью, другая таблица снимает выбор.
+    #[test]
+    fn selected_rows_bar_and_bulk_labels() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        d.show("eda");
+        d.sheet.selected = ["yabloko", "hleb", "net_takoy"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        for op in [bulk::Op::Set, bulk::Op::Add] {
+            d.bulk.op = op;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                d.draw(ui);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(
+            d.sheet.selected.len(),
+            2,
+            "строки, которой нет, в выборе нет"
+        );
+        assert_eq!(d.bulk.column.as_deref(), Some("name"), "первый столбец");
+        let before = d.data.tables["eda"].clone();
+        let mut after = before.clone();
+        let n = bulk::apply(
+            &mut after,
+            &d.sheet.selected,
+            "lechit",
+            bulk::Op::Add,
+            Some(&Value::Number(2.0)),
+        );
+        assert_eq!(n, 2);
+        assert_eq!(table_label(&before, &after), "правка строк: 2");
+        after.rows.retain(|r| !d.sheet.selected.contains(&r.id));
+        assert_eq!(table_label(&before, &after), "удаление строк: 2");
+        d.show("predmety");
+        assert!(d.sheet.selected.is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

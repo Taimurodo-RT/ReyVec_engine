@@ -79,15 +79,14 @@ impl UiScreens {
                 ui.label(RichText::new(a).monospace().color(TEXT))
                     .on_hover_text(action_hint(a));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if named_icon(ui, Glyph::Close, SMALL_ICON, "Убрать действие", "", true)
-                        .clicked()
+                    if named_icon(ui, "x", SMALL_ICON, "Убрать действие", "", true).clicked()
                     {
                         list.remove(i);
                         change = Some(list.clone());
                     }
                     if named_icon(
                         ui,
-                        Glyph::Down,
+                        "arrow-down",
                         SMALL_ICON,
                         "Позже",
                         "",
@@ -98,7 +97,7 @@ impl UiScreens {
                         list.swap(i, i + 1);
                         change = Some(list.clone());
                     }
-                    if named_icon(ui, Glyph::Up, SMALL_ICON, "Раньше", "", i > 0).clicked() {
+                    if named_icon(ui, "arrow-up", SMALL_ICON, "Раньше", "", i > 0).clicked() {
                         list.swap(i, i - 1);
                         change = Some(list.clone());
                     }

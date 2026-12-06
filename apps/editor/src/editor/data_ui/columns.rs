@@ -12,7 +12,12 @@ use super::caption;
 use super::cells::id_field;
 
 /// Переименование столбца: путь по вложенным спискам до него, было, стало.
-type Rename = (Vec<String>, String, String);
+/// Что поменяли в столбце так, что надо поправить значения в строках: имя или вид
+/// (путь — вложенные списки, в которых лежит столбец).
+enum Change {
+    Rename(Vec<String>, String, String),
+    Kind(Vec<String>, String, Kind),
+}
 
 /// Панель столбцов. `true` — таблицу поменяли.
 pub(super) fn panel(
@@ -113,9 +118,12 @@ pub(super) fn panel(
         return true;
     }
     if !ui.ctx().will_discard() {
-        for (path, old, new) in renames {
+        for change in renames {
             for r in &mut t.rows {
-                rename_key(&mut r.values, &path, &old, &new);
+                match &change {
+                    Change::Rename(path, old, new) => rename_key(&mut r.values, path, old, new),
+                    Change::Kind(path, id, kind) => retype(&mut r.values, path, id, kind),
+                }
             }
             changed = true;
         }
@@ -138,6 +146,62 @@ fn rename_key(values: &mut BTreeMap<String, Value>, path: &[String], old: &str, 
                 }
             }
         }
+    }
+}
+
+/// Новый вид столбца (Д.10): значения переводятся, если это можно сделать без потерь
+/// смысла («12» → 12, 1 → да, 7 → «7»); что не переводится, остаётся как было и видно
+/// в «Проверке».
+fn retype(values: &mut BTreeMap<String, Value>, path: &[String], id: &str, kind: &Kind) {
+    match path.split_first() {
+        None => {
+            if let Some(v) = values.get_mut(id)
+                && let Some(new) = convert(v, kind)
+            {
+                *v = new;
+            }
+        }
+        Some((list, rest)) => {
+            if let Some(Value::List(items)) = values.get_mut(list) {
+                for item in items {
+                    retype(item, rest, id, kind);
+                }
+            }
+        }
+    }
+}
+
+/// Значение в новом виде, если перевод понятен.
+pub(super) fn convert(v: &Value, kind: &Kind) -> Option<Value> {
+    let number = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+    };
+    match (kind, v) {
+        (Kind::Int { .. }, Value::Number(n)) if n.fract() != 0.0 => Some(Value::Number(n.round())),
+        (Kind::Int { .. }, Value::Text(t)) => number(t).map(|n| Value::Number(n.round())),
+        (Kind::Float { .. }, Value::Text(t)) => number(t).map(Value::Number),
+        (Kind::Int { .. } | Kind::Float { .. }, Value::Bool(b)) => {
+            Some(Value::Number(if *b { 1.0 } else { 0.0 }))
+        }
+        (Kind::Bool, Value::Number(n)) => Some(Value::Bool(*n != 0.0)),
+        (Kind::Bool, Value::Text(t)) => match t.trim().to_lowercase().as_str() {
+            "да" | "true" | "1" | "истина" => Some(Value::Bool(true)),
+            "нет" | "false" | "0" | "ложь" | "" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        (Kind::Int { .. } | Kind::Float { .. } | Kind::Bool | Kind::List(_), _) => None,
+        (_, Value::Number(n)) => Some(Value::Text(if n.fract() == 0.0 {
+            format!("{}", *n as i64)
+        } else {
+            n.to_string()
+        })),
+        (_, Value::Bool(b)) => Some(Value::Text((if *b { "да" } else { "нет" }).into())),
+        _ => None,
     }
 }
 
@@ -188,7 +252,7 @@ fn column_editor(
     others: &[String],
     tables: &[String],
     path: &[String],
-    renames: &mut Vec<Rename>,
+    renames: &mut Vec<Change>,
     salt: Id,
     depth: usize,
 ) -> bool {
@@ -210,7 +274,7 @@ fn column_editor(
                 && !others.contains(&new)
                 && !ui.ctx().will_discard()
             {
-                renames.push((path.to_vec(), c.id.clone(), new.clone()));
+                renames.push(Change::Rename(path.to_vec(), c.id.clone(), new.clone()));
                 c.id = new;
                 changed = true;
             }
@@ -233,7 +297,10 @@ fn column_editor(
                         }
                     }
                 });
-            if let Some(k) = pick {
+            if let Some(k) = pick
+                && !ui.ctx().will_discard()
+            {
+                renames.push(Change::Kind(path.to_vec(), c.id.clone(), k.clone()));
                 c.kind = k;
                 changed = true;
             }
@@ -396,6 +463,49 @@ fn column_editor(
 mod tests {
     use super::*;
     use reyvec_data::Row;
+
+    /// Д.10: новый вид столбца переводит значения, что не переводится — остаётся.
+    #[test]
+    fn new_kind_converts_values() {
+        let int = Kind::Int {
+            min: None,
+            max: None,
+        };
+        let float = Kind::Float {
+            min: None,
+            max: None,
+        };
+        let t = |s: &str| Value::Text(s.into());
+        assert_eq!(convert(&t("12"), &int), Some(Value::Number(12.0)));
+        assert_eq!(convert(&t(" 2,5 "), &float), Some(Value::Number(2.5)));
+        assert_eq!(convert(&Value::Number(2.6), &int), Some(Value::Number(3.0)));
+        assert_eq!(convert(&t("яблоко"), &int), None, "не число — остаётся");
+        assert_eq!(
+            convert(&Value::Number(0.0), &Kind::Bool),
+            Some(Value::Bool(false))
+        );
+        assert_eq!(convert(&t("Да"), &Kind::Bool), Some(Value::Bool(true)));
+        assert_eq!(convert(&Value::Number(7.0), &Kind::Text), Some(t("7")));
+        assert_eq!(convert(&Value::Bool(true), &Kind::Color), Some(t("да")));
+        assert_eq!(
+            convert(&t("x"), &Kind::Text),
+            None,
+            "текст в текст — без правки"
+        );
+        let mut values = BTreeMap::from([(
+            "sostav".to_string(),
+            Value::List(vec![BTreeMap::from([("skolko".to_string(), t("3"))])]),
+        )]);
+        retype(&mut values, &["sostav".into()], "skolko", &int);
+        assert_eq!(
+            values["sostav"],
+            Value::List(vec![BTreeMap::from([(
+                "skolko".to_string(),
+                Value::Number(3.0)
+            )])]),
+            "и во вложенном списке"
+        );
+    }
 
     #[test]
     fn rename_key_inside_lists() {

@@ -325,67 +325,23 @@ pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: 
 }
 
 /// Значок вида блока по имени: `Button`, `Rect`, `Image`, `Column`, `Scroll`, `Row`,
-/// `Stack`, `Grid`, `Text`, `Spacer`, `Bar`.
+/// `Stack`, `Grid`, `Text`, `Spacer`, `Bar` — из Lucide (И.14в).
 pub(super) fn paint_shape(p: &egui::Painter, c: egui::Pos2, shape: &str, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    let v = |x: f32, y: f32| c + vec2(x, y);
-    let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(v(x0, y0), v(x1, y1));
-    match shape {
-        "Button" => {
-            p.rect_stroke(r(-7.0, -4.5, 7.0, 4.5), 3, s, StrokeKind::Middle);
-            p.line_segment([v(-3.0, 0.0), v(3.0, 0.0)], s);
-        }
-        "Rect" => {
-            p.rect_stroke(r(-6.0, -6.0, 6.0, 6.0), 2, s, StrokeKind::Middle);
-        }
-        "Image" => {
-            p.rect_stroke(r(-7.0, -5.5, 7.0, 5.5), 1, s, StrokeKind::Middle);
-            let pts = [
-                (-5.0, 3.5),
-                (-1.5, -0.5),
-                (1.0, 2.0),
-                (3.0, 0.0),
-                (5.0, 3.5),
-            ];
-            p.line(pts.iter().map(|&(x, y)| v(x, y)).collect(), s);
-        }
-        "Column" | "Scroll" => {
-            for y in [-4.0, 0.0, 4.0] {
-                p.rect_filled(r(-6.0, y - 1.2, 4.0, y + 1.2), 1, color);
-            }
-            if shape == "Scroll" {
-                p.line_segment([v(6.5, -5.5), v(6.5, 5.5)], s);
-            }
-        }
-        "Row" => {
-            for x in [-4.5, 0.0, 4.5] {
-                p.rect_filled(r(x - 1.2, -6.0, x + 1.2, 6.0), 1, color);
-            }
-        }
-        "Stack" => {
-            p.rect_stroke(r(-6.5, -6.5, 2.5, 2.5), 1, s, StrokeKind::Middle);
-            p.rect_filled(r(-2.5, -2.5, 6.5, 6.5), 1, color);
-        }
-        "Grid" => {
-            for (x, y) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
-                p.rect_filled(r(x, y, x + 5.0, y + 5.0), 1, color);
-            }
-        }
-        "Text" => {
-            p.line_segment([v(-5.5, -5.5), v(5.5, -5.5)], s);
-            p.line_segment([v(0.0, -5.5), v(0.0, 6.0)], s);
-        }
-        "Spacer" => {
-            p.line_segment([v(-6.0, 0.0), v(6.0, 0.0)], s);
-            p.line_segment([v(-6.0, -4.0), v(-6.0, 4.0)], s);
-            p.line_segment([v(6.0, -4.0), v(6.0, 4.0)], s);
-        }
-        "Bar" => {
-            p.rect_stroke(r(-7.0, -3.0, 7.0, 3.0), 2, s, StrokeKind::Middle);
-            p.rect_filled(r(-7.0, -3.0, 0.0, 3.0), 2, color);
-        }
-        _ => {}
-    }
+    let name = match shape {
+        "Button" => "rectangle-horizontal",
+        "Rect" => "square",
+        "Image" => "image",
+        "Column" => "rows-3",
+        "Scroll" => "gallery-vertical-end",
+        "Row" => "columns-3",
+        "Stack" => "layers-2",
+        "Grid" => "layout-grid",
+        "Text" => "type",
+        "Spacer" => "space",
+        "Bar" => "battery-medium",
+        _ => return,
+    };
+    crate::editor::icons::paint(p, c, name, color);
 }
 
 /// Строка блока: вид, классы и надпись — `Button.danger «Выйти»`.

@@ -43,8 +43,9 @@ use reyvec_ui::edit::Place;
 use reyvec_ui::model::{Element, Kind};
 use reyvec_ui::{QuadKind, Texts, UiAction, UiDraw, UiEvent, UiKey, UiScreen};
 
-use crate::editor::explorer::{Glyph, chevron, named_icon};
+use crate::editor::explorer::chevron;
 use crate::editor::history::Steps;
+use crate::editor::icons::button as named_icon;
 use crate::editor::link::Link;
 use crate::editor::theme::*;
 use crate::editor::ui::{paint_eye, paint_lock};
@@ -60,6 +61,7 @@ mod langs;
 mod live;
 mod logic;
 mod panels;
+mod quick;
 mod sample;
 mod shots;
 mod style;

@@ -35,6 +35,7 @@ mod ext;
 pub(crate) mod files;
 mod geom;
 mod history;
+mod icons;
 pub(crate) mod journal;
 mod labels;
 mod layout;

@@ -266,7 +266,7 @@ flowchart TB
 
 | Слой | Крейты | Может зависеть от |
 |---|---|---|
-| 0. Основа | `reyvec-vector`, `reyvec-data`, `reyvec-files` (поиск пути файла, Дв.1а), `reyvec-frame` (новый) | внешние библиотеки, `reyvec-vector` |
+| 0. Основа | `reyvec-vector`, `reyvec-data`, `reyvec-files` (поиск пути файла, Дв.1а), `reyvec-frame` (новый), `reyvec-icons` (значки Lucide, И.14в) | внешние библиотеки, `reyvec-vector` |
 | 1. Службы | `reyvec-gpu`, `reyvec-physics` (новый), `reyvec-audio`, `reyvec-script`, `reyvec-story`, `reyvec-terrain`, `reyvec-water`, `reyvec-text`, `reyvec-ui`, `reyvec-svg`, `reyvec-motif`, `reyvec-sdf` | слой 0 и «соседи-материалы» из явного списка (например, `gpu` → `sdf`, `text`, `ui`; `script` → `story`) |
 | 2. Мир | `reyvec-scene`, `reyvec-game` | слои 0–1, кроме `reyvec-gpu` и `reyvec-audio` |
 | 3. Хозяин | `reyvec-app` | всё ниже |
