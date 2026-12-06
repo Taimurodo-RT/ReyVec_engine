@@ -11,7 +11,7 @@ use crate::UiError;
 use crate::syntax::{Arg, Pos, Value};
 
 /// С чего начинаются пути к данным игры.
-pub const ROOTS: &[&str] = &["game", "settings"];
+pub const ROOTS: &[&str] = &["game", "settings", "story"];
 
 /// Значения игры по путям.
 #[derive(Clone, Debug, Default, PartialEq)]

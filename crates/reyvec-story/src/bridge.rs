@@ -80,6 +80,8 @@ pub const KEYS: &[Key] = &[
         Kind::Flag,
         "Реплика ждёт игрока: «Далее» или выбор",
     ),
+    key("story.skip", Kind::Flag, "Пропуск включён"),
+    key("story.auto", Kind::Flag, "Авто включено"),
     key("story.choices", Kind::Count, "Варианты ответа"),
     key("story.choices.N.text", Kind::Text, "Текст варианта"),
     key(
