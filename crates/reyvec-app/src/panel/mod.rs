@@ -2,16 +2,17 @@
 //! показывает и прячет обе.
 
 mod controls;
+pub(crate) mod fonts;
 mod space_stats;
 mod text;
 use controls::controls;
+pub use fonts::fonts;
 use space_stats::*;
 use text::*;
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
-use egui::{Color32, FontData, FontDefinitions, FontFamily, RichText};
+use egui::{Color32, FontFamily, RichText};
 use reyvec_gpu::{
     DemoScene, EdgeProbe, FillMode, GpuFrameTimings, GraphReport, LevelFieldStatus, LevelRender,
     Msaa, SpaceScale, UiFrame,
@@ -790,32 +791,6 @@ fn gpu_chart(ui: &mut egui::Ui, history: &VecDeque<f32>) {
         egui::FontId::monospace(11.0),
         Color32::from_white_alpha(170),
     );
-}
-
-/// Шрифты с кириллицей (лицензии в `engine-content/README.md`).
-pub fn fonts() -> FontDefinitions {
-    let mut fonts = FontDefinitions::empty();
-    fonts.font_data.insert(
-        "inter".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../../../../engine-content/fonts/Inter-Regular.otf"
-        ))),
-    );
-    fonts.font_data.insert(
-        "jetbrains-mono".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../../../../engine-content/fonts/JetBrainsMono-Regular.ttf"
-        ))),
-    );
-    fonts.families.insert(
-        FontFamily::Proportional,
-        vec!["inter".into(), "jetbrains-mono".into()],
-    );
-    fonts.families.insert(
-        FontFamily::Monospace,
-        vec!["jetbrains-mono".into(), "inter".into()],
-    );
-    fonts
 }
 
 /// Счётчики сцены «3D».

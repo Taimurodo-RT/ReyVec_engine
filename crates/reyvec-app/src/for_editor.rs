@@ -13,6 +13,8 @@ pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug
 /// взрыв, человечек и мир к кадру (`GameHost::feed`) идут через `GameHost`.
 pub use crate::game_host::GameHost;
 pub use crate::panel::fonts;
+/// Семейство заголовков (Inter SemiBold) в шрифтах [`fonts`]: `FontFamily::Name(HEADING_FONT.into())`.
+pub use crate::panel::fonts::HEADING as HEADING_FONT;
 
 /// Окончания файлов игры (внутри — RON): редактор создаёт, ищет и переименовывает файлы
 /// по этим именам. Старое окончание — [`ext::OLD`] (`ron`), у поз и моделей свои

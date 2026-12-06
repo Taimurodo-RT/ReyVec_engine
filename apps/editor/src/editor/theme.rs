@@ -186,7 +186,10 @@ pub(crate) fn apply(ctx: &egui::Context) {
             ),
             (
                 TextStyle::Heading,
-                FontId::new(FONT_HEADING, FontFamily::Proportional),
+                FontId::new(
+                    FONT_HEADING,
+                    FontFamily::Name(reyvec_app::for_editor::HEADING_FONT.into()),
+                ),
             ),
             (
                 TextStyle::Monospace,
