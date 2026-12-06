@@ -37,6 +37,8 @@ pub(crate) enum Done {
     /// Файл «Движка» заменён копией в проекте или копия — снова файлом «Движка» (Дв.5):
     /// созданные копии, унесённые в корзину (где были, где лежат) и переписанные ссылки.
     Swapped {
+        /// Что сделано, для меню «Отменить»: «копия из «Движка»», «сведение одинаковых».
+        what: &'static str,
         made: Vec<PathBuf>,
         gone: Vec<(PathBuf, PathBuf)>,
         refs: Vec<RefEdit>,
@@ -839,6 +841,7 @@ pub(crate) enum Redo {
     Trash(Vec<PathBuf>),
     /// Снова заменить (Дв.5): достать из корзины копии, унести вернувшееся, переписать ссылки.
     Swap {
+        what: &'static str,
         restore: Vec<(PathBuf, PathBuf)>,
         trash: Vec<PathBuf>,
         refs: Vec<RefEdit>,
@@ -881,7 +884,12 @@ pub(crate) fn undo(project: &Path, done: Done) -> Result<(Vec<PathBuf>, Redo), S
             let back = restore(project, &gone)?;
             Ok((back.clone(), Redo::Trash(back)))
         }
-        Done::Swapped { made, gone, refs } => {
+        Done::Swapped {
+            what,
+            made,
+            gone,
+            refs,
+        } => {
             rewrite(&refs, false);
             let unmade = match trash(project, &made)? {
                 Done::Trashed(g) => g,
@@ -891,6 +899,7 @@ pub(crate) fn undo(project: &Path, done: Done) -> Result<(Vec<PathBuf>, Redo), S
             Ok((
                 back.clone(),
                 Redo::Swap {
+                    what,
                     restore: unmade,
                     trash: back,
                     refs,
@@ -929,6 +938,27 @@ pub(crate) fn plan_base_swap(
     let Some(shelf) = shelf_root() else {
         return Vec::new();
     };
+    plan_retarget_with(project, |engine, target, dir| {
+        if to_copy && engine && same(target, base) {
+            Some(relative(copy, dir))
+        } else if !to_copy && !engine && same(target, copy) {
+            Some(format!(
+                "{}{}",
+                reyvec_files::ENGINE_PREFIX,
+                relative(base, &shelf)
+            ))
+        } else {
+            None
+        }
+    })
+}
+
+/// Общий проход по текстам проекта: для каждой ссылки `new(с полки ли, куда ведёт, папка
+/// файла)` даёт новый путь или `None` (не трогать).
+fn plan_retarget_with(
+    project: &Path,
+    new: impl Fn(bool, &Path, &Path) -> Option<String>,
+) -> Vec<RefEdit> {
     let mut edits = Vec::new();
     for file in crate::editor::refs::texts(project) {
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -948,18 +978,14 @@ pub(crate) fn plan_base_swap(
             let Some((id, target, model)) = resolve(s, &bases) else {
                 continue;
             };
-            let mut new = if to_copy && id == ENGINE_BASE && same(&target, base) {
-                relative(copy, dir)
-            } else if !to_copy && id != ENGINE_BASE && same(&target, copy) {
-                format!("{}{}", reyvec_files::ENGINE_PREFIX, relative(base, &shelf))
-            } else {
+            let Some(mut path) = new(id == ENGINE_BASE, &target, dir) else {
                 continue;
             };
-            if model && let Some(stripped) = new.strip_suffix(MODEL_EXT) {
-                new = stripped.to_owned();
+            if model && let Some(stripped) = path.strip_suffix(MODEL_EXT) {
+                path = stripped.to_owned();
             }
             out.push_str(&text[last..a]);
-            out.push_str(&new);
+            out.push_str(&path);
             last = b;
         }
         if last > 0 {
@@ -974,6 +1000,29 @@ pub(crate) fn plan_base_swap(
     edits
 }
 
+/// Свести одинаковые файлы в один (А.12): ссылки на `others` переходят на `keep`, сами
+/// `others` — в корзину. Одна отмена.
+pub(crate) fn merge_same(project: &Path, keep: &Path, others: &[PathBuf]) -> Result<Done, String> {
+    let refs = plan_retarget_with(project, |engine, target, dir| {
+        (!engine && others.iter().any(|o| same(target, o))).then(|| relative(keep, dir))
+    });
+    rewrite(&refs, true);
+    let gone = match trash(project, others) {
+        Ok(Done::Trashed(g)) => g,
+        Ok(_) => unreachable!("trash возвращает Trashed"),
+        Err(e) => {
+            rewrite(&refs, false);
+            return Err(e);
+        }
+    };
+    Ok(Done::Swapped {
+        what: "сведение одинаковых",
+        made: Vec::new(),
+        gone,
+        refs,
+    })
+}
+
 /// Скопировать файл «Движка» `base` в проект (в папку своего вида) и перевести ссылки
 /// `engine:/…` на копию. Ответ — что сделано и где копия.
 pub(crate) fn copy_from_base(project: &Path, base: &Path) -> Result<(Done, PathBuf), String> {
@@ -985,6 +1034,7 @@ pub(crate) fn copy_from_base(project: &Path, base: &Path) -> Result<(Done, PathB
     let refs = plan_base_swap(project, base, &copy, true);
     rewrite(&refs, true);
     let done = Done::Swapped {
+        what: "копия из «Движка»",
         made: vec![copy.clone()],
         gone: Vec::new(),
         refs,
@@ -1029,6 +1079,7 @@ pub(crate) fn back_to_base(project: &Path, copy: &Path) -> Result<(Done, PathBuf
         }
     };
     let done = Done::Swapped {
+        what: "возврат к «Движку»",
         made: Vec::new(),
         gone,
         refs,
@@ -1043,6 +1094,7 @@ pub(crate) fn redo(project: &Path, redo: Redo) -> Result<Done, String> {
         Redo::Restore(gone) => restore(project, &gone).map(Done::Created),
         Redo::Trash(paths) => trash(project, &paths),
         Redo::Swap {
+            what,
             restore: back,
             trash: away,
             refs,
@@ -1053,7 +1105,12 @@ pub(crate) fn redo(project: &Path, redo: Redo) -> Result<Done, String> {
                 _ => unreachable!("trash возвращает Trashed"),
             };
             rewrite(&refs, true);
-            Ok(Done::Swapped { made, gone, refs })
+            Ok(Done::Swapped {
+                what,
+                made,
+                gone,
+                refs,
+            })
         }
     }
 }

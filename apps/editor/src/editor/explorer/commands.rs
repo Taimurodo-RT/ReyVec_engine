@@ -83,6 +83,15 @@ impl Explorer {
                     self.out.push(Out::Reveal(reveal));
                 }
                 if ui
+                    .button("Здоровье")
+                    .on_hover_text(
+                        "Одинаковые файлы, самые тяжёлые и те, что нигде не используются",
+                    )
+                    .clicked()
+                {
+                    self.open_health();
+                }
+                if ui
                     .button("Проверить проект")
                     .on_hover_text(
                         "Все проверки разом: уровни, модели, скрипты, экраны, сюжет, данные \
