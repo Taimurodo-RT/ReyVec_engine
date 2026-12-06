@@ -459,14 +459,15 @@ impl EditorUi {
                         } else {
                             format!("Им покрашено предметов: {uses}. Сначала смените им материал")
                         };
-                        if ui
-                            .add_enabled(
-                                uses == 0,
-                                egui::Button::new(RichText::new("✕").color(BAD)),
-                            )
-                            .on_hover_text(&hint)
-                            .on_disabled_hover_text(&hint)
-                            .clicked()
+                        if crate::editor::icons::button(
+                            ui,
+                            "x",
+                            22.0,
+                            "Убрать материал",
+                            &hint,
+                            uses == 0,
+                        )
+                        .clicked()
                         {
                             out.push((space_edit::remove_material(text, i), true));
                         }

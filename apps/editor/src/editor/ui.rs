@@ -1637,10 +1637,9 @@ impl EditorUi {
 
     /// Кнопки «назад / вперёд» за меню (К.4).
     fn nav_buttons(&mut self, ui: &mut Ui) {
-        use super::explorer::{Glyph, named_icon};
-        let back = named_icon(
+        let back = super::icons::button(
             ui,
-            Glyph::Back,
+            "arrow-left",
             NAV_ICON,
             "Шаг назад",
             "Туда, где были до этого (Alt+←, боковая кнопка мыши)",
@@ -1649,9 +1648,9 @@ impl EditorUi {
         if back.clicked() {
             self.nav_back();
         }
-        let forward = named_icon(
+        let forward = super::icons::button(
             ui,
-            Glyph::Forward,
+            "arrow-right",
             NAV_ICON,
             "Шаг вперёд",
             "Обратно, откуда вернулись «назад» (Alt+→)",
@@ -1922,43 +1921,19 @@ enum Drop {
 /// Лупа поиска.
 fn paint_search(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-    let p = ui.painter();
-    let c = r.center() + vec2(-1.5, -1.5);
-    p.circle_stroke(c, 4.5, Stroke::new(1.3, MUTED));
-    p.line_segment(
-        [c + vec2(3.2, 3.2), c + vec2(6.5, 6.5)],
-        Stroke::new(1.5, MUTED),
-    );
+    super::icons::paint_sized(ui.painter(), r.center(), 13.0, "search", MUTED);
 }
 
 /// Глаз: открытый — предмет виден, перечёркнутый — скрыт в редакторе.
 pub(crate) fn paint_eye(p: &egui::Painter, c: Pos2, open: bool, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    let arc = |sign: f32| {
-        (0..=12).map(move |i| {
-            let t = std::f32::consts::PI * i as f32 / 12.0;
-            c + vec2(-7.0 * sign * t.cos(), -4.0 * sign * t.sin())
-        })
-    };
-    let pts: Vec<Pos2> = arc(1.0).chain(arc(-1.0)).collect();
-    p.add(egui::Shape::closed_line(pts, s));
-    p.circle_filled(c, 1.8, color);
-    if !open {
-        p.line_segment([c + vec2(-7.0, 5.0), c + vec2(7.0, -5.0)], s);
-    }
+    let name = if open { "eye" } else { "eye-off" };
+    super::icons::paint_sized(p, c, 14.0, name, color);
 }
 
 /// Замок: закрытый — предмет закреплён, открытый — дужка приподнята.
 pub(crate) fn paint_lock(p: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    let body = Rect::from_center_size(c + vec2(0.0, 2.5), vec2(10.0, 7.0));
-    p.rect_stroke(body, 1, s, egui::StrokeKind::Middle);
-    let lift = if closed { 0.0 } else { 2.5 };
-    let top = body.top() - 4.5 - lift;
-    let (l, r) = (body.left() + 2.0, body.right() - 2.0);
-    p.line_segment([pos2(l, body.top()), pos2(l, top)], s);
-    p.line_segment([pos2(l, top), pos2(r, top)], s);
-    p.line_segment([pos2(r, top), pos2(r, body.top() - lift)], s);
+    let name = if closed { "lock" } else { "lock-open" };
+    super::icons::paint_sized(p, c, 14.0, name, color);
 }
 
 /// Строка вкладок наверху области; возвращает вкладку, по которой щёлкнули, и саму строку. `badges` —
@@ -2116,18 +2091,7 @@ fn reset_button(ui: &mut Ui) -> Response {
     } else {
         MUTED
     };
-    let c = r.center();
-    let s = Stroke::new(1.3, color);
-    let pts: Vec<Pos2> = (0..=16)
-        .map(|k| {
-            let t = 0.6 + k as f32 * 0.32;
-            c + vec2(t.cos(), t.sin()) * 5.0
-        })
-        .collect();
-    let tip = pts[0];
-    ui.painter().add(egui::Shape::line(pts, s));
-    ui.painter().line_segment([tip, tip + vec2(3.0, -1.0)], s);
-    ui.painter().line_segment([tip, tip + vec2(-0.5, -3.2)], s);
+    super::icons::paint_sized(ui.painter(), r.center(), 13.0, "rotate-ccw", color);
     resp.on_hover_text("Вернуть обычное значение")
 }
 
@@ -2622,88 +2586,19 @@ enum Icon {
 }
 
 fn paint_icon(painter: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    match icon {
-        Icon::Play => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    c + vec2(-4.0, -5.0),
-                    c + vec2(5.0, 0.0),
-                    c + vec2(-4.0, 5.0),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Pause => {
-            painter.rect_filled(
-                Rect::from_center_size(c + vec2(-2.5, 0.0), vec2(3.0, 10.0)),
-                1,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_center_size(c + vec2(2.5, 0.0), vec2(3.0, 10.0)),
-                1,
-                color,
-            );
-        }
-        Icon::Stop => {
-            painter.rect_filled(Rect::from_center_size(c, vec2(9.0, 9.0)), 2, color);
-        }
-        Icon::Minimize => {
-            painter.hline((c.x - 5.0)..=(c.x + 5.0), c.y, s);
-        }
-        Icon::Maximize => {
-            painter.rect_stroke(
-                Rect::from_center_size(c, vec2(10.0, 10.0)),
-                1,
-                s,
-                egui::StrokeKind::Inside,
-            );
-        }
-        Icon::Restore => {
-            painter.rect_stroke(
-                Rect::from_center_size(c + vec2(-1.5, 1.5), vec2(8.0, 8.0)),
-                1,
-                s,
-                egui::StrokeKind::Inside,
-            );
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-3.0, -2.5),
-                    c + vec2(-3.0, -5.0),
-                    c + vec2(5.0, -5.0),
-                    c + vec2(5.0, 3.0),
-                    c + vec2(2.5, 3.0),
-                ],
-                s,
-            ));
-        }
-        Icon::Close => {
-            painter.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], s);
-            painter.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], s);
-        }
-        Icon::ChevronRight => {
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-2.0, -4.0),
-                    c + vec2(2.0, 0.0),
-                    c + vec2(-2.0, 4.0),
-                ],
-                s,
-            ));
-        }
-        Icon::ChevronDown => {
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-4.0, -2.0),
-                    c + vec2(0.0, 2.0),
-                    c + vec2(4.0, -2.0),
-                ],
-                s,
-            ));
-        }
-    }
+    // Значки Lucide (И.14в, `icons.rs`), а не рисунки кодом.
+    let (name, size) = match icon {
+        Icon::Play => ("play", 14.0),
+        Icon::Pause => ("pause", 14.0),
+        Icon::Stop => ("square", 13.0),
+        Icon::Minimize => ("minus", 14.0),
+        Icon::Maximize => ("square", 12.0),
+        Icon::Restore => ("copy", 12.0),
+        Icon::Close => ("x", 14.0),
+        Icon::ChevronRight => ("chevron-right", 12.0),
+        Icon::ChevronDown => ("chevron-down", 12.0),
+    };
+    super::icons::paint_sized(painter, c, size, name, color);
 }
 
 /// Кнопка со значком и подписью; `primary` — залитая цветом акцента.

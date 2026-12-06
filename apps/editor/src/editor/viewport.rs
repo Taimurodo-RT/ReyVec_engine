@@ -689,71 +689,15 @@ fn dashed_rect(painter: &egui::Painter, r: Rect, stroke: Stroke) {
 
 /// Значки инструментов.
 fn paint_tool(p: &egui::Painter, c: Pos2, tool: Tool, col: Color32) {
-    let s = Stroke::new(1.3, col);
-    match tool {
-        Tool::Select => {
-            p.add(egui::Shape::closed_line(
-                vec![
-                    c + vec2(-4.0, -6.0),
-                    c + vec2(-4.0, 6.0),
-                    c + vec2(-1.0, 3.0),
-                    c + vec2(1.5, 7.0),
-                    c + vec2(3.0, 6.0),
-                    c + vec2(0.5, 2.0),
-                    c + vec2(4.5, 2.0),
-                ],
-                s,
-            ));
-        }
-        Tool::Move => {
-            p.line_segment([c + vec2(-7.0, 0.0), c + vec2(7.0, 0.0)], s);
-            p.line_segment([c + vec2(0.0, -7.0), c + vec2(0.0, 7.0)], s);
-            for d in [
-                vec2(1.0, 0.0),
-                vec2(-1.0, 0.0),
-                vec2(0.0, 1.0),
-                vec2(0.0, -1.0),
-            ] {
-                let tip = c + d * 7.0;
-                p.line_segment([tip, tip - d * 3.0 + d.rot90() * 2.5], s);
-                p.line_segment([tip, tip - d * 3.0 - d.rot90() * 2.5], s);
-            }
-        }
-        Tool::Rotate => {
-            let pts: Vec<Pos2> = (0..=20)
-                .map(|k| {
-                    let t = -0.6 + k as f32 * 0.25;
-                    c + vec2(t.cos(), t.sin()) * 6.0
-                })
-                .collect();
-            p.add(egui::Shape::line(pts, s));
-            let tip = c + vec2((-0.6f32).cos(), (-0.6f32).sin()) * 6.0;
-            p.line_segment([tip, tip + vec2(0.0, -3.5)], s);
-            p.line_segment([tip, tip + vec2(3.5, 0.5)], s);
-        }
-        Tool::Scale => {
-            p.rect_stroke(
-                Rect::from_min_size(c + vec2(-6.0, -1.0), vec2(7.0, 7.0)),
-                0,
-                s,
-                egui::StrokeKind::Middle,
-            );
-            p.line_segment([c + vec2(0.0, -6.0), c + vec2(6.0, -6.0)], s);
-            p.line_segment([c + vec2(6.0, -6.0), c + vec2(6.0, 0.0)], s);
-            p.line_segment([c + vec2(6.0, -6.0), c + vec2(1.0, -1.0)], s);
-        }
-        Tool::Measure => {
-            // Линейка наискосок с делениями.
-            let (a, b) = (c + vec2(-7.0, 4.0), c + vec2(7.0, -4.0));
-            p.line_segment([a, b], s);
-            let n = (b - a).normalized().rot90() * 3.0;
-            for k in 0..=4 {
-                let q = a + (b - a) * (k as f32 / 4.0);
-                let len = if k % 2 == 0 { 1.0 } else { 0.6 };
-                p.line_segment([q, q + n * len], s);
-            }
-        }
-    }
+    // Значки Lucide (И.14в, `icons.rs`).
+    let name = match tool {
+        Tool::Select => "mouse-pointer-2",
+        Tool::Move => "move",
+        Tool::Rotate => "rotate-cw",
+        Tool::Scale => "scaling",
+        Tool::Measure => "ruler",
+    };
+    super::icons::paint(p, c, name, col);
 }
 
 /// Подпись предмета у рамки выделения.
