@@ -670,7 +670,7 @@ mod tests {
         // Диалог переложили в папку — файл переехал, сюжет его видит после перечитывания.
         let item = Item::Dialog("kuznec.privet".into());
         ui.move_item(&item, "Глава 1/Кузня");
-        let moved = story.join("dialogs/Глава 1/Кузня/kuznec.privet.ron");
+        let moved = story.join("dialogs/Глава 1/Кузня/kuznec.privet.rdlg");
         assert!(moved.exists());
         assert_eq!(sub_of(&ui.story, &item), "Глава 1/Кузня");
         ui.reload();
@@ -679,7 +679,7 @@ mod tests {
         // Правка сохраняется в новый файл.
         ui.edited(&item, 0.0);
         ui.save_dirty();
-        assert!(!story.join("dialogs/kuznec.privet.ron").exists());
+        assert!(!story.join("dialogs/kuznec.privet.rdlg").exists());
 
         // Дерево рисует папки (и раскрытые, и свёрнутые).
         let ctx = egui::Context::default();
@@ -698,14 +698,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             file_of(&ui.story, &item),
-            "dialogs/Начало/Кузня/kuznec.privet.ron"
+            "dialogs/Начало/Кузня/kuznec.privet.rdlg"
         );
         assert!(ui.closed_dirs.contains("dialogs/Начало"));
         // Непустую папку не удалить, пустую — можно; обратно в корень — тоже.
         ui.remove_folder(Folder::Dialogs, "Начало/Кузня");
         assert!(story.join("dialogs/Начало/Кузня").exists());
         ui.move_item(&item, "");
-        assert!(story.join("dialogs/kuznec.privet.ron").exists());
+        assert!(story.join("dialogs/kuznec.privet.rdlg").exists());
         ui.remove_folder(Folder::Dialogs, "Начало/Кузня");
         assert!(!story.join("dialogs/Начало/Кузня").exists());
 

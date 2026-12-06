@@ -47,7 +47,7 @@ pub(super) fn project_talkers(project: &Path) -> Vec<Talker> {
             let p = e.path();
             if p.is_dir() {
                 walk_dir(&p, out);
-            } else if p.extension().is_some_and(|x| x == "ron") {
+            } else if crate::editor::ext::is_game_text(&p) {
                 out.push(p);
             }
         }
@@ -307,7 +307,7 @@ pub(super) fn script_levels(project: &Path, scripts: &[Script]) -> BTreeMap<Path
                 .get(&path_key(p))
                 .map(|l| {
                     l.iter()
-                        .filter(|f| f.extension().is_some_and(|e| e == "ron"))
+                        .filter(|f| crate::editor::ext::is_game_text(f))
                         .cloned()
                         .collect()
                 })
@@ -765,9 +765,12 @@ mod tests {
             include_str!("../../../../../scenes/scripts/kuznec.luau").to_string(),
         )];
         let mut levels = BTreeMap::new();
-        levels.insert(script.clone(), vec![PathBuf::from("scenes/first-room.ron")]);
+        levels.insert(
+            script.clone(),
+            vec![PathBuf::from("scenes/first-room.rscene")],
+        );
         let talkers = vec![(
-            PathBuf::from("scenes/logic-room.ron"),
+            PathBuf::from("scenes/logic-room.rscene"),
             "Петька".to_string(),
             "uchenik.privet".to_string(),
         )];
@@ -790,9 +793,9 @@ mod tests {
         ));
         assert!(has(&SNode::Script(script.clone()), &ruda, "начинает"));
         // Сх.4: предмет с разговором — без скрипта.
-        let petka = SNode::Npc("scenes/logic-room.ron".into(), "Петька".into());
+        let petka = SNode::Npc("scenes/logic-room.rscene".into(), "Петька".into());
         assert!(has(
-            &SNode::Level("scenes/logic-room.ron".into()),
+            &SNode::Level("scenes/logic-room.rscene".into()),
             &petka,
             "предмет"
         ));
@@ -802,7 +805,7 @@ mod tests {
             "заговаривает"
         ));
         assert!(has(
-            &SNode::Level("scenes/first-room.ron".into()),
+            &SNode::Level("scenes/first-room.rscene".into()),
             &SNode::Script(script),
             "скрипт"
         ));

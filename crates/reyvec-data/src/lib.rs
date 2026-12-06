@@ -577,15 +577,18 @@ fn is_color(t: &str) -> bool {
 
 /// Пример для проекта движка: еда и предметы (как таблица еды у Dead Cells).
 pub const EXAMPLE: &[(&str, &str)] = &[
-    ("eda.ron", include_str!("../../../data/eda.ron")),
-    ("predmety.ron", include_str!("../../../data/predmety.ron")),
+    ("eda.rtable", include_str!("../../../data/eda.rtable")),
     (
-        "bloki/harakteristiki.ron",
-        include_str!("../../../data/bloki/harakteristiki.ron"),
+        "predmety.rtable",
+        include_str!("../../../data/predmety.rtable"),
     ),
     (
-        "bloki/torgovlya.ron",
-        include_str!("../../../data/bloki/torgovlya.ron"),
+        "bloki/harakteristiki.rtable",
+        include_str!("../../../data/bloki/harakteristiki.rtable"),
+    ),
+    (
+        "bloki/torgovlya.rtable",
+        include_str!("../../../data/bloki/torgovlya.rtable"),
     ),
 ];
 

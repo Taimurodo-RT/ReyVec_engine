@@ -2908,7 +2908,7 @@ mod tests {
             adapter: "Тестовая видеокарта",
             level_conflict: None,
             scene,
-            scene_name: "first-room.ron",
+            scene_name: "first-room.rscene",
             error: None,
             view: Some(View {
                 center: [0.0, 0.0],
@@ -4321,7 +4321,7 @@ mod tests {
         // Мир, Мир во время игры, Ассеты, Сюжет, Логика и Мир с раскрытым меню «ReyVec → Вид».
         // Стеллаж склада для «Форм» (М.3): выбрана коробка ящика.
         let rack =
-            std::fs::read_to_string(root.join("scenes/3d/models/склад/стеллаж.shape.ron")).unwrap();
+            std::fs::read_to_string(root.join("scenes/3d/models/склад/стеллаж.rshape")).unwrap();
         // Цена стеллажа (М.7) для карточки «Цена модели».
         let rack_cost = crate::editor::cost::measure(
             &reyvec_sdf::shape_model::ModelFile::parse(&rack)
@@ -4387,7 +4387,7 @@ mod tests {
                 let dir = root.join("scenes/3d/models/завод");
                 ui.explorer.go(dir.clone());
                 ui.explorer.view = super::super::explorer::ViewKind::Tiles;
-                ui.explorer.selected = vec![dir.join("конвейер.shape.ron")];
+                ui.explorer.selected = vec![dir.join("конвейер.rshape")];
             }
             if ws == 0 {
                 use crate::editor::story_ui::Item;

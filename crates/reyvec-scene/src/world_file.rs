@@ -4,9 +4,9 @@
 //!
 //! ```ron
 //! (format: "reyvec-world", version: 1,
-//!     space: "3d/factory.ron",
+//!     space: "3d/factory.rspace",
 //!     sheets: [
-//!         (name: "цех", file: "first-room.ron", at: (0.0, 0.0, 2.0), scale: 4.0),
+//!         (name: "цех", file: "first-room.rscene", at: (0.0, 0.0, 2.0), scale: 4.0),
 //!     ])
 //! ```
 //!
@@ -222,13 +222,13 @@ mod tests {
     #[test]
     fn a_world_of_a_volume_and_a_sheet_reads() {
         let text = format!(
-            r#"{HEAD}space: "3d/factory.ron",
-                sheets: [(name: "цех", file: "first-room.ron", at: (0.0, 0.0, 2.0))])"#
+            r#"{HEAD}space: "3d/factory.rspace",
+                sheets: [(name: "цех", file: "first-room.rscene", at: (0.0, 0.0, 2.0))])"#
         );
         let file = WorldFile::parse_in(&text, Some(Path::new("scenes"))).expect("уровень");
         assert_eq!(
             file.space_path(),
-            Some(PathBuf::from("scenes/3d/factory.ron"))
+            Some(PathBuf::from("scenes/3d/factory.rspace"))
         );
         let sheet = file.sheets[0].sheet();
         assert_eq!(sheet.name, "цех");
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(sheet.scale, SHEET_SCALE);
         assert_eq!(
             file.path_of(&file.sheets[0].file),
-            PathBuf::from("scenes/first-room.ron")
+            PathBuf::from("scenes/first-room.rscene")
         );
     }
 

@@ -14,16 +14,16 @@
 //! - `--no-tracy`: не ждать подключения программы Tracy;
 //! - `--scene gpu|vector|morph|layers|masks|svg|motif|stream|text|stress|stress-morph|light|lamps|blobs|lab|file|3d`: с какой сцены начать (по умолчанию `vector`);
 //! - `--scene-file <файл.ron>`: свой файл сцены для сцены «из файла» (клавиша N); без него
-//!   берётся `scenes/first-room.ron` из папки проекта. После сохранения файла сцена обновляется;
+//!   берётся `scenes/first-room.rscene` из папки проекта. После сохранения файла сцена обновляется;
 //!   в этой сцене N ещё раз — следующий файл из той же папки (например, полигон физики
-//!   `scenes/physics-polygon.ron`), Q (держать) тащит тела к курсору, Y — взрыв у курсора,
+//!   `scenes/physics-polygon.rscene`), Q (держать) тащит тела к курсору, Y — взрыв у курсора,
 //!   F5 — сохранить, F9 — загрузить (9.12, `settings/saves/<сцена>.ron` рядом с программой),
-//!   Tab — сменить героя, если их в сцене несколько (9.13б, сцена `scenes/two-heroes.ron`);
+//!   Tab — сменить героя, если их в сцене несколько (9.13б, сцена `scenes/two-heroes.rscene`);
 //! - `--world-file <файл.ron>`: файл уровня (С.1, С.4): с объёмом и листом начинает со
 //!   сцены «из файла» — лист в кадре объёма, F2 меняет плоский вид на объёмный и
 //!   обратно; I — тот же мир облётом;
 //! - `--space-file <файл.ron>`: свой файл объёмной сцены «3D» (клавиша I); без него берётся
-//!   `scenes/3d/space.ron` из папки проекта. После сохранения файла сцена обновляется;
+//!   `scenes/3d/space.rspace` из папки проекта. После сохранения файла сцена обновляется;
 //! - `--msaa off|2|4|8`: сглаживание сцены (по умолчанию 2 на встроенной видеокарте, 4 на остальных);
 //! - `--editor-edges`: сводить края MSAA «как в редакторах» (своим проходом, дороже);
 //! - `--fill shape|triangles|stencil`: как рисовать заливки векторных фигур (по умолчанию
@@ -67,16 +67,16 @@ const HELP: &str = "\
                          клавиша H), file (сцена из файла, этап 5; клавиша N)
                          или 3d (объёмный мир, этап 7; клавиша I)
   --scene-file <файл.ron>  свой файл сцены для сцены «из файла» (с неё и начнёт); без него
-                         берётся scenes\\first-room.ron из папки проекта. Правка файла
+                         берётся scenes\\first-room.rscene из папки проекта. Правка файла
                          видна в окне сразу после сохранения. В этой сцене N ещё раз —
-                         следующий файл из той же папки (scenes\\physics-polygon.ron —
+                         следующий файл из той же папки (scenes\\physics-polygon.rscene —
                          полигон физики): Q (держать) тащит тела к курсору, Y — взрыв,
                          F5 — сохранить, F9 — загрузить, Tab — сменить героя
   --world-file <файл.ron>  файл уровня: лист в объёме (пример:
-                         scenes\\worlds\\door-room.ron). F2 — плоский или объёмный вид,
+                         scenes\\worlds\\door-room.rlevel). F2 — плоский или объёмный вид,
                          I — тот же мир облётом
   --space-file <файл.ron>  свой файл объёмной сцены «3D» (с неё и начнёт); без него
-                         берётся scenes\\3d\\space.ron из папки проекта. Правка файла
+                         берётся scenes\\3d\\space.rspace из папки проекта. Правка файла
                          видна в окне сразу после сохранения
   --svg <файл.svg>       показать свой рисунок SVG в сцене «SVG» (клавиша 6, с неё и начнёт)
   --motif <файл.reyvec.json>  показать свои перетекающие фигуры от Motif в сцене «Motif»
@@ -252,7 +252,7 @@ fn parse_size(s: &str) -> Option<(u32, u32)> {
     Some((ok(w.trim().parse().ok()?)?, ok(h.trim().parse().ok()?)?))
 }
 
-/// Пример в папке проекта (`name` вроде `scenes/first-room.ron`): рядом с `dist` (где
+/// Пример в папке проекта (`name` вроде `scenes/first-room.rscene`): рядом с `dist` (где
 /// лежит собранная песочница) или там, где проект собирали.
 fn project_file(name: &str) -> Option<std::path::PathBuf> {
     let near_exe = std::env::current_exe()
@@ -464,11 +464,11 @@ fn main() -> ExitCode {
             }
         },
     };
-    let (scene_file, scene_text) = match user_file(&args.scene_file, "scenes/first-room.ron") {
+    let (scene_file, scene_text) = match user_file(&args.scene_file, "scenes/first-room.rscene") {
         Ok(found) => found,
         Err(code) => return code,
     };
-    let (space_file, space_text) = match user_file(&args.space_file, "scenes/3d/space.ron") {
+    let (space_file, space_text) = match user_file(&args.space_file, "scenes/3d/space.rspace") {
         Ok(found) => found,
         Err(code) => return code,
     };

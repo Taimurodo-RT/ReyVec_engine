@@ -234,7 +234,7 @@ fn dialogs(ui: &Ui, scene_dir: Option<&std::path::Path>) -> Vec<String> {
             d.ancestors()
                 .take(4)
                 .map(|a| a.join("story"))
-                .find(|s| s.join("vars.ron").is_file() || s.join("dialogs").is_dir())
+                .find(|s| s.join("vars.rvars").is_file() || s.join("dialogs").is_dir())
         })
         .map(|dir| {
             reyvec_story::Story::load_dir(&dir)

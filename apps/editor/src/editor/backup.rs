@@ -177,16 +177,9 @@ pub(crate) fn daily_in_background(project: PathBuf) -> std::sync::mpsc::Receiver
     rx
 }
 
-/// Вернуть проект к копии `day`: нынешний вид — в копию «<дата>-до-<время>», потом файлы
-/// копии поверх. Файлы, которых в копии нет, остаются. Ответ — строка для консоли.
-pub(crate) fn restore(project: &Path, day: &Path) -> Result<String, String> {
-    let name = day
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if !day.is_dir() || !day.starts_with(project.join(DIR)) {
-        return Err(format!("нет копии «{name}»"));
-    }
+/// Копия нынешнего вида проекта «<дата>-до-<время>» — перед большой правкой (возврат к
+/// копии, переименование файлов под новые окончания). Ответ — имя копии.
+pub(crate) fn snapshot(project: &Path) -> Result<String, String> {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -198,8 +191,23 @@ pub(crate) fn restore(project: &Path, day: &Path) -> Result<String, String> {
         secs / 60 % 60,
         secs % 60
     );
+    std::fs::create_dir_all(project.join(DIR)).map_err(|e| e.to_string())?;
     let prev = list(project).into_iter().next().map(|c| c.path);
     make(project, &before, prev.as_deref())?;
+    Ok(before)
+}
+
+/// Вернуть проект к копии `day`: нынешний вид — в копию «<дата>-до-<время>», потом файлы
+/// копии поверх. Файлы, которых в копии нет, остаются. Ответ — строка для консоли.
+pub(crate) fn restore(project: &Path, day: &Path) -> Result<String, String> {
+    let name = day
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !day.is_dir() || !day.starts_with(project.join(DIR)) {
+        return Err(format!("нет копии «{name}»"));
+    }
+    let before = snapshot(project)?;
     let mut n = 0;
     for (rel, from) in project_files(day) {
         let to = project.join(&rel);

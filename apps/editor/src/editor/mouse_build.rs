@@ -1096,7 +1096,7 @@ mod tests {
     #[test]
     fn puzzle_room_logic_is_built_with_the_mouse() {
         let dir = root().join("scenes");
-        let scene = dir.join("puzzle-room.ron");
+        let scene = dir.join("puzzle-room.rscene");
         let text = std::fs::read_to_string(&scene).unwrap();
         let goal = SceneFile::parse_in(&text, Some(&dir)).unwrap();
         let mut bot = Bot::new(&root(), scene, without_logic(&text, &dir));

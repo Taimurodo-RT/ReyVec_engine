@@ -445,7 +445,7 @@ mod tests {
         );
     }
 
-    /// Заготовка кузницы для `scenes/3d/forge.ron`: брусок со следами молота и
+    /// Заготовка кузницы для `scenes/3d/forge.rspace`: брусок со следами молота и
     /// оттянутым концом. Пересоздать: `cargo test -p reyvec-sdf make_forge_billet --
     /// --ignored`.
     #[test]

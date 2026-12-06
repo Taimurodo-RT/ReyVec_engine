@@ -19,7 +19,7 @@ const QUEST: &str = r#"(
 )"#;
 
 fn story() -> Story {
-    let (s, problems) = Story::from_texts(&[("vars.ron", VARS), ("quests/mech.ron", QUEST)]);
+    let (s, problems) = Story::from_texts(&[("vars.rvars", VARS), ("quests/mech.rquest", QUEST)]);
     assert!(problems.is_empty(), "{problems:?}");
     s
 }
@@ -69,7 +69,7 @@ fn bad_conditions_and_rewards_are_problems() {
         .replace("hero.money >= 10", "hero.money >=")
         .replace("\"hero.mech\", to: true", "\"hero.sword\", to: true")
         .replace("fail_when: \"kuznec.zloy\"", "fail_when: \"kuznec.zloi.x\"");
-    let (_, problems) = Story::from_texts(&[("vars.ron", VARS), ("quests/mech.ron", &quest)]);
+    let (_, problems) = Story::from_texts(&[("vars.rvars", VARS), ("quests/mech.rquest", &quest)]);
     let text: Vec<String> = problems
         .iter()
         .map(|p| format!("{}: {}", p.place, p.text))
@@ -103,7 +103,8 @@ fn scene_events_start_and_close_a_quest() {
         ],
         rewards: [(var: "hero.money", add: 1)],
     )"#;
-    let (mut s, problems) = Story::from_texts(&[("vars.ron", VARS), ("quests/dver.ron", door)]);
+    let (mut s, problems) =
+        Story::from_texts(&[("vars.rvars", VARS), ("quests/dver.rquest", door)]);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(s.scene_ears().len(), 4);
     let mut st = s.new_state();

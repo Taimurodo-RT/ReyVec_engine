@@ -59,7 +59,7 @@ impl Value {
     }
 }
 
-/// Переменные мира: `story/vars.ron`.
+/// Переменные мира: `story/vars.rvars`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VarsFile {

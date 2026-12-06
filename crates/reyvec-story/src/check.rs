@@ -865,7 +865,7 @@ mod deep_tests {
         // dvoe.proshli меняет награда задания «dver» — не беда. А новая переменная — беда.
         assert!(!p.iter().any(|(_, t)| t.contains("dvoe.proshli")), "{p:?}");
         let d2 = d.replace("dvoe.proshli", "hero.styd");
-        let vars = include_str!("../../../story/vars.ron").replacen(
+        let vars = include_str!("../../../story/vars.rvars").replacen(
             "vars: {",
             "vars: {\n        \"hero.styd\": false,",
             1,
@@ -873,9 +873,9 @@ mod deep_tests {
         let mut files: Vec<(&str, &str)> = EXAMPLE
             .iter()
             .copied()
-            .filter(|(f, _)| *f != "vars.ron")
+            .filter(|(f, _)| *f != "vars.rvars")
             .collect();
-        files.push(("vars.ron", &vars));
+        files.push(("vars.rvars", &vars));
         files.push(("dialogs/test.krug.ron", &d2));
         let s = Story::from_texts(&files).0;
         let frozen = |o: &Outside| {
@@ -910,7 +910,10 @@ mod deep_tests {
             .unwrap();
         assert_eq!(
             r.moved,
-            Some(("places/kuznya.ron".into(), "places/kuznica.ron".into()))
+            Some((
+                "places/kuznya.rplace".into(),
+                "places/kuznica.rplace".into()
+            ))
         );
         assert!(r.characters.contains(&"kuznec".to_string()));
         assert!(r.pages.contains(&"Кузня".to_string()));

@@ -157,7 +157,7 @@ mod tests {
     fn an_enter_letter_takes_the_game_to_another_sheet() {
         use crate::bridge::Far;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
-        let text = std::fs::read_to_string(dir.join("two-paths.ron")).expect("файл уровня");
+        let text = std::fs::read_to_string(dir.join("two-paths.rlevel")).expect("файл уровня");
         let mut game = Game::new();
         game.set_world(WorldFile::parse_in(&text, Some(&dir)).expect("уровень"));
         assert_eq!(game.wants_sheet(), None);
@@ -173,7 +173,7 @@ mod tests {
         game.post.send("вглубь", letter(crate::WireAction::Enter));
         assert_eq!(game.wants_sheet(), Some(1));
         let path = game.enter_sheet(1).expect("лист есть");
-        assert!(path.ends_with("sheet/path-b.ron"), "{}", path.display());
+        assert!(path.ends_with("sheet/path-b.rscene"), "{}", path.display());
         assert_eq!(game.sheet().name, "вглубь");
         assert_eq!(game.sheet().at, [8.0, 0.0, 0.0]);
         assert_eq!(game.active_sheet(), 1);
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn the_example_world_and_its_parts_read() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
-        let text = std::fs::read_to_string(dir.join("door-room.ron")).expect("файл уровня");
+        let text = std::fs::read_to_string(dir.join("door-room.rlevel")).expect("файл уровня");
         let world = WorldFile::parse_in(&text, Some(&dir)).expect("уровень");
         let space = world.space_path().expect("объём");
         let space_text = std::fs::read_to_string(&space).expect("файл объёма");

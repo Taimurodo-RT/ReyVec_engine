@@ -1,5 +1,5 @@
-# Generates sluices.ron: the water puzzle of stage 10 (task 10.12). Own work, CC0.
-# Run: python3 sluices.py (writes sluices.ron next to it).
+# Generates sluices.rscene: the water puzzle of stage 10 (task 10.12). Own work, CC0.
+# Run: python3 sluices.py (writes sluices.rscene next to it).
 #
 # Left: a reservoir behind a sluice gate. Middle: an empty pit with a wooden raft.
 # Right: a cistern under the floor with a pump. Goal: the flag on the high ledge.
@@ -214,5 +214,5 @@ text = f"""// Шлюзы (10.12): головоломка с водой. Собр
     ],
 )
 """
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sluices.ron"), "w", encoding="utf-8") as out:
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sluices.rscene"), "w", encoding="utf-8") as out:
     out.write(text)

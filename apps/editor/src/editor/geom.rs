@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn every_node_of_real_scene_has_bounds() {
         let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/first-room.ron"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/first-room.rscene"),
         )
         .unwrap();
         let file = SceneFile::parse(&text).unwrap();

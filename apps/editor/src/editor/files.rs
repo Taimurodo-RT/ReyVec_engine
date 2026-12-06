@@ -27,7 +27,7 @@ pub(crate) const NEW_SCENE: &str = r##"(
 )
 "##;
 
-/// Сцены `.ron` в папке, по имени.
+/// Сцены (`.rscene`, `.rspace`, прежние `.ron`) в папке, по имени.
 pub(crate) fn list_scenes(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -36,7 +36,7 @@ pub(crate) fn list_scenes(dir: &Path) -> Vec<PathBuf> {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.is_file()
-                && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron"))
+                && super::ext::is_game_text(p)
                 && !p
                     .file_name()
                     .is_some_and(|n| n.to_string_lossy().starts_with('.'))
@@ -91,7 +91,7 @@ pub(crate) fn list_levels(dir: &Path) -> Vec<Level> {
                 if name != "models" && name != "scripts" {
                     walk(root, &p, depth + 1, out);
                 }
-            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron"))
+            } else if super::ext::is_game_text(&p)
                 && let Some(three_d) = level_kind(&p)
             {
                 let rel = p.strip_prefix(root).unwrap_or(&p).with_extension("");
@@ -110,10 +110,10 @@ pub(crate) fn list_levels(dir: &Path) -> Vec<Level> {
 
 /// Свободное имя для новой сцены: «новая сцена.ron», «новая сцена 2.ron»…
 pub(crate) fn new_scene_path(dir: &Path) -> PathBuf {
-    let mut p = dir.join("новая сцена.ron");
+    let mut p = dir.join("новая сцена.rscene");
     let mut k = 2;
     while p.exists() {
-        p = dir.join(format!("новая сцена {k}.ron"));
+        p = dir.join(format!("новая сцена {k}.rscene"));
         k += 1;
     }
     p

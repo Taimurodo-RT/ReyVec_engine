@@ -553,7 +553,7 @@ impl StoryUi {
         for item in std::mem::take(&mut self.dirty) {
             let (rel, text) = match &item {
                 Item::Vars => (
-                    "vars.ron".to_string(),
+                    reyvec_story::ext::VARS_FILE.to_string(),
                     format::write(&VarsFile {
                         format: "reyvec-story-vars".into(),
                         version: format::VERSION,
@@ -1245,8 +1245,10 @@ impl StoryUi {
                         blocks: BTreeMap::new(),
                     },
                 );
-                s.files
-                    .insert(format!("c:{id}"), format!("characters/{id}.ron"));
+                s.files.insert(
+                    format!("c:{id}"),
+                    format!("characters/{id}.{}", reyvec_story::ext::CHARACTER),
+                );
                 Item::Character(id)
             }
             Folder::Dialogs => {
@@ -1290,8 +1292,10 @@ impl StoryUi {
                         ],
                     },
                 );
-                s.files
-                    .insert(format!("d:{id}"), format!("dialogs/{id}.ron"));
+                s.files.insert(
+                    format!("d:{id}"),
+                    format!("dialogs/{id}.{}", reyvec_story::ext::DIALOG),
+                );
                 Item::Dialog(id)
             }
             Folder::Quests => {
@@ -1310,8 +1314,10 @@ impl StoryUi {
                         start_on: None,
                     },
                 );
-                s.files
-                    .insert(format!("q:{id}"), format!("quests/{id}.ron"));
+                s.files.insert(
+                    format!("q:{id}"),
+                    format!("quests/{id}.{}", reyvec_story::ext::QUEST),
+                );
                 Item::Quest(id)
             }
             Folder::Locations => {
@@ -1327,8 +1333,10 @@ impl StoryUi {
                         about: String::new(),
                     },
                 );
-                s.files
-                    .insert(format!("m:{id}"), format!("places/{id}.ron"));
+                s.files.insert(
+                    format!("m:{id}"),
+                    format!("places/{id}.{}", reyvec_story::ext::PLACE),
+                );
                 Item::Location(id)
             }
             Folder::Lang => return,
@@ -2855,8 +2863,8 @@ fn exists(s: &Story, item: &Item) -> bool {
 /// Файл заметки в `story/`.
 fn file_of(s: &Story, item: &Item) -> String {
     let (key, dir, id) = match item {
-        Item::Vars => return "vars.ron".into(),
-        Item::Lang(code) => return format!("lang/{code}.ron"),
+        Item::Vars => return reyvec_story::ext::VARS_FILE.into(),
+        Item::Lang(code) => return format!("lang/{code}.{}", reyvec_story::ext::LANG),
         Item::Page(name) => return s.page_file(name),
         Item::Character(id) => ("c", "characters", id),
         Item::Dialog(id) => ("d", "dialogs", id),
@@ -2866,7 +2874,10 @@ fn file_of(s: &Story, item: &Item) -> String {
     s.files
         .get(&format!("{key}:{id}"))
         .cloned()
-        .unwrap_or_else(|| format!("{dir}/{id}.ron"))
+        .unwrap_or_else(|| {
+            let ext = reyvec_story::ext::of_dir(dir).unwrap_or(reyvec_story::ext::OLD);
+            format!("{dir}/{id}.{ext}")
+        })
 }
 
 /// Настроения без картинки (Сю.17): реплика просит «zloy», а у персонажа есть картинки,
@@ -2907,11 +2918,12 @@ fn mood_problems(s: &Story, dir: &Path) -> Vec<Problem> {
 }
 
 fn item_of_file(s: &Story, file: &str) -> Option<Item> {
-    if file == "vars.ron" {
+    if file == reyvec_story::ext::VARS_FILE || file == reyvec_story::ext::OLD_VARS_FILE {
         return Some(Item::Vars);
     }
     if let Some(code) = file.strip_prefix("lang/") {
-        return Some(Item::Lang(code.trim_end_matches(".ron").into()));
+        let code = code.rsplit_once('.').map_or(code, |(c, _)| c);
+        return Some(Item::Lang(code.into()));
     }
     if let Some((key, _)) = s
         .files
@@ -4000,7 +4012,7 @@ mod tests {
         ui.sync(Some(&tmp));
         ui.add_lang("de");
         assert_eq!(ui.current(), Some(Item::Lang("de".into())));
-        assert!(tmp.join("story/lang/de.ron").exists());
+        assert!(tmp.join("story/lang/de.rlang").exists());
         // Немецкий переводят с английского: в таблице исходный текст английский.
         ui.lang.src = "en".into();
         ui.export_table("de", false);
@@ -4239,7 +4251,7 @@ mod tests {
         ui.create(Folder::Dialogs);
         let item = Item::Dialog("novyi_dialog".into());
         assert_eq!(ui.current(), Some(item.clone()));
-        assert!(tmp.join("story/dialogs/novyi_dialog.ron").exists());
+        assert!(tmp.join("story/dialogs/novyi_dialog.rdlg").exists());
         ui.toggle_favorite(&item);
         assert!(tmp.join("story/izbrannoe.txt").exists());
         ui.rename(Kind::Dialog, "novyi_dialog", "lishnii");
@@ -4253,7 +4265,7 @@ mod tests {
         );
         ui.delete(&item);
         assert!(!ui.story.dialogs.contains_key("lishnii"));
-        assert!(!tmp.join("story/dialogs/lishnii.ron").exists());
+        assert!(!tmp.join("story/dialogs/lishnii.rdlg").exists());
         assert!(ui.tabs.iter().all(|t| *t != item));
         assert!(ui.favorites.is_empty());
         assert!(!tmp.join("story/izbrannoe.txt").exists());
@@ -4286,8 +4298,11 @@ mod tests {
             ui.current(),
             Some(Item::Dialog("kuznec.ruda_prinesena".into()))
         );
-        assert!(!tmp.join("story/dialogs/kuznec.ruda.ron").exists());
-        assert!(tmp.join("story/dialogs/kuznec.ruda_prinesena.ron").exists());
+        assert!(!tmp.join("story/dialogs/kuznec.ruda.rdlg").exists());
+        assert!(
+            tmp.join("story/dialogs/kuznec.ruda_prinesena.rdlg")
+                .exists()
+        );
         let code = std::fs::read_to_string(&script).unwrap();
         assert!(
             code.contains("story.talk(\"kuznec.ruda_prinesena\")"),

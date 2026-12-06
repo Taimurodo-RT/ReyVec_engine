@@ -89,7 +89,7 @@ impl Conditions {
         match out {
             mlua::Value::Boolean(b) => Ok(b),
             mlua::Value::Nil => Err(format!(
-                "«{expr}» дало nil: нет такой переменной? (переменные — в story/vars.ron)"
+                "«{expr}» дало nil: нет такой переменной? (переменные — в story/vars.rvars)"
             )),
             other => Err(format!(
                 "«{expr}» дало {}, а нужно да/нет",

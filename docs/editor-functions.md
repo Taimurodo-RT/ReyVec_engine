@@ -24,6 +24,8 @@
 | Резервная копия раз в день, только папки проекта, неизменённое — ссылкой | `daily_copy_once_and_only_project` |
 | Копии хранятся 14 дней | `keeps_two_weeks` |
 | Возврат проекта к копии сохраняет нынешний вид | `restore_brings_day_back_and_keeps_now` |
+| Старые `.ron` переименовываются в свои окончания, ссылки (сцены, скрипты, `project.ron`) правятся, перед этим копия | `old_endings_get_new_names_and_links_follow` |
+| Окончания файлов игры узнаются (новые и старые) | `endings_are_known` |
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
