@@ -23,6 +23,8 @@ image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "gif", "web
 nanomp3 = "0.2"
 vorbis_rs = { version = "0.5", default-features = false }
 kurbo.workspace = true
+# Холст узлов (схема диалогов, узлы «Логики»): готовый граф для egui, наш вид в node_canvas.rs.
+egui-snarl = "0.13"
 # Прослушивание звука в быстром просмотре «Ассетов» (А.1); та же версия, что у reyvec-audio.
 cpal = "0.18"
 # Проверка скриптов в редакторе кода: тот же Luau, что у движка (reyvec-script).

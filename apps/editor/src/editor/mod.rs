@@ -43,6 +43,7 @@ mod link;
 mod logic_ui;
 mod luau_text;
 mod model_params;
+mod node_canvas;
 mod project_check;
 
 /// Клавиши с Ctrl или Alt и особые (Delete, Esc, Enter, F1…) — в журнал действий.
