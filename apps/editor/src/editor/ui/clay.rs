@@ -57,38 +57,12 @@ pub(super) fn brush_button(ui: &mut Ui, brush: Brush, on: bool) -> Response {
         painter.rect_filled(rect, RADIUS_S, HOVER);
     }
     let col = if on || resp.hovered() { TEXT } else { MUTED };
-    let stroke = Stroke::new(1.5, col);
-    let c = rect.center();
-    // Линия поверхности слева направо, высота по точке.
-    let line = |h: &dyn Fn(f32) -> f32| -> Vec<Pos2> {
-        (0..=16)
-            .map(|k| {
-                let x = -9.0 + k as f32 * 18.0 / 16.0;
-                c + egui::vec2(x, 4.0 - h(x))
-            })
-            .collect()
+    let name = match brush {
+        Brush::Add => "circle-plus",
+        Brush::Push => "circle-minus",
+        Brush::Smooth => "spline",
     };
-    let bump = |x: f32, s: f32| (1.0 - (x / 5.0).powi(2)).max(0.0) * s;
-    match brush {
-        Brush::Add => {
-            painter.add(egui::Shape::line(line(&|x| bump(x, 7.0)), stroke));
-        }
-        Brush::Push => {
-            painter.add(egui::Shape::line(line(&|x| -bump(x, 5.0) + 3.0), stroke));
-        }
-        Brush::Smooth => {
-            painter.add(egui::Shape::line(
-                line(&|x| {
-                    if x < 0.0 {
-                        (x * 1.4).sin() * 3.0 + 3.0
-                    } else {
-                        3.0
-                    }
-                }),
-                stroke,
-            ));
-        }
-    }
+    crate::editor::icons::paint(painter, rect.center(), name, col);
     resp
 }
 

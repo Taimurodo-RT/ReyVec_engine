@@ -3,6 +3,9 @@
 
 use super::super::*;
 
+/// Сторона кнопки-значка в карточках (И.14в, `icons::button`).
+const ICON_BUTTON: f32 = 22.0;
+
 impl EditorUi {
     /// Дерево частей модели на подставке (М.3): строка на деталь, щелчок выбирает,
     /// двойной щелчок показывает деталь крупно, стрелка сворачивает, правая кнопка —
@@ -1063,10 +1066,15 @@ impl EditorUi {
                             }
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .button(RichText::new("✕").color(BAD))
-                                .on_hover_text("Убрать ручку и её связи")
-                                .clicked()
+                            if crate::editor::icons::button(
+                                ui,
+                                "x",
+                                ICON_BUTTON,
+                                "Убрать ручку",
+                                "Ручка и её связи уходят из модели",
+                                true,
+                            )
+                            .clicked()
                             {
                                 let mut ps = params.clone();
                                 ps.remove(i);
@@ -1121,7 +1129,15 @@ impl EditorUi {
                             preview = Some(m);
                         }
                         if shape.preview.contains_key(&p.name)
-                            && ui.small_button("↺").on_hover_text("Как в файле").clicked()
+                            && crate::editor::icons::button(
+                                ui,
+                                "rotate-ccw",
+                                ICON_BUTTON,
+                                "Как в файле",
+                                "",
+                                true,
+                            )
+                            .clicked()
                         {
                             let mut m = shape.preview.clone();
                             m.remove(&p.name);
@@ -1172,7 +1188,7 @@ impl EditorUi {
                 if !shape.preview.is_empty() {
                     ui.label(
                         RichText::new(
-                            "Ручки не как в файле: стрелки деталей спрятаны, пока не нажмёте «↺»",
+                            "Ручки не как в файле: стрелки деталей спрятаны, пока не нажмёте «Как в файле»",
                         )
                         .color(MUTED)
                         .size(FONT_SMALL),
@@ -1585,55 +1601,12 @@ pub(in crate::editor::ui) fn gizmo_button(ui: &mut Ui, mode: GizmoMode, on: bool
     }
     let c = rect.center();
     let col = if on || resp.hovered() { TEXT } else { MUTED };
-    let stroke = Stroke::new(1.5, col);
-    let head = |tip: Pos2, dir: Vec2| {
-        let side = vec2(-dir.y, dir.x);
-        egui::Shape::convex_polygon(
-            vec![
-                tip,
-                tip - dir * 4.0 + side * 3.0,
-                tip - dir * 4.0 - side * 3.0,
-            ],
-            col,
-            Stroke::NONE,
-        )
+    let name = match mode {
+        GizmoMode::Move => "move",
+        GizmoMode::Turn => "rotate-cw",
+        GizmoMode::Size => "scaling",
     };
-    match mode {
-        GizmoMode::Move => {
-            for d in [
-                vec2(1.0, 0.0),
-                vec2(-1.0, 0.0),
-                vec2(0.0, 1.0),
-                vec2(0.0, -1.0),
-            ] {
-                painter.line_segment([c, c + d * 6.0], stroke);
-                painter.add(head(c + d * 9.0, d));
-            }
-        }
-        GizmoMode::Turn => {
-            let arc: Vec<Pos2> = (0..=20)
-                .map(|k| {
-                    let t = 0.6 + k as f32 / 20.0 * 4.6;
-                    c + vec2(t.cos(), -t.sin()) * 7.0
-                })
-                .collect();
-            let end = arc[arc.len() - 1];
-            let before = arc[arc.len() - 2];
-            painter.add(egui::Shape::line(arc, stroke));
-            painter.add(head(
-                end + (end - before).normalized() * 3.0,
-                (end - before).normalized(),
-            ));
-        }
-        GizmoMode::Size => {
-            let r = Rect::from_center_size(c + vec2(-2.0, 2.0), vec2(10.0, 10.0));
-            painter.rect_stroke(r, 1, stroke, egui::StrokeKind::Middle);
-            let from = r.right_top();
-            let d = vec2(1.0, -1.0).normalized();
-            painter.line_segment([from, from + d * 4.0], stroke);
-            painter.add(head(from + d * 8.0, d));
-        }
-    }
+    crate::editor::icons::paint(painter, c, name, col);
     resp
 }
 
@@ -1783,52 +1756,12 @@ pub(in crate::editor::ui) fn combine_button(
     } else {
         MUTED
     };
-    let fill = hot.gamma_multiply(0.55);
-    let c = rect.center();
-    let (a, b, r) = (c - vec2(3.2, 0.0), c + vec2(3.2, 0.0), 6.0);
-    let arc = |o: Pos2, from: f32, to: f32| -> Vec<Pos2> {
-        (0..=12)
-            .map(|k| {
-                let t = from + (to - from) * k as f32 / 12.0;
-                o + vec2(t.cos(), t.sin()) * r
-            })
-            .collect()
+    let name = match how {
+        Combine::Add => "squares-unite",
+        Combine::Cut => "squares-subtract",
+        Combine::Intersect => "squares-intersect",
     };
-    let stroke = Stroke::new(1.0, hot);
-    let half = (3.2f32 / r).acos();
-    match how {
-        Combine::Add => {
-            painter.circle(a, r, fill, Stroke::NONE);
-            painter.circle(b, r, fill, Stroke::NONE);
-            painter.circle_stroke(a, r, stroke);
-            painter.circle_stroke(b, r, stroke);
-        }
-        Combine::Cut => {
-            painter.circle(a, r, fill, stroke);
-            let bg = if on {
-                SELECT_BG
-            } else if resp.hovered() {
-                HOVER
-            } else {
-                CARD
-            };
-            painter.circle_filled(b, r, bg);
-            let mut ring = arc(b, 0.0, std::f32::consts::TAU);
-            ring.push(ring[0]);
-            painter.extend(egui::Shape::dashed_line(&ring, stroke, 2.0, 1.5));
-        }
-        Combine::Intersect => {
-            let mut lens = arc(a, -half, half);
-            lens.extend(arc(
-                b,
-                std::f32::consts::PI - half,
-                std::f32::consts::PI + half,
-            ));
-            painter.add(egui::Shape::convex_polygon(lens, fill, Stroke::NONE));
-            painter.circle_stroke(a, r, Stroke::new(1.0, hot.gamma_multiply(0.6)));
-            painter.circle_stroke(b, r, Stroke::new(1.0, hot.gamma_multiply(0.6)));
-        }
-    }
+    crate::editor::icons::paint(painter, rect.center(), name, hot);
     let hint = match how {
         Combine::Add => "Добавить: новая деталь прибавляется к модели",
         Combine::Cut => "Вырезать: новая деталь вырезается из выбранной части",
@@ -1952,10 +1885,15 @@ pub(in crate::editor::ui) fn use_card(
                 }
                 *end |= r.drag_stopped();
                 if values.contains_key(&p.name)
-                    && ui
-                        .small_button("↺")
-                        .on_hover_text("Как в файле модели")
-                        .clicked()
+                    && crate::editor::icons::button(
+                        ui,
+                        "rotate-ccw",
+                        ICON_BUTTON,
+                        "Как в файле модели",
+                        "",
+                        true,
+                    )
+                    .clicked()
                 {
                     let mut m = values.clone();
                     m.remove(&p.name);
