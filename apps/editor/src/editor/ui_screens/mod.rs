@@ -12,7 +12,7 @@
 //!
 //! Правка мышью (И.5б): в «Свойствах элемента» текст, цвета, шрифт, отступ, скругление,
 //! размер и прозрачность блока. Меняется свой модификатор блока в файле
-//! ([`reyvec_ui::edit`]) — одна строка, остальное как было; «✕» убирает своё значение, и
+//! ([`reyvec_ui::edit`]) — одна строка, остальное как было; крестик убирает своё значение, и
 //! снова видно значение из стиля. «Отменить» возвращает файл, каким он был до правки.
 //!
 //! Компоновка как в Figma (И.11в, И.11д): над экраном — вкладки открытых файлов с
@@ -71,6 +71,7 @@ mod tabs;
 mod templates;
 pub(crate) mod text;
 mod text_mode;
+mod theme_table;
 mod tree;
 mod view;
 
@@ -319,6 +320,9 @@ struct Open {
     renaming: Option<(Vec<usize>, String)>,
     /// «Фокус»: выбранный блок мигает на экране до этого времени.
     flash: Option<Instant>,
+    /// Это файл темы: в окне таблица всех видов блоков в этой теме (И.14д), блоки
+    /// таблицы мышью не правятся.
+    table: bool,
     /// Ручку рамки выбранного блока тянут (И.11з).
     grab: Option<Grab>,
 }
@@ -448,6 +452,13 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
 
 /// Как [`load`], но текст файла может быть дан готовым (правка, пока её тянут).
 fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String> {
+    if theme_table::is_theme_file(&dir.join(file)) {
+        return Ok((
+            theme_table::load_table(dir, file, src)?,
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
     let screen = match src {
         Some(t) => UiScreen::load_text(dir, file, t),
         None => UiScreen::load(dir, file),

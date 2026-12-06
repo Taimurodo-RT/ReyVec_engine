@@ -1,9 +1,9 @@
-//! Проверки логики сцены (этап 9.8–9.11) на комнате логики `scenes/logic-room.ron`.
+//! Проверки логики сцены (этап 9.8–9.11) на комнате логики `scenes/logic-room.rscene`.
 
 use super::*;
 
 fn room() -> SceneWorld {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("logic-room.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("logic-room.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
@@ -798,7 +798,7 @@ fn new_parts_report_mistakes_in_the_file() {
 }
 
 fn puzzle() -> SceneWorld {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("puzzle-room.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("puzzle-room.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
@@ -1087,7 +1087,7 @@ fn script_fields_are_saved_and_sleepers_forgotten() {
 }
 
 fn two_heroes() -> SceneWorld {
-    let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.ron");
+    let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.rscene");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
     SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
@@ -1299,7 +1299,7 @@ fn story_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("reyvec-9-14-{name}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("story/quests")).unwrap();
     std::fs::write(
-        dir.join("story/vars.ron"),
+        dir.join("story/vars.rvars"),
         r#"(format: "reyvec-story-vars", version: 1, vars: {"lampa.svet": false})"#,
     )
     .unwrap();

@@ -31,7 +31,7 @@ use std::sync::Arc;
 pub use atlas::{ATLAS_WIDTH, AtlasGlyph, EM_PIXELS, GlyphAtlas, MAX_HEIGHT, RANGE};
 
 /// Встроенный шрифт Inter (OFL-1.1, файл лицензии рядом со шрифтом).
-const INTER: &[u8] = include_bytes!("../../reyvec-app/assets/fonts/Inter-Regular.otf");
+const INTER: &[u8] = include_bytes!("../../../engine-content/fonts/Inter-Regular.otf");
 /// Имя встроенного шрифта.
 pub const DEFAULT_FAMILY: &str = "Inter";
 /// Размер шрифта, в котором parley раскладывает строки. Потом всё масштабируется до

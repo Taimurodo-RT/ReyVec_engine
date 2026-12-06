@@ -8,7 +8,10 @@ impl Explorer {
         let prefab = path.parent().is_some_and(|p| pf::file_name(p) == PREFABS);
         if is_shape(&name) || name.ends_with(".luau") {
             OpenKind::Editor
-        } else if name.ends_with(".ron") && !prefab && (is_scene_2d(path) || is_space_scene(path)) {
+        } else if crate::editor::ext::is_game_text(path)
+            && !prefab
+            && (is_scene_2d(path) || is_space_scene(path))
+        {
             OpenKind::World
         } else {
             OpenKind::System

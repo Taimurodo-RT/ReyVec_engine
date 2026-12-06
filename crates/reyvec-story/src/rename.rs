@@ -34,7 +34,7 @@ pub struct Renamed {
     pub locations: Vec<String>,
     pub vars: bool,
     /// Файл переименованного: (было, стало) относительно `story/`, если имя файла шло
-    /// от имени (`dialogs/kuznec.privet.ron`).
+    /// от имени (`dialogs/kuznec.privet.rdlg`).
     pub moved: Option<(String, String)>,
     /// Сколько мест поменялось.
     pub places: usize,
@@ -306,6 +306,16 @@ impl Story {
                         r.places += n;
                         if !r.characters.contains(&c.id) {
                             r.characters.push(c.id.clone());
+                        }
+                    }
+                }
+                // Место сцены у диалогов (доска глав).
+                for d in self.dialogs.values_mut() {
+                    if d.place == old {
+                        d.place = new.into();
+                        r.places += 1;
+                        if !r.dialogs.contains(&d.id) {
+                            r.dialogs.push(d.id.clone());
                         }
                     }
                 }

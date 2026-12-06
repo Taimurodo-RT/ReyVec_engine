@@ -3,28 +3,15 @@
 //! (Ctrl+C и Ctrl+V или перетаскивание на папку проекта — это копия, не перенос).
 //! Переименовать, удалить, создать или вставить внутрь нельзя.
 //!
-//! Где полка: `REYVEC_ENGINE_CONTENT`, иначе папка `engine-content` рядом с программой,
-//! иначе в корне репозитория (запуск из исходников и тесты) — так же ищет её движок.
+//! Где полка — решает движок (`reyvec_files::engine_root`): `REYVEC_ENGINE_CONTENT`, иначе
+//! папка `engine-content` рядом с программой, иначе в корне репозитория. Файлы на ней
+//! игра и редактор называют `engine:/папка/файл` (Дв.4, `project_files::engine_file`).
 
 use super::*;
 
-/// Имя папки полки рядом с программой и в репозитории.
-pub(crate) const SHELF_DIR: &str = "engine-content";
-
 /// Папка базовых файлов движка, если она есть.
 pub(crate) fn shelf_root() -> Option<PathBuf> {
-    let from_env = std::env::var_os("REYVEC_ENGINE_CONTENT").map(PathBuf::from);
-    let by_exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(SHELF_DIR)));
-    let in_repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(SHELF_DIR);
-    [from_env, by_exe, Some(in_repo)]
-        .into_iter()
-        .flatten()
-        .find(|p| p.is_dir())
-        .map(|p| pf::normalize(&p))
+    pf::shelf_root()
 }
 
 impl Explorer {

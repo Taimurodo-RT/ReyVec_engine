@@ -1,0 +1,9 @@
+// Готовая деталь (9.11б): огонёк. С начала спрятан, провод do: Show его зажигает.
+// В сцене: (part: "parts/lamp.rpart", name: "огонёк", at: (x, y)). Другой цвет —
+// objects: [(parts: [Circle(at: (0.0, 0.0), r: 0.035)], color: "#90ff90", power: 2.0)].
+(
+    name: "огонёк",
+    depth: 2,
+    props: { "glow": true, "hidden": true },
+    objects: [(parts: [Circle(at: (0.0, 0.0), r: 0.035)], color: "#ffd060", power: 2.0)],
+)

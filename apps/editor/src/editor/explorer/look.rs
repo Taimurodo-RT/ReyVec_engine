@@ -57,8 +57,11 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
         "svg" => Want::Svg,
         "wav" | "ogg" | "mp3" | "flac" => Want::Sound,
         "ttf" | "otf" => Want::Font,
-        "luau" | "lua" | "ron" | "rui" | "txt" | "md" | "json" | "toml" | "csv" | "slang"
-        | "rs" | "rhai" | "ini" | "cfg" | "log" => Want::Text,
+        "luau" | "lua" | "ron" | "rscene" | "rlevel" | "rspace" | "rshape" | "rpart" | "ranim"
+        | "rtable" | "rvars" | "rchar" | "rdlg" | "rquest" | "rplace" | "rlang" | "rui" | "txt"
+        | "md" | "json" | "toml" | "csv" | "slang" | "rs" | "rhai" | "ini" | "cfg" | "log" => {
+            Want::Text
+        }
         _ => Want::Nothing,
     }
 }
@@ -682,7 +685,7 @@ mod tests {
         assert!(svg.pixels.iter().any(|p| p.a() > 0), "рисунок не пустой");
         assert!(matches!(
             load(
-                &r.join("crates/reyvec-app/assets/fonts/Inter-Regular.otf"),
+                &r.join("engine-content/fonts/Inter-Regular.otf"),
                 Want::Font
             ),
             Loaded::Font(_)

@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn forge_billet_is_clay_on_the_stand() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../scenes/3d/models/кузница/заготовка.shape.ron");
+            .join("../../scenes/3d/models/кузница/заготовка.rshape");
         let mut view = super::super::shapes::ShapeView::open(path).expect("модель");
         view.load().expect("модель читается");
         let tree = shape_edit::parse(&view.text).unwrap();

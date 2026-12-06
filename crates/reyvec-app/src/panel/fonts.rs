@@ -1,6 +1,7 @@
 //! Шрифты окон egui: панель песочницы, окно отладки и весь редактор.
 //!
-//! Встроены в программу (лицензии в `assets/fonts/README.md`):
+//! Встроены в программу; файлы — полка движка `engine-content/fonts` (лицензии в
+//! `engine-content/README.md`):
 //! - Inter — текст интерфейса, Inter SemiBold — заголовки (семейство [`HEADING`]);
 //! - JetBrains Mono — код и числа;
 //! - Noto Sans Symbols 2 и Noto Emoji — запасные для значков-символов (✎ ☐ ✦ ⠿ …) и
@@ -19,11 +20,12 @@ use egui::{FontData, FontDefinitions, FontFamily};
 /// Имя семейства заголовков (Inter SemiBold): `FontFamily::Name(HEADING.into())`.
 pub const HEADING: &str = "heading";
 
-const INTER: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.otf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.otf");
-const MONO: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
-const SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/NotoSansSymbols2-Regular.ttf");
-const EMOJI: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji-Regular.ttf");
+const INTER: &[u8] = include_bytes!("../../../../engine-content/fonts/Inter-Regular.otf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../../engine-content/fonts/Inter-SemiBold.otf");
+const MONO: &[u8] = include_bytes!("../../../../engine-content/fonts/JetBrainsMono-Regular.ttf");
+const SYMBOLS: &[u8] =
+    include_bytes!("../../../../engine-content/fonts/NotoSansSymbols2-Regular.ttf");
+const EMOJI: &[u8] = include_bytes!("../../../../engine-content/fonts/NotoEmoji-Regular.ttf");
 
 /// Системные шрифты для китайского, японского и корейского: имя, файл, номер шрифта в
 /// файле-сборнике `.ttc`. Первый найденный по порядку подхватывает знаки, которых нет у

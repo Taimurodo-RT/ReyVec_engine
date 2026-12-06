@@ -91,6 +91,8 @@ kuznec: Две строки:\nвторая.
         id: "t".into(),
         title: String::new(),
         with: Vec::new(),
+        about: String::new(),
+        place: String::new(),
         start: String::new(),
         lines: Default::default(),
         nodes: Vec::new(),

@@ -24,7 +24,7 @@ pub(crate) enum At {
     Name(String),
 }
 
-/// Ссылка «файл + место»: `scripts/door.luau:12`, `data/eda.ron#yabloko`.
+/// Ссылка «файл + место»: `scripts/door.luau:12`, `data/eda.rtable#yabloko`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Link {
     /// Полный путь файла.
@@ -55,11 +55,22 @@ impl Link {
     }
 
     /// Ссылка текстом, путь от папки проекта: `scenes/room.ron#Ящик`, `scripts/a.luau:12`.
+    /// Файл полки движка — `engine:/fonts/x.ttf` (Дв.4), как его пишут сцены и экраны.
     pub(crate) fn text(&self, project: Option<&Path>) -> String {
+        let shelf = super::project_files::shelf_root()
+            .and_then(|s| self.file.strip_prefix(s).ok().map(Path::to_path_buf));
+        if let Some(rest) = shelf {
+            let rest = rest.to_string_lossy().replace('\\', "/");
+            return self.with_at(format!("{}{rest}", reyvec_files::ENGINE_PREFIX));
+        }
         let rel = project
             .and_then(|p| self.file.strip_prefix(p).ok())
             .unwrap_or(&self.file);
-        let rel = rel.to_string_lossy().replace('\\', "/");
+        self.with_at(rel.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// Путь `rel` и место внутри файла: `a.luau:12`, `b.ron#Ящик`.
+    fn with_at(&self, rel: String) -> String {
         match &self.at {
             At::File => rel,
             At::Line(n) => format!("{rel}:{n}"),
@@ -84,6 +95,9 @@ impl Link {
         } else {
             (text, At::File)
         };
+        if let Some(file) = super::project_files::engine_file(path) {
+            return Some(Self { file, at });
+        }
         let path = Path::new(path);
         let file = match project {
             Some(p) if path.is_relative() => p.join(path),
@@ -128,17 +142,22 @@ pub(crate) fn opens(path: &Path, project: Option<&Path>) -> Opens {
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|p| p == PREFABS);
+    let game = super::ext::is_game_text(path);
     if name.ends_with(".luau") {
         Opens::Script
-    } else if name.ends_with(".rui") {
+    } else if reyvec_ui::EXTENSIONS
+        .iter()
+        .any(|e| name.ends_with(&format!(".{e}")))
+    {
+        // Экраны, темы `.ruit` и стили `.ruis` (И.14г) — «Интерфейс».
         Opens::Screen
     } else if is_shape(&name) {
         Opens::Shape
-    } else if name.ends_with(".ron") && under(ROOTS[2]) {
+    } else if game && under(ROOTS[2]) {
         Opens::Table
-    } else if (name.ends_with(".ron") || name.ends_with(".md")) && under("story") {
+    } else if (game || name.ends_with(".md")) && under("story") {
         Opens::Story
-    } else if name.ends_with(".ron") && !prefab && (is_scene_2d(path) || is_space_scene(path)) {
+    } else if game && !prefab && (is_scene_2d(path) || is_space_scene(path)) {
         Opens::Level
     } else {
         Opens::System
@@ -252,7 +271,7 @@ mod tests {
         let p = Path::new("/proj");
         for text in [
             "scripts/door.luau:12",
-            "data/eda.ron#yabloko",
+            "data/eda.rtable#yabloko",
             "scenes/room.ron#Ящик",
             "ui/main.rui",
         ] {
@@ -275,7 +294,7 @@ mod tests {
         std::fs::write(&level, "(format: \"reyvec-scene\")").unwrap();
         let p = Some(dir.as_path());
         assert_eq!(opens(&level, p), Opens::Level);
-        assert_eq!(opens(&dir.join("data/eda.ron"), p), Opens::Table);
+        assert_eq!(opens(&dir.join("data/eda.rtable"), p), Opens::Table);
         assert_eq!(opens(&dir.join("story/dialogs/a.ron"), p), Opens::Story);
         assert_eq!(opens(&dir.join("story/notes/Кузня.md"), p), Opens::Story);
         assert_eq!(opens(&dir.join("scripts/a.luau"), p), Opens::Script);

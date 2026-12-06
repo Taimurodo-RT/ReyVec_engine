@@ -1,5 +1,5 @@
-# Generates factory.ron: the 1000+ object scene of stage 8 (task 8.7), a factory hall
-# seen from above. Own work, CC0. Run: python3 factory.py (writes factory.ron next to it).
+# Generates factory.rspace: the 1000+ object scene of stage 8 (task 8.7), a factory hall
+# seen from above. Own work, CC0. Run: python3 factory.py (writes factory.rspace next to it).
 #
 # 8 production lines x 12 stations. A station: machine model (models/machine.glb, its
 # shadow is one shared field brick), conveyor with legs, two crates riding the belt,
@@ -196,7 +196,7 @@ lamps = [
 count = len(objects) + 1  # + floor
 header = f"""// Сцена-нагрузка этапа 8 (задача 8.7): цех завода, {count} предметов и {len(meshes)} станков-моделей.
 // Запуск:
-//     .\\run.bat --space-file scenes\\3d\\factory.ron
+//     .\\run.bat --space-file scenes\\3d\\factory.rspace
 // потом клавиша I. Файл собран скриптом factory.py (рядом): {LINES} линий по {STATIONS} станков.
 // У станка — модель из models/machine.glb (тень от общего «кирпича поля»), конвейер на
 // ножках, два ящика едут по ленте, шкаф, бочка, вентилятор крутится, труба над линией.
@@ -225,7 +225,7 @@ header = f"""// Сцена-нагрузка этапа 8 (задача 8.7): ц�
 """
 text = header + "\n".join(objects) + "\n    ],\n\n    meshes: [\n" + "\n".join(meshes) + "\n    ],\n)\n"
 here = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(here, "factory.ron"), "w", encoding="utf-8") as out:
+with open(os.path.join(here, "factory.rspace"), "w", encoding="utf-8") as out:
     out.write(text)
 for name, (shape, about, params) in models.items():
     path = os.path.join(here, "models", *name.split("/")) + ".shape.ron"
@@ -233,7 +233,7 @@ for name, (shape, about, params) in models.items():
     assert shape.endswith("])")
     pretty = shape[:-2].replace("Union(shapes: [", "Union(shapes: [\n        ").replace("), Move", "),\n        Move").replace("), Box", "),\n        Box")
     with open(path, "w", encoding="utf-8") as out:
-        out.write(f"""// {about} Модель цеха factory.ron, собрана скриптом factory.py (CC0).
+        out.write(f"""// {about} Модель цеха factory.rspace, собрана скриптом factory.py (CC0).
 // Цвет даёт предмет сцены (material), поэтому своих материалов у модели нет.
 (
     format: "reyvec-shape",

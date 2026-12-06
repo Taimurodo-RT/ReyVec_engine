@@ -470,7 +470,7 @@ mod tests {
     /// Стеллаж склада снимается: модель в середине кадра, по краям пусто.
     #[test]
     fn rack_thumbnail_has_model_in_middle() {
-        let file = project().join("scenes/3d/models/склад/стеллаж.shape.ron");
+        let file = project().join("scenes/3d/models/склад/стеллаж.rshape");
         let (pic, _) = render(&file).unwrap();
         let n = pic.size as usize;
         let alpha = |x: usize, y: usize| pic.rgba[(y * n + x) * 4 + 3];
@@ -484,13 +484,13 @@ mod tests {
     #[test]
     fn forge_billet_lists_clay_and_scene_renders() {
         let p = project();
-        let billet = p.join("scenes/3d/models/кузница/заготовка.shape.ron");
+        let billet = p.join("scenes/3d/models/кузница/заготовка.rshape");
         let (_, deps) = render(&billet).unwrap();
         assert!(
             deps.iter().any(|d| d.to_string_lossy().ends_with(".clay")),
             "{deps:?}"
         );
-        let (pic, deps) = render(&p.join("scenes/3d/forge.ron")).unwrap();
+        let (pic, deps) = render(&p.join("scenes/3d/forge.rspace")).unwrap();
         assert!(pic.rgba.chunks(4).any(|c| c[3] > 0));
         assert!(!deps.is_empty());
     }
@@ -538,14 +538,11 @@ mod tests {
         let p = project();
         let out = p.join("target/editor-preview");
         for (name, file) in [
-            ("стеллаж", "scenes/3d/models/склад/стеллаж.shape.ron"),
-            ("конвейер", "scenes/3d/models/завод/конвейер.shape.ron"),
-            ("заготовка", "scenes/3d/models/кузница/заготовка.shape.ron"),
-            (
-                "наковальня",
-                "scenes/3d/models/кузница/наковальня.shape.ron",
-            ),
-            ("кузница", "scenes/3d/forge.ron"),
+            ("стеллаж", "scenes/3d/models/склад/стеллаж.rshape"),
+            ("конвейер", "scenes/3d/models/завод/конвейер.rshape"),
+            ("заготовка", "scenes/3d/models/кузница/заготовка.rshape"),
+            ("наковальня", "scenes/3d/models/кузница/наковальня.rshape"),
+            ("кузница", "scenes/3d/forge.rspace"),
         ] {
             let started = std::time::Instant::now();
             let (pic, deps) = render(&p.join(file)).unwrap();

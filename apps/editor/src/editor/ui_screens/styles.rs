@@ -33,8 +33,6 @@ const MOVABLE: [&str; 12] = [
     "knob",
 ];
 
-// Таблица темы (И.14д) будет править переменные этими же функциями.
-#[cfg_attr(not(test), allow(dead_code))]
 /// Переменная темы в тексте файла.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Var {
@@ -97,8 +95,6 @@ fn braces(code: &str) -> i32 {
     d
 }
 
-// Таблица темы (И.14д) будет править переменные этими же функциями.
-#[cfg_attr(not(test), allow(dead_code))]
 /// Переменные тем файла по порядку.
 pub(crate) fn theme_vars(src: &str) -> Vec<Var> {
     let mut out = Vec::new();
@@ -141,8 +137,6 @@ pub(crate) fn theme_vars(src: &str) -> Vec<Var> {
     out
 }
 
-// Таблица темы (И.14д) будет править переменные этими же функциями.
-#[cfg_attr(not(test), allow(dead_code))]
 /// Новое значение переменной: остальное в файле как было.
 pub(crate) fn set_var(src: &str, v: &Var, value: &str) -> String {
     let mut s = src.to_owned();
@@ -344,7 +338,7 @@ impl UiScreens {
                     );
                     go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     go |= ui.button("Создать стиль").clicked();
-                    cancel = ui.small_button("✕").clicked();
+                    cancel = named_icon(ui, "x", SMALL_ICON, "Отмена", "", true).clicked();
                 });
             }
         }

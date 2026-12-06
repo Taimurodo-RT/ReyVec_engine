@@ -51,7 +51,9 @@ pub(super) fn all_rui_files(dir: &Path) -> Vec<PathBuf> {
                 if depth < 6 && !name.starts_with('.') {
                     walk(root, &path, depth + 1, out);
                 }
-            } else if name.ends_with(".rui")
+            } else if reyvec_ui::EXTENSIONS
+                .iter()
+                .any(|x| name.ends_with(&format!(".{x}")))
                 && let Ok(rel) = path.strip_prefix(root)
             {
                 out.push(rel.to_path_buf());

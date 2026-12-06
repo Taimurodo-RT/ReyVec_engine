@@ -183,7 +183,15 @@ impl Quick {
                             let digits = n.decimals;
                             ui.horizontal(|ui| {
                                 ui.label("Значение");
-                                if ui.button("−").on_hover_text("Меньше на шаг").clicked()
+                                if crate::editor::icons::button(
+                                    ui,
+                                    "minus",
+                                    20.0,
+                                    "Меньше на шаг",
+                                    "",
+                                    true,
+                                )
+                                .clicked()
                                 {
                                     n.value -= step;
                                     changed = true;
@@ -195,7 +203,15 @@ impl Quick {
                                             .max_decimals(digits),
                                     )
                                     .changed();
-                                if ui.button("+").on_hover_text("Больше на шаг").clicked()
+                                if crate::editor::icons::button(
+                                    ui,
+                                    "plus",
+                                    20.0,
+                                    "Больше на шаг",
+                                    "",
+                                    true,
+                                )
+                                .clicked()
                                 {
                                     n.value += step;
                                     changed = true;
@@ -371,8 +387,8 @@ mod tests {
         // Ctrl+щелчок по числу 12 в следующей строке — панель числа; «+» правит текст.
         ctrl_click(&mut bot, pos2(x0 + 13.5 * cw, a.center().y + row));
         bot.find("Быстрая панель: число");
-        bot.click("+");
-        bot.click("+");
+        bot.click("Больше на шаг");
+        bot.click("Больше на шаг");
         let t = bot.ui.ui_screens().text.as_ref().unwrap();
         assert!(t.text.contains(".padding(14)"), "{}", t.text);
         // Через паузу правка проверена и записана в файл.

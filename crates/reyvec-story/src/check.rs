@@ -103,6 +103,21 @@ pub fn check(story: &mut Story) -> Vec<Problem> {
 
 /// Распорядок и разговоры персонажей (Сю.12).
 fn check_life(story: &mut Story, out: &mut Vec<Problem>) {
+    // Место сцены (доска глав, Сю.27) — из мест сюжета.
+    for d in story.dialogs.values() {
+        if !d.place.is_empty() && !story.locations.contains_key(&d.place) {
+            let file = story
+                .files
+                .get(&format!("d:{}", d.id))
+                .cloned()
+                .unwrap_or_default();
+            out.push(Problem::warning(
+                &file,
+                "",
+                format!("сцена идёт в месте «{}», а такого места нет", d.place),
+            ));
+        }
+    }
     let state = story.new_state();
     let chars: Vec<_> = story.characters.values().cloned().collect();
     for c in chars {
@@ -865,7 +880,7 @@ mod deep_tests {
         // dvoe.proshli меняет награда задания «dver» — не беда. А новая переменная — беда.
         assert!(!p.iter().any(|(_, t)| t.contains("dvoe.proshli")), "{p:?}");
         let d2 = d.replace("dvoe.proshli", "hero.styd");
-        let vars = include_str!("../../../story/vars.ron").replacen(
+        let vars = include_str!("../../../story/vars.rvars").replacen(
             "vars: {",
             "vars: {\n        \"hero.styd\": false,",
             1,
@@ -873,9 +888,9 @@ mod deep_tests {
         let mut files: Vec<(&str, &str)> = EXAMPLE
             .iter()
             .copied()
-            .filter(|(f, _)| *f != "vars.ron")
+            .filter(|(f, _)| *f != "vars.rvars")
             .collect();
-        files.push(("vars.ron", &vars));
+        files.push(("vars.rvars", &vars));
         files.push(("dialogs/test.krug.ron", &d2));
         let s = Story::from_texts(&files).0;
         let frozen = |o: &Outside| {
@@ -910,7 +925,10 @@ mod deep_tests {
             .unwrap();
         assert_eq!(
             r.moved,
-            Some(("places/kuznya.ron".into(), "places/kuznica.ron".into()))
+            Some((
+                "places/kuznya.rplace".into(),
+                "places/kuznica.rplace".into()
+            ))
         );
         assert!(r.characters.contains(&"kuznec".to_string()));
         assert!(r.pages.contains(&"Кузня".to_string()));
@@ -921,6 +939,16 @@ mod deep_tests {
                 .any(|d| d.place == "kuznica")
         );
         assert!(s.pages["Кузня"].contains("[[kuznica]]"));
+        // Место сцены в диалогах тоже переименовано (доска глав, Сю.27).
+        assert!(r.dialogs.contains(&"kuznec.privet".to_string()));
+        assert_eq!(s.dialogs["kuznec.privet"].place, "kuznica");
         assert!(check(&mut s).is_empty());
+        // Сцена в неизвестном месте — предупреждение.
+        s.dialogs.get_mut("kuznec.privet").unwrap().place = "lavka".into();
+        let p = check(&mut s);
+        assert!(
+            p.len() == 1 && p[0].warning && p[0].text.contains("lavka"),
+            "{p:?}"
+        );
     }
 }

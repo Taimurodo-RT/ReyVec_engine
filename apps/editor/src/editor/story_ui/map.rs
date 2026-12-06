@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use egui::{Color32, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::schema::{Edge, SNode, edges, kind_of};
-use super::{Item, StoryOut, StoryUi, muted};
+use super::{Item, StoryOut, StoryUi, Wide, muted};
 use crate::editor::link::Link;
 use crate::editor::theme::*;
 
@@ -59,6 +59,20 @@ pub(super) fn all_nodes(ui: &StoryUi, all: &[Edge]) -> BTreeSet<SNode> {
     }
     // «Мир» целиком и переводы на карте не нужны: переменные видны по одной.
     out.retain(|n| GROUPS.iter().any(|(g, _)| *g == kind_of(n).0));
+    // Линза (Сю.28): заметки из её набора и то, что с ними соединено ребром (переменные).
+    if ui.lens_set.is_some() {
+        let seen = |n: &SNode| matches!(n, SNode::Note(i) if ui.in_lens(i));
+        let near: BTreeSet<SNode> = all
+            .iter()
+            .filter_map(|e| match (seen(&e.from), seen(&e.to)) {
+                (true, false) => Some(e.to.clone()),
+                (false, true) => Some(e.from.clone()),
+                _ => None,
+            })
+            .filter(|n| !matches!(n, SNode::Note(_)))
+            .collect();
+        out.retain(|n| seen(n) || near.contains(n));
+    }
     out
 }
 
@@ -135,7 +149,7 @@ impl StoryUi {
                     .desired_width(180.0),
             );
             if ui.button("Закрыть").clicked() {
-                self.map_open = false;
+                self.wide = Wide::Off;
             }
         });
         ui.label(
@@ -367,7 +381,7 @@ impl StoryUi {
             };
         }
         if let Some(n) = opened {
-            self.map_open = false;
+            self.wide = Wide::Off;
             match n {
                 SNode::Note(it) => self.open(it, false),
                 SNode::Var(_) => self.open(Item::Vars, false),

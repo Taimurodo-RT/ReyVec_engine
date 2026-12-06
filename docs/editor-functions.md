@@ -24,6 +24,8 @@
 | Резервная копия раз в день, только папки проекта, неизменённое — ссылкой | `daily_copy_once_and_only_project` |
 | Копии хранятся 14 дней | `keeps_two_weeks` |
 | Возврат проекта к копии сохраняет нынешний вид | `restore_brings_day_back_and_keeps_now` |
+| Старые `.ron` переименовываются в свои окончания, ссылки (сцены, скрипты, `project.ron`) правятся, перед этим копия | `old_endings_get_new_names_and_links_follow` |
+| Окончания файлов игры узнаются (новые и старые) | `endings_are_known` |
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
@@ -71,6 +73,8 @@
 | Режимы — значки; вкладки, которые не помещаются, узкие (первые буквы), видимая широкая и не залезает на значки | `narrow_tab_letters`, `mode_icons_and_narrow_tabs_with_the_mouse` |
 | Текстовый режим без правой панели; быстрые панели: квадратик цвета, Ctrl+щелчок по цвету и числу, «+» правит текст и файл, Esc закрывает | `values_under_the_cursor`, `quick_panels_in_text_mode_with_the_mouse` |
 | Значки из библиотеки Lucide: есть в наборе, рисуются один раз на размер, середина шестерёнки пустая | `icons_are_there_and_whole`, `search_by_name_then_words`, `icon_is_drawn_once_per_size` |
+| Тема = переменные + базовые стили, файл стилей поверх, системные темы, расширения `.ruit`/`.ruis` (движок `reyvec-ui`) | `theme_base_styles_sit_under_everything`, `system_themes_cover_every_block_kind`, `theme_and_styles_files_have_own_extensions` |
+| Таблица темы при открытии её файла, переменные темы справа, блоки таблицы не правятся; тема и стили экрана в шестерёнке пишутся в head, Ctrl+Z | `head_lines_change_one_by_one`, `theme_files_and_table_screen`, `theme_table_and_screen_head_with_the_mouse` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |
@@ -80,6 +84,8 @@
 | Места (Сю.16): раздел «Места», список места в распорядке, цвет места на полосе дня, «Кто здесь бывает», опечатка места в проверке, переименование правит распорядки | `places_are_drawn_created_and_renamed`, `hours_at_a_place_go_round_the_clock`, `locations_typos_and_rename`, `relation_words_and_place_colors` |
 | Портреты (Сю.17): картинки по настроениям в `story/characters/<id>/`, перетаскивание на лист, портрет на листе, карточке реплики и в «Тесте», предупреждение о настроении без картинки, папка переезжает при переименовании | `portraits_are_dropped_drawn_checked_and_moved`, `pictures_load_small_and_reload_when_changed`, `mood_then_usual_then_first`, `pictures_are_found_in_the_character_folder` |
 | Подпапки и метки (Сю.18): папки в разделах, перенос мышью, создать/переименовать/удалить пустую папку, игра читает подпапки, метки `#слово` и поиск по ним | `folders_are_made_filled_renamed_and_tags_filter`, `folder_names_and_order`, `files_in_subfolders_are_read`, `tags_are_words_after_a_hash` |
+| Доска глав (Сю.27): главы столбцами, сцены карточками (портрет, место, «что происходит»), перенос мышью между главами и внутри, порядок в `story/doska.ron`, место сцены в проверке и переименовании | `board_orders_chapters_and_moves_scenes`, `lead_is_first_speaker_who_is_not_the_hero`, `locations_typos_and_rename` |
+| Линза (Сю.28): глава или персонаж — дерево, карта, доска и «Проверка» только про него и его связи на шаг; перенос карточки под линзой встаёт рядом с видимыми | `lens_keeps_a_chapter_or_a_person_with_their_links`, `drop_under_a_lens_lands_next_to_the_visible_cards` |
 
 ## «Интерфейс»
 

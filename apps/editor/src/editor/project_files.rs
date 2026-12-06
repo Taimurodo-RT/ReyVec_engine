@@ -18,9 +18,9 @@ const TRASH: &str = ".trash";
 /// Записка в ячейке корзины: откуда удалили (путь от проекта, через «/»).
 const FROM: &str = ".откуда";
 /// Окончание файла модели формы: «имя.shape.ron» — одно имя, а не «имя.shape» + «.ron».
-const DOUBLE_EXT: [&str; 1] = [".shape.ron"];
+const DOUBLE_EXT: [&str; 1] = [super::ext::OLD_MODEL];
 /// Ссылка на модель пишется без окончания: `Use(model: "завод/конвейер")`.
-const MODEL_EXT: &str = ".shape.ron";
+const MODEL_EXT: &str = super::ext::MODEL;
 
 /// Что сделано с файлами: по этому делается отмена.
 #[derive(Debug)]
@@ -44,7 +44,7 @@ pub(crate) struct RefEdit {
     pub after: String,
 }
 
-/// Имя файла на «основу» и окончание: «стеллаж.shape.ron» → («стеллаж», «.shape.ron»).
+/// Имя файла на «основу» и окончание: «стеллаж.rshape» → («стеллаж», «.shape.ron»).
 pub(crate) fn split_name(name: &str) -> (&str, &str) {
     let lower = name.to_lowercase();
     for ext in DOUBLE_EXT {
@@ -183,10 +183,7 @@ fn text_files(project: &Path) -> Vec<PathBuf> {
                 if depth < 10 {
                     walk(&path, out, depth + 1);
                 }
-            } else if path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("ron"))
-            {
+            } else if super::ext::is_game_text(&path) {
                 out.push(path);
             }
         }
@@ -274,25 +271,76 @@ fn quoted(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// Папка базовых файлов движка (полка «Движок», Дв.3/Дв.4), если она есть: та же, что
+/// находит движок (`reyvec_files::engine_root`). В тестах её можно подменить
+/// ([`set_test_shelf`]).
+pub(crate) fn shelf_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_SHELF.with(|t| t.borrow().clone()) {
+        return Some(dir);
+    }
+    let root = reyvec_files::engine_root();
+    root.is_dir().then(|| normalize(root))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SHELF: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Подменить полку движка в этом потоке теста.
+#[cfg(test)]
+pub(crate) fn set_test_shelf(dir: Option<PathBuf>) {
+    TEST_SHELF.with(|t| *t.borrow_mut() = dir.map(|d| normalize(&d)));
+}
+
+/// Путь `engine:/…` на полке движка (без проверки, есть ли файл).
+pub(crate) fn engine_file(s: &str) -> Option<PathBuf> {
+    let rest = s.strip_prefix(reyvec_files::ENGINE_PREFIX)?;
+    Some(normalize(
+        &shelf_root()?.join(rest.trim_start_matches(['/', '\\'])),
+    ))
+}
+
+/// Файл лежит на полке движка.
+pub(crate) fn in_shelf(p: &Path) -> bool {
+    shelf_root().is_some_and(|s| same(p, &s) || inside(p, &s))
+}
+
+/// Номер «базы» для ссылок `engine:/…`: их не переписывают переносы в проекте.
+const ENGINE_BASE: (usize, bool) = (usize::MAX, false);
+
 /// Куда ведёт строка-путь из файла: (база, полный путь, с окончанием модели ли).
-/// Берётся первая база, от которой путь существует на диске.
+/// Берётся первая база, от которой путь существует на диске. `engine:/…` — от полки движка.
 fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool), PathBuf, bool)> {
+    if reyvec_files::is_engine(s) {
+        let full = engine_file(s)?;
+        if full.exists() {
+            return Some((ENGINE_BASE, full, false));
+        }
+        let model = engine_file(&format!("{s}{MODEL_EXT}"))?;
+        return model.is_file().then_some((ENGINE_BASE, model, true));
+    }
     for (id, base) in bases {
         let full = normalize(&base.join(s));
         if looks_like_path(s) && full.exists() {
             return Some((*id, full, false));
         }
-        let model = normalize(&base.join(format!("{s}{MODEL_EXT}")));
-        if model.is_file() {
-            return Some((*id, model, true));
+        for ext in [MODEL_EXT, super::ext::OLD_MODEL] {
+            let model = normalize(&base.join(format!("{s}{ext}")));
+            if model.is_file() {
+                return Some((*id, model, true));
+            }
         }
     }
     None
 }
 
 /// Окончания файлов, на которые ссылаются сцены, модели и таблицы.
-const LINKED: [&str; 13] = [
+const LINKED: [&str; 26] = [
     "svg", "png", "jpg", "jpeg", "ron", "luau", "rui", "ogg", "wav", "mp3", "ttf", "otf", "clay",
+    "rscene", "rlevel", "rspace", "rshape", "rpart", "ranim", "rtable", "rvars", "rchar", "rdlg",
+    "rquest", "rplace", "rlang",
 ];
 
 /// Строка в кавычках — точно путь к файлу: с известным окончанием (`x.svg`, `a/b.ron`)
@@ -320,7 +368,9 @@ pub(crate) fn broken_refs(project: &Path) -> Vec<(PathBuf, usize, String)> {
         let bases = bases(&file, project);
         for (a, b) in quoted(&text) {
             let s = &text[a..b];
-            if surely_path(s, &text[..a - 1]) && resolve(s, &bases).is_none() {
+            // `engine:/шрифты/x.ttf` — путь на полке движка: проверяется его хвост.
+            let shown = s.strip_prefix(reyvec_files::ENGINE_PREFIX).unwrap_or(s);
+            if surely_path(shown, &text[..a - 1]) && resolve(s, &bases).is_none() {
                 let line = text[..a].matches('\n').count() + 1;
                 out.push((file.clone(), line, s.to_owned()));
             }
@@ -349,6 +399,10 @@ pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<Ref
             let Some((id, target, model)) = resolve(s, &bases) else {
                 continue;
             };
+            // Ссылка на полку движка не зависит от места файла в проекте.
+            if id == ENGINE_BASE {
+                continue;
+            }
             // Ссылка «на саму папку» без «/» — скорее имя материала, чем путь.
             if target.is_dir() && !s.contains('/') {
                 continue;
@@ -362,7 +416,11 @@ pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<Ref
                 continue;
             };
             let mut rel = relative(&new_target, &new_base);
-            if model && let Some(stripped) = rel.strip_suffix(MODEL_EXT) {
+            if model
+                && let Some(stripped) = rel
+                    .strip_suffix(MODEL_EXT)
+                    .or_else(|| rel.strip_suffix(super::ext::OLD_MODEL))
+            {
                 rel = stripped.to_owned();
             }
             if rel != s {
@@ -878,9 +936,9 @@ impl NewKind {
     pub(crate) fn file_name(self) -> &'static str {
         match self {
             NewKind::Folder => "Новая папка",
-            NewKind::Scene2D => "новая сцена.ron",
-            NewKind::Scene3D => "новая сцена 3D.ron",
-            NewKind::Shape => "новая модель.shape.ron",
+            NewKind::Scene2D => "новая сцена.rscene",
+            NewKind::Scene3D => "новая сцена 3D.rspace",
+            NewKind::Shape => "новая модель.rshape",
             NewKind::Script => "новый скрипт.luau",
         }
     }
@@ -983,6 +1041,7 @@ mod tests {
     #[test]
     fn names_split_and_check() {
         assert_eq!(split_name("стеллаж.shape.ron"), ("стеллаж", ".shape.ron"));
+        assert_eq!(split_name("стеллаж.rshape"), ("стеллаж", ".rshape"));
         assert_eq!(split_name("a.svg"), ("a", ".svg"));
         assert_eq!(split_name("Новая папка"), ("Новая папка", ""));
         assert!(check_name("ящик.svg").is_ok());

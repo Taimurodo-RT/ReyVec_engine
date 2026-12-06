@@ -756,14 +756,14 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
                 egui::Checkbox::new(&mut via_field, "Выдавливание через поле (опыт)"),
             )
             .on_hover_text(
-                "Выдавленные фигуры верхнего уровня (в vector.ron — сердце и облако) \
+                "Выдавленные фигуры верхнего уровня (в vector.rspace — сердце и облако) \
          рисуются через примитив «поле слоя» (7.18б): их поле лежит в картинке, а \
          не в словах сцены. Картинка та же, время не хуже. Звезда и указатель \
          остаются формами: их выдавливание внутри вырезания и объединения",
             )
             .on_disabled_hover_text(
                 "В кадре нет выдавленных фигур верхнего уровня (есть в \
-         --space-file scenes\\3d\\vector.ron)",
+         --space-file scenes\\3d\\vector.rspace)",
             )
             .changed()
         {

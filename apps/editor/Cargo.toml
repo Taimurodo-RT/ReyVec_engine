@@ -30,6 +30,8 @@ mlua = { version = "0.12", features = ["luau", "send"] }
 reyvec-app.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true
+# Полка движка «engine:/» (Дв.4): тот же поиск папки, что у движка.
+reyvec-files.workspace = true
 reyvec-gpu.workspace = true
 # Значки редактора (И.14в): Lucide по имени, рисуются через SVG, а не кодом.
 reyvec-icons.workspace = true

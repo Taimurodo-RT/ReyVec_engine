@@ -21,7 +21,10 @@ use super::project_files::{file_name, path_key, refs_in};
 /// Папки проекта, где бывают ссылки на файлы.
 const DIRS: [&str; 5] = ["scenes", "assets", "data", "story", "ui"];
 /// Тексты, в которых ищутся ссылки.
-const EXTS: [&str; 3] = ["ron", "luau", "rui"];
+const EXTS: [&str; 18] = [
+    "ron", "luau", "rui", "ruit", "ruis", "rscene", "rlevel", "rspace", "rshape", "rpart", "ranim",
+    "rtable", "rvars", "rchar", "rdlg", "rquest", "rplace", "rlang",
+];
 /// Как часто сверять отпечаток папок (пересборка — только если он поменялся).
 const EVERY: Duration = Duration::from_secs(2);
 
@@ -308,5 +311,53 @@ mod tests {
             Some(2)
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Дв.4: ссылки `engine:/…` ведут на полку движка — их видно в «Где используется»,
+    /// пропавший файл полки — битая ссылка, перенос в проекте их не трогает, а записать
+    /// файл полки редактор не может.
+    #[test]
+    fn engine_paths_point_to_the_read_only_shelf() {
+        use super::super::project_files as pf;
+        let base = std::env::temp_dir().join(format!("reyvec-refs-engine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, shelf) = (base.join("game"), base.join("engine-content"));
+        std::fs::create_dir_all(dir.join("scenes/worlds")).unwrap();
+        std::fs::create_dir_all(shelf.join("fonts")).unwrap();
+        std::fs::write(shelf.join("fonts/a.ttf"), "шрифт").unwrap();
+        let room = dir.join("scenes/room.ron");
+        let text = "(\n  font: \"engine:/fonts/a.ttf\",\n  lost: \"engine:/fonts/gone.ttf\",\n)";
+        std::fs::write(&room, text).unwrap();
+        pf::set_test_shelf(Some(shelf.clone()));
+        let font = pf::normalize(&shelf.join("fonts/a.ttf"));
+
+        let index = Index::build(&dir);
+        assert_eq!(
+            index.users_of(&font),
+            vec![Use {
+                file: room.clone(),
+                line: 2
+            }]
+        );
+        let broken: Vec<_> = pf::broken_refs(&dir).into_iter().map(|b| b.2).collect();
+        assert_eq!(broken, vec!["engine:/fonts/gone.ttf".to_owned()]);
+        let moved = (room.clone(), dir.join("scenes/worlds/room.ron"));
+        assert!(
+            pf::plan_refs(&dir, &[moved]).is_empty(),
+            "engine:/ не переписывается"
+        );
+
+        let link = Link::line(font.clone(), 3);
+        assert_eq!(link.text(Some(&dir)), "engine:/fonts/a.ttf:3");
+        assert_eq!(Link::parse("engine:/fonts/a.ttf:3", Some(&dir)), Some(link));
+        assert!(super::super::disk::write(&font, "чужое").is_err());
+        assert_eq!(std::fs::read_to_string(&font).unwrap(), "шрифт");
+        assert!(
+            super::super::disk::write(&room, text).is_ok(),
+            "проект пишется"
+        );
+
+        pf::set_test_shelf(None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

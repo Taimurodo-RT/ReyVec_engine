@@ -1277,7 +1277,7 @@ mod tests {
     #[test]
     fn bad_numbers_in_a_scene_do_not_panic() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/showroom.ron");
+        let text = include_str!("../../../scenes/3d/showroom.rspace");
         let swaps: [(&str, &[&str]); 12] = [
             (
                 "radius: 0.35",
@@ -1357,7 +1357,7 @@ mod tests {
     /// кадр и следующие (неподвижное берётся из прошлого кадра). Время только печатается.
     #[test]
     fn world_pack_times() {
-        let text = include_str!("../../../scenes/3d/world.ron");
+        let text = include_str!("../../../scenes/3d/world.rspace");
         let scene = reyvec_space::SpaceScene::parse_in(text, None).unwrap();
         let mut cache = PackCache::default();
         for k in 0..5 {
@@ -1434,11 +1434,14 @@ mod tests {
         let _flags = shape_flags_lock();
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         for (name, text) in [
-            ("world", include_str!("../../../scenes/3d/world.ron")),
-            ("showroom", include_str!("../../../scenes/3d/showroom.ron")),
+            ("world", include_str!("../../../scenes/3d/world.rspace")),
+            (
+                "showroom",
+                include_str!("../../../scenes/3d/showroom.rspace"),
+            ),
             (
                 "warehouse",
-                include_str!("../../../scenes/3d/warehouse.ron"),
+                include_str!("../../../scenes/3d/warehouse.rspace"),
             ),
         ] {
             let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir)).unwrap();
@@ -1476,17 +1479,17 @@ mod tests {
     fn scenes_split_into_parts_fit() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let scenes = [
-            ("factory", include_str!("../../../scenes/3d/factory.ron")),
-            ("forge", include_str!("../../../scenes/3d/forge.ron")),
-            ("mirrors", include_str!("../../../scenes/3d/mirrors.ron")),
-            ("mixed", include_str!("../../../scenes/3d/mixed.ron")),
-            ("models", include_str!("../../../scenes/3d/models.ron")),
-            ("space", include_str!("../../../scenes/3d/space.ron")),
-            ("stress", include_str!("../../../scenes/3d/stress.ron")),
-            ("vector", include_str!("../../../scenes/3d/vector.ron")),
+            ("factory", include_str!("../../../scenes/3d/factory.rspace")),
+            ("forge", include_str!("../../../scenes/3d/forge.rspace")),
+            ("mirrors", include_str!("../../../scenes/3d/mirrors.rspace")),
+            ("mixed", include_str!("../../../scenes/3d/mixed.rspace")),
+            ("models", include_str!("../../../scenes/3d/models.rspace")),
+            ("space", include_str!("../../../scenes/3d/space.rspace")),
+            ("stress", include_str!("../../../scenes/3d/stress.rspace")),
+            ("vector", include_str!("../../../scenes/3d/vector.rspace")),
             (
                 "warehouse",
-                include_str!("../../../scenes/3d/warehouse.ron"),
+                include_str!("../../../scenes/3d/warehouse.rspace"),
             ),
         ];
         for (name, text) in scenes {
@@ -1519,7 +1522,7 @@ mod tests {
 
     #[test]
     fn grid_stats_match_the_grid() {
-        let text = include_str!("../../../scenes/3d/stress.ron");
+        let text = include_str!("../../../scenes/3d/stress.rspace");
         let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         let frame = scene.frame(1.0);
         let grid = reyvec_sdf::grid3d::Grid::build(&programs(&frame));
@@ -1538,7 +1541,7 @@ mod tests {
     #[test]
     fn stress_scene_compiles_and_fits() {
         // Сцена-нагрузка 7.6: 200 предметов, помещается в буфер.
-        let text = include_str!("../../../scenes/3d/stress.ron");
+        let text = include_str!("../../../scenes/3d/stress.rspace");
         let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         assert_eq!(scene.object_count(), 200);
         let frame = scene.frame(1.0);
@@ -1665,7 +1668,7 @@ mod tests {
     #[test]
     fn vector_scene_compiles_and_fits() {
         // 7.7: выдавленные и повёрнутые контуры, поле фигуры идёт в программе формы.
-        let text = include_str!("../../../scenes/3d/vector.ron");
+        let text = include_str!("../../../scenes/3d/vector.rspace");
         let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         let frame = scene.frame(0.0);
         let words = pack(&frame, &scene.materials, true).words;
@@ -1689,7 +1692,7 @@ mod tests {
     #[test]
     fn mixed_scene_packs_meshes_and_proxies() {
         // Опыт совмещения 7.6ж: модели и их невидимые заменители для теней.
-        let text = include_str!("../../../scenes/3d/mixed.ron");
+        let text = include_str!("../../../scenes/3d/mixed.rspace");
         let scene = reyvec_space::SpaceScene::parse(text).unwrap();
         assert_eq!(scene.mesh_count(), 7);
         let frame = scene.frame(1.0);

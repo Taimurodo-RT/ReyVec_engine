@@ -1573,7 +1573,7 @@ mod tests {
             .unwrap();
         d.save_dirty();
         assert!(d.problems.is_empty(), "{:?}", d.problems);
-        let eda = std::fs::read_to_string(tmp.join("data/eda.ron")).unwrap();
+        let eda = std::fs::read_to_string(tmp.join("data/eda.rtable")).unwrap();
         assert!(eda.contains("muka_pshenichnaya"), "{eda}");
         assert!(d.rename_row("predmety", "nozh", "Нож").is_err());
         assert!(d.rename_row("predmety", "nozh", "ruda").is_err());
@@ -1587,9 +1587,9 @@ mod tests {
         d.sync(Some(&tmp));
         d.rename_table("predmety", "veshchi").unwrap();
         assert!(tmp.join("data/veshchi.ron").exists());
-        assert!(!tmp.join("data/predmety.ron").exists());
+        assert!(!tmp.join("data/predmety.rtable").exists());
         assert!(d.problems.is_empty(), "{:?}", d.problems);
-        let eda = std::fs::read_to_string(tmp.join("data/eda.ron")).unwrap();
+        let eda = std::fs::read_to_string(tmp.join("data/eda.rtable")).unwrap();
         assert!(eda.contains("Ref(\"veshchi\")"), "{eda}");
         assert!(d.rename_table("veshchi", "eda").is_err());
         let _ = std::fs::remove_dir_all(&tmp);
