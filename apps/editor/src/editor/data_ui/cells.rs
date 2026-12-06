@@ -8,7 +8,7 @@ use reyvec_data::{Column, Data, Kind, Row, StoryKind, Table, Value};
 
 use super::super::theme::*;
 use super::order::{self, SheetView, SortBy};
-use super::{StoryNames, caption, card_frame};
+use super::{ICON, StoryNames, caption, card_frame, icon, mark};
 
 /// Что случилось в листе или карточке.
 #[derive(Default)]
@@ -195,12 +195,12 @@ pub(super) fn sheet(
                                 }
                                 if plain {
                                     ui.dnd_drag_source(salt.with("drag"), RowDrag(ri), |ui| {
-                                        ui.label(RichText::new("⠿").color(MUTED));
+                                        mark(ui, "grip-vertical", MUTED);
                                     })
                                     .response
                                     .on_hover_text("Перетащить строку")
                                 } else {
-                                    ui.label(RichText::new("⠿").color(BORDER)).on_hover_text(
+                                    mark(ui, "grip-vertical", BORDER).on_hover_text(
                                         "Перетаскивать можно, когда нет сортировки и поиска",
                                     )
                                 }
@@ -238,25 +238,16 @@ pub(super) fn sheet(
                             );
                         }
                         let end = ui.horizontal(|ui| {
-                            if ui
-                                .small_button("↗")
-                                .on_hover_text("Карточка строки")
-                                .clicked()
+                            if icon(ui, "external-link", "Карточка строки").clicked()
                             {
                                 *row = ri;
                                 out.select_card = true;
                             }
-                            if ui
-                                .small_button("⧉")
-                                .on_hover_text("Копия строки ниже (Ctrl+D)")
-                                .clicked()
+                            if icon(ui, "copy", "Копия строки ниже (Ctrl+D)").clicked()
                             {
                                 copy = Some(ri);
                             }
-                            if ui
-                                .small_button(RichText::new("×").color(BAD))
-                                .on_hover_text("Удалить строку (Ctrl+Z вернёт)")
-                                .clicked()
+                            if icon(ui, "trash", "Удалить строку (Ctrl+Z вернёт)").clicked()
                             {
                                 remove = Some(ri);
                             }
@@ -387,13 +378,16 @@ fn window(n: usize, y0: f32, y1: f32, p: Pitch) -> std::ops::Range<usize> {
 
 /// Маленькая стрелка сортировки у заголовка. `true` — нажали.
 fn sort_button(ui: &mut Ui, arrow: &str) -> bool {
-    let color = if arrow == "↕" { BORDER } else { SELECT };
-    ui.add(
-        egui::Label::new(RichText::new(arrow).color(color).size(FONT_SMALL))
-            .sense(egui::Sense::click()),
-    )
-    .on_hover_text("Сортировать: по возрастанию, по убыванию, как в файле")
-    .clicked()
+    let color = if arrow == "arrow-up-down" {
+        BORDER
+    } else {
+        SELECT
+    };
+    let side = egui::vec2(FONT_SMALL + 4.0, FONT_SMALL + 4.0);
+    let (rect, r) = ui.allocate_exact_size(side, egui::Sense::click());
+    super::super::icons::paint_sized(ui.painter(), rect.center(), FONT_SMALL, arrow, color);
+    r.on_hover_text("Сортировать: по возрастанию, по убыванию, как в файле")
+        .clicked()
 }
 
 /// Перед какой строкой встанет брошенная на высоте `y` (`n` — в конец). Строки в
@@ -432,7 +426,9 @@ pub(super) fn card(
     }
     *row = (*row).min(t.rows.len() - 1);
     ui.horizontal(|ui| {
-        if ui.add_enabled(*row > 0, egui::Button::new("◀")).clicked() {
+        if super::super::icons::button(ui, "chevron-left", ICON, "Предыдущая строка", "", *row > 0)
+            .clicked()
+        {
             *row -= 1;
         }
         egui::ComboBox::from_id_salt(("data-card-pick", id))
@@ -443,9 +439,15 @@ pub(super) fn card(
                     ui.selectable_value(row, i, row_label(&t, r));
                 }
             });
-        if ui
-            .add_enabled(*row + 1 < t.rows.len(), egui::Button::new("▶"))
-            .clicked()
+        if super::super::icons::button(
+            ui,
+            "chevron-right",
+            ICON,
+            "Следующая строка",
+            "",
+            *row + 1 < t.rows.len(),
+        )
+        .clicked()
         {
             *row += 1;
         }
@@ -610,7 +612,9 @@ pub(crate) fn list_editor(
                     for (i, item) in items.iter_mut().enumerate() {
                         for c in inner {
                             if matches!(c.kind, Kind::List(_)) {
-                                ui.label(RichText::new("…").color(MUTED));
+                                mark(ui, "ellipsis", MUTED).on_hover_text(
+                                    "Вложенный список внутри списка правится в файле",
+                                );
                                 continue;
                             }
                             changed |= value_cell(
@@ -623,7 +627,7 @@ pub(crate) fn list_editor(
                                 width(&c.kind),
                             );
                         }
-                        if ui.small_button(RichText::new("×").color(BAD)).clicked() {
+                        if icon(ui, "x", "Убрать из списка").clicked() {
                             remove = Some(i);
                         }
                         ui.end_row();
@@ -862,8 +866,7 @@ fn value_widgets(
     }
     if let Some(p) = problem {
         // Красная точка у ячейки с ошибкой; текст — при наведении.
-        ui.label(RichText::new("●").color(BAD).size(FONT_SMALL))
-            .on_hover_text(p);
+        mark(ui, "circle-x", BAD).on_hover_text(p);
     }
     match new {
         Some(v) => {

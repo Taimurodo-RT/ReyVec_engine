@@ -1095,8 +1095,11 @@ impl DataUi {
                     .strong(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Справа налево: «▾» с образцами стоит правее «+ таблица».
-                ui.menu_button("▾", |ui| {
+                // Справа налево: меню образцов стоит правее «+ таблица».
+                let more = icon(ui, "chevron-down", "Таблица по образцу").on_hover_text(
+                    "Новая таблица по образцу: еда, оружие, враги, добыча, блоки RPG",
+                );
+                egui::Popup::menu(&more).show(|ui| {
                     ui.label(
                         RichText::new("Таблица по образцу")
                             .color(MUTED)
@@ -1118,9 +1121,7 @@ impl DataUi {
                             ui.close();
                         }
                     }
-                })
-                .response
-                .on_hover_text("Новая таблица по образцу: еда, оружие, враги, добыча, блоки RPG");
+                });
                 if ui
                     .button("+ таблица")
                     .on_hover_text("Новая пустая таблица в папке data")
@@ -1407,7 +1408,7 @@ impl DataUi {
                             .color(MUTED)
                             .size(FONT_SMALL),
                     );
-                    if ui.small_button("×").on_hover_text("Убрать поиск").clicked() {
+                    if icon(ui, "x", "Убрать поиск").clicked() {
                         self.sheet.query.clear();
                     }
                 }
@@ -1526,12 +1527,20 @@ impl DataUi {
                 ui.add_space(GAP_XL);
                 caption(ui, "Проверка");
                 if problems.is_empty() {
-                    ui.label(RichText::new("✓ Без ошибок").color(GOOD));
+                    ui.horizontal(|ui| {
+                        mark(ui, "circle-check", GOOD);
+                        ui.label(RichText::new("Без ошибок").color(GOOD));
+                    });
                 }
                 for p in problems {
                     let color = if p.warning { ACCENT } else { BAD };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(if p.warning { "▲" } else { "●" }).color(color));
+                        let name = if p.warning {
+                            "triangle-exclamation-point"
+                        } else {
+                            "circle-x"
+                        };
+                        mark(ui, name, color);
                         ui.label(RichText::new(&p.text).color(TEXT));
                         if !p.place.is_empty() {
                             ui.label(
@@ -1595,6 +1604,21 @@ fn free_row_id(t: &Table) -> String {
         .map(|n| format!("stroka_{n}"))
         .find(|id| t.row(id).is_none())
         .unwrap_or_default()
+}
+
+/// Сторона кнопки-значка вкладки (как маленькие значки «Интерфейса»).
+pub(super) const ICON: f32 = 20.0;
+
+/// Кнопка-значок Lucide (`name` — имя на lucide.dev) с подписью при наведении.
+pub(super) fn icon(ui: &mut Ui, name: &str, label: &str) -> egui::Response {
+    super::icons::button(ui, name, ICON, label, "", true)
+}
+
+/// Значок Lucide без нажатия: метка в строке, цветом `color`.
+pub(super) fn mark(ui: &mut Ui, name: &str, color: Color32) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ICON, ICON), egui::Sense::hover());
+    super::icons::paint(ui.painter(), rect.center(), name, color);
+    r
 }
 
 pub(super) fn caption(ui: &mut Ui, text: &str) {

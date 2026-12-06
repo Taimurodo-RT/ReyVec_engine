@@ -153,7 +153,7 @@ pub(super) fn show_thumb(ui: &mut Ui, root: Option<&Path>, rel: &str, side: f32)
     }
 }
 
-/// Меню «…» выбора файла: поиск и список. Возвращает выбранный путь.
+/// Меню выбора файла (значок папки): поиск и список. Возвращает выбранный путь.
 pub(super) fn picker(
     ui: &mut Ui,
     salt: Id,
@@ -162,7 +162,10 @@ pub(super) fn picker(
     current: &str,
 ) -> Option<String> {
     let mut picked = None;
-    ui.menu_button("…", |ui| {
+    let open = super::icon(ui, "folder-open", "Выбрать файл проекта");
+    let menu =
+        egui::Popup::menu(&open).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    menu.show(|ui| {
         let Some(root) = root else {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
@@ -206,9 +209,7 @@ pub(super) fn picker(
                     );
                 }
             });
-    })
-    .response
-    .on_hover_text("Выбрать файл проекта");
+    });
     picked
 }
 
