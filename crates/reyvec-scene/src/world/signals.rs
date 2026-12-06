@@ -262,6 +262,9 @@ pub(super) struct Logic {
     doors_done: Vec<(Entity, bool)>,
     /// Провода за границу листа с задержкой (С.2): когда отправить и что.
     far_later: Vec<(f64, FarLater)>,
+    /// До этого времени провода `Enter` молчат (С.7г): герой только что вошёл и стоит в
+    /// зоне двери — иначе дверь обратно тут же унесла бы его назад.
+    quiet_until: f64,
 }
 
 impl Logic {
@@ -611,12 +614,16 @@ pub(super) fn signals(world: &mut World) {
     let mut act: Vec<Act> = Vec::new();
     let mut later: Vec<(f64, Act)> = Vec::new();
     let mut far: Vec<(f64, FarLater)> = Vec::new();
+    let quiet_until = world.resource::<Logic>().quiet_until;
     for &(e, sig) in &fired {
         let Some(s) = world.get::<Sender>(e) else {
             continue;
         };
         for (w, targets) in s.wires.iter().zip(&s.targets) {
             if w.on != sig {
+                continue;
+            }
+            if w.action == WireAction::Enter && now < quiet_until {
                 continue;
             }
             if let Some((part, to)) = far_target(w) {
@@ -995,6 +1002,33 @@ pub(super) fn story_links(world: &mut World) {
     }
 }
 
+/// Сколько секунд после входа героя провода `Enter` молчат.
+const ENTER_QUIET: f64 = 0.5;
+
+/// Герой входит (С.7г): управляемый герой появляется у предмета `t` — посередине, а у
+/// зоны ногами на её нижнем крае. Скорость гаснет, место появления после гибели — здесь же.
+fn enter(world: &mut World, t: Entity) {
+    let at = world
+        .get::<GlobalPlacement>(t)
+        .map(|g| g.affine.translation())
+        .map(|c| [c.x, c.y])
+        .or_else(|| world.get::<Placement>(t).map(|p| p.at));
+    let Some(at) = at else {
+        return;
+    };
+    let floor = world.get::<Zone>(t).map(|z| at[1] - z.half[1]);
+    let mut q = world.query::<(&mut Player, &mut Placement)>();
+    if let Some((mut p, mut place)) = q.iter_mut(world).find(|(p, _)| p.controlled) {
+        let y = floor.map_or(at[1], |f| f + p.tuning.half()[1]);
+        p.body.pos = [at[0], y];
+        p.body.vel = [0.0, 0.0];
+        p.spawn = p.body.pos;
+        place.at = p.body.pos;
+    }
+    let mut logic = world.resource_mut::<Logic>();
+    logic.quiet_until = logic.time.unwrap_or(0.0) + ENTER_QUIET;
+}
+
 /// Действие провода (или скрипта, 9.10) с предметом `t`.
 pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
     let Ok(mut e) = world.get_entity_mut(t) else {
@@ -1032,6 +1066,7 @@ pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
             };
             start_talk(world, &dialog);
         }
+        WireAction::Enter => enter(world, t),
         WireAction::Count | WireAction::Uncount | WireAction::Reset => {
             if let Some(mut c) = e.get_mut::<Counter>() {
                 c.count = match a {

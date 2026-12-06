@@ -115,6 +115,9 @@ pub enum WireAction {
     Reset,
     /// Начать разговор предмета (Л.4): его диалог из `talk`.
     Talk,
+    /// Герой входит (С.7г): появляется у предмета-цели. Цель на другом листе уровня
+    /// (`to: "лист/вход"`) — игра переходит на тот лист.
+    Enter,
 }
 
 impl WireAction {
@@ -132,7 +135,7 @@ impl WireAction {
             Self::Start | Self::Stop => Some("path"),
             Self::Count | Self::Uncount | Self::Reset => Some("counter"),
             Self::Talk => Some("talk"),
-            Self::Show | Self::Hide => None,
+            Self::Show | Self::Hide | Self::Enter => None,
         }
     }
 }

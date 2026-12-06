@@ -17,6 +17,10 @@ pub struct Game {
     pub space: Game3d,
     /// Где лист стоит в объёме.
     sheet: Sheet,
+    /// Какой по счёту лист уровня играет (С.7г): на нём герой.
+    active: usize,
+    /// Связь играющего листа с объёмом.
+    link: Option<crate::SheetLink>,
     /// Файл уровня, если мир открыт из него (а не из отдельных файлов сцен).
     world: Option<WorldFile>,
     /// Почта частей мира (шаг С.2): провода между листом и объёмом.
@@ -29,7 +33,8 @@ impl Game {
     }
 
     /// Мир открыт из файла уровня: лист встаёт на место из него. Листов в файле может
-    /// быть несколько, но играет пока первый (остальные — с шага С.3).
+    /// быть несколько: играет первый, на другие герой переходит проводом `Enter`
+    /// ([`Self::wants_sheet`], [`Self::enter_sheet`]).
     pub fn set_world(&mut self, world: WorldFile) {
         self.sheet = world
             .sheets
@@ -40,14 +45,9 @@ impl Game {
         let link = (world.space.is_some() && !world.sheets.is_empty())
             .then(|| crate::SheetLink::new(self.sheet.clone()));
         self.flat.set_sheet_link(link.clone());
-        self.space.set_sheet_link(link);
-        if world.sheets.len() > 1 {
-            tracing::warn!(
-                "Уровень: листов {}, пока играет только первый («{}»)",
-                world.sheets.len(),
-                self.sheet.name
-            );
-        }
+        self.space.set_sheet_link(link.clone());
+        self.link = link;
+        self.active = 0;
         self.world = Some(world);
         self.connect_mail();
     }
@@ -61,6 +61,56 @@ impl Game {
             .set_mailbox(Mailbox::new(&self.sheet.name, self.post.clone()));
         self.space
             .set_mailbox(Mailbox::new(reyvec_frame::SPACE_NAME, self.post.clone()));
+    }
+
+    /// Лист, на который герой входит (С.7г): на играющем листе сработал провод `Enter`
+    /// к предмету другого листа уровня. Номер листа в файле уровня.
+    pub fn wants_sheet(&self) -> Option<usize> {
+        let world = self.world.as_ref()?;
+        let others: Vec<(usize, &str)> = world
+            .sheets
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != self.active)
+            .map(|(k, s)| (k, s.name.as_str()))
+            .collect();
+        let names: Vec<&str> = others.iter().map(|(_, n)| *n).collect();
+        self.post.entered(&names).map(|i| others[i].0)
+    }
+
+    /// Игра переходит на лист номер `k` файла уровня (С.7г): связь с объёмом и ящик почты
+    /// теперь его. Возвращает путь к файлу сцены этого листа — его хозяин открывает как
+    /// другой файл ([`Game2d::switch_file`]); герой встанет у предмета, к которому вёл
+    /// провод. `None` — такого листа нет.
+    pub fn enter_sheet(&mut self, k: usize) -> Option<std::path::PathBuf> {
+        let world = self.world.as_ref()?;
+        let entry = world.sheets.get(k)?;
+        let path = world.path_of(&entry.file);
+        self.sheet = entry.sheet();
+        self.active = k;
+        tracing::info!("Уровень: герой входит на лист «{}»", self.sheet.name);
+        if let Some(link) = &self.link {
+            link.move_to(self.sheet.clone());
+            // Объём режет сечение нового листа в своём потоке: недолго ждём, чтобы герой
+            // не появился над пустотой.
+            let started = std::time::Instant::now();
+            while self.space.running()
+                && !link.ready()
+                && started.elapsed() < std::time::Duration::from_millis(100)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        self.flat.set_next_mailbox(crate::bridge::Mailbox::new(
+            &self.sheet.name,
+            self.post.clone(),
+        ));
+        Some(path)
+    }
+
+    /// Какой по счёту лист уровня играет.
+    pub fn active_sheet(&self) -> usize {
+        self.active
     }
 
     /// Провода через границу листа и объёма, которые не сработали (нет предмета, не то
@@ -99,6 +149,38 @@ mod tests {
         assert_eq!(game.sheet().at, [1.0, 2.0, 3.0]);
         assert_eq!(game.sheet().scale, 2.0);
         assert!(game.world().is_some());
+    }
+
+    /// С.7г: письмо `Enter` листу, на котором героя нет, — игра хочет на него перейти;
+    /// после перехода играет он, и обратно зовёт уже письмо первому листу.
+    #[test]
+    fn an_enter_letter_takes_the_game_to_another_sheet() {
+        use crate::bridge::Far;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
+        let text = std::fs::read_to_string(dir.join("two-paths.ron")).expect("файл уровня");
+        let mut game = Game::new();
+        game.set_world(WorldFile::parse_in(&text, Some(&dir)).expect("уровень"));
+        assert_eq!(game.wants_sheet(), None);
+        let letter = |action| Far {
+            to: "вход".into(),
+            action,
+            signal: crate::Signal::Entered,
+            from: "дорожка/дверь".into(),
+        };
+        // Обычный провод на другой лист героя не переносит.
+        game.post.send("вглубь", letter(crate::WireAction::Show));
+        assert_eq!(game.wants_sheet(), None);
+        game.post.send("вглубь", letter(crate::WireAction::Enter));
+        assert_eq!(game.wants_sheet(), Some(1));
+        let path = game.enter_sheet(1).expect("лист есть");
+        assert!(path.ends_with("sheet/path-b.ron"), "{}", path.display());
+        assert_eq!(game.sheet().name, "вглубь");
+        assert_eq!(game.sheet().at, [8.0, 0.0, 0.0]);
+        assert_eq!(game.active_sheet(), 1);
+        assert_eq!(game.wants_sheet(), None, "свой ящик лист разберёт сам");
+        game.post.send("дорожка", letter(crate::WireAction::Enter));
+        assert_eq!(game.wants_sheet(), Some(0));
+        assert_eq!(game.enter_sheet(7), None);
     }
 
     /// Уровень-пример из `scenes/worlds` читается, и его части — настоящие файлы сцен.

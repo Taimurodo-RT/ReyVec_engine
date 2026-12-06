@@ -698,6 +698,15 @@ impl App {
         for action in actions {
             self.apply(action);
         }
+        // Герой вошёл в дверь на другой лист уровня (С.7г): открываем его файл, лист в
+        // кадре встаёт на новое место.
+        if let Some(path) = self.game.enter_wanted_sheet() {
+            self.open_scene_file(path);
+            if let Some(r) = self.renderer.as_mut() {
+                use reyvec_gpu::GamePort;
+                r.set_world_sheet(self.game.sheet());
+            }
+        }
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
         };
@@ -1458,6 +1467,12 @@ impl App {
         let Some(next) = next_scene_path(&current) else {
             return;
         };
+        self.open_scene_file(next);
+    }
+
+    /// Открывает другой файл 2D-сцены: герой встаёт на место из него, за файлом теперь и
+    /// следим.
+    fn open_scene_file(&mut self, next: std::path::PathBuf) {
         let text = match std::fs::read_to_string(&next) {
             Ok(t) => t,
             Err(e) => {
@@ -1474,6 +1489,7 @@ impl App {
             Err(e) => tracing::warn!("Не удалось следить за файлом {}: {e}", next.display()),
         }
         if let Some(r) = self.renderer.as_mut() {
+            r.set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
             self.game.switch_scene_file(r, &text);
             r.set_follow(true);
         }
