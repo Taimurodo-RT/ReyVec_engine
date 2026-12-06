@@ -281,7 +281,12 @@ fn keys_rename_delete_undo_and_open() {
     let mut time = 0.0;
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(ex.dir(), t.0.join("assets"));
-    let names: Vec<_> = ex.items().iter().map(|i| i.name.as_str()).collect();
+    let names: Vec<_> = ex
+        .items()
+        .iter()
+        .filter(|i| !i.folder)
+        .map(|i| i.name.as_str())
+        .collect();
     assert_eq!(names, ["a.svg", "m.shape.ron"]);
     // F2, «b», Enter: выделено имя без окончания, печать заменяет его.
     ex.selected = vec![t.0.join("assets/a.svg")];
@@ -649,6 +654,7 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
     let ctx = ctx();
     let mut ex = Explorer::new(Some(&t.0));
     let mut time = 0.0;
+    ex.go(t.0.clone());
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert!(ex.is_root(&ex.dir.clone()), "открыт корень проекта");
     let drop = |ex: &mut Explorer, time: &mut f64, files: &[&PathBuf]| {
@@ -671,11 +677,13 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
         out.textures_delta.clear();
     };
     drop(&mut ex, &mut time, &[&mp3, &txt]);
+    // Из корня каждый файл едет в папку своего вида: звук в assets/sounds, текст в assets.
     let assets = t.0.join("assets");
-    assert_eq!(ex.dir, assets);
-    assert!(assets.join("тон.mp3").is_file() && assets.join("note.txt").is_file());
+    let sounds = assets.join("sounds");
+    assert_eq!(ex.dir, sounds, "открыта папка первого файла");
+    assert!(sounds.join("тон.mp3").is_file() && assets.join("note.txt").is_file());
     assert!(mp3.is_file(), "исходник остался на месте");
-    assert_eq!(ex.selected, vec![assets.join("тон.mp3")]);
+    assert_eq!(ex.selected, vec![sounds.join("тон.mp3")]);
     assert!(ex.converting.is_some(), "MP3 — окно «Конвертировать…»");
     // Esc закрывает окно, файлы остаются как есть.
     frame(
@@ -685,7 +693,8 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
         vec![key(Key::Escape, Modifiers::NONE)],
     );
     assert!(ex.converting.is_none());
-    // Ещё раз тот же текст — копия рядом, без окна конвертации.
+    // Ещё раз тот же текст из assets — копия рядом, без окна конвертации.
+    ex.go(assets.clone());
     drop(&mut ex, &mut time, &[&txt]);
     assert!(assets.join("note - копия.txt").is_file());
     assert!(ex.converting.is_none());
@@ -702,7 +711,34 @@ fn files_dropped_from_windows_are_copied_and_mp3_offers_convert() {
         &mut time,
         vec![key(Key::Z, Modifiers::COMMAND)],
     );
-    assert!(!assets.join("тон.mp3").exists() && !assets.join("note.txt").exists());
+    assert!(!sounds.join("тон.mp3").exists() && !assets.join("note.txt").exists());
+}
+
+/// Стандартные папки (структура проекта): появляются в открытом проекте, их нельзя
+/// переименовать или удалить, а созданное в корне уходит в папку своего вида.
+#[test]
+fn standard_folders_are_made_locked_and_used_for_new_files() {
+    let t = project(&[("scenes/room.ron", "()"), ("assets/svg/a.svg", "")]);
+    let mut ex = Explorer::new(Some(&t.0));
+    for s in crate::editor::project::STANDARD {
+        assert!(t.0.join(s).is_dir(), "есть {s}");
+    }
+    let busy = Busy::default();
+    for s in ["assets/sounds", "scenes/scripts", "story", "ui"] {
+        assert!(ex.blocked(&[t.0.join(s)], &busy).is_some(), "{s} закрыта");
+    }
+    assert!(
+        ex.blocked(&[t.0.join("assets/svg")], &busy).is_none(),
+        "своя папка — свободна"
+    );
+    ex.go(t.0.clone());
+    ex.list(0.0);
+    let top: Vec<_> = ex.items().iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(top, ["assets", "data", "scenes", "story", "ui"]);
+    ex.create_named(&t.0.clone(), "ход", NewKind::Script)
+        .unwrap();
+    assert!(t.0.join("scenes/scripts/ход.luau").is_file());
+    assert_eq!(ex.dir, t.0.join("scenes/scripts"));
 }
 
 /// Фильтр (А.5): по виду — и во вложенных папках, папки не показываются; по метке; по
@@ -762,11 +798,11 @@ fn filter_by_kind_label_and_age_looks_into_subfolders() {
 /// запоминается в `.dostup.ron`, переименование папки ведёт запись за ней.
 #[test]
 fn quick_access_remembers_pins_and_recent_and_follows_renames() {
-    let t = project(&[("assets/sounds/a.ogg", ""), ("assets/b.luau", "")]);
+    let t = project(&[("assets/zvuki/a.ogg", ""), ("assets/b.luau", "")]);
     let ctx = ctx();
     let mut ex = Explorer::new(Some(&t.0));
     let mut time = 0.0;
-    let sounds = t.0.join("assets/sounds");
+    let sounds = t.0.join("assets/zvuki");
     let b = t.0.join("assets/b.luau");
     ex.go(t.0.join("assets"));
     frame(&ctx, &mut ex, &mut time, vec![]);
@@ -780,7 +816,7 @@ fn quick_access_remembers_pins_and_recent_and_follows_renames() {
     );
     let saved = std::fs::read_to_string(t.0.join(quick::FILE)).unwrap();
     assert!(
-        saved.contains("assets/sounds") && saved.contains("assets/b.luau"),
+        saved.contains("assets/zvuki") && saved.contains("assets/b.luau"),
         "{saved}"
     );
     assert!(ex.quick.is_pinned(&t.0, &sounds));

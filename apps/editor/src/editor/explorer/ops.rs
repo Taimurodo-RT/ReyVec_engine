@@ -258,12 +258,6 @@ impl Explorer {
 
     /// Открыть окно «Создать» для папки `dir`.
     pub(crate) fn ask_create(&mut self, dir: PathBuf, kind: NewKind) {
-        if self.is_root(&dir) {
-            return self.say(
-                "Прямо в «Проект» класть нельзя: откройте scenes или assets",
-                true,
-            );
-        }
         self.renaming = None;
         self.creating = Some(Creating {
             dir,
@@ -284,6 +278,20 @@ impl Explorer {
     ) -> Result<(), String> {
         let name = format!("{}{}", stem.trim(), kind.ext());
         pf::check_name(&name)?;
+        // Из корня «Проекта» — в стандартную папку своего вида (скрипт в `scenes/scripts`).
+        let routed;
+        let dir = match self.project.clone().filter(|_| self.is_root(dir)) {
+            Some(project) => {
+                routed = project.join(super::super::project::home_for(
+                    &name,
+                    kind == NewKind::Folder,
+                ));
+                std::fs::create_dir_all(&routed)
+                    .map_err(|e| format!("Папка «{}» не создаётся: {e}", pf::file_name(&routed)))?;
+                routed.as_path()
+            }
+            None => dir,
+        };
         if dir.join(&name).exists() {
             return Err(format!("В «{}» уже есть «{name}»", pf::file_name(dir)));
         }
