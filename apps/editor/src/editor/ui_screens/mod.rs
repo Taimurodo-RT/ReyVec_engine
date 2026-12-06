@@ -509,7 +509,11 @@ mod tests {
         s.text = text::RuiText::open(&path).ok();
         assert_eq!(s.saved(&path), view::Saved::Yes);
         s.text.as_mut().unwrap().text.push_str("// ещё\n");
-        assert_eq!(s.saved(&path), view::Saved::Pending, "набрано, но не записано");
+        assert_eq!(
+            s.saved(&path),
+            view::Saved::Pending,
+            "набрано, но не записано"
+        );
         s.text.as_mut().unwrap().error = Some((1, "ошибка".into()));
         assert_eq!(s.saved(&path), view::Saved::Error, "с ошибкой не пишется");
         let _ = std::fs::remove_dir_all(&dir);

@@ -298,6 +298,86 @@ fn theme_span(src: &str, theme: Option<&str>) -> Option<(usize, usize)> {
     Some((open, closing(src, open)?))
 }
 
+/// Образец полной темы: системная forge.
+fn reference() -> &'static str {
+    reyvec_ui::system_theme("forge").unwrap_or_default()
+}
+
+/// Виды блоков с базовым стилем в образце, по порядку.
+fn reference_kinds() -> Vec<&'static str> {
+    reference()
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("style "))
+        .filter_map(|r| r.split(|c: char| !c.is_alphanumeric()).next())
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+/// Чего не хватает теме `theme` файла `src` против образца: виды блоков без базового
+/// стиля и переменные образца, которых у темы нет.
+pub(super) fn coverage_gaps(src: &str, theme: Option<&str>) -> (Vec<String>, Vec<String>) {
+    if theme_span(src, theme).is_none() {
+        return (Vec::new(), Vec::new());
+    }
+    let have: Vec<String> = theme_vars(src)
+        .into_iter()
+        .filter(|v| theme.is_none_or(|t| v.theme == t))
+        .map(|v| v.name)
+        .collect();
+    let kinds = reference_kinds()
+        .into_iter()
+        .filter(|k| base_style(src, theme, k).is_none())
+        .map(str::to_owned)
+        .collect();
+    let names = theme_vars(reference())
+        .into_iter()
+        .map(|v| v.name)
+        .filter(|n| !have.contains(n))
+        .collect();
+    (kinds, names)
+}
+
+/// Тема с дописанным недостающим: переменные и базовые стили — копии из образца,
+/// перед закрывающей скобкой темы. `None` — темы нет.
+pub(super) fn fill_gaps(src: &str, theme: Option<&str>) -> Option<String> {
+    let (kinds, names) = coverage_gaps(src, theme);
+    let (_, close) = theme_span(src, theme)?;
+    let r = reference();
+    let mut add = String::new();
+    if !names.is_empty() {
+        add.push_str("\n    // Дописано из системной темы forge.\n");
+        for v in theme_vars(r)
+            .into_iter()
+            .filter(|v| names.contains(&v.name))
+        {
+            add.push_str(&format!("    {} = {}\n", v.name, &r[v.value]));
+        }
+    }
+    for k in &kinds {
+        let body = base_style(r, None, k).map_or("", |b| &r[b]).trim();
+        if body.contains('\n') {
+            let inner: String = body
+                .lines()
+                .map(|l| format!("        {}\n", l.trim()))
+                .collect();
+            add.push_str(&format!("    style {k} {{\n{inner}    }}\n"));
+        } else if body.is_empty() {
+            add.push_str(&format!("    style {k} {{ }}\n"));
+        } else {
+            add.push_str(&format!("    style {k} {{ {body} }}\n"));
+        }
+    }
+    // Перед `}` темы, с новой строки.
+    let line_start = src[..close].rfind('\n').map_or(0, |i| i + 1);
+    let at = if src[line_start..close].trim().is_empty() {
+        line_start
+    } else {
+        add.insert(0, '\n');
+        close
+    };
+    Some(format!("{}{add}{}", &src[..at], &src[at..]))
+}
+
 /// Тело базового стиля `kind` темы: что между `{` и `}` (байты).
 pub(super) fn base_style(
     src: &str,
@@ -449,6 +529,46 @@ impl UiScreens {
                     ui.end_row();
                 }
             });
+        // Полнота темы (раунд 6): всё ли у неё есть, что есть у системной forge —
+        // базовые стили всех видов блоков и общие переменные.
+        let (kinds, names) = coverage_gaps(&src, now.as_deref());
+        let mut fill = false;
+        if kinds.is_empty() && names.is_empty() {
+            ui.add_space(GAP_M);
+            ui.label(
+                RichText::new("Тема полная: есть стили всех блоков и все общие переменные")
+                    .small()
+                    .color(GOOD),
+            );
+        } else {
+            ui.add_space(GAP_M);
+            heading(ui, "НЕ ХВАТАЕТ");
+            let mut note = String::new();
+            if !kinds.is_empty() {
+                note.push_str(&format!("Стилей блоков: {}. ", kinds.join(", ")));
+            }
+            if !names.is_empty() {
+                note.push_str(&format!("Переменных: {}.", names.join(", ")));
+            }
+            ui.label(RichText::new(note).small().color(WARN));
+            ui.label(
+                RichText::new(
+                    "Без них блоки берут вид по умолчанию, а стили, которые ждут эти \
+                     переменные, дают ошибку. Дописать — взять недостающее из системной \
+                     темы forge, потом поменять под себя.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            fill = ui.button("Дописать недостающее").clicked();
+        }
+        if fill
+            && let Some(text) = fill_gaps(&src, now.as_deref())
+            && let Err(e) = self.put("тема: дописать недостающее", text)
+            && let Some(o) = self.open.as_mut()
+        {
+            o.note = Some(e);
+        }
         if let Some((v, value)) = change {
             let text = set_var(&src, &v, &value);
             if let Err(e) = self.put(&format!("тема: {}", v.name), text)
@@ -536,6 +656,27 @@ impl UiScreens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Полнота темы (раунд 6): чего нет против forge — видно и дописывается одной
+    /// кнопкой, после чего тема полная и разбирается.
+    #[test]
+    fn theme_gaps_are_listed_and_filled() {
+        let src = "theme Mine {\n    accent = #FF0000\n    style Text { }\n}\n";
+        let (kinds, names) = coverage_gaps(src, Some("Mine"));
+        assert!(kinds.contains(&"Button".to_owned()) && !kinds.contains(&"Text".to_owned()));
+        assert!(names.contains(&"panel".to_owned()) && !names.contains(&"accent".to_owned()));
+        let full = fill_gaps(src, Some("Mine")).unwrap();
+        assert_eq!(
+            coverage_gaps(&full, Some("Mine")),
+            (vec![], vec![]),
+            "{full}"
+        );
+        assert!(full.contains("accent = #FF0000"), "своё не тронуто");
+        let screen = format!("{full}\nscreen S {{ Button(\"a\") }}\n");
+        reyvec_ui::UiScreen::parse(&screen).unwrap();
+        // У системной темы всё есть.
+        assert_eq!(coverage_gaps(reference(), Some("Forge")), (vec![], vec![]));
+    }
 
     #[test]
     fn head_lines_change_one_by_one() {
