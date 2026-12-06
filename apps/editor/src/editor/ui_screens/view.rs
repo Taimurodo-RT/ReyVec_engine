@@ -273,6 +273,123 @@ pub(super) fn margins(area: Rect, inner: Rect) -> [Rect; 4] {
     ]
 }
 
+/// Сторона значка режима в строке вкладок.
+pub(super) const MODE_BUTTON: f32 = 28.0;
+/// Ширина узкой вкладки (первые буквы имени) и поля широкой.
+const NARROW_TAB: f32 = 34.0;
+const TAB_PAD: f32 = 8.0;
+
+/// Режимы, которые уже работают: что, название и пояснение при наведении.
+const MODES: [(Mode, &str, &str); 2] = [
+    (
+        Mode::Visual,
+        "Визуальный",
+        "Экран мышью: рамки, ручки, библиотека блоков",
+    ),
+    (
+        Mode::Text,
+        "Текстовый",
+        "Файл .rui текстом, рядом — экран по этому тексту",
+    ),
+];
+
+/// Первые две буквы имени файла узкой вкладки: «demo.rui · Main» → «De».
+pub(super) fn tab_letters(name: &str) -> String {
+    let mut it = name.chars().filter(|c| c.is_alphanumeric());
+    let first = it.next().map(|c| c.to_uppercase().collect::<String>());
+    let second = it.next().map(|c| c.to_lowercase().collect::<String>());
+    format!(
+        "{}{}",
+        first.unwrap_or_default(),
+        second.unwrap_or_default()
+    )
+}
+
+/// Кнопка-значок режима: выбранная подсвечена, название и пояснение — при наведении.
+fn mode_button(
+    ui: &mut Ui,
+    on: bool,
+    name: &str,
+    hint: &str,
+    enabled: bool,
+    draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(MODE_BUTTON, MODE_BUTTON), sense);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, name));
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, RADIUS_S, SELECT_BG);
+    } else if enabled && r.hovered() {
+        p.rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let color = if !enabled {
+        MUTED.gamma_multiply(0.5)
+    } else if on {
+        ACCENT
+    } else if r.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT_DIM
+    };
+    draw(p, rect.center(), color);
+    r.on_hover_text(format!("{name}\n{hint}"))
+}
+
+/// Значки режимов: стрелка мыши над рамкой, скобки кода, ключевые точки на линии времени.
+fn paint_mode(p: &egui::Painter, c: egui::Pos2, m: Option<Mode>, col: Color32) {
+    let s = Stroke::new(1.4, col);
+    let v = |x: f32, y: f32| c + vec2(x, y);
+    match m {
+        Some(Mode::Visual) => {
+            p.rect_stroke(
+                Rect::from_min_max(v(-7.0, -6.0), v(4.0, 4.0)),
+                1,
+                Stroke::new(1.2, col.gamma_multiply(0.7)),
+                StrokeKind::Middle,
+            );
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    v(0.0, -1.0),
+                    v(7.5, 2.5),
+                    v(4.0, 3.8),
+                    v(6.0, 7.5),
+                    v(4.6, 8.2),
+                    v(2.6, 4.6),
+                    v(0.0, 7.0),
+                ],
+                col,
+                Stroke::NONE,
+            ));
+        }
+        Some(Mode::Text) => {
+            p.line(vec![v(-3.5, -5.0), v(-8.0, 0.0), v(-3.5, 5.0)], s);
+            p.line(vec![v(3.5, -5.0), v(8.0, 0.0), v(3.5, 5.0)], s);
+            p.line_segment([v(1.5, -6.5), v(-1.5, 6.5)], s);
+        }
+        None => {
+            p.line_segment([v(-8.0, 4.0), v(8.0, 4.0)], s);
+            for x in [-5.0, 3.0] {
+                let k = v(x, -1.0);
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        k + vec2(0.0, -3.5),
+                        k + vec2(3.5, 0.0),
+                        k + vec2(0.0, 3.5),
+                        k + vec2(-3.5, 0.0),
+                    ],
+                    col,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    }
+}
+
 impl UiScreens {
     /// Вкладки открытых файлов: щелчок — показать, «×» или средняя кнопка — закрыть.
     pub(super) fn file_tabs(&mut self, ui: &mut Ui, bar: Rect) {
@@ -284,11 +401,11 @@ impl UiScreens {
             pos2(bar.right() - GAP_L - ICON * 0.5, bar.center().y),
             vec2(ICON + 6.0, ICON + 6.0),
         );
-        // Перед ней — режимы (И.11о).
+        // Перед ней — режимы значками (И.11о, И.14а).
         let modes_w = if self.mode == Mode::Text {
-            290.0
+            4.0 * MODE_BUTTON + 3.0 * 2.0
         } else {
-            262.0
+            3.0 * MODE_BUTTON + 2.0 * 2.0
         };
         let modes = Rect::from_min_max(
             pos2(gear_rect.left() - GAP_M - modes_w, bar.top()),
@@ -313,46 +430,119 @@ impl UiScreens {
                     );
                     return;
                 }
-                egui::ScrollArea::horizontal()
-                    .id_salt("ui-file-tabs")
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (id, path, screen) in &tabs {
-                                let name = path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
-                                let on = now == Some(*id);
-                                // У вкладки — и экран, который в ней виден.
-                                let name = match screen {
-                                    Some(c) => format!("{name} · {c}"),
-                                    None => name,
-                                };
-                                let r = ui
-                                    .selectable_label(on, name)
-                                    .on_hover_text(path.display().to_string());
-                                if r.clicked() {
-                                    pick = Some(*id);
-                                }
-                                if r.middle_clicked() {
-                                    shut = Some(*id);
-                                }
-                                if named_icon(
-                                    ui,
-                                    Glyph::Close,
-                                    SMALL_ICON,
-                                    "Закрыть вкладку",
-                                    "Файл уже сохранён: правки пишутся сразу",
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    shut = Some(*id);
-                                }
-                                ui.add_space(GAP_M);
-                            }
-                        });
+                // Вкладки не помещаются — все, кроме видимой, сужаются до первых букв
+                // имени, как закреплённые вкладки браузера (И.14а); имя — при наведении.
+                let font = egui::FontId::proportional(FONT_BODY);
+                let items: Vec<(u64, String, String)> = tabs
+                    .iter()
+                    .map(|(id, path, screen)| {
+                        let file = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        // У вкладки — и экран, который в ней виден.
+                        let name = match screen {
+                            Some(c) => format!("{file} · {c}"),
+                            None => file,
+                        };
+                        (*id, name, path.display().to_string())
+                    })
+                    .collect();
+                let wide = |ui: &Ui, name: &str| {
+                    ui.painter()
+                        .layout_no_wrap(name.to_owned(), font.clone(), TEXT)
+                        .size()
+                        .x
+                        + TAB_PAD * 2.0
+                        + SMALL_ICON
+                        + GAP_S
+                };
+                let full: f32 = items.iter().map(|(_, n, _)| wide(ui, n) + GAP_S).sum();
+                let room = ui.available_width();
+                let narrow = full > room;
+                // Узкие вкладки сжимаются ещё, если их очень много; видимая берёт остаток и
+                // обрезает имя — строка вкладок никогда не залезает на значки режимов.
+                let others = items.len().saturating_sub(1).max(1) as f32;
+                let narrow_w = ((room * 0.5) / others - GAP_S).clamp(18.0, NARROW_TAB);
+                let active_room =
+                    room - (items.len().saturating_sub(1)) as f32 * (narrow_w + GAP_S) - GAP_S;
+                ui.spacing_mut().item_spacing.x = GAP_S;
+                for (id, name, path) in &items {
+                    let on = now == Some(*id);
+                    let short = narrow && !on;
+                    let w = if short {
+                        narrow_w
+                    } else if narrow {
+                        wide(ui, name).min(active_room.max(60.0))
+                    } else {
+                        wide(ui, name)
+                    };
+                    let (rect, r) =
+                        ui.allocate_exact_size(vec2(w, BAR_HEIGHT - 8.0), Sense::click());
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, on, name)
                     });
+                    let p = ui.painter();
+                    if on {
+                        p.rect_filled(rect, RADIUS_S, SELECT_BG);
+                    } else if r.hovered() {
+                        p.rect_filled(rect, RADIUS_S, HOVER);
+                    }
+                    let color = if on { Color32::WHITE } else { TEXT_DIM };
+                    let label = if short {
+                        tab_letters(name)
+                    } else {
+                        name.clone()
+                    };
+                    let text_at = if short {
+                        rect.center()
+                    } else {
+                        pos2(rect.left() + TAB_PAD, rect.center().y)
+                    };
+                    let align = if short {
+                        egui::Align2::CENTER_CENTER
+                    } else {
+                        egui::Align2::LEFT_CENTER
+                    };
+                    // Имя не заходит на крестик и соседние вкладки.
+                    let text_clip = if short {
+                        rect
+                    } else {
+                        Rect::from_min_max(
+                            rect.min,
+                            pos2(rect.right() - TAB_PAD - SMALL_ICON - GAP_S, rect.bottom()),
+                        )
+                    };
+                    p.with_clip_rect(text_clip)
+                        .text(text_at, align, label, font.clone(), color);
+                    let r = r.on_hover_text(format!("{name}\n{path}"));
+                    if r.clicked() {
+                        pick = Some(*id);
+                    }
+                    if r.middle_clicked() {
+                        shut = Some(*id);
+                    }
+                    // Крестик у широкой вкладки; узкую закрывает средняя кнопка мыши.
+                    if !short {
+                        let x = Rect::from_center_size(
+                            pos2(rect.right() - TAB_PAD - SMALL_ICON * 0.5, rect.center().y),
+                            vec2(SMALL_ICON, SMALL_ICON),
+                        );
+                        let close = ui.put(x, |ui: &mut Ui| {
+                            named_icon(
+                                ui,
+                                Glyph::Close,
+                                SMALL_ICON,
+                                "Закрыть вкладку",
+                                "Файл уже сохранён: правки пишутся сразу",
+                                true,
+                            )
+                        });
+                        if close.clicked() {
+                            shut = Some(*id);
+                        }
+                    }
+                }
             },
         );
         let gear = ui.put(gear_rect, |ui: &mut Ui| {
@@ -448,28 +638,25 @@ impl UiScreens {
     /// Переключатель режимов в строке вкладок: «Визуальный», «Текстовый», «Анимация» (позже).
     pub(super) fn mode_switch(&mut self, ui: &mut Ui) {
         let mut pick = None;
-        for (m, name, hint) in [
-            (
-                Mode::Visual,
-                "Визуальный",
-                "Экран мышью: рамки, ручки, библиотека блоков",
-            ),
-            (
-                Mode::Text,
-                "Текстовый",
-                "Файл .rui текстом, рядом — экран по этому тексту",
-            ),
-        ] {
-            if ui
-                .selectable_label(self.mode == m, name)
-                .on_hover_text(hint)
-                .clicked()
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (m, name, hint) in MODES {
+            let on = self.mode == m;
+            if mode_button(ui, on, name, hint, true, |p, c, col| {
+                paint_mode(p, c, Some(m), col)
+            })
+            .clicked()
             {
                 pick = Some(m);
             }
         }
-        ui.add_enabled(false, egui::Button::selectable(false, "Анимация"))
-            .on_disabled_hover_text("Режим анимации экранов — следующим шагом");
+        mode_button(
+            ui,
+            false,
+            "Анимация",
+            "Режим анимации экранов — позже",
+            false,
+            |p, c, col| paint_mode(p, c, None, col),
+        );
         if self.mode == Mode::Text
             && named_icon(
                 ui,
@@ -836,5 +1023,81 @@ impl UiScreens {
             self.clipboard_keys(ui.ctx());
             self.toolbar(ui, rect);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_tab_letters() {
+        assert_eq!(tab_letters("demo.rui · Main"), "De");
+        assert_eq!(tab_letters("пауза.rui"), "Па");
+        assert_eq!(tab_letters("_x"), "X");
+    }
+
+    /// И.14а: режимы — значки; когда вкладок много, они узкие, а видимая широкая.
+    #[test]
+    fn mode_icons_and_narrow_tabs_with_the_mouse() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-tabs-bot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        for i in 0..4 {
+            std::fs::write(
+                dir.join(format!(
+                    "ui/a_very_long_screen_file_name_for_the_tab_strip_{i:02}.rui"
+                )),
+                format!("screen VeryLongScreenNameForTheTab{i} {{\n    Text(\"{i}\")\n}}\n"),
+            )
+            .unwrap();
+        }
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        for i in 0..4 {
+            bot.click("Открыть");
+            bot.click(&format!("VeryLongScreenNameForTheTab{i}"));
+        }
+        let first = bot.find(
+            "a_very_long_screen_file_name_for_the_tab_strip_00.rui · VeryLongScreenNameForTheTab0",
+        );
+        let last = bot.find(
+            "a_very_long_screen_file_name_for_the_tab_strip_03.rui · VeryLongScreenNameForTheTab3",
+        );
+        assert!(
+            (first.rect.width() - NARROW_TAB).abs() < 0.5,
+            "{:?}",
+            first.rect
+        );
+        assert!(last.rect.width() > NARROW_TAB * 3.0, "{:?}", last.rect);
+        // Щелчок по узкой вкладке открывает её файл, и она становится широкой.
+        bot.click(
+            "a_very_long_screen_file_name_for_the_tab_strip_00.rui · VeryLongScreenNameForTheTab0",
+        );
+        assert!(
+            bot.find("a_very_long_screen_file_name_for_the_tab_strip_00.rui · VeryLongScreenNameForTheTab0")
+                .rect
+                .width()
+                > NARROW_TAB * 3.0
+        );
+        bot.click("Текстовый");
+        assert_eq!(bot.ui.ui_screens().mode, Mode::Text);
+        // В текстовом режиме места меньше, но вкладки не залезают на значки режимов.
+        let modes_left = bot.find("Визуальный").rect.left();
+        for i in 0..4 {
+            let tab = bot.find(&format!(
+                "a_very_long_screen_file_name_for_the_tab_strip_{i:02}.rui · VeryLongScreenNameForTheTab{i}"
+            ));
+            assert!(tab.rect.right() < modes_left, "{i}: {:?}", tab.rect);
+        }
+        bot.click("Визуальный");
+        assert_eq!(bot.ui.ui_screens().mode, Mode::Visual);
+        assert!(bot.find("Анимация").disabled);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
