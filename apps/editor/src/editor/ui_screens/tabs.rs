@@ -357,4 +357,9 @@ impl UiScreens {
     pub(crate) fn shown_rect(&self) -> Option<Rect> {
         self.shown
     }
+
+    /// Открыт текстовый режим: правой панели нет, её место у быстрых панелей (И.14б).
+    pub(crate) fn text_mode(&self) -> bool {
+        self.mode == Mode::Text
+    }
 }

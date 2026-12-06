@@ -153,7 +153,7 @@ impl UiScreens {
                         if shots.len() > 1
                             && named_icon(
                                 ui,
-                                Glyph::Tiles,
+                                "layout-grid",
                                 SMALL_ICON,
                                 "Открыть все экраны во вкладках",
                                 "Каждый экран этого файла — в своей вкладке",

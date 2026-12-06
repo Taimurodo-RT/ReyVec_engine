@@ -48,6 +48,7 @@
 | Ячейка «файл проекта»: картинка, выбор из файлов проекта «…» с поиском, «файла нет» в «Проверке» (Д.5) | `asset_cells_list_files_and_report_missing_ones`, `scan_lists_assets_without_service_folders`, `missing_file_is_a_problem`, `raster_thumb_is_read_once`; меню «…» — руками |
 | Обмен листом с Excel и Google-таблицами: «Копировать» / Ctrl+C, Ctrl+V — вставка одним шагом отмены, обновление строк по имени (Д.7) | `paste_from_excel_is_one_undo_step_and_copy_fills_clipboard`, `copy_and_paste_back_is_the_same_table`, `excel_rows_without_header_and_with_russian_numbers`, `header_by_titles_updates_matching_rows_and_reports_unknown`, `quoted_cells_keep_tabs_and_newlines`, `names_from_titles`; настоящий Excel — руками |
 | Большие таблицы: рисуются только видимые строки (Д.8) | `big_table_draws_only_visible_rows`, `window_takes_visible_rows_with_spare`; прокрутка на ПК — руками |
+| Ячейка «условие Luau»: ошибки Luau и опечатки в `data.…`, подсказка по Tab (Д.9) | `expressions_and_blocks_are_checked_like_the_engine`, `suggestions_after_data_and_words`; Tab в поле — руками |
 
 ## «Сюжет»
 
@@ -67,6 +68,8 @@
 | Готовые экраны читаются без ошибок отладчика и влезают; экраны в открытый файл получают свободные имена; свои куски пишутся и ставятся; всё мышью | `every_ready_screen_reads_without_problems`, `template_screens_get_free_names_in_an_open_file`, `piece_is_saved_and_read_back`, `ready_screens_and_pieces_with_the_mouse` |
 | Несколько блоков (Shift+щелчок в дереве и на экране): выравнивание обоих, Ctrl+C / Ctrl+V в другой файл, не-блоки не вставляются, Delete одним шагом отмены; `.align` прижимает блок; расстояния с Alt; все размеры окна сразу | `shift_choice_skips_root_inner_and_button_text`, `align_words_and_distances`, `many_blocks_align_copy_and_paste_with_the_mouse`, `all_window_sizes_with_the_mouse` |
 | Режимы — значки; вкладки, которые не помещаются, узкие (первые буквы), видимая широкая и не залезает на значки | `narrow_tab_letters`, `mode_icons_and_narrow_tabs_with_the_mouse` |
+| Текстовый режим без правой панели; быстрые панели: квадратик цвета, Ctrl+щелчок по цвету и числу, «+» правит текст и файл, Esc закрывает | `values_under_the_cursor`, `quick_panels_in_text_mode_with_the_mouse` |
+| Значки из библиотеки Lucide: есть в наборе, рисуются один раз на размер, середина шестерёнки пустая | `icons_are_there_and_whole`, `search_by_name_then_words`, `icon_is_drawn_once_per_size` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |

@@ -340,54 +340,14 @@ fn mode_button(
     r.on_hover_text(format!("{name}\n{hint}"))
 }
 
-/// Значки режимов: стрелка мыши над рамкой, скобки кода, ключевые точки на линии времени.
+/// Значки режимов (Lucide): стрелка мыши, скобки кода, хлопушка анимации.
 fn paint_mode(p: &egui::Painter, c: egui::Pos2, m: Option<Mode>, col: Color32) {
-    let s = Stroke::new(1.4, col);
-    let v = |x: f32, y: f32| c + vec2(x, y);
-    match m {
-        Some(Mode::Visual) => {
-            p.rect_stroke(
-                Rect::from_min_max(v(-7.0, -6.0), v(4.0, 4.0)),
-                1,
-                Stroke::new(1.2, col.gamma_multiply(0.7)),
-                StrokeKind::Middle,
-            );
-            p.add(egui::Shape::convex_polygon(
-                vec![
-                    v(0.0, -1.0),
-                    v(7.5, 2.5),
-                    v(4.0, 3.8),
-                    v(6.0, 7.5),
-                    v(4.6, 8.2),
-                    v(2.6, 4.6),
-                    v(0.0, 7.0),
-                ],
-                col,
-                Stroke::NONE,
-            ));
-        }
-        Some(Mode::Text) => {
-            p.line(vec![v(-3.5, -5.0), v(-8.0, 0.0), v(-3.5, 5.0)], s);
-            p.line(vec![v(3.5, -5.0), v(8.0, 0.0), v(3.5, 5.0)], s);
-            p.line_segment([v(1.5, -6.5), v(-1.5, 6.5)], s);
-        }
-        None => {
-            p.line_segment([v(-8.0, 4.0), v(8.0, 4.0)], s);
-            for x in [-5.0, 3.0] {
-                let k = v(x, -1.0);
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        k + vec2(0.0, -3.5),
-                        k + vec2(3.5, 0.0),
-                        k + vec2(0.0, 3.5),
-                        k + vec2(-3.5, 0.0),
-                    ],
-                    col,
-                    Stroke::NONE,
-                ));
-            }
-        }
-    }
+    let name = match m {
+        Some(Mode::Visual) => "mouse-pointer-2",
+        Some(Mode::Text) => "code-xml",
+        None => "clapperboard",
+    };
+    crate::editor::icons::paint(p, c, name, col);
 }
 
 impl UiScreens {
@@ -531,7 +491,7 @@ impl UiScreens {
                         let close = ui.put(x, |ui: &mut Ui| {
                             named_icon(
                                 ui,
-                                Glyph::Close,
+                                "x",
                                 SMALL_ICON,
                                 "Закрыть вкладку",
                                 "Файл уже сохранён: правки пишутся сразу",
@@ -548,7 +508,7 @@ impl UiScreens {
         let gear = ui.put(gear_rect, |ui: &mut Ui| {
             named_icon(
                 ui,
-                Glyph::Gear,
+                "settings",
                 ICON,
                 "Настройки просмотра",
                 "Окно игры, тема, язык, что позади экрана",
@@ -660,7 +620,7 @@ impl UiScreens {
         if self.mode == Mode::Text
             && named_icon(
                 ui,
-                Glyph::Forward,
+                "arrow-left-right",
                 SMALL_ICON,
                 "Поменять местами текст и экран",
                 "",
@@ -752,24 +712,22 @@ impl UiScreens {
                     }
                 }
                 tool_sep(ui);
-                let glyph = |g: Glyph| {
-                    move |p: &egui::Painter, c, col| {
-                        crate::editor::explorer::paint_glyph(p, c, g, col)
-                    }
+                let glyph = |g: &'static str| {
+                    move |p: &egui::Painter, c, col| crate::editor::icons::paint(p, c, g, col)
                 };
                 let copy = tool_button(
                     ui,
                     "Копия выбранного",
                     "Такой же блок сразу после",
                     own,
-                    glyph(Glyph::Copy),
+                    glyph("copy"),
                 );
                 let remove = tool_button(
                     ui,
                     "Удалить выбранное",
                     "Блок со всем, что внутри (можно отменить)",
                     own,
-                    glyph(Glyph::Trash),
+                    glyph("trash"),
                 );
                 many = if copy.clicked() {
                     Some(false)
@@ -800,7 +758,7 @@ impl UiScreens {
                     "Отменить правку",
                     "Файл, каким он был до последней правки",
                     can_undo,
-                    glyph(Glyph::Undo),
+                    glyph("undo-2"),
                 )
                 .clicked();
             },

@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+reyvec-files.workspace = true
 reyvec-frame.workspace = true
 bevy_ecs.workspace = true
 notify.workspace = true

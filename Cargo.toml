@@ -16,6 +16,7 @@ publish = false
 reyvec-app = { path = "crates/reyvec-app" }
 reyvec-gpu = { path = "crates/reyvec-gpu" }
 reyvec-frame = { path = "crates/reyvec-frame" }
+reyvec-files = { path = "crates/reyvec-files" }
 reyvec-vector = { path = "crates/reyvec-vector" }
 reyvec-svg = { path = "crates/reyvec-svg" }
 reyvec-motif = { path = "crates/reyvec-motif" }
@@ -28,6 +29,7 @@ reyvec-physics = { path = "crates/reyvec-physics" }
 reyvec-audio = { path = "crates/reyvec-audio" }
 reyvec-script = { path = "crates/reyvec-script" }
 reyvec-ui = { path = "crates/reyvec-ui" }
+reyvec-icons = { path = "crates/reyvec-icons" }
 reyvec-story = { path = "crates/reyvec-story" }
 reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }

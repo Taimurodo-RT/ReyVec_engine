@@ -55,12 +55,9 @@ impl Spawner<'_> {
         let Some(file) = &p.anim else {
             return Ok(reyvec_game::Rig::hero());
         };
-        let path = match self.dir {
-            Some(dir) => dir.join(file),
-            None => std::path::PathBuf::from(file),
-        };
+        let path = reyvec_files::path_of(self.dir, file);
         let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("позы «{file}»: не прочитать ({e})"))?;
+            .map_err(|e| format!("позы «{file}»: не прочитать {} ({e})", path.display()))?;
         reyvec_game::Rig::parse(&text)
             .map(Arc::new)
             .map_err(|m| format!("позы «{file}», {m}"))
@@ -466,10 +463,7 @@ impl Spawner<'_> {
             self.units()?;
         }
         if let Some(file) = &n.script {
-            let path = match self.dir {
-                Some(dir) => dir.join(file),
-                None => std::path::PathBuf::from(file),
-            };
+            let path = reyvec_files::path_of(self.dir, file);
             let mut res = self.world.resource_mut::<ScriptRes>();
             let id = res.scripts.load(&path);
             let touch = n.dummy.map(|d| d.size).or(n.touch).unwrap_or((0.1, 0.1));

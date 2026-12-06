@@ -539,7 +539,7 @@ impl UiScreen {
     /// Читает экран `file` из папки `dir` (обычно `ui/`) вместе с темами и стилями из его
     /// `head`. Пути в `head` — от `dir`, `.rui` можно не писать.
     pub fn load(dir: &Path, file: &str) -> Result<Self, UiError> {
-        let main = dir.join(file);
+        let main = reyvec_files::path_of(Some(dir), file);
         let src = std::fs::read_to_string(&main).map_err(|e| UiError::File {
             file: file.to_owned(),
             source: Box::new(UiError::Meaning {
@@ -553,12 +553,12 @@ impl UiScreen {
     /// Как [`Self::load`], но текст файла `file` дан готовым (редактор показывает правку,
     /// пока её тянут мышью, не записывая файл). Стили, темы и картинки — из папки `dir`.
     pub fn load_text(dir: &Path, file: &str, src: &str) -> Result<Self, UiError> {
-        let main = dir.join(file);
+        let main = reyvec_files::path_of(Some(dir), file);
         let mut read = Vec::new();
         let mut screen = Self::parse_with(src, file, &mut |path| {
             let p = rui_path(dir, path);
-            let text =
-                std::fs::read_to_string(&p).map_err(|e| format!("файл не прочитать: {e}"))?;
+            let text = std::fs::read_to_string(&p)
+                .map_err(|e| format!("файл не прочитать: {}", read_error(path, &p, &e)))?;
             read.push(p);
             Ok(text)
         })?;
@@ -616,8 +616,8 @@ impl UiScreen {
             {
                 continue;
             }
-            let file = dir.join(&path);
-            let bytes = std::fs::read(&file).map_err(|e| e.to_string());
+            let file = reyvec_files::path_of(Some(&dir), &path);
+            let bytes = std::fs::read(&file).map_err(|e| read_error(&path, &file, &e));
             let read = if lower.ends_with(".slang") {
                 bytes.and_then(|b| {
                     let text = String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned())?;
@@ -3179,8 +3179,18 @@ fn first_text(el: &Element) -> Option<String> {
     el.children.iter().find_map(first_text)
 }
 
+/// Текст ошибки чтения. Для пути с полки движка (`engine:/…`) называет и место на диске:
+/// по самому пути не видно, где движок искал файл.
+fn read_error(written: &str, on_disk: &Path, e: &std::io::Error) -> String {
+    if reyvec_files::is_engine(written) {
+        format!("{e} (искал в {})", on_disk.display())
+    } else {
+        e.to_string()
+    }
+}
+
 fn rui_path(dir: &Path, path: &str) -> PathBuf {
-    dir.join(with_rui(path))
+    reyvec_files::path_of(Some(dir), &with_rui(path))
 }
 
 fn with_rui(path: &str) -> String {
