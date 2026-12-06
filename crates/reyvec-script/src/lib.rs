@@ -26,6 +26,8 @@ use std::time::{Instant, SystemTime};
 use mlua::{Function, Lua, RegistryKey, Table, VmState};
 use reyvec_story::Value;
 
+pub mod catalog;
+pub use catalog::{Field, Func};
 mod data;
 mod scene;
 pub use scene::{
@@ -34,7 +36,7 @@ pub use scene::{
 };
 mod story;
 pub use story::{
-    Answer, Func, Heard, KEEP, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory, StoryHost,
+    Answer, Heard, KEEP, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory, StoryHost,
     lock as lock_story, talking,
 };
 
@@ -53,88 +55,11 @@ pub const CALL_BACKSTOP_MS: u64 = 1000;
 /// Память всех скриптов вместе.
 pub const MEMORY_LIMIT: usize = 64 << 20;
 
-/// Поле таблицы `me` или `hero`: имя, что значит и кто его пишет. Редактор кода
-/// показывает эти списки в подсказках, так что новое поле, которое движок даёт скрипту,
-/// нужно описать здесь (тест `described_fields_match_engine` следит за этим).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Field {
-    pub name: &'static str,
-    pub about: &'static str,
-    /// Пишет скрипт (движок читает после вызова); иначе — даёт движок.
-    pub by_script: bool,
-}
+/// Поля `me` (прежнее имя; описаны в каталоге, [`catalog::ME`]).
+pub const ME_FIELDS: &[Field] = catalog::ME;
 
-const fn given(name: &'static str, about: &'static str) -> Field {
-    Field {
-        name,
-        about,
-        by_script: false,
-    }
-}
-
-const fn written(name: &'static str, about: &'static str) -> Field {
-    Field {
-        name,
-        about,
-        by_script: true,
-    }
-}
-
-/// Поля `me`: что движок пишет перед вызовом [`Scripts::run`] и что читает после.
-pub const ME_FIELDS: &[Field] = &[
-    given(
-        "x",
-        "где предмет по X, метры; скрипт предмета может записать новое место",
-    ),
-    given("y", "где предмет по Y, метры; можно записать новое место"),
-    given(
-        "z",
-        "где предмет по Z, метры (10.4: в 3D-сцене; в 2D всегда 0); в 3D можно записать",
-    ),
-    given("vx", "скорость по X, м/с"),
-    given("vy", "скорость по Y, м/с"),
-    given("vz", "скорость по Z, м/с (в 3D-сцене)"),
-    given("on_ground", "стоит на земле"),
-    given("wall", "стена сбоку: -1 слева, 1 справа, 0 нет"),
-    given("hp", "здоровье"),
-    given("alive", "цел (не разбит)"),
-    given("touching", "касается героя"),
-    given("time", "время сцены, секунды"),
-    given(
-        "name",
-        "имя предмета из файла сцены (9.10); есть, когда скрипт стоит у предмета сцены",
-    ),
-    given(
-        "id",
-        "номер предмета (9.10): me можно передать в scene.*, например scene.signal(me, …)",
-    ),
-    given(
-        "props",
-        "свойства предмета из файла сцены (9.8): me.props.damage, русское имя — me.props[\"цвет\"]",
-    ),
-    given(
-        "tags",
-        "метки предмета (9.8): if me.tags[\"дверь\"] then … end",
-    ),
-    written("move", "бег: от -1 (влево) до 1 (вправо)"),
-    written("jump", "прыгнуть в этом шаге"),
-    written("hidden", "не виден"),
-    written("collected", "подобран: движок один раз даёт звон и блёстки"),
-];
-
-/// Поля `hero` (только для чтения).
-pub const HERO_FIELDS: &[Field] = &[
-    given("x", "где герой по X, метры"),
-    given("y", "где герой по Y, метры"),
-    given(
-        "z",
-        "где герой по Z, метры (в 3D — человечек, ступни; в 2D всегда 0)",
-    ),
-    given("vx", "скорость героя по X"),
-    given("vy", "скорость героя по Y"),
-    given("vz", "скорость героя по Z (в 3D)"),
-    given("striking", "герой бьёт"),
-];
+/// Поля `hero` (прежнее имя; [`catalog::HERO`]).
+pub const HERO_FIELDS: &[Field] = catalog::HERO;
 
 /// Значение свойства предмета для скрипта (9.8).
 #[derive(Clone, Debug, PartialEq)]
@@ -233,29 +158,8 @@ impl ScriptEvent {
     }
 }
 
-/// Обработчики событий (подсказки редактора).
-pub const HANDLERS: &[(&str, &str)] = &[
-    (
-        "on_touch",
-        "function on_touch(me, hero) — герой коснулся предмета",
-    ),
-    (
-        "on_enter",
-        "function on_enter(me, hero) — герой вошёл в зону предмета",
-    ),
-    (
-        "on_leave",
-        "function on_leave(me, hero) — герой вышел из зоны",
-    ),
-    (
-        "on_signal",
-        "function on_signal(me, name, from) — сигнал провода (do: Signal) или scene.signal",
-    ),
-    (
-        "wait",
-        "wait(секунды) — подождать внутри update или обработчика, потом продолжить",
-    ),
-];
+/// Обработчики событий (прежнее имя; [`catalog::HANDLERS`]).
+pub const HANDLERS: &[Func] = catalog::HANDLERS;
 
 /// Скрипт, уснувший в `wait()`: чей, когда проснуться, его поток Luau и от `update` ли
 /// он (пока спит `update`, новый не начинается).

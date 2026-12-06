@@ -3099,6 +3099,8 @@ mod tests;
 #[cfg(test)]
 mod tests_bridge;
 #[cfg(test)]
+mod tests_catalog;
+#[cfg(test)]
 mod tests_logic;
 #[cfg(test)]
 mod tests_phys;
