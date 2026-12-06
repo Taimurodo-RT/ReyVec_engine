@@ -163,14 +163,7 @@ fn key_ok(key: &str) -> bool {
 
 /// Языки папки `ui/lang`: код и путь, главный первым.
 fn lang_files(ui_dir: &Path) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(ui_dir.join("lang"))
-        .map(|r| {
-            r.filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "ron"))
-                .filter_map(|p| Some((p.file_stem()?.to_string_lossy().into_owned(), p)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut out = reyvec_ui::lang::lang_files(&ui_dir.join("lang")).unwrap_or_default();
     out.sort_by(|a, b| (a.0 != MAIN_LANG, &a.0).cmp(&(b.0 != MAIN_LANG, &b.0)));
     out
 }
@@ -262,7 +255,7 @@ impl UiScreens {
                 } else if src[args.clone()].trim_start().starts_with('"') {
                     if langs.is_empty() {
                         ui.label(
-                            RichText::new("Чтобы переводить, нужна папка ui/lang с ru.ron")
+                            RichText::new("Чтобы переводить, нужна папка ui/lang с ru.rlang")
                                 .small()
                                 .color(MUTED),
                         );
