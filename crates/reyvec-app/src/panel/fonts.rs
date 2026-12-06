@@ -37,7 +37,10 @@ fn system_candidates() -> Vec<(&'static str, PathBuf, u32)> {
         out.push(("system-zh", dir.join("msyh.ttc"), 0));
         out.push(("system-ko", dir.join("malgun.ttf"), 0));
     }
-    for dir in ["/usr/share/fonts/opentype/noto", "/usr/share/fonts/noto-cjk"] {
+    for dir in [
+        "/usr/share/fonts/opentype/noto",
+        "/usr/share/fonts/noto-cjk",
+    ] {
         out.push((
             "system-cjk",
             PathBuf::from(dir).join("NotoSansCJK-Regular.ttc"),
@@ -94,9 +97,10 @@ pub fn fonts() -> FontDefinitions {
             .chain(fallbacks.iter().cloned())
             .collect()
     };
-    fonts
-        .families
-        .insert(FontFamily::Proportional, family(&["inter", "jetbrains-mono"]));
+    fonts.families.insert(
+        FontFamily::Proportional,
+        family(&["inter", "jetbrains-mono"]),
+    );
     fonts
         .families
         .insert(FontFamily::Monospace, family(&["jetbrains-mono", "inter"]));
