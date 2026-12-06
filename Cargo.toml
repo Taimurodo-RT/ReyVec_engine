@@ -45,6 +45,8 @@ png = "0.18"
 # Панель отладки и консоль. Буфер обмена системы (clipboard): Ctrl+V вставляет текст в консоль
 # и поля панели, Ctrl+C из них уходит в Windows. Без ссылок: панели они не нужны.
 egui = { version = "0.37", default-features = false }
+# Панели редактора, которые можно таскать и складывать (как в Unity/Godot); 0.22 — под egui 0.37.
+egui_dock = { version = "=0.22.0", default-features = false }
 egui-winit = { version = "0.37", default-features = false, features = ["x11", "wayland", "clipboard"] }
 # Векторы: контуры и кривые (kurbo), разбиение фигур на треугольники (lyon).
 kurbo = "0.13"

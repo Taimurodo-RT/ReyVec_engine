@@ -26,7 +26,7 @@ const COLUMN: f32 = 270.0;
 /// Портрет на карточке.
 const FACE: f32 = 40.0;
 /// Имя столбца диалогов без папки.
-const NO_CHAPTER: &str = "Без главы";
+pub(super) const NO_CHAPTER: &str = "Без главы";
 
 /// Порядок глав и сцен на доске.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ impl BoardFile {
             .unwrap_or_default()
     }
 
-    fn save(&self, story: &Path) -> std::io::Result<()> {
+    pub(super) fn save(&self, story: &Path) -> std::io::Result<()> {
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(std::io::Error::other)?;
         crate::editor::disk::write(
@@ -142,6 +142,10 @@ fn lead(d: &reyvec_story::Dialog) -> Option<String> {
 impl StoryUi {
     /// Доска глав на всё место посередине.
     pub(super) fn board_view(&mut self, ui: &mut Ui) {
+        if self.chapter_typed.is_some() {
+            self.chapter_text_view(ui);
+            return;
+        }
         let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
         let full = columns(&self.story, &folders, &self.board);
         let cols = self.lens_columns(&full);
@@ -161,6 +165,9 @@ impl StoryUi {
         ui.add_space(GAP_M);
         let mut drop: Option<(String, usize)> = None;
         let mut open = None;
+        let mut open_item = None;
+        let mut play = None;
+        let mut text = None;
         let mut new_scene = None;
         let mut changed = None;
         let dragging = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
@@ -182,7 +189,14 @@ impl StoryUi {
                             match c {
                                 CardAct::Open(id) => open = Some(id),
                                 CardAct::Edited(id) => changed = Some(id),
+                                CardAct::Play(id) => play = Some(id),
+                                CardAct::Text(ch) => text = Some(ch),
                             }
+                        }
+                        if self.board_summary.as_deref() == Some(col.chapter.as_str())
+                            && let Some(item) = self.summary_column(ui, &col.chapter)
+                        {
+                            open_item = Some(item);
                         }
                     }
                     let add = egui::Button::new(RichText::new("+ глава").color(GOOD))
@@ -241,9 +255,18 @@ impl StoryUi {
             }
             self.wide = Wide::Board;
         }
+        if let Some(id) = play {
+            self.play_from(&id, None);
+        }
+        if let Some(ch) = text {
+            self.open_chapter_text(&ch);
+        }
         if let Some(id) = open {
+            open_item = Some(Item::Dialog(id));
+        }
+        if let Some(item) = open_item {
             self.wide = Wide::Off;
-            self.open(Item::Dialog(id), false);
+            self.open(item, false);
         }
     }
 
@@ -277,6 +300,35 @@ impl StoryUi {
                         .color(MUTED)
                         .size(FONT_SMALL),
                 );
+                let on = self.board_summary.as_deref() == Some(col.chapter.as_str());
+                if super::icon_only(
+                    ui,
+                    if on { "list-x" } else { "list-checks" },
+                    "Сводка главы: сколько написано и что доделать",
+                )
+                .clicked()
+                {
+                    self.board_summary = if on { None } else { Some(col.chapter.clone()) };
+                }
+                if super::icon_only(
+                    ui,
+                    "file-text",
+                    "Глава одним текстом: все сцены подряд, как пьеса",
+                )
+                .clicked()
+                {
+                    act = Some(CardAct::Text(col.chapter.clone()));
+                }
+                if let Some(first) = col.scenes.first()
+                    && super::icon_only(
+                        ui,
+                        "play",
+                        "Сыграть главу: прошлые главы сыграются сами, эта — с первой сцены",
+                    )
+                    .clicked()
+                {
+                    act = Some(CardAct::Play(first.clone()));
+                }
             });
             ui.add_space(GAP_S);
             for id in &col.scenes {
@@ -285,6 +337,18 @@ impl StoryUi {
                 if r.drag_started() {
                     egui::DragAndDrop::set_payload(ui.ctx(), Dragged(id.clone()));
                 }
+                r.context_menu(|ui| {
+                    if ui
+                        .button("Сыграть отсюда")
+                        .on_hover_text("Сцены, что стоят раньше, сыграются сами; эта — с начала")
+                        .clicked()
+                    {
+                        act = Some(CardAct::Play(id.clone()));
+                    }
+                    if ui.button("Открыть").clicked() {
+                        act = Some(CardAct::Open(id.clone()));
+                    }
+                });
                 if r.double_clicked() {
                     act = Some(CardAct::Open(id.clone()));
                 } else if r.clicked() {
@@ -395,10 +459,17 @@ impl StoryUi {
             (None, true) => (format!("{}?", d.place), BAD),
             (None, false) => ("место не задано".into(), MUTED),
         };
+        super::super::icons::paint_sized(
+            &clip,
+            Pos2::new(x + 6.0, rect.min.y + 41.0),
+            12.0,
+            "map-pin",
+            place_color,
+        );
         clip.text(
-            Pos2::new(x, rect.min.y + 34.0),
+            Pos2::new(x + 16.0, rect.min.y + 34.0),
             Align2::LEFT_TOP,
-            format!("◉ {place_text}"),
+            place_text,
             FontId::proportional(FONT_SMALL),
             place_color,
         );
@@ -415,7 +486,7 @@ impl StoryUi {
             color,
         );
         let foot = if problems > 0 {
-            (format!("реплик: {lines} · ⚠ {problems}"), BAD)
+            (format!("реплик: {lines} · замечаний: {problems}"), BAD)
         } else {
             (format!("реплик: {lines}"), MUTED)
         };
@@ -559,6 +630,10 @@ fn full_index(full: &[Column], shown: &Column, at: usize) -> usize {
 enum CardAct {
     Open(String),
     Edited(String),
+    /// «Сыграть отсюда» (Сю.32): с начала этой сцены, раньше стоящие сыграны.
+    Play(String),
+    /// Открыть главу одним текстом (Сю.33).
+    Text(String),
 }
 
 #[cfg(test)]
@@ -649,6 +724,13 @@ mod tests {
             again.draw(u);
         });
         out.textures_delta.clear();
+        // Щелчок по заметке в дереве (или ссылке) показывает заметку, а не доску дальше
+        // (Роман, 2026-12-06: доска и карта оставались на месте выбранного файла).
+        for wide in [Wide::Board, Wide::Map, Wide::Places, Wide::Web] {
+            again.wide = wide;
+            again.open(Item::Dialog("kuznec.privet".into()), false);
+            assert_eq!(again.wide, Wide::Off);
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

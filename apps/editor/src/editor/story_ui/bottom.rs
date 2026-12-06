@@ -40,6 +40,21 @@ impl StoryUi {
         self.player.start(&mut self.story, id);
     }
 
+    /// «Сыграть отсюда» (Сю.32): сначала без игрока проигрываются сцены, которые на доске
+    /// глав стоят раньше (ответы — первые видимые), потом диалог проходится до карточки
+    /// `node` (нет — с начала), и с неё разговор идёт как обычно.
+    pub(super) fn play_from(&mut self, id: &str, node: Option<&str>) {
+        let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
+        let order: Vec<String> = super::board::columns(&self.story, &folders, &self.board)
+            .into_iter()
+            .flat_map(|c| c.scenes)
+            .collect();
+        let before: Vec<String> = order.iter().take_while(|d| *d != id).cloned().collect();
+        self.bottom = Bottom::Test;
+        self.bottom_open = true;
+        self.player.start_at(&mut self.story, id, &before, node);
+    }
+
     pub(super) fn bottom_panel(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 0, PANEL);
         ui.painter()
@@ -208,11 +223,14 @@ impl StoryUi {
         let mut sorted: Vec<&Problem> = self.lens_problems();
         if sorted.is_empty() {
             let text = if self.lens.is_some() && !self.problems.is_empty() {
-                "✓ Под линзой без ошибок"
+                "Под линзой без ошибок"
             } else {
-                "✓ Сюжет без ошибок"
+                "Сюжет без ошибок"
             };
-            ui.label(RichText::new(text).color(GOOD));
+            ui.horizontal(|ui| {
+                super::mark(ui, "check", GOOD);
+                ui.label(RichText::new(text).color(GOOD));
+            });
             return;
         }
         let mine = self.current().map(|i| super::file_of(&self.story, &i));
@@ -225,14 +243,14 @@ impl StoryUi {
             } else {
                 format!("{} #{}", p.file, p.place)
             };
-            let (mark, color) = if p.warning {
-                ("▲", ACCENT)
+            let (icon, color) = if p.warning {
+                ("triangle-exclamation-point", ACCENT)
             } else {
-                ("●", BAD)
+                ("circle-exclamation-point", BAD)
             };
             let r = ui
                 .horizontal(|ui| {
-                    ui.label(RichText::new(mark).color(color).size(FONT_SMALL));
+                    super::mark(ui, icon, color);
                     ui.label(RichText::new(&p.text).color(TEXT));
                     ui.label(RichText::new(place).color(MUTED).size(FONT_SMALL));
                 })

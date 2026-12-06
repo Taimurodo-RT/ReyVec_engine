@@ -83,27 +83,9 @@ fn save_favorites(dir: &Path, fav: &[Item]) -> std::io::Result<()> {
     crate::editor::disk::write(path, text)
 }
 
-/// Пятиконечная звезда: залитая (в избранном) или контуром.
-fn paint_star(p: &egui::Painter, c: Pos2, r: f32, filled: bool, color: egui::Color32) {
-    let pts: Vec<Pos2> = (0..10)
-        .map(|i| {
-            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
-            let rr = if i % 2 == 0 { r } else { r * 0.45 };
-            c + vec2(a.cos() * rr, a.sin() * rr)
-        })
-        .collect();
-    if filled {
-        // Невыпуклую звезду закрашиваем треугольниками от середины.
-        for i in 0..10 {
-            p.add(egui::Shape::convex_polygon(
-                vec![c, pts[i], pts[(i + 1) % 10]],
-                color,
-                Stroke::NONE,
-            ));
-        }
-    } else {
-        p.add(egui::Shape::closed_line(pts, Stroke::new(1.2, color)));
-    }
+/// Звезда избранного (Lucide `star`): жёлтая — в избранном.
+fn paint_star(p: &egui::Painter, c: Pos2, r: f32, color: egui::Color32) {
+    crate::editor::icons::paint_sized(p, c, r * 2.0 + 2.0, "star", color);
 }
 
 /// Что попросили в дереве. Выполняется в конце кадра и только в проходе, который не
@@ -210,7 +192,7 @@ impl StoryUi {
             } else {
                 MUTED
             };
-            paint_star(ui.painter(), star.center(), 6.0, fav, color);
+            paint_star(ui.painter(), star.center(), 6.0, color);
         }
         if s.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -487,7 +469,6 @@ impl StoryUi {
             ui.painter(),
             Pos2::new(head.min.x + 26.0, head.center().y),
             6.0,
-            true,
             ACCENT,
         );
         ui.painter().text(
@@ -530,7 +511,7 @@ impl StoryUi {
             .show(&mut b, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 if shown.is_empty() {
-                    muted(ui, "Пусто. Нажмите ☆ у заметки в дереве.");
+                    muted(ui, "Пусто. Нажмите звёздочку у заметки в дереве.");
                 }
                 for item in shown {
                     let title = item_title(&self.story, &item);

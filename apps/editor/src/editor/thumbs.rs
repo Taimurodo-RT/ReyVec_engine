@@ -21,7 +21,10 @@ use reyvec_space::space_file::{MaterialEntry, SpaceFile};
 
 use super::shapes::{child_mut, model_of};
 
+mod flat;
 mod media;
+mod screen;
+pub(crate) use media::font_sample;
 pub(crate) use media::has_media_thumb;
 
 /// Сторона миниатюры, пикселей.
@@ -170,6 +173,17 @@ pub(crate) fn render(path: &Path) -> Result<(Picture, Vec<PathBuf>), String> {
     // Картинки, рисунки, звук, шрифты и сетки (А.2) — по окончанию файла.
     if let Some(pic) = media::render(path) {
         return pic.map(|p| (p, Vec::new()));
+    }
+    // Экран интерфейса (А.11) — разложенным под окно 1920×1080.
+    if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("rui"))
+    {
+        return screen::screen(path).map(|p| (p, Vec::new()));
+    }
+    // Сцена 2D (А.11) — схемой фигур.
+    if std::fs::read_to_string(path).is_ok_and(|t| t.contains("\"reyvec-scene\"")) {
+        return flat::scene_2d(path).map(|p| (p, Vec::new()));
     }
     let Loaded {
         shape,
@@ -543,12 +557,67 @@ mod tests {
             ("заготовка", "scenes/3d/models/кузница/заготовка.rshape"),
             ("наковальня", "scenes/3d/models/кузница/наковальня.rshape"),
             ("кузница", "scenes/3d/forge.rspace"),
+            ("комната", "scenes/first-room.rscene"),
+            ("холмы", "scenes/earth-hills.rscene"),
+            ("головоломка", "scenes/puzzle-room.rscene"),
+            ("логика", "scenes/logic-room.rscene"),
+            ("экран-демо", "ui/demo.rui"),
+            ("экран-hud", "ui/hud.rui"),
+            ("экран-пауза", "ui/pause.rui"),
+            ("экран-телефон", "ui/phone.rui"),
         ] {
             let started = std::time::Instant::now();
             let (pic, deps) = render(&p.join(file)).unwrap();
             println!("{name}: {:?}", started.elapsed());
             save(&out.join(format!("thumb-{name}.png")), &pic, &deps).unwrap();
         }
+    }
+
+    /// А.11: у каждой сцены 2D примера есть миниатюра-схема: фигуры видны, кадр не пустой.
+    #[test]
+    fn every_2d_scene_gets_a_picture() {
+        let p = project();
+        let mut seen = 0;
+        for e in std::fs::read_dir(p.join("scenes")).unwrap().flatten() {
+            let f = e.path();
+            if f.extension().is_none_or(|x| x != "rscene")
+                || !std::fs::read_to_string(&f).is_ok_and(|t| t.contains("\"reyvec-scene\""))
+            {
+                continue;
+            }
+            seen += 1;
+            let (pic, _) = render(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let back = [pic.rgba[0], pic.rgba[1], pic.rgba[2]];
+            let other = pic.rgba.chunks_exact(4).filter(|c| c[..3] != back).count();
+            assert!(other > 2000, "{}: фигур не видно ({other})", f.display());
+        }
+        assert!(seen >= 4, "сцен 2D: {seen}");
+    }
+
+    /// А.11: экраны `.rui` примера снимаются разложенными: блоки и буквы видны.
+    #[test]
+    fn every_screen_gets_a_picture() {
+        let p = project();
+        let mut seen = 0;
+        for e in std::fs::read_dir(p.join("ui")).unwrap().flatten() {
+            let f = e.path();
+            if f.extension().is_none_or(|x| x != "rui") {
+                continue;
+            }
+            let (pic, _) = render(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let mid = (SIZE as usize / 2 * SIZE as usize) * 4;
+            let back = [pic.rgba[mid], pic.rgba[mid + 1], pic.rgba[mid + 2]];
+            let other = pic
+                .rgba
+                .chunks_exact(4)
+                .filter(|c| c[3] > 0 && c[..3] != back)
+                .count();
+            // Экран без данных игры бывает пуст (значки над станками): снимок есть, фон.
+            if other > 300 {
+                seen += 1;
+            }
+        }
+        assert!(seen >= 3, "непустых экранов: {seen}");
     }
 
     #[test]

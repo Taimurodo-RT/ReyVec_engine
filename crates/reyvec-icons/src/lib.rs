@@ -92,9 +92,126 @@ pub fn svg(name: &str, weight: f32, color: &str) -> Option<String> {
     ))
 }
 
+/// Phosphor (И.14в2б) — второй набор для интерфейсов игры, имена с приставкой `ph:`.
+///
+/// Он в шесть раз больше Lucide (1512 значков × 6 весов, около 4 МБ текста), поэтому не
+/// вшит в программу, а лежит на полке движка: `engine-content/icons/phosphor/<вес>.txt`
+/// (строка на значок, `имя|<элементы SVG 256×256>`), `tags.txt` — слова для поиска,
+/// `LICENSE` — MIT. Папку полки даёт вызывающий (`reyvec_files::engine_root`), так
+/// крейт остаётся без зависимостей. Файл веса читается один раз, при первом значке.
+pub mod phosphor {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+
+    /// Версия Phosphor, из которой собраны файлы полки.
+    pub const VERSION: &str = "2.1.1";
+    /// Приставка имени: `ph:sword`.
+    pub const PREFIX: &str = "ph:";
+    /// Веса Phosphor: линии от тонких к толстым, потом залитый и двухцветный.
+    pub const WEIGHTS: [&str; 6] = ["thin", "light", "regular", "bold", "fill", "duotone"];
+    /// Папка набора от корня полки.
+    pub const FOLDER: &str = "icons/phosphor";
+
+    type Table = HashMap<String, String>;
+
+    /// Прочитанные файлы полки: (папка, файл) → таблица (`None` — файла нет).
+    fn tables() -> &'static Mutex<HashMap<PathBuf, Option<&'static Table>>> {
+        static T: OnceLock<Mutex<HashMap<PathBuf, Option<&'static Table>>>> = OnceLock::new();
+        T.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn table(shelf: &Path, file: &str) -> Option<&'static Table> {
+        let path = shelf.join(FOLDER).join(file);
+        let mut all = tables().lock().unwrap_or_else(|e| e.into_inner());
+        *all.entry(path.clone()).or_insert_with(|| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            let t: Table = text
+                .lines()
+                .filter_map(|l| l.split_once('|'))
+                .map(|(n, b)| (n.to_owned(), b.to_owned()))
+                .collect();
+            // Таблица живёт до конца программы: значки нужны всё время.
+            Some(&*Box::leak(Box::new(t)))
+        })
+    }
+
+    /// Вес Phosphor по толщине линий Lucide (`.weight(1.5)` → light) или слову.
+    pub fn weight_name(weight: f32) -> &'static str {
+        match weight {
+            w if w >= 10.5 => "duotone",
+            w if w >= 9.5 => "fill",
+            w if w <= 0.0 => "regular",
+            w if w < 1.25 => "thin",
+            w if w < 1.75 => "light",
+            w if w < 2.25 => "regular",
+            _ => "bold",
+        }
+    }
+
+    /// Имя без `ph:`; `None` — не значок Phosphor.
+    pub fn bare(name: &str) -> Option<&str> {
+        name.strip_prefix(PREFIX)
+    }
+
+    /// Есть значок `name` (без приставки) на полке `shelf`.
+    pub fn has(shelf: &Path, name: &str) -> bool {
+        table(shelf, "regular.txt").is_some_and(|t| t.contains_key(name))
+    }
+
+    /// Значок `name` (без приставки) веса `weight` как SVG 256×256 цвета `color`.
+    /// `None` — нет полки или значка.
+    pub fn svg(shelf: &Path, name: &str, weight: &str, color: &str) -> Option<String> {
+        let body = table(shelf, &format!("{weight}.txt"))?.get(name)?;
+        Some(format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"256\" height=\"256\" viewBox=\"0 0 256 256\" fill=\"{color}\">{body}</svg>"
+        ))
+    }
+
+    /// Значки, у которых в имени или словах есть `query`: сначала по имени.
+    pub fn search(shelf: &Path, query: &str, limit: usize) -> Vec<String> {
+        let Some(tags) = table(shelf, "tags.txt") else {
+            return Vec::new();
+        };
+        let q = query.trim().to_lowercase();
+        let mut names: Vec<&String> = tags.keys().collect();
+        names.sort();
+        let mut by_name: Vec<&String> = names.iter().copied().filter(|n| n.contains(&q)).collect();
+        by_name.sort_by_key(|n| (!n.starts_with(&q), n.len()));
+        let by_word = names
+            .iter()
+            .copied()
+            .filter(|n| !n.contains(&q) && tags[*n].split(',').any(|w| w.contains(&q)));
+        by_name
+            .into_iter()
+            .chain(by_word)
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phosphor_is_read_from_the_shelf() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        assert!(phosphor::has(&shelf, "sword") && !phosphor::has(&shelf, "no-such"));
+        for w in phosphor::WEIGHTS {
+            let s = phosphor::svg(&shelf, "sword", w, "#FFFFFF").unwrap();
+            assert!(s.starts_with("<svg") && s.contains("<path"), "{w}");
+        }
+        assert_eq!(phosphor::weight_name(1.0), "thin");
+        assert_eq!(phosphor::weight_name(2.0), "regular");
+        assert_eq!(phosphor::weight_name(2.5), "bold");
+        assert_eq!(phosphor::weight_name(10.0), "fill");
+        assert_eq!(phosphor::search(&shelf, "sword", 3)[0], "sword");
+        assert!(phosphor::search(&shelf, "dagger", 50).contains(&"sword".to_owned()));
+        // Без полки — просто нет значков.
+        assert!(phosphor::svg(std::path::Path::new("/нет"), "sword", "regular", "red").is_none());
+    }
 
     #[test]
     fn icons_are_there_and_whole() {

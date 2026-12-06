@@ -79,12 +79,17 @@ pub(super) fn find_at(s: &UiScreen, line: u32, column: u32) -> Option<Vec<usize>
 pub(super) fn op_label(op: &Op) -> &'static str {
     match op {
         Op::Insert(..) => "новый блок",
-        Op::Move(..) => "перенос блока",
+        Op::Move(..) | Op::MoveFree(..) => "перенос блока",
         Op::Remove(_) => "удаление блока",
         Op::Duplicate(_) => "копия блока",
         Op::Rename(..) => "имя блока",
         Op::NewScreen => "новый экран",
     }
+}
+
+/// Аргументы `.free(x, y)`: целые пиксели экрана 1920×1080.
+pub(super) fn free_args(x: f32, y: f32) -> String {
+    format!("{}, {}", x.round(), y.round())
 }
 
 /// Подпись шага отмены для правки выбранного блока.
@@ -99,7 +104,7 @@ pub(super) fn edit_label(edit: &Edit) -> String {
 }
 
 /// Почему блоки таблицы темы не правятся мышью.
-pub(super) const TABLE_NOTE: &str = "Это таблица темы: её блоки показывают тему. Цвета и числа темы — справа, базовые стили — в «Текстовом» режиме";
+pub(super) const TABLE_NOTE: &str = "Это таблица темы: её блоки показывают тему. Щёлкните блок — справа его базовый стиль; цвета и числа темы — там же";
 
 impl UiScreens {
     /// Правки строения экрана: каждая пишет файл, перечитывает его и выбирает блок.
@@ -123,6 +128,16 @@ impl UiScreens {
                 Op::Move(from, place) => match pos_of(from) {
                     Some((l, c)) => self.with_src(|src| {
                         reyvec_ui::edit::move_block(src, l, c, *place)
+                            .map(|p| (p.text, Some((p.line, p.column))))
+                    }),
+                    None => Err("блок из другого файла: его правят там".into()),
+                },
+                Op::MoveFree(from, place, [x, y]) => match pos_of(from) {
+                    Some((l, c)) => self.with_src(|src| {
+                        // Свойство дописывается в сам блок, начало блока не сдвигается.
+                        let set =
+                            reyvec_ui::edit::set_modifier(src, l, c, "free", &free_args(*x, *y))?;
+                        reyvec_ui::edit::move_block(&set, l, c, *place)
                             .map(|p| (p.text, Some((p.line, p.column))))
                     }),
                     None => Err("блок из другого файла: его правят там".into()),
@@ -222,7 +237,7 @@ impl UiScreens {
         if old == text {
             return Ok(());
         }
-        crate::editor::disk::write(&path, &text)
+        crate::editor::disk::write_soon(&path, &text)
             .map_err(|e| format!("Не записать {}: {e}", path.display()))?;
         open.steps.push(label, old);
         self.reload();
@@ -243,11 +258,36 @@ impl UiScreens {
             open.note = Some("Блок из другого файла: его правят там".into());
             return;
         }
+        let path = Self::path_of(open);
         if open.table {
-            open.note = Some(TABLE_NOTE.into());
+            // Таблица темы (И.14д2): правка выбранного блока — в базовый стиль его вида.
+            let screen = open.screen.as_ref();
+            let kind = open
+                .selected
+                .as_ref()
+                .and_then(|p| screen?.element(p))
+                .map(|el| el.type_name.clone());
+            let theme = screen.and_then(|s| s.theme()).map(str::to_owned);
+            let Some(kind) = kind else {
+                open.note = Some(TABLE_NOTE.into());
+                return;
+            };
+            let src = std::fs::read_to_string(&path).unwrap_or_default();
+            match super::theme_table::edit_base(&src, theme.as_deref(), &kind, edits) {
+                Ok(out) => {
+                    let label = edits
+                        .first()
+                        .map_or_else(|| "стиль темы".into(), edit_label);
+                    if let Err(e) = self.put(&format!("{kind}: {label}"), out)
+                        && let Some(o) = self.open.as_mut()
+                    {
+                        o.note = Some(e);
+                    }
+                }
+                Err(e) => open.note = Some(e),
+            }
             return;
         }
-        let path = Self::path_of(open);
         let src = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
@@ -258,7 +298,7 @@ impl UiScreens {
         let done = edit_text(&src, edits, pos);
         match done {
             Ok(out) if out == src => {}
-            Ok(out) => match crate::editor::disk::write(&path, &out) {
+            Ok(out) => match crate::editor::disk::write_soon(&path, &out) {
                 Ok(()) => {
                     let label = edits
                         .first()
@@ -294,7 +334,7 @@ impl UiScreens {
         if done.is_none() {
             return;
         }
-        match crate::editor::disk::write(&path, &text) {
+        match crate::editor::disk::write_soon(&path, &text) {
             Ok(()) => self.reload(),
             Err(e) => {
                 // Не записалось: шаг обратно в свой список.

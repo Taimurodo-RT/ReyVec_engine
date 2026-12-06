@@ -19,95 +19,16 @@ use mlua::{Lua, Table, Value as Lv};
 use reyvec_story::life::LifeEvent;
 use reyvec_story::{Shown, State, Step, Story, Talk, Value};
 
-/// Функция сюжета для скриптов: имя, аргументы, что делает. Редактор кода показывает эти
-/// списки в подсказках; тест `story_functions_match_engine` сверяет их с тем, что движок
-/// кладёт в Luau.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Func {
-    pub name: &'static str,
-    pub args: &'static str,
-    pub about: &'static str,
-}
-
-const fn func(name: &'static str, args: &'static str, about: &'static str) -> Func {
-    Func { name, args, about }
-}
-
+/// Функции `story.*`, `quest.*`, `npc.*` описаны в каталоге ([`crate::catalog`]); здесь —
+/// прежние имена. Тест `story_functions_match_engine` сверяет их с тем, что движок кладёт
+/// в Luau.
+pub use crate::catalog::Func;
 /// `story.*`.
-pub const STORY_FUNCS: &[Func] = &[
-    func(
-        "talk",
-        "(диалог)",
-        "начать разговор; false — уже идёт другой",
-    ),
-    func("busy", "()", "идёт ли разговор"),
-    func("get", "(переменная)", "значение переменной мира"),
-    func("set", "(переменная, значение)", "записать переменную мира"),
-    func("seen", "(диалог)", "был ли уже этот разговор"),
-    func(
-        "hour",
-        "()",
-        "час игры, 0–24 (с долями): день идёт 24 минуты",
-    ),
-];
-
+pub const STORY_FUNCS: &[Func] = crate::catalog::STORY;
 /// `quest.*`.
-pub const QUEST_FUNCS: &[Func] = &[
-    func("start", "(задание)", "взять задание: первая стадия"),
-    func(
-        "add",
-        "(задание, цель, сколько)",
-        "продвинуть цель текущей стадии (сколько — по умолчанию 1)",
-    ),
-    func(
-        "stage",
-        "(задание [, стадия])",
-        "текущая стадия; со вторым аргументом — перейти на стадию",
-    ),
-    func(
-        "state",
-        "(задание)",
-        "\"none\", \"active\", \"done\" или \"failed\"",
-    ),
-    func("complete", "(задание)", "задание выполнено"),
-    func("fail", "(задание)", "задание провалено"),
-];
-
-/// `npc.*` (Сю.9): память и отношения персонажей.
-pub const NPC_FUNCS: &[Func] = &[
-    func(
-        "block",
-        "(персонаж, блок)",
-        "блок персонажа (Бл.1): npc.block(\"kuznec\", \"harakteristiki\").sila; nil — блока нет",
-    ),
-    func(
-        "remember",
-        "(персонаж, факт, текст [, важность])",
-        "персонаж запомнил (важность 1–10, по умолчанию 5; 10 — навсегда)",
-    ),
-    func("knows", "(персонаж, факт)", "помнит ли персонаж факт"),
-    func("forget", "(персонаж, факт)", "персонаж забыл факт"),
-    func(
-        "relation",
-        "(персонаж, к кому [, прибавить])",
-        "отношение (число); с третьим аргументом — сначала прибавить",
-    ),
-    func(
-        "place",
-        "(персонаж)",
-        "где персонаж сейчас по распорядку дня (имя места) или nil",
-    ),
-    func(
-        "doing",
-        "(персонаж)",
-        "чем занят по распорядку (\"rabotaet\", \"spit\"…) или nil",
-    ),
-    func(
-        "near",
-        "(персонаж, метры)",
-        "сказать сюжету, как далеко персонаж от героя: ближних считают чаще и слышат",
-    ),
-];
+pub const QUEST_FUNCS: &[Func] = crate::catalog::QUEST;
+/// `npc.*` (Сю.9).
+pub const NPC_FUNCS: &[Func] = crate::catalog::NPC;
 
 /// Подслушанная реплика (Сю.12): персонажи говорят между собой рядом с героем.
 #[derive(Clone, Debug, PartialEq)]

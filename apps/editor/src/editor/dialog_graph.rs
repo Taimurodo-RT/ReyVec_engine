@@ -2,22 +2,28 @@
 //! групп (как на образце Романа: красные — то, что видит игрок, зелёные — ход разговора,
 //! синяя — переменные, фиолетовая — события), стрелки между выходами и входами.
 //!
-//! Мышь: колесо — приближение, перетаскивание пустого места — сдвиг, заголовок карточки —
-//! перенос, кружок выхода справа — новая стрелка (отпустить на карточке — связать, на пустом
-//! месте — убрать стрелку). Del — удалить выбранную карточку, Ctrl+Z / Ctrl+Y — отмена и
-//! возврат правок схемы. Тексты правятся прямо в карточках.
+//! Холст — общий холст узлов редактора (`node_canvas.rs`, библиотека `egui-snarl`).
+//! Мышь: колесо — приближение, перетаскивание пустого места — сдвиг, карточку — перенос,
+//! Shift+перетаскивание — выделение рамкой; точка выхода справа — новая стрелка (отпустить на карточке —
+//! связать, на пустом месте — меню: новая карточка сюда или убрать стрелку). Правый щелчок
+//! по пустому месту — новая карточка, по карточке — её меню. Del — удалить выбранные
+//! карточки, Ctrl+Z / Ctrl+Y — отмена и возврат правок схемы. Тексты правятся прямо в
+//! карточках.
 
 use std::collections::HashMap;
 
-use egui::epaint::CubicBezierShape;
+use egui::emath::TSTransform;
 use egui::{
-    Align, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Pos2, Rect,
-    RichText, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, vec2,
+    Color32, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect, RichText, Sense, Stroke,
+    TextEdit, Ui, vec2,
 };
+use egui_snarl::ui::{AnyPins, NodeLayout, SnarlPin, SnarlViewer, SnarlWidget, get_selected_nodes};
+use egui_snarl::{InPin, InPinId, NodeId, OutPin, OutPinId, Snarl};
 use reyvec_story::format::{Change, Choice, Value};
 use reyvec_story::{Dialog, LineSettings, Node, View};
 
 use super::history::Steps;
+use super::node_canvas::{self, PinKind, View as CanvasView};
 use super::theme::*;
 
 /// Ширина карточки реплики и остальных.
@@ -48,22 +54,16 @@ const EVENTS: &[(&str, &str, &str)] = &[
 
 const LINE_W: f32 = 300.0;
 const NODE_W: f32 = 230.0;
-const HEADER_H: f32 = 30.0;
 /// Портрет говорящего на карточке реплики.
 const FACE: f32 = 40.0;
-const PORT_R: f32 = 6.0;
 /// Размер мини-карты схемы.
 const MINI_W: f32 = 220.0;
 const MINI_H: f32 = 140.0;
 /// Сколько шагов отмены помнить на диалог.
 const UNDO_LIMIT: usize = 100;
 
-/// Группы карточек и их цвета.
-const RED: Color32 = Color32::from_rgb(201, 74, 74);
-const GREEN: Color32 = Color32::from_rgb(63, 166, 107);
-const BLUE: Color32 = Color32::from_rgb(76, 123, 217);
-const PURPLE: Color32 = Color32::from_rgb(155, 89, 208);
-const GRAY: Color32 = Color32::from_rgb(90, 97, 112);
+/// Группы карточек и их цвета — общие с холстом узлов.
+use super::node_canvas::{BLUE, GRAY, GREEN, PURPLE, RED};
 
 /// Персонаж для списка «кто говорит».
 pub(crate) struct Speaker {
@@ -169,6 +169,23 @@ impl Kind {
             Kind::Set => "Записать или прибавить переменную мира",
             Kind::Event => "Сказать игре: начать задание, выдать предмет…",
             Kind::End => "Конец разговора",
+        }
+    }
+
+    /// Значок Lucide в шапке карточки и в меню «новая карточка».
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Kind::Line => "message-square",
+            Kind::Generate => "sparkles",
+            Kind::Run => "code",
+            Kind::Wait => "hourglass",
+            Kind::Check => "split",
+            Kind::Random => "shuffle",
+            Kind::Chance => "percent",
+            Kind::Jump => "corner-down-right",
+            Kind::Set => "variable",
+            Kind::Event => "zap",
+            Kind::End => "circle-stop",
         }
     }
 
@@ -283,25 +300,25 @@ impl Kind {
     }
 }
 
-/// Состояние холста: вид каждого диалога, места карточек и портов с прошлого кадра, отмена.
+/// Состояние холста: вид каждого диалога, места карточек с прошлого кадра, отмена.
+/// Сам холст (сдвиг, приближение, перенос карточек, провода, выделение рамкой) — общий
+/// холст узлов редактора на `egui-snarl` (`node_canvas.rs`); здесь только то, что
+/// знает о диалоге.
 #[derive(Default)]
 pub(crate) struct DialogGraph {
-    /// Видимая часть схемы для каждого диалога (координаты схемы).
-    views: HashMap<String, Rect>,
-    /// Размер места под схему, для которого запомнены виды: место поменялось (открыли
-    /// нижнюю панель) — вид растягивается так, чтобы приближение осталось прежним.
-    views_for: Vec2,
+    /// Сдвиг и приближение схемы каждого диалога.
+    views: HashMap<String, CanvasView>,
+    /// Где холст был на экране в прошлом кадре: середина — место новой карточки.
+    viewport: Option<Rect>,
     /// Прямоугольники карточек (координаты схемы), прошлый кадр.
     rects: HashMap<String, Rect>,
-    /// Входы карточек, прошлый кадр.
-    inputs: HashMap<String, Pos2>,
-    /// Выходы карточек, прошлый кадр.
-    ports: HashMap<(String, Port), Pos2>,
-    /// Тянем новую стрелку: из какой карточки, из какого выхода, откуда.
-    wire: Option<(String, Port, Pos2)>,
     pub(crate) selected: Option<String>,
+    /// Что было выделено на холсте мышью в прошлом кадре.
+    picked: Vec<NodeId>,
     /// Карточка, на которой сейчас проигрыватель (обводится оранжевым).
     pub(crate) playing: Option<String>,
+    /// Попросили «Сыграть с этой карточки» (Сю.32): какую.
+    pub(crate) play_from: Option<String>,
     /// К какой карточке проигрывателя уже сдвигали вид.
     shown_playing: Option<String>,
     /// История каждого диалога: прошлые состояния с подписью («новая карточка»).
@@ -385,17 +402,30 @@ impl DialogGraph {
         done.is_some()
     }
 
+    /// Середина видимой части схемы диалога `id` (координаты схемы).
+    fn visible_center(&self, id: &str) -> Pos2 {
+        match (self.views.get(id).and_then(|v| v.transform), self.viewport) {
+            (Some(t), Some(vp)) => t.inverse() * vp.center(),
+            _ => Pos2::ZERO,
+        }
+    }
+
     /// Новая карточка в середине видимой части. Возвращает её имя.
     pub(crate) fn add(&mut self, d: &mut Dialog, kind: Kind, who: &str) -> String {
-        self.remember(d, "новая карточка");
-        let id = free_id(d, kind.base_id());
-        let c = self.views.get(&d.id).map_or(Pos2::ZERO, |r| r.center());
+        let c = self.visible_center(&d.id);
         let n = d.nodes.len() as f32;
         // Чуть сдвигаем каждую новую, чтобы они не ложились одна на другую.
         let at = (
             c.x - 120.0 + (n % 5.0) * 16.0,
             c.y - 60.0 + (n % 5.0) * 16.0,
         );
+        self.add_at(d, kind, who, at)
+    }
+
+    /// Новая карточка в точке `at` схемы.
+    fn add_at(&mut self, d: &mut Dialog, kind: Kind, who: &str, at: (f32, f32)) -> String {
+        self.remember(d, "новая карточка");
+        let id = free_id(d, kind.base_id());
         d.nodes.push(kind.make(id.clone(), at, who));
         if d.nodes.len() == 1 {
             d.start = id.clone();
@@ -420,8 +450,11 @@ impl DialogGraph {
     /// Выбрать карточку и сдвинуть вид так, чтобы она была посередине.
     pub(crate) fn focus(&mut self, dialog: &str, node: &str) {
         self.selected = Some(node.to_string());
-        if let (Some(r), Some(v)) = (self.rects.get(node), self.views.get_mut(dialog)) {
-            *v = v.translate(r.center() - v.center());
+        if let Some(r) = self.rects.get(node) {
+            self.views
+                .entry(dialog.to_string())
+                .or_default()
+                .focus(r.center());
         }
     }
 
@@ -447,34 +480,34 @@ impl DialogGraph {
     /// Рисует холст на всё место `ui`. `true` — диалог поменялся.
     pub(crate) fn draw(&mut self, ui: &mut Ui, d: &mut Dialog, around: &Around) -> bool {
         let mut changed = false;
+        let canvas_id = Id::unique(("dialog-canvas", &d.id));
         let typing = ui.ctx().memory(|m| m.focused().is_some());
         if !typing {
             changed |= self.undo_keys(ui.ctx(), d);
             let del = ui
                 .ctx()
                 .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete));
-            if del && let Some(id) = self.selected.clone() {
-                self.remove(d, &id);
-                changed = true;
+            if del {
+                // Выделенные рамкой или щелчком; иначе выбранная из списка проблем.
+                let mut gone: Vec<String> = get_selected_nodes(canvas_id, ui.ctx())
+                    .iter()
+                    .filter_map(|n| d.nodes.get(n.0).map(|n| n.id().to_string()))
+                    .collect();
+                if gone.is_empty() {
+                    gone.extend(self.selected.clone());
+                }
+                for id in gone {
+                    self.remove(d, &id);
+                    changed = true;
+                }
             }
         }
         let outer = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(outer, 0, BG);
-        if self.views_for != outer.size() {
-            let (old, new) = (self.views_for, outer.size());
-            if old.x > 0.0 && old.y > 0.0 {
-                for v in self.views.values_mut() {
-                    let scale = v.width() / old.x;
-                    *v = Rect::from_min_size(v.min, new * scale);
-                }
-            }
-            self.views_for = new;
+        self.viewport = Some(outer);
+        let view = self.views.entry(d.id.clone()).or_default();
+        if view.transform.is_none() {
+            view.transform = Some(fit(d, outer));
         }
-        let mut view = self
-            .views
-            .get(&d.id)
-            .copied()
-            .unwrap_or_else(|| fit(d, outer.size()));
         // Проигрыватель перешёл на другую карточку — показать её, если она за краем.
         // Места карточек берутся с прошлого кадра: пока их нет, ждём.
         if self.playing != self.shown_playing
@@ -482,191 +515,160 @@ impl DialogGraph {
         {
             self.shown_playing = self.playing.clone();
             if let Some(r) = self.playing.as_ref().and_then(|p| self.rects.get(p))
-                && !view.contains_rect(*r)
+                && let Some(t) = view.transform
+                && !(t.inverse() * outer).contains_rect(*r)
             {
-                view = view.translate(r.center() - view.center());
+                view.focus(r.center());
             }
         }
-        let start = d.start_node().unwrap_or("").to_string();
-        let mut drop_wire = None;
-        let scene = egui::Scene::new()
-            .zoom_range(0.25..=1.6)
-            .scroll_zooms(true)
-            .drag_pan_buttons(
-                egui::containers::DragPanButtons::PRIMARY
-                    | egui::containers::DragPanButtons::MIDDLE,
-            );
-        let resp = scene.show(ui, &mut view, |ui| {
-            dots(ui);
-            // Стрелки под карточками — по местам с прошлого кадра.
-            for n in &d.nodes {
-                for p in ports(n) {
-                    let t = target(n, p);
-                    let Some(&from) = self.ports.get(&(n.id().to_string(), p)) else {
-                        continue;
-                    };
-                    if t.is_empty() {
-                        continue;
-                    }
-                    match self.inputs.get(t) {
-                        Some(&to) => wire(ui, from, to, Kind::of(n).color().gamma_multiply(0.9)),
-                        None => {
-                            // Стрелка в несуществующую карточку — красный обрывок.
-                            wire(ui, from, from + vec2(40.0, 0.0), BAD);
-                        }
-                    }
+        let mut snarl = Snarl::new();
+        for (i, n) in d.nodes.iter().enumerate() {
+            let (x, y) = node_at(n);
+            snarl.insert_node(Pos2::new(x, y), i);
+        }
+        let index: HashMap<&str, usize> = d
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id(), i))
+            .collect();
+        for (i, n) in d.nodes.iter().enumerate() {
+            for (o, p) in ports(n).into_iter().enumerate() {
+                if let Some(&j) = index.get(target(n, p)) {
+                    snarl.connect(
+                        OutPinId {
+                            node: NodeId(i),
+                            output: o,
+                        },
+                        InPinId {
+                            node: NodeId(j),
+                            input: 0,
+                        },
+                    );
                 }
             }
-            let mut new_rects = HashMap::new();
-            let mut new_inputs = HashMap::new();
-            let mut new_ports: Vec<(String, Port, Pos2, Color32)> = Vec::new();
-            let mut remove = None;
-            let mut make_start = None;
-            let ids: Vec<String> = d.nodes.iter().map(|n| n.id().to_string()).collect();
-            for i in 0..d.nodes.len() {
-                let id = d.nodes[i].id().to_string();
-                let on = self.selected.as_deref() == Some(id.as_str());
-                let ring = if self.playing.as_deref() == Some(id.as_str()) {
-                    Some(Stroke::new(3.0, ACCENT))
-                } else if on {
-                    Some(Stroke::new(2.0, SELECT))
-                } else {
-                    None
-                };
-                let out = node_card(ui, &mut d.nodes[i], around, &ids, ring, start == id);
-                changed |= out.changed;
-                if out.header.drag_started() {
-                    self.moving = Some(d.clone());
-                    self.selected = Some(id.clone());
-                }
-                let n = &mut d.nodes[i];
-                if out.header.dragged() {
-                    let delta = out.header.drag_delta();
-                    let at = at_mut(n);
-                    at.0 += delta.x;
-                    at.1 += delta.y;
-                }
-                if out.header.drag_stopped()
-                    && let Some(before) = self.moving.take()
-                {
-                    self.remember(&before, "перенос карточки");
-                    changed = true;
-                }
-                if out.header.clicked() {
-                    self.selected = Some(id.clone());
-                }
-                out.header.context_menu(|ui| {
-                    if ui.button("Сделать началом диалога").clicked() {
-                        make_start = Some(id.clone());
-                    }
-                    if ui.button("Удалить карточку").clicked() {
-                        remove = Some(id.clone());
-                    }
-                });
-                if out.close {
-                    remove = Some(id.clone());
-                }
-                new_rects.insert(id.clone(), out.rect);
-                new_inputs.insert(id.clone(), out.input);
-                for (p, pos) in out.ports {
-                    new_ports.push((id.clone(), p, pos, Kind::of(n).color()));
-                }
+        }
+        let mut canvas = Canvas {
+            start: d.start_node().unwrap_or("").to_string(),
+            d,
+            around,
+            view,
+            viewport: outer,
+            pass: ui.ctx().cumulative_pass_nr(),
+            selected: self.selected.clone(),
+            playing: self.playing.clone(),
+            changed: false,
+            undo: None,
+            act: None,
+            rects: HashMap::new(),
+        };
+        let resp = SnarlWidget::new()
+            .id(canvas_id)
+            .style(node_canvas::style())
+            .min_size(outer.size())
+            .max_size(outer.size())
+            .show(&mut snarl, &mut canvas, ui);
+        let Canvas {
+            changed: edited,
+            undo,
+            act,
+            rects,
+            ..
+        } = canvas;
+        changed |= edited;
+        if let Some((before, label)) = undo {
+            self.remember(&before, label);
+            changed = true;
+        }
+        if !rects.is_empty() {
+            self.rects = rects;
+        }
+        // Перенос карточек мышью: холст двигает свою копию, переносим места в диалог.
+        let places: Vec<(usize, (f32, f32))> = snarl
+            .nodes_pos()
+            .map(|(pos, &i)| (i, (pos.x.round(), pos.y.round())))
+            .filter(|&(i, at)| d.nodes.get(i).is_some_and(|n| node_at(n) != at))
+            .collect();
+        if !places.is_empty() {
+            if self.moving.is_none() {
+                self.moving = Some(d.clone());
             }
-            // Кружки выходов поверх карточек: за них тянут новую стрелку.
-            for (id, p, pos, color) in &new_ports {
-                let r = ui.interact(
-                    Rect::from_center_size(*pos, Vec2::splat(PORT_R * 3.0)),
-                    Id::unique(("port", id, *p)),
-                    Sense::drag(),
-                );
-                let hot = r.hovered() || r.dragged();
-                ui.painter().circle(
-                    *pos,
-                    if hot { PORT_R + 1.5 } else { PORT_R },
-                    *color,
-                    Stroke::new(2.0, BG),
-                );
-                if r.drag_started() {
-                    self.wire = Some((id.clone(), *p, *pos));
-                }
-                if r.drag_stopped() {
-                    drop_wire = Some(ui.ctx().pointer_latest_pos().map(|g| {
-                        ui.ctx()
-                            .layer_transform_from_global(ui.layer_id())
-                            .map_or(g, |t| t * g)
-                    }));
-                }
+            for (i, at) in places {
+                *at_mut(&mut d.nodes[i]) = at;
             }
-            for (id, pos) in &new_inputs {
-                ui.painter()
-                    .circle(*pos, PORT_R - 1.0, BG, Stroke::new(2.0, TEXT_DIM));
-                let _ = id;
+            changed = true;
+        }
+        if self.moving.is_some() && !ui.ctx().input(|i| i.pointer.any_down()) {
+            if let Some(before) = self.moving.take() {
+                self.remember(&before, "перенос карточки");
             }
-            // Стрелка, которую тянут сейчас.
-            if let Some((_, _, from)) = &self.wire
-                && let Some(g) = ui.ctx().pointer_latest_pos()
-            {
-                let to = ui
-                    .ctx()
-                    .layer_transform_from_global(ui.layer_id())
-                    .map_or(g, |t| t * g);
-                wire(ui, *from, to, ACCENT);
+            changed = true;
+        }
+        // Выделение мышью на холсте — выбранная карточка (для Del и «Сценария»).
+        let picked = get_selected_nodes(canvas_id, ui.ctx());
+        if picked != self.picked {
+            if let Some(n) = picked.last().and_then(|n| d.nodes.get(n.0)) {
+                self.selected = Some(n.id().to_string());
             }
-            self.rects = new_rects;
-            self.inputs = new_inputs;
-            self.ports = new_ports
-                .into_iter()
-                .map(|(id, p, pos, _)| ((id, p), pos))
-                .collect();
-            if let Some(id) = remove {
+            self.picked = picked;
+        }
+        if resp.clicked() {
+            self.selected = None;
+        }
+        match act {
+            Some(Act::Remove(id)) => {
                 self.remove(d, &id);
                 changed = true;
             }
-            if let Some(id) = make_start {
+            Some(Act::Start(id)) => {
                 self.remember(d, format!("начало — «{id}»"));
                 d.start = id;
                 changed = true;
             }
-        });
-        if resp.response.clicked() {
-            self.selected = None;
-        }
-        if let Some(at) = drop_wire
-            && let Some((from, port, _)) = self.wire.take()
-        {
-            let to = at.and_then(|p| {
-                self.rects
-                    .iter()
-                    .find(|(_, r)| r.contains(p))
-                    .map(|(id, _)| id.clone())
-            });
-            if to.as_deref() != Some(from.as_str()) || to.is_none() {
-                self.remember(d, "стрелка");
-                if let Some(n) = d.nodes.iter_mut().find(|n| n.id() == from) {
-                    set_target(n, port, to.unwrap_or_default());
-                    changed = true;
+            Some(Act::Play(id)) => self.play_from = Some(id),
+            Some(Act::DropChoice(i, c)) => {
+                self.remember(d, "убрать вариант");
+                if let Some(Node::Line { choices, .. }) = d.nodes.get_mut(i)
+                    && c < choices.len()
+                {
+                    choices.remove(c);
                 }
+                changed = true;
             }
+            Some(Act::Add { kind, at, from }) => {
+                let who = around.speakers.first().map_or("", |s| s.id.as_str());
+                let id = self.add_at(d, kind, who, (at.x.round(), at.y.round()));
+                if let Some((i, p)) = from
+                    && let Some(n) = d.nodes.get_mut(i)
+                {
+                    set_target(n, p, id);
+                }
+                changed = true;
+            }
+            None => {}
         }
-        if self.inputs.len() != d.nodes.len() {
-            // Первый кадр: стрелкам ещё некуда вести — нарисовать ещё раз.
+        if self.rects.len() != d.nodes.len() {
+            // Первый кадр: мест карточек ещё нет — нарисовать ещё раз.
             ui.ctx().request_repaint();
         }
-        self.minimap(ui, d, outer, &mut view);
-        self.views.insert(d.id.clone(), view);
+        self.minimap(ui, d, outer);
         changed
     }
 
     /// Мини-карта в правом нижнем углу (пожелание Романа): вся схема мелко, рамка — что
     /// видно сейчас. Щелчок или перетаскивание по ней двигает вид.
-    fn minimap(&mut self, ui: &mut Ui, d: &Dialog, outer: Rect, view: &mut Rect) {
+    fn minimap(&mut self, ui: &mut Ui, d: &Dialog, outer: Rect) {
+        let Some(t) = self.views.get(&d.id).and_then(|v| v.transform) else {
+            return;
+        };
         if self.rects.is_empty() || outer.height() < 260.0 || outer.width() < 420.0 {
             return;
         }
+        let view = t.inverse() * outer;
         let world = self
             .rects
             .values()
-            .fold(*view, |a, r| a.union(*r))
+            .fold(view, |a, r| a.union(*r))
             .expand(40.0);
         let frame = Rect::from_min_max(
             outer.max - vec2(MINI_W + GAP_XL, MINI_H + GAP_XL),
@@ -713,143 +715,384 @@ impl DialogGraph {
             .on_hover_text("Мини-карта: щелчок или перетаскивание — показать это место");
         if (r.clicked() || r.dragged())
             && let Some(at) = r.interact_pointer_pos()
+            && let Some(v) = self.views.get_mut(&d.id)
         {
-            let target = world.center() + (at - inner.center()) / scale;
-            *view = view.translate(target - view.center());
+            v.focus(world.center() + (at - inner.center()) / scale);
         }
     }
 }
 
-/// Что вернула карточка.
-struct CardOut {
-    rect: Rect,
-    input: Pos2,
-    ports: Vec<(Port, Pos2)>,
-    header: egui::Response,
-    close: bool,
-    changed: bool,
+/// Что попросили на холсте; делается после показа, когда холст отпустил диалог.
+enum Act {
+    Remove(String),
+    Start(String),
+    Play(String),
+    /// Убрать вариант ответа `.1` у реплики `.0`.
+    DropChoice(usize, usize),
+    /// Новая карточка в точке схемы; `from` — чей выход к ней провести.
+    Add {
+        kind: Kind,
+        at: Pos2,
+        from: Option<(usize, Port)>,
+    },
 }
 
-fn node_card(
-    ui: &mut Ui,
-    n: &mut Node,
-    around: &Around,
-    ids: &[String],
-    ring: Option<Stroke>,
-    start: bool,
-) -> CardOut {
-    let kind = Kind::of(n);
-    let w = if matches!(kind, Kind::Line | Kind::Generate) {
-        LINE_W
-    } else {
-        NODE_W
-    };
-    let at = Pos2::new(at_mut(n).0, at_mut(n).1);
-    let id = n.id().to_string();
-    let mut ports = Vec::new();
-    let mut changed = false;
-    let mut close = false;
-    let max = Rect::from_min_size(at, vec2(w, 4000.0));
-    let inner = ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(max)
-            .id_salt(("node", &id))
-            .layout(Layout::top_down(Align::Min)),
-        |ui| {
-            let stroke = ring.unwrap_or(Stroke::new(LINE, BORDER_STRONG));
-            Frame::NONE
-                .fill(CARD)
-                .stroke(stroke)
-                .corner_radius(RADIUS_L)
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.spacing_mut().item_spacing = vec2(GAP_M, GAP_M);
-                    let (hrect, header) =
-                        ui.allocate_exact_size(vec2(w, HEADER_H), Sense::click_and_drag());
-                    ui.painter().rect_filled(
-                        hrect,
-                        CornerRadius {
-                            nw: RADIUS_L,
-                            ne: RADIUS_L,
-                            sw: 0,
-                            se: 0,
-                        },
-                        kind.color(),
-                    );
-                    ui.painter().text(
-                        Pos2::new(hrect.min.x + 12.0, hrect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        kind.title(),
-                        FontId::proportional(FONT_TITLE),
-                        Color32::WHITE,
-                    );
-                    let tag = if start {
-                        format!("▶ {id}")
-                    } else {
-                        id.clone()
-                    };
-                    ui.painter().text(
-                        Pos2::new(hrect.max.x - 34.0, hrect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        tag,
-                        FontId::monospace(FONT_SMALL),
-                        Color32::from_white_alpha(190),
-                    );
-                    let xr = Rect::from_center_size(
-                        Pos2::new(hrect.max.x - 16.0, hrect.center().y),
-                        vec2(20.0, 20.0),
-                    );
-                    let x = ui.interact(xr, ui.scope_id().with("x"), Sense::click());
-                    let xs = Stroke::new(
-                        1.4,
-                        if x.hovered() {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_white_alpha(170)
-                        },
-                    );
-                    ui.painter().line_segment(
-                        [xr.center() + vec2(-4.0, -4.0), xr.center() + vec2(4.0, 4.0)],
-                        xs,
-                    );
-                    ui.painter().line_segment(
-                        [xr.center() + vec2(-4.0, 4.0), xr.center() + vec2(4.0, -4.0)],
-                        xs,
-                    );
-                    close = x.clicked();
-                    if header.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+/// Схема одного диалога для общего холста узлов: узел холста — номер карточки в диалоге.
+struct Canvas<'a> {
+    d: &'a mut Dialog,
+    around: &'a Around<'a>,
+    view: &'a mut CanvasView,
+    viewport: Rect,
+    pass: u64,
+    start: String,
+    selected: Option<String>,
+    playing: Option<String>,
+    /// Поля карточек поменялись.
+    changed: bool,
+    /// Диалог до первой правки стрелок в этом кадре и подпись шага отмены.
+    undo: Option<(Dialog, String)>,
+    act: Option<Act>,
+    rects: HashMap<String, Rect>,
+}
+
+impl Canvas<'_> {
+    fn before(&mut self, label: &str) {
+        if self.undo.is_none() {
+            self.undo = Some((self.d.clone(), label.to_string()));
+        }
+        self.changed = true;
+    }
+
+    fn port(&self, pin: OutPinId, snarl: &Snarl<usize>) -> Option<(usize, Port)> {
+        let i = *snarl.get_node(pin.node)?;
+        let p = *ports(self.d.nodes.get(i)?).get(pin.output)?;
+        Some((i, p))
+    }
+
+    /// Список видов карточек; выбранный — в `act` новой карточкой в точке `at`.
+    fn add_menu(&mut self, ui: &mut Ui, at: Pos2, from: Option<(usize, Port)>) {
+        for kind in KINDS {
+            if node_canvas::menu_item(ui, kind.icon(), kind.title())
+                .on_hover_text(kind.hint())
+                .clicked()
+            {
+                self.act = Some(Act::Add { kind, at, from });
+                ui.close();
+            }
+        }
+    }
+}
+
+impl SnarlViewer<usize> for Canvas<'_> {
+    fn title(&mut self, i: &usize) -> String {
+        self.d
+            .nodes
+            .get(*i)
+            .map_or("", |n| Kind::of(n).title())
+            .into()
+    }
+
+    fn current_transform(&mut self, t: &mut TSTransform, _: &mut Snarl<usize>) {
+        self.view.apply(t, self.viewport, self.pass);
+    }
+
+    fn node_frame(
+        &mut self,
+        f: Frame,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        snarl: &Snarl<usize>,
+    ) -> Frame {
+        let id = self.d.nodes[snarl[node]].id();
+        let mark = if self.playing.as_deref() == Some(id) {
+            Some(ACCENT)
+        } else if self.selected.as_deref() == Some(id) {
+            Some(SELECT)
+        } else {
+            None
+        };
+        node_canvas::node_frame(f, mark)
+    }
+
+    fn header_frame(
+        &mut self,
+        f: Frame,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        snarl: &Snarl<usize>,
+    ) -> Frame {
+        node_canvas::header_frame(f, Kind::of(&self.d.nodes[snarl[node]]).color())
+    }
+
+    fn node_layout(
+        &mut self,
+        l: NodeLayout,
+        _: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        _: &Snarl<usize>,
+    ) -> NodeLayout {
+        node_canvas::sandwich(l)
+    }
+
+    fn show_header(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<usize>,
+    ) {
+        let n = &self.d.nodes[snarl[node]];
+        let kind = Kind::of(n);
+        let id = n.id().to_string();
+        let start = self.start == id;
+        ui.horizontal(|ui| {
+            node_canvas::header(ui, kind.icon(), kind.title(), kind.color());
+            if start {
+                // Начало диалога — значок «играть» перед именем.
+                super::story_ui::mark(ui, "play", Color32::from_white_alpha(190));
+            }
+            ui.label(
+                RichText::new(&id)
+                    .monospace()
+                    .size(FONT_SMALL)
+                    .color(Color32::from_white_alpha(190)),
+            );
+            if super::story_ui::icon_only(ui, "x", "Удалить карточку").clicked() {
+                self.act = Some(Act::Remove(id.clone()));
+            }
+        });
+    }
+
+    fn inputs(&mut self, _: &usize) -> usize {
+        1
+    }
+
+    fn show_input(
+        &mut self,
+        _: &InPin,
+        _: &mut Ui,
+        _: &mut Snarl<usize>,
+    ) -> impl SnarlPin + 'static {
+        node_canvas::pin(PinKind::Flow).with_fill(TEXT_DIM)
+    }
+
+    fn outputs(&mut self, i: &usize) -> usize {
+        self.d.nodes.get(*i).map_or(0, |n| ports(n).len())
+    }
+
+    fn show_output(
+        &mut self,
+        pin: &OutPin,
+        ui: &mut Ui,
+        snarl: &mut Snarl<usize>,
+    ) -> impl SnarlPin + 'static {
+        let i = snarl[pin.id.node];
+        let n = &mut self.d.nodes[i];
+        let color = Kind::of(n).color();
+        let id = n.id().to_string();
+        // «− стрелка» у «Наугад» могла убрать выход в этом же кадре.
+        let Some(&p) = ports(n).get(pin.id.output) else {
+            return node_canvas::pin(PinKind::Flow).with_fill(color);
+        };
+        let to = target(n, p).to_string();
+        let broken = !to.is_empty() && self.d.node(&to).is_none();
+        let n = &mut self.d.nodes[i];
+        ui.push_id(("out", &id, pin.id.output), |ui| match (n, p) {
+            (Node::Line { choices, .. }, Port::Choice(c)) => {
+                ui.horizontal(|ui| {
+                    if super::story_ui::icon_only(ui, "x", "Убрать вариант").clicked()
+                    {
+                        self.act = Some(Act::DropChoice(i, c));
                     }
-                    Frame::NONE
-                        .inner_margin(Margin {
-                            left: 10,
-                            right: 14,
-                            top: 2,
-                            bottom: 10,
-                        })
-                        .show(ui, |ui| {
-                            ui.set_width(w - 24.0);
-                            changed |= card_body(ui, n, around, ids, &mut ports);
-                        });
-                    header
-                })
-                .inner
-        },
-    );
-    let rect = inner.response.rect;
-    // Выходы, которые карточка не поставила сама, — внизу справа.
-    let right = rect.max.x;
-    let ports = ports
-        .into_iter()
-        .map(|(p, y): (Port, f32)| (p, Pos2::new(right, y)))
-        .collect::<Vec<_>>();
-    CardOut {
-        rect,
-        input: Pos2::new(rect.min.x, rect.min.y + HEADER_H / 2.0),
-        ports,
-        header: inner.inner,
-        close,
-        changed,
+                    ui.allocate_ui(vec2(LINE_W - 70.0, 0.0), |ui| {
+                        ui.set_width(LINE_W - 70.0);
+                        self.changed |= choice_fields(ui, &mut choices[c], c);
+                    });
+                });
+            }
+            (_, p) => {
+                let label = match p {
+                    Port::Next | Port::Choice(_) => "дальше".to_string(),
+                    Port::Yes => "да".into(),
+                    Port::No => "нет".into(),
+                    Port::Rand(k) => format!("вариант {}", k + 1),
+                };
+                node_canvas::pin_label(ui, &label);
+            }
+        });
+        if broken {
+            // Стрелка в несуществующую карточку: красная точка и подсказка.
+            ui.label(
+                RichText::new(format!("нет «{to}»"))
+                    .size(FONT_SMALL)
+                    .color(BAD),
+            );
+        }
+        let c = if broken { BAD } else { color };
+        node_canvas::pin(PinKind::Flow)
+            .with_fill(c)
+            .with_wire_color(color.gamma_multiply(0.9))
+    }
+
+    fn has_body(&mut self, _: &usize) -> bool {
+        true
+    }
+
+    fn show_body(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<usize>,
+    ) {
+        let i = snarl[node];
+        let n = &mut self.d.nodes[i];
+        let w = if matches!(Kind::of(n), Kind::Line | Kind::Generate) {
+            LINE_W
+        } else {
+            NODE_W
+        };
+        let id = n.id().to_string();
+        // Тело холст кладёт в строку: поля карточки — столбиком.
+        ui.push_id(("node", &id), |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(w - 20.0);
+                ui.spacing_mut().item_spacing = vec2(GAP_M, GAP_M);
+                self.changed |= card_body(ui, n, self.around);
+            });
+        });
+    }
+
+    fn final_node_rect(&mut self, node: NodeId, rect: Rect, _: &mut Ui, snarl: &mut Snarl<usize>) {
+        if let Some(n) = self.d.nodes.get(snarl[node]) {
+            self.rects.insert(n.id().to_string(), rect);
+        }
+    }
+
+    fn has_node_menu(&mut self, _: &usize) -> bool {
+        true
+    }
+
+    fn show_node_menu(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<usize>,
+    ) {
+        let id = self.d.nodes[snarl[node]].id().to_string();
+        if node_canvas::menu_item(ui, "play", "Сыграть с этой карточки")
+            .on_hover_text("Мир выставится так, будто игрок сюда дошёл")
+            .clicked()
+        {
+            self.act = Some(Act::Play(id.clone()));
+            ui.close();
+        }
+        if node_canvas::menu_item(ui, "flag", "Сделать началом диалога").clicked()
+        {
+            self.act = Some(Act::Start(id.clone()));
+            ui.close();
+        }
+        if node_canvas::menu_item(ui, "x", "Удалить карточку").clicked() {
+            self.act = Some(Act::Remove(id));
+            ui.close();
+        }
+    }
+
+    fn has_graph_menu(&mut self, _: Pos2, _: &mut Snarl<usize>) -> bool {
+        true
+    }
+
+    fn show_graph_menu(&mut self, pos: Pos2, ui: &mut Ui, _: &mut Snarl<usize>) {
+        ui.label(RichText::new("Новая карточка").color(MUTED));
+        self.add_menu(ui, pos, None);
+    }
+
+    fn has_dropped_wire_menu(&mut self, pins: AnyPins, _: &mut Snarl<usize>) -> bool {
+        matches!(pins, AnyPins::Out(p) if p.len() == 1)
+    }
+
+    fn show_dropped_wire_menu(
+        &mut self,
+        pos: Pos2,
+        ui: &mut Ui,
+        pins: AnyPins,
+        snarl: &mut Snarl<usize>,
+    ) {
+        let AnyPins::Out(&[pin]) = pins else {
+            return;
+        };
+        let Some((i, p)) = self.port(pin, snarl) else {
+            return;
+        };
+        if !target(&self.d.nodes[i], p).is_empty()
+            && node_canvas::menu_item(ui, "x", "Убрать стрелку").clicked()
+        {
+            self.before("стрелка");
+            set_target(&mut self.d.nodes[i], p, String::new());
+            snarl.drop_outputs(pin);
+            ui.close();
+        }
+        ui.label(RichText::new("Новая карточка сюда").color(MUTED));
+        self.add_menu(ui, pos, Some((i, p)));
+    }
+
+    fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<usize>) {
+        let Some((i, p)) = self.port(from.id, snarl) else {
+            return;
+        };
+        let j = snarl[to.id.node];
+        if i == j {
+            return;
+        }
+        let to_id = self.d.nodes[j].id().to_string();
+        self.before("стрелка");
+        set_target(&mut self.d.nodes[i], p, to_id);
+        // У выхода одна стрелка: новая заменяет прежнюю.
+        snarl.drop_outputs(from.id);
+        snarl.connect(from.id, to.id);
+    }
+
+    fn disconnect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<usize>) {
+        if let Some((i, p)) = self.port(from.id, snarl) {
+            self.before("стрелка");
+            set_target(&mut self.d.nodes[i], p, String::new());
+            snarl.disconnect(from.id, to.id);
+        }
+    }
+
+    fn drop_outputs(&mut self, pin: &OutPin, snarl: &mut Snarl<usize>) {
+        if let Some((i, p)) = self.port(pin.id, snarl) {
+            self.before("стрелка");
+            set_target(&mut self.d.nodes[i], p, String::new());
+            snarl.drop_outputs(pin.id);
+        }
+    }
+
+    fn drop_inputs(&mut self, pin: &InPin, snarl: &mut Snarl<usize>) {
+        let Some(id) = self
+            .d
+            .nodes
+            .get(snarl[pin.id.node])
+            .map(|n| n.id().to_string())
+        else {
+            return;
+        };
+        self.before("стрелка");
+        for n in &mut self.d.nodes {
+            for p in ports(n) {
+                if target(n, p) == id {
+                    set_target(n, p, String::new());
+                }
+            }
+        }
+        snarl.drop_inputs(pin.id);
     }
 }
 
@@ -919,16 +1162,9 @@ fn who_combo(ui: &mut Ui, who: &mut String, around: &Around) -> bool {
     changed
 }
 
-/// Тело карточки. В `ports` — выходы и высота их строки.
-fn card_body(
-    ui: &mut Ui,
-    n: &mut Node,
-    around: &Around,
-    ids: &[String],
-    ports: &mut Vec<(Port, f32)>,
-) -> bool {
+/// Тело карточки; выходы (варианты ответа, «да» и «нет»…) — строками холста ниже.
+fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
     let mut changed = false;
-    let row_y = |r: &egui::Response| r.rect.center().y;
     match n {
         Node::Line {
             who,
@@ -972,24 +1208,6 @@ fn card_body(
                         .margin(PAD_FIELD),
                 )
                 .changed();
-            let mut drop = None;
-            for (i, c) in choices.iter_mut().enumerate() {
-                let r = ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-                        .on_hover_text("Убрать вариант")
-                        .clicked()
-                    {
-                        drop = Some(i);
-                    }
-                    changed |= choice_fields(ui, c, i);
-                });
-                ports.push((Port::Choice(i), row_y(&r.response)));
-            }
-            if let Some(i) = drop {
-                choices.remove(i);
-                changed = true;
-            }
             ui.horizontal(|ui| {
                 if ui
                     .add(
@@ -1016,10 +1234,7 @@ fn card_body(
                     changed = true;
                 }
             });
-            if choices.is_empty() {
-                let r = out_row(ui, "дальше");
-                ports.push((Port::Next, row_y(&r)));
-            } else if !next.is_empty() {
+            if !choices.is_empty() && !next.is_empty() {
                 // Были варианты и «дальше» сразу: «дальше» не действует, убираем.
                 next.clear();
                 changed = true;
@@ -1076,15 +1291,9 @@ fn card_body(
                     }
                 }
             });
-            let r = out_row(ui, "дальше");
-            ports.push((Port::Next, row_y(&r)));
         }
         Node::Check { when, .. } => {
             changed |= cond_field(ui, when, "kuznec.znakom and hero.money >= 10");
-            let r = out_row(ui, "да");
-            ports.push((Port::Yes, row_y(&r)));
-            let r = out_row(ui, "нет");
-            ports.push((Port::No, row_y(&r)));
         }
         Node::Chance { percent, .. } => {
             ui.horizontal(|ui| {
@@ -1093,16 +1302,8 @@ fn card_body(
                     .add(egui::DragValue::new(percent).range(0.0..=100.0).speed(1.0))
                     .changed();
             });
-            let r = out_row(ui, "да");
-            ports.push((Port::Yes, row_y(&r)));
-            let r = out_row(ui, "нет");
-            ports.push((Port::No, row_y(&r)));
         }
         Node::Random { next, .. } => {
-            for i in 0..next.len() {
-                let r = out_row(ui, &format!("вариант {}", i + 1));
-                ports.push((Port::Rand(i), row_y(&r)));
-            }
             ui.horizontal(|ui| {
                 if ui
                     .add(egui::Button::new(RichText::new("+ стрелка").color(GOOD)).frame(false))
@@ -1147,13 +1348,12 @@ fn card_body(
                 });
                 changed = true;
             }
-            let r = out_row(ui, "дальше");
-            ports.push((Port::Next, row_y(&r)));
         }
         Node::Event { name, args, .. } => {
             ui.horizontal(|ui| {
                 // Готовые события сюжета: задания (Сю.1), память и отношения (Сю.9).
-                let pick = ui.add(egui::Button::new("▾").frame(false));
+                let pick =
+                    crate::editor::story_ui::icon_only(ui, "chevron-down", "Готовые события");
                 egui::Popup::menu(&pick).show(|ui| {
                     ui.set_min_width(300.0);
                     for (e, a, about) in EVENTS {
@@ -1178,8 +1378,6 @@ fn card_body(
                     .changed();
             });
             changed |= args_field(ui, args);
-            let r = out_row(ui, "дальше");
-            ports.push((Port::Next, row_y(&r)));
         }
         Node::Run { func, args, .. } => {
             changed |= ui
@@ -1192,8 +1390,6 @@ fn card_body(
                 )
                 .changed();
             changed |= args_field(ui, args);
-            let r = out_row(ui, "дальше");
-            ports.push((Port::Next, row_y(&r)));
         }
         Node::Wait { seconds, .. } => {
             ui.horizontal(|ui| {
@@ -1213,8 +1409,6 @@ fn card_body(
                         .changed();
                 }
             });
-            let r = out_row(ui, "дальше");
-            ports.push((Port::Next, row_y(&r)));
         }
         Node::Jump { dialog, node, .. } => {
             egui::ComboBox::from_id_salt("jump")
@@ -1238,7 +1432,6 @@ fn card_body(
             ui.label(RichText::new("разговор окончен").color(MUTED));
         }
     }
-    let _ = ids;
     changed
 }
 
@@ -1389,11 +1582,7 @@ pub(crate) fn change_row(
         .changed()
     };
     let cross = |ui: &mut Ui, drop: &mut bool| {
-        if ui
-            .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-            .on_hover_text("Убрать")
-            .clicked()
-        {
+        if crate::editor::story_ui::icon_only(ui, "x", "Убрать").clicked() {
             *drop = true;
         }
     };
@@ -1456,68 +1645,29 @@ fn value_field(ui: &mut Ui, v: &mut Value, i: usize) -> bool {
     }
 }
 
-/// Строка выхода: подпись справа, кружок — на краю карточки.
-fn out_row(ui: &mut Ui, label: &str) -> egui::Response {
-    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
-    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-        ui.label(RichText::new(label).color(TEXT_DIM).size(FONT_SMALL));
-    })
-    .response
-}
-
-fn wire(ui: &Ui, from: Pos2, to: Pos2, color: Color32) {
-    let dx = ((to.x - from.x).abs() * 0.5).clamp(40.0, 220.0);
-    ui.painter().add(CubicBezierShape::from_points_stroke(
-        [from, from + vec2(dx, 0.0), to - vec2(dx, 0.0), to],
-        false,
-        Color32::TRANSPARENT,
-        Stroke::new(2.0, color),
-    ));
-}
-
-/// Точечная сетка фона.
-fn dots(ui: &Ui) {
-    let clip = ui.clip_rect();
-    let step = 32.0;
-    let x0 = (clip.min.x / step).floor() as i32;
-    let y0 = (clip.min.y / step).floor() as i32;
-    let x1 = (clip.max.x / step).ceil() as i32;
-    let y1 = (clip.max.y / step).ceil() as i32;
-    if (x1 - x0) * (y1 - y0) > 40_000 {
-        return;
-    }
-    for x in x0..x1 {
-        for y in y0..y1 {
-            ui.painter().circle_filled(
-                Pos2::new(x as f32 * step, y as f32 * step),
-                1.2,
-                BORDER_STRONG,
-            );
-        }
-    }
-}
-
-/// Вид, в который помещается вся схема.
-/// Первый вид схемы: всё, если влезает с приближением не мельче 0,9; иначе левый край
-/// схемы (начало разговора) при 0,9, чтобы текст на карточках читался.
-fn fit(d: &Dialog, screen: Vec2) -> Rect {
+/// Первый вид схемы на месте `screen`: всё, если влезает с приближением не мельче 0,9;
+/// иначе левый край схемы (начало разговора) при 0,9, чтобы текст на карточках читался.
+fn fit(d: &Dialog, screen: Rect) -> TSTransform {
     let mut r = Rect::NOTHING;
     for n in &d.nodes {
         let (x, y) = node_at(n);
         r = r.union(Rect::from_min_size(Pos2::new(x, y), vec2(LINE_W, 220.0)));
     }
     if !r.is_positive() {
-        return Rect::from_center_size(Pos2::ZERO, screen);
+        return TSTransform::from_translation(screen.center().to_vec2());
     }
     let r = r.expand(60.0);
-    let zoom = (screen.x / r.width()).min(screen.y / r.height());
+    let zoom = (screen.width() / r.width()).min(screen.height() / r.height());
     let zoom = zoom.clamp(0.9, 1.0);
-    let size = screen / zoom;
-    if size.x >= r.width() {
-        Rect::from_center_size(r.center(), size)
+    let translation = if screen.width() / zoom >= r.width() {
+        screen.center().to_vec2() - r.center().to_vec2() * zoom
     } else {
-        Rect::from_min_size(Pos2::new(r.min.x, r.center().y - size.y / 2.0), size)
-    }
+        vec2(
+            screen.min.x - r.min.x * zoom,
+            screen.center().y - r.center().y * zoom,
+        )
+    };
+    TSTransform::new(translation, zoom)
 }
 
 fn free_id(d: &Dialog, base: &str) -> String {
@@ -1767,6 +1917,88 @@ mod tests {
         assert!(!g.undo(&mut d));
         assert!(g.redo(&mut d));
         assert_eq!(d.nodes.len(), 15);
+    }
+
+    /// Схема на общем холсте узлов: все карточки показаны и дают места (для «Разложить»,
+    /// мини-карты и перехода по ссылке), а просто показ диалог не меняет.
+    #[test]
+    fn canvas_shows_every_card_and_keeps_the_dialog() {
+        let ctx = egui::Context::default();
+        let mut g = DialogGraph::default();
+        let mut d = privet();
+        let before = format!("{:?}", d.nodes);
+        let around = Around {
+            speakers: &[],
+            dialogs: &[],
+        };
+        let raw = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0))),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(raw(), |u| {
+                egui::CentralPanel::default().show(u, |ui| {
+                    assert!(!g.draw(ui, &mut d, &around));
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(g.rects.len(), d.nodes.len());
+        assert_eq!(format!("{:?}", d.nodes), before);
+        // Переход по ссылке на карточку: выбрана и подсвечена, вид подъедет к ней.
+        g.focus(&d.id, "vopros");
+        assert_eq!(g.selected.as_deref(), Some("vopros"));
+    }
+
+    /// Стрелка, протянутая мышью, — это выход карточки в диалоге; один шаг отмены.
+    #[test]
+    fn canvas_wire_sets_the_target() {
+        let mut d = privet();
+        let i = d.nodes.iter().position(|n| n.id() == "chuzhak").unwrap();
+        let j = d.nodes.iter().position(|n| n.id() == "proshchai").unwrap();
+        let mut snarl = Snarl::new();
+        for k in 0..d.nodes.len() {
+            snarl.insert_node(Pos2::ZERO, k);
+        }
+        let around = Around {
+            speakers: &[],
+            dialogs: &[],
+        };
+        let mut view = CanvasView::default();
+        let mut c = Canvas {
+            start: String::new(),
+            d: &mut d,
+            around: &around,
+            view: &mut view,
+            viewport: Rect::ZERO,
+            pass: 0,
+            selected: None,
+            playing: None,
+            changed: false,
+            undo: None,
+            act: None,
+            rects: HashMap::new(),
+        };
+        let from = snarl.out_pin(OutPinId {
+            node: NodeId(i),
+            output: 0,
+        });
+        let to = snarl.in_pin(InPinId {
+            node: NodeId(j),
+            input: 0,
+        });
+        c.connect(&from, &to, &mut snarl);
+        assert_eq!(c.undo.as_ref().map(|u| u.1.as_str()), Some("стрелка"));
+        assert!(c.changed);
+        let Some(Node::Line { next, .. }) = c.d.node("chuzhak") else {
+            panic!()
+        };
+        assert_eq!(next, "proshchai");
+        c.drop_outputs(&from, &mut snarl);
+        let Some(Node::Line { next, .. }) = c.d.node("chuzhak") else {
+            panic!()
+        };
+        assert!(next.is_empty());
     }
 
     /// Правки полей (текст реплики) отменяются Ctrl+Z: буквы одного поля — один шаг.

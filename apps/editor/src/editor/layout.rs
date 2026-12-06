@@ -71,19 +71,11 @@ pub(crate) enum Side {
 impl Side {
     #[cfg(test)]
     pub(crate) const ALL: [Side; 3] = [Side::Left, Side::Right, Side::Bottom];
-
-    pub(crate) fn index(self) -> usize {
-        match self {
-            Side::Left => 0,
-            Side::Right => 1,
-            Side::Bottom => 2,
-        }
-    }
 }
 
 /// Рабочее пространство: вкладка верхней полосы, к какому этапу работы над игрой она
-/// относится, и вкладки трёх областей. Размеры областей у всех пространств одинаковые
-/// (токены в `theme.rs`), поэтому при переходе между вкладками панели не прыгают.
+/// относится, и вкладки трёх областей — с них начинается раскладка панелей (`ui/docks.rs`),
+/// дальше вкладки можно перетаскивать мышью.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Workspace {
     pub name: &'static str,
@@ -129,18 +121,29 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
         right: &[],
         bottom: &[Tab::Console],
     },
-    // Без открытого ассета «Ассеты» — проводник на всё окно (Э.1); панели ниже видны,
-    // когда двойным щелчком открыт редактор ассета (модель формы, сцена 3D).
+    // «Ассеты» — всегда проводник на всё окно (Э.1): файлы, перенос, конвертация,
+    // предпросмотр. Редакторы живут во вкладках по делу: модели — в «Формах», скрипты —
+    // в «Логике» (решение Романа 2026-12-06).
     Workspace {
         name: ASSETS_WORKSPACE,
-        hint: "Файлы проекта, как в проводнике Windows: двойной щелчок открывает редактор ассета",
-        left: &[Tab::Hierarchy],
-        right: &[Tab::Inspector],
-        bottom: &[Tab::Console, Tab::Profiler],
+        hint: "Файлы проекта, как в проводнике Windows: двойной щелчок открывает файл во вкладке, \
+               где его правят",
+        left: &[],
+        right: &[],
+        bottom: &[Tab::Console],
     },
     Workspace {
         name: "Мир",
         hint: "Уровни и сцены: что где стоит",
+        left: &[Tab::Hierarchy],
+        right: &[Tab::Inspector],
+        bottom: &[Tab::Assets, Tab::Console, Tab::Profiler],
+    },
+    // Редактор моделей формы (М.2): одна модель на подставке, глина и лепка. Без открытой
+    // модели — список моделей проекта на всё место.
+    Workspace {
+        name: SHAPES_WORKSPACE,
+        hint: "Модели формы: детали, глина, лепка (файлы .rshape)",
         left: &[Tab::Hierarchy],
         right: &[Tab::Inspector],
         bottom: &[Tab::Assets, Tab::Console, Tab::Profiler],
@@ -191,6 +194,9 @@ pub(crate) const DATA_WORKSPACE: &str = "Данные";
 /// Пространство с проводником файлов проекта.
 pub(crate) const ASSETS_WORKSPACE: &str = "Ассеты";
 
+/// Пространство редактора моделей формы.
+pub(crate) const SHAPES_WORKSPACE: &str = "Формы";
+
 /// Пространство поведения: свойства, детали, провода, скрипты (Л.1).
 pub(crate) const LOGIC_WORKSPACE: &str = "Логика";
 
@@ -207,10 +213,10 @@ mod tests {
     #[test]
     fn every_workspace_has_tabs_everywhere() {
         assert!(!WORKSPACES.is_empty());
-        // «Сюжет» рисует себя сам, без общих панелей (Сю.2).
+        // «Сюжет», «Данные» и проводник «Ассетов» рисуют себя сами, без общих панелей.
         for w in WORKSPACES
             .iter()
-            .filter(|w| w.name != STORY_WORKSPACE && w.name != DATA_WORKSPACE)
+            .filter(|w| ![STORY_WORKSPACE, DATA_WORKSPACE, ASSETS_WORKSPACE].contains(&w.name))
         {
             for side in Side::ALL {
                 assert!(!w.tabs(side).is_empty(), "{}: пустая область", w.name);

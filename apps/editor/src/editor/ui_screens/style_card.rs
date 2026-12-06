@@ -229,22 +229,41 @@ impl UiScreens {
             return;
         };
         let src = open.src.clone();
+        let table = open.table;
         let block = reyvec_ui::edit::block_at(&src, el.pos.line, el.pos.column);
-        let own: HashSet<String> = block
-            .as_ref()
-            .map(|b| {
-                b.mods
-                    .iter()
-                    .filter(|m| !m.inner)
-                    .map(|m| m.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let own: HashSet<String> = if table {
+            // Таблица темы (И.14д2): «своё» — что задано в базовом стиле вида блока.
+            let theme_src = std::fs::read_to_string(Self::path_of(open)).unwrap_or_default();
+            super::theme_table::base_own(&theme_src, screen.theme(), &el.type_name)
+        } else {
+            block
+                .as_ref()
+                .map(|b| {
+                    b.mods
+                        .iter()
+                        .filter(|m| !m.inner)
+                        .map(|m| m.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let mut card = Card {
             own: &own,
             edits: Vec::new(),
         };
-        heading(ui, "СВОЁ У БЛОКА");
+        if table {
+            heading(ui, &format!("БАЗОВЫЙ СТИЛЬ: {}", el.type_name));
+            ui.label(
+                RichText::new(format!(
+                    "Как выглядит каждый {} на экранах с этой темой, если экран не задал своё.",
+                    el.type_name
+                ))
+                .small()
+                .color(MUTED),
+            );
+        } else {
+            heading(ui, "СВОЁ У БЛОКА");
+        }
         let look = el.look;
 
         // Текст.
@@ -253,7 +272,7 @@ impl UiScreens {
                 .as_ref()
                 .and_then(|b| b.args.clone())
                 .is_some_and(|r| src[r].trim_start().starts_with('"'));
-            if matches!(el.kind, Kind::Text(_)) || el.type_name == "Button" {
+            if !table && (matches!(el.kind, Kind::Text(_)) || el.type_name == "Button") {
                 ui.horizontal(|ui| {
                     Card::label(ui, "Текст");
                     if literal {
@@ -362,6 +381,97 @@ impl UiScreens {
                     .on_hover_text("Где блок стоит внутри родителя (.align)");
                 card.chip(ui, "align");
             });
+            // Положение (круг 6): по раскладке, свободно (`.free` — x, y от угла
+            // родителя) или сдвиг от места в раскладке (`.offset`).
+            if !path.is_empty() && !table {
+                let k = 1080.0 / screen_height(screen);
+                let free = el.placement.free;
+                let shifted = free.is_none() && own.contains("offset");
+                let mode = if free.is_some() {
+                    1
+                } else if shifted {
+                    2
+                } else {
+                    0
+                };
+                const MODES: [(&str, &str); 3] = [
+                    (
+                        "По раскладке",
+                        "Место даёт родитель: столбец, строка, сетка",
+                    ),
+                    ("Свободно", "x, y от левого верхнего угла родителя (.free)"),
+                    ("Сдвиг", "Место в раскладке, сдвинутое на x, y (.offset)"),
+                ];
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Положение");
+                    egui::ComboBox::from_id_salt("ui-style-position")
+                        .selected_text(MODES[mode].0)
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for (i, (label, hint)) in MODES.iter().enumerate() {
+                                if !ui
+                                    .selectable_label(i == mode, *label)
+                                    .on_hover_text(*hint)
+                                    .clicked()
+                                    || i == mode
+                                {
+                                    continue;
+                                }
+                                if mode == 1 {
+                                    card.edits.push((Edit::Remove("free"), true));
+                                }
+                                if mode == 2 {
+                                    card.edits.push((Edit::Remove("offset"), true));
+                                }
+                                match i {
+                                    // Свободный блок остаётся, где стоял.
+                                    1 => {
+                                        let parent = &path[..path.len() - 1];
+                                        let at = screen
+                                            .block_rect(&path)
+                                            .zip(screen.block_rect(parent))
+                                            .map_or([0.0, 0.0], |(b, p)| {
+                                                [(b[0] - p[0]) * k, (b[1] - p[1]) * k]
+                                            });
+                                        card.edits.push((
+                                            Edit::Set("free", free_args(at[0], at[1])),
+                                            true,
+                                        ));
+                                    }
+                                    2 => {
+                                        card.edits.push((Edit::Set("offset", "0, 0".into()), true))
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Свободный блок тащится мышью куда угодно; с Ctrl — ложится в \
+                             контейнер под мышью",
+                        );
+                });
+                let xy = match mode {
+                    1 => free.map(|f| ("free", f)),
+                    2 => Some(("offset", el.look.offset)),
+                    _ => None,
+                };
+                if let Some((name, [x, y])) = xy {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "x, y");
+                        let a = Card::number(ui, x, -4000.0..=4000.0, "");
+                        let b = Card::number(ui, y, -4000.0..=4000.0, "");
+                        if let Some((nx, ny, done)) = match (a, b) {
+                            (Some((v, d)), _) => Some((v, y, d)),
+                            (_, Some((v, d))) => Some((x, v, d)),
+                            _ => None,
+                        } {
+                            card.edits.push((Edit::Set(name, free_args(nx, ny)), done));
+                        }
+                        card.chip(ui, name);
+                    });
+                }
+            }
             card.number_row(
                 ui,
                 "Растягиваться",
@@ -648,7 +758,7 @@ impl UiScreens {
         if let Some(n) = &open.note {
             ui.label(RichText::new(n.as_str()).small().color(BAD));
         }
-        if block.is_none() && !src.is_empty() {
+        if !table && block.is_none() && !src.is_empty() {
             ui.label(
                 RichText::new("Блок не нашёлся в тексте файла: файл поменяли, он перечитается.")
                     .small()

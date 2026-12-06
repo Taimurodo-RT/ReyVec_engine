@@ -34,6 +34,15 @@ pub(crate) enum Done {
     Created(Vec<PathBuf>),
     /// Удалены: (где были, где лежат в корзине).
     Trashed(Vec<(PathBuf, PathBuf)>),
+    /// Файл «Движка» заменён копией в проекте или копия — снова файлом «Движка» (Дв.5):
+    /// созданные копии, унесённые в корзину (где были, где лежат) и переписанные ссылки.
+    Swapped {
+        /// Что сделано, для меню «Отменить»: «копия из «Движка»», «сведение одинаковых».
+        what: &'static str,
+        made: Vec<PathBuf>,
+        gone: Vec<(PathBuf, PathBuf)>,
+        refs: Vec<RefEdit>,
+    },
 }
 
 /// Файл, в котором переписали ссылки: текст до и после.
@@ -271,9 +280,56 @@ fn quoted(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// Папка базовых файлов движка (полка «Движок», Дв.3/Дв.4), если она есть: та же, что
+/// находит движок (`reyvec_files::engine_root`). В тестах её можно подменить
+/// ([`set_test_shelf`]).
+pub(crate) fn shelf_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_SHELF.with(|t| t.borrow().clone()) {
+        return Some(dir);
+    }
+    let root = reyvec_files::engine_root();
+    root.is_dir().then(|| normalize(root))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SHELF: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Подменить полку движка в этом потоке теста.
+#[cfg(test)]
+pub(crate) fn set_test_shelf(dir: Option<PathBuf>) {
+    TEST_SHELF.with(|t| *t.borrow_mut() = dir.map(|d| normalize(&d)));
+}
+
+/// Путь `engine:/…` на полке движка (без проверки, есть ли файл).
+pub(crate) fn engine_file(s: &str) -> Option<PathBuf> {
+    let rest = s.strip_prefix(reyvec_files::ENGINE_PREFIX)?;
+    Some(normalize(
+        &shelf_root()?.join(rest.trim_start_matches(['/', '\\'])),
+    ))
+}
+
+/// Файл лежит на полке движка.
+pub(crate) fn in_shelf(p: &Path) -> bool {
+    shelf_root().is_some_and(|s| same(p, &s) || inside(p, &s))
+}
+
+/// Номер «базы» для ссылок `engine:/…`: их не переписывают переносы в проекте.
+const ENGINE_BASE: (usize, bool) = (usize::MAX, false);
+
 /// Куда ведёт строка-путь из файла: (база, полный путь, с окончанием модели ли).
-/// Берётся первая база, от которой путь существует на диске.
+/// Берётся первая база, от которой путь существует на диске. `engine:/…` — от полки движка.
 fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool), PathBuf, bool)> {
+    if reyvec_files::is_engine(s) {
+        let full = engine_file(s)?;
+        if full.exists() {
+            return Some((ENGINE_BASE, full, false));
+        }
+        let model = engine_file(&format!("{s}{MODEL_EXT}"))?;
+        return model.is_file().then_some((ENGINE_BASE, model, true));
+    }
     for (id, base) in bases {
         let full = normalize(&base.join(s));
         if looks_like_path(s) && full.exists() {
@@ -321,7 +377,9 @@ pub(crate) fn broken_refs(project: &Path) -> Vec<(PathBuf, usize, String)> {
         let bases = bases(&file, project);
         for (a, b) in quoted(&text) {
             let s = &text[a..b];
-            if surely_path(s, &text[..a - 1]) && resolve(s, &bases).is_none() {
+            // `engine:/шрифты/x.ttf` — путь на полке движка: проверяется его хвост.
+            let shown = s.strip_prefix(reyvec_files::ENGINE_PREFIX).unwrap_or(s);
+            if surely_path(shown, &text[..a - 1]) && resolve(s, &bases).is_none() {
                 let line = text[..a].matches('\n').count() + 1;
                 out.push((file.clone(), line, s.to_owned()));
             }
@@ -350,6 +408,10 @@ pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<Ref
             let Some((id, target, model)) = resolve(s, &bases) else {
                 continue;
             };
+            // Ссылка на полку движка не зависит от места файла в проекте.
+            if id == ENGINE_BASE {
+                continue;
+            }
             // Ссылка «на саму папку» без «/» — скорее имя материала, чем путь.
             if target.is_dir() && !s.contains('/') {
                 continue;
@@ -777,6 +839,13 @@ pub(crate) enum Redo {
     Restore(Vec<(PathBuf, PathBuf)>),
     /// Удалить снова.
     Trash(Vec<PathBuf>),
+    /// Снова заменить (Дв.5): достать из корзины копии, унести вернувшееся, переписать ссылки.
+    Swap {
+        what: &'static str,
+        restore: Vec<(PathBuf, PathBuf)>,
+        trash: Vec<PathBuf>,
+        refs: Vec<RefEdit>,
+    },
 }
 
 /// Отменить сделанное. Возвращает, что вернули (пути, которые выбрать), и как повторить.
@@ -815,7 +884,207 @@ pub(crate) fn undo(project: &Path, done: Done) -> Result<(Vec<PathBuf>, Redo), S
             let back = restore(project, &gone)?;
             Ok((back.clone(), Redo::Trash(back)))
         }
+        Done::Swapped {
+            what,
+            made,
+            gone,
+            refs,
+        } => {
+            rewrite(&refs, false);
+            let unmade = match trash(project, &made)? {
+                Done::Trashed(g) => g,
+                _ => unreachable!("trash возвращает Trashed"),
+            };
+            let back = restore(project, &gone)?;
+            Ok((
+                back.clone(),
+                Redo::Swap {
+                    what,
+                    restore: unmade,
+                    trash: back,
+                    refs,
+                },
+            ))
+        }
     }
+}
+
+/// Записать правки ссылок вперёд (`after`) или назад (`before`). Файл, который после
+/// правки поменяли руками, не трогается.
+fn rewrite(refs: &[RefEdit], forward: bool) {
+    for e in refs {
+        let (now, then) = if forward {
+            (&e.before, &e.after)
+        } else {
+            (&e.after, &e.before)
+        };
+        if std::fs::read_to_string(&e.file).is_ok_and(|t| t == *now)
+            && let Err(err) = crate::editor::disk::write(&e.file, then)
+        {
+            tracing::warn!("Ссылки в «{}» не переписаны: {err}", e.file.display());
+        }
+    }
+}
+
+/// Ссылки на файл «Движка» `base` переписать на его копию `copy` в проекте (`to_copy`) или
+/// ссылки на копию — обратно на `engine:/…` (Дв.5). Тексты — все, где указатель ищет
+/// ссылки (сцены, модели, таблицы, сюжет, экраны, скрипты).
+pub(crate) fn plan_base_swap(
+    project: &Path,
+    base: &Path,
+    copy: &Path,
+    to_copy: bool,
+) -> Vec<RefEdit> {
+    let Some(shelf) = shelf_root() else {
+        return Vec::new();
+    };
+    plan_retarget_with(project, |engine, target, dir| {
+        if to_copy && engine && same(target, base) {
+            Some(relative(copy, dir))
+        } else if !to_copy && !engine && same(target, copy) {
+            Some(format!(
+                "{}{}",
+                reyvec_files::ENGINE_PREFIX,
+                relative(base, &shelf)
+            ))
+        } else {
+            None
+        }
+    })
+}
+
+/// Общий проход по текстам проекта: для каждой ссылки `new(с полки ли, куда ведёт, папка
+/// файла)` даёт новый путь или `None` (не трогать).
+fn plan_retarget_with(
+    project: &Path,
+    new: impl Fn(bool, &Path, &Path) -> Option<String>,
+) -> Vec<RefEdit> {
+    let mut edits = Vec::new();
+    for file in crate::editor::refs::texts(project) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let Some(dir) = file.parent() else {
+            continue;
+        };
+        let bases = bases(&file, project);
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for (a, b) in quoted(&text) {
+            let s = &text[a..b];
+            if s.contains('\\') {
+                continue;
+            }
+            let Some((id, target, model)) = resolve(s, &bases) else {
+                continue;
+            };
+            let Some(mut path) = new(id == ENGINE_BASE, &target, dir) else {
+                continue;
+            };
+            if model && let Some(stripped) = path.strip_suffix(MODEL_EXT) {
+                path = stripped.to_owned();
+            }
+            out.push_str(&text[last..a]);
+            out.push_str(&path);
+            last = b;
+        }
+        if last > 0 {
+            out.push_str(&text[last..]);
+            edits.push(RefEdit {
+                file,
+                before: text,
+                after: out,
+            });
+        }
+    }
+    edits
+}
+
+/// Свести одинаковые файлы в один (А.12): ссылки на `others` переходят на `keep`, сами
+/// `others` — в корзину. Одна отмена.
+pub(crate) fn merge_same(project: &Path, keep: &Path, others: &[PathBuf]) -> Result<Done, String> {
+    let refs = plan_retarget_with(project, |engine, target, dir| {
+        (!engine && others.iter().any(|o| same(target, o))).then(|| relative(keep, dir))
+    });
+    rewrite(&refs, true);
+    let gone = match trash(project, others) {
+        Ok(Done::Trashed(g)) => g,
+        Ok(_) => unreachable!("trash возвращает Trashed"),
+        Err(e) => {
+            rewrite(&refs, false);
+            return Err(e);
+        }
+    };
+    Ok(Done::Swapped {
+        what: "сведение одинаковых",
+        made: Vec::new(),
+        gone,
+        refs,
+    })
+}
+
+/// Скопировать файл «Движка» `base` в проект (в папку своего вида) и перевести ссылки
+/// `engine:/…` на копию. Ответ — что сделано и где копия.
+pub(crate) fn copy_from_base(project: &Path, base: &Path) -> Result<(Done, PathBuf), String> {
+    let name = file_name(base);
+    let dir = project.join(super::project::home_for(&name, false));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не создать папку: {e}"))?;
+    let copy = free_name(&dir, &name);
+    std::fs::copy(base, &copy).map_err(|e| format!("Не скопировать «{name}»: {e}"))?;
+    let refs = plan_base_swap(project, base, &copy, true);
+    rewrite(&refs, true);
+    let done = Done::Swapped {
+        what: "копия из «Движка»",
+        made: vec![copy.clone()],
+        gone: Vec::new(),
+        refs,
+    };
+    Ok((done, copy))
+}
+
+/// Файл «Движка», копией которого похож файл проекта `copy`: то же имя на полке.
+pub(crate) fn base_of(copy: &Path) -> Option<PathBuf> {
+    fn find(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+        let mut dirs = Vec::new();
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if file_name(&p).eq_ignore_ascii_case(name) {
+                return Some(p);
+            }
+        }
+        dirs.sort();
+        (depth < 6)
+            .then(|| dirs.iter().find_map(|d| find(d, name, depth + 1)))
+            .flatten()
+    }
+    if !copy.is_file() || in_shelf(copy) {
+        return None;
+    }
+    find(&shelf_root()?, &file_name(copy), 0).map(|p| normalize(&p))
+}
+
+/// Вернуть базовый: ссылки на копию `copy` снова ведут в «Движок», копия — в корзину.
+pub(crate) fn back_to_base(project: &Path, copy: &Path) -> Result<(Done, PathBuf), String> {
+    let base = base_of(copy).ok_or("В «Движке» нет файла с таким именем")?;
+    let refs = plan_base_swap(project, &base, copy, false);
+    rewrite(&refs, true);
+    let gone = match trash(project, &[copy.to_path_buf()]) {
+        Ok(Done::Trashed(g)) => g,
+        Ok(_) => unreachable!("trash возвращает Trashed"),
+        Err(e) => {
+            rewrite(&refs, false);
+            return Err(e);
+        }
+    };
+    let done = Done::Swapped {
+        what: "возврат к «Движку»",
+        made: Vec::new(),
+        gone,
+        refs,
+    };
+    Ok((done, base))
 }
 
 /// Повторить отменённое; возвращает, что сделано (для новой отмены).
@@ -824,6 +1093,25 @@ pub(crate) fn redo(project: &Path, redo: Redo) -> Result<Done, String> {
         Redo::Move(moves) => move_all(project, moves),
         Redo::Restore(gone) => restore(project, &gone).map(Done::Created),
         Redo::Trash(paths) => trash(project, &paths),
+        Redo::Swap {
+            what,
+            restore: back,
+            trash: away,
+            refs,
+        } => {
+            let made = restore(project, &back)?;
+            let gone = match trash(project, &away)? {
+                Done::Trashed(g) => g,
+                _ => unreachable!("trash возвращает Trashed"),
+            };
+            rewrite(&refs, true);
+            Ok(Done::Swapped {
+                what,
+                made,
+                gone,
+                refs,
+            })
+        }
     }
 }
 

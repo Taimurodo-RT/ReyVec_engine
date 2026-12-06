@@ -19,7 +19,9 @@ use winit::keyboard::KeyCode;
 
 use crate::console::{Console, ConsoleView};
 use crate::controls::{Controls, Input, MAX_KEYS, MenuAction, OPTIONS, controls_path};
+use crate::story_screen::StoryScreen;
 use crate::story_window::StoryWindow;
+use reyvec_story::bridge::{Action as StoryAction, Slot};
 
 /// Сколько живёт число урона, секунды, и на сколько поднимается (единиц сцены).
 /// Сколько секунд видна надпись поверх игры.
@@ -146,6 +148,10 @@ pub(crate) struct GameUi {
     pub file_hud: bool,
     /// Меню паузы из файла `ui/pause.rui` (И.4в) готово: окно egui не рисовать.
     pub file_menu: bool,
+    /// Экран разговора из файла `ui/story.rui` (МС.2) готов: окно egui не рисовать.
+    pub file_story: bool,
+    /// Запуск с `REYVEC_OLD_STORY=1`: разговор рисует прежнее окно egui.
+    old_story: bool,
     /// Строка под настройками: куда сохранено или что не так.
     note: Option<(String, bool)>,
     /// Надпись поверх игры (9.12: «Сохранено»): текст, ошибка ли, сколько ещё видна.
@@ -156,6 +162,8 @@ pub(crate) struct GameUi {
     pub console: Console,
     /// Окно диалога и журнал (Сю.7).
     story: StoryWindow,
+    /// Что разговор показывает экранам интерфейса (МС.2).
+    talk: StoryScreen,
     /// Сюжет сцены из последнего кадра.
     host: Option<reyvec_scene::SharedStory>,
 }
@@ -175,12 +183,15 @@ impl GameUi {
             coins: 0,
             file_hud: false,
             file_menu: false,
+            file_story: false,
+            old_story: std::env::var_os("REYVEC_OLD_STORY").is_some_and(|v| v == "1"),
             note: None,
             toast: None,
             quit: false,
             last: Instant::now(),
             console: Console::new(),
             story: StoryWindow::new(),
+            talk: StoryScreen::default(),
             host: None,
         }
     }
@@ -205,9 +216,28 @@ impl GameUi {
         match &self.host {
             Some(h) if !self.menu_open() && !self.console.is_open() => {
                 let h = h.clone();
-                self.story.key(&h, input, down)
+                self.story.key(&h, &mut self.talk, input, down)
             }
             _ => false,
+        }
+    }
+
+    /// Разговор показывает экран `ui/story.rui`, а не окно egui.
+    fn story_on_screen(&self) -> bool {
+        self.file_story && !self.old_story
+    }
+
+    /// Ключи `story.*` для экрана разговора (МС.2); `None` — разговора на экране нет
+    /// (его нет, открыто меню или разговор рисует прежнее окно).
+    pub(crate) fn story_slots(&self) -> Option<Vec<(String, Slot)>> {
+        (self.host.is_some() && self.talk.talking() && self.story_on_screen() && !self.menu_open())
+            .then(|| self.talk.slots())
+    }
+
+    /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто.
+    pub(crate) fn story_action(&mut self, action: StoryAction) {
+        if let Some(h) = self.host.clone() {
+            self.talk.act(&h, action);
         }
     }
 
@@ -281,6 +311,7 @@ impl GameUi {
                 Some(MainRow::LoadStory) => {
                     if let Some(h) = self.host.clone() {
                         self.story.load(&h);
+                        self.talk.clear();
                     }
                 }
                 Some(MainRow::Quit) | None => self.quit = true,
@@ -451,10 +482,15 @@ impl GameUi {
             );
         }
         self.host.clone_from(&view.story);
-        if let Some(h) = &view.story
-            && !self.menu_open()
-        {
-            self.story.draw(ctx, h);
+        match &view.story {
+            Some(h) => {
+                self.talk.sync(h);
+                if !self.menu_open() {
+                    let window = !self.story_on_screen();
+                    self.story.draw(ctx, h, &mut self.talk, window);
+                }
+            }
+            None => self.talk.clear(),
         }
         self.console.draw(
             ctx,
@@ -536,6 +572,7 @@ impl GameUi {
             PauseCommand::LoadStory => {
                 if let Some(h) = self.host.clone() {
                     self.story.load(&h);
+                    self.talk.clear();
                 }
             }
         }
@@ -833,12 +870,15 @@ mod tests {
             coins: 0,
             file_hud: false,
             file_menu: false,
+            file_story: false,
+            old_story: false,
             note: None,
             toast: None,
             quit: false,
             last: Instant::now(),
             console: Console::new(),
             story: StoryWindow::at(std::env::temp_dir().join("reyvec-test-story.ron")),
+            talk: StoryScreen::default(),
             host: None,
         }
     }

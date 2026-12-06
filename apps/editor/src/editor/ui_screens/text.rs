@@ -36,6 +36,8 @@ pub(crate) struct RuiText {
     pub(crate) disk: crate::editor::disk_watch::DiskWatch,
     /// Открытая быстрая панель (И.14б).
     pub(crate) quick: Option<Quick>,
+    /// Слово под мышью для подсказки (раунд 6, п. 4): где оно и с какого времени.
+    pub(crate) sign: Option<(std::ops::Range<usize>, Instant)>,
 }
 
 impl RuiText {
@@ -51,6 +53,7 @@ impl RuiText {
             jump: None,
             disk: Default::default(),
             quick: None,
+            sign: None,
         })
     }
 
@@ -75,6 +78,16 @@ impl RuiText {
         let dirty = self.dirty();
         if let Some(t) = self.disk.poll(&self.path, &self.written, dirty) {
             self.take(t);
+        }
+        self.mine_on_disk();
+    }
+
+    /// На диске уже ровно наш текст (его только что записала эта же вкладка, а
+    /// «записано» ещё не отмечено): это не чужая правка, плашка не нужна.
+    pub(crate) fn mine_on_disk(&mut self) {
+        if self.disk.other.as_ref() == Some(&self.text) {
+            self.written = self.text.clone();
+            self.disk.other = None;
         }
     }
 
@@ -140,7 +153,30 @@ impl RuiText {
         let ctrl_space = ui.ctx().memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space));
         let ctrl = ui.input(|i| i.modifiers.command);
+        // Подсказка после точки (И.14е3): стрелки выбирают, Enter или Tab вставляет —
+        // клавиши забираются до поля текста.
+        let mut hint_pick = false;
+        if let Some(q) = self.quick.as_mut()
+            && let Value::Hint(prefix, chosen) = &mut q.value
+            && ui.ctx().memory(|m| m.has_focus(id))
+        {
+            let n = super::quick_more::hints_for(prefix).len();
+            let none = egui::Modifiers::NONE;
+            ui.input_mut(|i| {
+                if i.consume_key(none, egui::Key::ArrowDown) {
+                    *chosen = (*chosen + 1).min(n.saturating_sub(1));
+                }
+                if i.consume_key(none, egui::Key::ArrowUp) {
+                    *chosen = chosen.saturating_sub(1);
+                }
+                if i.consume_key(none, egui::Key::Enter) || i.consume_key(none, egui::Key::Tab) {
+                    hint_pick = true;
+                }
+            });
+        }
         let mut open: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
+        let mut hint: Option<(std::ops::Range<usize>, Value, egui::Pos2)> = None;
+        let mut sign: Option<(std::ops::Range<usize>, super::signs::Sign, Rect)> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             scroll.show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -163,6 +199,23 @@ impl RuiText {
                         .layouter(&mut layouter)
                         .show(ui);
                     changed = out.response.changed();
+                    // Набрали точку после блока или модификатора — подсказка.
+                    if changed && let Some(c) = out.cursor_range {
+                        let ci = c.primary.index.0;
+                        let byte = self
+                            .text
+                            .char_indices()
+                            .nth(ci)
+                            .map_or(self.text.len(), |(b, _)| b);
+                        if let Some(r) = super::quick_more::hint_at(&self.text, byte) {
+                            let prefix = self.text[r.clone()].to_owned();
+                            let glyph = out
+                                .galley
+                                .pos_from_cursor(CCursor::new(ci))
+                                .translate(out.galley_pos.to_vec2());
+                            hint = Some((r, Value::Hint(prefix, 0), quick::below(glyph)));
+                        }
+                    }
                     let origin = out.galley_pos;
                     let at_char = |ci: usize| {
                         out.galley
@@ -202,6 +255,28 @@ impl RuiText {
                             open = Some((r, Value::Color(c), quick::below(sq)));
                         }
                     }
+                    // Слово под мышью — подсказка «как пишется».
+                    if let Some(pos) = out.response.hover_pos() {
+                        let c = out.galley.cursor_from_pos(pos - origin);
+                        let byte = self
+                            .text
+                            .char_indices()
+                            .nth(c.index.0)
+                            .map_or(self.text.len(), |(b, _)| b);
+                        // Курсор встаёт и за половиной буквы: проверить и букву левее.
+                        let found = super::signs::sign_at(&self.text, byte).or_else(|| {
+                            let prev = self.text[..byte].char_indices().last()?.0;
+                            super::signs::sign_at(&self.text, prev)
+                        });
+                        if let Some((r, s)) = found {
+                            let a = at_char(self.text[..r.start].chars().count());
+                            let b = at_char(self.text[..r.end].chars().count());
+                            let word = Rect::from_min_max(a.min, pos2(b.left(), a.bottom()));
+                            if word.contains(pos) {
+                                sign = Some((r, s, word));
+                            }
+                        }
+                    }
                     // Ctrl+щелчок или Ctrl+Пробел на значении.
                     if (out.response.clicked() && ctrl || ctrl_space)
                         && let Some(c) = out.cursor_range
@@ -212,7 +287,8 @@ impl RuiText {
                             .char_indices()
                             .nth(ci)
                             .map_or(self.text.len(), |(b, _)| b);
-                        if let Some((r, v)) = quick::value_at(&self.text, byte) {
+                        if let Some((r, mut v)) = quick::value_at(&self.text, byte) {
+                            quick::fill(&mut v, &self.path, &self.text);
                             let glyph = at_char(self.text[..r.start].chars().count());
                             open = Some((r, v, quick::below(glyph)));
                         }
@@ -261,6 +337,9 @@ impl RuiText {
             // Текст набрали руками: место значения могло уехать.
             self.quick = None;
         }
+        if let Some(h) = hint {
+            open = Some(h);
+        }
         if let Some((range, value, at)) = open {
             self.quick = Some(Quick {
                 range,
@@ -269,7 +348,11 @@ impl RuiText {
                 opened: ui.ctx().cumulative_pass_nr(),
             });
         }
+        if hint_pick {
+            self.insert_hint(ui);
+        }
         self.quick_panel(ui);
+        self.sign_card(ui, sign);
         if self.edited.is_some() {
             ui.ctx().request_repaint_after(CHECK_AFTER);
         }
@@ -306,6 +389,55 @@ impl RuiText {
 }
 
 impl RuiText {
+    /// Карточка подсказки у слова под мышью: после [`super::signs::SIGN_AFTER`] или сразу с
+    /// Alt; не поверх открытой быстрой панели.
+    fn sign_card(
+        &mut self,
+        ui: &Ui,
+        sign: Option<(std::ops::Range<usize>, super::signs::Sign, Rect)>,
+    ) {
+        let Some((range, s, word)) = sign else {
+            self.sign = None;
+            return;
+        };
+        let since = match &self.sign {
+            Some((r, t)) if *r == range => *t,
+            _ => {
+                let now = Instant::now();
+                self.sign = Some((range, now));
+                now
+            }
+        };
+        let alt = ui.input(|i| i.modifiers.alt);
+        let wait = super::signs::SIGN_AFTER.saturating_sub(since.elapsed());
+        if self.quick.is_some() || ui.ctx().dragged_id().is_some() {
+            return;
+        }
+        if !alt && !wait.is_zero() {
+            ui.ctx().request_repaint_after(wait);
+            return;
+        }
+        egui::Area::new(self.id().with("sign"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(pos2(word.left(), word.bottom() + 4.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(460.0);
+                    ui.label(
+                        RichText::new(s.head)
+                            .font(FontId::monospace(FONT - 1.0))
+                            .color(Color32::from_rgb(97, 175, 239)),
+                    );
+                    if !s.about.is_empty() {
+                        ui.label(RichText::new(s.about).color(TEXT_DIM));
+                    }
+                });
+            });
+    }
+}
+
+impl RuiText {
     /// Быстрая панель у текста: правка в ней сразу меняет значение в тексте.
     fn quick_panel(&mut self, ui: &Ui) {
         let Some(q) = self.quick.as_mut() else {
@@ -321,6 +453,7 @@ impl RuiText {
         match q.show(ui) {
             Did::Nothing => {}
             Did::Close => self.quick = None,
+            Did::Pick => self.insert_hint(ui),
             Did::Changed => {
                 let new = quick::write(&q.value);
                 self.text.replace_range(q.range.clone(), &new);
@@ -328,6 +461,36 @@ impl RuiText {
                 self.edited = Some(Instant::now());
             }
         }
+    }
+}
+
+impl RuiText {
+    /// Вставить выбранный в подсказке модификатор вместо набранного начала; курсор — в
+    /// его скобки.
+    fn insert_hint(&mut self, ui: &Ui) {
+        let Some(q) = self.quick.take() else {
+            return;
+        };
+        let Value::Hint(prefix, chosen) = &q.value else {
+            self.quick = Some(q);
+            return;
+        };
+        let Some((name, _)) = super::quick_more::hints_for(prefix).get(*chosen).copied() else {
+            return;
+        };
+        let (text, back) = super::quick_more::hint_insert(name);
+        if q.range.end > self.text.len() {
+            return;
+        }
+        self.text.replace_range(q.range.clone(), &text);
+        let at = self.text[..q.range.start].chars().count() + back;
+        let id = self.id();
+        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(CCursor::new(at))));
+        state.store(ui.ctx(), id);
+        self.edited = Some(Instant::now());
     }
 }
 
@@ -366,6 +529,9 @@ const WORDS: &[&str] = &[
     "styles",
     "theme",
     "animation",
+    "vars",
+    "layer",
+    "head",
     "for",
     "in",
     "if",
@@ -494,6 +660,29 @@ pub(crate) fn error_line(e: &reyvec_ui::UiError) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ложная плашка с ПК Романа: вкладка записала свой же текст, перечиталась и
+    /// заглянула в файл раньше, чем отметила «записано», — это не чужая правка.
+    #[test]
+    fn own_write_is_not_a_change_from_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("reyvec-rui-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.rui");
+        std::fs::write(&file, "old").unwrap();
+        let mut t = RuiText::open(&file).unwrap();
+        t.text = "new".into();
+        std::fs::write(&file, "new").unwrap();
+        t.disk.check(&file, &t.written, t.dirty());
+        assert!(t.disk.other.is_some(), "так плашка и появлялась");
+        t.mine_on_disk();
+        assert!(t.disk.other.is_none() && !t.dirty());
+        // Чужая правка по-прежнему видна.
+        t.text = "mine".into();
+        std::fs::write(&file, "theirs").unwrap();
+        t.follow_file();
+        assert_eq!(t.disk.other.as_deref(), Some("theirs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn rui_text_is_coloured_without_gaps() {

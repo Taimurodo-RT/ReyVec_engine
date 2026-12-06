@@ -52,7 +52,41 @@ pub(crate) fn write_light(
     write_with(path.as_ref(), contents.as_ref(), false)
 }
 
+/// Как [`write`], но подтверждения диска ждёт не кадр, а поток рядом: правка мышью
+/// (блок экрана, каждые доли секунды) не дёргает кадр на `sync_all` (Роман, 2026-12-06:
+/// «при добавлении элементов кадры падают»). Файл подменяется целиком, как в [`write`];
+/// без подтверждения он может пропасть, только если свет выключат в те миллисекунды, пока
+/// поток ждёт диск.
+pub(crate) fn write_soon(
+    path: impl AsRef<Path>,
+    contents: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let path = path.as_ref();
+    write_with(path, contents.as_ref(), false)?;
+    let path = path.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("disk-sync".into())
+        .spawn(move || {
+            // Открыть на запись нужно для `sync_all` на Windows; файл не обрезается.
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+                let _ = f.sync_all();
+            }
+        });
+    Ok(())
+}
+
+/// Почему не записать файл на полку движка.
+pub(crate) const SHELF_READ_ONLY: &str =
+    "файл «Движка» только для чтения: скопируйте его в проект и меняйте копию";
+
 fn write_with(path: &Path, contents: &[u8], sync: bool) -> std::io::Result<()> {
+    // Полка движка (Дв.4) общая для всех проектов: редактор её не меняет.
+    if super::project_files::in_shelf(path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            SHELF_READ_ONLY,
+        ));
+    }
     let tmp = tmp_path(path);
     let swapped = (|| {
         let mut f = std::fs::File::create(&tmp)?;

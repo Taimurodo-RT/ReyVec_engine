@@ -219,6 +219,11 @@ impl UiScreens {
             flash: None,
             table: false,
             grab: None,
+            lens: lens::Lens::default(),
+            lens_to: None,
+            lens_for: None,
+            ppp: 1.0,
+            free_drag: None,
         });
         self.reload();
     }
@@ -273,16 +278,11 @@ impl UiScreens {
         let main = dir.join(file);
         open.src = std::fs::read_to_string(&main).unwrap_or_default();
         open.table = theme_table::is_theme_file(&main);
-        match load(&dir, file) {
+        match load_over(&dir, file, None, open.screen.as_mut()) {
             Ok((mut screen, langs, gaps)) => {
                 open.gaps = gaps;
                 open.functions = folder_functions(&dir);
                 if let Some(old) = &open.screen {
-                    let lang = old.lang().to_owned();
-                    let _ = screen.set_lang(&lang);
-                    if let Some(t) = old.theme().map(str::to_owned) {
-                        let _ = screen.set_theme(&t);
-                    }
                     let name = old.current().to_owned();
                     screen.show(&name);
                 }

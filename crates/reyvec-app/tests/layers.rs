@@ -33,7 +33,13 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     (
         "reyvec-ui",
         1,
-        &["reyvec-files", "reyvec-text", "reyvec-vector"],
+        // Значки `Icon("…")` (И.14в2) — из библиотеки значков.
+        &[
+            "reyvec-files",
+            "reyvec-icons",
+            "reyvec-text",
+            "reyvec-vector",
+        ],
     ),
     ("reyvec-audio", 1, &[]),
     ("reyvec-water", 1, &[]),
@@ -118,6 +124,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
         &[
             "reyvec-app",
             "reyvec-data",
+            // Полка движка `engine:/` в проводнике и ссылках (Дв.4): та же папка, что у движка.
+            "reyvec-files",
             "reyvec-gpu",
             // Значки редактора берутся из библиотеки, а не рисуются кодом (И.14в).
             "reyvec-icons",

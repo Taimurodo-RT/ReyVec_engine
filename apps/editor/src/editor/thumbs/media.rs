@@ -137,16 +137,96 @@ fn sound(path: &Path) -> Result<Picture, String> {
     Ok(Picture { size: SIZE, rgba })
 }
 
+/// Что написать образцом шрифта: только то, что в нём есть. Не у каждого шрифта есть
+/// кириллица и латиница: у знаков (Noto Symbols), смайликов и урезанного японского своё.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FontSample {
+    /// Две буквы для значка: «Аа», «Aa», «あア» или первые знаки шрифта.
+    pub thumb: String,
+    /// Строки для просмотра по пробелу.
+    pub lines: Vec<String>,
+}
+
+/// Обычные строки просмотра шрифта (если их буквы есть в шрифте).
+const SAMPLE_LINES: [&str; 3] = [
+    "Съешь же ещё этих мягких французских булок, да выпей чаю",
+    "The quick brown fox jumps over the lazy dog",
+    "0123456789 !?.,:;()[] «»—",
+];
+
+/// Образец по буквам, которые есть в шрифте `bytes`.
+pub(crate) fn font_sample(bytes: &[u8]) -> Option<FontSample> {
+    use skrifa::MetadataProvider;
+    let font = skrifa::FontRef::new(bytes).ok()?;
+    let map = font.charmap();
+    let has = |t: &str| {
+        t.chars()
+            .filter(|c| !c.is_whitespace())
+            .all(|c| map.map(c).is_some())
+    };
+    let mut lines: Vec<String> = SAMPLE_LINES
+        .iter()
+        .filter(|l| has(l))
+        .map(|l| (*l).to_owned())
+        .collect();
+    // Свои знаки шрифта: сначала не из ASCII (у значков и смайликов там только цифры).
+    // Без управляющих, пробелов и знаков, что садятся на соседнюю букву (ударения,
+    // дакутэн, выбор вида смайлика).
+    let joining = |c: u32| {
+        matches!(c, 0x0300..=0x036F | 0x200B..=0x200F | 0x20D0..=0x20FF | 0x3099..=0x309A
+            | 0xFE00..=0xFE0F | 0xE0000..=0xE007F)
+    };
+    let printable = |c: &char| !c.is_control() && !c.is_whitespace() && !joining(u32::from(*c));
+    let mut own: Vec<char> = map
+        .mappings()
+        .filter_map(|(c, _)| char::from_u32(c))
+        .filter(|c| printable(c) && u32::from(*c) >= 0xA0)
+        .take(64)
+        .collect();
+    if own.len() < 8 {
+        own = map
+            .mappings()
+            .filter_map(|(c, _)| char::from_u32(c))
+            .filter(printable)
+            .take(64)
+            .collect();
+    }
+    if lines.len() < 2 {
+        lines.extend(own.chunks(16).map(|c| c.iter().collect::<String>()));
+    }
+    // Значок: кириллица, японская азбука, свои картинки-знаки (смайлики, затем прочие
+    // знаки — не знаки препинания), латиница, иначе первые знаки шрифта.
+    let pick = |range: std::ops::RangeInclusive<u32>| -> Option<String> {
+        let found: String = map
+            .mappings()
+            .filter_map(|(c, _)| char::from_u32(c))
+            .filter(|c| range.contains(&u32::from(*c)) && printable(c))
+            .filter(|c| !matches!(u32::from(*c), 0x3000..=0x303F | 0xFF00..=0xFFEF))
+            .take(2)
+            .collect();
+        (found.chars().count() == 2).then_some(found)
+    };
+    let thumb = has("Аа")
+        .then(|| "Аа".to_owned())
+        .or_else(|| pick(0x3041..=0x30FA))
+        .or_else(|| pick(0x1F300..=0x1FAFF))
+        .or_else(|| pick(0x2100..=0x2BFF))
+        .or_else(|| has("Aa").then(|| "Aa".to_owned()))
+        .or_else(|| (!own.is_empty()).then(|| own.iter().take(2).collect()))?;
+    Some(FontSample { thumb, lines })
+}
+
 fn font(path: &Path) -> Result<Picture, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let sample = font_sample(&bytes).ok_or("в файле нет шрифта с буквами")?;
     let mut lib = reyvec_text::TextLibrary::new();
     let families = lib.add_font(bytes).map_err(|e| e.to_string())?;
     let family = families.first().ok_or("в файле нет шрифта")?.clone();
-    let id = lib.add(reyvec_text::TextBlock::new("Аа", 100.0).family(family));
+    let id = lib.add(reyvec_text::TextBlock::new(&sample.thumb, 100.0).family(family));
     let laid = lib.get(id).ok_or("буквы не разложились")?;
     let (w, h) = laid.size();
     if laid.glyphs.is_empty() || w <= 0.0 || h <= 0.0 {
-        return Err("в шрифте нет букв «Аа»".into());
+        return Err(format!("в шрифте нет букв «{}»", sample.thumb));
     }
     let n = SIZE as usize;
     // Блок вписывается в 80 % квадрата.
@@ -389,6 +469,35 @@ mod tests {
         assert!(render(&r.join("ui/images/anvil.png").with_extension("ttf")).is_some());
     }
 
+    /// Все шрифты полки движка видны: и без кириллицы (знаки Noto, смайлики, урезанный
+    /// японский) значок и просмотр пишут теми буквами, что в шрифте есть.
+    #[test]
+    fn every_engine_font_shows_its_own_letters() {
+        let dir = repo().join("engine-content/fonts");
+        let mut seen = 0;
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = e.path();
+            let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("");
+            if !matches!(ext, "ttf" | "otf") {
+                continue;
+            }
+            seen += 1;
+            let name = path.display().to_string();
+            let sample = font_sample(&std::fs::read(&path).unwrap()).expect(&name);
+            assert!(!sample.lines.is_empty(), "{name}");
+            let pic = render(&path)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(covered(&pic) > 50, "{name}: {}", sample.thumb);
+        }
+        assert!(seen >= 5, "шрифтов на полке: {seen}");
+        let inter = font_sample(&std::fs::read(dir.join("Inter-Regular.otf")).unwrap()).unwrap();
+        assert_eq!(inter.thumb, "Аа");
+        assert_eq!(inter.lines.len(), SAMPLE_LINES.len());
+        let jp = font_sample(&std::fs::read(dir.join("NotoSansJP-ui.ttf")).unwrap()).unwrap();
+        assert_ne!(jp.thumb, "Аа", "{jp:?}");
+    }
+
     #[test]
     fn small_picture_is_enlarged_without_blur_and_centered() {
         let dir = std::env::temp_dir().join(format!("reyvec-media-{}", std::process::id()));
@@ -446,6 +555,9 @@ mod tests {
             "assets/svg/illustration.svg",
             "apps/editor/testdata/ton.mp3",
             "engine-content/fonts/Inter-Regular.otf",
+            "engine-content/fonts/NotoSansJP-ui.ttf",
+            "engine-content/fonts/NotoSansSymbols2-Regular.ttf",
+            "engine-content/fonts/NotoEmoji-Regular.ttf",
             "scenes/3d/models/crate.glb",
             "scenes/3d/models/machine.glb",
         ] {

@@ -45,7 +45,8 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
     if path.is_dir() {
         return Want::Folder;
     }
-    if kind == "модель формы" || kind == "сцена 3D" || kind == "3D-сетка" {
+    if kind == "модель формы" || kind == "сцена 2D" || kind == "сцена 3D" || kind == "3D-сетка"
+    {
         return Want::Model;
     }
     let ext = path
@@ -70,7 +71,8 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
 pub(super) enum Loaded {
     Picture(egui::ColorImage),
     Sound(Arc<Pcm>, Vec<[f32; 2]>),
-    Font(Vec<u8>),
+    /// Байты шрифта и строки образца из его же букв.
+    Font(Vec<u8>, Vec<String>),
     /// Первые строки и сколько строк всего (или больше, если файл не дочитан).
     Text(String, usize),
     Failed(String),
@@ -102,7 +104,10 @@ pub(super) fn load(path: &Path, want: Want) -> Loaded {
             Err(e) => Loaded::Failed(e),
         },
         Want::Font => match std::fs::read(path) {
-            Ok(b) if is_font(&b) => Loaded::Font(b),
+            Ok(b) if is_font(&b) => match crate::editor::thumbs::font_sample(&b) {
+                Some(sample) => Loaded::Font(b, sample.lines),
+                None => Loaded::Failed("в шрифте нет букв".into()),
+            },
             Ok(_) => Loaded::Failed("это не шрифт TrueType или OpenType".into()),
             Err(e) => Loaded::Failed(e.to_string()),
         },
@@ -156,7 +161,8 @@ enum Body {
     Picture(egui::TextureHandle),
     Sound(Arc<Pcm>, Vec<[f32; 2]>),
     /// Имя семейства шрифта в egui.
-    Font(String),
+    /// Имя семейства шрифта в egui и строки образца.
+    Font(String, Vec<String>),
     Text(String, usize),
     Failed(String),
 }
@@ -190,7 +196,7 @@ impl Look {
             Some(Body::Waiting) => "читается",
             Some(Body::Picture(_)) => "картинка",
             Some(Body::Sound(..)) => "звук",
-            Some(Body::Font(_)) => "шрифт",
+            Some(Body::Font(..)) => "шрифт",
             Some(Body::Text(..)) => "текст",
             Some(Body::Failed(_)) => "ошибка",
         }
@@ -262,7 +268,7 @@ impl Look {
                 Body::Picture(ctx.load_texture(format!("look:{}", path.display()), img, options))
             }
             Loaded::Sound(pcm, wave) => Body::Sound(pcm, wave),
-            Loaded::Font(bytes) => {
+            Loaded::Font(bytes, lines) => {
                 let family = format!("look:{}", path.display());
                 if self.fonts.insert(path.clone()) {
                     ctx.add_font(egui::epaint::text::FontInsert::new(
@@ -274,7 +280,7 @@ impl Look {
                         }],
                     ));
                 }
-                Body::Font(family)
+                Body::Font(family, lines)
             }
             Loaded::Text(t, n) => Body::Text(t, n),
             Loaded::Failed(e) => Body::Failed(e),
@@ -461,18 +467,15 @@ impl Explorer {
                 let checker = want == Want::Picture;
                 fit_texture(ui, area, tex.id(), [s[0] as f32, s[1] as f32], checker);
             }
-            Body::Font(family) => {
+            Body::Font(family, lines) => {
                 let family = egui::FontFamily::Name(family.clone().into());
+                let lines = lines.clone();
                 egui::ScrollArea::vertical()
                     .id_salt("look-font")
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         for size in [16.0, 28.0, 48.0] {
-                            for line in [
-                                "Съешь же ещё этих мягких французских булок, да выпей чаю",
-                                "The quick brown fox jumps over the lazy dog",
-                                "0123456789 !?.,:;()[] «»—",
-                            ] {
+                            for line in &lines {
                                 ui.label(
                                     RichText::new(line)
                                         .font(egui::FontId::new(size, family.clone()))
@@ -688,7 +691,7 @@ mod tests {
                 &r.join("engine-content/fonts/Inter-Regular.otf"),
                 Want::Font
             ),
-            Loaded::Font(_)
+            Loaded::Font(..)
         ));
         assert!(matches!(
             load(&r.join("ui/images/anvil.png"), Want::Font),

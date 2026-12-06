@@ -132,6 +132,12 @@ impl Explorer {
         self.label_picker(ui);
         // Где используется — из указателя ссылок проекта (К.4б, `refs.rs`); щелчок ведёт
         // к месту ссылки: сцена — в «Мир», скрипт — на строку.
+        if !item.folder && crate::editor::refs::is_ref_text(&item.path) {
+            ui.add_space(GAP_XL);
+            ui.label(RichText::new("Что использует").color(TEXT).strong());
+            ui.add_space(GAP_S);
+            self.uses_list(ui, &item.path);
+        }
         ui.add_space(GAP_XL);
         ui.label(RichText::new("Где используется").color(TEXT).strong());
         ui.add_space(GAP_S);

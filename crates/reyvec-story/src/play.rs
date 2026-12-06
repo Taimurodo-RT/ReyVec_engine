@@ -32,6 +32,8 @@ enum Pending {
 }
 
 /// Что показать или сделать.
+// Шаг бывает раз на реплику, не в каждом кадре: коробка для `Shown` ничего не даст.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// Реплика. Если у неё есть варианты — ждём [`Talk::choose`].
@@ -380,7 +382,12 @@ impl Story {
         })
     }
 
-    fn quest_event(&self, state: &mut State, op: &str, args: &[Value]) -> Result<(), String> {
+    pub(crate) fn quest_event(
+        &self,
+        state: &mut State,
+        op: &str,
+        args: &[Value],
+    ) -> Result<(), String> {
         let text = |i: usize| match args.get(i) {
             Some(Value::Text(t)) => Ok(t.as_str()),
             _ => Err(format!(

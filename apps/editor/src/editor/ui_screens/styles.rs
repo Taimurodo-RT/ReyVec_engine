@@ -75,7 +75,7 @@ fn code_lines(src: &str) -> Vec<(usize, &str)> {
 }
 
 /// Глубина скобок `{ }` в строке кода (без кавычек).
-fn braces(code: &str) -> i32 {
+pub(super) fn braces(code: &str) -> i32 {
     let mut in_str = false;
     let mut prev = '\0';
     let mut d = 0;
@@ -109,6 +109,9 @@ pub(crate) fn theme_vars(src: &str) -> Vec<Var> {
                 .split(|c: char| c == '{' || c.is_whitespace())
                 .next()
                 .map(str::to_owned);
+        } else if depth == 0 && (t.starts_with("vars ") || t.starts_with("vars{")) {
+            // Переменные по умолчанию файла (`vars { }`, раунд 6) — как тема «vars».
+            theme = Some("vars".to_owned());
         } else if depth == 1
             && let Some(th) = &theme
             && let Some((name, _)) = t.split_once('=')

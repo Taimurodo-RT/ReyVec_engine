@@ -234,22 +234,31 @@ pub(super) fn tree(
             view.also.clear();
         }
     }
-    if r.double_clicked() {
-        *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
+    // Двойной щелчок — «Фокус»: лупа холста едет к блоку (Роман, 2026-12-06).
+    // Переименовать — F2 или пункт меню.
+    if r.clicked() && lens::double_click(ui.ctx(), path) {
+        *view.selected = Some(path.clone());
+        *view.flash = Some(Instant::now() + FLASH);
     }
     if r.secondary_clicked() {
         *view.selected = Some(path.clone());
     }
     let in_button = inside_button(s, path);
     r.context_menu(|ui| {
-        if ui.button("Фокус").clicked() {
+        if ui
+            .button("Фокус")
+            .on_hover_text("Крупно посередине окна (или двойной щелчок)")
+            .clicked()
+        {
             *view.selected = Some(path.clone());
             *view.flash = Some(Instant::now() + FLASH);
             ui.close();
         }
         if ui
             .button("Переименовать")
-            .on_hover_text("Имя блока (.id): по нему игра узнаёт, какую кнопку нажали")
+            .on_hover_text(
+                "Имя блока (.id): по нему игра узнаёт, какую кнопку нажали. Клавиша — F2",
+            )
             .clicked()
         {
             *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
@@ -306,6 +315,15 @@ pub(super) fn tree(
 /// Значок вида блока в строке дерева: столбец — полоски друг под другом, строка — рядом,
 /// текст — «T», кнопка — плашка, и так далее.
 pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: Color32) {
+    // Значок показывает себя (И.14в2), если он из Lucide или Phosphor.
+    if let Kind::Icon(spec) = &el.kind
+        && (reyvec_icons::has(&spec.name)
+            || reyvec_icons::phosphor::bare(&spec.name)
+                .is_some_and(|n| reyvec_icons::phosphor::has(reyvec_files::engine_root(), n)))
+    {
+        crate::editor::icons::paint(p, c, &spec.name, color);
+        return;
+    }
     let shape = match el.type_name.as_str() {
         "Button" => "Button",
         "Rect" => "Rect",
@@ -319,6 +337,7 @@ pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: 
             Kind::Text(_) => "Text",
             Kind::Spacer => "Spacer",
             Kind::Bar => "Bar",
+            Kind::Icon(_) => "Image",
         },
     };
     paint_shape(p, c, shape, color);

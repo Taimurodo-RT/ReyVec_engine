@@ -24,14 +24,27 @@ impl Explorer {
         self.anchor = None;
         self.renaming = None;
         self.search.clear();
-        // Путь до открытой папки раскрыт в дереве.
-        let mut p = self.dir.clone();
-        while let Some(parent) = p.parent().map(Path::to_path_buf) {
-            self.open.insert(parent.clone());
-            if self.is_root(&parent) || self.is_shelf(&parent) {
-                break;
+        // Путь до открытой папки раскрыт в дереве. Главная папка, где она лежит
+        // («Проект» или «Движок»), раскрыта, другая — свёрнута.
+        let in_shelf = self.in_shelf(&self.dir);
+        let (here, other) = if in_shelf {
+            (self.shelf.clone(), self.project.clone())
+        } else {
+            (self.project.clone(), self.shelf.clone())
+        };
+        if let Some(other) = other {
+            self.open.remove(&other);
+        }
+        if let Some(here) = here {
+            let mut p = self.dir.clone();
+            while p != here {
+                let Some(parent) = p.parent().map(Path::to_path_buf) else {
+                    break;
+                };
+                self.open.insert(parent.clone());
+                p = parent;
             }
-            p = parent;
+            self.open.insert(here);
         }
         self.refresh();
     }

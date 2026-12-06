@@ -130,7 +130,7 @@ impl Bot {
             time_scale: 1.0,
             simulating: false,
             shape: None,
-            shape_in_assets: false,
+            shapes_side: false,
             controls: None,
             debug: None,
         };

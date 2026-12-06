@@ -83,6 +83,15 @@ impl Explorer {
                     self.out.push(Out::Reveal(reveal));
                 }
                 if ui
+                    .button("Здоровье")
+                    .on_hover_text(
+                        "Одинаковые файлы, самые тяжёлые и те, что нигде не используются",
+                    )
+                    .clicked()
+                {
+                    self.open_health();
+                }
+                if ui
                     .button("Проверить проект")
                     .on_hover_text(
                         "Все проверки разом: уровни, модели, скрипты, экраны, сюжет, данные \
@@ -165,6 +174,20 @@ impl Explorer {
                 .clicked()
         {
             self.out.push(Out::OpenFile(item.path.clone()));
+            ui.close();
+        }
+        self.base_menu_items(ui, item);
+        if !self.in_shelf(&item.path)
+            && !self.is_root(&item.path)
+            && ui
+                .button("Скопировать в другой проект…")
+                .on_hover_text("Вместе со всем, что оно использует")
+                .clicked()
+        {
+            if !self.selected.contains(&item.path) {
+                self.selected = vec![item.path.clone()];
+            }
+            self.ask_migrate();
             ui.close();
         }
         if item.folder

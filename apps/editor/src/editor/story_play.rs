@@ -104,6 +104,57 @@ impl Player {
         }
     }
 
+    /// Начать «как будто игрок дошёл» (Сю.32): мир «в начале», потом без игрока сцены
+    /// `before` по порядку, потом путь по диалогу до карточки `node`. Что подогнано —
+    /// строками в ленте.
+    pub(crate) fn start_at(
+        &mut self,
+        story: &mut Story,
+        dialog: &str,
+        before: &[String],
+        node: Option<&str>,
+    ) {
+        let mut state = self.start_state(story).clone();
+        self.runs += 1;
+        state.seed = self.runs;
+        self.dialog = dialog.to_string();
+        self.log.clear();
+        self.choices.clear();
+        self.next = false;
+        for d in before {
+            let title = story
+                .dialogs
+                .get(d)
+                .map_or_else(|| d.clone(), |x| x.title.clone());
+            story.overhear(&mut state, d);
+            self.log.push(Entry::Note(format!(
+                "Сыграна раньше: «{title}» (ответы — первые видимые)"
+            )));
+        }
+        let talk = match node {
+            Some(n) => story.walk_to(&mut state, dialog, n).map(|(talk, notes)| {
+                for note in notes {
+                    self.log.push(Entry::Note(format!("Подогнано: {note}")));
+                }
+                self.log
+                    .push(Entry::Note(format!("Начало с карточки #{n}")));
+                talk
+            }),
+            None => story.talk(dialog),
+        };
+        self.state = state;
+        match talk {
+            Ok(t) => {
+                self.talk = Some(t);
+                self.advance(story);
+            }
+            Err(e) => {
+                self.talk = None;
+                self.log.push(Entry::Error(e));
+            }
+        }
+    }
+
     /// Нажат вариант `i`.
     pub(crate) fn choose(&mut self, story: &mut Story, i: usize) {
         let Some(talk) = &mut self.talk else { return };
@@ -191,13 +242,12 @@ impl Player {
     pub(crate) fn controls(&mut self, ui: &mut Ui, story: &mut Story, dialog: Option<&str>) {
         {
             let target = dialog.unwrap_or(self.dialog.as_str()).to_string();
-            let label = if self.talk.is_some() {
-                "↻ Сначала"
+            let (icon, label) = if self.talk.is_some() {
+                ("rotate-ccw", "Сначала")
             } else {
-                "▶ Начать"
+                ("play", "Начать")
             };
-            if ui
-                .add_enabled(!target.is_empty(), egui::Button::new(label))
+            if super::story_ui::icon_text(ui, icon, label, TEXT, !target.is_empty())
                 .on_hover_text("Пройти диалог с мира «в начале»")
                 .clicked()
             {
@@ -269,7 +319,9 @@ impl Player {
         if let Some(i) = pick {
             self.choose(story, i);
         }
-        if self.next && ui.button("Дальше ▸").clicked() {
+        if self.next
+            && super::story_ui::icon_text(ui, "chevron-right", "Дальше", TEXT, true).clicked()
+        {
             self.go_on(story);
         }
         // Цифры 1–9 выбирают вариант, пробел — «Дальше», как в игре.
@@ -493,6 +545,44 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn play_from_a_card_after_earlier_scenes() {
+        let mut s = story();
+        let mut p = Player::default();
+        // Приветствие сыграно раньше (первый ответ — «Мне нужен меч»: задание взято),
+        // руда — с карточки «etap»: руду уже отдали по пути (переменная hero.ruda).
+        p.start_at(
+            &mut s,
+            "kuznec.ruda",
+            &["kuznec.privet".into()],
+            Some("etap"),
+        );
+        let notes: Vec<&String> = p
+            .log
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Note(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        assert!(notes[0].contains("Сыграна раньше"), "{notes:?}");
+        assert!(
+            notes.iter().any(|n| n.contains("Начало с карточки #etap")),
+            "{notes:?}"
+        );
+        assert_eq!(p.dialog, "kuznec.ruda");
+        // Приветствие взяло задание: мир это помнит.
+        assert_ne!(
+            p.state.quests["mech"].status,
+            reyvec_story::Status::None,
+            "{:?}",
+            p.log
+        );
+        // Нет такой карточки — ошибка в ленте, а не паника.
+        p.start_at(&mut s, "kuznec.ruda", &[], Some("net"));
+        assert!(p.log.iter().any(|e| matches!(e, Entry::Error(_))));
     }
 
     #[test]

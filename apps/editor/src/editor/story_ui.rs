@@ -26,6 +26,7 @@ use super::theme::*;
 
 mod board;
 mod bottom;
+mod chapter_text;
 mod character;
 mod folders;
 mod lanes;
@@ -35,10 +36,13 @@ mod machine;
 mod map;
 mod page;
 mod place;
+mod places_map;
 pub(crate) mod portrait;
 mod schema;
+mod summary;
 mod tree;
 mod undo;
+mod web;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
 use reyvec_story::text::{TextError, from_text, to_text};
@@ -189,6 +193,10 @@ enum Wide {
     Map,
     /// Доска глав (Сю.27).
     Board,
+    /// Живая карта мест (Сю.29).
+    Places,
+    /// Паутина отношений (Сю.30).
+    Web,
 }
 
 impl Wide {
@@ -202,6 +210,8 @@ impl Wide {
 enum Glyph {
     Map,
     Board,
+    Pin,
+    Web,
     Person,
     Bubble,
     Flag,
@@ -248,10 +258,19 @@ pub(crate) struct StoryUi {
     /// Порядок доски глав (Сю.27) и выбранная на ней сцена.
     board: board::BoardFile,
     board_sel: Option<String>,
+    /// Глава, у которой открыта сводка (Сю.31).
+    board_summary: Option<String>,
+    /// Глава, открытая одним текстом (Сю.33).
+    chapter_typed: Option<chapter_text::ChapterTyped>,
     /// Линза (Сю.28): через какую главу или персонажа смотреть, и её набор заметок.
     lens: Option<lens::Lens>,
     lens_set: Option<BTreeSet<Item>>,
     lens_at: f64,
+    /// Карта мест (Сю.29): расстановка и час; часы идут сами.
+    places: places_map::PlacesFile,
+    places_play: bool,
+    /// Паутина отношений (Сю.30): выбранная стрелка (кто, к кому).
+    web_sel: Option<(String, String)>,
     side: Side,
     /// Окно быстрого перехода (Ctrl+O): строка поиска.
     switcher: Option<String>,
@@ -345,9 +364,14 @@ impl Default for StoryUi {
             folder_ask: None,
             board: board::BoardFile::default(),
             board_sel: None,
+            board_summary: None,
+            chapter_typed: None,
             lens: None,
             lens_set: None,
             lens_at: 0.0,
+            places: places_map::PlacesFile::default(),
+            places_play: false,
+            web_sel: None,
             side: Side::Links,
             switcher: None,
             switch_new_tab: false,
@@ -429,6 +453,7 @@ impl StoryUi {
         let (story, problems) = Story::load_dir(&dir);
         self.favorites = tree::load_favorites(&dir);
         self.board = board::BoardFile::load(&dir);
+        self.places = places_map::PlacesFile::load(&dir);
         self.story = story;
         self.problems = problems;
         let smart = self.smart_problems();
@@ -483,7 +508,9 @@ impl StoryUi {
 
     /// Открыть заметку: уже открытую — сделать активной, иначе заменить текущую вкладку
     /// (как обычный щелчок в Obsidian; новая вкладка — с Ctrl).
+    /// Открытая заметка встаёт на место доски, карты и других широких видов.
     pub(crate) fn open(&mut self, item: Item, new_tab: bool) {
+        self.wide = Wide::Off;
         if let Some(cur) = self.current()
             && cur != item
         {
@@ -992,6 +1019,26 @@ impl StoryUi {
             {
                 self.wide = self.wide.toggle(Wide::Board);
             }
+            if glyph_button(
+                ui,
+                Glyph::Pin,
+                "Карта мест: где кто в этот час, по распорядку дня",
+                self.wide == Wide::Places,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Places);
+            }
+            if glyph_button(
+                ui,
+                Glyph::Web,
+                "Паутина отношений: кто к кому как относится и где это меняется",
+                self.wide == Wide::Web,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Web);
+            }
             ui.add_space(GAP_L);
             let cur = self.current();
             for (g, hint, item) in [
@@ -1249,11 +1296,10 @@ impl StoryUi {
             .and_then(|p| p.file_name())
             .map_or_else(|| "проект".into(), |n| n.to_string_lossy().into_owned());
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(
-                RichText::new(format!("⌂ {name}"))
-                    .color(MUTED)
-                    .size(FONT_SMALL),
-            );
+            ui.horizontal(|ui| {
+                mark(ui, "house", MUTED);
+                ui.label(RichText::new(name).color(MUTED).size(FONT_SMALL));
+            });
         });
     }
 
@@ -1509,6 +1555,8 @@ impl StoryUi {
             );
             match self.wide {
                 Wide::Board => self.board_view(&mut s),
+                Wide::Places => self.places_view(&mut s),
+                Wide::Web => self.web_view(&mut s),
                 _ => self.map_view(&mut s),
             }
             return;
@@ -1676,8 +1724,7 @@ impl StoryUi {
                     self.typed = None;
                 }
             }
-            if ui
-                .button(RichText::new(format!("✎ {id}")).monospace())
+            if icon_text(ui, "pencil", id, TEXT, true)
                 .on_hover_text("Переименовать диалог везде: в других диалогах и скриптах")
                 .clicked()
             {
@@ -1707,16 +1754,19 @@ impl StoryUi {
                 for (what, name, hint) in [
                     (
                         Suggest::Line,
-                        "✦ Другими словами",
+                        "Другими словами",
                         "Модель предложит, как ещё сказать эту реплику",
                     ),
                     (
                         Suggest::Answers,
-                        "✦ Ответы игрока",
+                        "Ответы игрока",
                         "Модель предложит варианты ответа игрока на реплику",
                     ),
                 ] {
-                    if ui.button(name).on_hover_text(hint).clicked() {
+                    if icon_text(ui, "sparkles", name, TEXT, true)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
                         self.suggest(id, &node, what);
                     }
                 }
@@ -1844,11 +1894,7 @@ impl StoryUi {
                     }
                 }
             }
-            if ui
-                .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-                .on_hover_text("Убрать варианты")
-                .clicked()
-            {
+            if icon_only(ui, "x", "Убрать варианты").clicked() {
                 close = true;
             }
         });
@@ -1892,7 +1938,11 @@ impl StoryUi {
             speakers: &speakers,
             dialogs: &dialogs,
         };
-        self.graph.draw(ui, d, &around)
+        let changed = self.graph.draw(ui, d, &around);
+        if let Some(node) = self.graph.play_from.take() {
+            self.play_from(id, Some(&node));
+        }
+        changed
     }
 
     /// Для снимка вида: проигрыватель справа, разговор дошёл до вариантов.
@@ -1994,16 +2044,7 @@ impl StoryUi {
                 ))
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        let test = right
-            .add_enabled(
-                dialog.is_some(),
-                egui::Button::new(RichText::new("▶  Тест").color(if dialog.is_some() {
-                    GOOD
-                } else {
-                    MUTED
-                }))
-                .corner_radius(RADIUS_S),
-            )
+        let test = icon_text(&mut right, "play", "Тест", GOOD, dialog.is_some())
             .on_hover_text(
                 "Проиграть открытый диалог внизу, как в игре (Ctrl+J — показать или скрыть панель)",
             )
@@ -2287,7 +2328,8 @@ impl StoryUi {
                         .unwrap_or_else(|| (who.clone(), BAD));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(name).color(color).strong().size(FONT_NOTE));
-                        muted(ui, "✦ скажет своими словами:");
+                        mark(ui, "sparkles", MUTED);
+                        muted(ui, "скажет своими словами:");
                         ui.label(RichText::new(task.as_str()).italics().color(TEXT_DIM));
                     });
                     ui.horizontal(|ui| {
@@ -2308,7 +2350,8 @@ impl StoryUi {
                 }
                 Node::Check { when, yes, no, .. } => {
                     ui.horizontal_wrapped(|ui| {
-                        muted(ui, "◇ если");
+                        mark(ui, "split", MUTED);
+                        muted(ui, "если");
                         code(ui, when);
                         link(ui, &format!("да → {yes}"), yes, &mut jump_to);
                         link(ui, &format!("нет → {no}"), no, &mut jump_to);
@@ -2361,7 +2404,8 @@ impl StoryUi {
                 }
                 Node::Random { next, .. } => {
                     ui.horizontal_wrapped(|ui| {
-                        muted(ui, "◇ наугад:");
+                        mark(ui, "dices", MUTED);
+                        muted(ui, "наугад:");
                         for n in next.iter() {
                             link(ui, n, n, &mut jump_to);
                         }
@@ -2371,7 +2415,8 @@ impl StoryUi {
                     percent, yes, no, ..
                 } => {
                     ui.horizontal_wrapped(|ui| {
-                        muted(ui, &format!("◇ с вероятностью {percent}%"));
+                        mark(ui, "percent", MUTED);
+                        muted(ui, &format!("с вероятностью {percent}%"));
                         link(ui, &format!("да → {yes}"), yes, &mut jump_to);
                         link(ui, &format!("нет → {no}"), no, &mut jump_to);
                     });
@@ -2492,11 +2537,7 @@ impl StoryUi {
                     changed = true;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-                        .on_hover_text("Удалить стадию")
-                        .clicked()
-                    {
+                    if icon_only(ui, "x", "Удалить стадию").clicked() {
                         action = Some(StageAction::Remove(i));
                     }
                     if ui
@@ -3609,11 +3650,7 @@ fn goal_row(ui: &mut Ui, g: &mut Goal) -> (bool, bool) {
             )
             .on_hover_text("Имя цели в коде: quest.add(\"задание\", \"цель\", 1)")
             .changed();
-        if ui
-            .add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false))
-            .on_hover_text("Убрать цель")
-            .clicked()
-        {
+        if icon_only(ui, "x", "Убрать цель").clicked() {
             drop = true;
         }
     });
@@ -3659,16 +3696,20 @@ fn journal_preview(ui: &mut Ui, q: &Quest) {
             for (i, s) in q.stages.iter().enumerate() {
                 let first = i == 0;
                 let color = if first { TEXT } else { MUTED };
-                ui.label(
-                    RichText::new(format!("{}  {}", if first { "▶" } else { "·" }, s.journal))
-                        .color(color),
-                );
+                ui.horizontal(|ui| {
+                    mark(ui, if first { "play" } else { "dot" }, color);
+                    ui.label(RichText::new(&s.journal).color(color));
+                });
                 for g in &s.goals {
-                    ui.label(
-                        RichText::new(format!("      ☐ {} — 0 из {}", g.text, g.count))
-                            .color(color)
-                            .size(FONT_SMALL + 1.0),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.add_space(22.0);
+                        mark(ui, "square", color);
+                        ui.label(
+                            RichText::new(format!("{} — 0 из {}", g.text, g.count))
+                                .color(color)
+                                .size(FONT_SMALL + 1.0),
+                        );
+                    });
                 }
             }
             if !q.rewards.is_empty() {
@@ -3848,133 +3889,94 @@ fn glyph_enabled(ui: &mut Ui, g: Glyph, hint: &str, enabled: bool) -> egui::Resp
     r.on_hover_text(hint)
 }
 
-fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
-    let s = Stroke::new(1.4, color);
-    let v = |x: f32, y: f32| c + vec2(x, y);
+/// Имя значка Lucide для значка «Сюжета».
+fn glyph_name(g: Glyph) -> &'static str {
     match g {
-        Glyph::Person => {
-            p.circle_stroke(v(0.0, -3.5), 3.0, s);
-            let arc: Vec<Pos2> = (0..=12)
-                .map(|i| {
-                    let t = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
-                    v(0.0, 7.0) + vec2(t.cos() * 6.0, t.sin() * 5.0)
-                })
-                .collect();
-            p.line(arc, s);
-        }
-        Glyph::Bubble => {
-            p.rect_stroke(
-                Rect::from_center_size(v(0.0, -1.5), vec2(14.0, 9.0)),
-                3,
-                s,
-                egui::StrokeKind::Middle,
-            );
-            p.line(vec![v(-3.0, 3.0), v(-5.0, 6.5), v(0.0, 3.0)], s);
-        }
-        Glyph::Flag => {
-            p.line_segment([v(-5.0, -7.0), v(-5.0, 7.0)], s);
-            p.line(vec![v(-5.0, -6.0), v(5.0, -3.5), v(-5.0, 0.5)], s);
-        }
-        Glyph::Map => {
-            // Три кружка, связанные линиями: карта связей.
-            let (a, b, d) = (v(-5.0, -4.0), v(5.0, -1.0), v(-2.0, 5.0));
-            p.line_segment([a, b], s);
-            p.line_segment([a, d], s);
-            p.line_segment([b, d], s);
-            for q in [a, b, d] {
-                p.circle_filled(q, 2.4, s.color);
-            }
-        }
-        Glyph::Board => {
-            // Три столбца карточек: доска глав.
-            for (x, n) in [(-5.0, 3), (0.0, 2), (5.0, 3)] {
-                for i in 0..n {
-                    p.rect_filled(
-                        Rect::from_center_size(v(x, -5.0 + i as f32 * 4.5), vec2(3.6, 3.2)),
-                        0.8,
-                        s.color,
-                    );
-                }
-            }
-        }
-        Glyph::Globe => {
-            p.circle_stroke(c, 6.5, s);
-            p.line_segment([v(-6.5, 0.0), v(6.5, 0.0)], s);
-            let mer: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 16.0;
-                    v(t.cos() * 3.0, t.sin() * 6.5)
-                })
-                .collect();
-            p.line(mer.clone(), s);
-            p.line(
-                mer.into_iter()
-                    .map(|q| Pos2::new(2.0 * c.x - q.x, q.y))
-                    .collect(),
-                s,
-            );
-        }
-        Glyph::Lang => {
-            p.text(
-                c,
-                egui::Align2::CENTER_CENTER,
-                "Aa",
-                FontId::proportional(12.0),
-                color,
-            );
-        }
-        Glyph::Search => {
-            p.circle_stroke(v(-1.5, -1.5), 4.5, s);
-            p.line_segment([v(2.0, 2.0), v(6.0, 6.0)], s);
-        }
-        Glyph::Switch => {
-            p.rect_stroke(
-                Rect::from_center_size(c, vec2(14.0, 12.0)),
-                2,
-                s,
-                egui::StrokeKind::Middle,
-            );
-            p.line(vec![v(-3.0, -2.0), v(0.0, 1.0), v(3.0, -2.0)], s);
-        }
-        Glyph::Plus => {
-            p.line_segment([v(-5.0, 0.0), v(5.0, 0.0)], s);
-            p.line_segment([v(0.0, -5.0), v(0.0, 5.0)], s);
-        }
-        Glyph::Back | Glyph::Forward => {
-            let d = if g == Glyph::Back { -1.0 } else { 1.0 };
-            p.line(
-                vec![v(-2.0 * d, -5.0), v(3.0 * d, 0.0), v(-2.0 * d, 5.0)],
-                s,
-            );
-        }
-        Glyph::Close => {
-            p.line_segment([v(-4.0, -4.0), v(4.0, 4.0)], s);
-            p.line_segment([v(-4.0, 4.0), v(4.0, -4.0)], s);
-        }
-        Glyph::Pencil => {
-            // Карандаш наискосок: корпус, кончик и черта под ним.
-            p.line(
-                vec![
-                    v(-4.5, 2.5),
-                    v(2.5, -4.5),
-                    v(4.5, -2.5),
-                    v(-2.5, 4.5),
-                    v(-4.5, 2.5),
-                ],
-                s,
-            );
-            p.line_segment([v(-4.5, 2.5), v(-5.5, 5.5)], s);
-            p.line_segment([v(-5.5, 5.5), v(-2.5, 4.5)], s);
-            p.line_segment([v(1.0, -3.0), v(3.0, -1.0)], s);
-        }
-        Glyph::Chevron(open) => {
-            if open {
-                p.line(vec![v(-3.5, -1.5), v(0.0, 2.0), v(3.5, -1.5)], s);
-            } else {
-                p.line(vec![v(-1.5, -3.5), v(2.0, 0.0), v(-1.5, 3.5)], s);
-            }
-        }
+        Glyph::Map => "waypoints",
+        Glyph::Board => "kanban",
+        Glyph::Pin => "map-pin",
+        Glyph::Web => "network",
+        Glyph::Person => "user",
+        Glyph::Bubble => "message-square",
+        Glyph::Flag => "flag",
+        Glyph::Globe => "globe",
+        Glyph::Lang => "languages",
+        Glyph::Search => "search",
+        Glyph::Switch => "arrow-left-right",
+        Glyph::Plus => "plus",
+        Glyph::Back => "arrow-left",
+        Glyph::Forward => "arrow-right",
+        Glyph::Close => "x",
+        Glyph::Pencil => "pencil",
+        Glyph::Chevron(true) => "chevron-down",
+        Glyph::Chevron(false) => "chevron-right",
     }
+}
+
+/// Значок Lucide в строке текста (метка списка, приставка к подписи).
+pub(crate) fn mark(ui: &mut Ui, icon: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+    super::icons::paint_sized(ui.painter(), rect.center(), 14.0, icon, color);
+}
+
+/// Кнопка-значок Lucide без рамки, с подсказкой.
+pub(crate) fn icon_only(ui: &mut Ui, icon: &str, hint: &str) -> egui::Response {
+    super::icons::button(ui, icon, 22.0, hint, "", true)
+}
+
+/// Кнопка «значок Lucide + подпись» (вместо «▶ Тест» символами).
+pub(crate) fn icon_text(
+    ui: &mut Ui,
+    icon: &str,
+    text: &str,
+    color: Color32,
+    enabled: bool,
+) -> egui::Response {
+    let font = FontId::proportional(FONT_BODY);
+    let color = if enabled {
+        color
+    } else {
+        MUTED.gamma_multiply(0.6)
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, color);
+    let size = vec2(8.0 + 16.0 + 6.0 + galley.size().x + 10.0, 26.0);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(size, sense);
+    let fill = if enabled && r.hovered() { HOVER } else { CARD };
+    ui.painter().rect_filled(rect, RADIUS_S, fill);
+    ui.painter().rect_stroke(
+        rect,
+        RADIUS_S,
+        Stroke::new(LINE, BORDER),
+        egui::StrokeKind::Inside,
+    );
+    super::icons::paint_sized(
+        ui.painter(),
+        Pos2::new(rect.min.x + 16.0, rect.center().y),
+        14.0,
+        icon,
+        color,
+    );
+    ui.painter().galley(
+        Pos2::new(rect.min.x + 30.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+    r
+}
+
+/// Значок «Сюжета»: Lucide из `reyvec-icons` (не рисунок кодом).
+fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
+    let size = match g {
+        Glyph::Chevron(_) | Glyph::Close => 14.0,
+        _ => super::icons::SIZE,
+    };
+    super::icons::paint_sized(p, c, size, glyph_name(g), color);
 }
 
 #[cfg(test)]

@@ -115,6 +115,21 @@ pub enum QuadKind {
     },
 }
 
+/// Что дать экрану до первой сборки ([`UiScreen::load_before`]).
+#[derive(Default)]
+pub struct Before<'a> {
+    /// Слова на языках, как в [`UiScreen::set_texts`].
+    pub texts: Option<Texts>,
+    /// Язык, как в [`UiScreen::set_lang`].
+    pub lang: Option<&'a str>,
+    /// Тема по имени, как в [`UiScreen::set_theme`] (нет такой — первая).
+    pub theme: Option<&'a str>,
+    /// Прежний экран того же файла, который новый заменит: его готовые буквы и
+    /// разложенные тексты и данные игры переходят в новый. После удачной загрузки
+    /// прежний экран рисовать нельзя (его тексты ушли); при ошибке он цел.
+    pub old: Option<&'a mut UiScreen>,
+}
+
 /// Один прямоугольник списка рисования.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiQuad {
@@ -515,6 +530,11 @@ pub struct UiScreen {
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
+    /// Свои значки игры (И.14в2): `ui/icons/<имя>.svg` текстом, `currentColor` уже белый,
+    /// и был ли он там (тогда значок красится цветом букв).
+    icon_files: std::collections::HashMap<String, (String, bool)>,
+    /// Готовые значки по имени и толщине: номер, рисунок и красить ли его.
+    icons: std::cell::RefCell<std::collections::HashMap<(String, u32), Option<IconDrawing>>>,
     /// Где мышь (пиксели окна) и какой ползунок она тянет.
     pointer: [f32; 2],
     drag: Option<Vec<usize>>,
@@ -539,36 +559,107 @@ impl UiScreen {
     /// Читает экран `file` из папки `dir` (обычно `ui/`) вместе с темами и стилями из его
     /// `head`. Пути в `head` — от `dir`, `.rui` можно не писать.
     pub fn load(dir: &Path, file: &str) -> Result<Self, UiError> {
-        let main = reyvec_files::path_of(Some(dir), file);
-        let src = std::fs::read_to_string(&main).map_err(|e| UiError::File {
-            file: file.to_owned(),
-            source: Box::new(UiError::Meaning {
-                pos: Pos::default(),
-                message: format!("файл не прочитать: {}", read_error(file, &main, &e)),
-            }),
-        })?;
-        Self::load_text(dir, file, &src)
+        Self::load_before(dir, file, None, Before::default())
     }
 
     /// Как [`Self::load`], но текст файла `file` дан готовым (редактор показывает правку,
     /// пока её тянут мышью, не записывая файл). Стили, темы и картинки — из папки `dir`.
     pub fn load_text(dir: &Path, file: &str, src: &str) -> Result<Self, UiError> {
+        Self::load_before(dir, file, Some(src), Before::default())
+    }
+
+    /// Как [`Self::load`] (или [`Self::load_text`], если `src` дан), но слова, язык, тема
+    /// и прежний экран ставятся до сборки: экран собирается один раз, а не заново после
+    /// каждого `set_texts`, `set_lang`, `set_theme`. Так редактор перечитывает файл после
+    /// каждой правки. Язык или тема, с которыми экран не собрать, заменяются первыми
+    /// (как при отдельном `set_lang` или `set_theme`, которые оставляют прежние).
+    pub fn load_before(
+        dir: &Path,
+        file: &str,
+        src: Option<&str>,
+        before: Before<'_>,
+    ) -> Result<Self, UiError> {
         let main = reyvec_files::path_of(Some(dir), file);
+        let owned;
+        let src = match src {
+            Some(s) => s,
+            None => {
+                owned = std::fs::read_to_string(&main).map_err(|e| UiError::File {
+                    file: file.to_owned(),
+                    source: Box::new(UiError::Meaning {
+                        pos: Pos::default(),
+                        message: format!("файл не прочитать: {}", read_error(file, &main, &e)),
+                    }),
+                })?;
+                owned.as_str()
+            }
+        };
         let mut read = Vec::new();
-        let mut screen = Self::parse_with(src, file, &mut |path| {
+        let mut names = vec![file.to_owned()];
+        let mut screen = Self::assemble(src, &mut names, &mut |path| {
             let p = rui_path(dir, path);
             let text = std::fs::read_to_string(&p)
                 .map_err(|e| format!("файл не прочитать: {}", read_error(path, &p, &e)))?;
             read.push(p);
             Ok(text)
+        })
+        .map_err(|e| match e.pos() {
+            Some(pos) if pos.file > 0 => UiError::File {
+                file: names
+                    .get(usize::from(pos.file))
+                    .cloned()
+                    .unwrap_or_default(),
+                source: Box::new(e),
+            },
+            _ => e,
         })?;
         screen.files.push(main);
         screen.files.extend(read);
         screen.dir = Some(dir.to_path_buf());
+        screen.build_before(before)?;
         // Картинки читаются сразу: тогда их файлы тоже в `files()`, и правку картинки
         // видно, как правку экрана.
         screen.read_images()?;
         Ok(screen)
+    }
+
+    /// Первая сборка с тем, что дано в `before`.
+    fn build_before(&mut self, before: Before<'_>) -> Result<(), UiError> {
+        let Before {
+            texts,
+            lang,
+            theme,
+            old,
+        } = before;
+        if let Some(t) = texts {
+            self.texts = t;
+        }
+        let chosen = theme
+            .and_then(|name| self.styles.themes.iter().position(|t| t.name == name))
+            .or(self.first_theme());
+        let default_lang = std::mem::take(&mut self.env.lang);
+        self.env.lang = lang.map_or_else(|| default_lang.clone(), str::to_owned);
+        let mut old = old;
+        if let Some(o) = old.as_deref_mut() {
+            // Готовые буквы и разложенные тексты прежней сборки (самое долгое в сборке)
+            // и данные игры, которые ему дали (иначе их кладут заново и экран
+            // собирается ещё раз).
+            self.text = std::mem::take(&mut o.text);
+            self.fallback_fonts = o.fallback_fonts.clone();
+            self.env.data = o.env.data.clone();
+        }
+        let mut built = self.rebuild_keep_theme_at(chosen);
+        if built.is_err() && (self.env.lang != default_lang || chosen != self.first_theme()) {
+            self.env.lang = default_lang;
+            built = self.rebuild_keep_theme_at(self.first_theme());
+        }
+        if built.is_err()
+            && let Some(o) = old
+        {
+            // Прежний экран остаётся на виду: буквы возвращаются ему.
+            o.text = std::mem::take(&mut self.text);
+        }
+        built
     }
 
     /// Даёт экрану картинку по пути, как он написан в файле (для экранов, данных текстом,
@@ -603,8 +694,60 @@ impl UiScreen {
             return Ok(());
         };
         let mut found = Vec::new();
+        let mut icons = Vec::new();
         for s in &self.screens {
             image_paths(&s.root, &mut found);
+            icon_names(&s.root, &mut icons);
+        }
+        for (name, pos) in icons {
+            if self.icon_files.contains_key(&name) {
+                continue;
+            }
+            // Phosphor — только с полки движка, своих файлов у него нет.
+            if let Some(bare) = reyvec_icons::phosphor::bare(&name) {
+                let shelf = reyvec_files::engine_root();
+                if !reyvec_icons::phosphor::has(shelf, bare) {
+                    return Err(self.at_file(
+                        pos,
+                        format!(
+                            "значка «{name}» нет в Phosphor (phosphoricons.com) на полке движка {}",
+                            shelf.join(reyvec_icons::phosphor::FOLDER).display()
+                        ),
+                    ));
+                }
+                continue;
+            }
+            let path = format!("icons/{name}.svg");
+            let file = reyvec_files::path_of(Some(&dir), &path);
+            if !file.is_file() {
+                if reyvec_icons::has(&name) {
+                    continue;
+                }
+                return Err(self.at_file(
+                    pos,
+                    format!("значка «{name}» нет ни в Lucide (lucide.dev), ни файлом ui/{path}"),
+                ));
+            }
+            let text = std::fs::read(&file)
+                .map_err(|e| read_error(&path, &file, &e))
+                .and_then(|b| String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned()))
+                .and_then(|t| {
+                    let tint = t.contains("currentColor");
+                    let t = t.replace("currentColor", "#FFFFFF");
+                    image::UiVector::parse(t.as_bytes()).map(|_| (t, tint))
+                });
+            match text {
+                Ok(t) => {
+                    self.icon_files.insert(name.clone(), t);
+                    self.icons.borrow_mut().retain(|k, _| k.0 != name);
+                    if !self.files.contains(&file) {
+                        self.files.push(file);
+                    }
+                }
+                Err(e) => {
+                    return Err(self.at_file(pos, format!("значок «{path}» не прочитан: {e}")));
+                }
+            }
         }
         for (path, pos) in found {
             let id = image::intern(&path);
@@ -629,8 +772,23 @@ impl UiScreen {
                     self.vectors.insert(id, v);
                 })
             } else {
+                // Настройки импорта (записка `.rset` рядом с картинкой): чёткие пиксели
+                // и уменьшение при чтении. За запиской следим, как за самой картинкой.
+                let note = reyvec_files::import::note_path(&file);
+                if !self.files.contains(&note) {
+                    self.files.push(note);
+                }
                 bytes
                     .and_then(|b| image::UiImage::decode_png(&b))
+                    .and_then(|img| {
+                        use reyvec_files::import::{Filter, ImportSettings, settings_of};
+                        Ok(match settings_of(&file)? {
+                            Some(ImportSettings::Image(s)) => {
+                                img.imported(s.filter == Filter::Pixel, s.max_side)
+                            }
+                            _ => img,
+                        })
+                    })
                     .map(|img| {
                         self.images.insert(id, img);
                     })
@@ -642,21 +800,56 @@ impl UiScreen {
                     }
                 }
                 Err(e) => {
-                    let err = UiError::Meaning {
-                        pos,
-                        message: format!("картинка «{path}» не прочитана: {e}"),
-                    };
-                    return Err(match self.names.get(usize::from(pos.file)) {
-                        Some(f) if pos.file > 0 => UiError::File {
-                            file: f.clone(),
-                            source: Box::new(err),
-                        },
-                        _ => err,
-                    });
+                    return Err(self.at_file(pos, format!("картинка «{path}» не прочитана: {e}")));
                 }
             }
         }
         Ok(())
+    }
+
+    /// Ошибка смысла на месте `pos`, с именем подключённого файла, если она в нём.
+    fn at_file(&self, pos: Pos, message: String) -> UiError {
+        let err = UiError::Meaning { pos, message };
+        match self.names.get(usize::from(pos.file)) {
+            Some(f) if pos.file > 0 => UiError::File {
+                file: f.clone(),
+                source: Box::new(err),
+            },
+            _ => err,
+        }
+    }
+
+    /// Рисунок значка `name` толщиной `weight` (0 — как у набора): свой файл игры или
+    /// Lucide. `None` — такого нет.
+    fn icon(&self, name: &str, weight: f32) -> Option<IconDrawing> {
+        let key = (name.to_owned(), weight.to_bits());
+        self.icons
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let phosphor = reyvec_icons::phosphor::bare(name);
+                let (text, tint) = match (self.icon_files.get(name), phosphor) {
+                    (Some((t, tint)), _) => (t.clone(), *tint),
+                    (None, Some(bare)) => (
+                        reyvec_icons::phosphor::svg(
+                            reyvec_files::engine_root(),
+                            bare,
+                            reyvec_icons::phosphor::weight_name(weight),
+                            "#FFFFFF",
+                        )?,
+                        true,
+                    ),
+                    // `fill` и `duotone` у Lucide — обычная толщина.
+                    (None, None) => {
+                        let w = if weight > 4.0 { 0.0 } else { weight };
+                        (reyvec_icons::svg(name, w, "#FFFFFF")?, true)
+                    }
+                };
+                let vector = image::UiVector::parse(text.as_bytes()).ok()?;
+                let id = image::intern(&format!("icon:{name}@{weight}"));
+                Some(IconDrawing { id, vector, tint })
+            })
+            .clone()
     }
 
     /// Разбирает экран `src` (его имя для ошибок — `name`); файлы из `head` даёт `read`
@@ -667,7 +860,10 @@ impl UiScreen {
         read: &mut dyn FnMut(&str) -> Result<String, String>,
     ) -> Result<Self, UiError> {
         let mut names = vec![name.to_owned()];
-        let result = Self::assemble(src, &mut names, read);
+        let result = Self::assemble(src, &mut names, read).and_then(|mut ui| {
+            ui.rebuild(ui.first_theme())?;
+            Ok(ui)
+        });
         result.map_err(|e| match e.pos() {
             Some(pos) if pos.file > 0 => UiError::File {
                 file: names
@@ -769,6 +965,7 @@ impl UiScreen {
             }
             styles.add_rules(&part.styles, &file);
             styles.add_animations(&part.animations);
+            styles.add_defaults(&part.vars);
         }
         // Темы и стили самого экрана — последними: при равенстве они сильнее.
         for t in &doc.themes {
@@ -782,7 +979,8 @@ impl UiScreen {
         }
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
-        let mut ui = Self {
+        styles.add_defaults(&doc.vars);
+        let ui = Self {
             decls: doc.screens,
             styles,
             names: names.clone(),
@@ -827,14 +1025,19 @@ impl UiScreen {
             vectors: std::collections::HashMap::new(),
             effects: std::collections::HashMap::new(),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
+            icon_files: std::collections::HashMap::new(),
+            icons: std::cell::RefCell::new(std::collections::HashMap::new()),
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
             typing: None,
         };
-        let first = (!ui.styles.themes.is_empty()).then_some(0);
-        ui.rebuild(first)?;
         Ok(ui)
+    }
+
+    /// Первая тема файла (её включает [`Self::parse_with`]).
+    fn first_theme(&self) -> Option<usize> {
+        (!self.styles.themes.is_empty()).then_some(0)
     }
 
     /// Строит экраны с темой `theme`. При ошибке прежние экраны остаются.
@@ -928,8 +1131,13 @@ impl UiScreen {
     }
 
     fn rebuild_keep_theme(&mut self) -> Result<(), UiError> {
+        self.rebuild_keep_theme_at(self.theme)
+    }
+
+    /// Сборка с темой `theme`; ошибка в подключённом файле — с его именем.
+    fn rebuild_keep_theme_at(&mut self, theme: Option<usize>) -> Result<(), UiError> {
         let names = self.names.clone();
-        self.rebuild(self.theme).map_err(|e| match e.pos() {
+        self.rebuild(theme).map_err(|e| match e.pos() {
             Some(pos) if pos.file > 0 => UiError::File {
                 file: names[usize::from(pos.file)].clone(),
                 source: Box::new(e),
@@ -2730,11 +2938,34 @@ impl UiScreen {
                 });
             }
         }
-        let picture = look.image.and_then(|use_| {
+        // Значок (И.14в2) — тот же векторный рисунок, только из библиотеки или ui/icons/.
+        let icon = match &el.kind {
+            Kind::Icon(spec) => self.icon(
+                &spec.name,
+                if look.weight > 0.0 {
+                    look.weight
+                } else {
+                    spec.weight
+                },
+            ),
+            _ => None,
+        };
+        let shown_image = icon
+            .as_ref()
+            .map(|i| image::ImageUse {
+                id: i.id,
+                slice: 0.0,
+                vector: true,
+            })
+            .or(look.image);
+        let picture = shown_image.and_then(|use_| {
             if !use_.vector {
                 return self.images.get(&use_.id).cloned();
             }
-            let vector = self.vectors.get(&use_.id)?;
+            let vector = match &icon {
+                Some(i) => &i.vector,
+                None => self.vectors.get(&use_.id)?,
+            };
             let px = |v: f32| (v * scale).round().clamp(1.0, 4096.0) as u32;
             let key = (use_.id, px(w), px(h));
             let mut rasters = self.rasters.borrow_mut();
@@ -2745,11 +2976,12 @@ impl UiScreen {
                     .clone(),
             )
         });
-        if let (Some(use_), Some(img)) = (look.image, picture.as_ref())
+        if let (Some(use_), Some(img)) = (shown_image, picture.as_ref())
             && w > 0.0
             && h > 0.0
         {
-            if opacity > 0.0 {
+            // Значок — не плашка: нажатие мимо его линий не забирается у игры.
+            if opacity > 0.0 && icon.is_none() {
                 out.solid.push(rect);
             }
             let index = match out.images.iter().position(|i| i.key == img.key) {
@@ -2759,7 +2991,10 @@ impl UiScreen {
                     out.images.len() - 1
                 }
             } as u32;
-            let color = [1.0, 1.0, 1.0, opacity];
+            let color = match &icon {
+                Some(i) if i.tint => faded(text_color, opacity),
+                _ => [1.0, 1.0, 1.0, opacity],
+            };
             if use_.slice > 0.0 {
                 for (r, uv) in image::nine_parts(rect, use_.slice * scale, use_.slice, img.size) {
                     out.quads.push(UiQuad {
@@ -3153,6 +3388,26 @@ fn clear_dynamic(el: &mut Element) {
     }
 }
 
+/// Готовый значок: номер для картинок под размер, рисунок и красить ли его цветом букв.
+#[derive(Clone)]
+struct IconDrawing {
+    id: image::ImageId,
+    vector: std::sync::Arc<image::UiVector>,
+    tint: bool,
+}
+
+/// Имена значков `Icon("…")` в блоке и внутри, с местом в файле, без повторов.
+fn icon_names(el: &Element, out: &mut Vec<(String, Pos)>) {
+    if let Kind::Icon(spec) = &el.kind
+        && !out.iter().any(|(n, _)| *n == spec.name)
+    {
+        out.push((spec.name.clone(), el.pos));
+    }
+    for c in &el.children {
+        icon_names(c, out);
+    }
+}
+
 /// Пути картинок из модификаторов блока и всего внутри (с состояниями), с местом в файле.
 fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
     fn args(list: &[syntax::Arg], out: &mut Vec<(String, Pos)>) {
@@ -3226,6 +3481,16 @@ pub const SYSTEM_THEMES: &[(&str, &str)] = &[
     ("forge", include_str!("../themes/forge.ruit")),
     ("light", include_str!("../themes/light.ruit")),
 ];
+
+/// Виды блоков языка `.rui` (`Column`, `Rect`…): для подсказок редактора.
+pub fn block_kinds() -> &'static [&'static str] {
+    model::KINDS
+}
+
+/// Имена модификаторов языка `.rui` (`padding`, `hover`…): для подсказок редактора.
+pub fn modifier_names() -> &'static [&'static str] {
+    model::MODIFIERS
+}
 
 /// Текст системной темы по имени (без приставки `system:`).
 pub fn system_theme(name: &str) -> Option<&'static str> {
@@ -3455,6 +3720,21 @@ fn build(
         }
         None => {}
     }
+    // Свободный блок (`.free`, круг 6) не занимает места среди соседей и стоит на x, y от
+    // угла родителя. В стопке и сетке тоже: клетка ему не нужна.
+    if let Some([x, y]) = p.free {
+        style.position = taffy::Position::Absolute;
+        style.inset = Rect {
+            left: LengthPercentageAuto::length(x),
+            top: LengthPercentageAuto::length(y),
+            right: LengthPercentageAuto::auto(),
+            bottom: LengthPercentageAuto::auto(),
+        };
+        style.justify_self = None;
+        style.align_self = None;
+        style.grid_row = Line::default();
+        style.grid_column = Line::default();
+    }
     // Блок над предметом мира (И.9) не занимает места среди соседей: его ставит точка.
     if el.follow.is_some() {
         style.position = taffy::Position::Absolute;
@@ -3543,7 +3823,7 @@ fn build(
             }
             return tree.new_leaf_with_context(style, index);
         }
-        Kind::Spacer | Kind::Bar => None,
+        Kind::Spacer | Kind::Bar | Kind::Icon(_) => None,
     };
     if !p.visible {
         style.display = Display::None;
@@ -3564,6 +3844,45 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
             .collect()
+    }
+
+    /// `.free(x, y)` (круг 6): блок вне раскладки на x, y от угла родителя; соседи
+    /// стоят, будто его нет; с окном другого размера всё растёт вместе, как `.size`.
+    #[test]
+    fn free_block_stands_from_parent_corner() {
+        let src = r##"screen A {
+            Column {
+                Rect().size(100, 50).background(#FF0000)
+                Rect().size(20, 20).background(#00FF00).free(x: 30, y: 200)
+                Rect().size(100, 50).background(#0000FF)
+            }.padding(10).free(400, 100)
+        }"##;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let at = |ui: &mut UiScreen, size: [f32; 2]| {
+            let d = ui.draw(size);
+            let mut b: Vec<[f32; 4]> = blocks(d).iter().map(|q| q.rect).collect();
+            b.sort_by(|a, c| a[1].total_cmp(&c[1]).then(a[0].total_cmp(&c[0])));
+            b
+        };
+        let full = at(&mut ui, [1920.0, 1080.0]);
+        // Столбец на 400, 100 от угла экрана; красный и синий — подряд (зелёный не
+        // занимает места); зелёный — на 30, 200 от угла столбца.
+        assert_eq!(full[0], [410.0, 110.0, 510.0, 160.0]);
+        assert_eq!(full[1], [410.0, 160.0, 510.0, 210.0]);
+        assert_eq!(full[2], [430.0, 300.0, 450.0, 320.0]);
+        // Окно вдвое больше — всё вдвое дальше и больше, блок не уезжает.
+        let big = at(&mut ui, [3840.0, 2160.0]);
+        for (a, b) in full.iter().zip(&big) {
+            for k in 0..4 {
+                assert!((a[k] * 2.0 - b[k]).abs() < 0.01, "{full:?} {big:?}");
+            }
+        }
+        let Err(e) = UiScreen::parse("screen A { Text(\"!\").follow(game.boss).free(1, 2) }")
+        else {
+            panic!(".free и .follow вместе разобрались");
+        };
+        assert!(e.to_string().contains(".free и .follow"), "{e}");
+        assert!(UiScreen::parse("screen A { }.free(1, 2)").is_err());
     }
 
     #[test]
@@ -4229,6 +4548,54 @@ mod tests {
         assert_eq!(t.size, model::DEFAULT_FONT);
     }
 
+    /// Переменные по умолчанию `vars { }` (раунд 6): файл стилей несёт свои цвета и
+    /// работает с любой темой; переменная темы сильнее.
+    #[test]
+    fn file_vars_fill_what_the_theme_lacks() {
+        let styles = "vars {\n    stamina = #7FD36B\n    bar = var(stamina)\n    pad = var(gap) * 2\n}\nstyle Rect { .background(var(bar)) .padding(var(pad)) }\n";
+        let bg = |ui: &UiScreen| {
+            let c = el(ui, &[0]).look.background.unwrap().to_srgb_array();
+            c.map(|v| (v * 255.0).round() as u8)
+        };
+        // Системная тема ничего не знает о выносливости — берётся из vars.
+        let ui = with_files(
+            r#"head { theme("system:forge") styles("s") } screen S { Rect() }"#,
+            &[("s", styles)],
+        )
+        .unwrap();
+        assert_eq!(bg(&ui)[..3], [0x7F, 0xD3, 0x6B]);
+        assert_eq!(
+            el(&ui, &[0]).placement.padding[0],
+            28.0,
+            "vars видят переменные темы"
+        );
+        // Тема со своей переменной сильнее.
+        let ui = with_files(
+            r#"head { theme("t") styles("s") } screen S { Rect() }"#,
+            &[
+                ("t", "theme T { stamina = #010203 gap = 5 }"),
+                ("s", styles),
+            ],
+        )
+        .unwrap();
+        assert_eq!(bg(&ui)[..3], [1, 2, 3]);
+        assert_eq!(el(&ui, &[0]).placement.padding[0], 10.0);
+        // Без темы — тоже работают; нет нигде — прежняя ошибка.
+        let ui = UiScreen::parse("vars { c = #102030 }\nscreen S { Rect().background(var(c)) }")
+            .unwrap();
+        assert_eq!(bg(&ui)[..3], [0x10, 0x20, 0x30]);
+        let e = UiScreen::parse("vars { c = #102030 }\nscreen S { Rect().background(var(d)) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("нет переменной «d»"), "{e}");
+        let e = UiScreen::parse("vars { c = 1 c = 2 }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("уже есть"), "{e}");
+    }
+
     #[test]
     fn system_themes_cover_every_block_kind() {
         for (name, text) in SYSTEM_THEMES {
@@ -4249,7 +4616,7 @@ mod tests {
                     r#"head {{ theme("system:{name}") }}
                     screen S {{ Column {{ Text("a") Button("b") Bar(0.5)
                         Slider($settings.v, from: 0, to: 1) Toggle($settings.on) TextField($settings.name)
-                        Rect().size(4) Spacer() }} }}"#
+                        Rect().size(4) Spacer() Icon("star") }} }}"#
                 ),
                 &[],
             );
@@ -4378,6 +4745,57 @@ mod tests {
         assert_eq!(bg(el(&ui, &[0, 0])), [0x6B, 0xB8, 0xF5]);
         assert_eq!(el(&ui, &[0]).placement.spacing, 8.0);
         assert!(!ui.set_theme("Нет").unwrap());
+    }
+
+    /// Редактор перечитывает файл после каждой правки (Роман, 2026-12-06: «кадры
+    /// падают»): язык, тема и прежний экран даются до сборки, и экран собирается один раз,
+    /// забирая у прежнего готовые тексты.
+    #[test]
+    fn load_before_builds_once_with_old_letters() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-before-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::write(dir.join("themes/base.rui"), THEMES).unwrap();
+        let src = r#"head { theme("themes/base") }
+            screen S { Column(spacing: var(gap)) { Text("Привет") } }"#;
+        std::fs::write(dir.join("a.rui"), src).unwrap();
+        let mut old = UiScreen::load(&dir, "a.rui").unwrap();
+        old.set_number("game.hp", 7.0);
+        old.draw([800.0, 600.0]);
+        let before = Before {
+            lang: Some("en"),
+            theme: Some("Ice"),
+            old: Some(&mut old),
+            ..Before::default()
+        };
+        let mut new = UiScreen::load_before(&dir, "a.rui", None, before).unwrap();
+        assert_eq!(new.generation() >> 32, 1, "одна сборка");
+        assert_eq!((new.lang(), new.theme()), ("en", Some("Ice")));
+        assert_eq!(el(&new, &[0]).placement.spacing, 8.0);
+        assert!(
+            new.data().get("game.hp").is_some(),
+            "данные прежнего экрана"
+        );
+        assert!(!new.text.atlas().is_empty(), "буквы прежнего экрана");
+        assert!(new.files().iter().any(|f| f.ends_with("base.rui")));
+        // Тема, которой нет, — первая; ошибка в тексте оставляет буквы прежнему экрану.
+        let before = Before {
+            theme: Some("Нет"),
+            old: Some(&mut new),
+            ..Before::default()
+        };
+        let other = UiScreen::load_before(&dir, "a.rui", None, before).unwrap();
+        assert_eq!(other.theme(), Some("Forge"));
+        let mut kept = other;
+        let letters = kept.text.atlas().len();
+        let before = Before {
+            old: Some(&mut kept),
+            ..Before::default()
+        };
+        let bad = "screen S { Column(spacing: var(nope)) { Text(\"а\") } }";
+        assert!(UiScreen::load_before(&dir, "a.rui", Some(bad), before).is_err());
+        assert_eq!(kept.text.atlas().len(), letters);
+        assert!(!kept.text.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5455,6 +5873,126 @@ mod tests {
         assert_eq!(ui.block_at([mid[0], mid[1] - 50.0]), Some(vec![0, 1]));
         let below = ui.block_rect(&[0, 2]).unwrap();
         assert_eq!(below[1], stack[3], "соседи не съехали");
+    }
+
+    /// Значки (И.14в2): `Icon("…")` из Lucide размером с буквы и цветом букв; `.weight`
+    /// и переменная темы `icon_weight` — толщина линий; свой `ui/icons/<имя>.svg` важнее.
+    #[test]
+    fn icons_come_from_lucide_or_the_game_and_take_the_text_color() {
+        let mut ui = UiScreen::parse(
+            r#"screen A {
+                Row {
+                    Icon("sword")
+                    Icon("lucide:heart").font(48).color(#FF0000)
+                    Icon("sword").weight(1)
+                    Icon("sword").size(10, 10).weight(bold)
+                    Icon("ph:sword").weight(fill)
+                    Icon("sword").weight(fill)
+                }
+            }"#,
+        )
+        .unwrap();
+        let d = ui.draw([1920.0, 1080.0]);
+        let icons: Vec<&UiQuad> = d
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Image { .. }))
+            .collect();
+        assert_eq!(icons.len(), 6, "Phosphor — с полки движка в репозитории");
+        let size = |q: &UiQuad| (q.rect[2] - q.rect[0], q.rect[3] - q.rect[1]);
+        assert_eq!(size(icons[0]), (model::DEFAULT_FONT, model::DEFAULT_FONT));
+        assert_eq!(size(icons[1]), (48.0, 48.0));
+        assert_eq!(size(icons[3]), (10.0, 10.0));
+        assert_eq!(icons[0].color, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(icons[1].color[0], 1.0);
+        assert_eq!(icons[1].color[1], 0.0, "значок красится цветом букв");
+        // Другая толщина — другой рисунок; одинаковые значки — одна картинка.
+        // Меч 2, сердце, меч 1, мелкий меч 2.5, меч Phosphor fill, меч Lucide fill —
+        // обычной толщины, но со своим номером.
+        assert_eq!(d.images.len(), 6);
+        assert!(d.solid.is_empty(), "значок не забирает нажатия, как плашка");
+
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        assert!(e(r#"screen A { Icon(sword) }"#).contains("имя значка в кавычках"));
+        assert!(e(r#"screen A { Icon("ph:") }"#).contains("имя значка"));
+        assert!(e(r#"screen A { Icon("sword").weight(9) }"#).contains("thin, light"));
+        assert!(e(r#"screen A { Rect().weight(1) }"#).contains("только у значка"));
+
+        // Тема задаёт толщину всем значкам; свой файл игры важнее Lucide.
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-icons-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        std::fs::write(
+            dir.join("icons/sword.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2 L22 22" stroke="currentColor"/></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"theme T { icon_weight = 1.5 }
+            screen S { Row { Icon("sword") Icon("heart") } }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        assert!(ui.files().iter().any(|f| f.ends_with("icons/sword.svg")));
+        let d = ui.draw([1920.0, 1080.0]);
+        assert_eq!(d.images.len(), 2);
+        let screen = &ui.screens[0];
+        let Kind::Icon(heart) = &screen.root.children[0].children[1].kind else {
+            panic!("не значок");
+        };
+        assert_eq!(heart.weight, 1.5);
+        assert!(ui.icon_files.contains_key("sword"));
+        std::fs::write(dir.join("t.rui"), r#"screen T { Icon("нет-такого-x") }"#).unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("имя значка"), "{e}");
+        std::fs::write(dir.join("t.rui"), r#"screen T { Icon("ph:no-such-icon") }"#).unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("нет в Phosphor"), "{e}");
+        std::fs::write(dir.join("t.rui"), r#"screen T { Icon("no-such-icon") }"#).unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("ни в Lucide"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Настройки импорта картинки (записка `.rset` рядом с ней): чёткие пиксели и
+    /// уменьшение при чтении; за запиской экран следит, как за картинкой.
+    #[test]
+    fn image_import_note_is_read_with_the_image() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-rset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, 4, 4);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[200; 64]).unwrap();
+        }
+        std::fs::write(dir.join("images/p.png"), &bytes).unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S { Rect().size(64, 64).background(image("images/p.png")) }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        assert!(ui.files().iter().any(|f| f.ends_with("images/p.png.rset")));
+        let draw = ui.draw([1920.0, 1080.0]);
+        assert!(!draw.images[0].pixel && draw.images[0].size == [4, 4]);
+        std::fs::write(
+            dir.join("images/p.png.rset"),
+            "(filter: pixel, max_side: 2)",
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let draw = ui.draw([1920.0, 1080.0]);
+        assert!(draw.images[0].pixel);
+        assert_eq!(draw.images[0].size, [2, 2]);
+        // Записка с ошибкой — ошибка экрана с её именем.
+        std::fs::write(dir.join("images/p.png.rset"), "(filter: sharp)").unwrap();
+        let e = UiScreen::load(&dir, "s.rui").err().unwrap().to_string();
+        assert!(e.contains("p.png.rset"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Картинки (И.6б): читаются из папки экрана вместе с файлом и попадают в `files()`;

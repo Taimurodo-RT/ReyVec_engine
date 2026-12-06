@@ -111,7 +111,7 @@ impl Sample {
         }
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(|e| format!("Пример не сохранён: {e}"))?;
-        crate::editor::disk::write(&path, text).map_err(|e| format!("Пример не сохранён: {e}"))
+        crate::editor::disk::write_soon(&path, text).map_err(|e| format!("Пример не сохранён: {e}"))
     }
 
     /// Значение пути: своё или придуманное.

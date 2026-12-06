@@ -29,6 +29,7 @@
 | «Проверить проект»: щелчок ведёт на строку битой ссылки и ошибки скрипта | `example_is_clean_and_breakage_is_found` |
 | Переход по ссылке в «Мир», «Данные», «Сюжет»; «Шаг назад» / «Шаг вперёд» через вкладки | `full_window_tabs_work_through_the_shell`, `back_and_forward_like_a_browser` |
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
+| Панели вокруг сцены (`egui_dock`): вкладку тащат в другую область, брошенная у края сцены панель встаёт прежней ширины (слева 280, справа 320, снизу 220); щелчок по открытой вкладке внизу сворачивает область и обратно; скрипт и «Консоль» открываются сами | `tab_moves_to_another_area_by_drag`, `panel_dropped_by_the_scene_keeps_its_width`, `bottom_tabs_open_and_fold_by_click`, `script_links_open_in_logic` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
 
 ## «Данные»
@@ -72,10 +73,11 @@
 | Готовые экраны читаются без ошибок отладчика и влезают; экраны в открытый файл получают свободные имена; свои куски пишутся и ставятся; всё мышью | `every_ready_screen_reads_without_problems`, `template_screens_get_free_names_in_an_open_file`, `piece_is_saved_and_read_back`, `ready_screens_and_pieces_with_the_mouse` |
 | Несколько блоков (Shift+щелчок в дереве и на экране): выравнивание обоих, Ctrl+C / Ctrl+V в другой файл, не-блоки не вставляются, Delete одним шагом отмены; `.align` прижимает блок; расстояния с Alt; все размеры окна сразу | `shift_choice_skips_root_inner_and_button_text`, `align_words_and_distances`, `many_blocks_align_copy_and_paste_with_the_mouse`, `all_window_sizes_with_the_mouse` |
 | Режимы — значки; вкладки, которые не помещаются, узкие (первые буквы), видимая широкая и не залезает на значки | `narrow_tab_letters`, `mode_icons_and_narrow_tabs_with_the_mouse` |
-| Текстовый режим без правой панели; быстрые панели: квадратик цвета, Ctrl+щелчок по цвету и числу, «+» правит текст и файл, Esc закрывает | `values_under_the_cursor`, `quick_panels_in_text_mode_with_the_mouse` |
+| Текстовый режим без правой панели; быстрые панели: квадратик цвета, Ctrl+щелчок по цвету и числу, «+» правит текст и файл, Esc закрывает; панели модификаторов `.size`, `.align`, `.padding`/`.margin`, `.shadow`/`.glow`, `.transition`; картинки, градиент, `var`, `.class`; перевод, переход, функция кнопки, подсказка после точки; значок `Icon("…")` — поиск по Lucide и своим `ui/icons` | `values_under_the_cursor`, `icon_panel_searches_lucide_and_the_game_icons`, `russian_letters_never_break_the_lookups`, `own_write_is_not_a_change_from_elsewhere`, `tab_shows_whether_the_file_is_written`, `theme_gaps_are_listed_and_filled`, `modifier_panels_read_and_write_their_brackets`, `picture_gradient_var_and_class_panels_know_the_project`, `translation_screen_and_function_panels`, `hints_screens_and_functions_are_found`, `hint_after_a_dot_inserts_a_modifier`, `quick_panels_in_text_mode_with_the_mouse` |
 | Значки из библиотеки Lucide: есть в наборе, рисуются один раз на размер, середина шестерёнки пустая | `icons_are_there_and_whole`, `search_by_name_then_words`, `icon_is_drawn_once_per_size` |
 | Тема = переменные + базовые стили, файл стилей поверх, системные темы, расширения `.ruit`/`.ruis` (движок `reyvec-ui`) | `theme_base_styles_sit_under_everything`, `system_themes_cover_every_block_kind`, `theme_and_styles_files_have_own_extensions` |
-| Таблица темы при открытии её файла, переменные темы справа, блоки таблицы не правятся; тема и стили экрана в шестерёнке пишутся в head, Ctrl+Z | `head_lines_change_one_by_one`, `theme_files_and_table_screen`, `theme_table_and_screen_head_with_the_mouse` |
+| Таблица темы при открытии её файла, переменные темы справа, блоки в таблицу не добавляются; щелчок по блоку — его базовый стиль справа, правка в `style Вид { }` темы, Ctrl+Z; тема и стили экрана в шестерёнке пишутся в head, Ctrl+Z | `head_lines_change_one_by_one`, `base_styles_of_a_theme_are_edited_in_place`, `theme_files_and_table_screen`, `theme_table_and_screen_head_with_the_mouse` |
+| Схема диалога на общем холсте узлов (`egui-snarl`): все карточки, перенос, стрелки мышью, меню «новая карточка» и меню карточки | `canvas_shows_every_card_and_keeps_the_dialog`, `canvas_wire_sets_the_target`, `add_remove_undo_redo` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |
@@ -87,6 +89,11 @@
 | Подпапки и метки (Сю.18): папки в разделах, перенос мышью, создать/переименовать/удалить пустую папку, игра читает подпапки, метки `#слово` и поиск по ним | `folders_are_made_filled_renamed_and_tags_filter`, `folder_names_and_order`, `files_in_subfolders_are_read`, `tags_are_words_after_a_hash` |
 | Доска глав (Сю.27): главы столбцами, сцены карточками (портрет, место, «что происходит»), перенос мышью между главами и внутри, порядок в `story/doska.ron`, место сцены в проверке и переименовании | `board_orders_chapters_and_moves_scenes`, `lead_is_first_speaker_who_is_not_the_hero`, `locations_typos_and_rename` |
 | Линза (Сю.28): глава или персонаж — дерево, карта, доска и «Проверка» только про него и его связи на шаг; перенос карточки под линзой встаёт рядом с видимыми | `lens_keeps_a_chapter_or_a_person_with_their_links`, `drop_under_a_lens_lands_next_to_the_visible_cards` |
+| Карта мест (Сю.29): места кружками, ползунок часа и «▶», кто где по распорядку, кто может заговорить, сцен в месте; расстановка в `story/karta-mest.ron` | `who_is_where_follows_the_daily_routine`, `new_places_stand_on_a_circle_and_moved_ones_stay` |
+| Паутина отношений (Сю.30): персонажи кругами, отношения стрелками (цвет — знак, толщина — сила, «начало → куда дойдёт»), щелчок по стрелке — где меняется, со ссылками на диалоги | `relations_of_example_start_and_change` |
+| Сводка главы (Сю.31): «≡» у главы на доске — сцены, реплики, слова, без голоса, где кончаются задания; список дел со ссылками (ошибки, нет «что происходит» или места, перевод, задание без конца) | `summary_counts_lines_and_lists_what_to_finish`, `quest_that_never_ends_is_a_red_todo` |
+| Сыграть отсюда (Сю.32): с карточки схемы, сцены доски или главы — раньше стоящие сцены сыграны сами, путь до карточки пройден, подогнанное — строками «Подогнано» | `play_from_a_card_after_earlier_scenes`, `walk_to_a_card_sets_the_world_on_the_way`, `walk_says_what_it_had_to_force` |
+| Глава одним текстом (Сю.33): «текст» у главы на доске — сцены подряд `=== Название [имя]`, правка сразу в диалоги, новая сцена — новый диалог в папке главы, порядок текста — порядок доски | `chapter_text_edits_scenes_and_adds_a_new_one`, `chapter_goes_to_text_and_back_unchanged`, `new_scene_written_in_text_becomes_a_dialog`, `errors_point_to_lines_of_the_whole_chapter` |
 
 ## «Интерфейс»
 
@@ -116,7 +123,7 @@
 
 ## «Ассеты»
 
-Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). Редактор кода и редактор моделей пока внутри каркаса: редактор кода общий с «Логикой», редактор моделей работает через движок и переедет вместе с «Миром».
+Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). «Ассеты» — только файлы: проводник, перенос, конвертация, предпросмотр (решение Романа 2026-12-06, К.7). Редактор моделей переехал во вкладку «Формы», редактор кода — во вкладку «Текст скрипта» «Логики»; их строки ниже остались здесь, чтобы тесты не потерялись.
 
 | Умение | Тест |
 |---|---|
@@ -124,7 +131,7 @@
 | Плитки, выделение рамкой, подписи, размеры и порядок | `band_selects_tiles`, `words_sizes_and_order` |
 | Клавиши: переименовать, удалить, отменить, открыть | `keys_rename_delete_undo_and_open` |
 | Подписи шагов отмены: «переименование «a.svg» → «a2.svg»», «удаление «a.svg»» | `labels_follow_files` |
-| Открыть: модель — в редактор моделей, сцену — в «Мир», таблицу — в «Данные» | `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
+| Открыть: модель — в «Формы», скрипт — в «Логику», сцену — в «Мир», таблицу — в «Данные» | `script_links_open_in_logic`, `keys_rename_delete_undo_and_open`, `data_table_opens_in_data_tab` |
 | Открытую сцену не перенести, корень на месте | `open_scene_cannot_move_and_root_is_fixed` |
 | Перенос и переименование правят ссылки в сценах, моделях, глине; отмена | `rename_svg_rewrites_scene_and_undo_restores`, `moving_model_folder_fixes_use_and_clay`, `moving_scene_keeps_its_own_links` |
 | Копия, корзина проекта, конфликты имён, восстановление | `copy_trash_undo_and_conflicts`, `trash_lists_restores_and_erases`, `bin_restores_undoes_and_erases` |
@@ -138,7 +145,7 @@
 | Редактор кода: проверка типов, подсказки, сохранение, закрытие, пары скобок, поиск, переход к строке | `type_check_complete_save_and_close`, `pairs_comment_find_goto_and_warnings`, `luau_text.rs` (9 тестов) |
 | Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
-| Переход «Мир» → «Ассеты» без мелькания уровня | `switch_to_assets_does_not_flash_level` |
+| Переход «Мир» → «Формы» без мелькания уровня; «Формы» без модели — список моделей | `switch_to_shapes_does_not_flash_level`, `every_workspace_lays_out` |
 | Файлы из Windows перетаскиванием: копия в открытую папку (из корня — в `assets`), выбраны, MP3/FLAC и большие или редкие картинки — сразу окно «Конвертировать…», Ctrl+Z уносит | `files_dropped_from_windows_are_copied_and_mp3_offers_convert` |
 | Фильтр по виду, метке и дате: ищет и во вложенных папках, папки не показывает, снимается «×» | `filter_by_kind_label_and_age_looks_into_subfolders` |
 | Фильтр «не используются нигде» (ассеты без ссылок) и «со ссылками на пропавшие файлы» | `unused_assets_and_files_with_missing_links_are_found` |

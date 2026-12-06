@@ -1,0 +1,591 @@
+//! Мост «диалог → интерфейс» (шаг МС.1, план «Мост диалог → интерфейс»).
+//!
+//! Сюжет не рисует окна сам. Он выкладывает идущий разговор ключами `story.*`, а экраны
+//! интерфейса (`.rui`) показывают их, как любые данные игры: `Text(story.say.text)`,
+//! `repeat story.choices { … }`. Какой экран берёт реплику, решает **роль**: у экрана
+//! `role(say)`, `role(choice)`, `role(bubble)` или своя, например `role(phone)`, а у
+//! реплики — вид (окно, пузырь, голос) или свой экран в настройках.
+//!
+//! Здесь только модель: [`Stage`] запоминает, что сейчас на экране, и отдаёт пары
+//! «ключ → значение» ([`Stage::slots`]). Хозяин игры перекладывает их в экран; сюжет не
+//! знает об интерфейсе (карта слоёв). Список ключей [`KEYS`] — единственное место, где
+//! они перечислены: по нему же редактор проверяет экраны и подсказывает имена.
+//!
+//! Старые ключи `game.story.on`, `game.story.note`, `game.story.bad` — это другое:
+//! сохранение сюжета в меню паузы. Они остаются как есть.
+
+use crate::format::{LineSettings, View};
+use crate::play::Shown;
+
+/// С чего начинаются ключи разговора.
+pub const ROOT: &str = "story";
+
+/// Сколько последних реплик помнит история (`story.history`).
+pub const HISTORY_MAX: usize = 200;
+
+/// Что лежит по ключу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Number,
+    /// Да или нет.
+    Flag,
+    /// Список: по ключу — сколько элементов (`story.choices.count`), поля элементов —
+    /// `story.choices.0.text`, `story.choices.1.text`…
+    Count,
+}
+
+/// Ключ разговора в списке [`KEYS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    /// Путь; `N` — номер элемента списка.
+    pub path: &'static str,
+    pub kind: Kind,
+    /// Что значит, по-русски (подсказка в редакторе).
+    pub about: &'static str,
+}
+
+const fn key(path: &'static str, kind: Kind, about: &'static str) -> Key {
+    Key { path, kind, about }
+}
+
+/// Все ключи разговора.
+pub const KEYS: &[Key] = &[
+    key(
+        "story.talking",
+        Kind::Flag,
+        "Идёт главный разговор с игроком",
+    ),
+    key(
+        "story.role",
+        Kind::Text,
+        "Роль экрана, который показывает реплику: say, bubble, voiceover или своя",
+    ),
+    key(
+        "story.say.who",
+        Kind::Text,
+        "Кто говорит: имя персонажа в файлах",
+    ),
+    key("story.say.name", Kind::Text, "Как его зовут на экране"),
+    key("story.say.color", Kind::Text, "Цвет имени"),
+    key("story.say.text", Kind::Text, "Текст реплики"),
+    key(
+        "story.say.mood",
+        Kind::Text,
+        "Настроение: какой портрет показать",
+    ),
+    key("story.say.voice", Kind::Text, "Звук голоса реплики"),
+    key(
+        "story.say.waiting",
+        Kind::Flag,
+        "Реплика ждёт игрока: «Далее» или выбор",
+    ),
+    key("story.skip", Kind::Flag, "Пропуск включён"),
+    key("story.auto", Kind::Flag, "Авто включено"),
+    key("story.choices", Kind::Count, "Варианты ответа"),
+    key("story.choices.N.text", Kind::Text, "Текст варианта"),
+    key(
+        "story.choices.N.seen",
+        Kind::Flag,
+        "Игрок уже выбирал этот вариант",
+    ),
+    key(
+        "story.history",
+        Kind::Count,
+        "Прошлые реплики, старые сначала",
+    ),
+    key("story.history.N.who", Kind::Text, "Кто говорил"),
+    key(
+        "story.history.N.name",
+        Kind::Text,
+        "Как его зовут на экране",
+    ),
+    key(
+        "story.history.N.text",
+        Kind::Text,
+        "Что сказал или что выбрал игрок",
+    ),
+    key(
+        "story.history.N.chosen",
+        Kind::Flag,
+        "Это выбор игрока, а не реплика",
+    ),
+];
+
+/// Что игрок или скрипт может сделать с разговором. Одинаково для кнопки экрана,
+/// клавиши и скрипта.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Дальше: следующая реплика.
+    Next,
+    /// Выбрать вариант (номер с 0).
+    Choose(usize),
+    /// Пропускать реплики до выбора.
+    Skip,
+    /// Листать само, с паузой на чтение.
+    Auto,
+    /// Открыть или закрыть историю.
+    History,
+}
+
+impl Action {
+    /// Имена действий в экране: `Button("Далее") { story_next }`.
+    pub const NAMES: [&'static str; 5] = [
+        "story_next",
+        "story_choose",
+        "story_skip",
+        "story_auto",
+        "story_history",
+    ];
+
+    /// Действие по имени; `story_choose` берёт номер варианта из `arg`.
+    pub fn parse(name: &str, arg: Option<f64>) -> Option<Action> {
+        Some(match name {
+            "story_next" => Action::Next,
+            "story_choose" => {
+                let n = arg?;
+                if n < 0.0 || n.fract() != 0.0 {
+                    return None;
+                }
+                Action::Choose(n as usize)
+            }
+            "story_skip" => Action::Skip,
+            "story_auto" => Action::Auto,
+            "story_history" => Action::History,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Next => Self::NAMES[0],
+            Action::Choose(_) => Self::NAMES[1],
+            Action::Skip => Self::NAMES[2],
+            Action::Auto => Self::NAMES[3],
+            Action::History => Self::NAMES[4],
+        }
+    }
+}
+
+/// Роль экрана: какую часть разговора он показывает.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Role {
+    /// Окно реплики (как в Ren'Py `say`).
+    Say,
+    /// Варианты ответа.
+    Choice,
+    /// Пузырь над говорящим.
+    Bubble,
+    /// Голос за кадром: субтитр.
+    Voiceover,
+    /// История реплик.
+    History,
+    /// Весь текст на экране, как страница книги (NVL).
+    Nvl,
+    /// Своя роль проекта: `phone`, `letter`…
+    Own(String),
+}
+
+impl Role {
+    /// Встроенные роли по порядку.
+    pub const BUILT_IN: [&'static str; 6] =
+        ["say", "choice", "bubble", "voiceover", "history", "nvl"];
+
+    /// Роль по имени из экрана. Незнакомое имя — своя роль.
+    pub fn parse(name: &str) -> Role {
+        match name.trim() {
+            "say" => Role::Say,
+            "choice" => Role::Choice,
+            "bubble" => Role::Bubble,
+            "voiceover" => Role::Voiceover,
+            "history" => Role::History,
+            "nvl" => Role::Nvl,
+            other => Role::Own(other.to_string()),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Role::Say => "say",
+            Role::Choice => "choice",
+            Role::Bubble => "bubble",
+            Role::Voiceover => "voiceover",
+            Role::History => "history",
+            Role::Nvl => "nvl",
+            Role::Own(name) => name,
+        }
+    }
+
+    /// Какой экран берёт реплику: свой экран из настроек, иначе по виду.
+    pub fn of_line(settings: &LineSettings) -> Role {
+        if let Some(screen) = settings.screen.as_deref().map(str::trim)
+            && !screen.is_empty()
+        {
+            return Role::parse(screen);
+        }
+        match settings.view.unwrap_or_default() {
+            View::Window => Role::Say,
+            View::Bubble => Role::Bubble,
+            View::Voiceover => Role::Voiceover,
+        }
+    }
+
+    /// Куда идёт реплика, если в игре нет экрана её роли: в обычное окно. Варианты
+    /// и история без своего экрана не показываются вовсе — им нужен свой.
+    pub fn fallback(&self) -> Option<Role> {
+        match self {
+            Role::Say | Role::Choice | Role::History => None,
+            _ => Some(Role::Say),
+        }
+    }
+}
+
+/// Уровень разговора (ответ Романа: фоновые реплики могут идти поверх главного
+/// разговора, но не важнее его).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Разговор с игроком: держит клавиши и окно, ждёт ответа.
+    #[default]
+    Main,
+    /// Спутник рядом: пузырём поверх главного; когда главный начинается, договаривает
+    /// фразу и ждёт.
+    Companion,
+    /// Фон: прохожие, торговцы. Во время главного разговора прячется или ждёт.
+    Background,
+}
+
+/// Откат реплик назад (настройка игры).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rollback {
+    /// Нет: только история текущего разговора.
+    Off,
+    /// В пределах разговора, пока он не тронул мир (не выдал предмет, не запустил сцену).
+    #[default]
+    Talk,
+    /// Полный, для визуальных новелл: откатывает и переменные, и задания.
+    Full,
+}
+
+/// Значение по ключу.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Slot {
+    Text(String),
+    Number(f64),
+    Flag(bool),
+    /// Длина списка: хозяин кладёт её как `путь.count`.
+    Count(usize),
+}
+
+/// Строка истории.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub who: String,
+    pub name: String,
+    pub text: String,
+    /// Выбор игрока, а не реплика.
+    pub chosen: bool,
+}
+
+/// Что разговор сейчас показывает экранам.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stage {
+    /// Текущая реплика (`None` — разговора нет или он между репликами).
+    line: Option<Shown>,
+    /// Реплика ждёт игрока.
+    waiting: bool,
+    history: Vec<Said>,
+}
+
+impl Stage {
+    pub fn new() -> Stage {
+        Stage::default()
+    }
+
+    /// Показать реплику: она же уходит в историю.
+    pub fn show(&mut self, shown: &Shown) {
+        self.push(Said {
+            who: shown.who.clone(),
+            name: shown.name.clone(),
+            text: shown.text.clone(),
+            chosen: false,
+        });
+        self.line = Some(shown.clone());
+        self.waiting = true;
+    }
+
+    /// Игрок выбрал вариант `index`: выбор уходит в историю, варианты прячутся.
+    /// Неверный номер — ничего (`false`).
+    pub fn choose(&mut self, index: usize) -> bool {
+        let Some(line) = &mut self.line else {
+            return false;
+        };
+        let Some(choice) = line.choices.get(index) else {
+            return false;
+        };
+        let said = Said {
+            who: String::new(),
+            name: String::new(),
+            text: choice.text.clone(),
+            chosen: true,
+        };
+        line.choices.clear();
+        self.waiting = false;
+        self.push(said);
+        true
+    }
+
+    /// Игрок нажал «Далее»: реплика больше не ждёт.
+    pub fn next(&mut self) {
+        self.waiting = false;
+    }
+
+    /// Разговор кончился: окно пустеет, история остаётся.
+    pub fn end(&mut self) {
+        self.line = None;
+        self.waiting = false;
+    }
+
+    /// Забыть историю (новая игра, загрузка).
+    pub fn clear(&mut self) {
+        *self = Stage::default();
+    }
+
+    /// Идёт ли разговор.
+    pub fn talking(&self) -> bool {
+        self.line.is_some()
+    }
+
+    /// Реплика на экране.
+    pub fn line(&self) -> Option<&Shown> {
+        self.line.as_ref()
+    }
+
+    pub fn history(&self) -> &[Said] {
+        &self.history
+    }
+
+    /// Роль экрана для текущей реплики.
+    pub fn role(&self) -> Option<Role> {
+        self.line.as_ref().map(|l| Role::of_line(&l.settings))
+    }
+
+    fn push(&mut self, said: Said) {
+        self.history.push(said);
+        if self.history.len() > HISTORY_MAX {
+            let extra = self.history.len() - HISTORY_MAX;
+            self.history.drain(..extra);
+        }
+    }
+
+    /// Все ключи и их значения сейчас. Ключи без реплики (пустой разговор) тоже
+    /// выкладываются, пустыми, чтобы экран не показывал прошлую реплику.
+    pub fn slots(&self) -> Vec<(String, Slot)> {
+        let text = |s: &str| Slot::Text(s.to_string());
+        let mut out: Vec<(String, Slot)> = Vec::new();
+        let mut put = |path: &str, slot: Slot| out.push((path.to_string(), slot));
+        let line = self.line.as_ref();
+        let get = |f: fn(&Shown) -> &str| line.map(f).unwrap_or_default();
+        put("story.talking", Slot::Flag(self.talking()));
+        put(
+            "story.role",
+            Slot::Text(
+                self.role()
+                    .map(|r| r.name().to_string())
+                    .unwrap_or_default(),
+            ),
+        );
+        put("story.say.who", text(get(|l| &l.who)));
+        put("story.say.name", text(get(|l| &l.name)));
+        put("story.say.color", text(get(|l| &l.color)));
+        put("story.say.text", text(get(|l| &l.text)));
+        put(
+            "story.say.mood",
+            text(get(|l| l.settings.mood.as_deref().unwrap_or_default())),
+        );
+        put(
+            "story.say.voice",
+            text(get(|l| l.settings.voice.as_deref().unwrap_or_default())),
+        );
+        put("story.say.waiting", Slot::Flag(self.waiting));
+        let choices = line.map(|l| l.choices.as_slice()).unwrap_or_default();
+        put("story.choices", Slot::Count(choices.len()));
+        for (i, c) in choices.iter().enumerate() {
+            put(&format!("story.choices.{i}.text"), text(&c.text));
+            put(&format!("story.choices.{i}.seen"), Slot::Flag(c.seen));
+        }
+        put("story.history", Slot::Count(self.history.len()));
+        for (i, s) in self.history.iter().enumerate() {
+            put(&format!("story.history.{i}.who"), text(&s.who));
+            put(&format!("story.history.{i}.name"), text(&s.name));
+            put(&format!("story.history.{i}.text"), text(&s.text));
+            put(&format!("story.history.{i}.chosen"), Slot::Flag(s.chosen));
+        }
+        out
+    }
+}
+
+/// Ключ из [`KEYS`] для пути (`story.choices.3.text` → `story.choices.N.text`).
+pub fn key_of(path: &str) -> Option<&'static Key> {
+    let general: Vec<&str> = path
+        .split('.')
+        .map(|part| {
+            if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+                "N"
+            } else {
+                part
+            }
+        })
+        .collect();
+    let general = general.join(".");
+    let general = general.strip_suffix(".count").unwrap_or(&general);
+    KEYS.iter().find(|k| k.path == general)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::ShownChoice;
+
+    fn line(text: &str, choices: &[&str]) -> Shown {
+        Shown {
+            who: "kuznec".into(),
+            name: "Кузнец".into(),
+            color: "#c08040".into(),
+            text: text.into(),
+            key: String::new(),
+            settings: LineSettings {
+                mood: Some("dobryi".into()),
+                ..LineSettings::default()
+            },
+            choices: choices
+                .iter()
+                .map(|c| ShownChoice {
+                    text: (*c).into(),
+                    key: String::new(),
+                    seen: false,
+                })
+                .collect(),
+            generated: None,
+        }
+    }
+
+    fn slot<'a>(slots: &'a [(String, Slot)], path: &str) -> &'a Slot {
+        &slots
+            .iter()
+            .find(|(p, _)| p == path)
+            .unwrap_or_else(|| panic!("нет ключа {path}"))
+            .1
+    }
+
+    #[test]
+    fn every_published_key_is_in_the_list() {
+        let mut stage = Stage::new();
+        stage.show(&line("Привет", &["Да", "Нет"]));
+        stage.choose(1);
+        stage.show(&line("Ну ладно", &["Пока"]));
+        for (path, value) in stage.slots() {
+            let k = key_of(&path).unwrap_or_else(|| panic!("{path} нет в KEYS"));
+            let kind = match value {
+                Slot::Text(_) => Kind::Text,
+                Slot::Number(_) => Kind::Number,
+                Slot::Flag(_) => Kind::Flag,
+                Slot::Count(_) => Kind::Count,
+            };
+            assert_eq!(k.kind, kind, "{path}");
+        }
+        for k in KEYS {
+            assert!(k.path.starts_with(ROOT), "{}", k.path);
+        }
+    }
+
+    #[test]
+    fn line_and_choices_reach_the_keys() {
+        let mut stage = Stage::new();
+        stage.show(&line("Меч готов?", &["Да", "Ещё нет"]));
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.talking"), &Slot::Flag(true));
+        assert_eq!(slot(&s, "story.role"), &Slot::Text("say".into()));
+        assert_eq!(slot(&s, "story.say.name"), &Slot::Text("Кузнец".into()));
+        assert_eq!(slot(&s, "story.say.text"), &Slot::Text("Меч готов?".into()));
+        assert_eq!(slot(&s, "story.say.mood"), &Slot::Text("dobryi".into()));
+        assert_eq!(slot(&s, "story.choices"), &Slot::Count(2));
+        assert_eq!(
+            slot(&s, "story.choices.1.text"),
+            &Slot::Text("Ещё нет".into())
+        );
+        assert_eq!(slot(&s, "story.say.waiting"), &Slot::Flag(true));
+    }
+
+    #[test]
+    fn choice_goes_to_history_and_choices_hide() {
+        let mut stage = Stage::new();
+        stage.show(&line("Меч готов?", &["Да", "Ещё нет"]));
+        assert!(!stage.choose(5));
+        assert!(stage.choose(0));
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.choices"), &Slot::Count(0));
+        assert_eq!(slot(&s, "story.history"), &Slot::Count(2));
+        assert_eq!(slot(&s, "story.history.1.text"), &Slot::Text("Да".into()));
+        assert_eq!(slot(&s, "story.history.1.chosen"), &Slot::Flag(true));
+    }
+
+    #[test]
+    fn end_empties_the_window_but_keeps_history() {
+        let mut stage = Stage::new();
+        stage.show(&line("Пока", &[]));
+        stage.end();
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.talking"), &Slot::Flag(false));
+        assert_eq!(slot(&s, "story.say.text"), &Slot::Text(String::new()));
+        assert_eq!(slot(&s, "story.history"), &Slot::Count(1));
+    }
+
+    #[test]
+    fn history_keeps_only_the_last_lines() {
+        let mut stage = Stage::new();
+        for i in 0..HISTORY_MAX + 5 {
+            stage.show(&line(&format!("{i}"), &[]));
+        }
+        assert_eq!(stage.history().len(), HISTORY_MAX);
+        assert_eq!(stage.history()[0].text, "5");
+    }
+
+    #[test]
+    fn role_follows_view_and_own_screen() {
+        let mut s = LineSettings::default();
+        assert_eq!(Role::of_line(&s), Role::Say);
+        s.view = Some(View::Bubble);
+        assert_eq!(Role::of_line(&s), Role::Bubble);
+        s.screen = Some("phone".into());
+        assert_eq!(Role::of_line(&s), Role::Own("phone".into()));
+        assert_eq!(Role::Own("phone".into()).fallback(), Some(Role::Say));
+        assert_eq!(Role::Choice.fallback(), None);
+        for name in Role::BUILT_IN {
+            assert_eq!(Role::parse(name).name(), name);
+        }
+    }
+
+    #[test]
+    fn actions_parse_by_name() {
+        assert_eq!(Action::parse("story_next", None), Some(Action::Next));
+        assert_eq!(
+            Action::parse("story_choose", Some(2.0)),
+            Some(Action::Choose(2))
+        );
+        assert_eq!(Action::parse("story_choose", None), None);
+        assert_eq!(Action::parse("story_choose", Some(-1.0)), None);
+        assert_eq!(Action::parse("jump", None), None);
+        for name in Action::NAMES {
+            let a = Action::parse(name, Some(0.0)).unwrap();
+            assert_eq!(a.name(), name);
+        }
+    }
+
+    #[test]
+    fn screen_setting_reads_from_ron_and_layers() {
+        let s: LineSettings = crate::format::parse("(screen: \"phone\")").unwrap();
+        assert_eq!(s.screen.as_deref(), Some("phone"));
+        let top = LineSettings::default();
+        assert_eq!(top.over(&s).screen.as_deref(), Some("phone"));
+    }
+}

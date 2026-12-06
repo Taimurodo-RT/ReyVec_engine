@@ -58,12 +58,15 @@ mod dialogs;
 mod edit;
 mod files;
 mod langs;
+mod lens;
 mod live;
 mod logic;
 mod panels;
 mod quick;
+mod quick_more;
 mod sample;
 mod shots;
+mod signs;
 mod style;
 mod style_card;
 mod styles;
@@ -100,8 +103,13 @@ const CONTAINERS: [&str; 8] = [
 ];
 
 /// Библиотека: название, подсказка, текст блока для файла.
-pub(crate) const LIBRARY: [(&str, &str, &str); 13] = [
+pub(crate) const LIBRARY: [(&str, &str, &str); 14] = [
     ("Текст", "Надпись", "Text(\"Текст\")"),
+    (
+        "Значок",
+        "Значок Lucide цветом букв; имя — Ctrl+щелчок по нему",
+        "Icon(\"star\").font(32)",
+    ),
     (
         "Кнопка",
         "Нажатие пишет в консоль; действие правится в файле",
@@ -163,7 +171,7 @@ pub(crate) const READY: [(&str, &str, &str); 4] = [
     (
         "Здоровье героя",
         "Подпись и полоска от здоровья героя",
-        "Row(spacing: 8, align: center) {\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
+        "Row(spacing: 8, align: center) {\n    Icon(\"heart\").color(#E5484D)\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
     ),
     (
         "Громкость",
@@ -187,6 +195,9 @@ enum Dragged {
 enum Op {
     Insert(Place, String),
     Move(Vec<usize>, Place),
+    /// Свободный блок, брошенный с Ctrl в другой контейнер (круг 6): переносится туда, и
+    /// его `.free` — новые x, y от угла нового родителя (блок остаётся на месте экрана).
+    MoveFree(Vec<usize>, Place, [f32; 2]),
     Remove(Vec<usize>),
     Duplicate(Vec<usize>),
     /// Имя блока (`.id`); пустое — убрать.
@@ -325,6 +336,15 @@ struct Open {
     table: bool,
     /// Ручку рамки выбранного блока тянут (И.11з).
     grab: Option<Grab>,
+    /// Лупа холста (круг 6): масштаб и сдвиг, куда она плавно едет («Фокус»), для какого
+    /// «Фокуса» уже ехала и пикселей на точку окна в прошлом кадре.
+    lens: lens::Lens,
+    lens_to: Option<lens::Lens>,
+    lens_for: Option<Instant>,
+    ppp: f32,
+    /// Свободный блок тянут мышью (круг 6): какой, его `.free` в начале и сдвиг мыши
+    /// (пиксели экрана) в прошлом кадре.
+    free_drag: Option<(Vec<usize>, [f32; 2], egui::Vec2)>,
 }
 
 /// Ручка рамки, которую тянут: какая и что было в начале (пиксели окна).
@@ -419,6 +439,8 @@ pub(crate) struct UiScreens {
     /// Окно «Все размеры окна» и его снимки (ключ — разбор и длина текста файла).
     sizes_open: bool,
     sizes: Option<((u64, u64), Vec<SizeShot>)>,
+    /// Список рисования с лупой для видеокарты (пока лупа не «как есть»).
+    lensed: UiDraw,
 }
 
 /// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).
@@ -452,6 +474,45 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
 
 /// Как [`load`], но текст файла может быть дан готовым (правка, пока её тянут).
 fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String> {
+    load_as(dir, file, src, None, None, None)
+}
+
+/// Как [`load_src`], но взамен экрана `old`: его язык, тема, данные для просмотра и
+/// готовые буквы переходят в новый, и экран собирается один раз (правка блока не
+/// дёргает кадр, Роман, 2026-12-06). После удачной загрузки `old` рисовать нельзя.
+fn load_over(
+    dir: &Path,
+    file: &str,
+    src: Option<&str>,
+    old: Option<&mut UiScreen>,
+) -> Result<Loaded, String> {
+    let lang = old.as_ref().map(|o| o.lang().to_owned());
+    let theme = old.as_ref().and_then(|o| o.theme().map(str::to_owned));
+    load_as(dir, file, src, lang.as_deref(), theme.as_deref(), old)
+}
+
+/// Как [`load_src`], но сразу с языком и темой экрана `like` (показ правки, пока её
+/// тянут). Готовые буквы берутся у `old` — прошлого показа, который новый заменит.
+fn load_like(
+    dir: &Path,
+    file: &str,
+    src: Option<&str>,
+    like: Option<&UiScreen>,
+    old: Option<&mut UiScreen>,
+) -> Result<Loaded, String> {
+    let lang = like.map(UiScreen::lang);
+    let theme = like.and_then(UiScreen::theme);
+    load_as(dir, file, src, lang, theme, old)
+}
+
+fn load_as(
+    dir: &Path,
+    file: &str,
+    src: Option<&str>,
+    lang: Option<&str>,
+    theme: Option<&str>,
+    old: Option<&mut UiScreen>,
+) -> Result<Loaded, String> {
     if theme_table::is_theme_file(&dir.join(file)) {
         return Ok((
             theme_table::load_table(dir, file, src)?,
@@ -459,22 +520,24 @@ fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String>
             Vec::new(),
         ));
     }
-    let screen = match src {
-        Some(t) => UiScreen::load_text(dir, file, t),
-        None => UiScreen::load(dir, file),
-    };
-    let mut screen = screen.map_err(|e| show(&e, file))?;
     let lang_dir = dir.join("lang");
     let mut langs = Vec::new();
     let mut gaps = Vec::new();
+    let mut texts = None;
     if lang_dir.is_dir() {
-        let texts = Texts::load(&lang_dir, MAIN_LANG).map_err(|e| show(&e, file))?;
-        langs = texts.files().to_vec();
-        gaps = texts.gaps();
-        screen.set_texts(texts).map_err(|e| show(&e, file))?;
-        // Язык по умолчанию — главный.
-        let _ = screen.set_lang(MAIN_LANG);
+        let t = Texts::load(&lang_dir, MAIN_LANG).map_err(|e| show(&e, file))?;
+        langs = t.files().to_vec();
+        gaps = t.gaps();
+        texts = Some(t);
     }
+    let before = reyvec_ui::Before {
+        // Язык по умолчанию — главный.
+        lang: lang.or(texts.as_ref().map(|_| MAIN_LANG)),
+        texts,
+        theme,
+        old,
+    };
+    let screen = UiScreen::load_before(dir, file, src, before).map_err(|e| show(&e, file))?;
     Ok((screen, langs, gaps))
 }
 
@@ -488,6 +551,60 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Правка блока перечитывает экран (Роман, 2026-12-06: «при добавлении элементов
+    /// кадры падают»): экран собирается один раз, с прежними языком и темой.
+    #[test]
+    fn reload_builds_the_screen_once() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-reload-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("lang")).unwrap();
+        let lang = |name: &str, word: &str| {
+            format!("(name: \"{name}\", texts: {{ \"hi\": \"{word}\" }})\n")
+        };
+        std::fs::write(ui_dir.join("lang/ru.ron"), lang("Русский", "Привет")).unwrap();
+        std::fs::write(ui_dir.join("lang/en.ron"), lang("English", "Hello")).unwrap();
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            "theme A { c = #111111 }\ntheme B { c = #222222 }\nscreen Main { Text(tr(\"hi\")) }\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.open_file("main.rui");
+        let screen = s.open.as_mut().unwrap().screen.as_mut().unwrap();
+        screen.set_lang("en").unwrap();
+        assert!(screen.set_theme("B").unwrap());
+        s.reload();
+        let screen = s.open.as_ref().unwrap().screen.as_ref().unwrap();
+        assert_eq!(screen.generation() >> 32, 1, "одна сборка на перечитывание");
+        assert_eq!((screen.lang(), screen.theme()), ("en", Some("B")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Значок «записано / не записано» на вкладке (Роман, 2026-12-06).
+    #[test]
+    fn tab_shows_whether_the_file_is_written() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-saved-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        let path = ui_dir.join("main.rui");
+        std::fs::write(&path, "screen Main { Text(\"a\") }\n").unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        assert_eq!(s.saved(&path), view::Saved::Yes, "нечего писать");
+        s.text = text::RuiText::open(&path).ok();
+        assert_eq!(s.saved(&path), view::Saved::Yes);
+        s.text.as_mut().unwrap().text.push_str("// ещё\n");
+        assert_eq!(
+            s.saved(&path),
+            view::Saved::Pending,
+            "набрано, но не записано"
+        );
+        s.text.as_mut().unwrap().error = Some((1, "ошибка".into()));
+        assert_eq!(s.saved(&path), view::Saved::Error, "с ошибкой не пишется");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn project() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

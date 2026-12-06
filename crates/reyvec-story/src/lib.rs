@@ -18,6 +18,8 @@
 //! передаёт выбор игрока. Всё, что меняется по ходу игры (переменные, задания, выборы),
 //! лежит в [`State`] — это часть сохранения.
 
+pub mod bridge;
+pub mod chapter;
 pub mod check;
 pub mod cond;
 pub mod format;
@@ -27,6 +29,7 @@ pub mod pages;
 pub mod play;
 pub mod portraits;
 pub mod quest;
+pub mod reach;
 pub mod rename;
 pub mod text;
 pub mod translate;

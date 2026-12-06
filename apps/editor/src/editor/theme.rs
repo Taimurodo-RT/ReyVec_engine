@@ -79,8 +79,6 @@ pub(crate) const RIGHT_WIDTH: f32 = 320.0;
 pub(crate) const BOTTOM_HEIGHT: f32 = 220.0;
 /// Пределы ширины боковых панелей, когда их тянут мышью.
 pub(crate) const SIDE_RANGE: std::ops::RangeInclusive<f32> = 200.0..=560.0;
-/// Пределы высоты нижней панели.
-pub(crate) const BOTTOM_RANGE: std::ops::RangeInclusive<f32> = 120.0..=560.0;
 
 /// Промежутки: от самого маленького к большому.
 pub(crate) const GAP_XS: f32 = 2.0;
@@ -186,7 +184,10 @@ pub(crate) fn apply(ctx: &egui::Context) {
             ),
             (
                 TextStyle::Heading,
-                FontId::new(FONT_HEADING, FontFamily::Proportional),
+                FontId::new(
+                    FONT_HEADING,
+                    FontFamily::Name(reyvec_app::for_editor::HEADING_FONT.into()),
+                ),
             ),
             (
                 TextStyle::Monospace,

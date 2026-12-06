@@ -80,8 +80,32 @@ pub fn load(path: &Path, scale: f32) -> Result<Model, String> {
     from_bytes(&data, path.parent(), scale).map_err(|e| format!("файл {}: {e}", path.display()))
 }
 
+/// Как [`load`], но для файла, где вверх смотрит ось Z (`z_up`): модель ставится
+/// на ноги — её Z становится нашим Y (настройка импорта `up: z`).
+pub fn load_turned(path: &Path, scale: f32, z_up: bool) -> Result<Model, String> {
+    let data = std::fs::read(path).map_err(|e| format!("файл {}: {e}", path.display()))?;
+    from_bytes_turned(&data, path.parent(), scale, z_up)
+        .map_err(|e| format!("файл {}: {e}", path.display()))
+}
+
 /// Читает модель из содержимого файла; `dir` — откуда брать файлы `.bin` для `.gltf`.
 pub fn from_bytes(data: &[u8], dir: Option<&Path>, scale: f32) -> Result<Model, String> {
+    from_bytes_turned(data, dir, scale, false)
+}
+
+/// Как [`from_bytes`], с поворотом для файла, где вверх смотрит Z.
+pub fn from_bytes_turned(
+    data: &[u8],
+    dir: Option<&Path>,
+    scale: f32,
+    z_up: bool,
+) -> Result<Model, String> {
+    // Z файла — наш Y: поворот на четверть круга вокруг X (точка (x, y, z) → (x, z, −y)).
+    let root = if z_up {
+        Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)
+    } else {
+        Mat4::from_scale(Vec3::splat(scale))
+    };
     let gltf = gltf::Gltf::from_slice(data).map_err(|e| format!("не glTF: {e}"))?;
     let mut buffers = Vec::new();
     for buffer in gltf.document.buffers() {
@@ -119,10 +143,7 @@ pub fn from_bytes(data: &[u8], dir: Option<&Path>, scale: f32) -> Result<Model, 
         .ok_or("в файле нет сцены")?;
     // Части по номеру материала (None — материал по умолчанию), в порядке появления.
     let mut parts: Vec<(Option<usize>, ModelPart)> = Vec::new();
-    let mut stack: Vec<(gltf::Node, Mat4)> = scene
-        .nodes()
-        .map(|n| (n, Mat4::from_scale(Vec3::splat(scale))))
-        .collect();
+    let mut stack: Vec<(gltf::Node, Mat4)> = scene.nodes().map(|n| (n, root)).collect();
     while let Some((node, parent)) = stack.pop() {
         let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         stack.extend(node.children().map(|c| (c, world)));
@@ -575,6 +596,35 @@ mod tests {
             .map(|v| v.y)
             .fold(0.0, f32::max);
         assert!((top - 2.0).abs() < 1e-5);
+    }
+
+    /// Файл, где вверх смотрит Z (настройка импорта `up: z`): Z файла становится Y.
+    #[test]
+    fn z_up_file_stands_on_its_feet() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scenes/3d/models/machine.glb"
+        ));
+        let turned = load_turned(path, 2.0, true).unwrap();
+        let body = turned
+            .parts
+            .iter()
+            .find(|p| p.material == "корпус")
+            .unwrap();
+        let (lo, hi) = body.triangles.iter().flatten().fold(
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+            |(lo, hi), v| (lo.min(*v), hi.max(*v)),
+        );
+        // Корпус был (-0.7, 0.2, -0.35)…(0.2, 1.0, 0.35): точка (x, y, z) → (x, z, −y), ×2.
+        assert!(
+            (lo - Vec3::new(-1.4, -0.7, -2.0)).abs().max_element() < 1e-4,
+            "{lo}"
+        );
+        assert!(
+            (hi - Vec3::new(0.4, 0.7, -0.4)).abs().max_element() < 1e-4,
+            "{hi}"
+        );
+        assert_eq!(load_turned(path, 1.0, false).unwrap(), machine());
     }
 
     #[test]

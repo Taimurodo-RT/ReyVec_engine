@@ -608,12 +608,7 @@ fn lights(c: &Ctx) {
 }
 
 fn sun_icon(p: &egui::Painter, o: Pos2, col: Color32) {
-    p.circle_filled(o, 4.0, col);
-    for k in 0..8 {
-        let t = k as f32 * std::f32::consts::FRAC_PI_4;
-        let d = vec2(t.cos(), t.sin());
-        p.line_segment([o + d * 6.0, o + d * 9.0], Stroke::new(1.2, col));
-    }
+    super::icons::paint_sized(p, o, 18.0, "sun", col);
 }
 
 /// Кости: от родителя к точке крепления.
@@ -682,15 +677,15 @@ fn icons(c: &Ctx) {
             continue;
         }
         let (mark, col) = if !n.lights.is_empty() {
-            ("☀", Color32::from_rgb(255, 214, 102))
+            ("sun", Color32::from_rgb(255, 214, 102))
         } else if n.script.is_some() {
-            ("{}", Color32::from_rgb(180, 140, 255))
+            ("braces", Color32::from_rgb(180, 140, 255))
         } else if n.body.is_some() {
-            ("◆", ACCENT)
+            ("box", ACCENT)
         } else if !n.solids.is_empty() {
-            ("▭", Color32::from_rgb(107, 227, 138))
+            ("square", Color32::from_rgb(107, 227, 138))
         } else {
-            ("·", MUTED)
+            ("dot", MUTED)
         };
         c.painter.circle(
             o,
@@ -698,13 +693,7 @@ fn icons(c: &Ctx) {
             Color32::from_black_alpha(170),
             Stroke::new(LINE, col),
         );
-        c.painter.text(
-            o,
-            Align2::CENTER_CENTER,
-            mark,
-            FontId::proportional(FONT_SMALL),
-            col,
-        );
+        super::icons::paint_sized(c.painter, o, 12.0, mark, col);
     }
 }
 

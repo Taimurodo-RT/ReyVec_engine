@@ -1157,14 +1157,25 @@ impl SpaceScene {
             let brick_key = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
                     let full = reyvec_files::path_of(dir, path);
-                    format!("{}|{}", full.display(), scale.to_bits())
+                    let note = model_settings(&full).map_err(|e| format!("{label}: {e}"))?;
+                    format!(
+                        "{}|{}|{}|{:?}",
+                        full.display(),
+                        scale.to_bits(),
+                        note.scale.to_bits(),
+                        note.up
+                    )
                 }
                 mesh => format!("{mesh:?}"),
             };
             let (parts, proxies) = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
                     let full = reyvec_files::path_of(dir, path);
-                    let model = reyvec_sdf::model3d::load(&full, *scale)
+                    // Настройки импорта (записка `.rset` рядом с файлом): размер из
+                    // сцены умножается на размер из записки, `up: z` ставит модель на ноги.
+                    let note = model_settings(&full).map_err(|e| format!("{label}: {e}"))?;
+                    let z_up = note.up == reyvec_files::import::Up::Z;
+                    let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
                         .map_err(|e| format!("{label}: {e}"))?;
                     let mut parts = Vec::new();
                     let mut all = Vec::new();
@@ -1925,6 +1936,15 @@ fn collect_bricks(shape: &Shape3, out: &mut Vec<BrickRef>) {
     }
 }
 
+/// Настройки импорта файла модели: записка `.rset` рядом с ним, без записки — умолчания.
+fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, String> {
+    use reyvec_files::import::{ImportSettings, MeshSettings, settings_of};
+    Ok(match settings_of(file)? {
+        Some(ImportSettings::Mesh(m)) => m,
+        _ => MeshSettings::default(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2513,6 +2533,44 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("модель «нет»") && e.contains("нет.glb"), "{e}");
+    }
+
+    /// Настройки импорта модели (записка `.rset`) читает загрузчик сцены.
+    #[test]
+    fn model_import_note_is_read_with_the_scene() {
+        use reyvec_files::import::{ImportSettings, MeshSettings, Up, note_path, write_settings};
+        let dir = std::env::temp_dir().join(format!("reyvec-space-rset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("machine.glb");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../scenes/3d/models/machine.glb"
+            ),
+            &file,
+        )
+        .unwrap();
+        let text = r#"(format: "reyvec-space", version: 1,
+            meshes: [(name: "станок", mesh: Model(file: "machine.glb"))])"#;
+        let plain = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        let tall = MeshSettings {
+            scale: 2.0,
+            up: Up::Z,
+        };
+        assert_eq!(model_settings(&file), Ok(MeshSettings::default()));
+        write_settings(&file, &ImportSettings::Mesh(tall)).unwrap();
+        assert_eq!(model_settings(&file), Ok(tall));
+        let turned = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        assert_eq!(turned.mesh_count(), plain.mesh_count());
+        // Записка с ошибкой — ошибка сцены с именем модели и записки.
+        std::fs::write(note_path(&file), "(scale: -1.0)").unwrap();
+        let e = SpaceScene::parse_in(text, Some(&dir)).unwrap_err();
+        assert!(
+            e.contains("модель «станок»") && e.contains("machine.glb.rset"),
+            "{e}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Спрятанные от глаза формы переходят в заменители вместе со своими флагами

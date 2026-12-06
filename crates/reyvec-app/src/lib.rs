@@ -22,6 +22,7 @@ mod panel;
 mod rui_demo;
 pub mod snapshot;
 mod sound;
+mod story_screen;
 mod story_window;
 
 pub use app::{AppConfig, AppError, RunSummary, run, run_with};

@@ -23,8 +23,8 @@ use super::doc::{Change, Edit};
 use super::explorer::Explorer;
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab,
-    UI_WORKSPACE, WORKSPACES, Workspace,
+    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, SHAPES_WORKSPACE, START_WORKSPACE,
+    STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES, Workspace,
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::model_params;
@@ -40,6 +40,7 @@ use super::viewport::{self, TOOLBAR_HEIGHT, Tool, View, Viewport};
 
 mod backups;
 mod clay;
+mod docks;
 mod projects;
 mod space;
 mod world;
@@ -361,10 +362,10 @@ pub(crate) struct Info<'a> {
     pub simulating: bool,
     /// Открыта модель во «Формах»: окно сцены показывает её, а не сцену.
     pub shape: Option<ShapeInfo<'a>>,
-    /// Модели сейчас на стороне «Ассетов»: `shape` — модель из проводника, а не уровень 3D
+    /// Модели сейчас на стороне «Форм»: `shape` — модель формы, а не уровень 3D
     /// «Мира». Вкладку переключили, а модели ещё не поменялись местами — один кадр
     /// `shape` от другой вкладки.
-    pub shape_in_assets: bool,
+    pub shapes_side: bool,
     /// Показ логики и физики во время игры (Л.7): что нарисовать поверх сцены.
     pub debug: Option<&'a reyvec_app::for_editor::DebugFrame>,
     /// Файл открытого уровня поменяли в другом месте, а в «Мире» есть несохранённые
@@ -387,17 +388,16 @@ pub(crate) struct EditorUi {
     /// Отчёт о падении в прошлый раз и где он лежит (показать окном).
     pub(crate) last_crash: Option<(String, PathBuf)>,
     workspace: usize,
-    /// Открытая вкладка каждой области каждого пространства.
-    tabs: Vec<[usize; 3]>,
-    /// Нижняя область пространства свёрнута до строки вкладок (И.11г).
-    bottom_closed: Vec<bool>,
+    /// Панели вокруг сцены каждого пространства (`egui_dock`): какие вкладки где лежат,
+    /// какая открыта, какие области свёрнуты.
+    docks: Vec<egui_dock::DockState<docks::Pane>>,
     log: VecDeque<(Color32, String)>,
     assets: Assets,
     /// Проводник «Ассетов» на всё окно (Э.1).
     explorer: Explorer,
     /// В прошлом кадре вместо сцены был проводник: сцену можно не рисовать.
     files_shown: bool,
-    /// Открытый в «Ассетах» скрипт (С.1): вместо проводника.
+    /// Открытый скрипт (С.1): во вкладке «Текст скрипта» «Логики».
     pub(crate) code: Option<CodeEditor>,
     /// Где сцена в прошлом кадре (точки интерфейса).
     viewport: Option<Rect>,
@@ -465,8 +465,11 @@ impl EditorUi {
             backups: None,
             backup_done: None,
             workspace: START_WORKSPACE,
-            tabs: vec![[0; 3]; WORKSPACES.len()],
-            bottom_closed: WORKSPACES.iter().map(|w| w.name == UI_WORKSPACE).collect(),
+            // Внизу «Интерфейса» свёрнуто с начала: экрану нужно место (И.11г).
+            docks: WORKSPACES
+                .iter()
+                .map(|w| docks::initial(w, w.name == UI_WORKSPACE, false))
+                .collect(),
             log: VecDeque::new(),
             assets: Assets::scan(project),
             explorer: Explorer::new(project),
@@ -552,6 +555,16 @@ impl EditorUi {
                 Request::Go(link) => {
                     if let Some(e) = self.open_link(&link) {
                         logs.push((BAD, e));
+                    } else if super::project_files::in_shelf(&link.file) {
+                        // Полка движка (Дв.4): смотреть можно, сохранить — только копию.
+                        logs.push((
+                            WARN,
+                            format!(
+                                "{} — файл «Движка»: только просмотр, правки не сохранятся. \
+                                 Чтобы менять, скопируйте его в проект",
+                                link.text(None)
+                            ),
+                        ));
                     }
                 }
                 Request::OpenFile(path) => self.actions.push(Action::OpenFile(path)),
@@ -584,13 +597,15 @@ impl EditorUi {
                 self.actions.push(Action::OpenShape(link.file.clone()));
             }
             Opens::Script => {
+                // Скрипты правят в «Логике», во вкладке «Текст скрипта» внизу.
+                self.show_script(&link.file);
                 if self.code.as_ref().is_none_or(|c| c.path != link.file) {
-                    self.open_code(&link.file);
+                    // Не открылся: почему — `show_script` уже написал в консоль.
+                    return None;
                 }
                 if let (Some(c), At::Line(n)) = (self.code.as_mut(), &link.at) {
                     c.go_line(*n);
                 }
-                self.open_workspace(ASSETS_WORKSPACE);
             }
             Opens::Table | Opens::Screen | Opens::Story => {
                 let ws = match link::opens(&link.file, project.as_deref()) {
@@ -615,9 +630,11 @@ impl EditorUi {
         let name = WORKSPACES[self.workspace].name;
         let link = if let Some(t) = self.tool(name) {
             t.here()
-        } else if name == ASSETS_WORKSPACE {
-            // Скрипт в редакторе кода; модель и проводник — просто «Ассеты».
+        } else if name == LOGIC_WORKSPACE && self.script_shown() {
+            // Скрипт в «Тексте скрипта»; проводник и модель — просто вкладка.
             self.code.as_ref().map(|c| Link::file(c.path.clone()))
+        } else if name == ASSETS_WORKSPACE || name == SHAPES_WORKSPACE {
+            None
         } else {
             info.level.map(Link::file)
         };
@@ -794,9 +811,16 @@ impl EditorUi {
         }
     }
 
-    /// Открыта вкладка «Ассеты» (с проводником или моделью во «Формах»).
-    pub(crate) fn in_assets(&self) -> bool {
-        WORKSPACES[self.workspace].name == ASSETS_WORKSPACE
+    /// Открыта вкладка «Формы»: окно сцены показывает модель, а не уровень «Мира».
+    pub(crate) fn in_shapes(&self) -> bool {
+        WORKSPACES[self.workspace].name == SHAPES_WORKSPACE
+    }
+
+    /// В «Логике» видна вкладка «Текст скрипта» с открытым скриптом.
+    fn script_shown(&self) -> bool {
+        WORKSPACES[self.workspace].name == LOGIC_WORKSPACE
+            && self.code.is_some()
+            && docks::shown(&self.docks[self.workspace], Tab::ScriptText)
     }
 
     /// Спросить, сохранить ли правки сцены перед тем, как открыть уровень `path`.
@@ -832,9 +856,14 @@ impl EditorUi {
         self.files_shown
     }
 
-    /// Открыто пространство «Ассеты» и в нём не открыт редактор ассета: видно проводник.
-    fn files_mode(&self, info: &Info) -> bool {
-        WORKSPACES[self.workspace].name == ASSETS_WORKSPACE && info.shape.is_none()
+    /// Открыто пространство «Ассеты»: видно проводник.
+    fn files_mode(&self) -> bool {
+        WORKSPACES[self.workspace].name == ASSETS_WORKSPACE
+    }
+
+    /// «Формы» без открытой модели: вместо сцены список моделей проекта.
+    fn no_shape(&self, info: &Info) -> bool {
+        self.in_shapes() && info.shape.is_none()
     }
 
     /// Что попросили сделать с прошлого вызова.
@@ -870,6 +899,11 @@ impl EditorUi {
     #[cfg(test)]
     pub(crate) fn ui_screens(&self) -> &super::ui_screens::UiScreens {
         &self.screens
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ui_screens_mut(&mut self) -> &mut super::ui_screens::UiScreens {
+        &mut self.screens
     }
 
     /// Новые строки журнала программы.
@@ -966,8 +1000,8 @@ impl EditorUi {
                     .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
             )
             .show(ui, |ui| status_bar(ui, info, &self.status));
-        // «Играть» из «Ассетов» — игру видно только в «Мире».
-        if self.in_assets()
+        // «Играть» из «Ассетов» и «Форм» — игру видно только в «Мире».
+        if (self.in_shapes() || self.files_mode())
             && self
                 .actions
                 .iter()
@@ -990,10 +1024,10 @@ impl EditorUi {
             self.overlays(&ctx, info);
             return;
         }
-        if info.play == PlayState::Edit && self.in_assets() != info.shape_in_assets {
-            // Вкладку только что переключили между «Ассетами» и остальными: модель «Ассетов»
+        if info.play == PlayState::Edit && self.in_shapes() != info.shapes_side {
+            // Вкладку только что переключили между «Формами» и остальными: модель «Форм»
             // и уровень «Мира» поменяются местами к следующему кадру. Этот кадр пустой,
-            // иначе на миг мелькнёт чужое окно (уровень во «Ассетах» или модель в «Мире»).
+            // иначе на миг мелькнёт чужое окно (уровень в «Формах» или модель в «Мире»).
             self.files_shown = true;
             self.viewport = None;
             self.viewport_hovered = false;
@@ -1003,7 +1037,7 @@ impl EditorUi {
             ctx.request_repaint();
             return;
         }
-        self.files_shown = self.files_mode(info);
+        self.files_shown = self.files_mode();
         if self.files_shown {
             // Проводник на всё место между верхней и нижней полосами: сцены и панелей нет.
             self.viewport = None;
@@ -1012,39 +1046,22 @@ impl EditorUi {
             self.overlays(&ctx, info);
             return;
         }
-        let panel_frame = Frame::NONE.fill(PANEL);
-        // Одни и те же панели у всех пространств: размер, который потянули мышью,
-        // сохраняется при переходе между вкладками.
-        egui::Panel::left("editor-left")
-            .resizable(true)
-            .default_size(LEFT_WIDTH)
-            .size_range(SIDE_RANGE)
-            .frame(panel_frame)
-            .show(ui, |ui| self.area(ui, ws, Side::Left, info));
-        if !self.tool(ws.name).is_some_and(|t| t.hides(Side::Right)) {
-            egui::Panel::right("editor-right")
-                .resizable(true)
-                .default_size(RIGHT_WIDTH)
-                .size_range(SIDE_RANGE)
-                .frame(panel_frame)
-                .show(ui, |ui| self.area(ui, ws, Side::Right, info));
+        if self.no_shape(info) {
+            // «Формы» без модели: панелям нечего показать, сцене — тоже.
+            self.files_shown = true;
+            self.viewport = None;
+            self.viewport_hovered = false;
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(BG)
+                        .inner_margin(Margin::same(GAP_XL as i8)),
+                )
+                .show(ui, |ui| self.shape_list(ui));
+            self.overlays(&ctx, info);
+            return;
         }
-        if self.bottom_closed[self.workspace] {
-            // Свёрнутая нижняя область — только строка вкладок; щелчок разворачивает.
-            egui::Panel::bottom("editor-bottom-closed")
-                .resizable(false)
-                .exact_size(TAB_HEIGHT)
-                .frame(panel_frame)
-                .show(ui, |ui| self.area(ui, ws, Side::Bottom, info));
-        } else {
-            egui::Panel::bottom("editor-bottom")
-                .resizable(true)
-                .default_size(BOTTOM_HEIGHT)
-                .size_range(BOTTOM_RANGE)
-                .frame(panel_frame)
-                .show(ui, |ui| self.area(ui, ws, Side::Bottom, info));
-        }
-        egui::CentralPanel::no_frame().show(ui, |ui| self.scene_view(ui, info));
+        self.dock_area(ui, ws, info);
         if let (Some(name), Some(rect)) = (info.level_conflict, self.viewport)
             && WORKSPACES[self.workspace].name != UI_WORKSPACE
         {
@@ -1074,9 +1091,11 @@ impl EditorUi {
         }
     }
 
-    /// Открыть скрипт во вкладке «Текст скрипта» «Логики» (Л.5). Несохранённый другой
-    /// скрипт не закрывается: сначала его сохраняют.
+    /// Открыть скрипт во вкладке «Текст скрипта» «Логики» (Л.5), из любой вкладки — она
+    /// переключается на «Логику». Несохранённый другой скрипт не закрывается: сначала его
+    /// сохраняют.
     pub(crate) fn show_script(&mut self, path: &Path) {
+        self.open_workspace(LOGIC_WORKSPACE);
         if self.code.as_ref().is_some_and(|c| c.path == path) {
             // Уже открыт.
         } else if self.code_dirty() {
@@ -1087,13 +1106,7 @@ impl EditorUi {
         } else {
             self.open_code(path);
         }
-        if let Some(i) = WORKSPACES[self.workspace]
-            .tabs(Side::Bottom)
-            .iter()
-            .position(|t| *t == Tab::ScriptText)
-        {
-            self.tabs[self.workspace][Side::Bottom.index()] = i;
-        }
+        docks::show(&mut self.docks[self.workspace], Tab::ScriptText);
     }
 
     /// Открыть скрипт в редакторе кода.
@@ -1124,11 +1137,28 @@ impl EditorUi {
         true
     }
 
+    /// «Формы» без открытой модели: подсказка и модели проекта (двойной щелчок открывает).
+    fn shape_list(&mut self, ui: &mut Ui) {
+        ui.label(
+            RichText::new("Модель не открыта")
+                .size(FONT_TITLE)
+                .color(TEXT),
+        );
+        ui.label(
+            RichText::new(
+                "Двойной щелчок по модели ниже или по файлу .rshape в «Ассетах». Новая модель — \
+                 «Создать → Модель» в «Ассетах».",
+            )
+            .color(TEXT_DIM),
+        );
+        ui.add_space(GAP_M);
+        if let Some(path) = self.assets.draw(ui) {
+            self.actions.push(Action::OpenShape(path));
+        }
+    }
+
     /// Проводник «Ассетов» и то, что он просит.
     fn files(&mut self, ui: &mut Ui, info: &Info) {
-        if self.code_view(ui) {
-            return;
-        }
         self.explorer.set_busy(info.scene_path, info.dirty);
         let requests = tab::Tool::draw(&mut self.explorer, ui);
         self.handle_requests(requests);
@@ -1245,7 +1275,7 @@ impl EditorUi {
             self.nav_forward();
         }
         // В проводнике свои клавиши (Ctrl+C, Delete, F2…): они про файлы, а не про сцену.
-        if self.files_mode(info) {
+        if self.files_mode() {
             return;
         }
         // Ctrl+Shift+S — во всех вкладках, раньше их своих Ctrl+S (К.1в).
@@ -1270,7 +1300,9 @@ impl EditorUi {
         {
             return;
         }
-        let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+        // Ctrl+S при видном несохранённом скрипте — его (редактор кода заберёт сам).
+        let save = !(self.script_shown() && self.code_dirty())
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
         if save {
             self.actions.push(Action::Save);
         }
@@ -1380,13 +1412,9 @@ impl EditorUi {
         let mut pick = None;
         // Меню «Правка» — про вкладку, которую видно (К.3б): у вкладок со своей историей
         // своя, иначе — сцена «Мира».
-        // Проводник «Ассетов» — со своей историей переносов файлов; в редакторе кода Ctrl+Z
-        // у поля, меню там не про сцену.
-        let explorer = self.files_mode(info) && self.code.is_none();
-        let code = self.files_mode(info) && self.code.is_some();
-        let own = if code {
-            Some((None, None))
-        } else {
+        // Проводник «Ассетов» — со своей историей переносов файлов.
+        let explorer = self.files_mode();
+        let own = {
             let t: Option<&dyn tab::Tool> = if explorer {
                 Some(&self.explorer)
             } else {
@@ -1573,10 +1601,9 @@ impl EditorUi {
 
     /// Кнопки «назад / вперёд» за меню (К.4).
     fn nav_buttons(&mut self, ui: &mut Ui) {
-        use super::explorer::{Glyph, named_icon};
-        let back = named_icon(
+        let back = super::icons::button(
             ui,
-            Glyph::Back,
+            "arrow-left",
             NAV_ICON,
             "Шаг назад",
             "Туда, где были до этого (Alt+←, боковая кнопка мыши)",
@@ -1585,9 +1612,9 @@ impl EditorUi {
         if back.clicked() {
             self.nav_back();
         }
-        let forward = named_icon(
+        let forward = super::icons::button(
             ui,
-            Glyph::Forward,
+            "arrow-right",
             NAV_ICON,
             "Шаг вперёд",
             "Обратно, откуда вернулись «назад» (Alt+→)",
@@ -1651,15 +1678,7 @@ impl EditorUi {
                 {
                     self.screen_tool().set_live(true);
                     // Внизу сразу видна «Консоль».
-                    let ws = &WORKSPACES[self.workspace];
-                    if let Some(i) = ws
-                        .tabs(Side::Bottom)
-                        .iter()
-                        .position(|t| *t == Tab::Console)
-                    {
-                        self.tabs[self.workspace][Side::Bottom.index()] = i;
-                        self.bottom_closed[self.workspace] = false;
-                    }
+                    docks::show(&mut self.docks[self.workspace], Tab::Console);
                 }
             }
             PlayState::Edit => {
@@ -1733,39 +1752,64 @@ impl EditorUi {
         }
     }
 
-    /// Одна область: строка вкладок и открытая вкладка.
-    fn area(&mut self, ui: &mut Ui, ws: &Workspace, side: Side, info: &Info) {
-        let tabs = ws.tabs(side);
-        let badges: Vec<Option<usize>> = tabs
-            .iter()
-            .map(|t| self.tool(ws.name).and_then(|tool| tool.badge(*t)))
-            .collect();
-        let active = &mut self.tabs[self.workspace][side.index()];
-        if *active >= tabs.len() {
-            *active = 0;
+    /// Панели вокруг сцены (`egui_dock`, `ui/docks.rs`): вкладки можно таскать между
+    /// областями, края тянуть мышью, область свернуть стрелкой в её строке.
+    fn dock_area(&mut self, ui: &mut Ui, ws: &'static Workspace, info: &Info) {
+        let w = self.workspace;
+        let hide_right = self.tool(ws.name).is_some_and(|t| t.hides(Side::Right));
+        if !ws.right.is_empty() && docks::right_gone(&self.docks[w], ws) != hide_right {
+            // Правая область пропала или вернулась (текстовый режим «Интерфейса»):
+            // раскладка — заново по таблице.
+            let folded = docks::folded(&self.docks[w], ws.bottom[0]);
+            self.docks[w] = docks::initial(ws, folded, hide_right);
         }
-        let bottom = side == Side::Bottom;
-        let fold = bottom.then_some(self.bottom_closed[self.workspace]);
-        let (picked, strip) = tab_strip(ui, tabs, active, &badges, fold);
-        // Значки справа в строке вкладок — у вкладки с панелями свои.
-        let open = tabs.get(*active).copied();
-        if let (Some(tab), Some(tool)) = (open, self.tool_mut(ws.name)) {
-            tool.panel_header(ui, tab, strip);
-        }
-        let active = &mut self.tabs[self.workspace][side.index()];
-        let closed = &mut self.bottom_closed[self.workspace];
-        if let Some(i) = picked {
-            // Внизу щелчок по открытой вкладке сворачивает область, по любой — разворачивает.
-            if bottom {
-                *closed = !*closed && i == *active;
+        let mut dock = std::mem::replace(&mut self.docks[w], egui_dock::DockState::new(Vec::new()));
+        docks::tidy(&mut dock);
+        let active = docks::active(&dock);
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            let style = docks::style(ui.style());
+            let mut panes = docks::Panes {
+                ed: self,
+                ws,
+                info,
+                active,
+                clicked: None,
+            };
+            egui_dock::DockArea::new(&mut dock)
+                .id(Id::unique(("editor-dock", ws.name)))
+                .style(style)
+                .show_close_buttons(false)
+                .show_leaf_close_all_buttons(false)
+                .show_leaf_collapse_buttons(false)
+                .hidable_tab_bars(true)
+                .show_inside(ui, &mut panes);
+            if let Some((tab, was_active)) = panes.clicked {
+                docks::clicked(&mut dock, tab, was_active);
             }
-            *active = i;
-        }
-        if bottom && self.bottom_closed[self.workspace] {
-            return;
-        }
-        let tab = tabs[self.tabs[self.workspace][side.index()]];
-        Frame::NONE.inner_margin(PAD_PANEL).show(ui, |ui| {
+            if docks::fit_new(&mut dock) {
+                ui.ctx().request_repaint();
+            }
+            // Кнопки вкладки с панелями («Интерфейс»: «Открыть», «Создать»…) — у правого
+            // края строки вкладок её области.
+            if let Some(tool) = self.tool_mut(ws.name) {
+                for (_, leaf) in dock.iter_leaves() {
+                    let Some(docks::Pane::Tab(tab)) = leaf.tabs.get(leaf.active.0).copied() else {
+                        continue;
+                    };
+                    let r = leaf.rect;
+                    let strip = Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + TAB_HEIGHT));
+                    if !leaf.tab_bar_hidden && strip.width() > 0.0 {
+                        tool.panel_header(ui, tab, strip);
+                    }
+                }
+            }
+        });
+        self.docks[w] = dock;
+    }
+
+    /// Содержимое вкладки панели `tab`.
+    fn tab_body(&mut self, ui: &mut Ui, ws: &Workspace, tab: Tab, info: &Info) {
+        Frame::NONE.show(ui, |ui| {
             // Свои вкладки вкладки с панелями («Интерфейс») — у неё.
             if let Some(tool) = self.tool_mut(ws.name)
                 && tool.panel(ui, tab)
@@ -1800,7 +1844,7 @@ impl EditorUi {
                 _ => {}
             }
             egui::ScrollArea::vertical()
-                .id_salt(("area", self.workspace, side.index()))
+                .id_salt(("area", self.workspace, tab.label()))
                 .auto_shrink(false)
                 .stick_to_bottom(tab == Tab::Console)
                 .show(ui, |ui| match tab {
@@ -1858,132 +1902,19 @@ enum Drop {
 /// Лупа поиска.
 fn paint_search(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-    let p = ui.painter();
-    let c = r.center() + vec2(-1.5, -1.5);
-    p.circle_stroke(c, 4.5, Stroke::new(1.3, MUTED));
-    p.line_segment(
-        [c + vec2(3.2, 3.2), c + vec2(6.5, 6.5)],
-        Stroke::new(1.5, MUTED),
-    );
+    super::icons::paint_sized(ui.painter(), r.center(), 13.0, "search", MUTED);
 }
 
 /// Глаз: открытый — предмет виден, перечёркнутый — скрыт в редакторе.
 pub(crate) fn paint_eye(p: &egui::Painter, c: Pos2, open: bool, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    let arc = |sign: f32| {
-        (0..=12).map(move |i| {
-            let t = std::f32::consts::PI * i as f32 / 12.0;
-            c + vec2(-7.0 * sign * t.cos(), -4.0 * sign * t.sin())
-        })
-    };
-    let pts: Vec<Pos2> = arc(1.0).chain(arc(-1.0)).collect();
-    p.add(egui::Shape::closed_line(pts, s));
-    p.circle_filled(c, 1.8, color);
-    if !open {
-        p.line_segment([c + vec2(-7.0, 5.0), c + vec2(7.0, -5.0)], s);
-    }
+    let name = if open { "eye" } else { "eye-off" };
+    super::icons::paint_sized(p, c, 14.0, name, color);
 }
 
 /// Замок: закрытый — предмет закреплён, открытый — дужка приподнята.
 pub(crate) fn paint_lock(p: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    let body = Rect::from_center_size(c + vec2(0.0, 2.5), vec2(10.0, 7.0));
-    p.rect_stroke(body, 1, s, egui::StrokeKind::Middle);
-    let lift = if closed { 0.0 } else { 2.5 };
-    let top = body.top() - 4.5 - lift;
-    let (l, r) = (body.left() + 2.0, body.right() - 2.0);
-    p.line_segment([pos2(l, body.top()), pos2(l, top)], s);
-    p.line_segment([pos2(l, top), pos2(r, top)], s);
-    p.line_segment([pos2(r, top), pos2(r, body.top() - lift)], s);
-}
-
-/// Строка вкладок наверху области; возвращает вкладку, по которой щёлкнули, и саму строку. `badges` —
-/// число у вкладки (сколько проблем). `fold` — область сворачивается: `Some(свёрнута)`,
-/// справа стрелка.
-fn tab_strip(
-    ui: &mut Ui,
-    tabs: &[Tab],
-    active: &usize,
-    badges: &[Option<usize>],
-    fold: Option<bool>,
-) -> (Option<usize>, Rect) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
-    ui.painter().hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, BORDER),
-    );
-    let mut clicked = None;
-    let mut x = rect.left() + 6.0;
-    for (i, tab) in tabs.iter().enumerate() {
-        let font = FontId::proportional(FONT_BODY);
-        let badge = badges.get(i).copied().flatten();
-        let text = match badge {
-            Some(n) if n > 0 => format!("{} · {n}", tab.label()),
-            _ => tab.label().to_owned(),
-        };
-        let width = ui
-            .painter()
-            .layout_no_wrap(text.clone(), font.clone(), TEXT)
-            .size()
-            .x
-            + 20.0;
-        let r = Rect::from_min_size(pos2(x, rect.top()), vec2(width, TAB_HEIGHT));
-        let response = ui.interact(r, ui.scope_id().with(("tab", i)), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, true, tab.label()));
-        let on = i == *active && fold != Some(true);
-        if response.clicked() {
-            clicked = Some(i);
-        }
-        if response.hovered() && !on {
-            ui.painter()
-                .rect_filled(r.shrink2(vec2(0.0, 4.0)), 6, HOVER);
-        }
-        let color = if on {
-            Color32::WHITE
-        } else if badge.is_some_and(|n| n > 0) {
-            WARN
-        } else {
-            MUTED
-        };
-        ui.painter()
-            .text(r.center(), Align2::CENTER_CENTER, text, font, color);
-        if on {
-            let line = Rect::from_min_max(
-                pos2(r.left() + 8.0, r.bottom() - 2.0),
-                pos2(r.right() - 8.0, r.bottom()),
-            );
-            ui.painter().rect_filled(line, 1, ACCENT);
-        }
-        x += width + 2.0;
-    }
-    if let Some(closed) = fold {
-        let r = Rect::from_min_size(
-            pos2(rect.right() - TAB_HEIGHT - 4.0, rect.top()),
-            vec2(TAB_HEIGHT, TAB_HEIGHT),
-        );
-        let response = ui
-            .interact(r, ui.scope_id().with("fold"), Sense::click())
-            .on_hover_text(if closed {
-                "Развернуть"
-            } else {
-                "Свернуть"
-            });
-        if response.hovered() {
-            ui.painter().rect_filled(r.shrink(4.0), 6, HOVER);
-        }
-        // Стрелка вверх — развернуть, вниз — свернуть.
-        let c = r.center();
-        let d = if closed { -2.0 } else { 2.0 };
-        ui.painter().line(
-            vec![c + vec2(-4.0, -d), c + vec2(0.0, d), c + vec2(4.0, -d)],
-            Stroke::new(1.3, TEXT_DIM),
-        );
-        if response.clicked() {
-            clicked = Some(*active);
-        }
-    }
-    (clicked, rect)
+    let name = if closed { "lock" } else { "lock-open" };
+    super::icons::paint_sized(p, c, 14.0, name, color);
 }
 
 /// Карточка с заголовком; щелчок по заголовку сворачивает её (запоминается по названию).
@@ -2052,18 +1983,7 @@ fn reset_button(ui: &mut Ui) -> Response {
     } else {
         MUTED
     };
-    let c = r.center();
-    let s = Stroke::new(1.3, color);
-    let pts: Vec<Pos2> = (0..=16)
-        .map(|k| {
-            let t = 0.6 + k as f32 * 0.32;
-            c + vec2(t.cos(), t.sin()) * 5.0
-        })
-        .collect();
-    let tip = pts[0];
-    ui.painter().add(egui::Shape::line(pts, s));
-    ui.painter().line_segment([tip, tip + vec2(3.0, -1.0)], s);
-    ui.painter().line_segment([tip, tip + vec2(-0.5, -3.2)], s);
+    super::icons::paint_sized(ui.painter(), r.center(), 13.0, "rotate-ccw", color);
     resp.on_hover_text("Вернуть обычное значение")
 }
 
@@ -2558,88 +2478,19 @@ enum Icon {
 }
 
 fn paint_icon(painter: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    match icon {
-        Icon::Play => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    c + vec2(-4.0, -5.0),
-                    c + vec2(5.0, 0.0),
-                    c + vec2(-4.0, 5.0),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Pause => {
-            painter.rect_filled(
-                Rect::from_center_size(c + vec2(-2.5, 0.0), vec2(3.0, 10.0)),
-                1,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_center_size(c + vec2(2.5, 0.0), vec2(3.0, 10.0)),
-                1,
-                color,
-            );
-        }
-        Icon::Stop => {
-            painter.rect_filled(Rect::from_center_size(c, vec2(9.0, 9.0)), 2, color);
-        }
-        Icon::Minimize => {
-            painter.hline((c.x - 5.0)..=(c.x + 5.0), c.y, s);
-        }
-        Icon::Maximize => {
-            painter.rect_stroke(
-                Rect::from_center_size(c, vec2(10.0, 10.0)),
-                1,
-                s,
-                egui::StrokeKind::Inside,
-            );
-        }
-        Icon::Restore => {
-            painter.rect_stroke(
-                Rect::from_center_size(c + vec2(-1.5, 1.5), vec2(8.0, 8.0)),
-                1,
-                s,
-                egui::StrokeKind::Inside,
-            );
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-3.0, -2.5),
-                    c + vec2(-3.0, -5.0),
-                    c + vec2(5.0, -5.0),
-                    c + vec2(5.0, 3.0),
-                    c + vec2(2.5, 3.0),
-                ],
-                s,
-            ));
-        }
-        Icon::Close => {
-            painter.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], s);
-            painter.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], s);
-        }
-        Icon::ChevronRight => {
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-2.0, -4.0),
-                    c + vec2(2.0, 0.0),
-                    c + vec2(-2.0, 4.0),
-                ],
-                s,
-            ));
-        }
-        Icon::ChevronDown => {
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-4.0, -2.0),
-                    c + vec2(0.0, 2.0),
-                    c + vec2(4.0, -2.0),
-                ],
-                s,
-            ));
-        }
-    }
+    // Значки Lucide (И.14в, `icons.rs`), а не рисунки кодом.
+    let (name, size) = match icon {
+        Icon::Play => ("play", 14.0),
+        Icon::Pause => ("pause", 14.0),
+        Icon::Stop => ("square", 13.0),
+        Icon::Minimize => ("minus", 14.0),
+        Icon::Maximize => ("square", 12.0),
+        Icon::Restore => ("copy", 12.0),
+        Icon::Close => ("x", 14.0),
+        Icon::ChevronRight => ("chevron-right", 12.0),
+        Icon::ChevronDown => ("chevron-down", 12.0),
+    };
+    super::icons::paint_sized(painter, c, size, name, color);
 }
 
 /// Кнопка со значком и подписью; `primary` — залитая цветом акцента.
@@ -2934,7 +2785,7 @@ mod tests {
             time_scale: 1.0,
             simulating: false,
             shape: None,
-            shape_in_assets: false,
+            shapes_side: false,
             controls: None,
             debug: None,
         }
@@ -2977,6 +2828,34 @@ mod tests {
         }
     }
 
+    /// Ссылка на скрипт из любой вкладки ведёт в «Логику», во «Текст скрипта» (решение
+    /// Романа 2026-12-06: редакторы — во вкладках по делу, «Ассеты» — только файлы).
+    #[test]
+    fn script_links_open_in_logic() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        ui.open_workspace(ASSETS_WORKSPACE);
+        let lw = WORKSPACES
+            .iter()
+            .position(|w| w.name == LOGIC_WORKSPACE)
+            .unwrap();
+        // Низ «Логики» свёрнут: скрипт его развернёт.
+        let at = ui.docks[lw]
+            .find_tab(&docks::Pane::Tab(Tab::ScriptText))
+            .unwrap();
+        docks::fold(ui.docks[lw].main_surface_mut(), at.node, true);
+        assert!(!docks::shown(&ui.docks[lw], Tab::ScriptText));
+        let script = root.join("scenes/scripts/coin.luau");
+        ui.handle_requests_for_test(vec![Request::Go(Link::file(script.clone()))]);
+        assert_eq!(ui.workspace_name(), LOGIC_WORKSPACE);
+        assert_eq!(ui.code.as_ref().map(|c| c.path.clone()), Some(script));
+        assert!(ui.script_shown(), "вкладка «Текст скрипта» видна");
+        // Модель — во «Формы» (через действие, модель открывает сам редактор).
+        let model = root.join("scenes/3d/models/завод/стеллаж.rshape");
+        ui.handle_requests_for_test(vec![Request::Go(Link::file(model.clone()))]);
+        assert_eq!(ui.take_actions(), vec![Action::OpenShape(model)]);
+    }
+
     /// Все пространства раскладываются без окна, сцена остаётся посередине.
     #[test]
     fn every_workspace_lays_out() {
@@ -2994,9 +2873,10 @@ mod tests {
             if space.name == ASSETS_WORKSPACE
                 || space.name == STORY_WORKSPACE
                 || space.name == DATA_WORKSPACE
+                || space.name == SHAPES_WORKSPACE
             {
-                // Во «Ассетах» без открытого ассета — проводник вместо сцены, в «Сюжете» —
-                // заметки сюжета (Сю.2).
+                // Во «Ассетах» — проводник вместо сцены, в «Сюжете» — заметки сюжета
+                // (Сю.2), в «Формах» без модели — список моделей.
                 assert!(ui.viewport().is_none() && ui.scene_hidden());
                 continue;
             }
@@ -3084,13 +2964,13 @@ mod tests {
         }
         frame(&ctx, &mut ui, &shape_info, vec![esc]);
         assert!(ui.take_actions().is_empty());
-        // «Играть» из «Ассетов» с открытой моделью — переход в «Мир».
-        ui.open_workspace(ASSETS_WORKSPACE);
-        assert!(ui.in_assets());
+        // «Играть» из «Форм» с открытой моделью — переход в «Мир».
+        ui.open_workspace(SHAPES_WORKSPACE);
+        assert!(ui.in_shapes());
         let f5 = key(egui::Key::F5, egui::Modifiers::NONE);
         frame(&ctx, &mut ui, &shape_info, vec![f5]);
         assert_eq!(ui.take_actions(), vec![Action::Play]);
-        assert!(!ui.in_assets());
+        assert!(!ui.in_shapes());
     }
 
     /// Все подписи кадра (accesskit): по ним видно, что показала панель.
@@ -3111,6 +2991,170 @@ mod tests {
             .iter()
             .filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned))
             .collect()
+    }
+
+    /// Середина вкладки панели с подписью `label` (по дереву accesskit).
+    fn tab_center(ctx: &egui::Context, ui_state: &mut EditorUi, info: &Info, label: &str) -> Pos2 {
+        ctx.enable_accesskit();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| ui_state.draw(ui, info));
+        out.textures_delta.clear();
+        let update = out.platform_output.accesskit_update.unwrap();
+        let b = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == egui::accesskit::Role::Tab && n.label() == Some(label))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("нет вкладки «{label}»"));
+        pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    }
+
+    /// Панели на `egui_dock`: щелчок по вкладке внизу открывает её, по открытой —
+    /// сворачивает область до строки вкладок и обратно, как прежние панели.
+    #[test]
+    fn bottom_tabs_open_and_fold_by_click() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let info = info(Some(&file), PlayState::Edit);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let w = ui.workspace;
+        assert!(!docks::shown(&ui.docks[w], Tab::Console));
+        let click = |at: Pos2| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let at = tab_center(&ctx, &mut ui, &info, "Консоль");
+        frame(&ctx, &mut ui, &info, click(at));
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert!(docks::shown(&ui.docks[w], Tab::Console), "открыта");
+        let at = tab_center(&ctx, &mut ui, &info, "Консоль");
+        frame(&ctx, &mut ui, &info, click(at));
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert!(docks::folded(&ui.docks[w], Tab::Console), "свёрнута");
+        let tall = ui.viewport().unwrap().height();
+        let at = tab_center(&ctx, &mut ui, &info, "Консоль");
+        frame(&ctx, &mut ui, &info, click(at));
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert!(docks::shown(&ui.docks[w], Tab::Console), "развёрнута");
+        assert!(
+            ui.viewport().unwrap().height() < tall - 100.0,
+            "сцена стала ниже"
+        );
+    }
+
+    /// Вкладку тащат мышью в другую область: «Консоль» снизу — в строку вкладок слева.
+    #[test]
+    fn tab_moves_to_another_area_by_drag() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let info = info(Some(&file), PlayState::Edit);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let w = ui.workspace;
+        let leaf_of =
+            |ui: &EditorUi, tab: Tab| ui.docks[w].find_tab(&docks::Pane::Tab(tab)).unwrap().node;
+        assert_ne!(leaf_of(&ui, Tab::Console), leaf_of(&ui, Tab::Hierarchy));
+        let from = tab_center(&ctx, &mut ui, &info, "Консоль");
+        let to = tab_center(&ctx, &mut ui, &info, "Иерархия") + vec2(60.0, 0.0);
+        let press = |at: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Время идёт: перетаскивание egui начинается не в тот же миг, что нажатие.
+        let mut t = 0.0;
+        let mut step = |ui: &mut EditorUi, events: Vec<egui::Event>| {
+            t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &info));
+            out.textures_delta.clear();
+        };
+        step(&mut ui, vec![egui::Event::PointerMoved(from)]);
+        step(&mut ui, vec![press(from, true)]);
+        for k in 1..=20 {
+            let at = from + (to - from) * (k as f32 / 20.0);
+            step(&mut ui, vec![egui::Event::PointerMoved(at)]);
+        }
+        step(&mut ui, vec![press(to, false)]);
+        step(&mut ui, Vec::new());
+        assert_eq!(leaf_of(&ui, Tab::Console), leaf_of(&ui, Tab::Hierarchy));
+    }
+
+    /// Роман (2026-12-06): панель, брошенная у края сцены, выходила в полэкрана. Теперь
+    /// она встаёт прежней ширины — справа 320 точек.
+    #[test]
+    fn panel_dropped_by_the_scene_keeps_its_width() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let info = info(Some(&file), PlayState::Edit);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let w = ui.workspace;
+        let from = tab_center(&ctx, &mut ui, &info, "Консоль");
+        let scene = ui.viewport().unwrap();
+        // Кнопка «вправо» в знаке посередине сцены (`OverlayType::Widgets`): кнопка до
+        // 100 точек, между кнопками отступ значков.
+        let to = scene.center() + vec2(100.0 + ctx.global_style().spacing.icon_spacing, 0.0);
+        let press = |at: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut t = 0.0;
+        let mut step = |ui: &mut EditorUi, events: Vec<egui::Event>| {
+            t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &info));
+            out.textures_delta.clear();
+        };
+        step(&mut ui, vec![egui::Event::PointerMoved(from)]);
+        step(&mut ui, vec![press(from, true)]);
+        for k in 1..=20 {
+            let at = from + (to - from) * (k as f32 / 20.0);
+            step(&mut ui, vec![egui::Event::PointerMoved(at)]);
+        }
+        step(&mut ui, vec![press(to, false)]);
+        for _ in 0..3 {
+            step(&mut ui, Vec::new());
+        }
+        let path = ui.docks[w]
+            .find_tab(&docks::Pane::Tab(Tab::Console))
+            .unwrap();
+        let leaf = ui.docks[w].main_surface()[path.node].get_leaf().unwrap();
+        let width = leaf.rect.width();
+        assert!(
+            (width - RIGHT_WIDTH).abs() < 30.0,
+            "ширина панели {width}, а не {RIGHT_WIDTH}"
+        );
     }
 
     /// Роман (2026-12-01): с открытым 3D-уровнем «Интерфейс» показывал уровень и писал
@@ -3168,7 +3212,7 @@ mod tests {
     /// Переход «Мир» → «Ассеты» с открытым уровнем 3D: в кадр переключения уровень ещё
     /// не убран (модели меняются местами после кадра), и окно уровня мелькало.
     #[test]
-    fn switch_to_assets_does_not_flash_level() {
+    fn switch_to_shapes_does_not_flash_level() {
         let ctx = new_ctx();
         let mut ui = EditorUi::new(None);
         let mut level = info(None, PlayState::Edit);
@@ -3194,15 +3238,15 @@ mod tests {
         ui.open_workspace("Мир");
         frame(&ctx, &mut ui, &level, Vec::new());
         assert!(ui.viewport().is_some(), "в «Мире» уровень на месте");
-        ui.open_workspace(ASSETS_WORKSPACE);
+        ui.open_workspace(SHAPES_WORKSPACE);
         frame(&ctx, &mut ui, &level, Vec::new());
         assert!(
             ui.viewport().is_none() && ui.scene_hidden(),
             "уровень мелькнул"
         );
-        // Следующий кадр: уровень отложен, во «Ассетах» проводник.
+        // Следующий кадр: уровень отложен, в «Формах» без модели — список моделей.
         let mut files = info(None, PlayState::Edit);
-        files.shape_in_assets = true;
+        files.shapes_side = true;
         frame(&ctx, &mut ui, &files, Vec::new());
         assert!(ui.viewport().is_none() && ui.scene_hidden());
     }
@@ -4330,26 +4374,28 @@ mod tests {
                 .unwrap()
                 .shape,
         );
+        let at = |name: &str| WORKSPACES.iter().position(|w| w.name == name).unwrap();
         for (ws, play, menu, shape) in [
             (START_WORKSPACE, PlayState::Edit, false, false),
             (START_WORKSPACE, PlayState::Playing, false, false),
-            (1, PlayState::Edit, false, false),
-            (0, PlayState::Edit, false, false),
+            (at(DATA_WORKSPACE), PlayState::Edit, false, false),
+            (at(ASSETS_WORKSPACE), PlayState::Edit, false, false),
+            (at(STORY_WORKSPACE), PlayState::Edit, false, false),
             // «Сюжет» ещё дважды: задание и персонаж (вид заметок, Сю.2).
-            (0, PlayState::Paused, false, false),
-            (0, PlayState::Playing, false, false),
-            (3, PlayState::Edit, false, false),
-            (5, PlayState::Edit, false, false),
+            (at(STORY_WORKSPACE), PlayState::Paused, false, false),
+            (at(STORY_WORKSPACE), PlayState::Playing, false, false),
+            (at(LOGIC_WORKSPACE), PlayState::Edit, false, false),
+            (at(UI_WORKSPACE), PlayState::Edit, false, false),
             // Пауза в «Мире» снимается с профайлером внизу: широкая панель, много колонок.
             (START_WORKSPACE, PlayState::Paused, false, false),
             (START_WORKSPACE, PlayState::Edit, true, false),
-            (START_WORKSPACE, PlayState::Edit, false, true),
+            (at(SHAPES_WORKSPACE), PlayState::Edit, false, true),
         ] {
             ui.world.shape_selected = vec![3, 0];
             // «Формы» — с ручками размера по осям у выбранной части (М.4г).
             ui.world.gizmo_mode = GizmoMode::Size;
             if play == PlayState::Paused {
-                ui.tabs[ws][Side::Bottom.index()] = 2;
+                docks::show(&mut ui.docks[ws], Tab::Profiler);
             }
             // Пауза — заодно режим «Физика» со сводкой, игра — «Контуры» с метками.
             ui.world.ov.mode = match play {
@@ -4383,7 +4429,7 @@ mod tests {
             } else {
                 Vec::new()
             };
-            if ws == 1 {
+            if WORKSPACES[ws].name == ASSETS_WORKSPACE {
                 // Проводник «Ассетов» (Э.1): модели цеха плитками с миниатюрами, выбран
                 // конвейер — справа его крупная миниатюра и в какой сцене он используется.
                 let dir = root.join("scenes/3d/models/завод");
@@ -4391,7 +4437,7 @@ mod tests {
                 ui.explorer.view = super::super::explorer::ViewKind::Tiles;
                 ui.explorer.selected = vec![dir.join("конвейер.rshape")];
             }
-            if ws == 0 {
+            if WORKSPACES[ws].name == STORY_WORKSPACE {
                 use crate::editor::story_ui::Item;
                 ui.story.sync(Some(&root));
                 let item = match play {
@@ -4404,7 +4450,7 @@ mod tests {
                     ui.story.preview_play("kuznec.privet");
                 }
             }
-            if ws == 5 {
+            if WORKSPACES[ws].name == "Сборка" {
                 // Сборка: профайлер справа; и он же внизу «Мира» в отдельной картинке ниже.
                 ui.frames = (0..FRAME_HISTORY)
                     .map(|i| 3.0 + (i as f32 * 0.21).sin() + if i % 37 == 0 { 3.5 } else { 0.0 })
@@ -4437,12 +4483,14 @@ mod tests {
                     scene: false,
                     root: std::path::Path::new("."),
                 });
+                info.shapes_side = true;
             }
             let mut out = None;
             // Ассетам дать время: миниатюры снимаются в своём потоке.
-            let frames: u32 = if ws == 1 { 40 } else { 12 };
+            let assets = WORKSPACES[ws].name == ASSETS_WORKSPACE;
+            let frames: u32 = if assets { 40 } else { 12 };
             for frame in 0..frames {
-                if ws == 1 {
+                if assets {
                     std::thread::sleep(std::time::Duration::from_millis(250));
                 }
                 let mut events = Vec::new();
@@ -4566,7 +4614,7 @@ mod tests {
             let menu = if menu { "-меню" } else { "" };
             let name = if shape {
                 "Формы-стеллаж.png".to_owned()
-            } else if ws == 0 {
+            } else if WORKSPACES[ws].name == STORY_WORKSPACE {
                 let what = match play {
                     PlayState::Edit => "диалог",
                     PlayState::Paused => "задание",

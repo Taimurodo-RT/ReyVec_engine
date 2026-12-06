@@ -1009,9 +1009,16 @@ fn engine_shelf_is_read_only_and_drag_copies() {
     let s = ex.shelf.clone().unwrap();
     let font = s.join("assets/fonts/main.ttf");
     let mut time = 0.0;
+    let root = ex.project.clone().unwrap();
     ex.go(s.join("assets/fonts"));
     frame(&ctx, &mut ex, &mut time, vec![]);
     assert_eq!(ex.dir_title(), "fonts");
+    // Перешли в «Движок»: он раскрыт, «Проект» свёрнут — и наоборот.
+    assert!(ex.open.contains(&s) && ex.open.contains(&s.join("assets")));
+    assert!(!ex.open.contains(&root), "«Проект» свернулся");
+    ex.go(root.join("scenes"));
+    assert!(ex.open.contains(&root) && !ex.open.contains(&s));
+    ex.go(s.join("assets/fonts"));
     ex.go(s.clone());
     assert_eq!(ex.dir_title(), "Движок");
     let busy = Busy::default();
@@ -1045,4 +1052,168 @@ fn explorer_glyphs_are_lucide_icons() {
     for n in ["chevron-down", "chevron-right", "folder-lock"] {
         assert!(reyvec_icons::has(n), "{n}");
     }
+}
+
+/// Дв.5: «Сделать копию в проекте» кладёт файл «Движка» в папку своего вида и переводит
+/// ссылки `engine:/` на копию; «Вернуть базовый» — обратно; оба шага отменяются Ctrl+Z.
+#[test]
+fn engine_file_copies_into_project_and_back() {
+    let t = project(&[
+        (
+            "ui/main.rui",
+            "screen Main {\n  Text(\"А\").font(\"engine:/fonts/a.ttf\")\n}\n",
+        ),
+        (
+            "scenes/room.rscene",
+            "(font: \"engine:/fonts/a.ttf\", other: \"x\")",
+        ),
+    ]);
+    let shelf = project(&[("fonts/a.ttf", "шрифт")]);
+    pf::set_test_shelf(Some(shelf.0.clone()));
+    let mut ex = Explorer::new(Some(&t.0));
+    ex.shelf = Some(pf::normalize(&shelf.0));
+    let root = ex.project.clone().unwrap();
+    let base = pf::normalize(&shelf.0.join("fonts/a.ttf"));
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let copy = root.join("assets/fonts/a.ttf");
+
+    ex.copy_from_base(&base);
+    assert!(copy.is_file() && base.is_file());
+    assert!(
+        read("ui/main.rui").contains("\"../assets/fonts/a.ttf\""),
+        "{}",
+        read("ui/main.rui")
+    );
+    assert_eq!(
+        read("scenes/room.rscene"),
+        "(font: \"../assets/fonts/a.ttf\", other: \"x\")"
+    );
+    assert_eq!(pf::base_of(&copy), Some(base.clone()));
+
+    ex.undo();
+    assert!(!copy.exists());
+    assert!(read("ui/main.rui").contains("\"engine:/fonts/a.ttf\""));
+    ex.redo();
+    assert!(copy.is_file());
+    assert!(read("scenes/room.rscene").contains("../assets/fonts/a.ttf"));
+
+    ex.back_to_base(&copy);
+    assert!(!copy.exists(), "копия в корзине");
+    assert_eq!(
+        read("scenes/room.rscene"),
+        "(font: \"engine:/fonts/a.ttf\", other: \"x\")"
+    );
+    assert!(read("ui/main.rui").contains("\"engine:/fonts/a.ttf\""));
+    ex.undo();
+    assert!(copy.is_file());
+    assert!(read("ui/main.rui").contains("\"../assets/fonts/a.ttf\""));
+    pf::set_test_shelf(None);
+}
+
+/// А.10: «Что использует» и копия в другой проект со всеми зависимостями по цепочке;
+/// чужое не перезаписывается, файлы «Движка» не копируются.
+#[test]
+fn copy_to_other_project_takes_dependencies() {
+    let t = project(&[
+        ("project.ron", "()"),
+        (
+            "scenes/room.rscene",
+            "(img: \"../assets/pictures/box.png\", script: \"scripts/door.luau\", font: \"engine:/fonts/a.ttf\")",
+        ),
+        ("scenes/scripts/door.luau", "-- \"../../ui/hud.rui\"\n"),
+        (
+            "ui/hud.rui",
+            "screen Hud { Image(\"../assets/pictures/icon.png\") }",
+        ),
+        ("assets/pictures/box.png", "box"),
+        ("assets/pictures/icon.png", "icon"),
+        ("assets/pictures/unused.png", "x"),
+    ]);
+    let other = project(&[
+        ("project.ron", "()"),
+        ("assets/pictures/icon.png", "icon"),
+        ("assets/pictures/box.png", "другой"),
+    ]);
+    let shelf = project(&[("fonts/a.ttf", "шрифт")]);
+    pf::set_test_shelf(Some(shelf.0.clone()));
+    let mut ex = Explorer::new(Some(&t.0));
+    let root = ex.project.clone().unwrap();
+    let room = root.join("scenes/room.rscene");
+    let uses = migrate::uses_of(&root, &room);
+    assert_eq!(uses.len(), 3, "{uses:?}");
+
+    let plan = migrate::plan(&root, std::slice::from_ref(&room), &other.0).unwrap();
+    let rel: Vec<String> = plan
+        .copy
+        .iter()
+        .map(|(f, _)| {
+            f.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        rel,
+        [
+            "scenes/room.rscene",
+            "scenes/scripts/door.luau",
+            "ui/hud.rui"
+        ]
+    );
+    assert_eq!(plan.same, 1, "icon.png уже есть такой же");
+    assert_eq!(plan.clash, ["assets/pictures/box.png"]);
+    assert_eq!(plan.engine, 1);
+    assert!(
+        migrate::plan(&root, std::slice::from_ref(&room), &root).is_err(),
+        "тот же проект"
+    );
+    assert_eq!(migrate::run(&plan), Ok(3));
+    assert!(other.0.join("scenes/scripts/door.luau").is_file());
+    assert_eq!(
+        std::fs::read_to_string(other.0.join("assets/pictures/box.png")).unwrap(),
+        "другой"
+    );
+    assert!(!other.0.join("assets/pictures/unused.png").exists());
+
+    ex.selected = vec![room];
+    ex.ask_migrate();
+    assert!(ex.migrating.is_some());
+    pf::set_test_shelf(None);
+}
+
+/// А.12: «Здоровье проекта» находит одинаковые файлы, тяжёлые и неиспользуемые; сведение
+/// одинаковых переводит ссылки на оставшийся и отменяется одним Ctrl+Z.
+#[test]
+fn project_health_finds_same_and_unused_files() {
+    let t = project(&[
+        ("scenes/one.rscene", "(img: \"../assets/pictures/x.png\")"),
+        ("scenes/two.rscene", "(img: \"../assets/pictures/y.png\")"),
+        ("assets/pictures/x.png", "одна и та же картинка"),
+        ("assets/pictures/y.png", "одна и та же картинка"),
+        ("assets/sounds/lost.wav", "звук, который никто не зовёт"),
+    ]);
+    let mut ex = Explorer::new(Some(&t.0));
+    let root = ex.project.clone().unwrap();
+    let index = crate::editor::refs::Index::build(&root);
+    let r = health::scan(&root, &index);
+    assert_eq!(r.same.len(), 1, "{:?}", r.same);
+    let names: Vec<String> = r.same[0].iter().map(|e| pf::file_name(&e.path)).collect();
+    assert_eq!(names, ["x.png", "y.png"]);
+    let unused: Vec<String> = r.unused.iter().map(|e| pf::file_name(&e.path)).collect();
+    assert_eq!(unused, ["lost.wav"]);
+    assert_eq!(pf::file_name(&r.heavy[0].path), "lost.wav");
+
+    let keep = r.same[0][0].path.clone();
+    let dup = r.same[0][1].path.clone();
+    let done = pf::merge_same(&root, &keep, std::slice::from_ref(&dup)).unwrap();
+    ex.did(done);
+    let two = || std::fs::read_to_string(root.join("scenes/two.rscene")).unwrap();
+    assert_eq!(two(), "(img: \"../assets/pictures/x.png\")");
+    assert!(!dup.exists());
+    ex.undo();
+    assert!(dup.is_file());
+    assert_eq!(two(), "(img: \"../assets/pictures/y.png\")");
+    ex.open_health();
+    assert!(ex.health.is_some());
 }

@@ -16,8 +16,9 @@ use super::theme::*;
 /// Скрипт проекта: путь и текст.
 pub(super) type Script = (PathBuf, String);
 
-/// Папки, где скриптов не бывает (сборка, история, сам сюжет).
-const SKIP: [&str; 5] = ["target", ".git", "story", "node_modules", ".cargo"];
+/// Папки, где скриптов проекта не бывает (сборка, сам сюжет). Папки с точкой в начале
+/// (`.git`, `.backups` с резервными копиями) пропускаются все: копия скрипта — не скрипт.
+const SKIP: [&str; 3] = ["target", "story", "node_modules"];
 
 /// Все `.luau` проекта (не глубже 6 папок).
 pub(super) fn project_scripts(project: &Path) -> Vec<Script> {
@@ -30,7 +31,9 @@ pub(super) fn project_scripts(project: &Path) -> Vec<Script> {
         for p in entries {
             if p.is_dir() {
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-                if depth < 6 && name.is_some_and(|n| !SKIP.contains(&n.as_str())) {
+                if depth < 6
+                    && name.is_some_and(|n| !n.starts_with('.') && !SKIP.contains(&n.as_str()))
+                {
                     walk(&p, depth + 1, out);
                 }
             } else if p.extension().is_some_and(|e| e == "luau")
@@ -313,6 +316,26 @@ mod tests {
         assert!(hits.iter().any(|h| matches!(h.item, Item::Quest(_))));
         assert!(!search(&s, "ore").is_empty(), "перевод");
         assert!(search(&s, "р").is_empty(), "одна буква — не ищем");
+    }
+
+    /// Резервные копии (`.backups/<дата>/scenes/scripts/…`) — не скрипты проекта: иначе
+    /// на карте сюжета и в «Ссылках» каждый скрипт виден по нескольку раз.
+    #[test]
+    fn backups_are_not_scripts() {
+        let tmp = std::env::temp_dir().join(format!("reyvec-scripts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        for dir in ["scenes/scripts", ".backups/2026-12-06/scenes/scripts"] {
+            std::fs::create_dir_all(tmp.join(dir)).unwrap();
+            std::fs::write(
+                tmp.join(dir).join("kuznec.luau"),
+                "story.talk(\"kuznec.ruda\")",
+            )
+            .unwrap();
+        }
+        let scripts = project_scripts(&tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(scripts.len(), 1, "{scripts:?}");
+        assert!(scripts[0].0.ends_with("scenes/scripts/kuznec.luau"));
     }
 
     #[test]
