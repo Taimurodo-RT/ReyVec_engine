@@ -71,19 +71,11 @@ pub(crate) enum Side {
 impl Side {
     #[cfg(test)]
     pub(crate) const ALL: [Side; 3] = [Side::Left, Side::Right, Side::Bottom];
-
-    pub(crate) fn index(self) -> usize {
-        match self {
-            Side::Left => 0,
-            Side::Right => 1,
-            Side::Bottom => 2,
-        }
-    }
 }
 
 /// Рабочее пространство: вкладка верхней полосы, к какому этапу работы над игрой она
-/// относится, и вкладки трёх областей. Размеры областей у всех пространств одинаковые
-/// (токены в `theme.rs`), поэтому при переходе между вкладками панели не прыгают.
+/// относится, и вкладки трёх областей — с них начинается раскладка панелей (`ui/docks.rs`),
+/// дальше вкладки можно перетаскивать мышью.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Workspace {
     pub name: &'static str,
