@@ -3504,6 +3504,7 @@ dependencies = [
  "reyvec-app",
  "reyvec-data",
  "reyvec-gpu",
+ "reyvec-icons",
  "reyvec-scene",
  "reyvec-script",
  "reyvec-sdf",
@@ -3572,6 +3573,10 @@ dependencies = [
  "tracy-client",
  "tracy-client-sys",
 ]
+
+[[package]]
+name = "reyvec-icons"
+version = "0.1.0"
 
 [[package]]
 name = "reyvec-motif"

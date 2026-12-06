@@ -31,6 +31,8 @@ reyvec-app.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true
 reyvec-gpu.workspace = true
+# Значки редактора (И.14в): Lucide по имени, рисуются через SVG, а не кодом.
+reyvec-icons.workspace = true
 reyvec-scene.workspace = true
 reyvec-script.workspace = true
 reyvec-sdf.workspace = true

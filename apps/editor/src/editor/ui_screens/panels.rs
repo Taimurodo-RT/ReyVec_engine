@@ -88,7 +88,7 @@ impl UiScreens {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let add = named_icon(
                     ui,
-                    Glyph::Plus,
+                    "plus",
                     SMALL_ICON + 4.0,
                     "Добавить блок",
                     "Библиотека блоков и готовых наборов",
@@ -97,7 +97,7 @@ impl UiScreens {
                 open_lib = Some(add);
                 if named_icon(
                     ui,
-                    Glyph::Import,
+                    "import",
                     SMALL_ICON + 4.0,
                     "Импорт",
                     "Перенести файлы экранов из другого проекта",
@@ -119,7 +119,7 @@ impl UiScreens {
                 }
                 if named_icon(
                     ui,
-                    Glyph::NewFile,
+                    "file-plus",
                     SMALL_ICON + 4.0,
                     "Создать",
                     "Новый файл экрана с пустым экраном Main",
@@ -136,7 +136,7 @@ impl UiScreens {
                 }
                 if named_icon(
                     ui,
-                    Glyph::Folder,
+                    "folder-open",
                     SMALL_ICON + 4.0,
                     "Открыть",
                     "Файлы экранов (.rui) этого проекта и экраны в них",

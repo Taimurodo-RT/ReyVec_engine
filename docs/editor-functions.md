@@ -68,6 +68,7 @@
 | Несколько блоков (Shift+щелчок в дереве и на экране): выравнивание обоих, Ctrl+C / Ctrl+V в другой файл, не-блоки не вставляются, Delete одним шагом отмены; `.align` прижимает блок; расстояния с Alt; все размеры окна сразу | `shift_choice_skips_root_inner_and_button_text`, `align_words_and_distances`, `many_blocks_align_copy_and_paste_with_the_mouse`, `all_window_sizes_with_the_mouse` |
 | Режимы — значки; вкладки, которые не помещаются, узкие (первые буквы), видимая широкая и не залезает на значки | `narrow_tab_letters`, `mode_icons_and_narrow_tabs_with_the_mouse` |
 | Текстовый режим без правой панели; быстрые панели: квадратик цвета, Ctrl+щелчок по цвету и числу, «+» правит текст и файл, Esc закрывает | `values_under_the_cursor`, `quick_panels_in_text_mode_with_the_mouse` |
+| Значки из библиотеки Lucide: есть в наборе, рисуются один раз на размер, середина шестерёнки пустая | `icons_are_there_and_whole`, `search_by_name_then_words`, `icon_is_drawn_once_per_size` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |
