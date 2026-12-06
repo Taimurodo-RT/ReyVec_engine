@@ -250,6 +250,15 @@ impl UiScreens {
                     .color(MUTED),
             );
         }
+        // F2 — переименовать выбранный блок (двойной щелчок в дереве теперь «Фокус»).
+        if renaming.is_none()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::F2))
+            && let Some(p) = selected.as_ref()
+            && let Some(el) = screen.element(p)
+        {
+            *renaming = Some((p.clone(), el.id.clone().unwrap_or_default()));
+        }
         if let Some(root) = screen.root() {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut path = Vec::new();
