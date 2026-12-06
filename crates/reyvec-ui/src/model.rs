@@ -441,9 +441,13 @@ pub struct Screen {
     /// Пути данных, при перемене которых экран собирается заново: числа элементов
     /// списков у `for` и значения в условиях `if` (И.8а).
     pub deps: Vec<String>,
+    /// Размер и цвет букв, с которых начинается экран: у темы с базовыми стилями —
+    /// её `font` и `text` (И.14г), иначе обычные.
+    pub base_font: f32,
+    pub base_color: Color,
 }
 
-const KINDS: &[&str] = &[
+pub(crate) const KINDS: &[&str] = &[
     "Column",
     "Row",
     "Grid",
@@ -2436,14 +2440,34 @@ pub fn screen(
 ) -> Result<Screen, UiError> {
     // Повторы и условия (И.8а) раскрываются по данным игры до сборки.
     let expanded = crate::repeat::expand(&decl.children, data)?;
+    // Тема с базовыми стилями (И.14г) задаёт и буквы всего экрана: переменные `font`
+    // и `text`. Цвет и размер букв наследуются вниз, поэтому базовый стиль `Text` их не
+    // задаёт, иначе текст в кнопке или окне не взял бы их цвет. Старые темы (только
+    // переменные) экран не трогают.
+    let base = styles
+        .active
+        .and_then(|i| styles.themes.get(i))
+        .is_some_and(|t| !t.styles.is_empty());
+    let font = match vars.get("font") {
+        Some(Value::Number(n)) if base && *n > 0.0 => *n,
+        _ => DEFAULT_FONT,
+    };
+    let color = match vars.get("text") {
+        Some(Value::Color([r, g, b, a])) if base => {
+            let mut c = Color::from_srgb8(*r, *g, *b);
+            c.a = f32::from(*a) / 255.0;
+            c
+        }
+        _ => Color::WHITE,
+    };
     let root_ctx = Ctx {
         styles,
         screens,
         texts,
         lang,
         vars: vars.clone(),
-        font: DEFAULT_FONT,
-        color: Color::WHITE,
+        font,
+        color,
         states: 0,
         ancestors: Vec::new(),
     };
@@ -2460,8 +2484,8 @@ pub fn screen(
         kind: Kind::Stack,
         placement: initial,
         look: Look::default(),
-        font: DEFAULT_FONT,
-        color: Color::WHITE,
+        font: root_ctx.font,
+        color: root_ctx.color,
         children: Vec::new(),
         pos: decl.pos,
         type_name: decl.name.clone(),
@@ -2510,7 +2534,8 @@ pub fn screen(
             check_states(m, &root)?;
         }
     }
-    replay(&mut root, DEFAULT_FONT, Color::WHITE, 0, &Env::default())?;
+    let (base_font, base_color) = (root_ctx.font, root_ctx.color);
+    replay(&mut root, base_font, base_color, 0, &Env::default())?;
     let inner = Ctx {
         vars,
         font: root.font,
@@ -2530,6 +2555,8 @@ pub fn screen(
         kind: decl.kind,
         root,
         deps: expanded.deps,
+        base_font,
+        base_color,
     })
 }
 

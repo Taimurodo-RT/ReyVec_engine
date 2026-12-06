@@ -6,6 +6,8 @@
     id: "uchenik.privet",
     title: "Петька здоровается",
     with: ["uchenik", "hero"],
+    about: "Петька здоровается с героем на площади",
+    place: "ploshad",
     nodes: [
         Line(id: "privet", at: (0, 0), who: "uchenik", text: "Ой, привет! Ты к дяде Борису? Он в кузне, руду ждёт.", choices: [
             (text: "А ты кто?", next: "kto"),
