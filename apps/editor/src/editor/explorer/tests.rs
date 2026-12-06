@@ -1109,3 +1109,75 @@ fn engine_file_copies_into_project_and_back() {
     assert!(read("ui/main.rui").contains("\"../assets/fonts/a.ttf\""));
     pf::set_test_shelf(None);
 }
+
+/// А.10: «Что использует» и копия в другой проект со всеми зависимостями по цепочке;
+/// чужое не перезаписывается, файлы «Движка» не копируются.
+#[test]
+fn copy_to_other_project_takes_dependencies() {
+    let t = project(&[
+        ("project.ron", "()"),
+        (
+            "scenes/room.rscene",
+            "(img: \"../assets/pictures/box.png\", script: \"scripts/door.luau\", font: \"engine:/fonts/a.ttf\")",
+        ),
+        ("scenes/scripts/door.luau", "-- \"../../ui/hud.rui\"\n"),
+        (
+            "ui/hud.rui",
+            "screen Hud { Image(\"../assets/pictures/icon.png\") }",
+        ),
+        ("assets/pictures/box.png", "box"),
+        ("assets/pictures/icon.png", "icon"),
+        ("assets/pictures/unused.png", "x"),
+    ]);
+    let other = project(&[
+        ("project.ron", "()"),
+        ("assets/pictures/icon.png", "icon"),
+        ("assets/pictures/box.png", "другой"),
+    ]);
+    let shelf = project(&[("fonts/a.ttf", "шрифт")]);
+    pf::set_test_shelf(Some(shelf.0.clone()));
+    let mut ex = Explorer::new(Some(&t.0));
+    let root = ex.project.clone().unwrap();
+    let room = root.join("scenes/room.rscene");
+    let uses = migrate::uses_of(&root, &room);
+    assert_eq!(uses.len(), 3, "{uses:?}");
+
+    let plan = migrate::plan(&root, std::slice::from_ref(&room), &other.0).unwrap();
+    let rel: Vec<String> = plan
+        .copy
+        .iter()
+        .map(|(f, _)| {
+            f.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        rel,
+        [
+            "scenes/room.rscene",
+            "scenes/scripts/door.luau",
+            "ui/hud.rui"
+        ]
+    );
+    assert_eq!(plan.same, 1, "icon.png уже есть такой же");
+    assert_eq!(plan.clash, ["assets/pictures/box.png"]);
+    assert_eq!(plan.engine, 1);
+    assert!(
+        migrate::plan(&root, std::slice::from_ref(&room), &root).is_err(),
+        "тот же проект"
+    );
+    assert_eq!(migrate::run(&plan), Ok(3));
+    assert!(other.0.join("scenes/scripts/door.luau").is_file());
+    assert_eq!(
+        std::fs::read_to_string(other.0.join("assets/pictures/box.png")).unwrap(),
+        "другой"
+    );
+    assert!(!other.0.join("assets/pictures/unused.png").exists());
+
+    ex.selected = vec![room];
+    ex.ask_migrate();
+    assert!(ex.migrating.is_some());
+    pf::set_test_shelf(None);
+}

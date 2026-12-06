@@ -168,6 +168,19 @@ impl Explorer {
             ui.close();
         }
         self.base_menu_items(ui, item);
+        if !self.in_shelf(&item.path)
+            && !self.is_root(&item.path)
+            && ui
+                .button("Скопировать в другой проект…")
+                .on_hover_text("Вместе со всем, что оно использует")
+                .clicked()
+        {
+            if !self.selected.contains(&item.path) {
+                self.selected = vec![item.path.clone()];
+            }
+            self.ask_migrate();
+            ui.close();
+        }
         if item.folder
             && !self.is_root(&item.path)
             && ui
