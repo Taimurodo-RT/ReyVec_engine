@@ -274,9 +274,56 @@ fn quoted(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// Папка базовых файлов движка (полка «Движок», Дв.3/Дв.4), если она есть: та же, что
+/// находит движок (`reyvec_files::engine_root`). В тестах её можно подменить
+/// ([`set_test_shelf`]).
+pub(crate) fn shelf_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_SHELF.with(|t| t.borrow().clone()) {
+        return Some(dir);
+    }
+    let root = reyvec_files::engine_root();
+    root.is_dir().then(|| normalize(root))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SHELF: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Подменить полку движка в этом потоке теста.
+#[cfg(test)]
+pub(crate) fn set_test_shelf(dir: Option<PathBuf>) {
+    TEST_SHELF.with(|t| *t.borrow_mut() = dir.map(|d| normalize(&d)));
+}
+
+/// Путь `engine:/…` на полке движка (без проверки, есть ли файл).
+pub(crate) fn engine_file(s: &str) -> Option<PathBuf> {
+    let rest = s.strip_prefix(reyvec_files::ENGINE_PREFIX)?;
+    Some(normalize(
+        &shelf_root()?.join(rest.trim_start_matches(['/', '\\'])),
+    ))
+}
+
+/// Файл лежит на полке движка.
+pub(crate) fn in_shelf(p: &Path) -> bool {
+    shelf_root().is_some_and(|s| same(p, &s) || inside(p, &s))
+}
+
+/// Номер «базы» для ссылок `engine:/…`: их не переписывают переносы в проекте.
+const ENGINE_BASE: (usize, bool) = (usize::MAX, false);
+
 /// Куда ведёт строка-путь из файла: (база, полный путь, с окончанием модели ли).
-/// Берётся первая база, от которой путь существует на диске.
+/// Берётся первая база, от которой путь существует на диске. `engine:/…` — от полки движка.
 fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool), PathBuf, bool)> {
+    if reyvec_files::is_engine(s) {
+        let full = engine_file(s)?;
+        if full.exists() {
+            return Some((ENGINE_BASE, full, false));
+        }
+        let model = engine_file(&format!("{s}{MODEL_EXT}"))?;
+        return model.is_file().then_some((ENGINE_BASE, model, true));
+    }
     for (id, base) in bases {
         let full = normalize(&base.join(s));
         if looks_like_path(s) && full.exists() {
@@ -320,7 +367,9 @@ pub(crate) fn broken_refs(project: &Path) -> Vec<(PathBuf, usize, String)> {
         let bases = bases(&file, project);
         for (a, b) in quoted(&text) {
             let s = &text[a..b];
-            if surely_path(s, &text[..a - 1]) && resolve(s, &bases).is_none() {
+            // `engine:/шрифты/x.ttf` — путь на полке движка: проверяется его хвост.
+            let shown = s.strip_prefix(reyvec_files::ENGINE_PREFIX).unwrap_or(s);
+            if surely_path(shown, &text[..a - 1]) && resolve(s, &bases).is_none() {
                 let line = text[..a].matches('\n').count() + 1;
                 out.push((file.clone(), line, s.to_owned()));
             }
@@ -349,6 +398,10 @@ pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<Ref
             let Some((id, target, model)) = resolve(s, &bases) else {
                 continue;
             };
+            // Ссылка на полку движка не зависит от места файла в проекте.
+            if id == ENGINE_BASE {
+                continue;
+            }
             // Ссылка «на саму папку» без «/» — скорее имя материала, чем путь.
             if target.is_dir() && !s.contains('/') {
                 continue;

@@ -3503,6 +3503,7 @@ dependencies = [
  "png",
  "reyvec-app",
  "reyvec-data",
+ "reyvec-files",
  "reyvec-gpu",
  "reyvec-icons",
  "reyvec-scene",
