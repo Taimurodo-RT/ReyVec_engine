@@ -77,6 +77,8 @@ pub(crate) struct ListVal {
 pub(crate) struct Found {
     pub(crate) values: Vec<(String, Sort)>,
     pub(crate) lists: Vec<(String, Vec<(String, Sort)>)>,
+    /// Точки мира, за которыми идут блоки `.follow(путь)`: `story.say` — говорящий.
+    pub(crate) points: Vec<String>,
 }
 
 impl Found {
@@ -151,6 +153,14 @@ impl Sample {
     /// Положить пример в экран. `all: false` — только пути, которых в экране ещё нет:
     /// новый экран получает всё, а то, что поменяли ползунком в «Симуляции», остаётся.
     pub(crate) fn apply(&self, found: &Found, screen: &mut UiScreen, all: bool) {
+        // Точки `.follow`: в редакторе мира рядом нет — над серединой окна, чуть выше
+        // центра, как голова персонажа в кадре (без точки блок не виден вовсе).
+        if let Some(r) = screen.block_rect(&[]) {
+            let at = [(r[0] + r[2]) * 0.5, r[1] + (r[3] - r[1]) * 0.45];
+            for p in &found.points {
+                screen.set_point(p, Some(at));
+            }
+        }
         for (path, sort) in &found.values {
             if all || screen.data().get(path).is_none() {
                 self.value(found, path, *sort).put(screen, path, None);
@@ -423,6 +433,12 @@ pub(crate) fn find(src: &str) -> Found {
     }
     for w in &words {
         let text = w.text;
+        if w.before.ends_with(".follow(") && reyvec_ui::data::is_path(text) {
+            if !found.points.iter().any(|p| p == text) {
+                found.points.push(text.to_owned());
+            }
+            continue;
+        }
         if reyvec_ui::data::is_path(text) {
             // Сам список и его элементы задаёт список.
             if lists
@@ -746,6 +762,16 @@ screen Hud {
             d.get("story.choices.0.seen"),
             Some(&Value::Name("false".into()))
         );
+        // Пузырь идёт за говорящим: в редакторе точка над серединой окна, и он виден.
+        assert_eq!(f.points, ["story.say"]);
+        assert!(say.show("Bubble"));
+        say.draw([1920.0, 1080.0]);
+        s.apply(&f, &mut say, false);
+        let d = say.draw([1920.0, 1080.0]);
+        assert!(!d.quads.is_empty(), "пузырь без точки пропал бы");
+        let top = d.quads.iter().map(|q| q.rect[1]).fold(f32::MAX, f32::min);
+        assert!((300.0..486.0).contains(&top), "пузырь над точкой: {top}");
+        assert!(say.show("Say"));
         // Свои значения по-прежнему сильнее примера сюжета.
         let mut mine = Sample::default();
         mine.values
