@@ -310,6 +310,9 @@ pub enum UiKey {
     Delete,
     Home,
     End,
+    /// Esc или B геймпада (МЭ.6): назад. Модальный экран уходит назад или просит закрыть
+    /// себя (`close()`), поле ввода — перестаёт писать.
+    Back,
 }
 
 /// Кнопки геймпада, которые понимает меню (И.12): стик или крестовина и A.
@@ -320,6 +323,8 @@ pub enum UiPad {
     Left,
     Right,
     Confirm,
+    /// B (МЭ.6): как [`UiKey::Back`].
+    Back,
 }
 
 /// Ближняя кнопка от прямоугольника `from` в сторону `dir` (пиксели окна): чем дальше
@@ -1424,7 +1429,7 @@ impl UiScreen {
         if let Some(b) = t.bind.clone() {
             let has_actions = !t.actions.is_empty();
             // Переключатель нажатием меняется на обратный; ползунок нажатием не меняется.
-            if b.control == model::Control::Toggle {
+            if matches!(b.control, model::Control::Toggle | model::Control::Expand) {
                 let path = b.path.clone();
                 let on =
                     matches!(self.env.data.get(&path), Some(syntax::Value::Name(n)) if n == "true");
@@ -1498,6 +1503,7 @@ impl UiScreen {
         self.set_input("gamepad");
         let dir = match pad {
             UiPad::Confirm => return self.press(UiKey::Activate),
+            UiPad::Back => return self.press(UiKey::Back),
             UiPad::Left => [-1.0, 0.0],
             UiPad::Right => [1.0, 0.0],
             UiPad::Up => [0.0, -1.0],
@@ -1556,7 +1562,80 @@ impl UiScreen {
             .collect()
     }
 
+    /// Клавиша от движка, который раздаёт ввод по слоям сверху вниз (МЭ.6): событие и
+    /// съел ли экран клавишу. Модальный экран (окно, меню, панель, системное) съедает
+    /// всё; остальные — только то, что что-то сделало: сдвинуло выбор, нажало, поменяло
+    /// значение или пишут в поле. Несъеденная клавиша идёт в слой ниже или в игру.
+    pub fn take_key(&mut self, key: UiKey) -> (bool, Option<UiEvent>) {
+        let before = (
+            self.focus.clone(),
+            self.typing.is_some(),
+            self.changes.len(),
+            self.current,
+        );
+        let event = self.key(key);
+        let did = event.is_some()
+            || before
+                != (
+                    self.focus.clone(),
+                    self.typing.is_some(),
+                    self.changes.len(),
+                    self.current,
+                );
+        (did || self.modal(), event)
+    }
+
+    /// То же для кнопок геймпада.
+    pub fn take_pad(&mut self, pad: UiPad) -> (bool, Option<UiEvent>) {
+        let before = (
+            self.focus.clone(),
+            self.typing.is_some(),
+            self.changes.len(),
+            self.current,
+        );
+        let event = self.pad(pad);
+        let did = event.is_some()
+            || before
+                != (
+                    self.focus.clone(),
+                    self.typing.is_some(),
+                    self.changes.len(),
+                    self.current,
+                );
+        (did || self.modal(), event)
+    }
+
+    /// Слой экрана, который сейчас рисуется (МЭ.6): `.layer(…)` или по роли.
+    pub fn layer(&self) -> model::Layer {
+        self.screens
+            .get(self.current)
+            .map_or(model::Layer::Hud, |s| s.layer)
+    }
+
+    /// Модальный ли экран сейчас: ввод ниже не уходит, игра решает про паузу мира.
+    pub fn modal(&self) -> bool {
+        self.layer().modal()
+    }
+
     fn press(&mut self, key: UiKey) -> Option<UiEvent> {
+        // Назад (МЭ.6): модальный экран возвращается на прежний, а с первого просит
+        // закрыть себя — `close()`, как кнопка «Закрыть».
+        if key == UiKey::Back && self.typing_field().is_none() {
+            if !self.modal() {
+                return None;
+            }
+            if self.back() {
+                return None;
+            }
+            return Some(UiEvent::Click {
+                name: "back".into(),
+                actions: vec![UiAction {
+                    name: "close".into(),
+                    args: Vec::new(),
+                    pos: Pos::default(),
+                }],
+            });
+        }
         if self.typing_field().is_some() {
             match key {
                 UiKey::Left | UiKey::Right | UiKey::Home | UiKey::End => {
@@ -1581,6 +1660,10 @@ impl UiScreen {
                 }
                 UiKey::Next | UiKey::Prev => {
                     self.stop_typing();
+                }
+                UiKey::Back => {
+                    self.stop_typing();
+                    return None;
                 }
             }
         } else if matches!(
@@ -1651,7 +1734,7 @@ impl UiScreen {
                 let i = self.draw.targets.iter().position(|t| t.path == path)?;
                 self.click(i)
             }
-            UiKey::Backspace | UiKey::Delete | UiKey::Home | UiKey::End => None,
+            UiKey::Backspace | UiKey::Delete | UiKey::Home | UiKey::End | UiKey::Back => None,
         }
     }
 
@@ -2013,7 +2096,10 @@ impl UiScreen {
     fn slider(&self, path: &[usize]) -> Option<(f32, f32, f32)> {
         match self.bind_at(path)?.control {
             model::Control::Slider { from, to, step } => Some((from, to, step)),
-            model::Control::Toggle | model::Control::Field | model::Control::Choose => None,
+            model::Control::Toggle
+            | model::Control::Field
+            | model::Control::Choose
+            | model::Control::Expand => None,
         }
     }
 
@@ -3231,7 +3317,10 @@ impl UiScreen {
             // Кружок переключателя — внутри дорожки, ползунка — больше её, на конце
             // заполнения.
             let (d, cx) = match control {
-                model::Control::Toggle | model::Control::Field | model::Control::Choose => {
+                model::Control::Toggle
+                | model::Control::Field
+                | model::Control::Choose
+                | model::Control::Expand => {
                     let d = (h - 6.0).max(2.0);
                     (d, x + 3.0 + d * 0.5 + v * (w - 6.0 - d).max(0.0))
                 }
@@ -3526,6 +3615,9 @@ fn clear_dynamic(el: &mut Element, data: &UiData) {
                     && matches!(data.get(&b.path), Some(syntax::Value::Name(n)) if n == "true") =>
             {
                 model::CHECKED
+            }
+            model::Control::Expand if matches!(data.get(&b.path), Some(syntax::Value::Name(n)) if n == "true") => {
+                model::OPEN
             }
             model::Control::Choose => match (&b.choice, data.get(&b.path)) {
                 (Some(want), Some(now))
@@ -4871,6 +4963,76 @@ mod tests {
             panic!("ждали текст")
         };
         assert_eq!(t.size, model::DEFAULT_FONT);
+    }
+
+    /// Слои и ввод (МЭ.6а): слой экрана из `.layer` или роли; модальный экран съедает
+    /// все клавиши, а «Назад» с первого экрана просит `close()`; остальные съедают только
+    /// то, что что-то сделало. `.expand` раскрывает и даёт состояние `open`.
+    #[test]
+    fn layers_decide_who_eats_a_key() {
+        let mut menu = UiScreen::parse(
+            r#"screen Pause {
+                Column { Button("Дальше") Button("Настройки") { open(Options) } }
+            }.layer(menu)
+            screen Options { Column { Button("Звук") } }.layer(menu)"#,
+        )
+        .unwrap();
+        menu.draw([1920.0, 1080.0]);
+        assert_eq!(menu.layer(), model::Layer::Menu);
+        assert!(menu.modal());
+        assert_eq!(menu.take_key(UiKey::Next), (true, None));
+        assert_eq!(menu.take_key(UiKey::Next), (true, None));
+        let (eaten, _) = menu.take_key(UiKey::Activate);
+        assert!(eaten);
+        assert_eq!(menu.current(), "Options");
+        menu.draw([1920.0, 1080.0]);
+        assert_eq!(menu.take_key(UiKey::Back), (true, None), "назад на Pause");
+        assert_eq!(menu.current(), "Pause");
+        match menu.take_pad(UiPad::Back) {
+            (true, Some(UiEvent::Click { actions, .. })) => assert_eq!(actions[0].name, "close"),
+            other => panic!("{other:?}"),
+        }
+        // HUD: пустой ничего не ест, «Назад» пропускает к паузе.
+        let mut hud = UiScreen::parse("screen Hud { Text(\"100\") }").unwrap();
+        hud.draw([1920.0, 1080.0]);
+        assert_eq!(hud.layer(), model::Layer::Hud);
+        assert_eq!(hud.take_key(UiKey::Next), (false, None));
+        assert_eq!(hud.take_key(UiKey::Back), (false, None));
+        // Роли сюжета — в слое story, пузырь — в world.
+        let story = UiScreen::parse(
+            "screen Say { Text(\"…\") }.role(say) screen B { Text(\"…\") }.role(bubble)",
+        )
+        .unwrap();
+        assert_eq!(story.layer(), model::Layer::Story);
+        assert!(!story.modal());
+        let s = |name: &str| story.screens.iter().find(|s| s.name == name).unwrap().layer;
+        assert_eq!(s("B"), model::Layer::World);
+        // Раскрывашка.
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Column {
+                    Row { Text("Ещё") }.expand($game.more).background(#000000).state_layer(off)
+                        .open { .background(#00FF00) }
+                    Text("Тело").visible(game.more)
+                }.align(top_left)
+            }"#,
+        )
+        .unwrap();
+        ui.set_flag("game.more", false);
+        let r = ui.draw([1920.0, 1080.0]).targets[0].rect;
+        ui.pointer_move([(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0]);
+        ui.pointer_down();
+        ui.pointer_up();
+        assert_eq!(
+            ui.take_changes()[0].value,
+            syntax::Value::Name("true".into())
+        );
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 0])), [0, 255, 0], "раскрыто — open");
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        assert!(e("screen S { }.layer(top)").contains("слой экрана — system, popup"));
+        assert!(e("screen S { Row { }.layer(menu) }").contains("только у экрана"));
+        assert!(e("screen S { }.layer(menu).layer(hud)").contains("один слой"));
     }
 
     /// Виды элемента (МЭ.5): `.look(filled)` выбирает вид из темы, как стиль по классу;
