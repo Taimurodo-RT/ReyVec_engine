@@ -69,6 +69,8 @@ pub(crate) struct CodeEditor {
     warnings: Vec<Warning>,
     /// Функции файла по дереву разбора (ЛБ.1).
     outline: Vec<Outline>,
+    /// Параметры и сигналы поведения из `params { }`/`emits { }` (ЛА.2).
+    declared: luau_tree::Declared,
     /// Имена диалогов, заданий и переменных сюжета проекта (Сю.5).
     story: luau_text::StoryNames,
     /// Таблицы данных проекта для `data.*` (Д.3).
@@ -105,6 +107,7 @@ impl CodeEditor {
             problem: None,
             warnings: Vec::new(),
             outline: Vec::new(),
+            declared: luau_tree::Declared::default(),
             story: project
                 .map(luau_text::StoryNames::of_project)
                 .unwrap_or_default(),
@@ -234,6 +237,17 @@ impl CodeEditor {
             .extend(luau_text::story_warnings(&self.text, &self.story));
         self.warnings
             .extend(luau_text::data_warnings(&self.text, &self.data));
+        self.declared = luau_tree::declared(&self.text);
+        self.warnings.extend(
+            self.declared
+                .unseen
+                .iter()
+                .map(|(range, line, text)| Warning {
+                    range: range.clone(),
+                    line: *line,
+                    text: text.clone(),
+                }),
+        );
         self.warnings.sort_by_key(|w| w.range.start);
         self.outline = luau_tree::outline(&self.text);
         self.checked = Some(self.text.clone());
@@ -397,6 +411,7 @@ impl CodeEditor {
     /// Подсказка справа: что даёт движок и где скрипт используется.
     fn hints(&mut self, ui: &mut Ui) {
         self.outline_list(ui);
+        self.declared_list(ui);
         ui.label(
             RichText::new("Как устроен скрипт")
                 .size(FONT_HEADING)
@@ -545,6 +560,45 @@ impl CodeEditor {
         }
         if let Some(line) = go {
             self.go_line(line);
+        }
+        ui.add_space(GAP_XL);
+    }
+
+    /// Параметры поведения, как их увидит карточка предмета (ЛА.2).
+    fn declared_list(&self, ui: &mut Ui) {
+        let d = &self.declared;
+        if d.params.is_empty() && d.emits.is_empty() {
+            return;
+        }
+        ui.label(RichText::new("Настройки поведения").color(TEXT).strong());
+        ui.label(
+            RichText::new("Их видно у предмета в уровне; значения — в me.params")
+                .small()
+                .color(TEXT_DIM),
+        );
+        ui.add_space(GAP_XS);
+        for p in &d.params {
+            let title = if p.title.is_empty() {
+                &p.name
+            } else {
+                &p.title
+            };
+            let range = match (p.min, p.max) {
+                (Some(a), Some(b)) => format!("  {a}…{b}"),
+                _ => String::new(),
+            };
+            ui.label(
+                RichText::new(format!("{title}: {} ({}){range}", p.default, p.kind))
+                    .small()
+                    .color(SELECT),
+            );
+        }
+        if !d.emits.is_empty() {
+            ui.label(
+                RichText::new(format!("Шлёт сигналы: {}", d.emits.join(", ")))
+                    .small()
+                    .color(KIND_SCRIPT),
+            );
         }
         ui.add_space(GAP_XL);
     }

@@ -282,6 +282,183 @@ pub(crate) fn outline(text: &str) -> Vec<Outline> {
     out
 }
 
+/// Параметр поведения, как его видно из текста `params { }` (ЛА.2), без запуска.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ParamSeen {
+    pub name: String,
+    /// `seconds`, `number`, `flag`, `text`, `thing`, `sound`.
+    pub kind: &'static str,
+    /// Значение по умолчанию, как написано: `0.5`, `true`, `"дверь"`.
+    pub default: String,
+    pub title: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// Что поведение объявило вверху файла: параметры, сигналы и места, которые редактор не
+/// может прочитать без запуска (не число и не строка — «редактор не видит значение»).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Declared {
+    pub params: Vec<ParamSeen>,
+    pub emits: Vec<String>,
+    /// Где (байты), строка (с 1) и что не так.
+    pub unseen: Vec<(Range<usize>, usize, String)>,
+}
+
+const KINDS: [&str; 6] = ["seconds", "number", "flag", "text", "thing", "sound"];
+
+/// Объявления `params { }` и `emits { }` на верхнем уровне файла.
+pub(crate) fn declared(text: &str) -> Declared {
+    let mut out = Declared::default();
+    let Some(tree) = parse(text) else {
+        return out;
+    };
+    let src = |n: Node| &text[n.byte_range()];
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for stmt in root.named_children(&mut c) {
+        // `params {…}` или `local P = params {…}`.
+        let call = if stmt.kind() == "function_call" {
+            Some(stmt)
+        } else {
+            find_call(stmt)
+        };
+        let Some(call) = call else { continue };
+        let Some(name) = call.child_by_field_name("name") else {
+            continue;
+        };
+        let Some(table) = call
+            .child_by_field_name("arguments")
+            .and_then(|a| a.named_child(0))
+            .filter(|t| t.kind() == "table_constructor")
+        else {
+            continue;
+        };
+        let mut tc = table.walk();
+        let fields: Vec<Node> = table
+            .named_children(&mut tc)
+            .filter(|f| f.kind() == "field")
+            .collect();
+        match src(name) {
+            "params" => {
+                for f in fields {
+                    let line = f.start_position().row + 1;
+                    let at = f.byte_range();
+                    let (Some(key), Some(value)) = (
+                        f.child_by_field_name("name"),
+                        f.child_by_field_name("value"),
+                    ) else {
+                        continue;
+                    };
+                    match param_of(src(key), value, text) {
+                        Some(p) => out.params.push(p),
+                        None => out.unseen.push((
+                            at,
+                            line,
+                            format!(
+                                "params: «{}» — редактор не видит значение: пишите число, \
+                                 да/нет, текст в кавычках или seconds(…), number(…)…",
+                                src(key)
+                            ),
+                        )),
+                    }
+                }
+            }
+            "emits" => {
+                for f in fields {
+                    match f
+                        .child_by_field_name("value")
+                        .filter(|v| v.kind() == "string")
+                    {
+                        Some(v) => out.emits.push(string_of(v, text)),
+                        None => out.unseen.push((
+                            f.byte_range(),
+                            f.start_position().row + 1,
+                            "emits: редактор видит только имена в кавычках".into(),
+                        )),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.params.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Вызов в правой части `local x = вызов {…}`.
+fn find_call(stmt: Node) -> Option<Node> {
+    let assign = if stmt.kind() == "variable_declaration" {
+        stmt.named_child(0)?
+    } else {
+        stmt
+    };
+    if assign.kind() != "assignment_statement" {
+        return None;
+    }
+    let mut c = assign.walk();
+    let list = assign
+        .named_children(&mut c)
+        .find(|n| n.kind() == "expression_list")?;
+    list.named_child(0).filter(|v| v.kind() == "function_call")
+}
+
+/// Текст строки без кавычек.
+fn string_of(n: Node, text: &str) -> String {
+    n.child_by_field_name("content")
+        .map(|c| text[c.byte_range()].to_owned())
+        .unwrap_or_default()
+}
+
+fn literal(n: Node, text: &str) -> Option<(&'static str, String)> {
+    Some(match n.kind() {
+        "number" => ("number", text[n.byte_range()].to_owned()),
+        "true" | "false" => ("flag", text[n.byte_range()].to_owned()),
+        "string" => ("text", format!("{:?}", string_of(n, text))),
+        _ => return None,
+    })
+}
+
+fn param_of(name: &str, value: Node, text: &str) -> Option<ParamSeen> {
+    if let Some((kind, default)) = literal(value, text) {
+        return Some(ParamSeen {
+            name: name.to_owned(),
+            kind,
+            default,
+            title: String::new(),
+            min: None,
+            max: None,
+        });
+    }
+    if value.kind() != "function_call" {
+        return None;
+    }
+    let f = &text[value.child_by_field_name("name")?.byte_range()];
+    let kind = KINDS.into_iter().find(|k| *k == f)?;
+    let args = value.child_by_field_name("arguments")?;
+    let mut c = args.walk();
+    let args: Vec<Node> = args.named_children(&mut c).collect();
+    let (_, default) = literal(*args.first()?, text)?;
+    let title = args
+        .get(1)
+        .filter(|a| a.kind() == "string")
+        .map(|a| string_of(*a, text))
+        .unwrap_or_default();
+    let num = |i: usize| {
+        args.get(i)
+            .filter(|a| a.kind() == "number")
+            .and_then(|a| text[a.byte_range()].parse().ok())
+    };
+    Some(ParamSeen {
+        name: name.to_owned(),
+        kind,
+        default,
+        title,
+        min: num(2),
+        max: num(3),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +537,48 @@ mod tests {
                 ("go", 12, true, false),
             ]
         );
+    }
+
+    #[test]
+    fn declared_reads_params_and_emits_without_running() {
+        let text = "local P = params {\n\
+            delay = seconds(0.5, \"Задержка\"),\n\
+            dmg = number(1, \"Урон\", 0, 10),\n\
+            on = flag(true),\n\
+            speed = 2,\n\
+            bad = math.pi,\n\
+        }\n\
+        emits { \"сработала\", x }\n\
+        function update(me) end\n";
+        let d = declared(text);
+        let got: Vec<(&str, &str, &str, &str)> = d
+            .params
+            .iter()
+            .map(|p| {
+                (
+                    p.name.as_str(),
+                    p.kind,
+                    p.default.as_str(),
+                    p.title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("delay", "seconds", "0.5", "Задержка"),
+                ("dmg", "number", "1", "Урон"),
+                ("on", "flag", "true", ""),
+                ("speed", "number", "2", ""),
+            ]
+        );
+        let dmg = &d.params[1];
+        assert_eq!((dmg.min, dmg.max), (Some(0.0), Some(10.0)));
+        assert_eq!(d.emits, ["сработала"]);
+        assert_eq!(d.unseen.len(), 2, "{:?}", d.unseen);
+        assert_eq!(d.unseen[0].1, 6);
+        // Без объявлений — пусто.
+        assert_eq!(declared("function update() end"), Declared::default());
     }
 
     /// Все скрипты примеров и движка разбираются без ошибок: грамматика понимает наш Luau.
