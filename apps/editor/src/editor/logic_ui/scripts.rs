@@ -1,9 +1,8 @@
-//! Скрипты рядом со сценой (Л.5): карточка «Скрипт» у предмета, список скриптов проекта
-//! слева и образцы новых скриптов.
+//! Скрипты рядом со сценой (Л.5): карточка «Скрипт» у предмета и образцы новых скриптов.
 //!
-//! Скрипт предмета — путь к `.luau` от папки сцены (поле `script`, только у предметов
-//! верхнего уровня). Список — все `.luau` в папке сцены и её подпапках. «Открыть» и
-//! щелчок в списке открывают скрипт во вкладке «Текст скрипта» внизу «Логики».
+//! Скрипт предмета — путь к `.luau` от папки сцены (поле `behaviours`, только у предметов
+//! верхнего уровня). «Открыть» открывает скрипт на странице «Поведения» «Логики» (ЛК.1);
+//! там же слева — все поведения проекта (`pages.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -276,7 +275,7 @@ pub(crate) fn script_card(
             if let Some(s) = current
                 && ui
                     .button("Открыть")
-                    .on_hover_text("Текст скрипта внизу, во вкладке «Текст скрипта»")
+                    .on_hover_text("Код — на странице «Поведения»")
                     .clicked()
             {
                 actions.push(Action::OpenScript(dir.join(s)));
@@ -326,78 +325,6 @@ pub(crate) fn script_card(
             );
         });
     });
-}
-
-/// Вкладка «Скрипты» слева: скрипты папки сцены и предметы, у которых они стоят.
-/// Щелчок по скрипту открывает его, по предмету — выбирает предмет.
-pub(crate) fn scripts_list(
-    ui: &mut Ui,
-    file: Option<&SceneFile>,
-    open: Option<&Path>,
-    actions: &mut Vec<Action>,
-    select: &mut Option<Vec<usize>>,
-) {
-    let Some(file) = file else {
-        ui.label(RichText::new("Откройте уровень.").color(MUTED));
-        return;
-    };
-    let Some(dir) = file.dir.as_deref() else {
-        ui.label(RichText::new("Сцена ещё не сохранена в файл.").color(MUTED));
-        return;
-    };
-    let list = scripts(ui, Some(dir));
-    if list.is_empty() {
-        ui.label(
-            RichText::new(
-                "Рядом со сценой нет скриптов .luau. Новый — в карточке «Скрипт» у предмета.",
-            )
-            .color(MUTED),
-        );
-        return;
-    }
-    for s in &list {
-        let path = dir.join(s);
-        let users: Vec<(usize, &str)> = file
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| {
-                n.behaviour_list()
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|b| b.file == *s)
-            })
-            .map(|(i, n)| (i, n.name.as_str()))
-            .collect();
-        let is_open = open == Some(path.as_path());
-        let text = RichText::new(s).color(if is_open { ACCENT } else { TEXT });
-        if ui
-            .selectable_label(is_open, text)
-            .on_hover_text("Открыть в «Тексте скрипта»")
-            .clicked()
-        {
-            actions.push(Action::OpenScript(path));
-        }
-        ui.indent(("script-users", s), |ui| {
-            if users.is_empty() {
-                ui.label(
-                    RichText::new("не стоит ни у кого в этой сцене")
-                        .small()
-                        .color(MUTED),
-                );
-            }
-            for (i, name) in users {
-                if ui
-                    .small_button(RichText::new(name).color(TEXT_DIM))
-                    .on_hover_text("Выбрать предмет")
-                    .clicked()
-                {
-                    *select = Some(vec![i]);
-                }
-            }
-        });
-        ui.add_space(GAP_S);
-    }
 }
 
 #[cfg(test)]
