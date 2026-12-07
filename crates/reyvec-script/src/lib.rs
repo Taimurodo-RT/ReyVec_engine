@@ -231,6 +231,9 @@ pub struct Scripts {
     hero_cache: Option<(HeroIn, Table)>,
     /// Ключи полей `me` и `hero` строками Luau, созданными один раз (9.20).
     keys: Option<Keys>,
+    /// Идёт проход одного предмета (ЛА.2): все его поведения тратят один запас
+    /// времени, вызовы не заводят его заново.
+    object: bool,
 }
 
 /// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
@@ -352,6 +355,7 @@ impl Scripts {
             spare: Vec::new(),
             hero_cache: None,
             keys,
+            object: false,
         }
     }
 
@@ -953,6 +957,65 @@ impl Scripts {
         }
     }
 
+    /// Шаг предмета с несколькими поведениями (ЛА.2): события, потом `update` каждого
+    /// по порядку списка, все — из одного запаса времени на предмет. Поведение видит, куда
+    /// предмет сдвинули поведения перед ним. Ошибка одного не останавливает остальные
+    /// (кроме исчерпанного запаса: он общий). Что решили: бег — последнее ненулевое,
+    /// прыжок, «спрятан» и «подобран» — если решило любое, место — последнее сдвинувшее.
+    pub fn step_object(
+        &mut self,
+        actors: &[Actor],
+        events: &[ScriptEvent],
+        input: &ActorIn,
+        hero: &HeroIn,
+        dt: f64,
+    ) -> ActorOut {
+        if let [one] = actors {
+            for ev in events {
+                self.event(one, ev, hero, input.time);
+            }
+            return self.run(one, input, hero, dt);
+        }
+        self.arm();
+        self.object = true;
+        for a in actors {
+            for ev in events {
+                self.event(a, ev, hero, input.time);
+            }
+        }
+        let mut input = *input;
+        let mut out = ActorOut::default();
+        for a in actors {
+            let got = self.run(a, &input, hero, dt);
+            if got.move_x != 0.0 {
+                out.move_x = got.move_x;
+            }
+            out.jump |= got.jump;
+            out.hidden |= got.hidden;
+            out.collected |= got.collected;
+            let moved = |v: Option<f64>, was: f64| v.filter(|v| *v != was);
+            if let Some(x) = moved(got.x, input.x) {
+                input.x = x;
+                out.x = Some(x);
+            }
+            if let Some(y) = moved(got.y, input.y) {
+                input.y = y;
+                out.y = Some(y);
+            }
+            if let Some(z) = moved(got.z, input.z) {
+                input.z = z;
+                out.z = Some(z);
+            }
+        }
+        self.object = false;
+        self.disarm();
+        // Никто не сдвинул — место прежнее (как у одного поведения).
+        out.x = out.x.or(Some(input.x));
+        out.y = out.y.or(Some(input.y));
+        out.z = out.z.or(Some(input.z));
+        out
+    }
+
     /// Событие с предметом (9.10): его обработчик (`on_touch`…), если он есть в скрипте.
     /// Обработчик может уснуть в `wait()` и продолжится потом, в [`Self::run`].
     pub fn event(&mut self, actor: &Actor, event: &ScriptEvent, hero: &HeroIn, time: f64) {
@@ -1033,9 +1096,13 @@ impl Scripts {
                 view.current.push_str(name);
             }
         }
-        self.arm();
+        if !self.object {
+            self.arm();
+        }
         let got = thread.resume::<Option<f64>>(args);
-        self.disarm();
+        if !self.object {
+            self.disarm();
+        }
         let secs = got?;
         if thread.status() == mlua::thread::ThreadStatus::Finished {
             if self.spare.len() < SPARE_THREADS {

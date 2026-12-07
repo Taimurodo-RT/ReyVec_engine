@@ -423,6 +423,34 @@ mod tests {
     }
 
     #[test]
+    fn step_object_runs_behaviours_in_order() {
+        let mut s = Scripts::new();
+        let walk = s.load_text("walk.luau", "function update(me) me.x = me.x + 1 end");
+        let look = s.load_text(
+            "look.luau",
+            "function update(me) me.saw = me.x; me.hidden = true end",
+        );
+        let stuck = s.load_text("stuck.luau", "function update(me) while true do end end");
+        let a = s.actor(walk).unwrap();
+        let b = s.actor_beside(look, &a).unwrap();
+        let c = s.actor_beside(stuck, &a).unwrap();
+        let input = ActorIn {
+            x: 2.0,
+            ..ActorIn::default()
+        };
+        let out = s.step_object(&[a, b, c], &[], &input, &HeroIn::default(), 0.016);
+        // Второе поведение видит сдвиг первого; «спрятан» — от второго; третье зациклилось
+        // и оборвано, но решения первых двух остались.
+        assert_eq!(out.x, Some(3.0));
+        assert!(out.hidden);
+        assert!(
+            s.errors().iter().any(|e| e.contains("stuck.luau")),
+            "{:?}",
+            s.errors()
+        );
+    }
+
+    #[test]
     fn bad_declarations_are_load_errors() {
         let mut s = Scripts::new();
         s.load_text(
