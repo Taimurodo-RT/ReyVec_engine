@@ -404,6 +404,18 @@ pub struct Dialog {
     /// пустым именем — пометки над первой карточкой, про весь диалог.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<String, Vec<String>>,
+    /// Рамки-группы на схеме (Сю.21): подпись и карточки внутри. Игра не читает.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
+}
+
+/// Рамка-группа карточек на схеме диалога (Сю.21).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    pub title: String,
+    /// Имена карточек внутри рамки.
+    pub nodes: Vec<String>,
 }
 
 impl Dialog {

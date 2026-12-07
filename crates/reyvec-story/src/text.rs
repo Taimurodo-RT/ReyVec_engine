@@ -274,6 +274,16 @@ pub fn from_text(text: &str, old: &Dialog) -> Result<Dialog, Vec<TextError>> {
     }
     notes.retain(|card, _| card.is_empty() || d.node(card).is_some());
     d.notes = notes;
+    // Рамки-группы схемы: исчезнувшие карточки выпадают, пустые рамки — тоже.
+    for g in &mut d.groups {
+        for n in &mut g.nodes {
+            if let Some((now, _)) = renamed.iter().find(|(_, was)| **was == *n) {
+                n.clone_from(now);
+            }
+        }
+        g.nodes.retain(|n| d.nodes.iter().any(|x| x.id() == n));
+    }
+    d.groups.retain(|g| !g.nodes.is_empty());
     Ok(d)
 }
 
