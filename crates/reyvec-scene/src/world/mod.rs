@@ -116,6 +116,10 @@ impl SceneWorld {
         world.init_resource::<Combat>();
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
+        world.insert_resource(SoundFiles {
+            dir: file.dir.clone(),
+            list: Arc::default(),
+        });
         world.init_resource::<Logic>();
         world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));

@@ -162,6 +162,11 @@ impl ScriptSys {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .cues = crate::Cue::NAMES.iter().map(|(n, _)| *n).collect();
+        scripts
+            .view()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sound_files = reyvec_frame::SOUND_EXTENSIONS;
         {
             let view = scripts.view().clone();
             let mut view = view.lock().unwrap_or_else(|e| e.into_inner());
@@ -505,6 +510,9 @@ impl SpacePhysics {
                 } => {
                     if burst {
                         sys.warn_once("scene.burst");
+                    }
+                    if sound && reyvec_frame::is_sound_file(&cue) {
+                        sys.warn_once("звук из файла");
                     }
                     if let (true, Some(cue)) = (sound, crate::Cue::named(&cue)) {
                         self.cues.push(crate::GameEvent::Cue {

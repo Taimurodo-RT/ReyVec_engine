@@ -47,7 +47,7 @@ pub(super) fn collect(
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
-    events: Res<Events>,
+    (events, sounds): (Res<Events>, Res<SoundFiles>),
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
     (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
@@ -238,6 +238,7 @@ pub(super) fn collect(
         water: water.info(),
         earth: earth.info(),
         actions: settings.actions.clone(),
+        sounds: sounds.list.clone(),
     };
 }
 

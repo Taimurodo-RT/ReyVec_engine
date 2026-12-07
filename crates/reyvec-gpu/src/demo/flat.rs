@@ -267,6 +267,11 @@ impl Demo {
         &self.scene.targets
     }
 
+    /// Файлы звука сцены из файла (Зв.1): на них ссылаются события `Sound`.
+    pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
+        self.scene.sounds.clone()
+    }
+
     /// Предметы с разговором в рисуемом кадре (МС.4): пузырь реплики над ними.
     pub fn file_talkers(&self) -> &[reyvec_frame::TalkerView] {
         &self.scene.talkers
