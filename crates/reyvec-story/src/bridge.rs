@@ -459,6 +459,25 @@ impl Stage {
     }
 }
 
+/// Что не так с именем своего экрана реплики (`LineSettings::screen`), или `None`.
+pub fn screen_problem(screen: &str) -> Option<String> {
+    let name = screen.trim();
+    if name.is_empty() {
+        return None;
+    }
+    if !crate::valid_id(name) {
+        return Some(format!(
+            "свой экран «{name}»: имя роли пишется маленькими латинскими буквами, цифрами и _"
+        ));
+    }
+    match Role::parse(name) {
+        Role::Choice | Role::History => Some(format!(
+            "свой экран «{name}»: это роль вариантов или истории, реплику туда не отправить"
+        )),
+        _ => None,
+    }
+}
+
 /// Ключ из [`KEYS`] для пути (`story.choices.3.text` → `story.choices.N.text`).
 pub fn key_of(path: &str) -> Option<&'static Key> {
     let general: Vec<&str> = path
@@ -598,6 +617,15 @@ mod tests {
         for name in Role::BUILT_IN {
             assert_eq!(Role::parse(name).name(), name);
         }
+    }
+
+    #[test]
+    fn screen_names_are_checked() {
+        assert_eq!(screen_problem(""), None);
+        assert_eq!(screen_problem("phone"), None);
+        assert_eq!(screen_problem("bubble"), None);
+        assert!(screen_problem("мой телефон").is_some());
+        assert!(screen_problem("choice").is_some());
     }
 
     #[test]
