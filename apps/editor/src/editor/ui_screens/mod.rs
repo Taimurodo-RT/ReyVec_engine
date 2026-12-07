@@ -65,6 +65,7 @@ mod panels;
 mod quick;
 mod quick_more;
 mod sample;
+mod shelf;
 mod shots;
 mod signs;
 mod style;
@@ -378,6 +379,8 @@ enum Handle {
 
 #[derive(Default)]
 pub(crate) struct UiScreens {
+    /// Прочитанные файлы стилей, языков и тем для панели свойств.
+    shelf: shelf::Shelf,
     /// Где в прошлом кадре была рамка экрана (окно просмотра движка).
     shown: Option<Rect>,
     /// Папка проекта.

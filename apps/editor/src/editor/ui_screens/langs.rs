@@ -162,7 +162,7 @@ fn key_ok(key: &str) -> bool {
 }
 
 /// Языки папки `ui/lang`: код и путь, главный первым.
-fn lang_files(ui_dir: &Path) -> Vec<(String, PathBuf)> {
+pub(super) fn lang_files(ui_dir: &Path) -> Vec<(String, PathBuf)> {
     let mut out = reyvec_ui::lang::lang_files(&ui_dir.join("lang")).unwrap_or_default();
     out.sort_by(|a, b| (a.0 != MAIN_LANG, &a.0).cmp(&(b.0 != MAIN_LANG, &b.0)));
     out
@@ -196,7 +196,7 @@ impl UiScreens {
         let Some(args) = block.args.clone() else {
             return;
         };
-        let langs = lang_files(&dir);
+        let langs = self.shelf.langs(&dir);
         let mut write: Vec<(PathBuf, String)> = Vec::new();
         let mut make: Option<String> = None;
         let mut cancel = false;
@@ -209,8 +209,8 @@ impl UiScreens {
                     if langs.is_empty() {
                         ui.label(RichText::new("папки ui/lang нет").color(MUTED));
                     }
-                    for (code, file) in &langs {
-                        let text = std::fs::read_to_string(file).unwrap_or_default();
+                    for (code, file) in langs.iter() {
+                        let text = self.shelf.text(file).unwrap_or_default();
                         let now = lang_value(&text, &key).map(|(_, v)| v);
                         ui.horizontal(|ui| {
                             ui.add_sized(

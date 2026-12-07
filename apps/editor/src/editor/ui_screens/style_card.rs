@@ -233,7 +233,7 @@ impl UiScreens {
         let block = reyvec_ui::edit::block_at(&src, el.pos.line, el.pos.column);
         let own: HashSet<String> = if table {
             // Таблица темы (И.14д2): «своё» — что задано в базовом стиле вида блока.
-            let theme_src = std::fs::read_to_string(Self::path_of(open)).unwrap_or_default();
+            let theme_src = self.shelf.text(&Self::path_of(open)).unwrap_or_default();
             super::theme_table::base_own(&theme_src, screen.theme(), &el.type_name)
         } else {
             block
