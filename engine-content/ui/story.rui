@@ -28,6 +28,11 @@
 //   story_history()   — открыть или закрыть историю
 //   story_journal()   — открыть или закрыть журнал заданий (то же — клавиша J)
 
+// Роли экранов (.role после экрана) — какие реплики экран показывает: say — окно
+// разговора (в нём же выборы, журнал и подслушанное), history — история, bubble —
+// реплика над головой, voiceover — голос за кадром. Своя роль — любое слово,
+// например .role(phone); реплика с таким видом пойдёт в этот экран.
+
 head {
     theme("system:forge")
 }
@@ -115,7 +120,7 @@ screen Say {
         .border(var(line), 1)
         .anchor(bottom, margin: 24)
     }
-}
+}.role(say)
 
 screen History {
     Rect().size(100%, 100%).background(#00000096)
@@ -145,4 +150,32 @@ screen History {
     .radius(var(radius))
     .border(var(line), 1)
     .anchor(center)
-}
+}.role(history)
+
+// Реплика над головой (вид «над головой» в настройке реплики). Пока сюжет не даёт
+// точку говорящего на экране, пузырь стоит над нижним краем; потом встанет над героем
+// через .follow (шаг МС.4).
+screen Bubble {
+    if story.talking == true {
+        Column(spacing: 2, align: start) {
+            Text("\(story.say.name)").font(16).color(var(accent)).color(story.say.color)
+                .visible(story.say.name != "")
+            Text("\(story.say.text)").font(18).color(#1B1E24)
+        }
+        .padding(10, 14)
+        .background(#F2F0EA)
+        .radius(14)
+        .anchor(bottom, margin: 200)
+    }
+}.role(bubble)
+
+// Голос за кадром (вид «за кадром»): только текст, как субтитр, без имени и кнопок.
+screen Voiceover {
+    if story.talking == true {
+        Text("\(story.say.text)").font(22).color(var(text))
+            .padding(8, 16)
+            .background(#000000A0)
+            .radius(6)
+            .anchor(bottom, margin: 48)
+    }
+}.role(voiceover)
