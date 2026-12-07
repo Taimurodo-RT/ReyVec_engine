@@ -1,0 +1,81 @@
+// Главное меню игры (шаг Пр.4). Игра, запущенная с папкой проекта (--project), начинает
+// с этого экрана: мир первой сцены уже открыт за ним и стоит на месте.
+// Правка этого файла, темы, стилей и языков сразу видна в окне.
+//
+// Что делают кнопки (кроме общих open, back, quit):
+//   start_game()    — новая игра: первая сцена проекта с начала, монеты с нуля
+//   continue_game() — вернуться в начатую игру (из паузы сюда ведёт «В главное меню»)
+// Данные, которые даёт игра:
+//   game.name    — имя игры из project.ron
+//   game.started — игра уже начата: тогда видна кнопка «Продолжить»
+// Настройки — те же, что в примере ui/demo.rui: settings.audio.*, settings.ui.scale.
+
+head {
+    theme("themes/base")
+    styles("styles/demo")
+}
+
+screen Main {
+    // Непрозрачный фон: мир за меню не виден.
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text("\(game.name)").class(title)
+        Rect().height(12)
+        Button(tr("menu.continue")) { continue_game() }.visible(game.started)
+        Button(tr("menu.new_game")) { start_game() }
+        Button(tr("menu.settings")) { open(Settings) }
+        Button(tr("menu.quit")) { quit() }.class(danger)
+    }
+    .class(menu, panel)
+}
+
+screen Settings {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("settings.title")).class(title)
+        Rect().height(8)
+        // settings.lang и settings.theme — имя языка и темы: их даёт песочница.
+        Button(tr("settings.language", name: settings.lang)) { next_lang() }
+        Button(tr("settings.theme", name: settings.theme)) { next_theme() }
+        // Знак $ — связь в обе стороны: ползунок показывает громкость игры и сам её
+        // меняет. Мышь тянет, стрелки влево и вправо двигают выбранный ползунок.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.volume", n: settings.audio.volume * 100))
+            Spacer()
+            Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(160)
+        }
+        // Шины громкости (Зв.2): звуки игры, музыка и голос — каждый своим ползунком
+        // под общей громкостью.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.sfx", n: settings.audio.sfx * 100))
+            Spacer()
+            Slider($settings.audio.sfx, from: 0, to: 1, step: 0.05).width(160)
+        }
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.music_volume", n: settings.audio.music_volume * 100))
+            Spacer()
+            Slider($settings.audio.music_volume, from: 0, to: 1, step: 0.05).width(160)
+        }
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.voice", n: settings.audio.voice * 100))
+            Spacer()
+            Slider($settings.audio.voice, from: 0, to: 1, step: 0.05).width(160)
+        }
+        // Масштаб интерфейса (И.10а): все экраны игры крупнее или мельче.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.ui_scale", n: settings.ui.scale * 100))
+            Spacer()
+            Slider($settings.ui.scale, from: 0.75, to: 1.5, step: 0.05).width(160)
+        }
+        // Музыку можно включить и клавишей O: переключатель сдвинется сам.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.music"))
+            Spacer()
+            Toggle($settings.audio.music)
+        }
+        Button(tr("settings.back")) { back() }
+    }
+    .class(menu, panel)
+}

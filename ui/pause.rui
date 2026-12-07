@@ -11,6 +11,7 @@
 //   reset_controls() — всё управление как было по умолчанию
 //   save_story(), load_story() — сохранить и загрузить сюжет
 //   close()          — вернуться в игру
+//   main_menu()      — в главное меню (Пр.4); кнопка видна, когда оно есть (game.menu)
 // Действия: left, right, up, down, jump, dash, attack, grab, switch.
 //
 // Данные, которые даёт игра:
@@ -40,6 +41,7 @@ screen Pause {
         Button(tr("pause.controls")) { open(Controls) }
         Button(tr("pause.save_story")) { save_story() }.visible(game.story.on)
         Button(tr("pause.load_story")) { load_story() }.visible(game.story.on)
+        Button(tr("pause.main_menu")) { main_menu() }.visible(game.menu)
         Button(tr("pause.quit")) { quit() }.class(danger)
         Text("\(game.story.note)").class(note)
             .visible(game.story.note != "")

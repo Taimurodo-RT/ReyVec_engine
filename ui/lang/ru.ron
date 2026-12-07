@@ -43,6 +43,7 @@
         "pause.save_story": "Сохранить сюжет",
         "pause.load_story": "Загрузить сюжет",
         "pause.quit": "Выйти из программы",
+        "pause.main_menu": "В главное меню",
         "pause.keys": "Esc — вернуться в игру, ↑ ↓ и Enter — выбор",
         "controls.title": "Управление",
         "controls.left": "Влево",

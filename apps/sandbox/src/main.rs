@@ -15,7 +15,8 @@
 //! - `--no-tracy`: не ждать подключения программы Tracy;
 //! - `--scene gpu|vector|morph|layers|masks|svg|motif|stream|text|stress|stress-morph|light|lamps|blobs|lab|file|3d`: с какой сцены начать (по умолчанию `vector`);
 //! - `--project <папка>`: проект игры (Пр.1): папка с файлом `project.ron`. Игра берёт из него
-//!   имя для заголовка окна и первую сцену и начинает с неё;
+//!   имя для заголовка окна и первую сцену и начинает с главного меню `ui/menu.rui` (Пр.4);
+//! - `--no-menu`: с проектом — сразу в первую сцену, без главного меню;
 //! - `--scene-file <файл.ron>`: свой файл сцены для сцены «из файла» (клавиша N); без него
 //!   берётся `scenes/first-room.rscene` из папки проекта. После сохранения файла сцена обновляется;
 //!   в этой сцене N ещё раз — следующий файл из той же папки (например, полигон физики
@@ -73,6 +74,8 @@ const HELP: &str = "\
                          или 3d (объёмный мир, этап 7; клавиша I)
   --project <папка>      проект игры: папка с файлом project.ron. Имя игры идёт в заголовок
                          окна, игра начинает с первой сцены проекта (пример: --project .)
+                         и с главного меню (ui/menu.rui)
+  --no-menu              с проектом: сразу в первую сцену, без главного меню
   --scene-file <файл.ron>  свой файл сцены для сцены «из файла» (с неё и начнёт); без него
                          берётся scenes\\first-room.rscene из папки проекта. Правка файла
                          видна в окне сразу после сохранения. В этой сцене N ещё раз —
@@ -117,6 +120,7 @@ struct Args {
     no_vsync: bool,
     no_hot_reload: bool,
     no_tracy: bool,
+    no_menu: bool,
     validation: bool,
     frames: Option<u64>,
     seconds: Option<f64>,
@@ -149,6 +153,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--no-vsync" => out.no_vsync = true,
             "--no-hot-reload" => out.no_hot_reload = true,
             "--no-tracy" => out.no_tracy = true,
+            "--no-menu" => out.no_menu = true,
             "--validation" => out.validation = true,
             "--editor-edges" => out.editor_edges = true,
             "--gpu" => {
@@ -629,6 +634,11 @@ fn main() -> ExitCode {
         world,
         scene_file,
         space_file,
+        // Главное меню (Пр.4): у игры с проектом и сценой 2D; `--no-menu` — сразу в сцену.
+        main_menu: project
+            .as_ref()
+            .filter(|_| !args.no_menu && args.scene_file.is_some())
+            .map(|p| p.name.clone()),
         max_frames: args.frames,
         max_seconds: args.seconds,
     };
@@ -825,6 +835,8 @@ mod tests {
             Some("игра")
         );
         assert!(parse("--project").is_err());
+        assert!(!parse("--project игра").unwrap().no_menu);
+        assert!(parse("--project игра --no-menu").unwrap().no_menu);
     }
 
     #[test]
