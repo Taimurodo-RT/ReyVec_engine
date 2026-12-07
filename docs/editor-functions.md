@@ -178,6 +178,7 @@
 | Скрипты: свободные имена, шаблоны компилируются | `new_scripts_get_free_names_and_template_text`, `templates_compile` |
 | Три страницы: «Поведения» и «Журнал» без сцены, «Играть» возвращает на «Уровень» (ЛК.1) | `logic_pages_switch` |
 | Библиотека поведений: группы по месту и тексту, поведения проекта находятся (ЛК.1) | `groups_by_place_and_text`, `project_behaviours_are_found` |
+| Карточка «Поведения»: настройки мышкой, второе поведение из меню, запись `behaviours` с `params` (ЛК.2) | `behaviour_settings_are_set_with_the_mouse`, `behaviours_text_round_trips`, `defaults_follow_kind` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |
 | «Логика» с 3D-уровнем: свои подсказки и двери | `ui_and_logic_workspaces_with_3d_level` |
