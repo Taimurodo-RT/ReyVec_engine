@@ -24,7 +24,7 @@ impl Kind {
             Kind::Dummy
         } else if n.body.is_some() || n.soft.is_some() {
             Kind::Body
-        } else if n.script.is_some() {
+        } else if n.has_script() {
             Kind::Script
         } else if !n.lights.is_empty() && n.shapes.is_empty() {
             Kind::Light
@@ -195,8 +195,8 @@ pub(crate) fn parts(n: &NodeDesc) -> Vec<String> {
     flag(n.repeat.is_some(), "повтор");
     flag(n.spawn.is_some(), "выброс тел");
     flag(n.shadow == Some(true), "отбрасывает тень");
-    if let Some(script) = &n.script {
-        out.push(format!("скрипт {script}"));
+    for b in n.behaviour_list().unwrap_or_default() {
+        out.push(format!("скрипт {}", b.file));
     }
     out
 }

@@ -276,7 +276,7 @@ pub(crate) fn parts_card(
                 });
             });
         }
-        if let Some(s) = &node.script {
+        if let Some(s) = node.first_script() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Скрипт").color(TEXT));
                 ui.label(RichText::new(s).small().color(TEXT_DIM));
