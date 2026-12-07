@@ -33,6 +33,7 @@ pub mod edit;
 pub mod image;
 pub mod lang;
 pub mod model;
+pub mod piece;
 pub mod repeat;
 pub mod style;
 pub mod syntax;
@@ -438,6 +439,8 @@ const CARRY_START: f32 = 6.0;
 /// Экран из файла `.rui`, готовый к рисованию.
 pub struct UiScreen {
     decls: Vec<syntax::ScreenDecl>,
+    /// Элементы библиотеки, которые видит файл (Б.1): системные, свои, файла.
+    pieces: piece::Pieces,
     styles: style::StyleSet,
     /// Имена файлов по номерам [`Pos::file`]: 0 — сам экран.
     names: Vec<String>,
@@ -596,7 +599,9 @@ impl UiScreen {
         };
         let mut read = Vec::new();
         let mut names = vec![file.to_owned()];
-        let mut screen = Self::assemble(src, &mut names, &mut |path| {
+        // Свои элементы проекта (Б.1): файлы `library/*.rui` рядом с экранами.
+        let own = own_library(dir);
+        let mut screen = Self::assemble(src, &mut names, &own, &mut |path| {
             let p = rui_path(dir, path);
             let text = std::fs::read_to_string(&p)
                 .map_err(|e| format!("файл не прочитать: {}", read_error(path, &p, &e)))?;
@@ -860,7 +865,7 @@ impl UiScreen {
         read: &mut dyn FnMut(&str) -> Result<String, String>,
     ) -> Result<Self, UiError> {
         let mut names = vec![name.to_owned()];
-        let result = Self::assemble(src, &mut names, read).and_then(|mut ui| {
+        let result = Self::assemble(src, &mut names, &[], read).and_then(|mut ui| {
             ui.rebuild(ui.first_theme())?;
             Ok(ui)
         });
@@ -879,9 +884,10 @@ impl UiScreen {
     fn assemble(
         src: &str,
         names: &mut Vec<String>,
+        own: &[String],
         read: &mut dyn FnMut(&str) -> Result<String, String>,
     ) -> Result<Self, UiError> {
-        let doc = syntax::parse_file(src, 0)?;
+        let mut doc = syntax::parse_file(src, 0)?;
         if doc.screens.is_empty() {
             return Err(UiError::Empty);
         }
@@ -980,7 +986,65 @@ impl UiScreen {
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
         styles.add_defaults(&doc.vars);
+        // Элементы библиотеки (Б.1): системные, поверх — свои проекта, поверх — файла
+        // экрана. Вызовы раскрываются здесь, один раз на чтение файла.
+        let mut pieces = piece::Pieces::default();
+        let screen_names: Vec<String> = doc.screens.iter().map(|s| s.name.clone()).collect();
+        let clash = |list: &[syntax::PieceDecl]| -> Result<(), UiError> {
+            for p in list {
+                let what = if model::KINDS.contains(&p.name.as_str()) || p.name == piece::SLOT {
+                    "блок движка"
+                } else if screen_names.contains(&p.name) {
+                    "экран этого файла"
+                } else {
+                    continue;
+                };
+                return Err(UiError::Syntax {
+                    pos: p.pos,
+                    message: format!("элемент «{}» назван как {what}: дайте ему своё имя", p.name),
+                });
+            }
+            Ok(())
+        };
+        // Переменные библиотек `vars { }` — слабее всех: и темы, и `vars` файлов.
+        let mut lib_vars: Vec<(String, syntax::Value, Pos)> = Vec::new();
+        let mut add_lib = |text: &str, name: &str, pieces: &mut piece::Pieces| {
+            let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
+            names.push(name.to_owned());
+            let part = syntax::parse_file(text, id)?;
+            if let Some(s) = part.screens.first() {
+                return Err(UiError::Meaning {
+                    pos: s.pos,
+                    message:
+                        "в файле библиотеки только piece Имя(…) { … }; экраны — в своих файлах"
+                            .into(),
+                });
+            }
+            clash(&part.pieces)?;
+            pieces.add(part.pieces);
+            lib_vars.extend(part.vars);
+            Ok(())
+        };
+        add_lib(SYSTEM_LIBRARY, "system:library", &mut pieces)?;
+        for path in own {
+            let text = read(path).map_err(|message| UiError::Meaning {
+                pos: Pos::default(),
+                message: format!("{path}: {message}"),
+            })?;
+            // Старые «куски» (вставка копией) — без piece: их не трогаем.
+            if !text.lines().any(|l| l.trim_start().starts_with("piece ")) {
+                continue;
+            }
+            add_lib(&text, path, &mut pieces)?;
+        }
+        clash(&doc.pieces)?;
+        pieces.add(std::mem::take(&mut doc.pieces));
+        styles.defaults.splice(0..0, lib_vars);
+        for d in &mut doc.screens {
+            d.children = pieces.expand(&d.children)?;
+        }
         let ui = Self {
+            pieces,
             decls: doc.screens,
             styles,
             names: names.clone(),
@@ -2118,6 +2182,11 @@ impl UiScreen {
             })?;
         }
         Ok(true)
+    }
+
+    /// Элементы библиотеки, которые видит этот файл (Б.1), по имени.
+    pub fn pieces(&self) -> &piece::Pieces {
+        &self.pieces
     }
 
     /// Номер сборки: меняется, когда экраны собраны заново (другая тема) — тогда
@@ -3489,6 +3558,24 @@ pub const SYSTEM: &str = "system:";
 
 /// Системные темы: имя и текст. Каждая задаёт переменные и базовые стили всех видов
 /// блоков; тема проекта может взять любую за образец.
+/// Системная библиотека элементов (Б.1): `piece Имя(…) { … }` для всех игр. Свой
+/// элемент проекта с тем же именем (`ui/library/*.rui`) главнее.
+pub const SYSTEM_LIBRARY: &str = include_str!("../../../engine-content/ui/library.rui");
+
+/// Свои файлы библиотеки проекта: `library/*.rui` в папке экранов `dir`, по имени.
+fn own_library(dir: &Path) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(dir.join("library")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = read
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "rui"))
+        .map(|e| format!("library/{}", e.file_name().to_string_lossy()))
+        .collect();
+    out.sort();
+    out
+}
+
 pub const SYSTEM_THEMES: &[(&str, &str)] = &[
     ("forge", include_str!("../themes/forge.ruit")),
     ("light", include_str!("../themes/light.ruit")),
@@ -4928,6 +5015,57 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("экран дан текстом"), "{e}");
+    }
+
+    /// Б.1: элементы библиотеки — системные, свои проекта (главнее) и файла; стиль
+    /// находит корень по имени элемента; имя вида блока или экрана — ошибка.
+    #[test]
+    fn library_pieces_expand_and_take_their_styles() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-pieces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("library")).unwrap();
+        std::fs::write(
+            dir.join("a.rui"),
+            "style Checkbox { .padding(10) label { .color(#FF0000) } }\n\
+             screen A {\n    Checkbox(\"Музыка\", $settings.music).margin(2)\n}\n",
+        )
+        .unwrap();
+        let ui = UiScreen::load(&dir, "a.rui")
+            .map_err(|e| e.to_string())
+            .unwrap();
+        let el = ui.element(&[0]).unwrap();
+        assert_eq!(
+            el.type_name, "Checkbox",
+            "дерево и стили видят имя элемента"
+        );
+        assert_eq!(el.placement.padding, [10.0; 4], "style Checkbox");
+        assert_eq!(el.placement.margin, [2.0; 4], "модификатор вызова");
+        assert_eq!(el.pos.file, 0, "корень правится в файле экрана");
+        assert_eq!(el.children.len(), 2);
+        assert_ne!(el.children[1].pos.file, 0, "части — в файле библиотеки");
+        assert!(ui.pieces().names().contains(&"Checkbox".to_owned()));
+        // Свой элемент проекта с тем же именем главнее; старый «кусок» без piece не мешает.
+        std::fs::write(
+            dir.join("library/mine.rui"),
+            "piece Checkbox(label, $value) { Column { Text(label) } }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("library/old.rui"), "Button(\"Кусок\") { }\n").unwrap();
+        let ui = UiScreen::load(&dir, "a.rui").unwrap();
+        assert_eq!(ui.element(&[0]).unwrap().children.len(), 1, "свой Checkbox");
+        // Имя блока движка или экрана — ошибка, а не тихая замена.
+        let err = |src: &str| UiScreen::parse(src).err().map(|e| e.to_string());
+        assert!(
+            err("piece Row { Column { } }\nscreen A { }")
+                .unwrap()
+                .contains("блок движка")
+        );
+        assert!(
+            err("piece A { Column { } }\nscreen A { }")
+                .unwrap()
+                .contains("экран")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

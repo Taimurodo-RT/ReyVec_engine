@@ -204,6 +204,27 @@ pub struct AnimationDecl {
     pub pos: Pos,
 }
 
+/// Параметр элемента библиотеки: имя, связь ли (`$value`) и значение по умолчанию
+/// (`enabled: true`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub bind: bool,
+    pub default: Option<Value>,
+    pub pos: Pos,
+}
+
+/// Элемент библиотеки (Б.1): `piece Checkbox(label, $value) { Row { … } }` — один
+/// корневой блок с параметрами. Вызов `Checkbox("Музыка", $settings.music)` в экране
+/// раскрывается в этот блок при сборке, `Slot()` в теле — дети из места вызова.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PieceDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: Node,
+    pub pos: Pos,
+}
+
 /// Разобранный файл.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
@@ -217,6 +238,8 @@ pub struct Document {
     /// у включённой темы такой переменной нет. Так файл стилей несёт свои переменные
     /// с собой и работает с любой темой.
     pub vars: Vec<(String, Value, Pos)>,
+    /// Элементы библиотеки `piece Имя(…) { … }` (Б.1).
+    pub pieces: Vec<PieceDecl>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -723,6 +746,17 @@ impl Parser {
                     }
                     let _ = pos;
                 }
+                Tok::Ident(word) if word == "piece" => {
+                    let pos = self.next().1;
+                    let piece = self.piece(pos)?;
+                    if doc.pieces.iter().any(|p| p.name == piece.name) {
+                        return Err(UiError::Syntax {
+                            pos,
+                            message: format!("элемент «{}» уже есть в этом файле", piece.name),
+                        });
+                    }
+                    doc.pieces.push(piece);
+                }
                 Tok::Ident(word) if word == "animation" => {
                     let pos = self.next().1;
                     let (name, _) = self.ident("имя анимации после «animation»")?;
@@ -737,7 +771,7 @@ impl Parser {
                 }
                 other => {
                     return Err(self.error(format!(
-                        "файл состоит из head {{ ... }}, «screen Имя {{ ... }}», «layer Имя {{ ... }}», «theme Имя {{ ... }}», «style Имя {{ ... }}», «vars {{ ... }}» и «animation Имя {{ ... }}», а здесь {}",
+                        "файл состоит из head {{ ... }}, «screen Имя {{ ... }}», «layer Имя {{ ... }}», «theme Имя {{ ... }}», «style Имя {{ ... }}», «vars {{ ... }}», «animation Имя {{ ... }}» и «piece Имя(…) {{ … }}», а здесь {}",
                         other.describe()
                     )));
                 }
@@ -988,6 +1022,78 @@ impl Parser {
     }
 
     /// `{ блоки }`
+    /// `Имя(параметры) { один блок }` после `piece`.
+    fn piece(&mut self, pos: Pos) -> Result<PieceDecl, UiError> {
+        let (name, name_pos) = self.ident("имя элемента после «piece»")?;
+        if !name.chars().next().is_some_and(char::is_uppercase) {
+            return Err(UiError::Syntax {
+                pos: name_pos,
+                message: format!(
+                    "имя элемента — с большой буквы, как у блоков: piece {}…",
+                    name.chars()
+                        .next()
+                        .map(|c| c.to_uppercase().collect::<String>() + &name[c.len_utf8()..])
+                        .unwrap_or_default()
+                ),
+            });
+        }
+        let args = if *self.peek() == Tok::LParen {
+            self.args()?
+        } else {
+            Vec::new()
+        };
+        let mut params: Vec<Param> = Vec::new();
+        for a in args {
+            let (pname, bind, default) = match (&a.name, a.value) {
+                (None, Value::Name(n)) if !n.contains('.') => (n, false, None),
+                (None, Value::Bind(n)) if !n.contains('.') => (n, true, None),
+                (Some(n), v) => (n.clone(), false, Some(v)),
+                _ => {
+                    return Err(UiError::Syntax {
+                        pos: a.pos,
+                        message: format!(
+                            "параметры элемента — имена: piece {name}(label, $value, size: 24); \
+                             $ — связь в обе стороны, «имя: значение» — значение по умолчанию"
+                        ),
+                    });
+                }
+            };
+            if params.iter().any(|p| p.name == pname) {
+                return Err(UiError::Syntax {
+                    pos: a.pos,
+                    message: format!("параметр «{pname}» уже есть"),
+                });
+            }
+            params.push(Param {
+                name: pname,
+                bind,
+                default,
+                pos: a.pos,
+            });
+        }
+        let mut body = self.children()?;
+        if *self.peek() == Tok::Dot {
+            return Err(self.error(format!(
+                "модификаторы элемента пишутся у его блока внутри: piece {name} {{ Row {{ … }}.padding(8) }}"
+            )));
+        }
+        if body.len() != 1 {
+            return Err(UiError::Syntax {
+                pos,
+                message: format!(
+                    "в элементе {name} ровно один блок, а здесь {}: оберните их, например, в Column {{ … }}",
+                    body.len()
+                ),
+            });
+        }
+        Ok(PieceDecl {
+            name,
+            params,
+            body: body.remove(0),
+            pos,
+        })
+    }
+
     fn children(&mut self) -> Result<Vec<Node>, UiError> {
         self.expect(Tok::LBrace, "«{»")?;
         let mut nodes = Vec::new();
