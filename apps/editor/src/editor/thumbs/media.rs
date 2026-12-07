@@ -302,7 +302,12 @@ struct Tri {
 }
 
 fn mesh(path: &Path) -> Result<Picture, String> {
-    let model = reyvec_sdf::model3d::load(path, 1.0)?;
+    // Размер миниатюре не важен (кадр по модели), а ось «вверх» из записки — важна.
+    let z_up = matches!(
+        reyvec_files::import::settings_of(path),
+        Ok(Some(reyvec_files::import::ImportSettings::Mesh(m))) if m.up == reyvec_files::import::Up::Z
+    );
+    let model = reyvec_sdf::model3d::load_turned(path, 1.0, z_up)?;
     let mut tris = Vec::new();
     for part in &model.parts {
         // Цвет текстуры — её средний цвет (последний уровень уменьшения, одна точка).
@@ -467,6 +472,30 @@ mod tests {
         }
         assert!(render(&r.join("CLAUDE.md")).is_none());
         assert!(render(&r.join("ui/images/anvil.png").with_extension("ttf")).is_some());
+    }
+
+    /// Записка «вверх смотрит Z» (А.14) ставит модель на ноги и на миниатюре.
+    #[test]
+    fn mesh_note_turns_the_thumbnail() {
+        use reyvec_files::import::{ImportSettings, MeshSettings, Up};
+        let dir = std::env::temp_dir().join(format!("reyvec-mesh-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let glb = dir.join("machine.glb");
+        std::fs::copy(repo().join("scenes/3d/models/machine.glb"), &glb).unwrap();
+        let plain = mesh(&glb).unwrap();
+        let z_up = ImportSettings::Mesh(MeshSettings {
+            scale: 1.0,
+            up: Up::Z,
+        });
+        std::fs::write(
+            reyvec_files::import::note_path(&glb),
+            reyvec_files::import::to_text(&z_up),
+        )
+        .unwrap();
+        let turned = mesh(&glb).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(plain.rgba, turned.rgba, "модель повернулась");
+        assert!(covered(&turned) > 500);
     }
 
     /// Все шрифты полки движка видны: и без кириллицы (знаки Noto, смайлики, урезанный

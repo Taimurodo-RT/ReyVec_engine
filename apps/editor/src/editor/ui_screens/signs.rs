@@ -123,6 +123,10 @@ const MODIFIERS: &[(&str, &str)] = &[
     ),
     ("offset", ".offset(x, y)"),
     ("free", ".free(x, y)"),
+    (
+        "role",
+        "screen Имя { … }.role(say | choice | bubble | voiceover | history | своё)",
+    ),
     ("rotate", ".rotate(градусы)"),
     ("animation", ".animation(Имя, секунды, repeat, delay: 0.2)"),
     ("class", ".class(имя, …)"),

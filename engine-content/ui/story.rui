@@ -12,6 +12,13 @@
 //   story.history        — что уже сказано: .count, .0.name, .0.text,
 //                          .0.chosen — это выбор игрока
 //   story.skip, story.auto — включены «Пропуск» и «Авто»
+//   story.problem        — последняя ошибка разговора (пусто — ошибок нет)
+//   story.heard          — что герой слышит от персонажей рядом: .count, .0.name,
+//                          .0.color, .0.text
+//   story.journal        — журнал заданий открыт
+//   story.quests         — начатые задания: .count, .0.title, .0.text (запись журнала),
+//                          .0.status (active, done, failed), .0.goals — цели:
+//                          .0.goals.count, .0.goals.0.text, .done, .need
 //
 // Что делают кнопки:
 //   story_next()      — дальше (то же — Пробел и Enter)
@@ -19,40 +26,95 @@
 //   story_skip()      — пропускать реплики до ближайшего выбора
 //   story_auto()      — листать само, дав время прочитать
 //   story_history()   — открыть или закрыть историю
+//   story_journal()   — открыть или закрыть журнал заданий (то же — клавиша J)
 
 head {
     theme("system:forge")
 }
 
 screen Say {
-    Column(spacing: 8, align: stretch) {
-        // Цвет имени — цвет персонажа из «Сюжета»; своего нет — цвет темы.
-        Text("\(story.say.name)").font(20).color(var(accent)).color(story.say.color)
-            .visible(story.say.name != "")
-        Text("\(story.say.text)").font(22).color(var(text))
-        Rect().height(4)
-        for choice in story.choices {
-            Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
-                .when(choice.seen) { .opacity(0.6) }
+    // Что герой слышит от персонажей, говорящих между собой: слева внизу, над окном
+    // разговора, если он идёт.
+    if story.heard.count > 0 {
+        Column(spacing: 4, align: start) {
+            for line in story.heard {
+                Row(spacing: 6) {
+                    Text("\(line.name):").font(18).color(var(accent)).color(line.color)
+                    Text("\(line.text)").font(18).color(var(text))
+                }
+            }
         }
-        Row(spacing: 10, align: center) {
-            Button("История") { story_history() }
-            Button("Пропуск") { story_skip() }
-                .when(story.skip) { .border(var(accent), 2) }
-            Button("Авто") { story_auto() }
-                .when(story.auto) { .border(var(accent), 2) }
-            Spacer()
-            Button("Дальше") { story_next() }
-                .visible(story.choices.count == 0)
-                .when(story.say.waiting == false) { .opacity(0.4) }
-        }
+        .padding(10)
+        .background(#12141AAA)
+        .radius(6)
+        .anchor(bottom_left, margin: 24)
+        .when(story.talking) { .offset(0, -240) }
     }
-    .width(760)
-    .padding(18)
-    .background(var(panel))
-    .radius(var(radius))
-    .border(var(line), 1)
-    .anchor(bottom, margin: 24)
+
+    // Журнал заданий: клавиша J или кнопка «Журнал».
+    if story.journal == true {
+        Column(spacing: 8, align: stretch) {
+            Text("Журнал").font(24).color(var(text))
+            if story.quests.count == 0 {
+                Text("Заданий пока нет.").font(18).color(var(muted))
+            }
+            for quest in story.quests {
+                Column(spacing: 2, align: start) {
+                    Text("\(quest.title)").font(20).color(var(text))
+                        .when(quest.status == "done") { .color(#78C878) }
+                        .when(quest.status == "failed") { .color(var(danger)) }
+                    Text("\(quest.text)").font(17).color(var(text))
+                        .visible(quest.text != "")
+                    for goal in quest.goals {
+                        Text("• \(goal.text): \(goal.done) из \(goal.need)")
+                            .font(16).color(var(muted))
+                    }
+                }
+            }
+            Button("Закрыть") { story_journal() }
+        }
+        .width(360)
+        .padding(16)
+        .background(var(panel))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .anchor(top_right, margin: 24)
+    }
+
+    if story.talking == true {
+        Column(spacing: 8, align: stretch) {
+            // Цвет имени — цвет персонажа из «Сюжета»; своего нет — цвет темы.
+            Text("\(story.say.name)").font(20).color(var(accent)).color(story.say.color)
+                .visible(story.say.name != "")
+            Text("\(story.say.text)").font(22).color(var(text))
+            Rect().height(4)
+            for choice in story.choices {
+                Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
+                    .when(choice.seen) { .opacity(0.6) }
+            }
+            Row(spacing: 10, align: center) {
+                Button("История") { story_history() }
+                Button("Журнал") { story_journal() }
+                Button("Пропуск") { story_skip() }
+                    .when(story.skip) { .border(var(accent), 2) }
+                Button("Авто") { story_auto() }
+                    .when(story.auto) { .border(var(accent), 2) }
+                Spacer()
+                Button("Дальше") { story_next() }
+                    .visible(story.choices.count == 0)
+                    .when(story.say.waiting == false) { .opacity(0.4) }
+            }
+            // Ошибка разговора (нет карточки, сломан скрипт) — чтобы её было видно.
+            Text("\(story.problem)").font(14).color(var(danger))
+                .visible(story.problem != "")
+        }
+        .width(760)
+        .padding(18)
+        .background(var(panel))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .anchor(bottom, margin: 24)
+    }
 }
 
 screen History {

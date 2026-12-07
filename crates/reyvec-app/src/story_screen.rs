@@ -11,7 +11,8 @@
 
 use std::time::{Duration, Instant};
 
-use reyvec_scene::{Answer, Screen, SharedStory, lock_story};
+use reyvec_scene::story::quest::{JournalEntry, Status};
+use reyvec_scene::{Answer, Heard, Screen, SharedStory, lock_story};
 use reyvec_story::bridge::{Action, Slot, Stage};
 
 /// «Авто»: сколько держать реплику — столько и ещё столько же за каждую букву.
@@ -31,6 +32,13 @@ pub(crate) struct StoryScreen {
     auto: bool,
     /// Когда показана нынешняя реплика (для «Авто»).
     since: Option<Instant>,
+    /// Что герой слышит от персонажей, говорящих между собой (Сю.12).
+    heard: Vec<Heard>,
+    /// Журнал заданий открыт (клавиша J или кнопка экрана) и его записи.
+    journal: bool,
+    quests: Vec<JournalEntry>,
+    /// Последняя ошибка разговора.
+    problem: String,
 }
 
 impl StoryScreen {
@@ -41,6 +49,13 @@ impl StoryScreen {
 
     fn sync_at(&mut self, host: &SharedStory, now: Instant) {
         let mut h = lock_story(host);
+        self.heard.clone_from(&h.heard);
+        self.quests = if self.journal {
+            h.story.journal(&h.state)
+        } else {
+            Vec::new()
+        };
+        self.problem = h.problems.last().cloned().unwrap_or_default();
         if !h.busy() {
             if self.stage.talking() || self.pause {
                 self.stage.end();
@@ -133,8 +148,8 @@ impl StoryScreen {
                 self.since = Some(Instant::now());
                 return true;
             }
-            // Историю открывает сам экран (у него свой экран History).
-            Action::History => return false,
+            // Историю открывает сам экран (у него свой экран History), журнал — игра.
+            Action::History | Action::Journal => return false,
         }
         self.answered = true;
         true
@@ -157,12 +172,52 @@ impl StoryScreen {
         }
         slots.push(("story.skip".to_owned(), Slot::Flag(self.skip)));
         slots.push(("story.auto".to_owned(), Slot::Flag(self.auto)));
+        let text = |s: &str| Slot::Text(s.to_owned());
+        slots.push(("story.problem".to_owned(), text(&self.problem)));
+        slots.push(("story.heard".to_owned(), Slot::Count(self.heard.len())));
+        for (i, h) in self.heard.iter().enumerate() {
+            slots.push((format!("story.heard.{i}.name"), text(&h.name)));
+            slots.push((format!("story.heard.{i}.color"), text(&h.color)));
+            slots.push((format!("story.heard.{i}.text"), text(&h.text)));
+        }
+        slots.push(("story.journal".to_owned(), Slot::Flag(self.journal)));
+        slots.push(("story.quests".to_owned(), Slot::Count(self.quests.len())));
+        for (i, q) in self.quests.iter().enumerate() {
+            let status = match q.status {
+                Status::Done => "done",
+                Status::Failed => "failed",
+                Status::Active | Status::None => "active",
+            };
+            slots.push((format!("story.quests.{i}.title"), text(&q.title)));
+            slots.push((format!("story.quests.{i}.text"), text(&q.text)));
+            slots.push((format!("story.quests.{i}.status"), text(status)));
+            slots.push((
+                format!("story.quests.{i}.goals"),
+                Slot::Count(q.goals.len()),
+            ));
+            for (k, (goal, done, need)) in q.goals.iter().enumerate() {
+                let at = format!("story.quests.{i}.goals.{k}");
+                slots.push((format!("{at}.text"), text(goal)));
+                slots.push((format!("{at}.done"), Slot::Number(f64::from(*done))));
+                slots.push((format!("{at}.need"), Slot::Number(f64::from(*need))));
+            }
+        }
         slots
     }
 
     /// Идёт ли разговор, который видно на экране.
     pub(crate) fn talking(&self) -> bool {
         self.stage.talking() || self.pause
+    }
+
+    /// Есть ли что показать экрану: разговор, подслушанное или открытый журнал.
+    pub(crate) fn visible(&self) -> bool {
+        self.talking() || !self.heard.is_empty() || self.journal
+    }
+
+    /// Открыть или закрыть журнал заданий; записи придут со следующим `sync`.
+    pub(crate) fn set_journal(&mut self, open: bool) {
+        self.journal = open;
     }
 
     /// Новая игра или загрузка: история разговоров забывается.
@@ -222,6 +277,7 @@ mod tests {
                 "{path} нет в KEYS"
             );
         }
+        assert!(s.visible());
         assert_eq!(
             text(&s, "story.say.text"),
             "Чего надо, чужак? Я кузнец, если что."
@@ -287,5 +343,59 @@ mod tests {
         }
         s.sync(&h);
         assert!(!s.talking() && !flag(&s, "story.auto"));
+    }
+
+    #[test]
+    fn journal_and_overheard_lines_reach_the_keys() {
+        let h = host();
+        {
+            let mut g = lock_story(&h);
+            let reyvec_scene::StoryHost { story, state, .. } = &mut *g;
+            story.quest_start(state, "mech").unwrap();
+            g.talk = None;
+            g.screen = None;
+            g.heard.push(Heard {
+                who: "uchenik".into(),
+                name: "Ученик".into(),
+                color: "#81B29A".into(),
+                text: "Мастер, уголь кончился.".into(),
+                until: 10.0,
+            });
+        }
+        let mut s = StoryScreen::default();
+        s.sync(&h);
+        assert!(
+            s.visible() && !s.talking(),
+            "подслушанное видно и без разговора"
+        );
+        assert_eq!(slot(&s, "story.heard"), Some(Slot::Count(1)));
+        assert_eq!(text(&s, "story.heard.0.color"), "#81B29A");
+        assert_eq!(
+            slot(&s, "story.quests"),
+            Some(Slot::Count(0)),
+            "журнал закрыт"
+        );
+        s.set_journal(true);
+        s.sync(&h);
+        assert!(flag(&s, "story.journal"));
+        assert_eq!(slot(&s, "story.quests"), Some(Slot::Count(1)));
+        assert_eq!(text(&s, "story.quests.0.status"), "active");
+        assert!(!text(&s, "story.quests.0.title").is_empty());
+        // Каждый ключ есть в KEYS, и вид значения тот же.
+        for (path, value) in s.slots() {
+            use reyvec_story::bridge::{Kind, key_of};
+            let key = key_of(&path).unwrap_or_else(|| panic!("{path} нет в KEYS"));
+            let kind = match value {
+                Slot::Text(_) => Kind::Text,
+                Slot::Number(_) => Kind::Number,
+                Slot::Flag(_) => Kind::Flag,
+                Slot::Count(_) => Kind::Count,
+            };
+            assert_eq!(key.kind, kind, "{path}");
+        }
+        lock_story(&h).heard.clear();
+        s.set_journal(false);
+        s.sync(&h);
+        assert!(!s.visible());
     }
 }

@@ -82,6 +82,36 @@ pub const KEYS: &[Key] = &[
     ),
     key("story.skip", Kind::Flag, "Пропуск включён"),
     key("story.auto", Kind::Flag, "Авто включено"),
+    key(
+        "story.problem",
+        Kind::Text,
+        "Последняя ошибка разговора (пусто — ошибок нет)",
+    ),
+    key(
+        "story.heard",
+        Kind::Count,
+        "Что герой слышит от персонажей, говорящих между собой",
+    ),
+    key("story.heard.N.name", Kind::Text, "Кто говорит"),
+    key("story.heard.N.color", Kind::Text, "Цвет говорящего"),
+    key("story.heard.N.text", Kind::Text, "Что говорит"),
+    key("story.journal", Kind::Flag, "Журнал заданий открыт"),
+    key("story.quests", Kind::Count, "Начатые задания"),
+    key("story.quests.N.title", Kind::Text, "Название задания"),
+    key("story.quests.N.text", Kind::Text, "Запись журнала"),
+    key(
+        "story.quests.N.status",
+        Kind::Text,
+        "Состояние: active, done или failed",
+    ),
+    key("story.quests.N.goals", Kind::Count, "Цели задания"),
+    key("story.quests.N.goals.N.text", Kind::Text, "Текст цели"),
+    key(
+        "story.quests.N.goals.N.done",
+        Kind::Number,
+        "Сколько сделано",
+    ),
+    key("story.quests.N.goals.N.need", Kind::Number, "Сколько нужно"),
     key("story.choices", Kind::Count, "Варианты ответа"),
     key("story.choices.N.text", Kind::Text, "Текст варианта"),
     key(
@@ -126,16 +156,19 @@ pub enum Action {
     Auto,
     /// Открыть или закрыть историю.
     History,
+    /// Открыть или закрыть журнал заданий.
+    Journal,
 }
 
 impl Action {
     /// Имена действий в экране: `Button("Далее") { story_next }`.
-    pub const NAMES: [&'static str; 5] = [
+    pub const NAMES: [&'static str; 6] = [
         "story_next",
         "story_choose",
         "story_skip",
         "story_auto",
         "story_history",
+        "story_journal",
     ];
 
     /// Действие по имени; `story_choose` берёт номер варианта из `arg`.
@@ -152,6 +185,7 @@ impl Action {
             "story_skip" => Action::Skip,
             "story_auto" => Action::Auto,
             "story_history" => Action::History,
+            "story_journal" => Action::Journal,
             _ => return None,
         })
     }
@@ -163,6 +197,7 @@ impl Action {
             Action::Skip => Self::NAMES[2],
             Action::Auto => Self::NAMES[3],
             Action::History => Self::NAMES[4],
+            Action::Journal => Self::NAMES[5],
         }
     }
 }

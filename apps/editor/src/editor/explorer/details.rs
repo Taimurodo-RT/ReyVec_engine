@@ -97,6 +97,7 @@ impl Explorer {
             fact(ui, "Изменён", &when_text(m));
         }
         self.media_fact(ui, item);
+        self.import_settings(ui, item);
         if let Some(rel) = self.rel(&item.path) {
             fact(ui, "Где", &rel);
         }

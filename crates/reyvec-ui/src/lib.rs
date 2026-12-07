@@ -2328,6 +2328,18 @@ impl UiScreen {
         self.screens.iter().map(|s| s.name.as_str())
     }
 
+    /// Роли экранов файла для сюжета (МС.3): имя экрана и его роль из `.role(…)`.
+    pub fn roles(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.screens
+            .iter()
+            .filter_map(|s| Some((s.name.as_str(), s.role.as_deref()?)))
+    }
+
+    /// Экран файла с ролью `role`; первый, если их несколько.
+    pub fn screen_with_role(&self, role: &str) -> Option<&str> {
+        self.roles().find(|(_, r)| *r == role).map(|(n, _)| n)
+    }
+
     /// Какой экран рисовать. `false`, если такого нет.
     pub fn show(&mut self, name: &str) -> bool {
         match self.screens.iter().position(|s| s.name == name) {
@@ -3482,6 +3494,20 @@ pub const SYSTEM_THEMES: &[(&str, &str)] = &[
     ("light", include_str!("../themes/light.ruit")),
 ];
 
+/// Роли экранов в тексте `.rui` без сборки экранов (для проверок редактора и сюжета):
+/// имя экрана и роль из `.role(…)`. Ошибка — текст не разбирается или роль записана
+/// неверно.
+pub fn screen_roles(src: &str) -> Result<Vec<(String, String)>, UiError> {
+    let doc = syntax::parse(src)?;
+    let mut out = Vec::new();
+    for s in &doc.screens {
+        if let Some(r) = model::role_of(&s.modifiers)? {
+            out.push((s.name.clone(), r));
+        }
+    }
+    Ok(out)
+}
+
 /// Виды блоков языка `.rui` (`Column`, `Rect`…): для подсказок редактора.
 pub fn block_kinds() -> &'static [&'static str] {
     model::KINDS
@@ -3848,6 +3874,38 @@ mod tests {
 
     /// `.free(x, y)` (круг 6): блок вне раскладки на x, y от угла родителя; соседи
     /// стоят, будто его нет; с окном другого размера всё растёт вместе, как `.size`.
+    /// Роль экрана для сюжета (МС.3): `.role(…)` после экрана; у блока — ошибка.
+    #[test]
+    fn screens_tell_their_story_role() {
+        let src = "screen Say { Text(\"a\") }.role(say)\nscreen Phone { Text(\"b\") }.role(phone)\nscreen Menu { Text(\"c\") }\n";
+        let ui = UiScreen::parse(src).unwrap();
+        assert_eq!(
+            ui.roles().collect::<Vec<_>>(),
+            [("Say", "say"), ("Phone", "phone")]
+        );
+        assert_eq!(ui.screen_with_role("phone"), Some("Phone"));
+        assert_eq!(ui.screen_with_role("bubble"), None);
+        assert_eq!(
+            screen_roles(src).unwrap(),
+            [
+                ("Say".to_owned(), "say".to_owned()),
+                ("Phone".to_owned(), "phone".to_owned())
+            ]
+        );
+        let err = |src: &str| UiScreen::parse(src).err().map(|e| e.to_string());
+        assert!(
+            err("screen A { Text(\"a\").role(say) }")
+                .is_some_and(|e| e.contains("только у экрана")),
+            "у блока роли нет"
+        );
+        assert!(err("screen A { }.role(\"say\")").is_some_and(|e| e.contains(".role(say)")));
+        assert!(err("screen A { }.role(game.x)").is_some());
+        assert!(
+            err("screen A { }.role(say).role(choice)").is_some_and(|e| e.contains("одна роль"))
+        );
+        assert!(screen_roles("screen A { }.role(1)").is_err());
+    }
+
     #[test]
     fn free_block_stands_from_parent_corner() {
         let src = r##"screen A {
