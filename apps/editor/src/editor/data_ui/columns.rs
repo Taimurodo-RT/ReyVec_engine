@@ -542,6 +542,7 @@ mod tests {
     fn rename_key_inside_lists() {
         let mut r = Row {
             id: "pirog".into(),
+            base: None,
             values: BTreeMap::new(),
         };
         let mut item = BTreeMap::new();

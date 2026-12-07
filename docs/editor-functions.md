@@ -57,6 +57,7 @@
 | «Где используется»: скрипты и персонажи, переход к месту; удаление используемой строки — с вопросом (Д.6) | `used_rows_are_listed_and_asked_before_delete`, `script_refs_skip_comments_strings_and_longer_names`, `engine_project_uses_are_found` |
 | «+ таблица» по образцу: Еда, Оружие, Враги, Добыча, виды блоков RPG в `data/bloki` (Д.11) | `templates_parse_and_land_in_their_folders` |
 | Виды столбцов «несколько ссылок», «шанс, %», «диапазон от–до» (Д.12): ячейки, проверка, переименование строк, перевод при смене вида | `refs_chance_and_range_kinds`, `chance_sum_over_100_in_a_list_is_a_warning` (reyvec-data), `script_reads_refs_chance_and_range` (reyvec-script), `rename_row_fixes_refs_and_saves`, `draws_sheet_and_card`, `new_kind_converts_values`; галочки в списке — руками |
+| Образец строки (Д.13): поля берутся у образца, правка делает своим, «+ строка на основе этой», переименование и удаление образца | `row_takes_missing_fields_from_its_base` (reyvec-data), `row_with_base_reads_inherited_fields` (reyvec-script), `row_base_is_drawn_renamed_and_guarded`; круговая стрелка и цепочка — руками |
 
 ## «Сюжет»
 

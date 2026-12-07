@@ -570,6 +570,14 @@ impl DataUi {
         {
             r.id = new.to_string();
         }
+        // Д.13: строки, у которых она образец, смотрят на новое имя.
+        if let Some(t) = self.data.tables.get_mut(table) {
+            for r in &mut t.rows {
+                if r.base.as_deref() == Some(old) {
+                    r.base = Some(new.to_string());
+                }
+            }
+        }
         self.dirty.insert(table.to_string());
         let ids: Vec<String> = self.data.tables.keys().cloned().collect();
         for id in ids {
@@ -1388,7 +1396,11 @@ impl DataUi {
                         values.insert(c.id.clone(), c.kind.empty());
                     }
                 }
-                t.rows.push(Row { id: rid, values });
+                t.rows.push(Row {
+                    id: rid,
+                    base: None,
+                    values,
+                });
                 self.row = t.rows.len() - 1;
                 changed = true;
             }
@@ -1963,6 +1975,7 @@ mod tests {
         let mut after = before.clone();
         after.rows.push(Row {
             id: "yabloko".into(),
+            base: None,
             values: BTreeMap::new(),
         });
         assert_eq!(table_label(&before, &after), "новая строка «yabloko»");
@@ -2291,6 +2304,43 @@ mod tests {
         draw_table(&mut d, "eda");
         // Д.12: несколько ссылок, шанс и диапазон рисуются без правок.
         draw_table(&mut d, "dobycha");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.13: строка с образцом — рисуется, образец переименовывается вместе с ней,
+    /// удаление образца спрашивает.
+    #[test]
+    fn row_base_is_drawn_renamed_and_guarded() {
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        let t = d.data.tables.get_mut("predmety").unwrap();
+        t.rows.insert(
+            2,
+            Row {
+                id: "ognenny".into(),
+                base: Some("mech".into()),
+                values: [("cena".into(), Value::Number(90.0))].into(),
+            },
+        );
+        // Строка с образцом третья: её рисуют и лист, и карточка (`draw_table`).
+        draw_table(&mut d, "predmety");
+        d.rename_row("predmety", "mech", "mech_kuzneca").unwrap();
+        let t = &d.data.tables["predmety"];
+        let o = t.row("ognenny").unwrap();
+        assert_eq!(o.base.as_deref(), Some("mech_kuzneca"));
+        let name = t.column("name").unwrap();
+        assert_eq!(t.value(o, name), Value::Text("Меч кузнеца".into()));
+        let users = d.row_users("predmety", "mech_kuzneca");
+        assert!(
+            users.iter().any(|u| u.contains("ognenny · образец")),
+            "{users:?}"
+        );
+        assert!(!d.delete_rows("predmety", vec!["mech_kuzneca".into()]));
+        d.save_dirty();
+        let text = std::fs::read_to_string(tmp.join("data/predmety.rtable")).unwrap();
+        assert!(text.contains("base: \"mech_kuzneca\""), "{text}");
+        assert!(d.problems.is_empty(), "{:?}", d.problems);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
