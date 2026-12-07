@@ -145,6 +145,26 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("drag", ".drag(значение)"),
     ("drop", ".drop(функция, значение)"),
     ("follow", ".follow(путь, behind: hide | dim)"),
+    (
+        "press",
+        "Row { … действие() }.press()   нажимается: мышь, Enter, A",
+    ),
+    (
+        "toggle",
+        ".toggle($путь)   нажатие переключает да/нет, включён — checked",
+    ),
+    (
+        "choose",
+        ".choose($путь, значение)   нажатие ставит значение, выбран — checked",
+    ),
+    (
+        "focusable",
+        ".focusable()   берёт фокус клавишами и геймпадом",
+    ),
+    (
+        "slide",
+        ".slide($путь, from: 0, to: 1, step: 0.1)   тянется мышью, стрелками и стиком",
+    ),
     ("hover", ".hover { модификаторы }"),
     ("pressed", ".pressed { модификаторы }"),
     ("focus", ".focus { модификаторы }"),

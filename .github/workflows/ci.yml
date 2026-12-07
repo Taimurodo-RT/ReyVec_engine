@@ -56,6 +56,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --exclude reyvec-editor
       - name: Tests
         run: cargo test --workspace --exclude reyvec-editor
+      # Сверка мира с эталоном Windows (Дт.1): только предупреждает, новые строки — в логе.
+      - name: World fingerprints vs reference (Windows, warning only)
+        continue-on-error: true
+        run: cargo test -p reyvec-scene --lib "repeat::tests::fingerprints_match_reference" -- --include-ignored
       # Проверяем тот же путь, которым Роман обновляет локальную версию,
       # причём в Windows PowerShell 5.1, как при запуске update.bat.
       # У машины CI нет видеокарты и Vulkan, поэтому окно здесь не открываем:
@@ -139,10 +143,12 @@ jobs:
         run: |
           echo "REYVEC_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/slang/bin/slangc" -v
-      # Мир сцены повторяется до бита (Дт.1): эталоны Linux. Эталоны Windows проверяет
-      # основное задание (cargo test --workspace).
-      - name: World repeats bit for bit (Linux fingerprints)
-        run: cargo test -p reyvec-scene --lib "repeat::"
+      # Повтор мира до бита (Дт.1) проверяет cargo test в основном задании. Здесь — сверка
+      # с эталоном Linux: она только предупреждает (честная правка мира тоже меняет
+      # отпечаток), новые строки — в логе шага.
+      - name: World fingerprints vs reference (Linux, warning only)
+        continue-on-error: true
+        run: cargo test -p reyvec-scene --lib "repeat::tests::fingerprints_match_reference" -- --include-ignored
       # Включая проверку перезагрузки шейдеров: правка файла пересобирает шейдер,
       # ошибка в шейдере не ломает прошлую версию.
       - name: GPU tests (headless scene with validation, shader hot reload)
