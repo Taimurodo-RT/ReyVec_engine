@@ -43,6 +43,7 @@ mod split;
 mod summary;
 mod tree;
 mod undo;
+mod voice;
 mod web;
 use bottom::Bottom;
 use reyvec_story::rename::Kind;
@@ -198,6 +199,8 @@ enum Wide {
     Places,
     /// Паутина отношений (Сю.30).
     Web,
+    /// Озвучка: реплики и их звук (Сю.22).
+    Voice,
 }
 
 impl Wide {
@@ -213,6 +216,7 @@ enum Glyph {
     Board,
     Pin,
     Web,
+    Mic,
     Person,
     Bubble,
     Flag,
@@ -341,6 +345,8 @@ pub(crate) struct StoryUi {
     page: page::PageView,
     /// Вторая заметка справа (Сю.19) и её вид заметки (свой, чтобы не мешать основной).
     split: Option<Item>,
+    /// Вид «Озвучка» (Сю.22).
+    voice: voice::VoiceView,
     split_page: page::PageView,
     /// Картинки портретов (Сю.17).
     portraits: portrait::Portraits,
@@ -388,6 +394,7 @@ impl Default for StoryUi {
             notes_undo: undo::NoteUndo::default(),
             page: page::PageView::default(),
             split: None,
+            voice: voice::VoiceView::default(),
             split_page: page::PageView::default(),
             portraits: portrait::Portraits::default(),
             watch_md: crate::editor::disk::FolderWatch::default(),
@@ -1052,6 +1059,16 @@ impl StoryUi {
             {
                 self.wide = self.wide.toggle(Wide::Web);
             }
+            if glyph_button(
+                ui,
+                Glyph::Mic,
+                "Озвучка: какие реплики уже со звуком, таблица для актёров",
+                self.wide == Wide::Voice,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Voice);
+            }
             ui.add_space(GAP_L);
             let cur = self.current();
             for (g, hint, item) in [
@@ -1581,6 +1598,7 @@ impl StoryUi {
                 Wide::Board => self.board_view(&mut s),
                 Wide::Places => self.places_view(&mut s),
                 Wide::Web => self.web_view(&mut s),
+                Wide::Voice => self.voice_view(&mut s),
                 _ => self.map_view(&mut s),
             }
             return;
@@ -4018,6 +4036,7 @@ fn glyph_name(g: Glyph) -> &'static str {
         Glyph::Board => "kanban",
         Glyph::Pin => "map-pin",
         Glyph::Web => "network",
+        Glyph::Mic => "mic",
         Glyph::Person => "user",
         Glyph::Bubble => "message-square",
         Glyph::Flag => "flag",

@@ -95,6 +95,7 @@
 | Прогон задания целиком (Сю.20): после конца разговора «Продолжить» другим с тем же миром (диалоги взятых заданий первыми), сохранённые миры «Начать с него» | `quest_run_continues_with_the_same_world`, `saved_world_becomes_the_start` |
 | Свой экран реплики (МС.5): поле «Свой экран», проверка имени и того, что экран с такой ролью есть | `screen_names_are_checked`, `own_screen_needs_a_screen_with_that_role` |
 | Две заметки рядом (Сю.19): «Открыть рядом» в дереве и на вкладке, правая половина листом, «⇄» и «×», та же или удалённая заметка закрывает половину | `two_notes_side_by_side` |
+| Озвучка (Сю.22): реплики со звуком и без, таблица для актёров туда и обратно | `voice_table_out_and_back_in_a_project`, `table_out_and_back`, `existing_file_is_seen_and_suggested_file_is_taken` |
 | Глава одним текстом (Сю.33): «текст» у главы на доске — сцены подряд `=== Название [имя]`, правка сразу в диалоги, новая сцена — новый диалог в папке главы, порядок текста — порядок доски | `chapter_text_edits_scenes_and_adds_a_new_one`, `chapter_goes_to_text_and_back_unchanged`, `new_scene_written_in_text_becomes_a_dialog`, `errors_point_to_lines_of_the_whole_chapter` |
 
 ## «Интерфейс»
