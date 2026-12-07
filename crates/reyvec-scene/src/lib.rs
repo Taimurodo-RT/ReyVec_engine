@@ -2255,6 +2255,7 @@ impl SceneFile {
     /// рисункам (5.5).
     pub fn parse_in(text: &str, dir: Option<&Path>) -> Result<Self, SceneError> {
         let mut file = Self::read(text)?;
+        upgrade::level(&mut file)?;
         file.dir = dir.map(Path::to_path_buf);
         prefab::expand_all(&mut file.nodes, dir)?;
         file.check()?;
@@ -2265,6 +2266,7 @@ impl SceneFile {
     /// для них нужна папка сцены ([`SceneFile::parse_in`]).
     pub fn parse(text: &str) -> Result<Self, SceneError> {
         let mut file = Self::read(text)?;
+        upgrade::level(&mut file)?;
         prefab::expand_all(&mut file.nodes, None)?;
         file.check()?;
         Ok(file)
@@ -3144,6 +3146,7 @@ pub mod space_flow;
 pub mod space_logic;
 pub mod space_physics;
 mod tiles;
+pub mod upgrade;
 mod world;
 mod world_file;
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
