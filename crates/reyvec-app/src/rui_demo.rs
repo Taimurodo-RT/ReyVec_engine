@@ -2242,6 +2242,7 @@ mod tests {
         let mut out = vec![
             ("story.talking".to_owned(), Slot::Flag(true)),
             text("story.say.name", "Кузнец"),
+            text("story.say.color", "#E07A5F"),
             text("story.say.text", "Что тебе нужно?"),
             ("story.say.waiting".to_owned(), Slot::Flag(true)),
             ("story.skip".to_owned(), Slot::Flag(false)),

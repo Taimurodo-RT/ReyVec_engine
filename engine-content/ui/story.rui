@@ -5,6 +5,7 @@
 // Что даёт сюжет (ключи story.*, полный список — в путеводителе):
 //   story.talking        — идёт разговор (true или false)
 //   story.say.name       — кто говорит, story.say.text — что говорит
+//   story.say.color      — цвет говорящего текстом (#E07A5F), пусто — своего нет
 //   story.say.waiting    — реплика ждёт игрока («Дальше» или выбор)
 //   story.choices        — варианты ответа: story.choices.count — сколько их,
 //                          .0.text — текст первого, .0.seen — его уже выбирали
@@ -25,7 +26,8 @@ head {
 
 screen Say {
     Column(spacing: 8, align: stretch) {
-        Text("\(story.say.name)").font(20).color(var(accent))
+        // Цвет имени — цвет персонажа из «Сюжета»; своего нет — цвет темы.
+        Text("\(story.say.name)").font(20).color(var(accent)).color(story.say.color)
             .visible(story.say.name != "")
         Text("\(story.say.text)").font(22).color(var(text))
         Rect().height(4)

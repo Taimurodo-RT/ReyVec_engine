@@ -1023,6 +1023,35 @@ pub(crate) fn merge_same(project: &Path, keep: &Path, others: &[PathBuf]) -> Res
     })
 }
 
+/// Заменить файлы новыми (А.13: конвертация «вместо исходных»): ссылки на каждый
+/// `from` переходят на его `to`, исходные — в корзину. Новые файлы уже лежат на месте;
+/// отмена уносит их в корзину и возвращает исходные.
+pub(crate) fn replace_with(project: &Path, pairs: &[(PathBuf, PathBuf)]) -> Result<Done, String> {
+    let refs = plan_retarget_with(project, |engine, target, dir| {
+        if engine {
+            return None;
+        }
+        let (_, to) = pairs.iter().find(|(from, _)| same(target, from))?;
+        Some(relative(to, dir))
+    });
+    rewrite(&refs, true);
+    let from: Vec<PathBuf> = pairs.iter().map(|(f, _)| f.clone()).collect();
+    let gone = match trash(project, &from) {
+        Ok(Done::Trashed(g)) => g,
+        Ok(_) => unreachable!("trash возвращает Trashed"),
+        Err(e) => {
+            rewrite(&refs, false);
+            return Err(e);
+        }
+    };
+    Ok(Done::Swapped {
+        what: "замена конвертированными",
+        made: pairs.iter().map(|(_, t)| t.clone()).collect(),
+        gone,
+        refs,
+    })
+}
+
 /// Скопировать файл «Движка» `base` в проект (в папку своего вида) и перевести ссылки
 /// `engine:/…` на копию. Ответ — что сделано и где копия.
 pub(crate) fn copy_from_base(project: &Path, base: &Path) -> Result<(Done, PathBuf), String> {

@@ -1217,3 +1217,66 @@ fn project_health_finds_same_and_unused_files() {
     ex.open_health();
     assert!(ex.health.is_some());
 }
+
+/// А.13: конвертация «вместо исходных» — ссылки переходят на новые файлы, исходные в
+/// корзине; Ctrl+Z возвращает исходные и ссылки.
+#[test]
+fn convert_instead_of_originals_moves_links() {
+    let t = project(&[(
+        "scenes/room.rscene",
+        "(a: \"../assets/sounds/a.wav\", b: \"../assets/sounds/b.wav\")",
+    )]);
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 8000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut wavs = Vec::new();
+    for name in ["a", "b"] {
+        let path = t.0.join(format!("assets/sounds/{name}.wav"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..8000 {
+            w.write_sample(((i as f32 * 0.2).sin() * 6000.0) as i16)
+                .unwrap();
+        }
+        w.finalize().unwrap();
+        wavs.push(path);
+    }
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    ex.selected = wavs.clone();
+    ex.ask_convert();
+    ex.converting.as_mut().unwrap().replace = true;
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![key(Key::Enter, Modifiers::NONE)],
+    );
+    for _ in 0..200 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+        if ex.converting_job.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ex.converting_job.is_none(), "конвертация закончилась");
+    let room = || std::fs::read_to_string(t.0.join("scenes/room.rscene")).unwrap();
+    assert_eq!(
+        room(),
+        "(a: \"../assets/sounds/a.ogg\", b: \"../assets/sounds/b.ogg\")"
+    );
+    assert!(wavs.iter().all(|w| !w.exists()), "исходные в корзине");
+    assert!(t.0.join("assets/sounds/a.ogg").is_file());
+    ex.undo();
+    assert!(wavs.iter().all(|w| w.is_file()));
+    assert!(!t.0.join("assets/sounds/a.ogg").exists());
+    assert_eq!(
+        room(),
+        "(a: \"../assets/sounds/a.wav\", b: \"../assets/sounds/b.wav\")"
+    );
+}

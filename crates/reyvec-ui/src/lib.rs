@@ -5196,6 +5196,46 @@ mod tests {
         assert!(e.contains("2 формы") && e.contains("{n|coin|coins}"), "{e}");
     }
 
+    /// Цвет из данных игры: текст вида `#E07A5F` у `.color` и `.background`.
+    #[test]
+    fn color_comes_from_game_data_as_text() {
+        let mut ui = UiScreen::parse(
+            r#"screen S { Column { Text("А").color(game.who.color) Rect().size(10, 10).background(game.who.color) } }"#,
+        )
+        .unwrap();
+        let glyph = |ui: &mut UiScreen| {
+            let d = ui.draw([1920.0, 1080.0]);
+            d.quads
+                .iter()
+                .find(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .map(|q| q.color)
+                .unwrap()
+        };
+        ui.set_text("game.who.color", "#FF0000");
+        let red = glyph(&mut ui);
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert!(red[0] > 0.99 && red[1] < 0.01 && red[2] < 0.01, "{red:?}");
+        ui.set_text("game.who.color", "#0000FF80");
+        let blue = glyph(&mut ui);
+        assert!(
+            blue[2] > 0.99 && blue[0] < 0.01 && (blue[3] - 128.0 / 255.0).abs() < 0.01,
+            "{blue:?}"
+        );
+        // Не цвет — понятная ошибка, а не падение.
+        ui.set_text("game.who.color", "красный");
+        ui.draw([1920.0, 1080.0]);
+        let e = ui.problem().map(ToString::to_string).unwrap_or_default();
+        assert!(e.contains("#F5A54A") && e.contains("красный"), "{e}");
+        // Пустой текст у цвета букв — цвет остаётся прежним (своего цвета нет).
+        let mut ui =
+            UiScreen::parse(r##"screen S { Text("А").color(#00FF00).color(game.who.color) }"##)
+                .unwrap();
+        ui.set_text("game.who.color", "");
+        let green = glyph(&mut ui);
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert!(green[1] > 0.99 && green[0] < 0.01, "{green:?}");
+    }
+
     #[test]
     fn long_text_wraps_to_its_place_and_too_long_word_is_reported() {
         let mut ui = UiScreen::parse(

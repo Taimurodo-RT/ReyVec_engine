@@ -453,6 +453,7 @@ impl StoryUi {
         let (story, problems) = Story::load_dir(&dir);
         self.favorites = tree::load_favorites(&dir);
         self.board = board::BoardFile::load(&dir);
+        self.player.worlds = super::story_play::Worlds::load(&dir);
         self.places = places_map::PlacesFile::load(&dir);
         self.story = story;
         self.problems = problems;

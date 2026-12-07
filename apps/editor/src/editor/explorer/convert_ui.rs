@@ -21,14 +21,18 @@ pub(crate) struct Converting {
     mono: bool,
     pub(super) shrink: bool,
     max_side: u32,
+    /// Вместо исходных (А.13): ссылки переходят на новые файлы, исходные — в корзину.
+    pub(super) replace: bool,
 }
 
 /// Идущая конвертация: сколько всего, что готово, откуда ждать.
 pub(crate) struct ConvertJob {
     total: usize,
-    made: Vec<PathBuf>,
+    /// Готовые: (исходный, новый).
+    made: Vec<(PathBuf, PathBuf)>,
+    replace: bool,
     errors: Vec<String>,
-    rx: mpsc::Receiver<Result<PathBuf, String>>,
+    rx: mpsc::Receiver<Result<(PathBuf, PathBuf), String>>,
 }
 
 impl Converting {
@@ -80,6 +84,7 @@ impl Explorer {
             mono: false,
             shrink: false,
             max_side: 1024,
+            replace: false,
         });
     }
 
@@ -168,11 +173,15 @@ impl Explorer {
                 }
             }
             ui.add_space(GAP_L);
-            ui.label(
-                RichText::new("Исходный файл остаётся, новый появится рядом. Ctrl+Z уберёт его.")
-                    .small()
-                    .color(MUTED),
-            );
+            ui.checkbox(&mut c.replace, "Вместо исходных")
+                .on_hover_text("Сцены, экраны и таблицы будут ссылаться на новые файлы");
+            let note = if c.replace {
+                "Новые файлы встанут рядом, ссылки перейдут на них, исходные уйдут в корзину. \
+                 Ctrl+Z вернёт всё как было."
+            } else {
+                "Исходный файл остаётся, новый появится рядом. Ctrl+Z уберёт его."
+            };
+            ui.label(RichText::new(note).small().color(MUTED));
             ui.add_space(GAP_L);
             ui.horizontal(|ui| {
                 let b =
@@ -192,14 +201,14 @@ impl Explorer {
             close = true;
         }
         if go {
-            self.start_convert(&c.files, c.settings());
+            self.start_convert(&c.files, c.settings(), c.replace);
         } else if !close {
             self.converting = Some(c);
         }
     }
 
     /// Запустить конвертацию в своём потоке.
-    pub(super) fn start_convert(&mut self, files: &[PathBuf], s: Settings) {
+    pub(super) fn start_convert(&mut self, files: &[PathBuf], s: Settings, replace: bool) {
         let (tx, rx) = mpsc::channel();
         let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
         for src in files {
@@ -213,7 +222,7 @@ impl Explorer {
             .name("конвертер".into())
             .spawn(move || {
                 for (src, dst) in jobs {
-                    let r = convert::convert(&src, &dst, s).map(|()| dst.clone());
+                    let r = convert::convert(&src, &dst, s).map(|()| (src.clone(), dst.clone()));
                     if r.is_err() {
                         let _ = std::fs::remove_file(&dst);
                     }
@@ -226,6 +235,7 @@ impl Explorer {
         self.converting_job = Some(ConvertJob {
             total,
             made: Vec::new(),
+            replace,
             errors: Vec::new(),
             rx,
         });
@@ -254,15 +264,42 @@ impl Explorer {
             return;
         };
         if !job.made.is_empty() {
-            self.selected = job.made.clone();
-            self.anchor = job.made.last().cloned();
+            let news: Vec<PathBuf> = job.made.iter().map(|(_, d)| d.clone()).collect();
+            self.selected = news.clone();
+            self.anchor = news.last().cloned();
             self.scroll_to = true;
-            let n = job.made.len();
-            self.did(Done::Created(job.made));
-            self.say(
-                format!("Сконвертировано: {}. Ctrl+Z — убрать", files_word(n)),
-                false,
-            );
+            let n = news.len();
+            let replaced = job
+                .replace
+                .then_some(self.project.clone())
+                .flatten()
+                .map(|p| pf::replace_with(&p, &job.made));
+            match replaced {
+                Some(Ok(done)) => {
+                    self.did(done);
+                    self.say(
+                        format!(
+                            "Сконвертировано вместо исходных: {}. Ctrl+Z — вернуть как было",
+                            files_word(n)
+                        ),
+                        false,
+                    );
+                }
+                Some(Err(e)) => {
+                    self.did(Done::Created(news));
+                    self.say(
+                        format!("Новые файлы готовы, но заменить не вышло: {e}"),
+                        true,
+                    );
+                }
+                None => {
+                    self.did(Done::Created(news));
+                    self.say(
+                        format!("Сконвертировано: {}. Ctrl+Z — убрать", files_word(n)),
+                        false,
+                    );
+                }
+            }
         }
         if let Some(e) = job.errors.first() {
             let more = job.errors.len() - 1;
