@@ -676,6 +676,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "var",
     "tone",
     "state_layer",
+    "look",
     "spacing",
     "padding",
     "margin",
@@ -1438,6 +1439,31 @@ pub fn piece_name(modifiers: &[Modifier]) -> Option<&str> {
 
 fn classes_of(modifiers: &[Modifier]) -> Result<Vec<String>, UiError> {
     let mut out = Vec::new();
+    // `.look(outlined)` (МЭ.5, как стили одного элемента у Apple): вид элемента из темы,
+    // для стилей — класс: `style Button.outlined { … }`. Вид у блока один.
+    let mut looks = modifiers.iter().filter(|m| m.name == "look");
+    if let Some(m) = looks.next() {
+        match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Name(n),
+                    ..
+                },
+            ] if !n.contains('.') && !n.chars().next().is_some_and(char::is_uppercase) => {
+                out.push(n.clone());
+            }
+            _ => {
+                return Err(meaning(
+                    m.pos,
+                    ".look: один вид элемента из темы, .look(filled), .look(outlined), .look(text)",
+                ));
+            }
+        }
+        if let Some(again) = looks.next() {
+            return Err(meaning(again.pos, "у блока один вид: .look(…) уже есть"));
+        }
+    }
     for m in modifiers.iter().filter(|m| m.name == "class") {
         if m.args.is_empty() {
             return Err(meaning(
@@ -1479,10 +1505,13 @@ fn styled<'m>(
     let mut from_styles = Vec::new();
     for r in ctx.styles.matching(me, &ctx.ancestors) {
         for m in &r.modifiers {
-            if m.name == "class" {
+            if m.name == "class" || m.name == "look" {
                 return Err(meaning(
                     m.pos,
-                    ".class пишется у блока, а не в стиле: стиль сам выбирает блоки по классам",
+                    format!(
+                        ".{} пишется у блока, а не в стиле: стиль сам выбирает блоки по классам",
+                        m.name
+                    ),
                 ));
             }
             from_styles.push((m, r.origin.clone()));
@@ -1854,7 +1883,7 @@ fn run(
     // на момент броска, а не вид блока.
     if matches!(
         m.name.as_str(),
-        "follow" | "drag" | "drop" | "role" | "tone" | "state_layer" | crate::piece::MARK
+        "follow" | "drag" | "drop" | "role" | "tone" | "state_layer" | "look" | crate::piece::MARK
     ) || BEHAVIOURS.contains(&m.name.as_str())
     {
         if origins {
