@@ -63,6 +63,16 @@ pub struct GlyphAtlas {
     /// Отпечатки шрифтов по номеру их данных: считать отпечаток (хеш десятков
     /// килобайт файла) на каждую новую букву дорого.
     prints: HashMap<u64, u64>,
+    /// Отметка пикселей: новая у каждого атласа и после каждой новой буквы (см.
+    /// [`GlyphAtlas::stamp`]).
+    stamp: u64,
+}
+
+/// Счётчик отметок всех атласов: у двух атласов отметки не совпадают.
+static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_stamp() -> u64 {
+    STAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Default for GlyphAtlas {
@@ -83,7 +93,14 @@ impl GlyphAtlas {
             shelf_x: 0,
             overflow: 0,
             prints: HashMap::new(),
+            stamp: next_stamp(),
         }
+    }
+
+    /// Отметка пикселей: та же, пока в атлас не добавилась буква; у другого атласа —
+    /// другая. Видеокарте незачем загружать атлас заново, пока отметка не поменялась.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     /// Ширина и высота в пикселях.
@@ -143,6 +160,7 @@ impl GlyphAtlas {
             self.pixels[at..at + (w * 4) as usize]
                 .copy_from_slice(&made.pixels[from..from + (w * 4) as usize]);
         }
+        self.stamp = next_stamp();
         let (left, top) = (made.left, made.top);
         Some(AtlasGlyph {
             uv: [ax as f32, ay as f32, (ax + w) as f32, (ay + h) as f32],

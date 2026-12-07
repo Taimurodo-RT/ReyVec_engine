@@ -163,4 +163,55 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    #[ignore = "замер: cargo test --release -p reyvec-editor add_frame_cost -- --ignored --nocapture"]
+    fn add_frame_cost() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-add-perf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::process::Command::new("cp")
+            .arg("-r")
+            .arg(&root)
+            .arg(dir.join("ui"))
+            .status()
+            .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.ui.ui_screens_mut().open_file("demo.rui");
+        bot.settle();
+        bot.ui.ui_screens_mut().open.as_mut().unwrap().selected = Some(vec![0]);
+        bot.settle();
+        for round in 0..3 {
+            let t = std::time::Instant::now();
+            let place = {
+                let s = bot.ui.ui_screens_mut();
+                let o = s.open.as_ref().unwrap();
+                super::super::edit::default_place(o.screen.as_ref().unwrap(), o.selected.as_deref())
+                    .unwrap()
+            };
+            bot.ui.ui_screens_mut().run(vec![super::super::Op::Insert(
+                place,
+                "Button(\"Кнопка\") { }".into(),
+            )]);
+            let run = t.elapsed().as_secs_f64() * 1000.0;
+            let mut frames = Vec::new();
+            for _ in 0..6 {
+                let t = std::time::Instant::now();
+                bot.frame(vec![]);
+                frames.push(format!("{:.1}", t.elapsed().as_secs_f64() * 1000.0));
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            eprintln!(
+                "вставка {round}: run {run:.2} мс, кадры после: {}",
+                frames.join(" ")
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

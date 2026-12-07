@@ -577,8 +577,11 @@ impl UiScreens {
         } else {
             open.hidden.clone()
         });
-        let key = (open.key << 40) ^ screen.generation();
         let (draw, atlas) = screen.draw_with_atlas(size);
+        // Ключ атласа — отметка его пикселей, а не сборка экрана: после правки блока
+        // буквы те же, и видеокарта не загружает атлас заново (это и был рывок при
+        // вставке). У атласа другой вкладки или пробного экрана отметка своя.
+        let key = atlas.stamp();
         // В симуляции экран как в игре — во всё окно; в правке — с лупой холста.
         if open.lens.is_plain() || self.live.is_some() {
             return Some((draw, atlas, key));
@@ -595,10 +598,7 @@ impl UiScreens {
             return;
         };
         let Some((edits, pos)) = now else {
-            if self.preview.take().is_some() {
-                // Видеокарта снова берёт атлас букв настоящего экрана.
-                open.key = open.key.wrapping_add(1);
-            }
+            self.preview = None;
             return;
         };
         let Ok(text) = edit_text(&open.src, &edits, pos) else {
@@ -626,7 +626,6 @@ impl UiScreens {
                 break;
             }
         }
-        open.key = open.key.wrapping_add(1);
         self.preview = Some((text, screen));
     }
 
