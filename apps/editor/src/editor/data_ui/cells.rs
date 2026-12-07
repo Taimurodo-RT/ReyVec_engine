@@ -22,6 +22,10 @@ pub(super) struct Out {
     pub goto: Option<(String, String)>,
     /// Сколько строк листа нарисовано (Д.8: только видимые).
     pub drawn: usize,
+    /// Открыть место в другой вкладке: скрипт, персонаж (Д.6).
+    pub go: Option<super::super::link::Link>,
+    /// Удалить строку, которую где-то используют: сначала спросить (Д.6).
+    pub ask_delete: Option<String>,
 }
 
 /// Ширина поля ячейки в листе по виду столбца.
@@ -339,8 +343,8 @@ pub(super) fn sheet(
         out.changed = true;
     }
     if let Some(i) = remove {
-        t.rows.remove(i);
-        out.changed = true;
+        let rid = t.rows[i].id.clone();
+        out.ask_delete = Some(rid);
     } else if let Some(i) = copy {
         if let Some(n) = order::copy_row(t, i) {
             *row = n;
@@ -505,9 +509,20 @@ pub(super) fn card(
                 }
             }
             let refs = data.refs_to(id, &r.id);
-            if !refs.is_empty() {
+            let elsewhere = story.uses.of(id, &r.id);
+            if !refs.is_empty() || !elsewhere.is_empty() {
                 ui.add_space(GAP_XL);
                 caption(ui, "Где используется");
+                // Д.6: скрипты и персонажи — переход к месту через каркас.
+                for u in elsewhere {
+                    if ui
+                        .link(RichText::new(&u.label).monospace().size(FONT_SMALL))
+                        .on_hover_text("Открыть это место")
+                        .clicked()
+                    {
+                        out.go = Some(u.link.clone());
+                    }
+                }
                 for (table, place, col) in refs {
                     let link = ui
                         .link(

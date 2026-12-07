@@ -53,6 +53,7 @@
 | Большие таблицы: рисуются только видимые строки (Д.8) | `big_table_draws_only_visible_rows`, `window_takes_visible_rows_with_spare`; прокрутка на ПК — руками |
 | Ячейка «условие Luau»: ошибки Luau и опечатки в `data.…`, подсказка по Tab (Д.9) | `expressions_and_blocks_are_checked_like_the_engine`, `suggestions_after_data_and_words`; Tab в поле — руками |
 | Правка многих строк: галочки, «=», «+», «×», «пусто», удаление выбранных; смена вида столбца переводит значения (Д.10) | `set_add_multiply_and_clear_selected_rows`, `selected_rows_bar_and_bulk_labels`, `new_kind_converts_values`; кнопки полосы — руками |
+| «Где используется»: скрипты и персонажи, переход к месту; удаление используемой строки — с вопросом (Д.6) | `used_rows_are_listed_and_asked_before_delete`, `script_refs_skip_comments_strings_and_longer_names`, `engine_project_uses_are_found` |
 | «+ таблица» по образцу: Еда, Оружие, Враги, Добыча, виды блоков RPG в `data/bloki` (Д.11) | `templates_parse_and_land_in_their_folders` |
 
 ## «Сюжет»
