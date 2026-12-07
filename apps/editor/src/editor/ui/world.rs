@@ -25,6 +25,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) locked: HashSet<Vec<usize>>,
     /// Поиск в иерархии.
     pub(in crate::editor::ui) search: String,
+    /// «Логика»: в иерархии только предметы с логикой (ЛК.3).
+    pub(in crate::editor::ui) only_logic: bool,
     /// Переименование в строке иерархии (F2): путь и текст.
     pub(in crate::editor::ui) renaming: Option<(Vec<usize>, String)>,
     /// Предмет, который тянут в иерархии.
@@ -76,6 +78,7 @@ impl World {
             name_edit: None,
             locked: HashSet::new(),
             search: String::new(),
+            only_logic: false,
             renaming: None,
             dragging: None,
             drop_target: None,

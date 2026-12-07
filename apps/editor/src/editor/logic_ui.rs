@@ -141,6 +141,37 @@ fn prop_text(p: &Prop) -> String {
 }
 
 /// Поле `props` целиком; пусто — поле убрать.
+/// Что из логики есть у предмета: первое слово детали или «скрипт» и число своих
+/// проводов — для строки иерархии «Логики» (ЛК.3). `None` — логики нет.
+pub(crate) fn badge(n: &NodeDesc) -> Option<String> {
+    let piece = [
+        (n.button.is_some(), "кнопка"),
+        (n.door.is_some(), "дверь"),
+        (n.timer.is_some(), "таймер"),
+        (n.path.is_some(), "платформа"),
+        (n.checkpoint.is_some(), "флажок"),
+        (n.spawn.is_some(), "появление"),
+        (n.counter.is_some(), "замок"),
+        (n.zone.is_some(), "зона"),
+        (n.talk.is_some(), "разговор"),
+        (n.has_script(), "скрипт"),
+    ]
+    .into_iter()
+    .find_map(|(on, word)| on.then_some(word));
+    let wires = n.wires.len();
+    match (piece, wires) {
+        (None, 0) => None,
+        (Some(p), 0) => Some(p.to_owned()),
+        (None, w) => Some(format!("{w} →")),
+        (Some(p), w) => Some(format!("{p} · {w} →")),
+    }
+}
+
+/// Есть ли логика у предмета или у кого-то внутри него.
+pub(crate) fn has_logic(n: &NodeDesc) -> bool {
+    badge(n).is_some() || n.children.iter().any(has_logic)
+}
+
 pub(crate) fn props_text(props: &BTreeMap<String, Prop>) -> Option<String> {
     if props.is_empty() {
         return None;
@@ -514,6 +545,26 @@ pub(crate) fn logic_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badges_name_piece_and_wires() {
+        let file = reyvec_scene::SceneFile::parse(
+            r#"(format: "reyvec-scene", version: 1, nodes: [
+                (name: "стена", shapes: []),
+                (name: "плита", shapes: [], button: (size: (0.24, 0.04)), wires: [(on: Pressed, to: "дверь", do: Open)]),
+                (name: "дверь", shapes: [], door: (by: (0.0, 0.62), time: 0.5)),
+                (name: "ящик", shapes: [], children: [(name: "створка", shapes: [], door: (by: (0.0, 0.62), time: 0.5))]),
+            ])"#,
+        )
+        .unwrap();
+        let b: Vec<_> = file.nodes.iter().map(badge).collect();
+        assert_eq!(b[0], None);
+        assert_eq!(b[1].as_deref(), Some("кнопка · 1 →"));
+        assert_eq!(b[2].as_deref(), Some("дверь"));
+        assert_eq!(b[3], None);
+        assert!(!has_logic(&file.nodes[0]));
+        assert!(has_logic(&file.nodes[3]), "логика внутри");
+    }
     use reyvec_scene::SceneFile;
 
     fn scene_with(props: &str) -> String {
