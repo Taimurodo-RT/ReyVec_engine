@@ -225,6 +225,11 @@ kuznec: Что решишь?
         talk.choose(0, &mut state);
         assert_eq!(s.step(&mut talk, &mut state), crate::Step::End);
         assert!(state.endings.contains("Меч героя"));
+        let back = s.restore(&s.save(&state).unwrap()).unwrap();
+        assert!(
+            back.endings.contains("Меч героя"),
+            "концовка сохраняется с игрой"
+        );
         let text = crate::text::to_text(&s.dialogs["final"]);
         assert!(text.contains("== mech\nконцовка Меч героя\n"), "{text}");
         assert!(from_text("== x\nконцовка\n", &s.dialogs["final"]).is_err());
