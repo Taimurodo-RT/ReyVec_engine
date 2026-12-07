@@ -315,6 +315,12 @@ pub const ME: &[Cap] = &[
         Ty::Table,
         "метки предмета (9.8): if me.tags[\"дверь\"] then … end",
     ),
+    given(
+        "params",
+        "параметры",
+        Ty::Table,
+        "параметры поведения (ЛА.2): объявлены в params { } вверху файла, значения — из уровня; только читать: me.params.delay",
+    ),
     sheet(written(
         "move",
         "бежать",
@@ -752,14 +758,89 @@ pub const NPC: &[Cap] = &[
 ];
 
 /// Общие функции скрипта (без таблицы).
-pub const GLOBAL: &[Cap] = &[func(
-    "wait",
-    "Ждать",
-    "(секунды)",
-    &[arg("секунды", Ty::Seconds)],
-    Ty::Nothing,
-    "wait(секунды) — подождать внутри update или обработчика, потом продолжить",
-)];
+pub const GLOBAL: &[Cap] = &[
+    func(
+        "wait",
+        "Ждать",
+        "(секунды)",
+        &[arg("секунды", Ty::Seconds)],
+        Ty::Nothing,
+        "wait(секунды) — подождать внутри update или обработчика, потом продолжить",
+    ),
+    func(
+        "params",
+        "Параметры поведения",
+        "({ имя = значение, … })",
+        &[arg("таблица", Ty::Table)],
+        Ty::Table,
+        "params { delay = seconds(0.5, \"Задержка\") } — вверху файла: что можно настроить у предмета в уровне; значения — в me.params",
+    ),
+    func(
+        "emits",
+        "Сигналы поведения",
+        "({ \"имя\", … })",
+        &[arg("имена", Ty::List)],
+        Ty::Nothing,
+        "emits { \"сработала\" } — вверху файла: какие сигналы шлёт поведение (для проводов и узлов)",
+    ),
+    func(
+        "seconds",
+        "Параметр: секунды",
+        "(число, подпись)",
+        &[arg("число", Ty::Seconds), opt("подпись", Ty::Text)],
+        Ty::Table,
+        "seconds(0.5, \"Задержка\") — параметр-время в params { }",
+    ),
+    func(
+        "number",
+        "Параметр: число",
+        "(число, подпись, от, до)",
+        &[
+            arg("число", Ty::Number),
+            opt("подпись", Ty::Text),
+            opt("от", Ty::Number),
+            opt("до", Ty::Number),
+        ],
+        Ty::Table,
+        "number(1, \"Урон\", 0, 10) — параметр-число в params { }, можно с пределами",
+    ),
+    func(
+        "flag",
+        "Параметр: да/нет",
+        "(да/нет, подпись)",
+        &[arg("да/нет", Ty::Bool), opt("подпись", Ty::Text)],
+        Ty::Table,
+        "flag(true, \"Включено\") — параметр-переключатель в params { }",
+    ),
+    func(
+        "text",
+        "Параметр: текст",
+        "(текст, подпись)",
+        &[arg("текст", Ty::Text), opt("подпись", Ty::Text)],
+        Ty::Table,
+        "text(\"\", \"Надпись\") — параметр-текст в params { }",
+    ),
+    func(
+        "thing",
+        "Параметр: предмет",
+        "(имя, подпись)",
+        &[arg("имя", Ty::Thing), opt("подпись", Ty::Text)],
+        Ty::Table,
+        "thing(\"\", \"Цель\") — параметр: имя предмета уровня в params { }",
+    ),
+    func(
+        "sound",
+        "Параметр: звук",
+        "(путь, подпись)",
+        &[arg("путь", Ty::Text), opt("подпись", Ty::Text)],
+        Ty::Table,
+        "sound(\"sounds/clack.wav\", \"Звук\") — параметр: звук в params { }",
+    ),
+];
+
+/// Функции из `GLOBAL`, которые есть только у файла скрипта (ставятся при загрузке), а
+/// не у всего Luau.
+pub const PER_FILE: &[&str] = &["params", "emits"];
 
 /// Команды экрана для скриптов экранов (`ui/*.luau`): кнопка зовёт функцию, функция —
 /// `ui.close()`. Их кладёт хозяин экрана (песочница и «Симуляция» редактора) через
@@ -1122,10 +1203,19 @@ mod tests {
             described.sort();
             assert_eq!(got, described, "{table}");
         }
-        for c in GLOBAL {
+        for c in GLOBAL.iter().filter(|c| !PER_FILE.contains(&c.name)) {
             let f: mlua::Value = s.lua.globals().get(c.name).unwrap();
             assert!(f.is_function(), "{} не функция в Luau", c.name);
         }
+        // `params` и `emits` — у каждого файла свои.
+        let mut s = crate::Scripts::new();
+        let checks: String = PER_FILE
+            .iter()
+            .map(|n| format!("assert(type({n}) == 'function', '{n}')\n"))
+            .collect();
+        let id = s.load_text("per-file.luau", &format!("{checks}function update() end"));
+        let _ = id;
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
     }
 
     /// Обработчики, которые зовёт движок, описаны; `update` зовётся всегда.

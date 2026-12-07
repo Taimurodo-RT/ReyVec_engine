@@ -220,6 +220,7 @@ impl SceneWorld {
             dummy: None,
             bone: None,
             script: None,
+            behaviours: Vec::new(),
             touch: None,
             body: None,
             joints: Vec::new(),

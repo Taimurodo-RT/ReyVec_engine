@@ -211,12 +211,23 @@ pub(crate) fn script_card(
     let Some(dir) = file.dir.as_deref() else {
         return;
     };
+    // Старая запись `script` правится как была; новая — список `behaviours` из одного
+    // поведения (ЛА.2). Несколько поведений или параметры здесь не правятся: их
+    // карточка — следующий шаг.
+    let old_style = node.script.is_some();
     let set = |value: Option<String>| Action::Edit {
         edit: Edit {
             path: path.to_vec(),
-            change: Change::Field {
-                field: "script",
-                value,
+            change: if old_style {
+                Change::Field {
+                    field: "script",
+                    value,
+                }
+            } else {
+                Change::Field {
+                    field: "behaviours",
+                    value: value.map(|v| format!("[(file: {v})]")),
+                }
             },
         },
         commit: true,
@@ -231,7 +242,21 @@ pub(crate) fn script_card(
             return;
         }
         let list = scripts(ui, Some(dir));
-        let current = node.script.as_deref();
+        let current = node.first_script();
+        let many =
+            node.behaviours.len() > 1 || node.behaviours.iter().any(|b| !b.params.is_empty());
+        let editing = editing && !many;
+        if many {
+            let files: Vec<&str> = node.behaviours.iter().map(|b| b.file.as_str()).collect();
+            ui.label(
+                RichText::new(format!(
+                    "Поведения: {}. Их и параметры правьте пока в файле сцены.",
+                    files.join(", ")
+                ))
+                .small()
+                .color(MUTED),
+            );
+        }
         ui.horizontal(|ui| {
             let mut pick = current.map(str::to_owned);
             ui.add_enabled_ui(editing, |ui| {
@@ -336,7 +361,12 @@ pub(crate) fn scripts_list(
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| n.script.as_deref() == Some(s.as_str()))
+            .filter(|(_, n)| {
+                n.behaviour_list()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|b| b.file == *s)
+            })
             .map(|(i, n)| (i, n.name.as_str()))
             .collect();
         let is_open = open == Some(path.as_path());

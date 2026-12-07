@@ -129,7 +129,7 @@ fn action_name(a: WireAction) -> &'static str {
 fn can(n: &NodeDesc, a: WireAction) -> bool {
     match a.needs() {
         Some("door") => n.door.is_some(),
-        Some("script") => n.script.is_some(),
+        Some("script") => n.has_script(),
         Some("path") => n.path.is_some() || n.pump.is_some(),
         Some("talk") => n.talk.is_some(),
         Some(_) => n.counter.is_some(),
@@ -677,7 +677,7 @@ fn guess_action(n: &NodeDesc) -> WireAction {
         WireAction::Count
     } else if n.path.is_some() {
         WireAction::Start
-    } else if n.script.is_some() {
+    } else if n.has_script() {
         WireAction::Signal
     } else {
         WireAction::Show

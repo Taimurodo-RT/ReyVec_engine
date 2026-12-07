@@ -290,7 +290,7 @@
             opacity: 0.6,
             layer: "призрак",
             dummy: (size: (0.2, 0.12), hp: 3, respawn: 3.0, contact: 1),
-            script: "scripts/beetle.luau",
+            behaviours: [(file: "scripts/beetle.luau")],
             shapes: [
                 Rect(at: (-0.01, 0.0), size: (0.18, 0.1), corner: 0.05, color: "#8ab4e0"),
                 Circle(at: (0.085, -0.01), r: 0.035, color: "#6a8ab0"),
