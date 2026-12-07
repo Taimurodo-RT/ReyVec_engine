@@ -1168,6 +1168,7 @@ mod tests {
                 skipped: 0,
                 music: true,
                 volume: 1.0,
+                buses: [1.0; 3],
                 files: 2,
                 file_error: None,
             }),

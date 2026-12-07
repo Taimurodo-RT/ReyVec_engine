@@ -11,6 +11,21 @@ use std::sync::mpsc::Receiver;
 /// всё равно несколько последних).
 pub const VOICES: usize = 32;
 
+/// Шина громкости (Зв.2): у музыки, звуков игры и голоса свои ползунки.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bus {
+    /// Звуки игры: шаги, удары, звуки из скриптов.
+    #[default]
+    Sfx,
+    Music,
+    /// Голос реплик.
+    Voice,
+}
+
+impl Bus {
+    pub const ALL: [Self; 3] = [Self::Sfx, Self::Music, Self::Voice];
+}
+
 /// Что сделать смесителю.
 pub enum Command {
     /// Сыграть звук: громкость левого и правого канала; `id` нужен, чтобы остановить.
@@ -19,7 +34,10 @@ pub enum Command {
         samples: Arc<[f32]>,
         gain: [f32; 2],
         looped: bool,
+        bus: Bus,
     },
+    /// Громкость шины: 0 — тишина, 1 — как есть.
+    BusVolume(Bus, f32),
     /// Плавно выключить звук `id` (музыку).
     Stop { id: u64 },
     /// Общая громкость: 0 — тишина, 1 — как есть.
@@ -32,6 +50,7 @@ struct Voice {
     pos: usize,
     gain: [f32; 2],
     looped: bool,
+    bus: Bus,
     /// Плавный выход: сколько отсчётов осталось (0 — не выходит).
     fade: u32,
 }
@@ -43,6 +62,8 @@ pub struct Mixer {
     commands: Receiver<Command>,
     voices: Vec<Voice>,
     master: f32,
+    /// Громкость шин по порядку [`Bus::ALL`].
+    buses: [f32; 3],
 }
 
 impl Mixer {
@@ -51,6 +72,7 @@ impl Mixer {
             commands,
             voices: Vec::with_capacity(VOICES),
             master: 1.0,
+            buses: [1.0; 3],
         }
     }
 
@@ -68,6 +90,7 @@ impl Mixer {
                     samples,
                     gain,
                     looped,
+                    bus,
                 } => {
                     if self.voices.len() < VOICES {
                         self.voices.push(Voice {
@@ -76,6 +99,7 @@ impl Mixer {
                             pos: 0,
                             gain,
                             looped,
+                            bus,
                             fade: 0,
                         });
                     }
@@ -86,6 +110,7 @@ impl Mixer {
                     }
                 }
                 Command::Volume(v) => self.master = v.clamp(0.0, 1.0),
+                Command::BusVolume(bus, v) => self.buses[bus as usize] = v.clamp(0.0, 1.0),
             }
         }
     }
@@ -112,6 +137,7 @@ impl Mixer {
                         continue;
                     }
                 }
+                s *= self.buses[v.bus as usize];
                 l += s * v.gain[0];
                 r += s * v.gain[1];
                 v.pos += 1;
@@ -170,6 +196,7 @@ mod tests {
             samples: one.clone(),
             gain: [1.0, 0.0],
             looped: false,
+            bus: Bus::Sfx,
         })
         .unwrap();
         tx.send(Command::Play {
@@ -177,6 +204,7 @@ mod tests {
             samples: one,
             gain: [0.0, 0.5],
             looped: false,
+            bus: Bus::Sfx,
         })
         .unwrap();
         let mut out = [9.0f32; 2 * 6];
@@ -196,6 +224,7 @@ mod tests {
             samples: vec![0.5; 2].into(),
             gain: [1.0, 1.0],
             looped: false,
+            bus: Bus::Sfx,
         })
         .unwrap();
         let mut out = [0.0f32; 2];
@@ -207,6 +236,30 @@ mod tests {
     }
 
     #[test]
+    fn bus_volume_touches_only_its_sounds() {
+        let (tx, rx) = channel();
+        let mut m = Mixer::new(rx);
+        tx.send(Command::BusVolume(Bus::Music, 0.5)).unwrap();
+        for (id, bus, gain) in [(1, Bus::Music, [1.0, 0.0]), (2, Bus::Sfx, [0.0, 1.0])] {
+            tx.send(Command::Play {
+                id,
+                samples: vec![0.5; 4].into(),
+                gain,
+                looped: false,
+                bus,
+            })
+            .unwrap();
+        }
+        let mut out = [0.0f32; 2];
+        m.fill(&mut out, 2);
+        assert_eq!(out, [0.25, 0.5], "музыка вдвое тише, звук игры как был");
+        // Ползунок слышен сразу, на уже звучащем.
+        tx.send(Command::BusVolume(Bus::Sfx, 0.0)).unwrap();
+        m.fill(&mut out, 2);
+        assert_eq!(out, [0.25, 0.0]);
+    }
+
+    #[test]
     fn music_loops_until_stopped_then_fades() {
         let (tx, rx) = channel();
         let mut m = Mixer::new(rx);
@@ -215,6 +268,7 @@ mod tests {
             samples: vec![0.1; 100].into(),
             gain: [1.0, 1.0],
             looped: true,
+            bus: Bus::Music,
         })
         .unwrap();
         let mut out = vec![0.0f32; 2 * 1000];
@@ -241,6 +295,7 @@ mod tests {
                 samples: vec![1.0; 10].into(),
                 gain: [1.0, 1.0],
                 looped: false,
+                bus: Bus::Sfx,
             })
             .unwrap();
         }

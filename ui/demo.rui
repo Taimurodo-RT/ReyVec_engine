@@ -94,6 +94,23 @@ screen Settings {
             Spacer()
             Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(160)
         }
+        // Шины громкости (Зв.2): звуки игры, музыка и голос — каждый своим ползунком
+        // под общей громкостью.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.sfx", n: settings.audio.sfx * 100))
+            Spacer()
+            Slider($settings.audio.sfx, from: 0, to: 1, step: 0.05).width(160)
+        }
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.music_volume", n: settings.audio.music_volume * 100))
+            Spacer()
+            Slider($settings.audio.music_volume, from: 0, to: 1, step: 0.05).width(160)
+        }
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.voice", n: settings.audio.voice * 100))
+            Spacer()
+            Slider($settings.audio.voice, from: 0, to: 1, step: 0.05).width(160)
+        }
         // Масштаб интерфейса (И.10а): все экраны игры крупнее или мельче.
         Row(spacing: 16, align: center) {
             Text(tr("settings.ui_scale", n: settings.ui.scale * 100))
