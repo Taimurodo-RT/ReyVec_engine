@@ -1,6 +1,7 @@
 //! «Симуляция» экрана: ввод достаётся экрану, реакции — в консоль.
 
 use super::*;
+use reyvec_app::for_editor::catalog;
 
 /// Клавиша редактора — клавиша экрана в симуляции (как в игре).
 pub(super) fn live_key(key: egui::Key, shift: bool) -> Option<UiKey> {
@@ -32,19 +33,6 @@ pub(super) fn value_text(v: &reyvec_ui::syntax::Value) -> String {
     }
 }
 
-/// Команды экрана для скриптов: `ui.open("Settings")`, `game.heal(3)` — как у игры
-/// (`crates/reyvec-app/src/rui_demo.rs`, `UI_COMMANDS` и `GAME_COMMANDS`).
-const UI_COMMANDS: &[&str] = &[
-    "open",
-    "back",
-    "close",
-    "quit",
-    "log",
-    "next_lang",
-    "next_theme",
-];
-const GAME_COMMANDS: &[&str] = &["respawn", "heal"];
-
 /// Скрипты `.luau` рядом с экраном на время «Симуляции» (И.13в): функции кнопок
 /// выполняются по-настоящему, их команды `ui.*` и `game.*` складываются в `sink`.
 pub(crate) struct LiveScripts {
@@ -57,8 +45,9 @@ impl LiveScripts {
     pub(super) fn load(dir: &Path) -> (Self, Vec<(Color32, String)>) {
         let mut scripts = reyvec_script::Scripts::new();
         let sink = reyvec_script::CommandSink::default();
-        scripts.add_commands("ui", UI_COMMANDS, &sink);
-        scripts.add_commands("game", GAME_COMMANDS, &sink);
+        // Команды экрана — как у игры, из каталога возможностей движка.
+        scripts.add_commands("ui", &catalog::names(catalog::UI), &sink);
+        scripts.add_commands("game", &catalog::names(catalog::GAME), &sink);
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|r| {
                 r.filter_map(|e| e.ok().map(|e| e.path()))

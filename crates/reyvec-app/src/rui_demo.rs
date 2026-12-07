@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use reyvec_scene::DebugCommand;
 use reyvec_scene::game::Action;
-use reyvec_script::{CommandSink, Scripts};
+use reyvec_script::{CommandSink, Scripts, catalog};
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::syntax::Value;
@@ -459,18 +459,6 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
                              save_story(), load_story(), close(), quit()";
 
-/// Команды для функций `ui/demo.luau`: `ui.close()`, `game.respawn()`.
-const UI_COMMANDS: &[&str] = &[
-    "open",
-    "back",
-    "close",
-    "quit",
-    "log",
-    "next_lang",
-    "next_theme",
-];
-const GAME_COMMANDS: &[&str] = &["respawn", "heal"];
-
 pub(crate) struct RuiDemo {
     dir: PathBuf,
     shown: bool,
@@ -562,8 +550,10 @@ impl RuiDemo {
             ui_scale: 1.0,
             player_name: String::new(),
         };
-        demo.scripts.add_commands("ui", UI_COMMANDS, &demo.sink);
-        demo.scripts.add_commands("game", GAME_COMMANDS, &demo.sink);
+        demo.scripts
+            .add_commands("ui", &catalog::names(catalog::UI), &demo.sink);
+        demo.scripts
+            .add_commands("game", &catalog::names(catalog::GAME), &demo.sink);
         let script = demo.dir.join("demo.luau");
         if script.exists() {
             demo.scripts.load_module(&script);
@@ -728,14 +718,17 @@ impl RuiDemo {
                         self.command(&n, &args);
                     }
                 }
-                Some(("game", n)) => self.command(n, &args),
+                Some(("game", n)) => {
+                    self.command(n, &args);
+                }
                 _ => {}
             }
         }
     }
 
     /// Команда движка: из скобок кнопки или из Luau (`ui.close()`, `game.respawn()`).
-    fn command(&mut self, name: &str, args: &[ScriptValue]) {
+    /// `false` — такой команды нет (в каталоге `ui`/`game` её быть не должно).
+    fn command(&mut self, name: &str, args: &[ScriptValue]) -> bool {
         match name {
             "close" => self.shown = false,
             "quit" => self.requests.push(Request::Quit),
@@ -756,8 +749,12 @@ impl RuiDemo {
                     DebugCommand::Health(n.clamp(1, 1000) as u32),
                 ));
             }
-            other => tracing::warn!("интерфейс: неизвестная команда {other}"),
+            other => {
+                tracing::warn!("интерфейс: неизвестная команда {other}");
+                return false;
+            }
         }
+        true
     }
 
     /// F3: показать или спрятать.
@@ -2132,6 +2129,26 @@ mod tests {
         assert_eq!(s.current(), "Demo");
     }
 
+    /// Каталог `ui`/`game` (ЛА.1) — один список с тем, что песочница умеет: каждая команда
+    /// из каталога исполняется, а не падает в «неизвестная команда».
+    #[test]
+    fn catalog_ui_and_game_commands_are_handled() {
+        let mut demo = RuiDemo::new();
+        for c in catalog::UI.iter().chain(catalog::GAME) {
+            // `open` и `back` листают экран (drain), остальные — команды.
+            if matches!(c.name, "open" | "back") {
+                continue;
+            }
+            let args = if c.params.is_empty() {
+                Vec::new()
+            } else {
+                vec![ScriptValue::Int(3)]
+            };
+            assert!(demo.command(c.name, &args), "{}", c.name);
+        }
+        assert!(!demo.command("nonexistent", &[]));
+    }
+
     #[test]
     fn new_game_button_respawns_the_hero_and_closes_the_menu() {
         let mut demo = RuiDemo::new();
@@ -2143,8 +2160,12 @@ mod tests {
         assert!(demo.scripts.has_function("new_game"));
         // Встроенная копия тоже знает new_game.
         let mut copy = Scripts::new();
-        copy.add_commands("ui", UI_COMMANDS, &CommandSink::default());
-        copy.add_commands("game", GAME_COMMANDS, &CommandSink::default());
+        copy.add_commands("ui", &catalog::names(catalog::UI), &CommandSink::default());
+        copy.add_commands(
+            "game",
+            &catalog::names(catalog::GAME),
+            &CommandSink::default(),
+        );
         copy.load_module_text("demo.luau", BUILT_IN_SCRIPT);
         assert!(copy.has_function("new_game"), "{:?}", copy.errors());
 
