@@ -63,6 +63,9 @@ mod lens;
 mod live;
 mod logic;
 mod panels;
+// Показ экрана для «Сюжета» (МС.5): им пользуется «Тест» сюжета, следующим PR.
+#[allow(dead_code)]
+pub(crate) mod preview;
 mod quick;
 mod quick_more;
 mod sample;
