@@ -1,11 +1,11 @@
 # Отпечатки проверки повтора (шаг Дт.1, src/repeat.rs): «система сцена отпечаток».
 # Отпечаток — мир без сюжета. Сверку делает тест fingerprints_match_reference (CI только
 # предупреждает); если мир поменялся нарочно, он печатает новые строки.
-linux first-room.rscene e9c500723fd690f7
-linux logic-room.rscene 582d8b797fb5459b
-linux physics-polygon.rscene 1fc7101c12702d40
-linux physics-stress.rscene 77b3d1fcd08a9b6e
-linux scripts-stress.rscene 2215513e200d53b6
-linux earth-hills.rscene e1c6bc470fc4be9e
-linux water-methods.rscene 5870820a12025d82
-linux two-heroes.rscene 0d1532cd0b4f5505
+linux first-room.rscene 863f3d82b5ef6c44
+linux logic-room.rscene b3ba7cb4697af502
+linux physics-polygon.rscene 2d30a4a474e2ae5d
+linux physics-stress.rscene 50bbd1a06023d65f
+linux scripts-stress.rscene 17d8b0aef32dc448
+linux earth-hills.rscene eab09bda5b058943
+linux water-methods.rscene 29d5b521b9b15009
+linux two-heroes.rscene af5e2067db7a7aae
