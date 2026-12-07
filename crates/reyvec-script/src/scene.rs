@@ -75,6 +75,9 @@ pub enum SceneCommand {
         sound: bool,
         burst: bool,
     },
+    /// Перейти на другой уровень (Пр.2): файл уровня от папки проекта и имя предмета,
+    /// у которого герой появится (пусто — на точке появления уровня).
+    Travel { level: String, point: String },
     /// Тряска камеры: размах и длительность.
     Shake { power: f64, time: f64 },
     /// Земля (10.7): выкопать круг (`matter` — `None`) или заполнить его веществом
@@ -593,6 +596,23 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             )?,
         )?;
     }
+    let v = Arc::clone(view);
+    scene.set(
+        "travel",
+        lua.create_function(move |lua, (level, point): (String, Option<String>)| {
+            if level.trim().is_empty() {
+                return Err(err(
+                    lua,
+                    "scene.travel: нужен файл уровня, например \"scenes/next.rscene\"".into(),
+                ));
+            }
+            lock(&v).commands.push(SceneCommand::Travel {
+                level: level.trim().to_owned(),
+                point: point.unwrap_or_default().trim().to_owned(),
+            });
+            Ok(())
+        })?,
+    )?;
     let v = Arc::clone(view);
     scene.set(
         "shake",

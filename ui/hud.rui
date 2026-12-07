@@ -4,6 +4,7 @@
 //   game.hero.hp_max   — сколько его всего
 //   game.hero.coins    — сколько монет подобрано
 //   game.hero.hurt     — герой только что ранен и пока неуязвим (true или false)
+//   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
 //                        game.targets.0.hp и .hp_max — здоровье первой; где она на
 //                        экране, игра говорит сама: плашка с .follow(target) висит над ней
@@ -49,4 +50,11 @@ layer Hud {
         .follow(target)
         .offset(0, -8)
     }
+
+    // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
+    // прямоугольник во весь экран плавно проявляется, потом так же уходит.
+    Rect().size(100%, 100%).background(#000000)
+        .opacity(0)
+        .transition(opacity, 0.25)
+        .when(game.travel) { .opacity(1) }
 }

@@ -483,6 +483,8 @@ pub(crate) struct RuiDemo {
     talk: Option<Vec<(String, Slot)>>,
     /// Точка над говорящим нынешней реплики (МС.4).
     speaker: Option<[f32; 2]>,
+    /// Затемнение перехода между уровнями (Пр.2): `game.travel` в полоске здоровья.
+    curtain: bool,
     talk_open: bool,
     choice: Choice,
     /// Функции кнопок из `ui/demo.luau` (И.3б) и куда они складывают команды.
@@ -541,6 +543,7 @@ impl RuiDemo {
             pause_open: false,
             story: Page::new("story.rui", 5),
             speaker: None,
+            curtain: false,
             talk: None,
             talk_open: false,
             choice: Choice {
@@ -1322,6 +1325,12 @@ impl RuiDemo {
         self.speaker = at;
     }
 
+    /// Затемнение перехода между уровнями (Пр.2): экран героя плавно темнеет и светлеет
+    /// (`game.travel` в `ui/hud.rui`).
+    pub(crate) fn set_curtain(&mut self, on: bool) {
+        self.curtain = on;
+    }
+
     /// Цели и враги сцены для плашек над ними (И.9): звать перед [`Self::frame`].
     pub(crate) fn set_plates(&mut self, plates: &[Plate]) {
         plates.clone_into(&mut self.plates);
@@ -1400,6 +1409,7 @@ impl RuiDemo {
                 s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
                 s.set_number("game.hero.coins", f64::from(hero.coins));
                 s.set_flag("game.hero.hurt", hero.hurt);
+                s.set_flag("game.travel", self.curtain);
                 show_plates(s, &self.plates);
             }
             layers.extend(self.hud.frame(&self.dir, viewport, &self.choice));
@@ -1867,6 +1877,7 @@ mod tests {
         s.set_number("game.hero.hp_max", 5.0);
         s.set_number("game.hero.coins", 0.0);
         s.set_flag("game.hero.hurt", false);
+        s.set_flag("game.travel", false);
         let count = |s: &mut UiScreen| {
             s.draw([1920.0, 1080.0])
                 .quads
@@ -1895,7 +1906,8 @@ mod tests {
             .draw([1920.0, 1080.0])
             .quads
             .iter()
-            .rfind(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
+            // Последний блок — затемнение перехода во весь экран (Пр.2), плашка перед ним.
+            .rfind(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }) && q.rect[2] < 1920.0)
             .unwrap();
         // Над точкой, посередине.
         assert!(bar.rect[3] < 600.0 && bar.rect[3] > 560.0, "{:?}", bar.rect);
@@ -1983,6 +1995,7 @@ mod tests {
         s.set_number("game.hero.hp_max", 5.0);
         s.set_number("game.hero.coins", 2.0);
         s.set_flag("game.hero.hurt", false);
+        s.set_flag("game.travel", false);
         let blocks: Vec<[f32; 4]> = s
             .draw([1920.0, 1080.0])
             .quads
@@ -1990,8 +2003,10 @@ mod tests {
             .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
             .map(|q| q.rect)
             .collect();
-        // Плашка, пустая полоска, заполненная на 3/5, кружок монеты.
-        assert_eq!(blocks.len(), 4, "{blocks:?}");
+        // Плашка, пустая полоска, заполненная на 3/5, кружок монеты и затемнение перехода
+        // во весь экран (Пр.2; пока перехода нет, оно прозрачное).
+        assert_eq!(blocks.len(), 5, "{blocks:?}");
+        assert_eq!(blocks[4], [0.0, 0.0, 1920.0, 1080.0]);
         let (bar, fill) = (blocks[1], blocks[2]);
         let part = (fill[2] - fill[0]) / (bar[2] - bar[0]);
         assert!((part - 0.6).abs() < 0.01, "{part}");

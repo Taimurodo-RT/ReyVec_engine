@@ -525,6 +525,7 @@ impl SpacePhysics {
                         });
                     }
                 }
+                SceneCommand::Travel { .. } => sys.warn_once("scene.travel"),
                 SceneCommand::Shake { power, time } => {
                     if time > 0.0 && power > 0.0 {
                         self.shake = [power as f32, time as f32, time as f32];

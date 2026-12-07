@@ -420,6 +420,11 @@ pub struct NodeDesc {
     /// появляется здесь (на нижнем краю прямоугольника). Сигнал `Reached`.
     #[serde(default)]
     pub checkpoint: Option<CheckpointDesc>,
+    /// Выход на другой уровень (Пр.2): герой коснулся прямоугольника `size` — игра
+    /// открывает уровень `to` (путь от папки проекта), герой появляется у предмета
+    /// `point` того уровня.
+    #[serde(default)]
+    pub exit: Option<ExitDesc>,
     /// Точка появления (9.11): герой начинает сцену здесь, стоя ногами на месте
     /// предмета. Одна на сцену, только у предмета верхнего уровня.
     #[serde(default)]
@@ -524,6 +529,27 @@ pub struct CheckpointDesc {
 impl Default for CheckpointDesc {
     fn default() -> Self {
         Self { size: (0.4, 0.8) }
+    }
+}
+
+/// Выход на другой уровень (Пр.2): файл уровня `to` (путь от папки проекта), имя
+/// предмета `point` в нём, у которого герой появится (без него — на точке появления
+/// уровня), и размер прямоугольника касания (середина — место предмета).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ExitDesc {
+    pub to: String,
+    pub point: String,
+    pub size: P,
+}
+
+impl Default for ExitDesc {
+    fn default() -> Self {
+        Self {
+            to: String::new(),
+            point: String::new(),
+            size: (0.6, 1.2),
+        }
     }
 }
 
@@ -1346,6 +1372,7 @@ impl NodeDesc {
             wires: Vec::new(),
             path: None,
             checkpoint: None,
+            exit: None,
             start: false,
             counter: None,
             part: None,
@@ -1407,6 +1434,15 @@ impl NodeDesc {
         if let Some(c) = self.checkpoint {
             check_size("checkpoint: size.0", c.size.0)?;
             check_size("checkpoint: size.1", c.size.1)?;
+        }
+        if let Some(x) = &self.exit {
+            check_size("exit: size.0", x.size.0)?;
+            check_size("exit: size.1", x.size.1)?;
+            if x.to.trim().is_empty() {
+                return Err(
+                    "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\"".to_owned(),
+                );
+            }
         }
         if let Some(c) = self.counter
             && !(1..=1000).contains(&c.need)
