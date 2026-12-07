@@ -25,10 +25,11 @@ fn action_name(a: WireAction) -> &'static str {
         WireAction::Talk => "Talk",
         WireAction::Enter => "Enter",
         WireAction::Travel => "Travel",
+        WireAction::Play => "Play",
     }
 }
 
-const ALL_ACTIONS: [WireAction; 14] = [
+const ALL_ACTIONS: [WireAction; 15] = [
     WireAction::Open,
     WireAction::Close,
     WireAction::Toggle,
@@ -43,6 +44,7 @@ const ALL_ACTIONS: [WireAction; 14] = [
     WireAction::Talk,
     WireAction::Enter,
     WireAction::Travel,
+    WireAction::Play,
 ];
 
 fn names(caps: &[Cap]) -> Vec<&'static str> {
