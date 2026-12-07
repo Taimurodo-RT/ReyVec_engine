@@ -1280,3 +1280,52 @@ fn convert_instead_of_originals_moves_links() {
         "(a: \"../assets/sounds/a.wav\", b: \"../assets/sounds/b.wav\")"
     );
 }
+
+/// А.14: настройки импорта картинки — записка `.rset` рядом; в плитках её не видно, она
+/// едет с файлом при переименовании, удалении (и отмене) и копии; умолчания её убирают.
+#[test]
+fn import_note_travels_with_its_file() {
+    use reyvec_files::import::{Filter, ImageSettings, ImportSettings};
+    let t = project(&[("assets/pictures/hero.png", "png")]);
+    let mut ex = Explorer::new(Some(&t.0));
+    let root = ex.project.clone().unwrap();
+    let png = root.join("assets/pictures/hero.png");
+    let pixel = ImportSettings::Image(ImageSettings {
+        filter: Filter::Pixel,
+        max_side: Some(256),
+        mipmaps: false,
+    });
+    settings::save(&png, &pixel).unwrap();
+    let note = |p: &Path| reyvec_files::import::note_path(p);
+    assert!(note(&png).is_file());
+    assert_eq!(reyvec_files::import::settings_of(&png), Ok(Some(pixel)));
+    let ctx = ctx();
+    let mut time = 0.0;
+    ex.go(root.join("assets/pictures"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let names: Vec<String> = ex.items().iter().map(|i| i.name.clone()).collect();
+    assert_eq!(names, ["hero.png"], "записки не видно");
+
+    let renamed = root.join("assets/pictures/герой.png");
+    let done = pf::move_all(&root, vec![(png.clone(), renamed.clone())]).unwrap();
+    ex.did(done);
+    assert!(note(&renamed).is_file() && !note(&png).exists());
+    ex.undo();
+    assert!(note(&png).is_file());
+
+    let done = pf::copy_into(&root, &root.join("assets"), std::slice::from_ref(&png)).unwrap();
+    ex.did(done);
+    assert!(
+        note(&root.join("assets/hero.png")).is_file(),
+        "копия с запиской"
+    );
+
+    let done = pf::trash(&root, std::slice::from_ref(&png)).unwrap();
+    ex.did(done);
+    assert!(!note(&png).exists(), "записка ушла в корзину с файлом");
+    ex.undo();
+    assert_eq!(reyvec_files::import::settings_of(&png), Ok(Some(pixel)));
+
+    settings::save(&png, &ImportSettings::Image(ImageSettings::default())).unwrap();
+    assert!(!note(&png).exists(), "умолчания — без записки");
+}

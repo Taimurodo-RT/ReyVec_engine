@@ -78,7 +78,9 @@ fn fresh(file: &Path, thumb: &Path) -> bool {
         return false;
     }
     let deps = std::fs::read_to_string(deps_path(thumb)).unwrap_or_default();
+    // Записка настроек импорта (А.14) тоже меняет картинку: модель встаёт на ноги.
     std::iter::once(file.to_path_buf())
+        .chain(std::iter::once(reyvec_files::import::note_path(file)))
         .chain(deps.lines().filter(|l| !l.is_empty()).map(PathBuf::from))
         .all(|f| modified(&f).is_none_or(|m| m <= made))
 }
@@ -464,6 +466,15 @@ impl Thumbs {
             }
         }
         have
+    }
+
+    /// Поменялось то, что видно на миниатюре, а не сам файл (записка настроек): снять
+    /// заново при следующем показе.
+    pub(crate) fn stale(&mut self, file: &Path) {
+        if let Some(thumb) = self.project.as_ref().and_then(|p| thumb_path(p, file)) {
+            let _ = std::fs::remove_file(thumb);
+        }
+        self.checked.remove(file);
     }
 
     /// Файл переименовали или перенесли: старую картинку забыть.

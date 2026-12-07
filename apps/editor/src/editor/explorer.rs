@@ -43,6 +43,7 @@ mod nav;
 mod ops;
 mod player;
 mod quick;
+mod settings;
 mod shelf;
 #[cfg(test)]
 mod tests;
@@ -123,7 +124,8 @@ pub(crate) struct Item {
 impl Item {
     fn read(path: PathBuf) -> Option<Self> {
         let name = pf::file_name(&path);
-        if name.starts_with('.') {
+        // Скрытое и записки настроек импорта (`box.png.rset`, А.14) — не плитки.
+        if name.starts_with('.') || reyvec_files::import::is_note(&path) {
             return None;
         }
         let meta = std::fs::metadata(&path).ok()?;

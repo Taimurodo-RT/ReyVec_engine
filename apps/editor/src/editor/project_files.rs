@@ -569,6 +569,7 @@ pub(crate) fn unfixed_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<
 
 /// Перенести или переименовать файлы и папки, переписав ссылки на них.
 pub(crate) fn move_all(project: &Path, moves: Vec<(PathBuf, PathBuf)>) -> Result<Done, String> {
+    let moves = with_notes(moves);
     for (from, to) in &moves {
         if same(from, to) {
             return Err("Файл уже здесь".into());
@@ -605,6 +606,33 @@ pub(crate) fn move_all(project: &Path, moves: Vec<(PathBuf, PathBuf)>) -> Result
     Ok(Done::Moved { moves: done, refs })
 }
 
+/// Записки настроек импорта (`box.png.rset`, А.14) едут вслед за своими файлами.
+fn with_notes(mut moves: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
+    let extra: Vec<(PathBuf, PathBuf)> = moves
+        .iter()
+        .filter(|(from, _)| from.is_file())
+        .map(|(from, to)| {
+            (
+                reyvec_files::import::note_path(from),
+                reyvec_files::import::note_path(to),
+            )
+        })
+        .filter(|(n, _)| n.is_file() && !moves.iter().any(|(f, _)| f == n))
+        .collect();
+    moves.extend(extra);
+    moves
+}
+
+/// Записки настроек импорта у файлов `items`, которых в `items` ещё нет.
+fn notes_of(items: &[PathBuf]) -> Vec<PathBuf> {
+    items
+        .iter()
+        .filter(|p| p.is_file())
+        .map(|p| reyvec_files::import::note_path(p))
+        .filter(|n| n.is_file() && !items.contains(n))
+        .collect()
+}
+
 /// Переименование, которое понимает смену одного регистра в Windows (через временное имя).
 fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     if key(from) == key(to) && from != to {
@@ -633,6 +661,14 @@ pub(crate) fn copy_into(project: &Path, dir: &Path, items: &[PathBuf]) -> Result
             to = free_name(dir, &format!("{stem} - копия{ext}"));
         }
         copy_all(item, &to).map_err(|e| format!("Не скопировать «{name}»: {e}"))?;
+        // Записка настроек импорта (А.14) — тоже копией.
+        let note = reyvec_files::import::note_path(item);
+        if item.is_file() && note.is_file() {
+            let note_to = reyvec_files::import::note_path(&to);
+            if std::fs::copy(&note, &note_to).is_ok() {
+                made.push(note_to);
+            }
+        }
         pairs.push((item.clone(), to.clone()));
         made.push(to);
     }
@@ -670,6 +706,9 @@ pub(crate) fn create(
 
 /// Удалить: унести в скрытую корзину проекта (`.trash/<номер>/имя`).
 pub(crate) fn trash(project: &Path, items: &[PathBuf]) -> Result<Done, String> {
+    let mut items = items.to_vec();
+    items.extend(notes_of(&items));
+    let items = &items;
     let bin = project.join(TRASH);
     let mut gone = Vec::new();
     for item in items {
