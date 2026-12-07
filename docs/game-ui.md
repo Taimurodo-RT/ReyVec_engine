@@ -491,6 +491,23 @@ flowchart LR
 
 `Rect`, `Text`, `Icon` (значок Lucide или `ui/icons/*.svg`, И.14в2), `Image`, `Shape` (SVG и Motif), `Column`, `Row`, `Grid`, `Stack` (друг на друге), `Scroll`, `Button`, `Toggle`, `Slider`, `Select`, `TextInput`, `Tabs`, `List`, `Bar`, `Tooltip`, `Dialog`, `View` (картинка камеры). Набор «kit» пишется на самом `.rui`, кроме базовых `Rect`, `Text`, `Image`, `Shape`, `View` и раскладок — их делает движок.
 
+### Поведения (МЭ.1, 2026-12-07)
+
+Модель элемента: строение + вид + поведение + логика (документ https://claude.ai/artifact/Dy2rPDu9ZgRAiprKiqAobN). Поведение — модификатор на любом блоке, вид оно не меняет:
+
+```
+Row { Icon("play") Text("Играть") new_game() }.press()
+Row { Text("Музыка") }.toggle($settings.audio.music).checked { .background(#2A6) }
+Row { Text("Легко") }.choose($settings.level, "easy")
+Rect().size(40).focusable()
+```
+
+- `.press()` — нажимается мышью, Enter и кнопкой A; действия — в `{ }` блока, как у `Button`.
+- `.toggle($путь)` — нажатие переключает да/нет; `.choose($путь, значение)` — ставит значение (слово становится текстом). Включённый или выбранный блок получает состояние `checked` по данным игры, и стили видят его.
+- `.focusable()` — блок только берёт фокус (Tab, стрелки, стик).
+- Действия из `{ }` вызова элемента (`Button("Играть") { new_game() }` у элемента с `.press()` на корне) уходят корню элемента, блоки — в `Slot()`.
+- Поведение пишется у блока или в элементе библиотеки; в стиле — ошибка. Одна связь на блок: `Toggle($a).toggle($b)` — ошибка. Кружок и дорожка рисуются только у `Toggle`/`Slider`.
+
 ### Элементы библиотеки `piece` (Б.1, 2026-12-07)
 
 Системная библиотека интерфейса (документ https://claude.ai/artifact/9ZqYjxazbTszqJmZiUZHga, утверждён Романом 2026-12-07) строится из элементов `.rui` с параметрами:
