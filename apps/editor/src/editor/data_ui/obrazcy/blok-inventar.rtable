@@ -1,0 +1,17 @@
+// Образец вида блока «Инвентарь» (Д.11, Бл.2).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Блок: Инвентарь",
+    note: "Вид блока персонажа: что у него с собой и что надето.",
+    columns: [
+        (id: "veschi", title: "С собой", kind: List([
+            (id: "chto", title: "Что", kind: Text, note: "Имя строки таблицы предметов"),
+            (id: "skolko", title: "Сколько", kind: Int(min: 1)),
+        ])),
+        (id: "v_rukah", title: "В руках", kind: Text),
+        (id: "na_tele", title: "Надето", kind: Text),
+        (id: "dengi", title: "Деньги", kind: Int(min: 0)),
+    ],
+    rows: [],
+)

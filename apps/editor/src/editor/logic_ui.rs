@@ -7,7 +7,9 @@
 //! которым предмет узнают скрипты (`me.tags`) и провода (`tag:`). Всё пишется в текст
 //! файла сцены одной правкой поля, как остальной инспектор.
 
+mod behaviours;
 pub(crate) mod controls;
+pub(crate) mod pages;
 mod pieces;
 pub(crate) mod scripts;
 pub(crate) mod wires;
@@ -267,7 +269,7 @@ pub(crate) fn logic_cards(
     let dialogs = dialogs(ui, file.dir.as_deref());
     pieces::pieces_cards(ui, path, node, editing, &dialogs, actions);
     wires::wires_card(ui, path, node, file, editing, actions);
-    scripts::script_card(ui, path, node, file, editing, actions);
+    behaviours::behaviours_card(ui, path, node, file, editing, actions);
     let salt = Id::unique(("logic-props", path));
     card(ui, "Свойства", |ui| {
         // Новые свойства из этого кадра: одна правка на всё поле.

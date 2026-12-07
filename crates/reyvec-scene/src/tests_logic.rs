@@ -546,6 +546,54 @@ fn barrel_thrower_throws_only_when_the_hero_is_near() {
     assert!(swings <= 1, "звук броска на каждом шаге: {swings}");
 }
 
+/// Зв.1: `scene.sound` с именем файла шлёт событие с номером файла, а снимок несёт
+/// полные пути; один файл — один номер. Имя без расширения звука — ошибка скрипта.
+#[test]
+fn script_asks_for_a_sound_from_a_file() {
+    let dir = std::env::temp_dir().join(format!("reyvec-zv1-{}", std::process::id()));
+    let script = r#"
+        function update(me)
+            if not me.done then
+                me.done = true
+                scene.sound("sounds/clack.wav", me.x, me.y, 0.5)
+                scene.sound("sounds/bell.OGG", me.x, me.y)
+                scene.sound("sounds/clack.wav", me.x, me.y)
+                scene.sound("sounds/song.mp3", me.x, me.y)
+            end
+        end
+    "#;
+    let mut w = scene_in(
+        &dir,
+        r#"(name: "звонок", at: (0.5, 0.0), script: "bell.luau")"#,
+        &[("bell.luau", script)],
+    );
+    run(&mut w, 0.0, 0.1);
+    let s = w.snapshot();
+    let files: Vec<(u32, f32)> = s
+        .events
+        .iter()
+        .filter_map(|(_, e)| match e {
+            GameEvent::Sound { file, power, at } => {
+                assert!((at[0] - 0.5).abs() < 1e-4);
+                Some((*file, *power))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(files, [(0, 0.5), (1, 1.0), (0, 1.0)]);
+    assert_eq!(s.sounds.len(), 2);
+    assert_eq!(
+        std::path::Path::new(&s.sounds[0]),
+        dir.join("sounds/clack.wav")
+    );
+    assert!(s.sounds[1].ends_with("bell.OGG"));
+    let errors = s.scripts.errors.join("\n");
+    assert!(
+        errors.contains("song.mp3") && errors.contains(".wav"),
+        "{errors}"
+    );
+}
+
 #[test]
 fn trap_rings_sparks_and_shakes() {
     let mut w = room();
@@ -1556,6 +1604,14 @@ fn npc_talks_by_key_nearby_and_by_wire_from_a_zone() {
     // Далеко от кузнеца «Взять» разговор не начинает.
     t = grab(&mut w, t);
     assert!(!talking(&w));
+    // МС.4: предмет с разговором виден в снимке — над ним встанет пузырь реплики
+    // (середина верхнего края области касания).
+    let talkers = w.snapshot().talkers;
+    assert_eq!(talkers.len(), 1);
+    assert_eq!(talkers[0].name, "кузнец");
+    assert_eq!(talkers[0].dialog, "test.privet");
+    assert!((talkers[0].at[0] + 0.6).abs() < 1e-4, "{:?}", talkers[0].at);
+    assert!((talkers[0].at[1] + 0.3).abs() < 1e-4, "{:?}", talkers[0].at);
     stand(&mut w, -0.6, 1.0);
     t = run(&mut w, t, 0.1);
     grab(&mut w, t);

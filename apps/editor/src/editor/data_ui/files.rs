@@ -14,15 +14,19 @@ const MAX_FILES: usize = 20_000;
 /// Сторона маленькой картинки в памяти, пикселей.
 const THUMB_PX: u32 = 64;
 
-/// Папки, которые не про ассеты игры: служебные, сборка, таблицы и сюжет.
+/// Папки проекта с ассетами игры (как у указателя ссылок `refs.rs`, без `data` и
+/// `story`): код движка, сборка и документы в проекте движка в список не попадают.
+const DIRS: [&str; 3] = ["assets", "scenes", "ui"];
+
+/// Служебные папки внутри: скрытые.
 fn skip_dir(name: &str) -> bool {
-    name.starts_with('.') || matches!(name, "target" | "dist" | "data" | "story")
+    name.starts_with('.')
 }
 
-/// Все файлы проекта для выбора в ячейке, путями от проекта, по алфавиту.
+/// Все файлы папок ассетов проекта для выбора в ячейке, путями от проекта, по алфавиту.
 pub(super) fn scan(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
+    let mut stack: Vec<PathBuf> = DIRS.iter().map(|d| root.join(d)).collect();
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -149,7 +153,7 @@ pub(super) fn show_thumb(ui: &mut Ui, root: Option<&Path>, rel: &str, side: f32)
     }
 }
 
-/// Меню «…» выбора файла: поиск и список. Возвращает выбранный путь.
+/// Меню выбора файла (значок папки): поиск и список. Возвращает выбранный путь.
 pub(super) fn picker(
     ui: &mut Ui,
     salt: Id,
@@ -158,7 +162,10 @@ pub(super) fn picker(
     current: &str,
 ) -> Option<String> {
     let mut picked = None;
-    ui.menu_button("…", |ui| {
+    let open = super::icon(ui, "folder-open", "Выбрать файл проекта");
+    let menu =
+        egui::Popup::menu(&open).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    menu.show(|ui| {
         let Some(root) = root else {
             ui.label(RichText::new("Проект не открыт").color(MUTED));
             return;
@@ -202,9 +209,7 @@ pub(super) fn picker(
                     );
                 }
             });
-    })
-    .response
-    .on_hover_text("Выбрать файл проекта");
+    });
     picked
 }
 

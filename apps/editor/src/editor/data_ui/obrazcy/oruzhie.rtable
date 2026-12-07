@@ -1,0 +1,19 @@
+// Образец «Оружие» (Д.11): урон, скорость, дальность.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Оружие",
+    note: "Чем бьют. Урон за удар, ударов в секунду, дальность в метрах.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "uron", title: "Урон", kind: Int(min: 0)),
+        (id: "skorost", title: "Ударов в секунду", kind: Float(min: 0)),
+        (id: "dalnost", title: "Дальность, м", kind: Float(min: 0)),
+        (id: "vid", title: "Вид", kind: Choice(["blizhnee", "dalnee", "magiya"])),
+        (id: "cena", title: "Цена", kind: Int(min: 0)),
+        (id: "znachok", title: "Значок", kind: Asset),
+    ],
+    rows: [
+        (id: "mech", values: {"name": "Меч", "uron": 10, "skorost": 1.2, "dalnost": 1.5, "vid": "blizhnee", "cena": 40}),
+    ],
+)

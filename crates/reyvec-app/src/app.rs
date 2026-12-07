@@ -855,8 +855,18 @@ impl App {
         let camera = renderer.camera();
         let aspect = f64::from(size.width) / f64::from(size.height.max(1));
         let events = self.sound_events.fresh(&self.game.flat.scene().events);
+        let sound_files = renderer.file_sounds();
         for (_, _, event) in events {
             self.game_ui.on_event(&event);
+            if let reyvec_scene::GameEvent::Sound { at, file, power } = event {
+                if let Some(path) = sound_files.get(file as usize) {
+                    let pan = crate::sound::pan_for(at[0], camera.center.x, camera.zoom, aspect);
+                    let decibels = crate::sound::file_decibels(power);
+                    self.audio
+                        .play_file(std::path::Path::new(path), decibels, pan);
+                }
+                continue;
+            }
             let Some((sound, decibels, at)) = crate::sound::sound_for(&event) else {
                 continue;
             };
@@ -1110,6 +1120,15 @@ impl App {
             Vec::new()
         };
         self.rui_demo.set_plates(&plates);
+        // Точка над говорящим (МС.4): пузырь реплики идёт за его предметом.
+        let speaker = self
+            .game_ui
+            .story_speaker()
+            .filter(|_| in_game)
+            .and_then(|s| s.point(renderer.file_talkers()))
+            .and_then(|at| renderer.level_point(at, picture[0] / picture[1].max(1.0)))
+            .and_then(|p| plate_point(p, picture));
+        self.rui_demo.set_speaker(speaker);
         // Значки над станками в сцене «3D» (И.9б): точки и стены считает отрисовщик в
         // прошлом кадре.
         let space = renderer.scene() == DemoScene::Space;

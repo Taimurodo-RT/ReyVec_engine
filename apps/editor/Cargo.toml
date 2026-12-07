@@ -33,6 +33,9 @@ mlua = { version = "0.12", features = ["luau", "send"] }
 # Разбор Luau деревом (ЛБ.1): подсветка, список функций файла, места ошибок разом.
 tree-sitter = "0.27"
 tree-sitter-luau = "1.2"
+# Проверка типов Luau на чистом Rust (ЛБ.2); версия закреплена: крейт переносит Luau.Analysis.
+luau-analysis = "=0.739.0"
+luau-common = "=0.739.0"
 reyvec-app.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true

@@ -127,6 +127,8 @@ pub struct SceneView {
     /// Имена образцов выброса и откликов (для проверки в `scene.spawn` и `scene.sound`).
     pub spawners: Vec<String>,
     pub cues: Vec<&'static str>,
+    /// Расширения файлов звука, которые играет игра (Зв.1): `scene.sound("a.wav", …)`.
+    pub sound_files: &'static [&'static str],
     /// Луч: ставит движок перед шагом скриптов.
     pub ray: Option<RayFn>,
     /// Луч в объёме (С.6б): ставит 3D-сцена на время шага своих скриптов.
@@ -554,11 +556,21 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             lua.create_function(
                 move |lua, (cue, x, y, power, dir): (String, f64, f64, Option<f64>, Option<f64>)| {
                     let mut view = lock(&v);
-                    if !view.cues.contains(&cue.as_str()) {
+                    // Звук бывает ещё и из файла (Зв.1): «sounds/clack.wav».
+                    let file = sound
+                        && cue.rsplit_once('.').is_some_and(|(_, e)| {
+                            view.sound_files.iter().any(|x| e.eq_ignore_ascii_case(x))
+                        });
+                    if !file && !view.cues.contains(&cue.as_str()) {
+                        let files = if sound {
+                            " или файл звука (.wav, .ogg) от папки сцены"
+                        } else {
+                            ""
+                        };
                         return Err(err(
                             lua,
                             format!(
-                                "scene.{func}: нет отклика «{cue}», есть: {}",
+                                "scene.{func}: нет отклика «{cue}», есть: {}{files}",
                                 view.cues.join(", ")
                             ),
                         ));

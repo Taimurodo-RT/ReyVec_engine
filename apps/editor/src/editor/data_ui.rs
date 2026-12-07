@@ -13,6 +13,7 @@ mod files;
 mod formula;
 mod order;
 mod paste;
+mod uses;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,77 @@ use reyvec_data::{Data, Kind, Problem, Row, StoryKind, Table, Value, valid_id, w
 use super::history::Steps;
 use super::link::{At, Link};
 use super::theme::*;
+
+/// Образец новой таблицы (Д.11): «+ таблица» → «Еда», «Оружие»… Виды блоков (Бл.2)
+/// ложатся в `data/bloki/`.
+struct Obrazec {
+    title: &'static str,
+    hint: &'static str,
+    /// Имя в коде новой таблицы (если занято — `_2`, `_3`…).
+    id: &'static str,
+    /// Папка внутри `data/`: `""` или `"bloki/"`.
+    folder: &'static str,
+    text: &'static str,
+}
+
+const OBRAZCY: &[Obrazec] = &[
+    Obrazec {
+        title: "Еда",
+        hint: "Лечит, сытость, цена, значок",
+        id: "eda",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/eda.rtable"),
+    },
+    Obrazec {
+        title: "Оружие",
+        hint: "Урон, ударов в секунду, дальность, вид, цена",
+        id: "oruzhie",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/oruzhie.rtable"),
+    },
+    Obrazec {
+        title: "Враги",
+        hint: "Здоровье, урон, скорость, поведение, добыча, опыт",
+        id: "vragi",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/vragi.rtable"),
+    },
+    Obrazec {
+        title: "Добыча",
+        hint: "Наборы предметов с шансом выпасть",
+        id: "dobycha",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/dobycha.rtable"),
+    },
+    Obrazec {
+        title: "Здоровье и защита",
+        hint: "Здоровье, броня, стойкость к огню и яду, что при смерти",
+        id: "zdorovie",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-zdorovie.rtable"),
+    },
+    Obrazec {
+        title: "Бой",
+        hint: "Оружие, дальность, перезарядка, умения",
+        id: "boy",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-boy.rtable"),
+    },
+    Obrazec {
+        title: "Инвентарь",
+        hint: "Что с собой, в руках, надето, деньги",
+        id: "inventar",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-inventar.rtable"),
+    },
+    Obrazec {
+        title: "Рост",
+        hint: "Уровень, опыт, формула опыта до следующего уровня",
+        id: "rost",
+        folder: "bloki/",
+        text: include_str!("data_ui/obrazcy/blok-rost.rtable"),
+    },
+];
 
 /// Ширина левой и правой панелей.
 const SIDEBAR: f32 = 260.0;
@@ -78,6 +150,8 @@ pub(crate) struct DataUi {
     edit_focus: Option<Id>,
     /// Окно «Удалить таблицу?».
     deleting: Option<String>,
+    /// Окно «Удалить строки?» (Д.6): таблица и строки, которые где-то используют.
+    deleting_rows: Option<(String, Vec<String>)>,
     /// Имена из сюжета для полей «из сюжета» (Д.2) и когда их читали.
     story: StoryNames,
     story_at: f64,
@@ -101,16 +175,22 @@ pub(super) struct StoryNames {
     pub files: Vec<String>,
     /// Таблицы, строки и поля для ячеек «условие Luau» (Д.9): подсказки и опечатки.
     pub data: super::luau_text::DataNames,
+    /// Где строки таблиц используются вне таблиц: скрипты, персонажи (Д.6).
+    uses: uses::Uses,
 }
 
 impl StoryNames {
-    fn load(project: Option<&Path>) -> Self {
+    /// Имена сюжета, файлы проекта, имена таблиц `data` и где строки используются.
+    fn load(project: Option<&Path>, data: &Data) -> Self {
         let root = files::root_of(project);
-        let mut names = match project.map(|p| p.join("story")).filter(|d| d.is_dir()) {
-            Some(dir) => Self::of(&reyvec_story::Story::load_dir(&dir).0),
-            None => Self::default(),
+        let story = match project.map(|p| p.join("story")).filter(|d| d.is_dir()) {
+            Some(dir) => reyvec_story::Story::load_dir(&dir).0,
+            None => reyvec_story::Story::default(),
         };
+        let mut names = Self::of(&story);
         names.files = root.as_deref().map(files::scan).unwrap_or_default();
+        names.data = formula::names_of(data);
+        names.uses = uses::build(root.as_deref(), &names.files, data, &story);
         names.project = root;
         names
     }
@@ -125,6 +205,7 @@ impl StoryNames {
             project: None,
             files: Vec::new(),
             data: Default::default(),
+            uses: Default::default(),
         }
     }
 
@@ -227,6 +308,7 @@ impl Default for DataUi {
             shadow: None,
             edit_focus: None,
             deleting: None,
+            deleting_rows: None,
             story: StoryNames::default(),
             story_at: f64::NEG_INFINITY,
             watch: super::disk::FolderWatch::default(),
@@ -256,8 +338,7 @@ impl DataUi {
         };
         let (data, mut problems) = Data::load_dir(&dir);
         self.data = data;
-        self.story = StoryNames::load(self.loaded_for.as_deref());
-        self.story.data = formula::names_of(&self.data);
+        self.story = StoryNames::load(self.loaded_for.as_deref(), &self.data);
         problems.extend(story_problems(&self.data, &self.story));
         self.problems = problems;
         self.dirty.clear();
@@ -403,20 +484,39 @@ impl DataUi {
 
     /// Новая таблица с именем, которого ещё нет.
     fn create(&mut self) {
+        self.add_table("novaya_tablica", "", Table::new("Новая таблица"));
+    }
+
+    /// Новая таблица по образцу (Д.11): `OBRAZCY[i]`.
+    fn create_from(&mut self, i: usize) {
+        let Some(o) = OBRAZCY.get(i) else {
+            return;
+        };
+        match reyvec_data::parse_table(o.text) {
+            Ok(t) => self.add_table(o.id, o.folder, t),
+            Err(e) => self.out.push(DataOut::Log(
+                BAD,
+                format!("Образец «{}» не читается: {e}", o.title),
+            )),
+        }
+    }
+
+    /// Положить таблицу в `data/<папка>/<имя>.rtable` со свободным именем и открыть её.
+    fn add_table(&mut self, base: &str, folder: &str, t: Table) {
         let id = (1..)
             .map(|n| {
                 if n == 1 {
-                    "novaya_tablica".to_string()
+                    base.to_string()
                 } else {
-                    format!("novaya_tablica_{n}")
+                    format!("{base}_{n}")
                 }
             })
             .find(|id| !self.data.tables.contains_key(id))
             .unwrap_or_default();
+        self.data.tables.insert(id.clone(), t);
         self.data
-            .tables
-            .insert(id.clone(), Table::new("Новая таблица"));
-        self.data.files.insert(id.clone(), format!("{id}.ron"));
+            .files
+            .insert(id.clone(), format!("{folder}{id}.{}", super::ext::TABLE));
         self.edited(&id, 0.0);
         self.save_dirty();
         self.show(&id);
@@ -503,8 +603,8 @@ impl DataUi {
         let dir = self.dir.clone().ok_or("нет проекта")?;
         let old_rel = self.data.file(old);
         let new_rel = match old_rel.rsplit_once('/') {
-            Some((folder, _)) => format!("{folder}/{new}.ron"),
-            None => format!("{new}.ron"),
+            Some((folder, _)) => format!("{folder}/{new}.{}", super::ext::TABLE),
+            None => format!("{new}.{}", super::ext::TABLE),
         };
         if dir.join(&new_rel).exists() {
             return Err(format!("файл data/{new_rel} уже есть"));
@@ -703,17 +803,132 @@ impl DataUi {
                 n > 0
             }
             Some(bulk::Action::Delete) => {
-                let before = t.rows.len();
-                t.rows.retain(|r| !self.sheet.selected.contains(&r.id));
-                self.sheet.selected.clear();
-                self.row = 0;
-                t.rows.len() != before
+                let rows: Vec<String> = self.sheet.selected.iter().cloned().collect();
+                self.delete_rows(id, rows)
             }
             Some(bulk::Action::Clear) => {
                 self.sheet.selected.clear();
                 false
             }
             None => false,
+        }
+    }
+
+    /// Где строка используется: другие таблицы, скрипты, персонажи — подписями.
+    fn row_users(&self, table: &str, row: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .data
+            .refs_to(table, row)
+            .into_iter()
+            .map(|(t, place, col)| format!("data.{t}.{place} · {col}"))
+            .collect();
+        out.extend(
+            self.story
+                .uses
+                .of(table, row)
+                .iter()
+                .map(|u| u.label.clone()),
+        );
+        out
+    }
+
+    /// Удалить строки (Д.6): никем не используемые — сразу (`true`), иначе окно
+    /// «Удалить строки?» со списком мест.
+    fn delete_rows(&mut self, table: &str, rows: Vec<String>) -> bool {
+        if rows.iter().any(|r| !self.row_users(table, r).is_empty()) {
+            self.deleting_rows = Some((table.to_string(), rows));
+            return false;
+        }
+        self.remove_rows(table, &rows)
+    }
+
+    fn remove_rows(&mut self, table: &str, rows: &[String]) -> bool {
+        let Some(t) = self.data.tables.get_mut(table) else {
+            return false;
+        };
+        let before = t.rows.len();
+        t.rows.retain(|r| !rows.contains(&r.id));
+        for r in rows {
+            self.sheet.selected.remove(r);
+        }
+        self.row = self.row.min(t.rows.len().saturating_sub(1));
+        t.rows.len() != before
+    }
+
+    /// Окно «Удалить строки?»: строки где-то используются (Д.6).
+    fn delete_rows_window(&mut self, ctx: &egui::Context, now: f64) {
+        let Some((table, rows)) = self.deleting_rows.clone() else {
+            return;
+        };
+        let users: Vec<(String, Vec<String>)> = rows
+            .iter()
+            .map(|r| (r.clone(), self.row_users(&table, r)))
+            .filter(|(_, u)| !u.is_empty())
+            .collect();
+        let mut answer = None;
+        let modal = egui::Modal::new(Id::unique("data-delete-rows")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            let title = if rows.len() == 1 {
+                format!("Удалить строку «{}»?", rows[0])
+            } else {
+                format!("Удалить строки: {}?", rows.len())
+            };
+            ui.label(
+                RichText::new(title)
+                    .size(FONT_HEADING)
+                    .color(Color32::WHITE),
+            );
+            ui.label(
+                RichText::new("Её используют — после удаления эти места станут ошибками:")
+                    .color(ACCENT),
+            );
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for (row, places) in &users {
+                        for p in places.iter().take(20) {
+                            ui.label(
+                                RichText::new(format!("{row} ← {p}"))
+                                    .monospace()
+                                    .size(FONT_SMALL)
+                                    .color(TEXT_DIM),
+                            );
+                        }
+                    }
+                });
+            ui.label(RichText::new("Ctrl+Z вернёт строки.").color(MUTED));
+            ui.add_space(GAP_L);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Удалить").color(Color32::WHITE)).fill(BAD),
+                    )
+                    .clicked()
+                {
+                    answer = Some(true);
+                }
+                if ui.button("Отмена").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        if ctx.will_discard() {
+            return;
+        }
+        match answer {
+            Some(true) => {
+                self.deleting_rows = None;
+                if self.remove_rows(&table, &rows) {
+                    let focus = ctx.memory(|m| m.focused());
+                    self.track(&table, focus, true);
+                    self.edited(&table, now);
+                }
+            }
+            Some(false) => self.deleting_rows = None,
+            None => {}
         }
     }
 
@@ -776,8 +991,7 @@ impl DataUi {
         // Сюжет правят в соседней вкладке: имена перечитываются раз в 3 с.
         if now - self.story_at > 3.0 {
             self.story_at = now;
-            self.story = StoryNames::load(self.loaded_for.as_deref());
-            self.story.data = formula::names_of(&self.data);
+            self.story = StoryNames::load(self.loaded_for.as_deref(), &self.data);
             if self.dirty.is_empty() {
                 self.recheck();
             }
@@ -830,6 +1044,7 @@ impl DataUi {
             }
         }
         self.delete_window(ui.ctx());
+        self.delete_rows_window(ui.ctx(), now);
         if self.conflict {
             self.conflict_banner(ui, center);
         }
@@ -870,6 +1085,7 @@ impl DataUi {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let mut create = false;
+        let mut from = None;
         ui.horizontal(|ui| {
             ui.add_space(GAP_S);
             ui.label(
@@ -879,9 +1095,36 @@ impl DataUi {
                     .strong(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Справа налево: меню образцов стоит правее «+ таблица».
+                let more = icon(ui, "chevron-down", "Таблица по образцу").on_hover_text(
+                    "Новая таблица по образцу: еда, оружие, враги, добыча, блоки RPG",
+                );
+                egui::Popup::menu(&more).show(|ui| {
+                    ui.label(
+                        RichText::new("Таблица по образцу")
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                    );
+                    let mut blocks = false;
+                    for (i, o) in OBRAZCY.iter().enumerate() {
+                        if !o.folder.is_empty() && !blocks {
+                            blocks = true;
+                            ui.separator();
+                            ui.label(
+                                RichText::new("Вид блока персонажа")
+                                    .color(MUTED)
+                                    .size(FONT_SMALL),
+                            );
+                        }
+                        if ui.button(o.title).on_hover_text(o.hint).clicked() {
+                            from = Some(i);
+                            ui.close();
+                        }
+                    }
+                });
                 if ui
                     .button("+ таблица")
-                    .on_hover_text("Новая таблица в папке data")
+                    .on_hover_text("Новая пустая таблица в папке data")
                     .clicked()
                 {
                     create = true;
@@ -979,6 +1222,9 @@ impl DataUi {
             });
         if ui.ctx().will_discard() {
             return;
+        }
+        if let Some(i) = from {
+            self.create_from(i);
         }
         if create {
             self.create();
@@ -1162,7 +1408,7 @@ impl DataUi {
                             .color(MUTED)
                             .size(FONT_SMALL),
                     );
-                    if ui.small_button("×").on_hover_text("Убрать поиск").clicked() {
+                    if icon(ui, "x", "Убрать поиск").clicked() {
                         self.sheet.query.clear();
                     }
                 }
@@ -1206,6 +1452,14 @@ impl DataUi {
         };
         changed |= out.changed;
         self.drawn = out.drawn;
+        if !ui.ctx().will_discard() {
+            if let Some(link) = out.go {
+                self.out.push(DataOut::Go(link));
+            }
+            if let Some(row) = out.ask_delete {
+                changed |= self.delete_rows(&id, vec![row]);
+            }
+        }
         renames.extend(out.renames);
         if out.select_card {
             self.view = View::Card;
@@ -1273,12 +1527,20 @@ impl DataUi {
                 ui.add_space(GAP_XL);
                 caption(ui, "Проверка");
                 if problems.is_empty() {
-                    ui.label(RichText::new("✓ Без ошибок").color(GOOD));
+                    ui.horizontal(|ui| {
+                        mark(ui, "circle-check", GOOD);
+                        ui.label(RichText::new("Без ошибок").color(GOOD));
+                    });
                 }
                 for p in problems {
                     let color = if p.warning { ACCENT } else { BAD };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(if p.warning { "▲" } else { "●" }).color(color));
+                        let name = if p.warning {
+                            "triangle-exclamation-point"
+                        } else {
+                            "circle-x"
+                        };
+                        mark(ui, name, color);
                         ui.label(RichText::new(&p.text).color(TEXT));
                         if !p.place.is_empty() {
                             ui.label(
@@ -1342,6 +1604,21 @@ fn free_row_id(t: &Table) -> String {
         .map(|n| format!("stroka_{n}"))
         .find(|id| t.row(id).is_none())
         .unwrap_or_default()
+}
+
+/// Сторона кнопки-значка вкладки (как маленькие значки «Интерфейса»).
+pub(super) const ICON: f32 = 20.0;
+
+/// Кнопка-значок Lucide (`name` — имя на lucide.dev) с подписью при наведении.
+pub(super) fn icon(ui: &mut Ui, name: &str, label: &str) -> egui::Response {
+    super::icons::button(ui, name, ICON, label, "", true)
+}
+
+/// Значок Lucide без нажатия: метка в строке, цветом `color`.
+pub(super) fn mark(ui: &mut Ui, name: &str, color: Color32) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ICON, ICON), egui::Sense::hover());
+    super::icons::paint(ui.painter(), rect.center(), name, color);
+    r
 }
 
 pub(super) fn caption(ui: &mut Ui, text: &str) {
@@ -1586,7 +1863,7 @@ mod tests {
         let mut d = DataUi::default();
         d.sync(Some(&tmp));
         d.rename_table("predmety", "veshchi").unwrap();
-        assert!(tmp.join("data/veshchi.ron").exists());
+        assert!(tmp.join("data/veshchi.rtable").exists());
         assert!(!tmp.join("data/predmety.rtable").exists());
         assert!(d.problems.is_empty(), "{:?}", d.problems);
         let eda = std::fs::read_to_string(tmp.join("data/eda.rtable")).unwrap();
@@ -1691,7 +1968,7 @@ mod tests {
         d.sync(Some(&tmp));
         d.create();
         assert_eq!(d.open.as_deref(), Some("novaya_tablica"));
-        assert!(tmp.join("data/novaya_tablica.ron").exists());
+        assert!(tmp.join("data/novaya_tablica.rtable").exists());
         // Правка и отмена.
         d.track("novaya_tablica", None, false);
         d.data.tables.get_mut("novaya_tablica").unwrap().title = "Враги".into();
@@ -1704,7 +1981,7 @@ mod tests {
         assert!(d.step("novaya_tablica", false));
         assert_eq!(d.data.tables["novaya_tablica"].title, "Враги");
         d.delete("novaya_tablica");
-        assert!(!tmp.join("data/novaya_tablica.ron").exists());
+        assert!(!tmp.join("data/novaya_tablica.rtable").exists());
         assert!(!d.data.tables.contains_key("novaya_tablica"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -1915,6 +2192,76 @@ mod tests {
         assert_eq!(table_label(&before, &after), "удаление строк: 2");
         d.show("predmety");
         assert!(d.sheet.selected.is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.11: все образцы читаются и проходят проверку, таблица по образцу ложится в свою
+    /// папку со свободным именем, вид блока — в `data/bloki`.
+    #[test]
+    fn templates_parse_and_land_in_their_folders() {
+        for o in OBRAZCY {
+            let t = reyvec_data::parse_table(o.text)
+                .unwrap_or_else(|e| panic!("образец «{}»: {e}", o.title));
+            assert!(!t.columns.is_empty(), "{}", o.title);
+            let (_, problems) = Data::from_texts(&[("x.rtable", o.text)]);
+            assert!(problems.is_empty(), "«{}»: {problems:?}", o.title);
+        }
+        let tmp = project();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        let eda = OBRAZCY.iter().position(|o| o.id == "eda").unwrap();
+        d.create_from(eda);
+        assert_eq!(d.open.as_deref(), Some("eda_2"), "«eda» уже есть в примере");
+        assert!(tmp.join("data/eda_2.rtable").is_file());
+        let boy = OBRAZCY.iter().position(|o| o.id == "boy").unwrap();
+        d.create_from(boy);
+        assert!(tmp.join("data/bloki/boy.rtable").is_file());
+        d.reload();
+        assert!(d.data.tables.contains_key("boy"), "перечитывается из bloki");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Д.6: скрипт с `data.eda.hleb` виден в «Где используется»; строку, которую
+    /// используют, вкладка удаляет только после вопроса, а ничью — сразу.
+    #[test]
+    fn used_rows_are_listed_and_asked_before_delete() {
+        let tmp = project();
+        let script = tmp.join("scenes/scripts/hleb.luau");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "-- хлеб\nlocal h = data.eda.hleb.lechit\n").unwrap();
+        let mut d = DataUi::default();
+        d.sync(Some(&tmp));
+        d.show("eda");
+        let users = d.row_users("eda", "hleb");
+        assert_eq!(users, ["scenes/scripts/hleb.luau:2"]);
+        assert_eq!(
+            d.story.uses.of("eda", "hleb")[0].link,
+            Link::line(&script, 2),
+            "переход к строке скрипта"
+        );
+        assert!(!d.delete_rows("eda", vec!["hleb".into()]), "сначала вопрос");
+        assert!(d.deleting_rows.is_some());
+        assert!(d.data.tables["eda"].row("hleb").is_some());
+        // Окно рисуется, карточка с «Где используется» — тоже.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        d.view = View::Card;
+        d.row = 1;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            d.draw(ui);
+        });
+        out.textures_delta.clear();
+        assert!(d.remove_rows("eda", &["hleb".into()]));
+        d.deleting_rows = None;
+        assert!(
+            d.delete_rows("eda", vec!["pirog".into()]),
+            "ничья строка — сразу"
+        );
+        assert!(d.data.tables["eda"].row("pirog").is_none());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

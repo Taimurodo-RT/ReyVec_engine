@@ -18,6 +18,8 @@ pub(crate) fn sound_for(event: &GameEvent) -> Option<(Sound, f32, [f32; 2])> {
         GameEvent::Hurt { at, .. } => (Sound::Hurt, -4.0, at),
         GameEvent::Died { at } => (Sound::Land, 0.0, at),
         GameEvent::Damage { .. } | GameEvent::Zone { .. } => return None,
+        // Звук из файла (Зв.1) играет сама программа: ему нужен путь из снимка сцены.
+        GameEvent::Sound { .. } => return None,
         // Отклик скрипта (9.10): звук того же события игры, если он его просит.
         GameEvent::Cue { sound: false, .. } => return None,
         GameEvent::Cue { .. } => return sound_for(&event.plain()),
@@ -39,6 +41,12 @@ pub(crate) fn sound_for(event: &GameEvent) -> Option<(Sound, f32, [f32; 2])> {
     })
 }
 
+/// Громкость звука из файла, дБ, по силе из скрипта: 1 — как записан, 0,5 — вдвое тише
+/// (−6 дБ), 2 — вдвое громче; тише 0,02 не бывает.
+pub(crate) fn file_decibels(power: f32) -> f32 {
+    20.0 * power.clamp(0.02, 2.0).log10()
+}
+
 /// Положение слева направо (-1…1) для точки сцены `x` при камере с серединой
 /// `center`, приближением `zoom` и отношением сторон окна `aspect`. Край экрана — 0,8:
 /// совсем в одно ухо звучит неестественно.
@@ -50,6 +58,18 @@ pub(crate) fn pan_for(x: f32, center: f64, zoom: f64, aspect: f64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Скрипту разрешены ровно те файлы звука, которые умеет читать служба звука.
+    #[test]
+    fn script_sound_files_are_the_ones_audio_reads() {
+        assert_eq!(
+            reyvec_frame::SOUND_EXTENSIONS,
+            reyvec_audio::files::EXTENSIONS
+        );
+        assert_eq!(file_decibels(1.0), 0.0);
+        assert!((file_decibels(0.5) + 6.02).abs() < 0.01);
+        assert!(file_decibels(0.0) < -30.0 && file_decibels(9.0) < 6.1);
+    }
 
     #[test]
     fn harder_landing_is_louder_and_hit_is_loudest() {

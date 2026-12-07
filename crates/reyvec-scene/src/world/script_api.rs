@@ -116,6 +116,7 @@ pub(super) fn script_view(world: &mut World) {
     view.set_items(items.into_iter().map(|(_, it)| it).collect());
     view.spawners = world.resource::<PhysicsRes>().extra.spawners();
     view.cues = crate::Cue::NAMES.iter().map(|(n, _)| *n).collect();
+    view.sound_files = reyvec_frame::SOUND_EXTENSIONS;
     // Чьи поверхности: твёрдое уровня — по предку с именем, тела — по номеру тела.
     let mut names = std::collections::HashMap::new();
     let mut solids = world.query_filtered::<Entity, With<Solid>>();
@@ -209,6 +210,20 @@ fn command(world: &mut World, c: SceneCommand) {
             burst,
         } => {
             let Some(cue) = crate::Cue::named(&cue) else {
+                // Не отклик — файл звука (Зв.1): событие несёт его номер в списке.
+                if sound && reyvec_frame::is_sound_file(&cue) {
+                    let file = world.resource_mut::<SoundFiles>().index(&cue);
+                    let mut events = world.resource_mut::<Events>();
+                    let step = events.step;
+                    events.list.push_back((
+                        step,
+                        GameEvent::Sound {
+                            at: [at[0] as f32, at[1] as f32],
+                            file,
+                            power: power as f32,
+                        },
+                    ));
+                }
                 return;
             };
             let mut events = world.resource_mut::<Events>();

@@ -47,12 +47,15 @@
 | Таблицу поменяли снаружи: перечитать молча или плашка | `table_changed_elsewhere_is_reloaded_or_held_back` |
 | Автосохранение через секунду, Ctrl+S сразу | руками |
 | Поиск таблиц и строк, столбцы ↑ ↓, настройка столбца, «Проверка» | руками |
-| Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки «⧉» / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
+| Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки (значок «Копия») / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
 | Ячейка «файл проекта»: картинка, выбор из файлов проекта «…» с поиском, «файла нет» в «Проверке» (Д.5) | `asset_cells_list_files_and_report_missing_ones`, `scan_lists_assets_without_service_folders`, `missing_file_is_a_problem`, `raster_thumb_is_read_once`; меню «…» — руками |
 | Обмен листом с Excel и Google-таблицами: «Копировать» / Ctrl+C, Ctrl+V — вставка одним шагом отмены, обновление строк по имени (Д.7) | `paste_from_excel_is_one_undo_step_and_copy_fills_clipboard`, `copy_and_paste_back_is_the_same_table`, `excel_rows_without_header_and_with_russian_numbers`, `header_by_titles_updates_matching_rows_and_reports_unknown`, `quoted_cells_keep_tabs_and_newlines`, `names_from_titles`; настоящий Excel — руками |
 | Большие таблицы: рисуются только видимые строки (Д.8) | `big_table_draws_only_visible_rows`, `window_takes_visible_rows_with_spare`; прокрутка на ПК — руками |
 | Ячейка «условие Luau»: ошибки Luau и опечатки в `data.…`, подсказка по Tab (Д.9) | `expressions_and_blocks_are_checked_like_the_engine`, `suggestions_after_data_and_words`; Tab в поле — руками |
 | Правка многих строк: галочки, «=», «+», «×», «пусто», удаление выбранных; смена вида столбца переводит значения (Д.10) | `set_add_multiply_and_clear_selected_rows`, `selected_rows_bar_and_bulk_labels`, `new_kind_converts_values`; кнопки полосы — руками |
+| Кнопки и метки вкладки — значки Lucide (`icons::button`, `icons::paint`); неизвестное имя значка роняет отладочную сборку | `draws_sheet_and_card`, `big_table_draws_only_visible_rows`, `monkey_cannot_break_the_editor` |
+| «Где используется»: скрипты и персонажи, переход к месту; удаление используемой строки — с вопросом (Д.6) | `used_rows_are_listed_and_asked_before_delete`, `script_refs_skip_comments_strings_and_longer_names`, `engine_project_uses_are_found` |
+| «+ таблица» по образцу: Еда, Оружие, Враги, Добыча, виды блоков RPG в `data/bloki` (Д.11) | `templates_parse_and_land_in_their_folders` |
 
 ## «Сюжет»
 
@@ -129,7 +132,7 @@
 
 ## «Ассеты»
 
-Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). «Ассеты» — только файлы: проводник, перенос, конвертация, предпросмотр (решение Романа 2026-12-06, К.7). Редактор моделей переехал во вкладку «Формы», редактор кода — во вкладку «Текст скрипта» «Логики»; их строки ниже остались здесь, чтобы тесты не потерялись.
+Проводник (К.2в) подключён к каркасу разъёмом и шлёт общие просьбы (`Request`). «Ассеты» — только файлы: проводник, перенос, конвертация, предпросмотр (решение Романа 2026-12-06, К.7). Редактор моделей переехал во вкладку «Формы», редактор кода — на страницу «Поведения» «Логики» (ЛК.1); их строки ниже остались здесь, чтобы тесты не потерялись.
 
 | Умение | Тест |
 |---|---|
@@ -165,7 +168,7 @@
 
 ## «Логика»
 
-«Логика» — другой взгляд на тот же уровень, что в «Мире»: та же сцена, то же дерево, свои карточки в «Свойствах», провода поверх сцены, вкладки «Скрипты» и «Управление». Её код уже живёт отдельно (`logic_ui/`) и с каркасом говорит только действиями (`Action`), сцену меняет через них же. Поэтому своего разъёма у неё нет: она переедет вместе с «Миром» (К.2д), когда у уровня появится свой разъём «вид на сцену» — им будут пользоваться и «Мир», и «Логика».
+«Логика» — другой взгляд на тот же уровень, что в «Мире»: та же сцена, то же дерево, свои карточки в «Свойствах», провода поверх сцены, вкладка «Управление». С ЛК.1 у неё три страницы: «Уровень» (это всё), «Поведения» (библиотека поведений проекта и код на всё место, `logic_ui/pages.rs`) и «Журнал игры». Её код уже живёт отдельно (`logic_ui/`) и с каркасом говорит только действиями (`Action`), сцену меняет через них же. Поэтому своего разъёма у неё нет: она переедет вместе с «Миром» (К.2д), когда у уровня появится свой разъём «вид на сцену» — им будут пользоваться и «Мир», и «Логика».
 
 | Умение | Тест |
 |---|---|
@@ -174,6 +177,10 @@
 | Провода: в файл и обратно, цели находятся, плохие провода объяснены словами | `wires_round_trip_and_targets_resolve`, `bad_wires_are_explained` |
 | Детали (кнопка, дверь, таймер, путь, точка появления, счётчик, зона) — новые читаются сценой | `fresh_pieces_parse_in_scene_file` |
 | Скрипты: свободные имена, шаблоны компилируются | `new_scripts_get_free_names_and_template_text`, `templates_compile` |
+| Три страницы: «Поведения» и «Журнал» без сцены, «Играть» возвращает на «Уровень» (ЛК.1) | `logic_pages_switch` |
+| Библиотека поведений: группы по месту и тексту, поведения проекта находятся (ЛК.1) | `groups_by_place_and_text`, `project_behaviours_are_found` |
+| Карточка «Поведения»: настройки мышкой, второе поведение из меню, запись `behaviours` с `params` (ЛК.2) | `behaviour_settings_are_set_with_the_mouse`, `behaviours_text_round_trips`, `defaults_follow_kind` |
+| Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |
 | «Логика» с 3D-уровнем: свои подсказки и двери | `ui_and_logic_workspaces_with_3d_level` |
 | Провода видны поверх сцены, наведение подсвечивает | руками |

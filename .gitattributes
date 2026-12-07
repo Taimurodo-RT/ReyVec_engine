@@ -5,3 +5,5 @@
 *.clay binary
 *.ttf binary
 *.otf binary
+*.wav binary
+*.ogg binary

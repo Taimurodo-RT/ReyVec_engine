@@ -501,6 +501,31 @@ pub(super) struct Events {
     pub(super) list: std::collections::VecDeque<(u64, GameEvent)>,
 }
 
+/// Файлы звука, которые просили скрипты (Зв.1): папка сцены и полные пути по порядку
+/// первой просьбы. Номер в списке — то, что несёт [`GameEvent::Sound`].
+#[derive(Resource, Default)]
+pub(super) struct SoundFiles {
+    pub(super) dir: Option<std::path::PathBuf>,
+    pub(super) list: Arc<Vec<String>>,
+}
+
+impl SoundFiles {
+    /// Номер файла `name` (путь от папки сцены) в списке; новый — в конец.
+    pub(super) fn index(&mut self, name: &str) -> u32 {
+        let path = reyvec_files::path_of(self.dir.as_deref(), name)
+            .to_string_lossy()
+            .into_owned();
+        let at = match self.list.iter().position(|p| *p == path) {
+            Some(i) => i,
+            None => {
+                Arc::make_mut(&mut self.list).push(path);
+                self.list.len() - 1
+            }
+        };
+        at as u32
+    }
+}
+
 /// Сколько шагов логики события лежат в снимке.
 pub(super) const EVENT_STEPS: u64 = 16;
 

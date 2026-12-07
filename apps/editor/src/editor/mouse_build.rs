@@ -583,7 +583,11 @@ mod tests {
         let tables: Vec<_> = std::fs::read_dir(dir.join("data"))
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().is_some_and(|x| x == "ron"))
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x == super::super::ext::TABLE)
+            })
             .collect();
         assert_eq!(tables.len(), 1, "новая таблица записана");
         bot.ui.open_workspace(super::super::layout::STORY_WORKSPACE);
@@ -1176,5 +1180,42 @@ mod tests {
         run(&mut w, t, 0.5);
         let x = w.player_body().unwrap().pos[0];
         assert!((x + 0.6).abs() < 0.05, "не появился у флажка: {x}");
+    }
+
+    /// ЛК.2: настройки поведения правятся в карточке «Поведения», второе поведение
+    /// добавляется из меню; в файл ложится список `behaviours` с `params`.
+    #[test]
+    fn behaviour_settings_are_set_with_the_mouse() {
+        let dir = root().join("scenes");
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.select("плитка ловушки");
+        bot.find("Задержка");
+        bot.find("Держать");
+        bot.numbers("Задержка", &[Some(0.9)]);
+        let node = |bot: &Bot| bot.file().nodes[index(bot.file(), "плитка ловушки")].clone();
+        let b = &node(&bot).behaviours;
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            b[0].params.get("delay"),
+            Some(&reyvec_scene::Prop::Number(0.9))
+        );
+        assert_eq!(
+            b[0].params.get("hold"),
+            Some(&reyvec_scene::Prop::Number(1.2))
+        );
+
+        bot.click("+ Поведение");
+        bot.type_only("props");
+        bot.pick("scripts/props-demo.luau");
+        let b = node(&bot).behaviours;
+        assert_eq!(b.len(), 2, "{b:?}");
+        assert_eq!(b[1].file, "scripts/props-demo.luau");
+        assert_eq!(
+            b[0].params.get("delay"),
+            Some(&reyvec_scene::Prop::Number(0.9))
+        );
     }
 }

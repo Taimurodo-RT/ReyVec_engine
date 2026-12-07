@@ -20,6 +20,19 @@ impl Drawn<'_> {
     }
 }
 
+/// Предметы с разговором, которые видно (МС.4): имя, диалог, область касания, место.
+type Talkers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static Name>,
+        &'static super::signals::Talker,
+        &'static TouchArea,
+        &'static GlobalPlacement,
+    ),
+    Without<Hidden>,
+>;
+
 /// Снимок для рисования.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
@@ -30,11 +43,11 @@ pub(super) fn collect(
     settings: Res<Settings>,
     time: Res<SceneTime>,
     players: Query<&Player>,
-    targets: Query<&Target>,
+    (targets, talkers): (Query<&Target>, Talkers),
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
-    events: Res<Events>,
+    (events, sounds): (Res<Events>, Res<SoundFiles>),
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
     (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
@@ -186,6 +199,17 @@ pub(super) fn collect(
                 }
             })
             .collect(),
+        talkers: talkers
+            .iter()
+            .map(|(name, talker, area, g)| {
+                let b = super::props::area_in(g, area.0, area.1);
+                reyvec_frame::TalkerView {
+                    name: name.map_or("", |n| n.as_str()).to_owned(),
+                    dialog: talker.0.clone(),
+                    at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
+                }
+            })
+            .collect(),
         input_stamp: press.0,
         shake: if combat.shake_time > 0.0 {
             (combat.shake * combat.shake_left / combat.shake_time) as f32
@@ -214,6 +238,7 @@ pub(super) fn collect(
         water: water.info(),
         earth: earth.info(),
         actions: settings.actions.clone(),
+        sounds: sounds.list.clone(),
     };
 }
 

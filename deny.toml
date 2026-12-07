@@ -28,6 +28,8 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "Unicode-3.0",
+    # luau-syntax (проверка Luau в редакторе): таблицы символов Unicode; Роман разрешил 2026-12-07.
+    "Unicode-DFS-2016",
     "OFL-1.1",
 ]
 confidence-threshold = 0.9

@@ -1,4 +1,4 @@
-//! Редактор скриптов Luau (С.1): живёт во вкладке «Текст скрипта» «Логики»; туда же ведёт
+//! Редактор скриптов Luau (С.1): живёт на странице «Поведения» «Логики» (ЛК.1); туда же ведёт
 //! двойной щелчок по `.luau` в «Ассетах» и любая ссылка на скрипт.
 //!
 //! Слева номера строк, посередине код с подсветкой, справа подсказка, какие поля `me` и
@@ -16,6 +16,7 @@ use egui::{
     Stroke, Ui, pos2, vec2,
 };
 
+use super::luau_check;
 use super::luau_help;
 use super::luau_text::{self, FUNC_TABLES, Func, HERO, Hint, ME, Problem, Tok, Warning};
 use super::luau_tree::{self, Outline};
@@ -248,6 +249,17 @@ impl CodeEditor {
                     text: text.clone(),
                 }),
         );
+        if self.problem.is_none() && self.path.extension().is_some_and(|e| e == "luau") {
+            for w in luau_check::check(&self.text) {
+                let overlaps = self
+                    .warnings
+                    .iter()
+                    .any(|o| o.range.start < w.range.end && w.range.start < o.range.end);
+                if !overlaps {
+                    self.warnings.push(w);
+                }
+            }
+        }
         self.warnings.sort_by_key(|w| w.range.start);
         self.outline = luau_tree::outline(&self.text);
         self.checked = Some(self.text.clone());

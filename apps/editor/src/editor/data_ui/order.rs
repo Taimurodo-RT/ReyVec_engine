@@ -41,12 +41,12 @@ impl SheetView {
         };
     }
 
-    /// Стрелка у заголовка столбца.
+    /// Значок Lucide у заголовка столбца.
     pub fn arrow(&self, by: &SortBy) -> &'static str {
         match &self.sort {
-            Some((b, false)) if b == by => "▲",
-            Some((b, true)) if b == by => "▼",
-            _ => "↕",
+            Some((b, false)) if b == by => "arrow-up",
+            Some((b, true)) if b == by => "arrow-down",
+            _ => "arrow-up-down",
         }
     }
 }
@@ -184,7 +184,7 @@ mod tests {
             ids(&t, &visible(&t, &view)),
             ["voda", "yabloko", "hleb", "myaso"]
         );
-        assert_eq!(view.arrow(&SortBy::Column("heal".into())), "▲");
+        assert_eq!(view.arrow(&SortBy::Column("heal".into())), "arrow-up");
         view.cycle(SortBy::Column("heal".into()));
         assert_eq!(
             ids(&t, &visible(&t, &view)),
