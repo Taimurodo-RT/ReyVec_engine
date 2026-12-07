@@ -135,6 +135,8 @@ flowchart TB
 
 Каталог — единственный источник, его держат тесты: `catalog::tests` сверяют разделы с тем, что движок кладёт в Luau (`scene`, `input`, `wait`, обработчики `ScriptEvent`), `described_fields_match_engine` и `story_functions_match_engine` — поля и функции сюжета, а `reyvec-scene/src/tests_catalog.rs` — сигналы и действия проводов с `reyvec_frame::Signal`/`WireAction` (и `needs`), и признак «в объёме» с тем, что принимает файл 3D-сцены. Новая функция Luau или новое слово провода без строки в каталоге — красный тест.
 
+Команды скриптов экранов (`ui/*.luau`: `ui.open`, `ui.close`, `game.respawn`…) — тоже разделы каталога, `catalog::UI` и `catalog::GAME`. Их кладёт не движок, а хозяин экрана: песочница (`reyvec-app/src/rui_demo.rs`) и «Симуляция» редактора берут имена через `catalog::names(…)` в `Scripts::add_commands`; тест `catalog_ui_and_game_commands_are_handled` проверяет, что песочница исполняет каждую команду каталога. У скриптов предметов этих таблиц нет.
+
 ### Замеры этапа 9 (ПК Романа, 2026-11-30)
 
 | Что | Шаг логики | Физика |

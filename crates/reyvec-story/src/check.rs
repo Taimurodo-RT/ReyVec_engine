@@ -290,6 +290,12 @@ fn check_dialog(story: &mut Story, id: &str, out: &mut Vec<Problem>) {
                 ));
             }
         }
+        if let Node::Line { settings, .. } | Node::Generate { settings, .. } = n
+            && let Some(screen) = &settings.screen
+            && let Some(p) = crate::bridge::screen_problem(screen)
+        {
+            out.push(Problem::warning(&file, place, p));
+        }
         match n {
             Node::Line {
                 who, text, choices, ..
