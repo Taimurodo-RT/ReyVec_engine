@@ -219,6 +219,7 @@ fn fresh(id: &str) -> Dialog {
         lines: LineSettings::default(),
         nodes: Vec::new(),
         notes: BTreeMap::new(),
+        groups: Vec::new(),
     }
 }
 

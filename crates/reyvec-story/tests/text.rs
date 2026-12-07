@@ -97,6 +97,7 @@ kuznec: Две строки:\nвторая.
         lines: Default::default(),
         nodes: Vec::new(),
         notes: Default::default(),
+        groups: Vec::new(),
     };
     let d = from_text(text, &empty).unwrap();
     assert_eq!(d.nodes.len(), 12);
