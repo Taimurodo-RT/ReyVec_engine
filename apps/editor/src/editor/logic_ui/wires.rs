@@ -447,12 +447,15 @@ pub(crate) fn wires_card(
                 .corner_radius(RADIUS_S)
                 .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {
+                    // Провод — фраза в две строки (панель узкая): «когда <сигнал> → <кому>»,
+                    // ниже «<что> через N с».
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         ui.label(RichText::new("когда").color(TEXT_DIM));
-                        ui.add_enabled_ui(editing, |ui| {
+                        chip(ui, editing, KIND_SCRIPT, |ui| {
                             egui::ComboBox::from_id_salt(("wire-on", path, i))
                                 .selected_text(signal_title(w.on))
-                                .width(120.0)
+                                .width(96.0)
                                 .height(520.0)
                                 .show_ui(ui, |ui| {
                                     let rest =
@@ -470,29 +473,16 @@ pub(crate) fn wires_card(
                                     }
                                 });
                         });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(editing, egui::Button::new("×").small())
-                                .on_hover_text("Убрать провод")
-                                .clicked()
-                            {
-                                let mut all = node.wires.clone();
-                                all.remove(i);
-                                next = Some((all, true));
-                            }
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("кому").color(TEXT_DIM));
+                        ui.label(RichText::new("→").color(TEXT_DIM));
                         let shown = match (&w.to, &w.tag) {
                             (Some(to), _) => to.clone(),
                             (None, Some(t)) => format!("все с меткой «{t}»"),
                             _ => "—".into(),
                         };
-                        ui.add_enabled_ui(editing, |ui| {
+                        chip(ui, editing, SELECT, |ui| {
                             egui::ComboBox::from_id_salt(("wire-to", path, i))
                                 .selected_text(shown)
-                                .width(170.0)
+                                .width(100.0)
                                 .show_ui(ui, |ui| {
                                     for n in &names {
                                         let on = w.to.as_deref() == Some(n.as_str());
@@ -532,7 +522,9 @@ pub(crate) fn wires_card(
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("что").color(TEXT_DIM));
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("↳").color(TEXT_DIM));
                         let found = targets(file, path, w);
                         let fits = |a: WireAction| {
                             !found.is_empty()
@@ -541,10 +533,10 @@ pub(crate) fn wires_card(
                                     .filter_map(|p| crate::editor::outline::node_at(file, p))
                                     .all(|n| can(n, a))
                         };
-                        ui.add_enabled_ui(editing, |ui| {
+                        chip(ui, editing, ACCENT, |ui| {
                             egui::ComboBox::from_id_salt(("wire-do", path, i))
                                 .selected_text(action_title(w.action))
-                                .width(110.0)
+                                .width(96.0)
                                 .height(440.0)
                                 .show_ui(ui, |ui| {
                                     for a in ACTIONS {
@@ -589,6 +581,15 @@ pub(crate) fn wires_card(
                             }
                             Some(FieldEdit::End) => actions.push(Action::EndEdit),
                             None => {}
+                        }
+                        if ui
+                            .add_enabled(editing, egui::Button::new("×").small())
+                            .on_hover_text("Убрать провод")
+                            .clicked()
+                        {
+                            let mut all = node.wires.clone();
+                            all.remove(i);
+                            next = Some((all, true));
                         }
                     });
                     if let Some(p) = problem(file, path, w) {
@@ -650,10 +651,10 @@ pub(crate) fn wires_card(
         });
         if !incoming.is_empty() {
             ui.add_space(GAP_S);
-            ui.label(RichText::new("Сюда идут").small().color(MUTED));
+            ui.label(RichText::new("Что на него действует").small().color(MUTED));
             for (from, w) in &incoming {
                 ui.label(
-                    RichText::new(format!("от «{from}»: {}", label(w)))
+                    RichText::new(format!("«{from}»: {}", label(w)))
                         .small()
                         .color(TEXT_DIM),
                 );
@@ -664,6 +665,25 @@ pub(crate) fn wires_card(
         {
             actions.push(field(wires_text(&w), commit));
         }
+    });
+}
+
+/// Фишка фразы провода: выпадающий список, подкрашенный по смыслу (сигнал — лиловый,
+/// предмет — синий, действие — оранжевый).
+fn chip(ui: &mut Ui, editing: bool, color: Color32, add: impl FnOnce(&mut Ui)) {
+    ui.add_enabled_ui(editing, |ui| {
+        let v = ui.visuals_mut();
+        for w in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            w.weak_bg_fill = color.gamma_multiply(0.18);
+            w.bg_stroke = Stroke::new(1.0, color.gamma_multiply(0.5));
+            w.fg_stroke.color = color;
+        }
+        add(ui);
     });
 }
 
