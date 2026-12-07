@@ -53,6 +53,8 @@ impl Val {
             Val::Number(v) => screen.set_number(path, *v),
             Val::Flag(v) => screen.set_flag(path, *v),
             Val::Text(t) => match number {
+                // Цвет `#RRGGBB` — не номер элемента.
+                Some(_) if super::quick::color_of(t).is_some() => screen.set_text(path, t),
                 Some(n) => screen.set_text(path, &t.replace('#', &n.to_string())),
                 None => screen.set_text(path, t),
             },
@@ -190,6 +192,19 @@ const STORY_SAMPLE: &[(&str, &str)] = &[
     ("story.history.N.who", "kuznec"),
     ("story.history.N.name", "Кузнец"),
     ("story.history.N.text", "Реплика # из прошлого разговора."),
+    ("story.heard.N.name", "Стражник"),
+    ("story.heard.N.color", "#9FB8D8"),
+    (
+        "story.heard.N.text",
+        "Слышал? Кузнец опять до ночи у горна.",
+    ),
+    ("story.quests.N.title", "Задание #"),
+    (
+        "story.quests.N.text",
+        "Кузнец просил принести железо с рудника.",
+    ),
+    ("story.quests.N.status", "active"),
+    ("story.problem", ""),
 ];
 
 /// Да или нет у разговора: что идёт и ждёт игрока — «да», остальное — «нет».
@@ -200,6 +215,8 @@ fn story_count(list: &str) -> Option<usize> {
     match list {
         "story.choices" => Some(3),
         "story.history" => Some(5),
+        "story.heard" => Some(2),
+        "story.quests" => Some(2),
         _ => None,
     }
 }
