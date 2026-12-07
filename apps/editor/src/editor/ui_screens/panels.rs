@@ -207,6 +207,7 @@ impl UiScreens {
                 }
             });
         }
+        self.lib_elements(ui, &mut ops, target);
         self.own_pieces(ui, &mut ops, target);
         self.run(ops);
     }

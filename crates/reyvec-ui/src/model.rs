@@ -753,7 +753,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     if STATES.contains(&name)
         || matches!(
             name,
-            "class" | "var" | "id" | "drag" | "drop" | "follow" | "role"
+            "class" | "var" | "id" | "drag" | "drop" | "follow" | "role" | crate::piece::MARK
         )
     {
         // Состояния — в [`replay`]; классы, переменные и имя — до сопоставления стилей.
@@ -1271,6 +1271,15 @@ struct Ctx<'a> {
 }
 
 /// Классы из `.class(a, b)` у самого блока.
+/// Имя элемента библиотеки, если блок — корень раскрытого элемента ([`crate::piece`]).
+pub fn piece_name(modifiers: &[Modifier]) -> Option<&str> {
+    let m = modifiers.iter().find(|m| m.name == crate::piece::MARK)?;
+    match &m.args.first()?.value {
+        Value::Name(n) => Some(n),
+        _ => None,
+    }
+}
+
 fn classes_of(modifiers: &[Modifier]) -> Result<Vec<String>, UiError> {
     let mut out = Vec::new();
     for m in modifiers.iter().filter(|m| m.name == "class") {
@@ -1497,7 +1506,10 @@ fn run(
     }
     // Пути у `.follow`, `.drag` и `.drop` считаются не здесь: это имя точки и значения
     // на момент броска, а не вид блока.
-    if matches!(m.name.as_str(), "follow" | "drag" | "drop" | "role") {
+    if matches!(
+        m.name.as_str(),
+        "follow" | "drag" | "drop" | "role" | crate::piece::MARK
+    ) {
         if origins {
             record(&mut el.origins, &m.name, from);
         }
@@ -2513,8 +2525,10 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         _ => unreachable!("имя проверено выше"),
     };
     let node = patched.as_ref().unwrap_or(node);
+    // Корень элемента библиотеки (Б.1) стили и дерево редактора знают по имени
+    // элемента: `style Checkbox { … }`.
     let me = Info {
-        kind: kind_name.to_owned(),
+        kind: piece_name(&node.modifiers).unwrap_or(kind_name).to_owned(),
         classes: classes_of(&node.modifiers)?,
     };
     let mut el = Element {

@@ -83,6 +83,10 @@ pub(crate) fn pieces(ui_dir: &Path) -> Vec<Piece> {
                 .filter(|p| p.extension().is_some_and(|x| x == "rui"))
                 .filter_map(|p| {
                     let text = std::fs::read_to_string(&p).ok()?;
+                    // Файлы с `piece` — элементы (группа «Элементы»), не куски.
+                    if text.lines().any(|l| l.starts_with("piece ")) {
+                        return None;
+                    }
                     let body: String = text
                         .lines()
                         .skip_while(|l| l.trim_start().starts_with("//") || l.trim().is_empty())
