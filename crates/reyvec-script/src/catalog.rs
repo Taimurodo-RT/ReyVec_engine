@@ -487,7 +487,7 @@ pub const SCENE: &[Cap] = &[
             opt("сила", Ty::Number),
         ],
         Ty::Nothing,
-        "звук: step, pickup, jump, land, dash, swing, hit, hurt, puff, wood, metal, stone, rubber",
+        "звук: step, pickup, jump, land, dash, swing, hit, hurt, puff, wood, metal, stone, rubber — или файл от папки сцены: scene.sound(\"sounds/clack.wav\", x, y)",
     ),
     sheet(func(
         "burst",

@@ -31,8 +31,9 @@ pub use logic::{
 pub use place::{Bend, Place3, SECTION_IDS, SHEET_SCALE, Sheet, SheetPart};
 pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
-    Background, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, PlayerView, Scene,
-    SceneLight, SceneObject, ScenePart, ScriptInfo, TalkerView, TargetView, WaterInfo,
+    Background, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, PlayerView,
+    SOUND_EXTENSIONS, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo, TalkerView,
+    TargetView, WaterInfo, is_sound_file,
 };
 pub use stats::PhysicsStats;
 

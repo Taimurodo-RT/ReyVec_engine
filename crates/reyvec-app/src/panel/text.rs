@@ -48,7 +48,15 @@ pub(super) fn audio_text(a: &reyvec_audio::AudioStats) -> String {
                 Some(ms) => format!("звуки собраны за {ms:.0} мс"),
                 None => "звуки собираются".into(),
             };
-            format!("Звук: {device}; {loaded}, сыграно {}", a.played)
+            let mut text = format!("Звук: {device}; {loaded}, сыграно {}", a.played);
+            if a.files > 0 {
+                text += &format!(", файлов {}", a.files);
+            }
+            // Файл звука не прочитался (Зв.1): причина здесь же.
+            if let Some(e) = &a.file_error {
+                text += &format!("\nЗвук из файла: {e}");
+            }
+            text
         }
         (None, Some(e)) => format!("Звука нет: {e}"),
         (None, None) => "Звука нет".into(),
