@@ -16,6 +16,7 @@ use egui::{
     Stroke, Ui, pos2, vec2,
 };
 
+use super::luau_help;
 use super::luau_text::{self, FUNC_TABLES, Func, HERO, Hint, ME, Problem, Tok, Warning};
 use super::luau_tree::{self, Outline};
 use super::project_files as pf;
@@ -799,6 +800,10 @@ impl CodeEditor {
             ),
             None => (Vec::new(), None),
         };
+        // Что ждёт функция движка, в скобках которой курсор (ЛБ.4).
+        let call = cursor_byte
+            .filter(|_| focused)
+            .and_then(|at| luau_help::call_at(&self.text, at));
         let mut hover_text = None;
         let mut edited = false;
         let mut cursor_after = None;
@@ -938,6 +943,7 @@ impl CodeEditor {
             if edited {
                 self.popup = luau_text::data_complete(&self.text, at, &self.data)
                     .or_else(|| luau_text::complete(&self.text, at))
+                    .or_else(|| luau_help::russian_complete(&self.text, at))
                     .or_else(|| luau_text::story_complete(&self.text, at, &self.story))
                     .map(|(at, _, items)| Popup { at, items, pick: 0 });
             } else if range.primary.index.0 != range.secondary.index.0 {
@@ -949,6 +955,8 @@ impl CodeEditor {
         }
         if let (Some(popup), Some(at)) = (self.popup.clone(), popup_at) {
             self.popup_list(ui, id, &popup, at);
+        } else if let (Some(call), Some(at)) = (call, popup_at) {
+            call_card(ui, &call, at);
         }
     }
 
@@ -1122,7 +1130,12 @@ impl CodeEditor {
                     .show(ui, |ui| {
                         ui.set_min_width(200.0);
                         for (i, name) in popup.items.iter().enumerate() {
-                            let about = luau_text::about_of(base, name.as_str()).unwrap_or("");
+                            // `scene.open` из поиска по-русски — описание по полному имени.
+                            let about = luau_text::about_of(base, name.as_str())
+                                .or_else(|| {
+                                    reyvec_app::for_editor::catalog::find(name).map(|c| c.about)
+                                })
+                                .unwrap_or("");
                             let picked = i == popup.pick;
                             let text = RichText::new(name.as_str()).monospace().color(if picked {
                                 Color32::WHITE
@@ -1258,6 +1271,41 @@ fn func_list(ui: &mut Ui, title: &str, table: &str, funcs: &[Func]) {
         );
         ui.add(egui::Label::new(RichText::new(f.about).small().color(TEXT_DIM)).wrap());
     }
+}
+
+/// Карточка под курсором: `scene.open(name, fast?)`, набираемый аргумент выделен (ЛБ.4).
+fn call_card(ui: &Ui, call: &luau_help::Call, at: egui::Pos2) {
+    egui::Area::new(egui::Id::unique("code-call"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at + vec2(0.0, GAP_S))
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            Frame::NONE
+                .fill(RAISED)
+                .stroke(Stroke::new(LINE, BORDER_STRONG))
+                .corner_radius(RADIUS_S)
+                .inner_margin(Margin::same(GAP_S as i8))
+                .show(ui, |ui| {
+                    ui.set_max_width(380.0);
+                    let mono = FontId::monospace(FONT_MONO);
+                    let mut job = LayoutJob::default();
+                    let mut put = |s: &str, color: Color32| {
+                        job.append(s, 0.0, TextFormat::simple(mono.clone(), color));
+                    };
+                    put(&call.name, SELECT);
+                    put("(", TEXT_DIM);
+                    for (i, a) in call.args.iter().enumerate() {
+                        if i > 0 {
+                            put(", ", TEXT_DIM);
+                        }
+                        put(a, if i == call.arg { Color32::WHITE } else { MUTED });
+                    }
+                    put(")", TEXT_DIM);
+                    ui.label(job);
+                    ui.label(RichText::new(call.title).small().color(TEXT));
+                    ui.add(egui::Label::new(RichText::new(call.about).small().color(MUTED)).wrap());
+                });
+        });
 }
 
 /// Цвет предупреждения (похоже на опечатку).
@@ -1399,6 +1447,42 @@ mod tests {
         ed.saved = ed.disk.other.take().unwrap(); // «Оставить моё»
         ed.save().unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "-- 2\n-- моё\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Поиск по-русски (ЛБ.4): «откр» и Enter — в коде `scene.open`.
+    #[test]
+    fn russian_search_inserts_engine_name() {
+        let dir = std::env::temp_dir().join(format!("reyvec-code-ru-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("дверь.luau");
+        std::fs::write(&file, "function update(me, hero, dt)\n    ").unwrap();
+        let ctx = ctx();
+        let mut ed = CodeEditor::open(&file, Some(&dir)).unwrap();
+        let mut t = 0.0;
+        ctx.memory_mut(|m| m.request_focus(ed.text_id()));
+        frame(&ctx, &mut ed, &mut t, vec![]);
+        let end = ed.text.len();
+        ed.place_cursor(&ctx, ed.text_id(), end);
+        frame(&ctx, &mut ed, &mut t, vec![Event::Text("откр".into())]);
+        let items = ed
+            .popup
+            .as_ref()
+            .map(|p| p.items.clone())
+            .unwrap_or_default();
+        let i = items.iter().position(|n| n == "scene.open");
+        assert!(i.is_some(), "{items:?}");
+        if let Some(p) = ed.popup.as_mut() {
+            p.pick = i.unwrap_or(0);
+        }
+        frame(
+            &ctx,
+            &mut ed,
+            &mut t,
+            vec![key(Key::Enter, Modifiers::NONE)],
+        );
+        assert!(ed.text.ends_with("    scene.open"), "{:?}", ed.text);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
