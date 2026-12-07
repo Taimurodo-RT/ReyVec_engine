@@ -1918,7 +1918,7 @@ pub enum PartDesc {
 
 pub use reyvec_frame::{
     Cue, GameEvent, LightKind, PlayerView, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo,
-    TargetView,
+    TalkerView, TargetView,
 };
 
 /// Готовые формы фигур: одна форма нарезается на треугольники один раз за работу

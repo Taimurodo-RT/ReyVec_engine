@@ -626,6 +626,11 @@ impl WindowRenderer {
         self.demo.as_ref().map_or(&[], Demo::file_targets)
     }
 
+    /// Предметы с разговором в рисуемом кадре (МС.4).
+    pub fn file_talkers(&self) -> &[reyvec_frame::TalkerView] {
+        self.demo.as_ref().map_or(&[], Demo::file_talkers)
+    }
+
     /// Скрипты сцены из файла (6.9).
     pub fn script_info(&self) -> Option<reyvec_frame::ScriptInfo> {
         self.demo.as_ref().and_then(Demo::script_info)
