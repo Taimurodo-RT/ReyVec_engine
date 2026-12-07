@@ -41,7 +41,8 @@ use std::path::Path;
 
 pub use check::Problem;
 pub use format::{
-    Character, Dialog, LineSettings, Location, Node, Quest, SceneEvent, Value, VarsFile, View,
+    Actor, Character, Dialog, LineSettings, Location, Node, Quest, SceneEvent, Shot, Spot, Value,
+    VarsFile, View,
 };
 pub use play::{Generated, Shown, ShownChoice, Step, Talk};
 pub use quest::{QuestState, Status};

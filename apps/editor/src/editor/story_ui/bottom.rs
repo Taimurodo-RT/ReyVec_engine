@@ -94,9 +94,28 @@ impl StoryUi {
                     body.right_top() - vec2(WORLD_W.min(body.width() * 0.45), 0.0),
                     body.max,
                 );
-                let talk = Rect::from_min_max(body.min, world.left_bottom());
+                let mut talk = Rect::from_min_max(body.min, world.left_bottom());
                 ui.painter()
                     .vline(world.min.x, world.y_range(), Stroke::new(LINE, BORDER));
+                // Кадр сцены (Сю.24) — слева от ленты, не уезжает с прокруткой.
+                if self.player.has_shot() {
+                    let inner = talk.shrink2(vec2(GAP_XXL, GAP_L));
+                    let w = (inner.height() * 16.0 / 9.0).min(inner.width() * 0.5);
+                    let shot = Rect::from_min_size(inner.min, vec2(w, inner.height()));
+                    let mut f = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(shot)
+                            .layout(Layout::top_down(Align::Min)),
+                    );
+                    let portraits = std::cell::RefCell::new(&mut self.portraits);
+                    self.player.shot_view(
+                        &mut f,
+                        &self.story,
+                        &mut |ctx, who, mood| portraits.borrow_mut().face(ctx, who, mood),
+                        &mut |ctx, path| portraits.borrow_mut().picture(ctx, path),
+                    );
+                    talk.min.x = shot.max.x - GAP_L;
+                }
                 let mut t = ui.new_child(
                     UiBuilder::new()
                         .max_rect(talk.shrink2(vec2(GAP_XXL, GAP_L)))

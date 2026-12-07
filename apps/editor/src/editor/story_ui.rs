@@ -2009,6 +2009,7 @@ fn mood_problems(s: &Story, dir: &Path) -> Vec<Problem> {
     let mut known: std::collections::HashMap<String, Vec<reyvec_story::portraits::Mood>> =
         std::collections::HashMap::new();
     let mut out = Vec::new();
+    let mut out_files = Vec::new();
     let mut check = |who: &str, mood: Option<&String>, file: &str, place: &str| {
         let Some(mood) = mood else { return };
         let moods = known
@@ -2029,14 +2030,33 @@ fn mood_problems(s: &Story, dir: &Path) -> Vec<Problem> {
     for d in s.dialogs.values() {
         let file = file_of(s, &Item::Dialog(d.id.clone()));
         for n in &d.nodes {
-            if let Node::Line {
-                id, who, settings, ..
-            } = n
-            {
-                check(who, settings.mood.as_ref(), &file, id);
+            match n {
+                Node::Line {
+                    id, who, settings, ..
+                } => check(who, settings.mood.as_ref(), &file, id),
+                Node::Scene { id, shot, .. } => {
+                    for (_, a) in shot.actors() {
+                        if !a.mood.is_empty() {
+                            check(&a.who, Some(&a.mood), &file, id);
+                        }
+                    }
+                    let root = dir.parent().unwrap_or(dir);
+                    for (what, path) in [("фон", &shot.background), ("музыка", &shot.music)]
+                    {
+                        if !path.is_empty() && !root.join(path).exists() {
+                            out_files.push(Problem::warning(
+                                &file,
+                                id,
+                                format!("сцена: {what} «{path}» — нет такого файла"),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
+    out.extend(out_files);
     out
 }
 
@@ -2290,6 +2310,7 @@ fn node_kind(n: &Node) -> &'static str {
         Node::Random { .. } => "наугад",
         Node::Chance { .. } => "процент",
         Node::Wait { .. } => "пауза",
+        Node::Scene { .. } => "сцена",
         Node::End { .. } => "конец",
     }
 }

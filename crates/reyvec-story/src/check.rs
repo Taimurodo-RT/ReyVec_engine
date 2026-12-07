@@ -428,6 +428,24 @@ fn check_dialog(story: &mut Story, id: &str, out: &mut Vec<Problem>) {
                     "процент должен быть от 0 до 100",
                 ));
             }
+            Node::Scene { shot, .. } => {
+                for (spot, a) in shot.actors() {
+                    if !story.characters.contains_key(&a.who) {
+                        out.push(Problem::error(
+                            &file,
+                            place,
+                            format!("сцена: {} нет персонажа «{}»", spot.word(), a.who),
+                        ));
+                    }
+                }
+                if shot.fade < 0.0 {
+                    out.push(Problem::error(
+                        &file,
+                        place,
+                        "сцена: затемнение не может быть меньше нуля",
+                    ));
+                }
+            }
             _ => {}
         }
     }

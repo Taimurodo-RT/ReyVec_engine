@@ -44,6 +44,12 @@ pub(crate) struct Face {
 pub(crate) type Faces<'a> =
     dyn FnMut(&egui::Context, &str, Option<&str>) -> Option<egui::TextureId> + 'a;
 
+/// Картинка проекта по пути от корня (фон сцены, Сю.24).
+pub(crate) type Pictures<'a> = dyn FnMut(&egui::Context, &str) -> Option<egui::TextureId> + 'a;
+
+/// Кадр сцены в «Тесте»: самая большая ширина.
+const SHOT_W: f32 = 560.0;
+
 /// Портрет у реплики в ленте.
 const FACE: f32 = 44.0;
 
@@ -422,6 +428,29 @@ impl Player {
         }
     }
 
+    /// Есть ли кадр сцены (Сю.24): разговор прошёл карточку «Сцена».
+    pub(crate) fn has_shot(&self) -> bool {
+        self.talk.as_ref().is_some_and(|t| t.shot.is_some())
+    }
+
+    /// Кадр сцены во всю `ui` (16:9 по высоте или ширине).
+    pub(crate) fn shot_view(
+        &self,
+        ui: &mut Ui,
+        story: &Story,
+        faces: &mut Faces,
+        pictures: &mut Pictures,
+    ) {
+        let Some(shot) = self.talk.as_ref().and_then(|t| t.shot.as_ref()) else {
+            return;
+        };
+        let speaking = self.log.iter().rev().find_map(|e| match e {
+            Entry::Line(_, _, _, face) => Some(face.who.as_str()),
+            _ => None,
+        });
+        shot_frame(ui, story, shot, speaking, faces, pictures);
+    }
+
     /// Лента разговора и варианты ответа.
     pub(crate) fn talk(
         &mut self,
@@ -690,6 +719,142 @@ impl Player {
                     .size(FONT_SMALL),
             );
         }
+    }
+}
+
+/// Кадр визуальной новеллы, как его увидит игрок (Сю.24): фон, кто стоит слева, в центре,
+/// справа (говорящий ярче), внизу — музыка и затемнение.
+fn shot_frame(
+    ui: &mut Ui,
+    story: &Story,
+    shot: &reyvec_story::Shot,
+    speaking: Option<&str>,
+    faces: &mut Faces,
+    pictures: &mut Pictures,
+) {
+    let w = ui
+        .available_width()
+        .min(SHOT_W)
+        .min(ui.available_height() * 16.0 / 9.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, w * 9.0 / 16.0), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, RADIUS_M, Color32::from_rgb(24, 26, 32));
+    let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    match (!shot.background.is_empty())
+        .then(|| pictures(ui.ctx(), &shot.background))
+        .flatten()
+    {
+        Some(tex) => {
+            p.image(tex, rect, cover_uv(ui.ctx(), tex, rect), Color32::WHITE);
+        }
+        None => {
+            let text = if shot.background.is_empty() {
+                "без фона".to_string()
+            } else {
+                format!("нет картинки «{}»", shot.background)
+            };
+            p.text(
+                rect.center_top() + vec2(0.0, GAP_L),
+                egui::Align2::CENTER_TOP,
+                text,
+                egui::FontId::proportional(FONT_SMALL),
+                MUTED,
+            );
+        }
+    }
+    let stand_h = rect.height() * 0.78;
+    for (spot, a) in shot.actors() {
+        let x = match spot {
+            reyvec_story::Spot::Left => 1.0 / 6.0,
+            reyvec_story::Spot::Center => 0.5,
+            reyvec_story::Spot::Right => 5.0 / 6.0,
+        };
+        let cx = rect.left() + rect.width() * x;
+        let mood = (!a.mood.is_empty()).then_some(a.mood.as_str());
+        let dim = speaking.is_some_and(|who| who != a.who);
+        let tint = if dim {
+            Color32::from_gray(140)
+        } else {
+            Color32::WHITE
+        };
+        let (name, color) = story
+            .characters
+            .get(&a.who)
+            .map_or((a.who.clone(), BAD), |c| {
+                (c.name.clone(), parse_hex(&c.color).unwrap_or(TEXT))
+            });
+        match faces(ui.ctx(), &a.who, mood) {
+            Some(tex) => {
+                let size = ui
+                    .ctx()
+                    .tex_manager()
+                    .read()
+                    .meta(tex)
+                    .map_or([1, 1], |m| m.size);
+                let aspect = size[0].max(1) as f32 / size[1].max(1) as f32;
+                let sw = (stand_h * aspect).min(rect.width() / 3.0);
+                let r = egui::Rect::from_min_max(
+                    egui::pos2(cx - sw / 2.0, rect.bottom() - sw / aspect),
+                    egui::pos2(cx + sw / 2.0, rect.bottom()),
+                );
+                p.image(tex, r, full, tint);
+            }
+            None => {
+                let d = stand_h * 0.45;
+                let r = egui::Rect::from_center_size(
+                    egui::pos2(cx, rect.bottom() - d * 0.8),
+                    vec2(d, d),
+                );
+                super::story_ui::portrait::medallion(ui, r, None, &name, color);
+            }
+        }
+        p.text(
+            egui::pos2(cx, rect.bottom() - 4.0),
+            egui::Align2::CENTER_BOTTOM,
+            &name,
+            egui::FontId::proportional(FONT_SMALL),
+            if dim { MUTED } else { color },
+        );
+    }
+    let mut notes = Vec::new();
+    if !shot.music.is_empty() {
+        notes.push(format!("музыка: {}", shot.music));
+    }
+    if shot.fade > 0.0 {
+        notes.push(format!("затемнение {} с", shot.fade));
+    }
+    if !notes.is_empty() {
+        p.text(
+            rect.left_top() + vec2(GAP_M, GAP_M),
+            egui::Align2::LEFT_TOP,
+            notes.join(" · "),
+            egui::FontId::proportional(FONT_SMALL),
+            TEXT,
+        );
+    }
+}
+
+/// Часть картинки, которая закрывает `rect` без сплющивания (лишнее по краям срезается).
+fn cover_uv(ctx: &egui::Context, tex: egui::TextureId, rect: egui::Rect) -> egui::Rect {
+    let size = ctx
+        .tex_manager()
+        .read()
+        .meta(tex)
+        .map_or([1, 1], |m| m.size);
+    let img = size[0].max(1) as f32 / size[1].max(1) as f32;
+    let want = rect.width() / rect.height().max(1.0);
+    if img > want {
+        let k = want / img;
+        egui::Rect::from_min_max(
+            egui::pos2((1.0 - k) / 2.0, 0.0),
+            egui::pos2((1.0 + k) / 2.0, 1.0),
+        )
+    } else {
+        let k = img / want;
+        egui::Rect::from_min_max(
+            egui::pos2(0.0, (1.0 - k) / 2.0),
+            egui::pos2(1.0, (1.0 + k) / 2.0),
+        )
     }
 }
 

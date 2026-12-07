@@ -230,3 +230,66 @@ fn renamed_card_keeps_its_place_settings_and_start() {
         "начало переехало на новое имя"
     );
 }
+
+#[test]
+fn scene_card_round_trips_and_sets_the_shot() {
+    let text = "== s
+сцена фон=assets/pictures/kuznya.png слева=kuznec:zloy справа=kuznec музыка=assets/sounds/kuznya.ogg затемнение=0.5
+-> j
+
+== j
+kuznec: Привет.
+-> z
+
+== z
+конец
+";
+    let mut s = example();
+    let old = s.dialogs["kuznec.privet"].clone();
+    let mut d = from_text(text, &old).unwrap();
+    d.id = "scena".into();
+    match &d.nodes[0] {
+        Node::Scene { shot, .. } => {
+            assert_eq!(shot.background, "assets/pictures/kuznya.png");
+            assert_eq!(shot.left.as_ref().unwrap().mood, "zloy");
+            assert!(shot.center.is_none());
+            assert_eq!(shot.right.as_ref().unwrap().who, "kuznec");
+            assert_eq!(shot.fade, 0.5);
+        }
+        n => panic!("{n:?}"),
+    }
+    assert_eq!(to_text(&d).lines().nth(1), text.lines().nth(1));
+    let again = from_text(&to_text(&d), &d).unwrap();
+    assert_eq!(ron(&again), ron(&d));
+    assert!(from_text("== s\nсцена слева=\n", &old).is_err());
+    assert!(from_text("== s\nсцена сверху=kuznec\n", &old).is_err());
+
+    // Сцена — тихая карточка: игрок сразу видит реплику, а кадр лежит в разговоре.
+    s.dialogs.insert("scena".into(), d);
+    let mut state = s.new_state();
+    let mut talk = s.talk("scena").unwrap();
+    assert!(talk.shot.is_none());
+    match s.step(&mut talk, &mut state) {
+        reyvec_story::Step::Line(l) => assert_eq!(l.text, "Привет."),
+        st => panic!("{st:?}"),
+    }
+    assert_eq!(
+        talk.shot.as_ref().unwrap().music,
+        "assets/sounds/kuznya.ogg"
+    );
+
+    // Неизвестный персонаж в кадре — ошибка проверки.
+    if let Some(Node::Scene { shot, .. }) = s.dialogs.get_mut("scena").map(|d| &mut d.nodes[0]) {
+        shot.center = Some(reyvec_story::Actor {
+            who: "nikto".into(),
+            mood: String::new(),
+        });
+    }
+    let problems = reyvec_story::check::check(&mut s);
+    assert!(
+        problems
+            .iter()
+            .any(|p| !p.warning && p.place == "s" && p.text.contains("«nikto»")),
+        "{problems:?}"
+    );
+}

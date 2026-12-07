@@ -166,6 +166,15 @@ pub fn to_text(d: &Dialog) -> String {
                     out.push_str(&format!("перейти {dialog}#{node}\n"));
                 }
             }
+            Node::Scene { shot, next: nx, .. } => {
+                let line = shot.to_line();
+                if line.is_empty() {
+                    out.push_str("сцена\n");
+                } else {
+                    out.push_str(&format!("сцена {line}\n"));
+                }
+                next(&mut out, nx);
+            }
             Node::End { .. } => out.push_str("конец\n"),
         }
     }
@@ -377,6 +386,16 @@ fn parse_card(id: &str, body: &[(usize, &str)]) -> Result<Node, TextError> {
                 args,
                 next,
             }
+        });
+    }
+    if word("сцена") {
+        let shot = crate::format::Shot::parse_line(&first["сцена".len()..])
+            .map_err(|e| err(first_line, format!("сцена: {e}")))?;
+        return only(Node::Scene {
+            id: id.clone(),
+            at,
+            shot,
+            next,
         });
     }
     if word("пауза") {
@@ -735,6 +754,7 @@ fn node_at(n: &Node) -> (f32, f32) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Scene { at, .. }
         | Node::End { at, .. } => *at,
     }
 }
@@ -751,6 +771,7 @@ fn set_at(n: &mut Node, to: (f32, f32)) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Scene { at, .. }
         | Node::End { at, .. } => *at = to,
     }
 }

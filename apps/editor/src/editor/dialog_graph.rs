@@ -104,10 +104,11 @@ pub(crate) enum Kind {
     Jump,
     Set,
     Event,
+    Scene,
     End,
 }
 
-pub(crate) const KINDS: [Kind; 11] = [
+pub(crate) const KINDS: [Kind; 12] = [
     Kind::Line,
     Kind::Generate,
     Kind::Run,
@@ -118,6 +119,7 @@ pub(crate) const KINDS: [Kind; 11] = [
     Kind::Jump,
     Kind::Set,
     Kind::Event,
+    Kind::Scene,
     Kind::End,
 ];
 
@@ -134,6 +136,7 @@ impl Kind {
             Node::Jump { .. } => Kind::Jump,
             Node::Set { .. } => Kind::Set,
             Node::Event { .. } => Kind::Event,
+            Node::Scene { .. } => Kind::Scene,
             Node::End { .. } => Kind::End,
         }
     }
@@ -150,6 +153,7 @@ impl Kind {
             Kind::Jump => "Перейти",
             Kind::Set => "Переменная",
             Kind::Event => "Событие",
+            Kind::Scene => "Сцена",
             Kind::End => "Конец",
         }
     }
@@ -168,6 +172,7 @@ impl Kind {
             Kind::Jump => "Перейти в другой диалог",
             Kind::Set => "Записать или прибавить переменную мира",
             Kind::Event => "Сказать игре: начать задание, выдать предмет…",
+            Kind::Scene => "Кадр новеллы: фон, кто стоит слева, в центре, справа, музыка",
             Kind::End => "Конец разговора",
         }
     }
@@ -185,6 +190,7 @@ impl Kind {
             Kind::Jump => "corner-down-right",
             Kind::Set => "variable",
             Kind::Event => "zap",
+            Kind::Scene => "clapperboard",
             Kind::End => "circle-stop",
         }
     }
@@ -194,7 +200,7 @@ impl Kind {
             Kind::Line | Kind::Generate | Kind::Run | Kind::Wait => RED,
             Kind::Check | Kind::Random | Kind::Chance | Kind::Jump => GREEN,
             Kind::Set => BLUE,
-            Kind::Event => PURPLE,
+            Kind::Event | Kind::Scene => PURPLE,
             Kind::End => GRAY,
         }
     }
@@ -211,6 +217,7 @@ impl Kind {
             Kind::Jump => "perehod",
             Kind::Set => "peremennaya",
             Kind::Event => "sobytie",
+            Kind::Scene => "scena",
             Kind::End => "konec",
         }
     }
@@ -251,6 +258,12 @@ impl Kind {
                 id,
                 at,
                 seconds: Some(1.0),
+                next: String::new(),
+            },
+            Kind::Scene => Node::Scene {
+                id,
+                at,
+                shot: reyvec_story::Shot::default(),
                 next: String::new(),
             },
             Kind::Check => Node::Check {
@@ -1355,6 +1368,88 @@ fn mood_row(ui: &mut Ui, who: &str, mood: &mut Option<String>, around: &Around) 
     changed
 }
 
+/// Тело карточки «Сцена» (Сю.24): фон, три места, музыка, затемнение.
+fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bool {
+    let mut changed = false;
+    let path_field = |ui: &mut Ui, label: &str, hint: &str, path: &mut String| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).color(MUTED));
+            ui.add(
+                TextEdit::singleline(path)
+                    .hint_text(hint)
+                    .font(FontId::monospace(FONT_MONO))
+                    .desired_width(f32::INFINITY)
+                    .margin(PAD_FIELD),
+            )
+            .changed()
+        })
+        .inner
+    };
+    changed |= path_field(ui, "фон", "assets/pictures/….png", &mut shot.background);
+    for spot in reyvec_story::Spot::ALL {
+        ui.push_id(spot.name(), |ui| {
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    vec2(64.0, 18.0),
+                    egui::Label::new(RichText::new(spot.word()).color(MUTED)),
+                );
+                let slot = shot.actor_mut(spot);
+                let shown = match slot {
+                    None => (String::from("никого"), MUTED),
+                    Some(a) => around
+                        .speakers
+                        .iter()
+                        .find(|s| s.id == a.who)
+                        .map_or_else(|| (a.who.clone(), BAD), |s| (s.name.clone(), s.color)),
+                };
+                egui::ComboBox::from_id_salt("actor")
+                    .width(150.0)
+                    .selected_text(RichText::new(shown.0).color(shown.1))
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(slot.is_none(), "никого").clicked() {
+                            *slot = None;
+                            changed = true;
+                        }
+                        for s in around.speakers {
+                            let on = slot.as_ref().is_some_and(|a| a.who == s.id);
+                            if ui
+                                .selectable_label(on, RichText::new(&s.name).color(s.color))
+                                .clicked()
+                                && !on
+                            {
+                                *slot = Some(reyvec_story::Actor {
+                                    who: s.id.clone(),
+                                    mood: String::new(),
+                                });
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+            if let Some(a) = shot.actor_mut(spot) {
+                let mut mood = (!a.mood.is_empty()).then(|| a.mood.clone());
+                if mood_row(ui, &a.who.clone(), &mut mood, around) {
+                    a.mood = mood.unwrap_or_default();
+                    changed = true;
+                }
+            }
+        });
+    }
+    changed |= path_field(ui, "музыка", "assets/sounds/….ogg", &mut shot.music);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("затемнение").color(MUTED));
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut shot.fade)
+                    .range(0.0..=10.0)
+                    .speed(0.05)
+                    .suffix(" с"),
+            )
+            .changed();
+    });
+    changed
+}
+
 /// Кто говорит: список персонажей диалога.
 fn who_combo(ui: &mut Ui, who: &mut String, around: &Around) -> bool {
     let mut changed = false;
@@ -1628,6 +1723,7 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
                 }
             });
         }
+        Node::Scene { shot, .. } => changed |= scene_body(ui, shot, around),
         Node::Jump { dialog, node, .. } => {
             egui::ComboBox::from_id_salt("jump")
                 .width(ui.available_width())
@@ -1931,6 +2027,7 @@ fn set_id(n: &mut Node, new: String) {
         | Node::Random { id, .. }
         | Node::Chance { id, .. }
         | Node::Wait { id, .. }
+        | Node::Scene { id, .. }
         | Node::End { id, .. } => *id = new,
     }
 }
@@ -1968,6 +2065,7 @@ fn node_at(n: &Node) -> (f32, f32) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Scene { at, .. }
         | Node::End { at, .. } => *at,
     }
 }
@@ -1984,6 +2082,7 @@ fn at_mut(n: &mut Node) -> &mut (f32, f32) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Scene { at, .. }
         | Node::End { at, .. } => at,
     }
 }
@@ -1999,7 +2098,8 @@ fn ports(n: &Node) -> Vec<Port> {
         | Node::Set { .. }
         | Node::Event { .. }
         | Node::Run { .. }
-        | Node::Wait { .. } => vec![Port::Next],
+        | Node::Wait { .. }
+        | Node::Scene { .. } => vec![Port::Next],
         Node::Check { .. } | Node::Chance { .. } => vec![Port::Yes, Port::No],
         Node::Random { next, .. } => (0..next.len()).map(Port::Rand).collect(),
         Node::Jump { .. } | Node::End { .. } => Vec::new(),
@@ -2015,7 +2115,8 @@ fn target(n: &Node, p: Port) -> &str {
             | Node::Set { next, .. }
             | Node::Event { next, .. }
             | Node::Run { next, .. }
-            | Node::Wait { next, .. },
+            | Node::Wait { next, .. }
+            | Node::Scene { next, .. },
             Port::Next,
         ) => next,
         (Node::Check { yes, .. } | Node::Chance { yes, .. }, Port::Yes) => yes,
@@ -2038,7 +2139,8 @@ fn set_target(n: &mut Node, p: Port, to: String) {
             | Node::Set { next, .. }
             | Node::Event { next, .. }
             | Node::Run { next, .. }
-            | Node::Wait { next, .. },
+            | Node::Wait { next, .. }
+            | Node::Scene { next, .. },
             Port::Next,
         ) => *next = to,
         (Node::Check { yes, .. } | Node::Chance { yes, .. }, Port::Yes) => *yes = to,
