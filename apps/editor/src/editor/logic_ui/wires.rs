@@ -180,7 +180,7 @@ pub(crate) fn wires_text(wires: &[WireDesc]) -> Option<String> {
 }
 
 /// Все предметы сцены со вложенными: путь и сам предмет.
-fn all_nodes(file: &SceneFile) -> Vec<(Vec<usize>, &NodeDesc)> {
+pub(crate) fn all_nodes(file: &SceneFile) -> Vec<(Vec<usize>, &NodeDesc)> {
     fn walk<'a>(
         nodes: &'a [NodeDesc],
         at: &mut Vec<usize>,
