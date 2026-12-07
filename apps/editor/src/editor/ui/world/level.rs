@@ -303,13 +303,25 @@ impl EditorUi {
                 );
             });
         });
+        if WORKSPACES[self.workspace].name == LOGIC_WORKSPACE {
+            ui.checkbox(&mut self.world.only_logic, "Только с логикой")
+                .on_hover_text("Предметы с деталями, скриптами и проводами — и те, в ком они");
+        }
         ui.spacing_mut().item_spacing.y = 1.0;
         let query = self.world.search.trim().to_owned();
-        let rows = if query.is_empty() {
+        let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE;
+        let mut rows = if query.is_empty() {
             outline::rows(file, &self.world.open)
         } else {
             outline::rows_matching(file, &query)
         };
+        // «Логика» (ЛК.3): фильтр «с логикой» — предметы с деталями, скриптами,
+        // проводами и те, в ком они лежат.
+        if logic && self.world.only_logic {
+            rows.retain(|r| {
+                outline::node_at(file, &r.path).is_some_and(crate::editor::logic_ui::has_logic)
+            });
+        }
         if rows.is_empty() && !query.is_empty() {
             ui.label(RichText::new("Ничего не нашлось").color(MUTED));
         }
@@ -416,6 +428,23 @@ impl EditorUi {
                     FontId::proportional(FONT_BODY),
                     color,
                 );
+                // «Логика» (ЛК.3): справа что у предмета есть — деталь или скрипт и
+                // число проводов (место глаза и замка, когда мышь не над строкой).
+                if logic
+                    && !response.hovered()
+                    && !info.hidden.contains(&row.path)
+                    && !self.world.locked.contains(&row.path)
+                    && let Some(b) =
+                        outline::node_at(file, &row.path).and_then(crate::editor::logic_ui::badge)
+                {
+                    painter.text(
+                        pos2(rect.right() - GAP_M, rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        b,
+                        FontId::proportional(FONT_SMALL),
+                        MUTED,
+                    );
+                }
             }
             let own_hidden = info.hidden.contains(&row.path);
             let own_locked = self.world.locked.contains(&row.path);
@@ -948,14 +977,10 @@ impl EditorUi {
                 ];
                 reyvec_app::for_editor::draw_debug_view(ui.ctx(), d, Some(at));
             }
-            // Провода (Л.3): в «Логике» все, в остальных — только выбранного предмета.
+            // Провода (Л.3, ЛК.3): провода выбранного предмета — яркие, с подписями; в
+            // «Логике» остальные — бледные, подпись видна при наведении мыши.
             let logic = WORKSPACES[self.workspace].name == LOGIC_WORKSPACE;
             if info.debug.is_none() && (logic || self.world.selected.is_some()) {
-                let only = if logic {
-                    None
-                } else {
-                    self.world.selected.as_deref()
-                };
                 crate::editor::logic_ui::wires::draw(
                     &painter,
                     view,
@@ -963,7 +988,11 @@ impl EditorUi {
                     file,
                     &all,
                     info.hidden,
-                    only,
+                    crate::editor::logic_ui::wires::Show {
+                        focus: self.world.selected.as_deref(),
+                        rest: logic,
+                        pointer: response.hover_pos(),
+                    },
                 );
             }
             if self.world.ov.show.stats {

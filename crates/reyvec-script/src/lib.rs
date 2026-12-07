@@ -17,6 +17,10 @@
 //! только для чтения), у каждого файла свои глобальные имена, на вызов — не больше
 //! [`CALL_BUDGET_TICKS`] проверок Luau и не дольше [`CALL_BACKSTOP_MS`] по часам
 //! (вечный цикл обрывается), на всё — не больше [`MEMORY_LIMIT`] байт.
+//!
+//! Повтор (Дт.3): `math.random` идёт от постоянного семени [`RANDOM_SEED`], таблица `os`
+//! пустая (нет часов). Предел по часам срабатывает только у зависшего скрипта (секунда на
+//! вызов); обычный предел — счёт проверок, он одинаков на любом ПК.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +58,9 @@ pub const CALL_BUDGET_TICKS: u64 = 1_000_000;
 /// оборот — миллисекунды, и по счёту его не оборвать за разумное время. Секунда — далеко
 /// за любой остановкой потока системой, поэтому обычные вызовы по часам не обрываются.
 pub const CALL_BACKSTOP_MS: u64 = 1000;
+
+/// Семя `math.random` у скриптов (Дт.3): один и тот же ряд чисел при каждом запуске.
+pub const RANDOM_SEED: i32 = 24_301;
 /// Память всех скриптов вместе.
 pub const MEMORY_LIMIT: usize = 64 << 20;
 
@@ -293,6 +300,19 @@ impl Default for Scripts {
 impl Scripts {
     pub fn new() -> Self {
         let lua = Lua::new();
+        // Повтор мира (Дт.3): Luau сам засевает `math.random` временем и адресом в памяти,
+        // а `os.time`/`os.clock`/`os.date` смотрят на часы. Тогда одинаковые нажатия
+        // давали бы разный мир. Случайность — от постоянного семени, часов у скриптов нет
+        // (время сцены — `me.time`).
+        if let Err(e) = lua
+            .load(format!(
+                "math.randomseed({RANDOM_SEED}) os = table.freeze({{}})"
+            ))
+            .set_name("=повтор")
+            .exec()
+        {
+            tracing::warn!("семя случайности скриптов: {e}");
+        }
         if let Err(e) = lua.sandbox(true) {
             tracing::warn!("песочница Luau: {e}");
         }
@@ -1455,6 +1475,37 @@ mod tests {
     /// вызов монетки обрывался по 5 мс, скрипт выключался, и кадры одной сцены
     /// расходились). Долгий, но конечный счёт не обрывается, сколько бы он ни шёл по
     /// часам; ровно столько же оборотов — всегда одинаково.
+    /// Дт.3: случайность скриптов одна и та же при каждом запуске, часов у скриптов нет.
+    #[test]
+    fn random_is_seeded_and_there_is_no_clock() {
+        let roll = || {
+            let mut s = Scripts::new();
+            let id = s.load_text(
+                "dice.luau",
+                "function update(me) me.move = math.random() end",
+            );
+            let a = s.actor(id).unwrap();
+            (0..5)
+                .map(|_| s.run(&a, &input(), &HeroIn::default(), 0.016).move_x)
+                .collect::<Vec<f64>>()
+        };
+        let first = roll();
+        assert_eq!(first, roll());
+        assert!(first.windows(2).any(|w| w[0] != w[1]), "{first:?}");
+        let mut s = Scripts::new();
+        let id = s.load_text(
+            "clock.luau",
+            "function update(me) me.move = if os.clock == nil and os.time == nil then 1 else 0 end",
+        );
+        let a = s.actor(id).unwrap();
+        assert_eq!(
+            s.run(&a, &input(), &HeroIn::default(), 0.0).move_x,
+            1.0,
+            "{:?}",
+            s.errors()
+        );
+    }
+
     #[test]
     fn call_budget_counts_work_not_time() {
         let mut s = Scripts::new();

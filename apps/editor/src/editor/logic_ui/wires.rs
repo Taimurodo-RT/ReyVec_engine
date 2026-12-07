@@ -252,11 +252,31 @@ fn label(w: &WireDesc) -> String {
     s
 }
 
-/// Стрелка «откуда → куда»: подписи её проводов и есть ли среди них плохой.
-type Pair = (Vec<usize>, Vec<usize>, Vec<String>, bool);
+/// Стрелка «откуда → куда»: подписи её проводов, есть ли среди них плохой, касается ли
+/// выбранного.
+type Pair = (Vec<usize>, Vec<usize>, Vec<String>, bool, bool);
 
-/// Стрелки проводов поверх сцены. `only` — только провода этого предмета (к нему и от
-/// него), `None` — все.
+/// Какие провода рисовать поверх сцены.
+#[derive(Clone, Copy)]
+pub(crate) struct Show<'a> {
+    /// Выбранный предмет: его провода (к нему и от него) — яркие, с подписями.
+    pub(crate) focus: Option<&'a [usize]>,
+    /// Остальные провода — бледными линиями без подписей («Логика», ЛК.3); `false` — не
+    /// рисовать их вовсе (другие вкладки).
+    pub(crate) rest: bool,
+    /// Мышь над сценой: подпись бледного провода видна, пока мышь рядом с ним.
+    pub(crate) pointer: Option<Pos2>,
+}
+
+/// Мышь ближе этого (точек экрана) к дуге — провод «под мышью».
+const NEAR: f32 = 10.0;
+
+/// Мышь у дуги `a → b`?
+fn near(a: Pos2, b: Pos2, m: Pos2) -> bool {
+    (0..=24).any(|i| bend(a, b, i as f32 / 24.0).distance(m) < NEAR)
+}
+
+/// Стрелки проводов поверх сцены (`Show`: чьи яркие, рисовать ли остальные).
 pub(crate) fn draw(
     painter: &egui::Painter,
     view: View,
@@ -264,8 +284,9 @@ pub(crate) fn draw(
     file: &SceneFile,
     placed: &[Placed],
     hidden: &HashSet<Vec<usize>>,
-    only: Option<&[usize]>,
+    show: Show,
 ) {
+    let only = show.focus;
     let painter = painter.with_clip_rect(rect);
     let at = |path: &[usize]| -> Option<Pos2> {
         let p = placed.iter().find(|p| p.path == path)?;
@@ -282,16 +303,15 @@ pub(crate) fn draw(
         let Some(a) = at(&from) else { continue };
         for w in &n.wires {
             let to = targets(file, &from, w);
-            if let Some(sel) = only
-                && from != sel
-                && !to.iter().any(|t| t == sel)
-            {
+            let mine = only.is_some_and(|sel| from == sel || to.iter().any(|t| t == sel));
+            if !mine && !show.rest {
                 continue;
             }
             let bad = problem(file, &from, w);
             let col = if bad.is_some() { BAD } else { ACCENT };
             if to.is_empty() {
-                // Провод в никуда: короткий красный обрубок с подписью.
+                // Провод в никуда: короткий красный обрубок с подписью (видна всегда —
+                // это ошибка).
                 let b = a + vec2(40.0, -30.0);
                 dashed(&painter, a, b, col);
                 tag(
@@ -308,33 +328,49 @@ pub(crate) fn draw(
                     Some(p) => format!("{} · {p}", label(w)),
                     None => label(w),
                 };
+                let mine = only.is_some_and(|sel| from == sel || t == sel);
                 match pairs
                     .iter_mut()
-                    .find(|(f, t2, _, _)| *f == from && *t2 == t)
+                    .find(|(f, t2, _, _, _)| *f == from && *t2 == t)
                 {
                     Some(pair) => {
                         pair.2.push(text);
                         pair.3 |= bad.is_some();
                     }
-                    None => pairs.push((from.clone(), t, vec![text], bad.is_some())),
+                    None => pairs.push((from.clone(), t, vec![text], bad.is_some(), mine)),
                 }
             }
         }
     }
-    // Одна стрелка на пару «откуда → куда», подписи всех её проводов столбиком.
-    for (from, to, lines, bad) in pairs {
+    // Одна стрелка на пару «откуда → куда», подписи всех её проводов столбиком. Сначала
+    // бледные, сверху — яркие и та, что под мышью, чтобы подписи не прятались под линиями.
+    let mut labels: Vec<(Pos2, String, Color32)> = Vec::new();
+    for (from, to, lines, bad, mine) in pairs {
         let (Some(a), Some(b)) = (at(&from), at(&to)) else {
             continue;
         };
         let col = if bad { BAD } else { ACCENT };
-        arrow(&painter, a, b, col);
-        tag(
-            &painter,
-            bend(a, b, 0.5),
-            &lines.join("\n"),
-            col,
-            Align2::CENTER_CENTER,
-        );
+        let hovered = show.pointer.is_some_and(|m| near(a, b, m));
+        if mine || hovered {
+            arrow(&painter, a, b, col, 2.0);
+            labels.push((bend(a, b, 0.5), lines.join("\n"), col));
+        } else {
+            arrow(&painter, a, b, col.gamma_multiply(0.35), 1.0);
+        }
+    }
+    // Подписи не налезают друг на друга: занятое место сдвигает следующую ниже.
+    let mut taken: Vec<Rect> = Vec::new();
+    for (at, text, col) in labels {
+        let size = tag_size(&painter, &text);
+        let mut r = Align2::CENTER_CENTER.anchor_size(at, size);
+        for _ in 0..16 {
+            match taken.iter().find(|t| t.intersects(r)) {
+                Some(t) => r = r.translate(vec2(0.0, t.bottom() - r.top() + 2.0)),
+                None => break,
+            }
+        }
+        taken.push(r);
+        tag(&painter, r.center(), &text, col, Align2::CENTER_CENTER);
     }
 }
 
@@ -349,18 +385,19 @@ fn bend(a: Pos2, b: Pos2, t: f32) -> Pos2 {
     )
 }
 
-fn arrow(p: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
+fn arrow(p: &egui::Painter, a: Pos2, b: Pos2, col: Color32, width: f32) {
     let pts: Vec<Pos2> = (0..=24).map(|i| bend(a, b, i as f32 / 24.0)).collect();
-    p.add(Shape::line(pts.clone(), Stroke::new(2.0, col)));
-    p.circle_filled(a, 3.5, col);
+    p.add(Shape::line(pts.clone(), Stroke::new(width, col)));
+    p.circle_filled(a, 1.5 + width, col);
     let end = pts[24];
     let dir = (end - pts[21]).normalized();
     let side = vec2(-dir.y, dir.x);
+    let (len, half) = (4.0 + 3.0 * width, 2.0 + 1.5 * width);
     p.add(Shape::convex_polygon(
         vec![
             end,
-            end - dir * 10.0 + side * 5.0,
-            end - dir * 10.0 - side * 5.0,
+            end - dir * len + side * half,
+            end - dir * len - side * half,
         ],
         col,
         Stroke::NONE,
@@ -370,6 +407,12 @@ fn arrow(p: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
 fn dashed(p: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
     p.add(Shape::dashed_line(&[a, b], Stroke::new(2.0, col), 5.0, 4.0));
     p.circle_filled(a, 3.5, col);
+}
+
+/// Размер подписи провода с полями.
+fn tag_size(p: &egui::Painter, text: &str) -> egui::Vec2 {
+    let galley = p.layout_no_wrap(text.to_owned(), FontId::proportional(FONT_SMALL), TEXT);
+    galley.size() + vec2(10.0, 4.0)
 }
 
 fn tag(p: &egui::Painter, at: Pos2, text: &str, col: Color32, align: Align2) {
