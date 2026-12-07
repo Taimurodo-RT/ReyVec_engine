@@ -80,6 +80,7 @@ impl UiScreens {
             return;
         };
         let mut open_lib = None;
+        let mut open_list = None;
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(strip.shrink2(vec2(GAP_S, 0.0)))
@@ -134,22 +135,34 @@ impl UiScreens {
                         template: None,
                     });
                 }
-                if named_icon(
+                let r = named_icon(
                     ui,
                     "folder-open",
                     SMALL_ICON + 4.0,
                     "Открыть",
                     "Файлы экранов (.rui) этого проекта и экраны в них",
                     true,
-                )
-                .clicked()
-                {
-                    self.dialog = Some(open_list(&project, String::new(), None));
+                );
+                if r.clicked() {
+                    self.opener = Some(opener(&project, String::new(), None));
                 }
+                open_list = Some(r);
             },
         );
         // Библиотека открывается справа от панели, поверх экрана: блок из неё тащат и на
         // дерево, и прямо на экран.
+        // «Открыть» — список под значком, а не окно посреди экрана.
+        if let Some(r) = open_list {
+            let done = egui::Popup::from_toggle_button_response(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::BOTTOM_END)
+                .width(360.0)
+                .show(|ui| self.open_menu(ui, &project))
+                .is_some_and(|r| r.inner);
+            if done {
+                egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&r));
+            }
+        }
         if let Some(add) = open_lib {
             egui::Popup::from_toggle_button_response(&add)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

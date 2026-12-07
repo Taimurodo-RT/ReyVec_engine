@@ -107,85 +107,41 @@ pub(crate) fn screen_files(project: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (inside, outside)
 }
 
-/// Файл экрана в «Открыть»: путь от папки проекта, снимки его экранов и где в проекте он
-/// упоминается.
+/// Файл экрана в «Открыть»: путь от папки проекта и имена его экранов.
 pub(super) struct ScreenFile {
     pub(super) rel: PathBuf,
-    pub(super) shots: Vec<Shot>,
-    pub(super) used: Vec<String>,
+    pub(super) screens: Vec<String>,
 }
 
-/// Окно «Открыть» с поиском `find` и строкой итога `note`.
-pub(super) fn open_list(project: &Path, find: String, note: Option<String>) -> Dialog {
+/// Список «Открыть»: поиск, файлы экранов в `ui/`, файлы экранов вне `ui/` (игра их не
+/// видит; пути от папки проекта), строка итога переноса и снимки экранов, которые уже
+/// показывали при наведении (файл разбирается только тогда).
+pub(super) struct Opener {
+    pub(super) find: String,
+    pub(super) files: Vec<ScreenFile>,
+    pub(super) outside: Vec<PathBuf>,
+    pub(super) note: Option<String>,
+    pub(super) shots: HashMap<PathBuf, Vec<Shot>>,
+}
+
+/// Список «Открыть» с поиском `find` и строкой итога `note`. Только обход папок и
+/// чтение имён экранов: ни сборки экранов, ни поиска по всему проекту.
+pub(super) fn opener(project: &Path, find: String, note: Option<String>) -> Opener {
     let (inside, outside) = screen_files(project);
-    let used = used_by(project, &inside);
     let files = inside
         .into_iter()
-        .zip(used)
-        .map(|(rel, used)| ScreenFile {
-            shots: shots(&project.join(&rel)),
+        .map(|rel| ScreenFile {
+            screens: screen_names(&project.join(&rel)),
             rel,
-            used,
         })
         .collect();
-    Dialog::Open {
+    Opener {
         find,
         files,
         outside,
         note,
+        shots: HashMap::new(),
     }
-}
-
-/// Где в проекте (сцены, скрипты, другие экраны, код) упоминается каждый файл экрана
-/// `files`: ищется его путь от `ui/`, например `menu/pause.rui`. Сам файл не в счёт.
-pub(super) fn used_by(project: &Path, files: &[PathBuf]) -> Vec<Vec<String>> {
-    const TEXT: [&str; 5] = ["ron", "luau", "rui", "rs", "toml"];
-    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(read) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in read.filter_map(|e| e.ok()) {
-            let path = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
-                if depth < 8 && !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
-                    walk(&path, depth + 1, out);
-                }
-            } else if path
-                .extension()
-                .is_some_and(|x| TEXT.contains(&x.to_string_lossy().as_ref()))
-                && e.metadata().is_ok_and(|m| m.len() < 2_000_000)
-            {
-                out.push(path);
-            }
-        }
-    }
-    let mut texts = Vec::new();
-    walk(project, 0, &mut texts);
-    texts.sort();
-    let texts: Vec<(PathBuf, String)> = texts
-        .into_iter()
-        .filter_map(|p| Some((p.clone(), std::fs::read_to_string(&p).ok()?)))
-        .collect();
-    files
-        .iter()
-        .map(|rel| {
-            let me = project.join(rel);
-            let key = rel
-                .strip_prefix(UI_FOLDER)
-                .unwrap_or(rel)
-                .to_string_lossy()
-                .replace('\\', "/");
-            texts
-                .iter()
-                .filter(|(p, t)| *p != me && t.contains(&key))
-                .filter_map(|(p, _)| {
-                    let r = p.strip_prefix(project).ok()?;
-                    Some(r.to_string_lossy().replace('\\', "/"))
-                })
-                .collect()
-        })
-        .collect()
 }
 
 /// Перенести файл экрана `rel` (путь от папки проекта, вне `ui/`) в `ui/` вместе с его

@@ -33,7 +33,7 @@
 //! столбца — внутрь. У выбранного блока — «Копия», «Выше», «Ниже», «Убрать». «+ Файл» и
 //! «+ Экран» начинают с пустого. Файл меняется строками ([`reyvec_ui::edit`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -258,14 +258,6 @@ const SERVICE_DIRS: [&str; 7] = [
 
 /// Окно поверх редактора.
 enum Dialog {
-    /// «Открыть»: поиск, файлы экранов в `ui/` со снимками экранов, файлы экранов вне
-    /// `ui/` (игра их не видит; пути от папки проекта) и итог переноса.
-    Open {
-        find: String,
-        files: Vec<ScreenFile>,
-        outside: Vec<PathBuf>,
-        note: Option<String>,
-    },
     /// «Создать»: имя файла, папка внутри `ui/` (пусто — сама `ui/`), что не так.
     Create {
         name: String,
@@ -396,8 +388,10 @@ pub(crate) struct UiScreens {
     next_tab: u64,
     /// Первый файл уже открывался сам: закрытые вкладки сами не возвращаются.
     started: bool,
-    /// Окно «Открыть», «Создать» или «Импорт».
+    /// Окно «Создать» или «Импорт».
     dialog: Option<Dialog>,
+    /// Список «Открыть» под значком (собирается, когда список открывают).
+    opener: Option<Opener>,
     /// Файлы `.rui` в ней (без подпапок: темы и стили лежат в `themes/`, `styles/`).
     files: Vec<String>,
     open: Option<Open>,
@@ -906,15 +900,11 @@ mod tests {
         // Справка «где упоминается»: сцена зовёт ui/menus/b.rui.
         std::fs::create_dir_all(dir.join("scenes")).unwrap();
         std::fs::write(dir.join("scenes/s.ron"), "(ui: \"ui/menus/b.rui\")").unwrap();
-        let (inside, _) = screen_files(&dir);
-        let used = used_by(&dir, &inside);
-        let at = inside
-            .iter()
-            .position(|p| p.ends_with("menus/b.rui"))
-            .unwrap();
-        assert_eq!(used[at], ["scenes/s.ron"]);
-        let a = inside.iter().position(|p| p.ends_with("ui/a.rui")).unwrap();
-        assert!(used[a].is_empty(), "{:?}", used[a]);
+        let refs = crate::editor::refs::Index::build(&dir);
+        let used = refs.users_of(&dir.join("ui/menus/b.rui"));
+        assert_eq!(used.len(), 1);
+        assert!(used[0].file.ends_with("scenes/s.ron"));
+        assert!(refs.users_of(&dir.join("ui/a.rui")).is_empty());
         assert!(!done.report().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
