@@ -1709,16 +1709,32 @@ fn behaviours_run_together_with_params_and_save_apart() {
     );
     assert_eq!(got.more_scripts[0].get("seen"), second.get("seen"));
 
-    // Не тот вид параметра — ошибка уровня с именем предмета.
+    // Не тот вид параметра — не ошибка загрузки уровня: значение по умолчанию и строка в
+    // ошибках скриптов с именем предмета и файла.
     let bad =
         r##"(name: "ловушка", behaviours: [(file: "tick.luau", params: {"step": "много"})])"##;
-    let text = format!(r##"(format: "reyvec-scene", version: 1, nodes: [{bad}])"##);
-    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
-    let e = SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
-        .err()
-        .map(|e| e.to_string())
-        .unwrap_or_default();
-    assert!(e.contains("ловушка") && e.contains("step"), "{e}");
+    let mut w = scene_in(&dir, bad, &scripts);
+    run(&mut w, 0.0, 0.05);
+    let errors = w.snapshot().scripts.errors;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("ловушка") && e.contains("tick.luau") && e.contains("step")),
+        "{errors:?}"
+    );
+    // Первый файл не загрузился (его нет): сохранение второго всё равно на его месте.
+    let broken = r##"(name: "ловушка", props: {"счёт": 0},
+        behaviours: [(file: "нет-такого.luau"), (file: "look.luau")])"##;
+    let mut w = scene_in(&dir, broken, &scripts);
+    run(&mut w, 0.0, 0.05);
+    let state = w.save();
+    let item = state.items.iter().find(|i| i.name == "ловушка").unwrap();
+    assert!(
+        item.script.as_ref().is_none_or(BTreeMap::is_empty),
+        "{item:?}"
+    );
+    assert_eq!(item.more_scripts.len(), 1);
+    assert_eq!(item.more_scripts[0].get("seen"), Some(&Prop::Number(0.0)));
     // И script, и behaviours — ошибка чтения.
     let both = r##"(name: "x", script: "tick.luau", behaviours: [(file: "look.luau")])"##;
     let text = format!(r##"(format: "reyvec-scene", version: 1, nodes: [{both}])"##);

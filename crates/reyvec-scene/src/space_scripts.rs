@@ -131,8 +131,11 @@ impl ScriptSys {
                     .iter()
                     .map(|(k, v)| (k.clone(), v.script()))
                     .collect();
+                // Не тот вид — в ошибках скриптов (их положил set_params), как у листа.
                 for p in scripts.set_params(&actor, &level) {
-                    tracing::warn!("Скрипт 3D: {}, {}: {p}", o.name, b.file);
+                    if !p.is_error() {
+                        tracing::warn!("Скрипт 3D: {}, {}: {p}", o.name, b.file);
+                    }
                 }
                 own.push(actor);
             }

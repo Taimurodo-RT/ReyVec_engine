@@ -234,6 +234,9 @@ pub struct Scripts {
     /// Идёт проход одного предмета (ЛА.2): все его поведения тратят один запас
     /// времени, вызовы не заводят его заново.
     object: bool,
+    /// Значения уровня не того вида (ЛА.2): «предмет, файл: параметр…». Видны в
+    /// [`Self::errors`] рядом с ошибками файлов.
+    level_errors: Vec<String>,
 }
 
 /// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
@@ -356,6 +359,7 @@ impl Scripts {
             hero_cache: None,
             keys,
             object: false,
+            level_errors: Vec::new(),
         }
     }
 
@@ -772,7 +776,11 @@ impl Scripts {
     /// Параметры поведения из уровня (ЛА.2): `me.params` — умолчания скрипта, поверх —
     /// значения уровня подходящего вида; только для чтения. Лишний ключ — предупреждение,
     /// не тот вид — ошибка (значение не берётся); их возвращает вызов.
-    pub fn set_params(&self, actor: &Actor, level: &[(String, PropValue)]) -> Vec<ParamProblem> {
+    pub fn set_params(
+        &mut self,
+        actor: &Actor,
+        level: &[(String, PropValue)],
+    ) -> Vec<ParamProblem> {
         let decls = self
             .files
             .get(actor.script.0)
@@ -790,6 +798,24 @@ impl Scripts {
         };
         if let Err(e) = set() {
             tracing::warn!("скрипт: параметры не положены: {e}");
+        }
+        // Не тот вид — не ошибка загрузки уровня (уровень не трогали, поменяли скрипт):
+        // значение по умолчанию и строка в ошибках скриптов, её видно на экране.
+        let file = self
+            .files
+            .get(actor.script.0)
+            .map_or("?", |f| f.name.as_str());
+        let who = self.names.get(&actor.key).map_or("предмет", String::as_str);
+        let new: Vec<String> = problems
+            .iter()
+            .filter(|p| p.is_error())
+            .map(|p| format!("{who}, {file}: {p} — взято значение по умолчанию"))
+            .collect();
+        for e in new {
+            tracing::warn!("скрипт: {e}");
+            if !self.level_errors.contains(&e) {
+                self.level_errors.push(e);
+            }
         }
         problems
     }
@@ -1168,7 +1194,11 @@ impl Scripts {
     }
 
     pub fn errors(&self) -> Vec<String> {
-        self.files.iter().filter_map(|f| f.error.clone()).collect()
+        self.files
+            .iter()
+            .filter_map(|f| f.error.clone())
+            .chain(self.level_errors.iter().cloned())
+            .collect()
     }
 
     /// Сколько скриптов загружено.

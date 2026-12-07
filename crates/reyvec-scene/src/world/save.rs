@@ -208,16 +208,19 @@ impl SceneWorld {
                 .get::<Scripted>(e)
                 .zip(w.get_resource::<ScriptRes>())
                 .map(|(s, r)| {
-                    s.actors
-                        .iter()
-                        .map(|a| {
-                            r.scripts
+                    // По номеру поведения в уровне, а не по порядку живых.
+                    let mut all = vec![BTreeMap::new(); s.behaviours];
+                    for (a, &slot) in s.actors.iter().zip(&s.slots) {
+                        if let Some(place) = all.get_mut(slot) {
+                            *place = r
+                                .scripts
                                 .state(a)
                                 .iter()
                                 .map(|(k, v)| (k.clone(), Prop::from_script(v)))
-                                .collect()
-                        })
-                        .collect()
+                                .collect();
+                        }
+                    }
+                    all
                 })
                 .unwrap_or_default();
             let item = ItemState {
@@ -474,7 +477,10 @@ impl SceneWorld {
             if !states.is_empty() && w.contains_resource::<ScriptRes>() {
                 w.resource_scope::<ScriptRes, _>(|w, mut res| {
                     if let Some(s) = w.get::<Scripted>(e) {
-                        for (actor, state) in s.actors.iter().zip(&states) {
+                        for (actor, &slot) in s.actors.iter().zip(&s.slots) {
+                            let Some(state) = states.get(slot) else {
+                                continue;
+                            };
                             let state: Vec<(String, reyvec_script::PropValue)> =
                                 state.iter().map(|(k, v)| (k.clone(), v.script())).collect();
                             res.scripts.set_state(actor, &state);

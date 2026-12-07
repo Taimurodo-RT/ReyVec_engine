@@ -251,6 +251,10 @@ pub struct Player {
 pub struct Scripted {
     /// Поведения предмета по порядку (ЛА.2), не пусто.
     pub(super) actors: Vec<reyvec_script::Actor>,
+    /// Номер поведения в списке уровня у каждого из `actors`: место в сохранении.
+    pub(super) slots: Vec<usize>,
+    /// Сколько поведений в уровне.
+    pub(super) behaviours: usize,
     pub(super) touch: [f64; 2],
     /// Прозрачность из файла (скрытый скриптом — 0).
     pub(super) opacity: f32,

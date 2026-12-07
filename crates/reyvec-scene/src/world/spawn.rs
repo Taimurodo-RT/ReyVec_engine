@@ -470,7 +470,8 @@ impl Spawner<'_> {
             let mut res = self.world.resource_mut::<ScriptRes>();
             let touch = n.dummy.map(|d| d.size).or(n.touch).unwrap_or((0.1, 0.1));
             let mut actors: Vec<reyvec_script::Actor> = Vec::new();
-            for b in &list {
+            let mut slots: Vec<usize> = Vec::new();
+            for (slot, b) in list.iter().enumerate() {
                 let path = reyvec_files::path_of(self.dir, &b.file);
                 let id = res.scripts.load(&path);
                 let actor = match actors.first() {
@@ -493,18 +494,22 @@ impl Spawner<'_> {
                     .iter()
                     .map(|(k, v)| (k.clone(), crate::PropScript::script(v)))
                     .collect();
+                // Не тот вид — в ошибках скриптов (их положил set_params), лишний ключ —
+                // в журнал.
                 for p in res.scripts.set_params(&actor, &level) {
-                    if p.is_error() {
-                        return Err(SceneError::new(format!("{name}, {}: {p}", b.file)));
+                    if !p.is_error() {
+                        tracing::warn!("{name}, {}: {p}", b.file);
                     }
-                    tracing::warn!("{name}, {}: {p}", b.file);
                 }
                 actors.push(actor);
+                slots.push(slot);
             }
             if !actors.is_empty() {
                 self.world.entity_mut(me).insert((
                     Scripted {
                         actors,
+                        slots,
+                        behaviours: list.len(),
                         touch: [touch.0, touch.1],
                         opacity: n.opacity,
                         collected: false,
