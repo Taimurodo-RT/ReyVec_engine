@@ -32,7 +32,7 @@ pub use place::{Bend, Place3, SECTION_IDS, SHEET_SCALE, Sheet, SheetPart};
 pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
     Background, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, PlayerView, Scene,
-    SceneLight, SceneObject, ScenePart, ScriptInfo, TargetView, WaterInfo,
+    SceneLight, SceneObject, ScenePart, ScriptInfo, TalkerView, TargetView, WaterInfo,
 };
 pub use stats::PhysicsStats;
 

@@ -470,6 +470,8 @@ pub(crate) struct RuiDemo {
     /// Экран разговора (МС.2) и ключи `story.*` этого кадра; `None` — разговора нет.
     story: Page,
     talk: Option<Vec<(String, Slot)>>,
+    /// Точка над говорящим нынешней реплики (МС.4).
+    speaker: Option<[f32; 2]>,
     talk_open: bool,
     choice: Choice,
     /// Функции кнопок из `ui/demo.luau` (И.3б) и куда они складывают команды.
@@ -527,6 +529,7 @@ impl RuiDemo {
             pause: Page::new("pause.rui", 3),
             pause_open: false,
             story: Page::new("story.rui", 5),
+            speaker: None,
             talk: None,
             talk_open: false,
             choice: Choice {
@@ -1289,6 +1292,12 @@ impl RuiDemo {
         }
     }
 
+    /// Точка над говорящим на картинке сцены (МС.4, пиксели); `None` — его предмета в
+    /// сцене нет или он за краем экрана. Звать перед [`Self::frame`].
+    pub(crate) fn set_speaker(&mut self, at: Option<[f32; 2]>) {
+        self.speaker = at;
+    }
+
     /// Цели и враги сцены для плашек над ними (И.9): звать перед [`Self::frame`].
     pub(crate) fn set_plates(&mut self, plates: &[Plate]) {
         plates.clone_into(&mut self.plates);
@@ -1372,7 +1381,7 @@ impl RuiDemo {
         match self.talk.take() {
             Some(slots) => {
                 if let Some(s) = self.story.screen.as_mut() {
-                    show_story(s, &slots, !self.talk_open);
+                    show_story(s, &slots, self.speaker, !self.talk_open);
                 }
                 self.talk_open = true;
                 layers.extend(self.story.frame(&self.dir, viewport, &self.choice));
@@ -1677,7 +1686,7 @@ fn show_machines(s: &mut UiScreen, machines: &[Machine], time: f32) {
 /// Сумка в данные экрана: число предметов и имя с числом каждого.
 /// Ключи разговора — в экран. `opened` — разговор только начался: с первого экрана
 /// файла (история закрыта) и с въездом.
-fn show_story(s: &mut UiScreen, slots: &[(String, Slot)], opened: bool) {
+fn show_story(s: &mut UiScreen, slots: &[(String, Slot)], speaker: Option<[f32; 2]>, opened: bool) {
     if opened {
         while s.back() {}
         s.restart_enter();
@@ -1690,18 +1699,22 @@ fn show_story(s: &mut UiScreen, slots: &[(String, Slot)], opened: bool) {
             Slot::Count(n) => s.set_count(path, *n),
         }
     }
-    if let Some(name) = story_screen_for(s, slots)
+    s.set_point(SPEAKER_POINT, speaker);
+    if let Some(name) = story_screen_for(s, slots, speaker.is_some())
         && s.current() != name
     {
         s.show(&name);
     }
 }
 
+/// Путь точки над говорящим для `.follow(story.say)` (МС.4).
+const SPEAKER_POINT: &str = "story.say";
+
 /// Какой экран файла берёт эту реплику (МС.4): экран с ролью из `story.role`
 /// (`.role(bubble)`, своя роль…). Нет такого экрана, роль пуста или у реплики есть
 /// варианты ответа (на пузыре и субтитре кнопок нет) — экран с ролью `say`. Открытую
 /// историю не закрываем. `None` — менять нечего (в файле нет ролей).
-fn story_screen_for(s: &UiScreen, slots: &[(String, Slot)]) -> Option<String> {
+fn story_screen_for(s: &UiScreen, slots: &[(String, Slot)], speaker: bool) -> Option<String> {
     if s.screen_with_role("history") == Some(s.current()) {
         return None;
     }
@@ -1711,7 +1724,9 @@ fn story_screen_for(s: &UiScreen, slots: &[(String, Slot)]) -> Option<String> {
         _ => "",
     };
     let choices = matches!(find("story.choices"), Some(Slot::Count(n)) if *n > 0);
-    let own = (!role.is_empty() && !choices)
+    // Пузырю нужен говорящий в сцене: без него реплика идёт в окно.
+    let placed = role != "bubble" || speaker;
+    let own = (!role.is_empty() && !choices && placed)
         .then(|| s.screen_with_role(role))
         .flatten();
     own.or_else(|| s.screen_with_role("say")).map(str::to_owned)
@@ -2418,21 +2433,24 @@ mod tests {
             t.push(("story.role".to_owned(), Slot::Text(role.to_owned())));
             t
         };
-        let mut shown = |t: Vec<(String, Slot)>| {
+        let shown = |demo: &mut RuiDemo, t: Vec<(String, Slot)>| {
             demo.set_story(Some(t));
             demo.frame([1920.0, 1080.0], None, sound(), None);
             demo.story.screen.as_ref().unwrap().current().to_owned()
         };
-        assert_eq!(shown(with_role("say", &[])), "Say");
-        assert_eq!(shown(with_role("bubble", &[])), "Bubble");
-        assert_eq!(shown(with_role("voiceover", &[])), "Voiceover");
+        assert_eq!(shown(&mut demo, with_role("say", &[])), "Say");
+        // Говорящего в сцене нет — пузырю негде встать, реплика в окне.
+        assert_eq!(shown(&mut demo, with_role("bubble", &[])), "Say");
+        demo.set_speaker(Some([600.0, 300.0]));
+        assert_eq!(shown(&mut demo, with_role("bubble", &[])), "Bubble");
+        assert_eq!(shown(&mut demo, with_role("voiceover", &[])), "Voiceover");
         // На пузыре кнопок нет: варианты ответа — в окне.
-        assert_eq!(shown(with_role("bubble", &["Да", "Нет"])), "Say");
-        assert_eq!(shown(with_role("bubble", &[])), "Bubble");
+        assert_eq!(shown(&mut demo, with_role("bubble", &["Да", "Нет"])), "Say");
+        assert_eq!(shown(&mut demo, with_role("bubble", &[])), "Bubble");
         // Своей роли в файле нет — обычное окно.
-        assert_eq!(shown(with_role("phone", &[])), "Say");
+        assert_eq!(shown(&mut demo, with_role("phone", &[])), "Say");
         // История, открытая с пузыря, не закрывается следующим кадром.
-        assert_eq!(shown(with_role("bubble", &[])), "Bubble");
+        assert_eq!(shown(&mut demo, with_role("bubble", &[])), "Bubble");
         demo.story.screen.as_mut().unwrap().open("History");
         demo.set_story(Some(with_role("bubble", &[])));
         demo.frame([1920.0, 1080.0], None, sound(), None);

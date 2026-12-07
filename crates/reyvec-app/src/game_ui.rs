@@ -234,6 +234,11 @@ impl GameUi {
             .then(|| self.talk.slots())
     }
 
+    /// Кто говорит реплику на экране (МС.4): игра ищет его предмет в сцене.
+    pub(crate) fn story_speaker(&self) -> Option<&crate::story_screen::Speaker> {
+        self.talk.speaker()
+    }
+
     /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто, журнал.
     pub(crate) fn story_action(&mut self, action: StoryAction) {
         if action == StoryAction::Journal {

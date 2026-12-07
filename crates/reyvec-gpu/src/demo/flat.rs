@@ -267,6 +267,11 @@ impl Demo {
         &self.scene.targets
     }
 
+    /// Предметы с разговором в рисуемом кадре (МС.4): пузырь реплики над ними.
+    pub fn file_talkers(&self) -> &[reyvec_frame::TalkerView] {
+        &self.scene.talkers
+    }
+
     /// Снимок сцены из файла, который рисуется сейчас.
     pub fn file_player(&self) -> Option<reyvec_frame::PlayerView> {
         self.scene.player

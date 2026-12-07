@@ -1556,6 +1556,14 @@ fn npc_talks_by_key_nearby_and_by_wire_from_a_zone() {
     // Далеко от кузнеца «Взять» разговор не начинает.
     t = grab(&mut w, t);
     assert!(!talking(&w));
+    // МС.4: предмет с разговором виден в снимке — над ним встанет пузырь реплики
+    // (середина верхнего края области касания).
+    let talkers = w.snapshot().talkers;
+    assert_eq!(talkers.len(), 1);
+    assert_eq!(talkers[0].name, "кузнец");
+    assert_eq!(talkers[0].dialog, "test.privet");
+    assert!((talkers[0].at[0] + 0.6).abs() < 1e-4, "{:?}", talkers[0].at);
+    assert!((talkers[0].at[1] + 0.3).abs() < 1e-4, "{:?}", talkers[0].at);
     stand(&mut w, -0.6, 1.0);
     t = run(&mut w, t, 0.1);
     grab(&mut w, t);

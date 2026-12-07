@@ -39,9 +39,43 @@ pub(crate) struct StoryScreen {
     quests: Vec<JournalEntry>,
     /// Последняя ошибка разговора.
     problem: String,
+    /// Кто говорит нынешнюю реплику (МС.4): над кем рисовать пузырь.
+    speaker: Option<Speaker>,
+}
+
+/// Говорящий нынешней реплики: по нему игра ищет предмет сцены для пузыря.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Speaker {
+    /// Имя персонажа (`uchenik`).
+    pub who: String,
+    /// Идущий диалог (`uchenik.privet`).
+    pub dialog: String,
+    /// Он хозяин диалога: первый в списке `with` (с ним и заговорили).
+    pub owner: bool,
+}
+
+impl Speaker {
+    /// Точка над говорящим среди предметов сцены с разговором: предмет с именем
+    /// персонажа, иначе (если говорит хозяин диалога) предмет, чей это диалог.
+    pub(crate) fn point(&self, talkers: &[reyvec_frame::TalkerView]) -> Option<[f32; 2]> {
+        talkers
+            .iter()
+            .find(|t| t.name == self.who)
+            .or_else(|| {
+                talkers
+                    .iter()
+                    .find(|t| self.owner && t.dialog == self.dialog)
+            })
+            .map(|t| t.at)
+    }
 }
 
 impl StoryScreen {
+    /// Кто говорит реплику, которая сейчас на экране (МС.4); `None` — разговора нет.
+    pub(crate) fn speaker(&self) -> Option<&Speaker> {
+        self.speaker.as_ref()
+    }
+
     /// Раз в кадр: что сюжет показывает сейчас.
     pub(crate) fn sync(&mut self, host: &SharedStory) {
         self.sync_at(host, Instant::now());
@@ -60,6 +94,7 @@ impl StoryScreen {
             if self.stage.talking() || self.pause {
                 self.stage.end();
             }
+            self.speaker = None;
             self.last = None;
             self.answered = false;
             self.pause = false;
@@ -76,6 +111,16 @@ impl StoryScreen {
                 Some(Screen::Line(shown)) => {
                     self.pause = false;
                     self.stage.show(shown);
+                    let dialog = h.talk.as_ref().map(|t| t.dialog.clone());
+                    self.speaker = dialog.map(|dialog| Speaker {
+                        owner: h
+                            .story
+                            .dialogs
+                            .get(&dialog)
+                            .is_some_and(|d| d.with.first() == Some(&shown.who)),
+                        who: shown.who.clone(),
+                        dialog,
+                    });
                 }
                 Some(Screen::Pause) => self.pause = true,
                 // Между репликами: прошлая остаётся на экране, но уже не ждёт.
@@ -229,6 +274,32 @@ impl StoryScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Пузырь встаёт над предметом с именем персонажа, а у хозяина диалога — над
+    /// предметом, с которого диалог начался; герою встать негде.
+    #[test]
+    fn speaker_point_is_found_among_scene_talkers() {
+        let talker = |name: &str, dialog: &str, x: f32| reyvec_frame::TalkerView {
+            name: name.into(),
+            dialog: dialog.into(),
+            at: [x, 1.0],
+        };
+        let talkers = [
+            talker("Петька", "uchenik.privet", 1.0),
+            talker("kuznec", "kuznec.privet", 2.0),
+        ];
+        let speaker = |who: &str, dialog: &str, owner: bool| Speaker {
+            who: who.into(),
+            dialog: dialog.into(),
+            owner,
+        };
+        let at = |s: Speaker| s.point(&talkers).map(|p| p[0]);
+        assert_eq!(at(speaker("uchenik", "uchenik.privet", true)), Some(1.0));
+        assert_eq!(at(speaker("hero", "uchenik.privet", false)), None);
+        // По имени — даже в чужом диалоге.
+        assert_eq!(at(speaker("kuznec", "uchenik.privet", false)), Some(2.0));
+        assert_eq!(at(speaker("uchenik", "kuznec.ruda", true)), None);
+    }
     use reyvec_scene::StoryHost;
     use reyvec_scene::story::Story;
     use std::sync::{Arc, Mutex};
