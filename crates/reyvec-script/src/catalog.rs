@@ -761,6 +761,93 @@ pub const GLOBAL: &[Cap] = &[func(
     "wait(секунды) — подождать внутри update или обработчика, потом продолжить",
 )];
 
+/// Команды экрана для скриптов экранов (`ui/*.luau`): кнопка зовёт функцию, функция —
+/// `ui.close()`. Их кладёт хозяин экрана (песочница и «Симуляция» редактора) через
+/// `Scripts::add_commands("ui", &names(UI), …)`; у скриптов предметов их нет.
+pub const UI: &[Cap] = &[
+    func(
+        "open",
+        "Открыть экран",
+        "(экран)",
+        &[arg("экран", Ty::Text)],
+        Ty::Nothing,
+        "ui.open(\"Settings\") — показать экран этого файла поверх текущего",
+    ),
+    func(
+        "back",
+        "Назад",
+        "()",
+        &[],
+        Ty::Nothing,
+        "ui.back() — вернуться к прошлому экрану",
+    ),
+    func(
+        "close",
+        "Закрыть",
+        "()",
+        &[],
+        Ty::Nothing,
+        "ui.close() — спрятать интерфейс, вернуться в игру",
+    ),
+    func(
+        "quit",
+        "Выйти из игры",
+        "()",
+        &[],
+        Ty::Nothing,
+        "ui.quit() — закрыть игру",
+    ),
+    func(
+        "log",
+        "В журнал",
+        "(текст…)",
+        &[arg("текст", Ty::Value)],
+        Ty::Nothing,
+        "ui.log(\"текст\") — строка в журнал движка (для проверки кнопок)",
+    ),
+    func(
+        "next_lang",
+        "Следующий язык",
+        "()",
+        &[],
+        Ty::Nothing,
+        "ui.next_lang() — переключить язык интерфейса по кругу",
+    ),
+    func(
+        "next_theme",
+        "Следующая тема",
+        "()",
+        &[],
+        Ty::Nothing,
+        "ui.next_theme() — переключить оформление по кругу",
+    ),
+];
+
+/// Команды игры из скриптов экранов: `game.respawn()` (работает в сцене с героем).
+pub const GAME: &[Cap] = &[
+    func(
+        "respawn",
+        "Герой в начало",
+        "()",
+        &[],
+        Ty::Nothing,
+        "game.respawn() — герой в начало уровня с полным здоровьем",
+    ),
+    func(
+        "heal",
+        "Здоровье",
+        "(сколько)",
+        &[arg("сколько", Ty::Number)],
+        Ty::Nothing,
+        "game.heal(3) — здоровье героя: от 1 до наибольшего",
+    ),
+];
+
+/// Имена возможностей: для `Scripts::add_commands`.
+pub fn names(caps: &[Cap]) -> Vec<&'static str> {
+    caps.iter().map(|c| c.name).collect()
+}
+
 /// Функции, которые пишет скрипт, а зовёт движок.
 pub const HANDLERS: &[Cap] = &[
     handler(
@@ -936,6 +1023,16 @@ pub const SECTIONS: &[Section] = &[
         table: "npc",
         title: "npc — память и отношения",
         caps: NPC,
+    },
+    Section {
+        table: "ui",
+        title: "ui — экраны (только скрипты экранов)",
+        caps: UI,
+    },
+    Section {
+        table: "game",
+        title: "game — игра из экрана (только скрипты экранов)",
+        caps: GAME,
     },
     Section {
         table: "",
