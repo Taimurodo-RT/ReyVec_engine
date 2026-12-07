@@ -681,6 +681,21 @@ fn help_dot(ui: &mut Ui, help: &str) {
 
 /// Значок-сведение на плашке: цветная точка и текст.
 fn chip(ui: &mut Ui, text: &str, dot: Color32) {
+    // Рамка не переносится в строке с переносом сама (её размер известен только после
+    // рисования): узкий лист (правая половина, Сю.19) переносит её заранее.
+    let font = egui::FontId::proportional(FONT_SMALL + 0.5);
+    let w = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, TEXT_DIM)
+        .size()
+        .x
+        + 18.0
+        + 7.0
+        + GAP_M
+        + 2.0;
+    if ui.layout().main_wrap && w > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
     Frame::NONE
         .fill(Color32::from_black_alpha(70))
         .stroke(Stroke::new(LINE, BORDER_STRONG))
