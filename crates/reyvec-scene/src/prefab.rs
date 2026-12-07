@@ -95,6 +95,7 @@ impl Parts {
 fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
     // Разбор целиком: новое поле предмета, забытое здесь, не соберётся.
     let NodeDesc {
+        id,
         name,
         at,
         depth,
@@ -154,7 +155,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         };
     }
     take!(
-        name, at, depth, angle, scale, shadow, opacity, shapes, lights, objects, spin, swing, bob,
+        id, name, at, depth, angle, scale, shadow, opacity, shapes, lights, objects, spin, swing, bob,
         pictures, morphs, solids, tiles, player, strike, dummy, bone, touch, body, joints, soft,
         repeat, spawn, layer, zone, button, door, timer, wires, path, checkpoint, exit, start,
         counter, story, talk, pump, sensor,

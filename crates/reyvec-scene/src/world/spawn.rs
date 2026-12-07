@@ -291,6 +291,9 @@ impl Spawner<'_> {
             (Name::new(name.clone()), placement, GlobalPlacement::ROOT),
             parent,
         );
+        if let Some(id) = n.id {
+            self.world.entity_mut(me).insert(super::save::FileId(id));
+        }
         if !n.props.is_empty() || !n.tags.is_empty() {
             let order = self.next();
             self.world.entity_mut(me).insert(Props {

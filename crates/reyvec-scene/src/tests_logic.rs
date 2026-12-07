@@ -1135,7 +1135,7 @@ fn save_from_another_scene_is_refused() {
     let mut w = puzzle();
     run(&mut w, 0.0, 0.2);
     let e = w.load(&state).unwrap_err();
-    assert!(e.contains("файл сцены поменялся"), "{e}");
+    assert!(e.contains("другой сцены"), "{e}");
     assert!(!w.door("дверь").unwrap().want, "мир не тронут");
     let e = SaveState::parse(r#"(format: "другое", version: 1)"#).unwrap_err();
     assert!(e.contains("reyvec-save"), "{e}");

@@ -287,6 +287,11 @@ type P = (f64, f64);
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeDesc {
+    /// Постоянный номер предмета (Сб.1): по нему сохранение узнаёт предмет, даже если его
+    /// переименовали или переставили в файле. Пишет редактор, один раз; номера в файле не
+    /// повторяются. Без номера предмет узнаётся по пути имён (`комната/ящик`).
+    #[serde(default)]
+    pub id: Option<u64>,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -1332,6 +1337,7 @@ impl NodeDesc {
     /// Предмет из слоя способа 5.1: без места, на глубине по номеру слоя.
     fn from_layer(i: usize, layer: &LayerDesc) -> Self {
         Self {
+            id: None,
             name: layer.name.clone(),
             at: (0.0, 0.0),
             depth: i as f64,
@@ -3155,8 +3161,8 @@ pub use tiles::TilesDesc;
 pub use world::{
     BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
-    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneDebug, SceneTime, SceneWorld, SdfShape,
-    ShapeMail, SheetLink, SvgPicture, VectorShape,
+    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState, SceneDebug, SceneTime, SceneWorld,
+    SdfShape, ShapeMail, SheetLink, SvgPicture, VectorShape,
 };
 pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 
@@ -3170,3 +3176,5 @@ mod tests_catalog;
 mod tests_logic;
 #[cfg(test)]
 mod tests_phys;
+#[cfg(test)]
+mod tests_saves;
