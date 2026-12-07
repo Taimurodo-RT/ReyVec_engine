@@ -1,18 +1,11 @@
-//! Скрипты рядом со сценой (Л.5): карточка «Скрипт» у предмета и образцы новых скриптов.
+//! Скрипты рядом со сценой (Л.5): список `.luau` у сцены и образцы новых скриптов.
 //!
-//! Скрипт предмета — путь к `.luau` от папки сцены (поле `behaviours`, только у предметов
-//! верхнего уровня). «Открыть» открывает скрипт на странице «Поведения» «Логики» (ЛК.1);
-//! там же слева — все поведения проекта (`pages.rs`).
+//! Карточка «Поведения» у предмета — `behaviours.rs` (ЛК.2); все поведения проекта —
+//! страница «Поведения» (`pages.rs`).
 
 use std::path::{Path, PathBuf};
 
-use egui::{Id, RichText, Ui};
-use reyvec_scene::{NodeDesc, SceneFile};
-
-use super::super::doc::{Change, Edit};
-use super::super::ron_edit::string;
-use super::super::theme::*;
-use super::super::ui::{Action, card};
+use egui::{Id, Ui};
 
 /// Образец нового скрипта: название, подсказка, текст.
 pub(crate) struct Template {
@@ -112,7 +105,7 @@ pub(crate) fn scripts(ui: &Ui, dir: Option<&Path>) -> Vec<String> {
 }
 
 /// Забыть список: новый скрипт виден сразу.
-fn forget(ui: &Ui) {
+pub(crate) fn forget(ui: &Ui) {
     ui.data_mut(|d| {
         d.remove_temp::<(Option<PathBuf>, f64, Vec<String>)>(Id::unique("logic-scripts"))
     });
@@ -196,135 +189,6 @@ pub(crate) fn create_script(dir: &Path, rel: &str, t: &Template) -> Result<PathB
     }
     crate::editor::disk::write(&path, t.text).map_err(|e| format!("{rel} не записан: {e}"))?;
     Ok(path)
-}
-
-/// Карточка «Скрипт» выбранного предмета.
-pub(crate) fn script_card(
-    ui: &mut Ui,
-    path: &[usize],
-    node: &NodeDesc,
-    file: &SceneFile,
-    editing: bool,
-    actions: &mut Vec<Action>,
-) {
-    let Some(dir) = file.dir.as_deref() else {
-        return;
-    };
-    // Старая запись `script` правится как была; новая — список `behaviours` из одного
-    // поведения (ЛА.2). Несколько поведений или параметры здесь не правятся: их
-    // карточка — следующий шаг.
-    let old_style = node.script.is_some();
-    let set = |value: Option<String>| Action::Edit {
-        edit: Edit {
-            path: path.to_vec(),
-            change: if old_style {
-                Change::Field {
-                    field: "script",
-                    value,
-                }
-            } else {
-                Change::Field {
-                    field: "behaviours",
-                    value: value.map(|v| format!("[(file: {v})]")),
-                }
-            },
-        },
-        commit: true,
-    };
-    card(ui, "Скрипт", |ui| {
-        if path.len() != 1 {
-            ui.label(
-                RichText::new("Скрипт бывает только у предмета верхнего уровня.")
-                    .small()
-                    .color(MUTED),
-            );
-            return;
-        }
-        let list = scripts(ui, Some(dir));
-        let current = node.first_script();
-        let many =
-            node.behaviours.len() > 1 || node.behaviours.iter().any(|b| !b.params.is_empty());
-        let editing = editing && !many;
-        if many {
-            let files: Vec<&str> = node.behaviours.iter().map(|b| b.file.as_str()).collect();
-            ui.label(
-                RichText::new(format!(
-                    "Поведения: {}. Их и параметры правьте пока в файле сцены.",
-                    files.join(", ")
-                ))
-                .small()
-                .color(MUTED),
-            );
-        }
-        ui.horizontal(|ui| {
-            let mut pick = current.map(str::to_owned);
-            ui.add_enabled_ui(editing, |ui| {
-                egui::ComboBox::from_id_salt(("logic-script", path))
-                    .selected_text(current.unwrap_or("нет"))
-                    .width(190.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut pick, None, "нет");
-                        for s in &list {
-                            ui.selectable_value(&mut pick, Some(s.clone()), s.as_str());
-                        }
-                    });
-            });
-            if pick.as_deref() != current && !ui.ctx().will_discard() {
-                actions.push(set(pick.as_deref().map(string)));
-            }
-            if let Some(s) = current
-                && ui
-                    .button("Открыть")
-                    .on_hover_text("Код — на странице «Поведения»")
-                    .clicked()
-            {
-                actions.push(Action::OpenScript(dir.join(s)));
-            }
-        });
-        if let Some(s) = current
-            && !dir.join(s).is_file()
-        {
-            ui.label(
-                RichText::new(format!("Файла {s} нет рядом со сценой"))
-                    .small()
-                    .color(BAD),
-            );
-        }
-        if current.is_none() {
-            ui.label(
-                RichText::new(
-                    "Скрипт решает, что делает предмет: двигается, отвечает на касание и провода.",
-                )
-                .small()
-                .color(MUTED),
-            );
-        }
-        ui.add_enabled_ui(editing, |ui| {
-            ui.menu_button(
-                RichText::new("+ Новый скрипт").color(ACCENT),
-                |ui| {
-                    ui.set_min_width(240.0);
-                    let rel = new_script_name(dir, &node.name);
-                    ui.label(RichText::new(format!("Файл: {rel}")).small().color(MUTED));
-                    for t in &TEMPLATES {
-                        if ui.button(t.title).on_hover_text(t.hint).clicked() {
-                            if !ui.ctx().will_discard() {
-                                match create_script(dir, &rel, t) {
-                                    Ok(p) => {
-                                        forget(ui);
-                                        actions.push(set(Some(string(&rel))));
-                                        actions.push(Action::OpenScript(p));
-                                    }
-                                    Err(e) => actions.push(Action::Log(e)),
-                                }
-                            }
-                            ui.close();
-                        }
-                    }
-                },
-            );
-        });
-    });
 }
 
 #[cfg(test)]
