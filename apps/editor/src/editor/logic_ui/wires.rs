@@ -353,8 +353,19 @@ pub(crate) fn draw(
             arrow(&painter, a, b, col.gamma_multiply(0.35), 1.0);
         }
     }
+    // Подписи не налезают друг на друга: занятое место сдвигает следующую ниже.
+    let mut taken: Vec<Rect> = Vec::new();
     for (at, text, col) in labels {
-        tag(&painter, at, &text, col, Align2::CENTER_CENTER);
+        let size = tag_size(&painter, &text);
+        let mut r = Align2::CENTER_CENTER.anchor_size(at, size);
+        for _ in 0..16 {
+            match taken.iter().find(|t| t.intersects(r)) {
+                Some(t) => r = r.translate(vec2(0.0, t.bottom() - r.top() + 2.0)),
+                None => break,
+            }
+        }
+        taken.push(r);
+        tag(&painter, r.center(), &text, col, Align2::CENTER_CENTER);
     }
 }
 
@@ -391,6 +402,12 @@ fn arrow(p: &egui::Painter, a: Pos2, b: Pos2, col: Color32, width: f32) {
 fn dashed(p: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
     p.add(Shape::dashed_line(&[a, b], Stroke::new(2.0, col), 5.0, 4.0));
     p.circle_filled(a, 3.5, col);
+}
+
+/// Размер подписи провода с полями.
+fn tag_size(p: &egui::Painter, text: &str) -> egui::Vec2 {
+    let galley = p.layout_no_wrap(text.to_owned(), FontId::proportional(FONT_SMALL), TEXT);
+    galley.size() + vec2(10.0, 4.0)
 }
 
 fn tag(p: &egui::Painter, at: Pos2, text: &str, col: Color32, align: Align2) {
