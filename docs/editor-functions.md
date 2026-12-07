@@ -47,12 +47,14 @@
 | Таблицу поменяли снаружи: перечитать молча или плашка | `table_changed_elsewhere_is_reloaded_or_held_back` |
 | Автосохранение через секунду, Ctrl+S сразу | руками |
 | Поиск таблиц и строк, столбцы ↑ ↓, настройка столбца, «Проверка» | руками |
-| Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки «⧉» / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
+| Лист: сортировка по столбцу и имени, поиск строк (и во вложенных списках), перетаскивание строк, копия строки (значок «Копия») / Ctrl+D с отменой (Д.4) | `sheet_sorts_searches_copies_and_moves`, `sort_by_number_text_and_id_and_back`, `search_finds_names_values_and_lists`, `move_rows_up_down_and_to_end`, `copy_gets_free_name_under_the_source`; перетаскивание мышью — руками |
 | Ячейка «файл проекта»: картинка, выбор из файлов проекта «…» с поиском, «файла нет» в «Проверке» (Д.5) | `asset_cells_list_files_and_report_missing_ones`, `scan_lists_assets_without_service_folders`, `missing_file_is_a_problem`, `raster_thumb_is_read_once`; меню «…» — руками |
 | Обмен листом с Excel и Google-таблицами: «Копировать» / Ctrl+C, Ctrl+V — вставка одним шагом отмены, обновление строк по имени (Д.7) | `paste_from_excel_is_one_undo_step_and_copy_fills_clipboard`, `copy_and_paste_back_is_the_same_table`, `excel_rows_without_header_and_with_russian_numbers`, `header_by_titles_updates_matching_rows_and_reports_unknown`, `quoted_cells_keep_tabs_and_newlines`, `names_from_titles`; настоящий Excel — руками |
 | Большие таблицы: рисуются только видимые строки (Д.8) | `big_table_draws_only_visible_rows`, `window_takes_visible_rows_with_spare`; прокрутка на ПК — руками |
 | Ячейка «условие Luau»: ошибки Luau и опечатки в `data.…`, подсказка по Tab (Д.9) | `expressions_and_blocks_are_checked_like_the_engine`, `suggestions_after_data_and_words`; Tab в поле — руками |
 | Правка многих строк: галочки, «=», «+», «×», «пусто», удаление выбранных; смена вида столбца переводит значения (Д.10) | `set_add_multiply_and_clear_selected_rows`, `selected_rows_bar_and_bulk_labels`, `new_kind_converts_values`; кнопки полосы — руками |
+| Кнопки и метки вкладки — значки Lucide (`icons::button`, `icons::paint`); неизвестное имя значка роняет отладочную сборку | `draws_sheet_and_card`, `big_table_draws_only_visible_rows`, `monkey_cannot_break_the_editor` |
+| «Где используется»: скрипты и персонажи, переход к месту; удаление используемой строки — с вопросом (Д.6) | `used_rows_are_listed_and_asked_before_delete`, `script_refs_skip_comments_strings_and_longer_names`, `engine_project_uses_are_found` |
 | «+ таблица» по образцу: Еда, Оружие, Враги, Добыча, виды блоков RPG в `data/bloki` (Д.11) | `templates_parse_and_land_in_their_folders` |
 
 ## «Сюжет»

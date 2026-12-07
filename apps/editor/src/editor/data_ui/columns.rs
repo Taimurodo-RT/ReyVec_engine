@@ -43,10 +43,10 @@ pub(super) fn panel(
                 *sel = if *sel == Some(i) { None } else { Some(i) };
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if i + 1 < t.columns.len() && ui.small_button("↓").clicked() {
+                if i + 1 < t.columns.len() && super::icon(ui, "arrow-down", "Ниже").clicked() {
                     swap = Some(i);
                 }
-                if i > 0 && ui.small_button("↑").clicked() {
+                if i > 0 && super::icon(ui, "arrow-up", "Выше").clicked() {
                     swap = Some(i - 1);
                 }
             });
@@ -380,7 +380,7 @@ fn column_editor(
                                 .desired_width(200.0),
                         )
                         .changed();
-                    if ui.small_button(RichText::new("×").color(BAD)).clicked() {
+                    if super::icon(ui, "x", "Убрать вариант").clicked() {
                         remove = Some(i);
                     }
                 });
