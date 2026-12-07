@@ -118,6 +118,9 @@ pub enum WireAction {
     /// Герой входит (С.7г): появляется у предмета-цели. Цель на другом листе уровня
     /// (`to: "лист/вход"`) — игра переходит на тот лист.
     Enter,
+    /// Перейти на другой уровень (Пр.2): цель — предмет с выходом (`exit`), игра
+    /// открывает его уровень, как если бы герой вошёл в выход.
+    Travel,
 }
 
 impl WireAction {
@@ -135,6 +138,7 @@ impl WireAction {
             Self::Start | Self::Stop => Some("path"),
             Self::Count | Self::Uncount | Self::Reset => Some("counter"),
             Self::Talk => Some("talk"),
+            Self::Travel => Some("exit"),
             Self::Show | Self::Hide | Self::Enter => None,
         }
     }

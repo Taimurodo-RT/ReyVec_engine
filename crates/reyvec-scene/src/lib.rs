@@ -1528,6 +1528,7 @@ impl NodeDesc {
                     Some("door") => self.door.is_some(),
                     Some("path") => self.path.is_some() || self.pump.is_some(),
                     Some("counter") => self.counter.is_some(),
+                    Some("exit") => self.exit.is_some(),
                     _ => true,
                 };
                 if !has {

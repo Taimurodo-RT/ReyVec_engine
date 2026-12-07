@@ -388,6 +388,7 @@ fn fits(world: &World, t: Entity, a: WireAction) -> bool {
             world.get::<Mover>(t).is_some() || world.get::<super::water::Pump>(t).is_some()
         }
         Some("talk") => world.get::<Talker>(t).is_some(),
+        Some("exit") => world.get::<Exit>(t).is_some(),
         Some(_) => world.get::<Counter>(t).is_some(),
     }
 }
@@ -400,6 +401,7 @@ fn unfit(a: WireAction, t: &str) -> String {
         "script" => "предмета со скриптом",
         "path" => "платформы по пути или насоса",
         "talk" => "предмета с разговором",
+        "exit" => "предмета с выходом на другой уровень",
         _ => "счётчика-замка",
     };
     format!("{a:?} — только для {what}, а у «{t}» нет {need}")
@@ -1113,6 +1115,15 @@ pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
             start_talk(world, &dialog);
         }
         WireAction::Enter => enter(world, t),
+        WireAction::Travel => {
+            let Some(to) = e.get::<Exit>().map(|x| x.to.clone()) else {
+                return;
+            };
+            if world.resource::<TravelWish>().0.is_none() {
+                tracing::info!("Провод: на уровень «{}», к «{}»", to.level, to.point);
+                world.resource_mut::<TravelWish>().0 = Some(to);
+            }
+        }
         WireAction::Count | WireAction::Uncount | WireAction::Reset => {
             if let Some(mut c) = e.get_mut::<Counter>() {
                 c.count = match a {
