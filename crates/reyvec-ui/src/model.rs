@@ -423,7 +423,7 @@ pub enum Control {
 /// Поведения (МЭ.1, документ «Модель элемента»): модификаторы, которые делают любой блок
 /// нажимаемым, переключаемым или выбираемым. Вид они не меняют — только что блок
 /// делает с мышью, клавишами и геймпадом и какие состояния получает.
-pub const BEHAVIOURS: &[&str] = &["press", "toggle", "choose", "focusable"];
+pub const BEHAVIOURS: &[&str] = &["press", "toggle", "choose", "slide", "focusable"];
 
 /// Поведение блока из его модификаторов: нажимается ли он (`.press()`), связь
 /// (`.toggle($путь)`, `.choose($путь, значение)`) и только ли фокус (`.focusable()`).
@@ -497,6 +497,30 @@ fn behaviour(modifiers: &[Modifier], vars: &Vars) -> Result<Behaviour, UiError> 
                     choice: None,
                 })
             }
+            "slide" => {
+                let help = ".slide($путь, from: 0, to: 1, step: 0.1): тянется мышью, стрелками и стиком, Stack { … }.slide($settings.audio.volume)";
+                let (mut from, mut to, mut step) = (0.0, 1.0, 0.0);
+                for a in args.iter().skip(1) {
+                    let slot = match a.name.as_deref() {
+                        Some("from") => &mut from,
+                        Some("to") => &mut to,
+                        Some("step") => &mut step,
+                        _ => return Err(meaning(a.pos, help)),
+                    };
+                    *slot = number(a, help)?;
+                }
+                if to <= from || step < 0.0 {
+                    return Err(meaning(
+                        m.pos,
+                        ".slide: to больше from, а шаг step не меньше нуля",
+                    ));
+                }
+                Some(Bind {
+                    path: path(args.first(), help)?,
+                    control: Control::Slider { from, to, step },
+                    choice: None,
+                })
+            }
             _ => {
                 let help = ".choose($путь, значение): ставит значение в данные игры, Row { … }.choose($settings.level, \"easy\")";
                 match &args[..] {
@@ -513,7 +537,7 @@ fn behaviour(modifiers: &[Modifier], vars: &Vars) -> Result<Behaviour, UiError> 
             if out.bind.is_some() {
                 return Err(meaning(
                     m.pos,
-                    "у блока одна связь: .toggle или .choose, не обе",
+                    "у блока одна связь: .toggle, .choose или .slide",
                 ));
             }
             out.bind = Some(b);

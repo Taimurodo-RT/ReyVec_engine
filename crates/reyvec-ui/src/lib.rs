@@ -6096,6 +6096,18 @@ mod tests {
             e("screen M { Toggle($settings.a).toggle($settings.b) }").contains("уже есть связь")
         );
         assert!(e("screen M { Row { }.press(1) }").contains("без значений"));
+        // Свой ползунок: любой блок тянется мышью, значение — в данных.
+        let mut ui = UiScreen::parse(
+            r#"screen S { Stack { Bar(settings.v) }.slide($settings.v, from: 0, to: 10, step: 1).size(400, 40).align(top_left) }"#,
+        )
+        .unwrap();
+        ui.set_number("settings.v", 0.0);
+        let r = ui.draw([1920.0, 1080.0]).targets[0].rect;
+        ui.pointer_move([r[0] + 0.62 * (r[2] - r[0]), (r[1] + r[3]) / 2.0]);
+        ui.pointer_down();
+        ui.pointer_up();
+        assert_eq!(ui.take_changes()[0].value, syntax::Value::Number(6.0));
+        assert!(e("screen M { Row { }.slide($settings.v, to: 0) }").contains("to больше"));
         assert!(e("style Row { .press() } screen M { Row { } }").contains("в стиле"));
     }
 

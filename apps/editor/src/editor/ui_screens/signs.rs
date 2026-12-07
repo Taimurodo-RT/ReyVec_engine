@@ -161,6 +161,10 @@ const MODIFIERS: &[(&str, &str)] = &[
         "focusable",
         ".focusable()   берёт фокус клавишами и геймпадом",
     ),
+    (
+        "slide",
+        ".slide($путь, from: 0, to: 1, step: 0.1)   тянется мышью, стрелками и стиком",
+    ),
     ("hover", ".hover { модификаторы }"),
     ("pressed", ".pressed { модификаторы }"),
     ("focus", ".focus { модификаторы }"),
