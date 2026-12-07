@@ -5,23 +5,33 @@
 // Своя тема проекта может начаться с копии этой.
 
 theme Light {
+    // Цвета (МЭ.3): один цвет темы, роли Material 3 считаются из него —
+    // primary, on_primary, surface, on_surface, outline… (docs/game-ui.md, «Цвета темы»).
+    seed         = #2F6FEB
+    scheme       = light
+    variant      = fidelity   // главный цвет почти равен seed
+    // Полупрозрачное тема задаёт сама: у ролей прозрачности нет.
     panel        = #FFFFFFF2   // фон окна
     panel_low    = #EEF1F6F2   // низ окна
     shadow       = #1A22303A   // тень под окном
     glow         = #2F6FEB33   // свечение под мышью
-    button       = #E6EAF0     // фон кнопки и дорожки ползунка
-    button_hover = #D8DEE8
-    button_down  = #C9D1DE
     line         = #1A22301F   // тонкая рамка
-    accent       = #2F6FEB     // главный цвет
-    text         = #1B2230
-    muted        = #5E6A7E
-    danger       = #D93036
-    field        = #FFFFFF     // фон поля ввода
-    radius       = 8
+    field        = var(surface_container_lowest)   // фон поля ввода
+
+    // Прежние имена — на роли: стили проектов, которые их берут, работают дальше.
+    button       = var(surface_container_high)    // фон кнопки и дорожки ползунка
+    button_hover = var(surface_container_highest)
+    button_down  = var(surface_container)
+    accent       = var(primary)                   // главный цвет
+    text         = var(on_surface)
+    muted        = var(on_surface_variant)
+    danger       = var(error)
+
+    // Шкалы (МЭ.4): скругления, буквы, движение — переменные radius_*, font_*, motion_*.
+    radius       = var(radius_s)
     gap          = 14
     gap_big      = var(gap) * 2
-    font         = 24          // размер букв экрана
+    font         = var(font_body_l)   // размер букв экрана, 24
     icon_weight  = 2           // толщина линий значков Icon (Lucide — 2)
 
     // Цвет (text) и размер букв (font) экрана — из переменных выше; текст наследует их
@@ -36,45 +46,46 @@ theme Light {
     style Scroll { .spacing(var(gap)) }
     style Rect { .background(var(button)) .radius(var(radius)) }
     style Spacer { }
+    // Наведение и нажатие подсвечивает слой состояния (МЭ.4) сам: 8 % и 10 % цвета
+    // надписи поверх фона. В стилях — только то, что слой не даёт.
     style Button {
         .padding(12, var(gap_big))
         .background(var(button))
         .radius(var(radius))
-        .border(var(line), 1)
+        .border(var(outline_variant), 1)
         .font(var(font))
         .color(var(text))
-        .transition(0.12)
-        .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
-        .pressed  { .background(var(button_down)) }
+        .transition(var(motion_short_3))
+        .hover    { .color(var(accent)) .glow(var(glow), 14) }
         .focus    { .border(var(accent), 2) }
-        .disabled { .opacity(0.4) }
+        .disabled { .opacity(var(disabled_content)) }
     }
-    style Bar { .height(12) .background(var(button)) .fill(var(accent)) .radius(6) }
+    style Bar { .height(12) .background(var(button)) .fill(var(accent)) .radius(var(radius_full)) }
     style Slider {
         .background(var(button))
         .fill(var(accent))
-        .radius(4)
+        .radius(var(radius_xs))
         .hover { .knob(var(accent)) }
         .focus { .knob(var(accent)) }
-        .disabled { .opacity(0.4) }
+        .disabled { .opacity(var(disabled_content)) }
     }
     style Toggle {
         .background(var(button))
         .fill(var(accent))
-        .radius(14)
-        .transition(value, 0.15)
+        .radius(var(radius_full))
+        .transition(value, var(motion_short_3))
         .focus { .border(var(accent), 2) }
-        .disabled { .opacity(0.4) }
+        .disabled { .opacity(var(disabled_content)) }
     }
     style TextField {
         .padding(8, 12)
         .background(var(field))
         .radius(var(radius))
-        .border(var(line), 1)
+        .border(var(outline_variant), 1)
         .font(var(font))
         .color(var(text))
-        .hover { .border(var(accent), 1) }
+        .hover { .border(var(outline), 1) }
         .focus { .border(var(accent), 2) }
-        .disabled { .opacity(0.4) }
+        .disabled { .opacity(var(disabled_content)) }
     }
 }
