@@ -102,6 +102,7 @@ pub(crate) fn show(dock: &mut DockState<Pane>, tab: Tab) -> bool {
 }
 
 /// Вкладка `tab` видна: открыта в своей области и область не свёрнута.
+#[cfg(test)]
 pub(crate) fn shown(dock: &DockState<Pane>, tab: Tab) -> bool {
     let Some(path) = dock.find_tab(&Pane::Tab(tab)) else {
         return false;

@@ -27,6 +27,7 @@ use super::layout::{
     STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES, Workspace,
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
+use super::logic_ui::pages::{self, Page};
 use super::model_params;
 use super::outline::{self, Kind};
 use super::overlay::{self, Overlay, ViewMode};
@@ -67,6 +68,8 @@ pub(crate) enum PlayState {
 /// с общими панелями ([`tab::Tool::panels`]).
 /// Размер кнопок «назад / вперёд» в верхней полосе.
 const NAV_ICON: f32 = 22.0;
+/// Высота полосы страниц «Логики» (ЛК.1).
+const PAGE_BAR: f32 = 32.0;
 const TOOLS: [&str; 3] = [STORY_WORKSPACE, DATA_WORKSPACE, UI_WORKSPACE];
 
 /// Что попросили сделать в интерфейсе.
@@ -160,7 +163,7 @@ pub(crate) enum Action {
     DiscardAndOpen(PathBuf),
     /// Закрыть без сохранения.
     ForceClose,
-    /// Открыть скрипт во вкладке «Текст скрипта» (Л.5).
+    /// Открыть скрипт на странице «Поведения» «Логики» (Л.5, ЛК.1).
     OpenScript(PathBuf),
     /// Строка в консоль (ошибка из карточки).
     Log(String),
@@ -397,8 +400,10 @@ pub(crate) struct EditorUi {
     explorer: Explorer,
     /// В прошлом кадре вместо сцены был проводник: сцену можно не рисовать.
     files_shown: bool,
-    /// Открытый скрипт (С.1): во вкладке «Текст скрипта» «Логики».
+    /// Открытый скрипт (С.1): на странице «Поведения» «Логики».
     pub(crate) code: Option<CodeEditor>,
+    /// Страница «Логики»: «Уровень», «Поведения», «Журнал игры» (ЛК.1).
+    pub(crate) logic_page: Page,
     /// Где сцена в прошлом кадре (точки интерфейса).
     viewport: Option<Rect>,
     viewport_hovered: bool,
@@ -475,6 +480,7 @@ impl EditorUi {
             explorer: Explorer::new(project),
             files_shown: false,
             code: None,
+            logic_page: Page::Level,
             viewport: None,
             viewport_hovered: false,
             actions: Vec::new(),
@@ -597,7 +603,7 @@ impl EditorUi {
                 self.actions.push(Action::OpenShape(link.file.clone()));
             }
             Opens::Script => {
-                // Скрипты правят в «Логике», во вкладке «Текст скрипта» внизу.
+                // Скрипты правят в «Логике», на странице «Поведения».
                 self.show_script(&link.file);
                 if self.code.as_ref().is_none_or(|c| c.path != link.file) {
                     // Не открылся: почему — `show_script` уже написал в консоль.
@@ -816,11 +822,11 @@ impl EditorUi {
         WORKSPACES[self.workspace].name == SHAPES_WORKSPACE
     }
 
-    /// В «Логике» видна вкладка «Текст скрипта» с открытым скриптом.
+    /// В «Логике» открыта страница «Поведения» со скриптом.
     fn script_shown(&self) -> bool {
         WORKSPACES[self.workspace].name == LOGIC_WORKSPACE
             && self.code.is_some()
-            && docks::shown(&self.docks[self.workspace], Tab::ScriptText)
+            && self.logic_page == Page::Behaviours
     }
 
     /// Спросить, сохранить ли правки сцены перед тем, как открыть уровень `path`.
@@ -1037,6 +1043,10 @@ impl EditorUi {
             ctx.request_repaint();
             return;
         }
+        if self.in_logic() && self.logic_pages(ui) {
+            self.overlays(&ctx, info);
+            return;
+        }
         self.files_shown = self.files_mode();
         if self.files_shown {
             // Проводник на всё место между верхней и нижней полосами: сцены и панелей нет.
@@ -1091,8 +1101,8 @@ impl EditorUi {
         }
     }
 
-    /// Открыть скрипт во вкладке «Текст скрипта» «Логики» (Л.5), из любой вкладки — она
-    /// переключается на «Логику». Несохранённый другой скрипт не закрывается: сначала его
+    /// Открыть скрипт на странице «Поведения» «Логики» (Л.5, ЛК.1), из любой вкладки —
+    /// она переключается на «Логику». Несохранённый другой скрипт не закрывается: сначала его
     /// сохраняют.
     pub(crate) fn show_script(&mut self, path: &Path) {
         self.open_workspace(LOGIC_WORKSPACE);
@@ -1106,7 +1116,7 @@ impl EditorUi {
         } else {
             self.open_code(path);
         }
-        docks::show(&mut self.docks[self.workspace], Tab::ScriptText);
+        self.logic_page = Page::Behaviours;
     }
 
     /// Открыть скрипт в редакторе кода.
@@ -1324,6 +1334,81 @@ impl EditorUi {
     /// Открыто пространство «Логика».
     fn in_logic(&self) -> bool {
         WORKSPACES[self.workspace].name == LOGIC_WORKSPACE
+    }
+
+    /// Полоса страниц «Логики» (ЛК.1) и страница не «Уровень» на всё место. Ответ — `true`,
+    /// если нарисована такая страница (сцены и панелей нет).
+    fn logic_pages(&mut self, ui: &mut Ui) -> bool {
+        // «Играть» и «Симуляция» видны только на сцене: страница — «Уровень».
+        if self
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::Play | Action::Simulate))
+        {
+            self.logic_page = Page::Level;
+        }
+        egui::Panel::top("logic-pages")
+            .exact_size(PAGE_BAR)
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(
+                Frame::NONE
+                    .fill(BAR)
+                    .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
+            )
+            .show(ui, |ui| {
+                if let Some(p) = pages::page_bar(ui, self.logic_page) {
+                    self.logic_page = p;
+                }
+            });
+        if self.logic_page == Page::Level {
+            return false;
+        }
+        self.files_shown = true;
+        self.viewport = None;
+        self.viewport_hovered = false;
+        if self.logic_page == Page::Journal {
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(BG)
+                        .inner_margin(Margin::same(GAP_XL as i8)),
+                )
+                .show(ui, pages::journal);
+            return true;
+        }
+        let project = self.explorer.project().map(Path::to_path_buf);
+        let open = self.code.as_ref().map(|c| c.path.clone());
+        egui::Panel::left("logic-library")
+            .default_size(280.0)
+            .resizable(true)
+            .frame(
+                Frame::NONE
+                    .fill(PANEL)
+                    .inner_margin(Margin::same(GAP_XL as i8)),
+            )
+            .show(ui, |ui| {
+                pages::library(ui, project.as_deref(), open.as_deref(), &mut self.actions);
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::NONE.fill(BG))
+            .show(ui, |ui| {
+                if !self.code_view(ui) {
+                    ui.add_space(GAP_XL);
+                    ui.horizontal(|ui| {
+                        ui.add_space(GAP_XL);
+                        ui.label(
+                            RichText::new(
+                                "Выберите поведение слева — его код откроется здесь. Поведение \
+                                 предмета открывается и щелчком в его карточке на странице \
+                                 «Уровень».",
+                            )
+                            .color(MUTED),
+                        );
+                    });
+                }
+            });
+        true
     }
 
     /// Край окна под мышью: курсор «тянуть» и начало растягивания.
@@ -1826,19 +1911,6 @@ impl EditorUi {
                     return;
                 }
                 Tab::Profiler => return profiler(ui, info, &self.frames),
-                // Редактор кода прокручивает текст сам.
-                Tab::ScriptText => {
-                    if !self.code_view(ui) {
-                        ui.label(
-                            RichText::new(
-                                "Скрипт не открыт. «Открыть» в карточке «Скрипт» у предмета \
-                                 или щелчок по скрипту во вкладке «Скрипты» слева.",
-                            )
-                            .color(MUTED),
-                        );
-                    }
-                    return;
-                }
                 // Фильтр и «Очистить» над прокруткой: всегда на виду.
                 Tab::Console => console_bar(ui, &mut self.log_filter, &mut self.log),
                 _ => {}
@@ -1862,21 +1934,6 @@ impl EditorUi {
                     | Tab::UiLogic
                     | Tab::UiDebug
                     | Tab::UiScreens => {}
-                    Tab::Scripts => {
-                        let open = self.code.as_ref().map(|c| c.path.clone());
-                        let mut select = None;
-                        super::logic_ui::scripts::scripts_list(
-                            ui,
-                            info.scene,
-                            open.as_deref(),
-                            &mut self.actions,
-                            &mut select,
-                        );
-                        if select.is_some() {
-                            self.select(select);
-                        }
-                    }
-                    Tab::ScriptText => {}
                     Tab::Controls => super::logic_ui::controls::controls_tab(
                         ui,
                         info.scene,
@@ -2828,32 +2885,69 @@ mod tests {
         }
     }
 
-    /// Ссылка на скрипт из любой вкладки ведёт в «Логику», во «Текст скрипта» (решение
-    /// Романа 2026-12-06: редакторы — во вкладках по делу, «Ассеты» — только файлы).
+    /// Ссылка на скрипт из любой вкладки ведёт в «Логику», на страницу «Поведения» (решение
+    /// Романа 2026-12-06: редакторы — во вкладках по делу, «Ассеты» — только файлы; ЛК.1).
     #[test]
     fn script_links_open_in_logic() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut ui = EditorUi::new(Some(&root));
         ui.open_workspace(ASSETS_WORKSPACE);
-        let lw = WORKSPACES
-            .iter()
-            .position(|w| w.name == LOGIC_WORKSPACE)
-            .unwrap();
-        // Низ «Логики» свёрнут: скрипт его развернёт.
-        let at = ui.docks[lw]
-            .find_tab(&docks::Pane::Tab(Tab::ScriptText))
-            .unwrap();
-        docks::fold(ui.docks[lw].main_surface_mut(), at.node, true);
-        assert!(!docks::shown(&ui.docks[lw], Tab::ScriptText));
+        assert_eq!(ui.logic_page, Page::Level);
         let script = root.join("scenes/scripts/coin.luau");
         ui.handle_requests_for_test(vec![Request::Go(Link::file(script.clone()))]);
         assert_eq!(ui.workspace_name(), LOGIC_WORKSPACE);
         assert_eq!(ui.code.as_ref().map(|c| c.path.clone()), Some(script));
-        assert!(ui.script_shown(), "вкладка «Текст скрипта» видна");
+        assert_eq!(ui.logic_page, Page::Behaviours);
+        assert!(ui.script_shown(), "страница «Поведения» со скриптом");
         // Модель — во «Формы» (через действие, модель открывает сам редактор).
         let model = root.join("scenes/3d/models/завод/стеллаж.rshape");
         ui.handle_requests_for_test(vec![Request::Go(Link::file(model.clone()))]);
         assert_eq!(ui.take_actions(), vec![Action::OpenShape(model)]);
+    }
+
+    /// ЛК.1: у «Логики» три страницы; «Поведения» и «Журнал игры» — без сцены, «Играть»
+    /// возвращает на «Уровень».
+    #[test]
+    fn logic_pages_switch() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        ui.open_workspace(LOGIC_WORKSPACE);
+        frame(
+            &ctx,
+            &mut ui,
+            &info(Some(&file), PlayState::Edit),
+            Vec::new(),
+        );
+        assert!(ui.viewport().is_some(), "«Уровень» — со сценой");
+        for page in [Page::Behaviours, Page::Journal] {
+            ui.logic_page = page;
+            frame(
+                &ctx,
+                &mut ui,
+                &info(Some(&file), PlayState::Edit),
+                Vec::new(),
+            );
+            assert!(ui.viewport().is_none() && ui.scene_hidden(), "{page:?}");
+        }
+        ui.logic_page = Page::Behaviours;
+        ui.show_script(&root.join("scenes/scripts/coin.luau"));
+        frame(
+            &ctx,
+            &mut ui,
+            &info(Some(&file), PlayState::Edit),
+            Vec::new(),
+        );
+        assert!(ui.script_shown());
+        ui.actions.push(Action::Play);
+        frame(
+            &ctx,
+            &mut ui,
+            &info(Some(&file), PlayState::Edit),
+            Vec::new(),
+        );
+        assert_eq!(ui.logic_page, Page::Level);
     }
 
     /// Все пространства раскладываются без окна, сцена остаётся посередине.

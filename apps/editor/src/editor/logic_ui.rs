@@ -8,6 +8,7 @@
 //! файла сцены одной правкой поля, как остальной инспектор.
 
 pub(crate) mod controls;
+pub(crate) mod pages;
 mod pieces;
 pub(crate) mod scripts;
 pub(crate) mod wires;
