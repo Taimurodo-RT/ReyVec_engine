@@ -3824,7 +3824,9 @@ name = "reyvec-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "hound",
  "tracing",
+ "vorbis_rs",
 ]
 
 [[package]]

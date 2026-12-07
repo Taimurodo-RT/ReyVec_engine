@@ -1168,6 +1168,8 @@ mod tests {
                 skipped: 0,
                 music: true,
                 volume: 1.0,
+                files: 2,
+                file_error: None,
             }),
             particles: Some(reyvec_gpu::ParticleStats {
                 live: 1200,

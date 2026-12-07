@@ -15,6 +15,8 @@ function on_touch(me, hero)
         return
     end
     me.busy = true
+    -- Звуки из файлов (Зв.1): путь от папки сцены, WAV или OGG.
+    scene.sound("sounds/tick.ogg", me.x, me.y)
     wait(me.params.delay)
     scene.show("шипы ловушки")
     -- Звон, искры и лёгкая тряска (9.10б).
@@ -23,5 +25,6 @@ function on_touch(me, hero)
     scene.shake(0.012, 0.15)
     wait(me.params.hold)
     scene.hide("шипы ловушки")
+    scene.sound("sounds/clack.wav", me.x, me.y, 0.8)
     me.busy = false
 end

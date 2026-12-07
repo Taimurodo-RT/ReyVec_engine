@@ -126,6 +126,9 @@ pub struct Scene {
     pub targets: Vec<TargetView>,
     /// Предметы с разговором (поле `talk`, МС.4): над кем рисовать пузырь реплики.
     pub talkers: Vec<TalkerView>,
+    /// Файлы звука, которые просили скрипты (Зв.1): полные пути; на них ссылается
+    /// [`GameEvent::Sound`] по номеру. Список только растёт, пока жив мир сцены.
+    pub sounds: Arc<Vec<String>>,
     /// Свои действия игры из файла сцены (9.13в): окно назначает им клавиши.
     pub actions: Arc<Vec<GameActionDesc>>,
     /// Последнее нажатие, которое логика уже взяла в шаг (отметка времени ввода, 0 —
@@ -246,6 +249,18 @@ pub enum GameEvent {
         sound: bool,
         burst: bool,
     },
+    /// Звук из файла по просьбе скрипта (Зв.1, `scene.sound("sounds/clack.wav", x, y)`):
+    /// номер файла в [`Scene::sounds`] и сила (0…2, 1 — как записан).
+    Sound { at: [f32; 2], file: u32, power: f32 },
+}
+
+/// Расширения файлов звука, которые играет игра (Зв.1).
+pub const SOUND_EXTENSIONS: &[&str] = &["wav", "ogg"];
+
+/// Имя — файл звука (`sounds/clack.wav`), а не готовый отклик (`metal`): по расширению.
+pub fn is_sound_file(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, e)| SOUND_EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// Готовый отклик для скрипта (9.10): звук и частицы того же события игры.

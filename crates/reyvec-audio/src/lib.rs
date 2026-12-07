@@ -9,9 +9,12 @@
 //! Нет звуковой карты (сервер проверок, отключённое устройство) — игра идёт без звука,
 //! а [`AudioStats::error`] говорит почему.
 
+pub mod files;
 pub mod mixer;
 pub mod synth;
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -61,6 +64,9 @@ pub struct AudioStats {
     pub music: bool,
     /// Общая громкость от 0 до 1 (И.3в: ползунок в настройках).
     pub volume: f32,
+    /// Сколько файлов звука прочитано (Зв.1) и последняя ошибка чтения.
+    pub files: usize,
+    pub file_error: Option<String>,
 }
 
 /// Громкость музыки, дБ: тише звуков игры.
@@ -77,12 +83,35 @@ pub struct Audio {
     stats: AudioStats,
     next_id: u64,
     step_variant: usize,
+    /// Частота звуковой карты: под неё пересчитываются файлы.
+    rate: u32,
+    /// Звуки из файлов (Зв.1) по пути файла.
+    files: HashMap<PathBuf, FileSound>,
+    file_tx: Sender<Loaded>,
+    file_rx: Receiver<Loaded>,
 }
+
+/// Прочитанный в фоне файл: путь и отсчёты или причина, почему их нет.
+type Loaded = (PathBuf, Result<Arc<[f32]>, String>);
+
+/// Звук из файла: читается, готов или не прочитался.
+enum FileSound {
+    /// Читается в фоне; просьбы сыграть (громкость и положение) ждут его.
+    Loading(Vec<[f32; 2]>),
+    Ready(Arc<[f32]>),
+    /// Не прочитался: об этом сказано один раз, просьбы пропускаются.
+    Failed,
+}
+
+/// Сколько просьб ждёт один читающийся файл: остальные пропускаются, чтобы после долгого
+/// чтения звук не сыграл десять раз подряд.
+const WAITING_MAX: usize = 4;
 
 impl Audio {
     /// Открывает звуковую карту по умолчанию и начинает собирать звуки в фоне. Ошибки не
     /// мешают игре: без звуковой карты звук просто молчит.
     pub fn new(music: bool) -> Self {
+        let (file_tx, file_rx) = channel();
         let mut audio = Self {
             stream: None,
             commands: None,
@@ -95,6 +124,10 @@ impl Audio {
             },
             next_id: MUSIC_ID + 1,
             step_variant: 0,
+            rate: 0,
+            files: HashMap::new(),
+            file_tx,
+            file_rx,
         };
         match open() {
             Ok((stream, commands, rate, name)) => {
@@ -102,6 +135,7 @@ impl Audio {
                 audio.stats.device = Some(name);
                 audio.stream = Some(stream);
                 audio.commands = Some(commands);
+                audio.rate = rate;
                 let (tx, rx) = channel();
                 let spawned = std::thread::Builder::new()
                     .name("reyvec-sounds".into())
@@ -125,6 +159,7 @@ impl Audio {
 
     /// Забирает готовые звуки из фона; вызывать каждый кадр.
     pub fn poll(&mut self) {
+        self.poll_files();
         let Some(rx) = &self.loading else {
             return;
         };
@@ -169,6 +204,98 @@ impl Audio {
         });
         if sent.is_ok() {
             self.stats.played += 1;
+        }
+    }
+
+    /// Играет звук из файла WAV или OGG (Зв.1) с громкостью `decibels` в положении `pan`.
+    /// В первый раз файл читается в фоне и звучит, как только прочитан; дальше — сразу.
+    /// Не прочитался — причина в [`AudioStats::file_error`] и журнале, один раз.
+    pub fn play_file(&mut self, path: &Path, decibels: f32, pan: f32) {
+        if self.commands.is_none() {
+            return;
+        }
+        let gain = mixer::gain(decibels, pan);
+        match self.files.get_mut(path) {
+            Some(FileSound::Ready(samples)) => {
+                let samples = Arc::clone(samples);
+                self.send_file(samples, gain);
+            }
+            Some(FileSound::Loading(waiting)) => {
+                if waiting.len() < WAITING_MAX {
+                    waiting.push(gain);
+                } else {
+                    self.stats.skipped += 1;
+                }
+            }
+            Some(FileSound::Failed) => self.stats.skipped += 1,
+            None => {
+                let (tx, rate, file) = (self.file_tx.clone(), self.rate, path.to_owned());
+                let spawned = std::thread::Builder::new()
+                    .name("reyvec-sound-file".into())
+                    .spawn(move || {
+                        let got = files::load(&file, rate);
+                        let _ = tx.send((file, got));
+                    });
+                let state = match spawned {
+                    Ok(_) => FileSound::Loading(vec![gain]),
+                    Err(e) => {
+                        self.file_failed(path, format!("поток чтения звука: {e}"));
+                        FileSound::Failed
+                    }
+                };
+                self.files.insert(path.to_owned(), state);
+            }
+        }
+    }
+
+    /// Забыть прочитанные файлы звука: после правки файла он прочитается заново.
+    pub fn forget_files(&mut self) {
+        self.files.retain(|_, f| matches!(f, FileSound::Loading(_)));
+        self.stats.files = 0;
+        self.stats.file_error = None;
+    }
+
+    fn send_file(&mut self, samples: Arc<[f32]>, gain: [f32; 2]) {
+        let Some(commands) = &self.commands else {
+            return;
+        };
+        self.next_id += 1;
+        let sent = commands.send(Command::Play {
+            id: self.next_id,
+            samples,
+            gain,
+            looped: false,
+        });
+        if sent.is_ok() {
+            self.stats.played += 1;
+        }
+    }
+
+    fn file_failed(&mut self, path: &Path, why: String) {
+        tracing::warn!("Звук из файла {}: {why}", path.display());
+        self.stats.file_error = Some(why);
+    }
+
+    /// Забирает прочитанные в фоне файлы и играет то, что их ждало.
+    fn poll_files(&mut self) {
+        while let Ok((path, got)) = self.file_rx.try_recv() {
+            let waiting = match self.files.remove(&path) {
+                Some(FileSound::Loading(w)) => w,
+                _ => Vec::new(),
+            };
+            match got {
+                Ok(samples) => {
+                    for gain in waiting {
+                        self.send_file(Arc::clone(&samples), gain);
+                    }
+                    self.files.insert(path, FileSound::Ready(samples));
+                    self.stats.files += 1;
+                }
+                Err(why) => {
+                    self.file_failed(&path, why);
+                    self.files.insert(path, FileSound::Failed);
+                }
+            }
         }
     }
 
