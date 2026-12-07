@@ -813,6 +813,35 @@ fn exit_asks_for_another_level_when_the_hero_walks_in() {
     assert!(w.travel().is_some());
 }
 
+/// Пр.2: провод `Travel` ведёт на уровень выхода-цели без касания самого выхода; цель
+/// без выхода — ошибка файла, как у остальных действий.
+#[test]
+fn travel_wire_uses_the_exit_of_its_target() {
+    let mut w = scene(
+        r##"(name: "плита", at: (0.6, -0.76), button: (size: (0.2, 0.04)),
+            wires: [(on: Pressed, to: "люк", do: Travel)]),
+           (name: "люк", at: (3.0, 2.0), exit: (to: "scenes/next.rscene", point: "вход"))"##,
+    )
+    .unwrap();
+    let t = run(&mut w, 0.0, 0.3);
+    assert_eq!(w.travel(), None);
+    stand(&mut w, 0.6, 1.0);
+    run(&mut w, t, 0.3);
+    assert_eq!(
+        w.travel().expect("плита нажата").level,
+        "scenes/next.rscene"
+    );
+
+    let Err(e) = scene(
+        r##"(name: "плита", button: (size: (0.2, 0.04)),
+            wires: [(on: Pressed, to: "камень", do: Travel)]),
+           (name: "камень")"##,
+    ) else {
+        panic!("провод к предмету без выхода принят");
+    };
+    assert!(e.to_string().contains("exit"), "{e}");
+}
+
 #[test]
 fn exit_needs_a_level() {
     let Err(e) = scene(r##"(name: "дверь", exit: (point: "вход"))"##) else {

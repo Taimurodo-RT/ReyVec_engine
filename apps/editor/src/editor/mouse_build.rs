@@ -1218,4 +1218,23 @@ mod tests {
             Some(&reyvec_scene::Prop::Number(0.9))
         );
     }
+
+    /// ЛК.3: в иерархии «Логики» фильтр «Только с логикой» оставляет предметы с
+    /// деталями, скриптами и проводами.
+    #[test]
+    fn logic_filter_keeps_only_objects_with_logic() {
+        let dir = root().join("scenes");
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.find("границы");
+        bot.find("плита");
+        bot.click("Только с логикой");
+        assert!(bot.all("границы").is_empty(), "стены без логики спрятаны");
+        bot.find("плита");
+        bot.find("плитка ловушки");
+        bot.click("Только с логикой");
+        bot.find("границы");
+    }
 }
