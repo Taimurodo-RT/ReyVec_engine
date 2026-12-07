@@ -3556,11 +3556,91 @@ fn read_error(written: &str, on_disk: &Path, e: &std::io::Error) -> String {
 /// Приставка системных тем в `head`: `theme("system:forge")` (И.14г).
 pub const SYSTEM: &str = "system:";
 
-/// Системные темы: имя и текст. Каждая задаёт переменные и базовые стили всех видов
-/// блоков; тема проекта может взять любую за образец.
 /// Системная библиотека элементов (Б.1): `piece Имя(…) { … }` для всех игр. Свой
 /// элемент проекта с тем же именем (`ui/library/*.rui`) главнее.
 pub const SYSTEM_LIBRARY: &str = include_str!("../../../engine-content/ui/library.rui");
+
+/// Элемент системной библиотеки для редактора: имя, подсказка (первая строка
+/// комментария над ним), вставка (строка `// вставка: …` или вызов с параметрами по
+/// именам) и весь текст объявления с комментариями — для «Сделать своим».
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibraryPiece {
+    pub name: String,
+    pub hint: String,
+    pub call: String,
+    pub text: String,
+}
+
+/// Элементы системной библиотеки по порядку в файле.
+pub fn system_pieces() -> Vec<LibraryPiece> {
+    library_pieces(SYSTEM_LIBRARY)
+}
+
+/// Элементы файла библиотеки `src` (объявление кончается строкой `}` с начала строки).
+pub fn library_pieces(src: &str) -> Vec<LibraryPiece> {
+    let decls: std::collections::HashMap<String, syntax::PieceDecl> = syntax::parse(src)
+        .map(|d| d.pieces.into_iter().map(|p| (p.name.clone(), p)).collect())
+        .unwrap_or_default();
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(rest) = lines[i].strip_prefix("piece ") else {
+            i += 1;
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let mut top = i;
+        while top > 0 && lines[top - 1].starts_with("//") {
+            top -= 1;
+        }
+        let mut end = i;
+        while end + 1 < lines.len() && lines[end] != "}" {
+            end += 1;
+        }
+        let notes: Vec<&str> = lines[top..i]
+            .iter()
+            .map(|l| l.trim_start_matches('/').trim())
+            .collect();
+        let hint = notes
+            .iter()
+            .find(|l| !l.is_empty() && !l.starts_with("вставка:"))
+            .map(|l| (*l).to_owned())
+            .unwrap_or_default();
+        let call = notes
+            .iter()
+            .find_map(|l| l.strip_prefix("вставка:"))
+            .map(|l| l.trim().to_owned())
+            .or_else(|| {
+                let d = decls.get(&name)?;
+                let args: Vec<String> = d
+                    .params
+                    .iter()
+                    .filter(|p| p.default.is_none())
+                    .map(|p| {
+                        if p.bind {
+                            format!("${}", p.name)
+                        } else {
+                            format!("\"{}\"", p.name)
+                        }
+                    })
+                    .collect();
+                Some(format!("{name}({})", args.join(", ")))
+            })
+            .unwrap_or_else(|| format!("{name}()"));
+        out.push(LibraryPiece {
+            name,
+            hint,
+            call,
+            text: lines[top..=end].join("\n"),
+        });
+        i = end + 1;
+    }
+    out
+}
 
 /// Свои файлы библиотеки проекта: `library/*.rui` в папке экранов `dir`, по имени.
 fn own_library(dir: &Path) -> Vec<String> {
@@ -3576,6 +3656,8 @@ fn own_library(dir: &Path) -> Vec<String> {
     out
 }
 
+/// Системные темы: имя и текст. Каждая задаёт переменные и базовые стили всех видов
+/// блоков; тема проекта может взять любую за образец.
 pub const SYSTEM_THEMES: &[(&str, &str)] = &[
     ("forge", include_str!("../themes/forge.ruit")),
     ("light", include_str!("../themes/light.ruit")),
@@ -5065,6 +5147,32 @@ mod tests {
                 .unwrap()
                 .contains("экран")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Каждый системный элемент ставится своей вставкой, а его текст — готовый файл
+    /// своей библиотеки («Сделать своим»).
+    #[test]
+    fn every_system_piece_inserts_and_copies() {
+        let list = system_pieces();
+        assert!(list.iter().any(|p| p.name == "Checkbox"));
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-sys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("library")).unwrap();
+        for p in &list {
+            assert!(!p.hint.is_empty(), "{}: подсказка", p.name);
+            assert!(p.text.contains(&format!("piece {}", p.name)), "{}", p.name);
+            let src = format!("screen A {{\n    {}\n}}\n", p.call);
+            let ui = UiScreen::parse(&src)
+                .map_err(|e| format!("{}: {e}", p.name))
+                .unwrap();
+            assert_eq!(ui.element(&[0]).unwrap().type_name, p.name);
+            std::fs::write(dir.join(format!("library/{}.rui", p.name)), &p.text).unwrap();
+            std::fs::write(dir.join("a.rui"), &src).unwrap();
+            UiScreen::load(&dir, "a.rui")
+                .map_err(|e| format!("{} своя копия: {e}", p.name))
+                .unwrap();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -56,6 +56,7 @@ mod canvas;
 pub(crate) mod debug;
 mod dialogs;
 mod edit;
+mod elements;
 mod files;
 mod langs;
 mod lens;
