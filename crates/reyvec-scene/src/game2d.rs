@@ -49,6 +49,8 @@ pub struct Game2d {
     logic: Option<SceneLogic>,
     /// Следующий принятый мир — другой файл сцены: персонаж не переносится (6.13).
     fresh: bool,
+    /// У какого предмета нового мира появится герой (переход между уровнями, Пр.2).
+    arrive: Option<String>,
     threads: bool,
     /// Поток загрузки файла сцены и последнее задание (старые сохранения не нужны).
     loader: Option<Loader>,
@@ -134,6 +136,19 @@ impl Game2d {
         self.set_file(text, dir, library)
     }
 
+    /// Другой уровень, на который герой пришёл через выход (Пр.2): в новом мире он
+    /// появляется у предмета `point` (пусто — на точке появления уровня).
+    pub fn travel_to(
+        &mut self,
+        text: &str,
+        dir: Option<&Path>,
+        point: &str,
+        library: &mut ShapeLibrary,
+    ) -> Option<Accepted> {
+        self.arrive = Some(point.to_owned()).filter(|p| !p.is_empty());
+        self.switch_file(text, dir, library)
+    }
+
     /// Забирает готовое из потока загрузки. `Some`, если принят новый мир.
     pub fn poll(&mut self, library: &mut ShapeLibrary) -> Option<Accepted> {
         let mut accepted = None;
@@ -214,6 +229,11 @@ impl Game2d {
         // Снимок старого мира, если он ещё рисуется, удалённые фигуры пропустит.
         self.shapes.release_unused(library);
         let fresh = std::mem::take(&mut self.fresh);
+        if let Some(point) = self.arrive.take().filter(|_| fresh)
+            && !world.arrive(&point)
+        {
+            tracing::warn!("Переход: в уровне нет предмета «{point}», герой на точке появления");
+        }
         if !fresh && let Some(body) = self.world.as_mut().and_then(SceneWorld::player_body) {
             world.set_player_body(body);
         }
@@ -236,6 +256,7 @@ impl Game2d {
 
     fn reject(&mut self, error: String) {
         self.fresh = false;
+        self.arrive = None;
         tracing::warn!("Файл сцены не принят: {error}");
         self.error = Some(error);
     }
@@ -498,6 +519,24 @@ mod tests {
             )
             .expect("мир сразу");
         assert!(accepted.fresh);
+    }
+
+    /// Пр.2: переход на другой уровень ставит героя у названного предмета нового мира.
+    #[test]
+    fn travel_puts_the_hero_at_the_named_thing() {
+        let mut lib = ShapeLibrary::new(0.0005);
+        let mut game = Game2d::new();
+        example(&mut game, &mut lib);
+        let dir = Path::new(crate::EXAMPLE_DIR);
+        let text = std::fs::read_to_string(dir.join("level-cellar.rscene")).unwrap();
+        let accepted = game
+            .travel_to(&text, Some(dir), "дверь во двор", &mut lib)
+            .expect("мир сразу");
+        assert!(accepted.fresh);
+        game.update(0.5, &mut lib);
+        let hero = game.scene().player.as_ref().expect("герой").at;
+        assert!((hero[0] + 2.4).abs() < 0.05, "{hero:?}");
+        assert!(game.scene().travel.is_none(), "стоит в двери — не уходит");
     }
 
     #[test]

@@ -364,6 +364,16 @@ impl Spawner<'_> {
                 current: false,
             });
         }
+        if let Some(x) = &n.exit {
+            self.world.entity_mut(me).insert(super::signals::Exit {
+                half: [x.size.0 * 0.5, x.size.1 * 0.5],
+                to: Arc::new(reyvec_frame::Travel {
+                    level: x.to.trim().to_owned(),
+                    point: x.point.trim().to_owned(),
+                }),
+                inside: None,
+            });
+        }
         if let Some(c) = n.counter {
             self.world.entity_mut(me).insert(Counter::of(c));
         }

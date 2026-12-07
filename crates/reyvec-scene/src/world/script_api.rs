@@ -265,6 +265,13 @@ fn command(world: &mut World, c: SceneCommand) {
                 .requests
                 .push(([at[0] as f32, at[1] as f32], r as f32, m));
         }
+        SceneCommand::Travel { level, point } => {
+            let mut wish = world.resource_mut::<signals::TravelWish>();
+            if wish.0.is_none() {
+                tracing::info!("Скрипт: на уровень «{level}», к «{point}»");
+                wish.0 = Some(Arc::new(reyvec_frame::Travel { level, point }));
+            }
+        }
         SceneCommand::Shake { power, time } => {
             let mut c = world.resource_mut::<Combat>();
             if time > 0.0 && power > 0.0 {

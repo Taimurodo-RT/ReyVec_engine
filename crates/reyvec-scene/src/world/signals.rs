@@ -172,6 +172,20 @@ pub struct Checkpoint {
     pub current: bool,
 }
 
+/// Выход на другой уровень (`exit` в файле, Пр.2): прямоугольник касания и куда ведёт.
+#[derive(Component, Clone, Debug)]
+pub struct Exit {
+    pub(super) half: [f64; 2],
+    pub(super) to: Arc<reyvec_frame::Travel>,
+    /// Был ли герой внутри на прошлом шаге (`None` — ещё не смотрели).
+    pub(super) inside: Option<bool>,
+}
+
+/// Просьба перейти на другой уровень (Пр.2): её ставит выход или скрипт
+/// (`scene.travel`), хозяин видит её в снимке. Одна на мир: первая и остаётся.
+#[derive(Resource, Default)]
+pub struct TravelWish(pub Option<Arc<reyvec_frame::Travel>>);
+
 /// Счётчик-замок (`counter` в файле, 9.11).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Counter {
@@ -265,6 +279,9 @@ pub(super) struct Logic {
     /// До этого времени провода `Enter` молчат (С.7г): герой только что вошёл и стоит в
     /// зоне двери — иначе дверь обратно тут же унесла бы его назад.
     quiet_until: f64,
+    /// Герой пришёл с другого уровня (Пр.2) и на ближайшем шаге встанет у этого предмета:
+    /// место предмета в мире известно только после первого шага.
+    pub(super) arrive: Option<Entity>,
 }
 
 impl Logic {
@@ -469,6 +486,35 @@ pub(super) fn signals(world: &mut World) {
             p.spawn = [(area.min[0] + area.max[0]) * 0.5, area.min[1] + half[1]];
         }
         fired.push((e, Signal::Reached));
+    }
+    if let Some(e) = world.resource_mut::<Logic>().arrive.take() {
+        enter(world, e);
+    }
+    // Выходы на другой уровень (Пр.2): управляемый герой вошёл в прямоугольник —
+    // просьба хозяину. Срабатывает вход, а не стояние: герой, который появился в
+    // выходе (пришёл с другого уровня), не уходит обратно, пока не выйдет и не вернётся.
+    {
+        let mut q = world.query::<&Player>();
+        let hero = q
+            .iter(world)
+            .find(|p| p.controlled)
+            .map(|p| p.body.bounds(&p.tuning));
+        let mut wish = None;
+        let mut q = world.query::<(&mut Exit, &GlobalPlacement)>();
+        for (mut x, g) in q.iter_mut(world) {
+            let inside =
+                !g.hidden && hero.is_some_and(|h| h.overlaps(&area_in(g, [0.0, 0.0], x.half)));
+            if inside && x.inside == Some(false) && wish.is_none() {
+                wish = Some(x.to.clone());
+            }
+            x.inside = Some(inside);
+        }
+        if let Some(to) = wish
+            && world.resource::<TravelWish>().0.is_none()
+        {
+            tracing::info!("Выход: на уровень «{}», к «{}»", to.level, to.point);
+            world.resource_mut::<TravelWish>().0 = Some(to);
+        }
     }
     let bodies: Vec<Aabb> = world
         .resource::<PhysicsRes>()

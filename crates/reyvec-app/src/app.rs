@@ -135,6 +135,8 @@ pub fn run_with(
         own_actions: std::sync::Arc::default(),
         sound_events: reyvec_frame::EventCursor::default(),
         scene_watcher: None,
+        travel: None,
+        travel_done: None,
         scene_file_label: None,
         space_watcher: None,
         space_file_label: None,
@@ -218,6 +220,12 @@ struct App {
     sound_events: reyvec_frame::EventCursor,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
+    /// Идущий переход между уровнями (Пр.2): куда, с какого момента и открыт ли уже
+    /// новый уровень (до него экран темнеет, после — светлеет).
+    travel: Option<(std::sync::Arc<reyvec_frame::Travel>, Instant, bool)>,
+    /// Последняя выполненная просьба перехода: если уровень не открылся, она остаётся в
+    /// старом мире, и повторять её каждый кадр не нужно.
+    travel_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
     scene_file_label: Option<String>,
     /// Слежка за файлом сцены «3D» (7.5) и его путь для панели.
     space_watcher: Option<reyvec_scene::SceneWatcher>,
@@ -707,6 +715,7 @@ impl App {
                 r.set_world_sheet(self.game.sheet());
             }
         }
+        self.travel_step();
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
         };
@@ -1496,9 +1505,60 @@ impl App {
         self.open_scene_file(next);
     }
 
+    /// Переход между уровнями (Пр.2): герой коснулся выхода или скрипт позвал
+    /// `scene.travel` — экран темнеет, открывается новый уровень, герой появляется у
+    /// названного предмета, экран светлеет.
+    fn travel_step(&mut self) {
+        use std::sync::Arc;
+        let Some((wish, since, opened)) = self.travel.clone() else {
+            let Some(wish) = self.game.travel() else {
+                return;
+            };
+            if self
+                .travel_done
+                .as_ref()
+                .is_some_and(|d| Arc::ptr_eq(d, &wish))
+            {
+                return;
+            }
+            self.rui_demo.set_curtain(true);
+            self.travel = Some((wish, Instant::now(), false));
+            return;
+        };
+        if !opened {
+            if since.elapsed() < TRAVEL_FADE {
+                return;
+            }
+            // Путь уровня — от папки проекта; без файла проекта — от папки нынешней сцены.
+            let current = self.scene_watcher.as_ref().map(|w| w.path().to_path_buf());
+            let root = current
+                .as_deref()
+                .and_then(reyvec_files::project::root_of)
+                .or_else(|| {
+                    current
+                        .as_deref()?
+                        .parent()
+                        .map(std::path::Path::to_path_buf)
+                });
+            let next = reyvec_files::path_of(root.as_deref(), &wish.level);
+            tracing::info!("Переход на уровень {}", next.display());
+            self.open_scene_file_at(next, Some(&wish.point));
+            self.travel_done = Some(Arc::clone(&wish));
+            self.travel = Some((wish, Instant::now(), true));
+        } else if since.elapsed() >= TRAVEL_FADE && !self.game.flat.loading() {
+            self.rui_demo.set_curtain(false);
+            self.travel = None;
+        }
+    }
+
     /// Открывает другой файл 2D-сцены: герой встаёт на место из него, за файлом теперь и
     /// следим.
     fn open_scene_file(&mut self, next: std::path::PathBuf) {
+        self.open_scene_file_at(next, None);
+    }
+
+    /// То же; с `point` герой пришёл с другого уровня и появляется у этого предмета.
+    fn open_scene_file_at(&mut self, next: std::path::PathBuf, point: Option<&str>) {
         let text = match std::fs::read_to_string(&next) {
             Ok(t) => t,
             Err(e) => {
@@ -1516,11 +1576,17 @@ impl App {
         }
         if let Some(r) = self.renderer.as_mut() {
             r.set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
-            self.game.switch_scene_file(r, &text);
+            match point {
+                Some(point) => self.game.travel_scene_file(r, &text, point),
+                None => self.game.switch_scene_file(r, &text),
+            }
             r.set_follow(true);
         }
     }
 }
+
+/// Сколько экран темнеет перед новым уровнем и сколько светлеет после (Пр.2).
+const TRAVEL_FADE: std::time::Duration = std::time::Duration::from_millis(280);
 
 /// Файл сцены после `current` в его папке: `*.ron` по алфавиту, после последнего — первый.
 /// Файл сохранения сцены `scene` (9.12): `settings/saves/<имя без .ron>.ron`.

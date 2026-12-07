@@ -97,6 +97,15 @@ impl Project {
     }
 }
 
+/// Папка проекта, в котором лежит файл `file`: ближайшая папка выше него с файлом
+/// [`FILE`]. От неё считаются пути проекта (например, уровень в выходе, Пр.2).
+pub fn root_of(file: &Path) -> Option<PathBuf> {
+    file.ancestors()
+        .skip(1)
+        .find(|dir| dir.join(FILE).is_file())
+        .map(Path::to_path_buf)
+}
+
 /// Разбирает текст `project.ron`.
 pub fn parse(text: &str) -> Result<ProjectFile, String> {
     ron::Options::default()
@@ -224,5 +233,15 @@ mod tests {
         let p = Project::open(&root).unwrap();
         assert_eq!(p.name, "Пример движка");
         assert_eq!(p.first.1, SceneKind::Sheet);
+    }
+
+    #[test]
+    fn root_is_the_nearest_folder_with_a_project_file() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scene = repo.join("scenes/first-room.rscene");
+        let root = root_of(&scene).expect("пример — проект");
+        assert!(root.join(FILE).is_file());
+        assert!(root.join("scenes/first-room.rscene").is_file());
+        assert_eq!(root_of(Path::new("/нет/такого/файла.rscene")), None);
     }
 }

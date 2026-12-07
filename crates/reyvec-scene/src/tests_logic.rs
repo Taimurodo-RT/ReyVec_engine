@@ -778,6 +778,49 @@ fn checkpoint_moves_the_respawn_and_signals_once() {
     assert_eq!(reached, 1);
 }
 
+/// Пр.2: выход срабатывает, когда герой в него вошёл, и ведёт на названный уровень;
+/// герой, который в выходе появился (пришёл с другого уровня), обратно не уходит.
+#[test]
+fn exit_asks_for_another_level_when_the_hero_walks_in() {
+    let text = r##"(name: "старт", at: (-1.2, -0.78), start: true),
+           (name: "дверь", at: (0.6, -0.38),
+            exit: (to: "scenes/next.rscene", point: "вход", size: (0.3, 0.8)))"##;
+    let mut w = scene(text).unwrap();
+    let t = run(&mut w, 0.0, 0.3);
+    assert_eq!(w.travel(), None, "герой далеко");
+    stand(&mut w, 0.6, 1.0);
+    run(&mut w, t, 0.2);
+    let wish = w.travel().expect("вошёл в выход");
+    assert_eq!(
+        (wish.level.as_str(), wish.point.as_str()),
+        ("scenes/next.rscene", "вход")
+    );
+
+    // Пришёл с другого уровня к этой же двери: стоит в выходе, но назад не уходит.
+    let mut w = scene(text).unwrap();
+    assert!(w.arrive("дверь"));
+    assert!(!w.arrive("нет такого"));
+    let t = run(&mut w, 0.0, 0.5);
+    let hero = w.player_body().unwrap().pos;
+    assert!((hero[0] - 0.6).abs() < 0.05, "{hero:?}");
+    assert_eq!(w.travel(), None);
+    // Вышел и вернулся — уходит.
+    stand(&mut w, -1.2, 1.0);
+    let t = run(&mut w, t, 0.2);
+    assert_eq!(w.travel(), None);
+    stand(&mut w, 0.6, 1.0);
+    run(&mut w, t, 0.2);
+    assert!(w.travel().is_some());
+}
+
+#[test]
+fn exit_needs_a_level() {
+    let Err(e) = scene(r##"(name: "дверь", exit: (point: "вход"))"##) else {
+        panic!("выход без уровня принят");
+    };
+    assert!(e.to_string().contains("exit"), "{e}");
+}
+
 #[test]
 fn counter_lock_opens_when_all_plates_are_pressed() {
     let mut w = scene(
@@ -1132,6 +1175,46 @@ fn script_fields_are_saved_and_sleepers_forgotten() {
     };
     assert_eq!(k(&state), Some(1.0));
     assert_eq!(k(&next), Some(2.0), "сон после загрузки забыт");
+}
+
+fn example_level(name: &str) -> SceneWorld {
+    let path = std::path::Path::new(EXAMPLE_DIR).join(name);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SceneFile::parse_in(&text, Some(std::path::Path::new(EXAMPLE_DIR))).unwrap();
+    SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap()
+}
+
+/// Пр.2, уровни примера: герой доходит до двери двора, просьба ведёт в погреб; в погребе
+/// он появляется у двери и стоит на полу, а обратно уходит, только выйдя и войдя снова.
+#[test]
+fn example_levels_lead_to_each_other() {
+    let mut yard = example_level("level-yard.rscene");
+    let t = run(&mut yard, 0.0, 0.5);
+    assert_eq!(yard.travel(), None);
+    walk(&mut yard, t, 2.4, 6.0);
+    let wish = yard.travel().expect("дошёл до двери");
+    // Путь уровня — от папки проекта, а она на уровень выше папки сцен.
+    let root = std::path::Path::new(EXAMPLE_DIR).parent().unwrap();
+    assert!(root.join(&wish.level).is_file(), "{}", wish.level);
+    assert_eq!(wish.level, "scenes/level-cellar.rscene");
+
+    let mut cellar = example_level("level-cellar.rscene");
+    assert!(cellar.arrive(&wish.point), "нет «{}»", wish.point);
+    let t = run(&mut cellar, 0.0, 1.0);
+    let hero = cellar.player_body().unwrap();
+    assert!((hero.pos[0] + 2.4).abs() < 0.05, "{:?}", hero.pos);
+    assert!(
+        hero.pos[1] > -0.75 && hero.pos[1] < -0.5,
+        "на полу: {:?}",
+        hero.pos
+    );
+    assert_eq!(cellar.travel(), None, "стоит в двери — не уходит");
+    let t = walk(&mut cellar, t, -1.5, 3.0);
+    assert_eq!(cellar.travel(), None);
+    walk(&mut cellar, t, -2.4, 3.0);
+    let back = cellar.travel().expect("вошёл снова");
+    assert_eq!(back.level, "scenes/level-yard.rscene");
+    assert!(yard.find(&back.point).is_some());
 }
 
 fn two_heroes() -> SceneWorld {

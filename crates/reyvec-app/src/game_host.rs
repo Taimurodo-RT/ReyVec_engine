@@ -136,6 +136,23 @@ impl GameHost {
         self.load_scene(renderer, text, dir.as_deref(), true);
     }
 
+    /// Другой уровень, на который герой пришёл через выход (Пр.2): в нём он появляется
+    /// у предмета `point` (пусто — на точке появления уровня).
+    pub fn travel_scene_file(&mut self, renderer: &mut WindowRenderer, text: &str, point: &str) {
+        renderer.note_scene_file(text);
+        let dir = renderer.files().scene_dir.clone();
+        let Some(library) = renderer.shapes_mut() else {
+            return;
+        };
+        let accepted = self.flat.travel_to(text, dir.as_deref(), point, library);
+        renderer.accept_world(accepted);
+    }
+
+    /// Герой просит перейти на другой уровень (Пр.2): выход или `scene.travel` скрипта.
+    pub fn travel(&self) -> Option<std::sync::Arc<reyvec_frame::Travel>> {
+        self.flat.scene().travel.clone()
+    }
+
     /// Герой вошёл в дверь на другой лист уровня (С.7г, провод `Enter`): игра переходит
     /// на этот лист. Возвращает файл его сцены — хозяин открывает его как другой файл
     /// ([`Self::switch_scene_file`]) и говорит графике новое место листа

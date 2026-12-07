@@ -121,6 +121,7 @@ impl SceneWorld {
             list: Arc::default(),
         });
         world.init_resource::<Logic>();
+        world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));
@@ -241,6 +242,7 @@ impl SceneWorld {
             wires: Vec::new(),
             path: None,
             checkpoint: None,
+            exit: None,
             start: false,
             counter: None,
             part: None,
@@ -430,6 +432,28 @@ impl SceneWorld {
             place.at = body.pos;
             place.flip = body.facing < 0.0;
         }
+    }
+
+    /// Просьба перейти на другой уровень (Пр.2), если герой коснулся выхода или скрипт
+    /// позвал `scene.travel`.
+    pub fn travel(&self) -> Option<Arc<reyvec_frame::Travel>> {
+        self.world.resource::<signals::TravelWish>().0.clone()
+    }
+
+    /// Герой пришёл с другого уровня (Пр.2): появляется у предмета по имени `point` —
+    /// посередине, а у зоны ногами на её нижнем крае. Нет такого предмета — остаётся на
+    /// точке появления уровня, `false`. Герой встаёт туда на ближайшем шаге мира.
+    pub fn arrive(&mut self, point: &str) -> bool {
+        let mut q = self.world.query::<(Entity, &Name)>();
+        let Some(e) = q
+            .iter(&self.world)
+            .find(|(_, n)| n.as_str() == point)
+            .map(|(e, _)| e)
+        else {
+            return false;
+        };
+        self.world.resource_mut::<signals::Logic>().arrive = Some(e);
+        true
     }
 
     /// Все герои по порядку в файле (9.13б): тело и управляемый ли.

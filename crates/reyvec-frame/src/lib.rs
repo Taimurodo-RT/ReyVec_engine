@@ -33,7 +33,7 @@ pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
     Background, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, PlayerView,
     SOUND_EXTENSIONS, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo, TalkerView,
-    TargetView, WaterInfo, is_sound_file,
+    TargetView, Travel, WaterInfo, is_sound_file,
 };
 pub use stats::PhysicsStats;
 
