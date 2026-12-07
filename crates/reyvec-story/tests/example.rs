@@ -163,3 +163,27 @@ fn chosen_options_are_marked() {
     assert!(ask.choices.last().unwrap().seen);
     assert!(!ask.choices[0].seen);
 }
+
+/// МС.6: реплика, которую игрок уже видел, помечена прочитанной — «пропустить
+/// прочитанное» пролистает её, а новую остановит. Прочитанное сохраняется с игрой.
+#[test]
+fn second_talk_marks_lines_as_read() {
+    let mut s = example();
+    let mut state = s.new_state();
+    let mut talk = s.talk("uchenik.privet").unwrap();
+    let first = line(s.step(&mut talk, &mut state));
+    assert!(!first.read);
+    talk.choose(1, &mut state);
+    let poka = line(s.step(&mut talk, &mut state));
+    assert!(!poka.read);
+    let mut again = s.talk("uchenik.privet").unwrap();
+    assert!(line(s.step(&mut again, &mut state)).read);
+    again.choose(0, &mut state);
+    assert!(
+        !line(s.step(&mut again, &mut state)).read,
+        "«А ты кто?» выбрали впервые — ответ новый"
+    );
+    let saved = s.save(&state).unwrap();
+    let back = s.restore(&saved).unwrap();
+    assert!(back.read.contains(&first.key));
+}

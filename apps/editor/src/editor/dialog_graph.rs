@@ -106,9 +106,10 @@ pub(crate) enum Kind {
     Event,
     Scene,
     End,
+    Ending,
 }
 
-pub(crate) const KINDS: [Kind; 12] = [
+pub(crate) const KINDS: [Kind; 13] = [
     Kind::Line,
     Kind::Generate,
     Kind::Run,
@@ -121,6 +122,7 @@ pub(crate) const KINDS: [Kind; 12] = [
     Kind::Event,
     Kind::Scene,
     Kind::End,
+    Kind::Ending,
 ];
 
 impl Kind {
@@ -137,6 +139,7 @@ impl Kind {
             Node::Set { .. } => Kind::Set,
             Node::Event { .. } => Kind::Event,
             Node::Scene { .. } => Kind::Scene,
+            Node::End { ending, .. } if !ending.is_empty() => Kind::Ending,
             Node::End { .. } => Kind::End,
         }
     }
@@ -155,6 +158,7 @@ impl Kind {
             Kind::Event => "Событие",
             Kind::Scene => "Сцена",
             Kind::End => "Конец",
+            Kind::Ending => "Концовка",
         }
     }
 
@@ -174,6 +178,7 @@ impl Kind {
             Kind::Event => "Сказать игре: начать задание, выдать предмет…",
             Kind::Scene => "Кадр новеллы: фон, кто стоит слева, в центре, справа, музыка",
             Kind::End => "Конец разговора",
+            Kind::Ending => "Одна из концовок истории: игра запомнит, что игрок до неё дошёл",
         }
     }
 
@@ -192,6 +197,7 @@ impl Kind {
             Kind::Event => "zap",
             Kind::Scene => "clapperboard",
             Kind::End => "circle-stop",
+            Kind::Ending => "trophy",
         }
     }
 
@@ -201,7 +207,7 @@ impl Kind {
             Kind::Check | Kind::Random | Kind::Chance | Kind::Jump => GREEN,
             Kind::Set => BLUE,
             Kind::Event | Kind::Scene => PURPLE,
-            Kind::End => GRAY,
+            Kind::End | Kind::Ending => GRAY,
         }
     }
 
@@ -219,6 +225,7 @@ impl Kind {
             Kind::Event => "sobytie",
             Kind::Scene => "scena",
             Kind::End => "konec",
+            Kind::Ending => "koncovka",
         }
     }
 
@@ -308,7 +315,16 @@ impl Kind {
                 args: Vec::new(),
                 next: String::new(),
             },
-            Kind::End => Node::End { id, at },
+            Kind::End => Node::End {
+                id,
+                at,
+                ending: String::new(),
+            },
+            Kind::Ending => Node::End {
+                id,
+                at,
+                ending: "Концовка".into(),
+            },
         }
     }
 }
@@ -1742,8 +1758,17 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
                     }
                 });
         }
-        Node::End { .. } => {
+        Node::End { ending, .. } => {
             ui.label(RichText::new("разговор окончен").color(MUTED));
+            changed |= ui
+                .add(
+                    TextEdit::singleline(ending)
+                        .hint_text("название концовки (пусто — просто конец)")
+                        .desired_width(f32::INFINITY)
+                        .margin(PAD_FIELD),
+                )
+                .on_hover_text("С названием это одна из концовок истории (Сю.25)")
+                .changed();
         }
     }
     changed

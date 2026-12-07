@@ -80,6 +80,11 @@ pub const KEYS: &[Key] = &[
         Kind::Flag,
         "Реплика ждёт игрока: «Далее» или выбор",
     ),
+    key(
+        "story.say.read",
+        Kind::Flag,
+        "Игрок эту реплику уже видел: «пропустить прочитанное» её пролистает",
+    ),
     key("story.skip", Kind::Flag, "Пропуск включён"),
     key("story.auto", Kind::Flag, "Авто включено"),
     key(
@@ -484,6 +489,7 @@ impl Stage {
             text(get(|l| l.settings.voice.as_deref().unwrap_or_default())),
         );
         put("story.say.waiting", Slot::Flag(self.waiting));
+        put("story.say.read", Slot::Flag(line.is_some_and(|l| l.read)));
         let choices = line.map(|l| l.choices.as_slice()).unwrap_or_default();
         put("story.choices", Slot::Count(choices.len()));
         for (i, c) in choices.iter().enumerate() {
@@ -579,6 +585,7 @@ mod tests {
                 })
                 .collect(),
             generated: None,
+            read: false,
         }
     }
 

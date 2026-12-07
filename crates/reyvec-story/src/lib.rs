@@ -22,6 +22,7 @@ pub mod bridge;
 pub mod chapter;
 pub mod check;
 pub mod cond;
+pub mod endings;
 pub mod format;
 pub mod life;
 pub mod memory;
@@ -151,6 +152,10 @@ pub struct State {
     pub time: f64,
     /// Жизнь персонажей (Сю.12): где каждый, с кем говорил, что ещё скажет.
     pub life: BTreeMap<String, life::Life>,
+    /// До каких концовок игрок дошёл (Сю.25): названия из карточек «Конец».
+    pub endings: BTreeSet<String>,
+    /// Какие реплики игрок уже видел (МС.6): ключи реплик, для «пропустить прочитанное».
+    pub read: BTreeSet<String>,
 }
 
 impl Story {
@@ -345,6 +350,8 @@ impl Story {
         state.lang = saved.lang;
         state.seed = saved.seed;
         state.talked = saved.talked;
+        state.endings = saved.endings;
+        state.read = saved.read;
         // Память — только тех, кто ещё есть в сюжете.
         for (npc, m) in saved.memory {
             if self.characters.contains_key(&npc) {

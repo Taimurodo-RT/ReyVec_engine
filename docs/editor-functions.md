@@ -101,6 +101,7 @@
 | Озвучка (Сю.22): реплики со звуком и без, таблица для актёров туда и обратно | `voice_table_out_and_back_in_a_project`, `table_out_and_back`, `existing_file_is_seen_and_suggested_file_is_taken` |
 | Копировать, вставить и повторить карточки схемы (Сю.21): Ctrl+C/V/D, новые имена, стрелки внутри группы — к копиям, отмена | `copied_cards_paste_with_new_names_and_inner_arrows` |
 | Карточка «Сцена» визуальной новеллы (Сю.24): фон, три места, музыка, затемнение; кадр в «Тесте»; текстом туда и обратно | `scene_card_round_trips_and_sets_the_shot`, `scene_shot_reaches_the_keys` |
+| Концовки (Сю.25): карточка «Концовка», таблица «выбор → концовка», счёт пройденных в «Тесте» | `choices_lead_to_endings_and_decisive_ones_are_marked`, `ending_is_remembered_and_goes_through_text`, `jumps_carry_endings_from_other_dialogs`, `endings_view_lists_endings_and_counts_test_runs` |
 | Рамки-группы на схеме (Сю.21): Ctrl+G, подпись, «Убрать рамку», рамка вокруг карточек, в файле диалога | `group_frames_follow_cards_and_survive_the_file` |
 | Глава одним текстом (Сю.33): «текст» у главы на доске — сцены подряд `=== Название [имя]`, правка сразу в диалоги, новая сцена — новый диалог в папке главы, порядок текста — порядок доски | `chapter_text_edits_scenes_and_adds_a_new_one`, `chapter_goes_to_text_and_back_unchanged`, `new_scene_written_in_text_becomes_a_dialog`, `errors_point_to_lines_of_the_whole_chapter` |
 
