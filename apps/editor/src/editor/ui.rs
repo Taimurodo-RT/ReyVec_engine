@@ -852,9 +852,32 @@ impl EditorUi {
         self.screens.backdrop()
     }
 
-    /// Экран игры для окна просмотра «Интерфейса», разложенный под `size` пикселей.
+    /// Экран игры, разложенный под `size` пикселей: в «Интерфейсе» — открытый экран, в
+    /// других вкладках — их показ экрана (МС.5: реплика «Сюжета» «Как в игре»).
     pub(crate) fn ui_layer(&mut self, size: [f32; 2]) -> Option<super::ui_screens::Layer<'_>> {
-        self.screens.layer(size)
+        if self.in_ui_screens() {
+            return self.screens.layer(size);
+        }
+        self.story_ui_layer(size)
+    }
+
+    /// Где рисовать экран игры вне «Интерфейса», точки окна: прямоугольник вкладки,
+    /// которая сейчас показывает экран (кадр «Теста» «Сюжета»); `None` — никто.
+    pub(crate) fn ui_layer_rect(&self) -> Option<Rect> {
+        if self.in_ui_screens() {
+            return None;
+        }
+        self.story_ui_layer_rect()
+    }
+
+    /// Слой «Сюжета» (МС.5). Пока заглушка: «Сюжет» отдаст сюда `StoryUi::ui_layer`.
+    fn story_ui_layer(&mut self, _size: [f32; 2]) -> Option<super::ui_screens::Layer<'_>> {
+        None
+    }
+
+    /// Прямоугольник слоя «Сюжета». Пока заглушка: «Сюжет» отдаст `StoryUi::ui_layer_rect`.
+    fn story_ui_layer_rect(&self) -> Option<Rect> {
+        None
     }
 
     /// Вместо сцены сейчас проводник «Ассетов»: движку незачем рисовать сцену крупно.

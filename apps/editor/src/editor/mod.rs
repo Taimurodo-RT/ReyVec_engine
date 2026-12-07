@@ -1953,16 +1953,21 @@ impl Editor {
         let ppp = out.pixels_per_point;
         // Экран игры в «Интерфейсе» (И.5а) тоже раскладывается под окно просмотра.
         let in_view = self.shape.is_some() || self.ui.in_ui_screens();
-        let view_rect = self.ui.viewport().filter(|_| in_view).map(|r| {
-            let px = |v: f32| (v * ppp).round().max(0.0) as u32;
-            let (x, y) = (px(r.left()), px(r.top()));
-            [
-                x,
-                y,
-                px(r.right()).saturating_sub(x),
-                px(r.bottom()).saturating_sub(y),
-            ]
-        });
+        // Другая вкладка показывает экран игры в своём прямоугольнике (МС.5): движок рисует
+        // его там, сцены за ним не видно.
+        let other_screen = self.ui.ui_layer_rect().filter(|_| self.shape.is_none());
+        let view_rect = other_screen
+            .or(self.ui.viewport().filter(|_| in_view))
+            .map(|r| {
+                let px = |v: f32| (v * ppp).round().max(0.0) as u32;
+                let (x, y) = (px(r.left()), px(r.top()));
+                [
+                    x,
+                    y,
+                    px(r.right()).saturating_sub(x),
+                    px(r.bottom()).saturating_sub(y),
+                ]
+            });
         // Во «Ассетах» сцену закрывает проводник: рисовать её маленькой, чтобы видеокарта
         // не работала зря (кадр сцены всё равно никто не видит).
         let view_rect = view_rect.or(self.ui.scene_hidden().then_some([
@@ -1986,7 +1991,10 @@ impl Editor {
                 .flatten()
         });
         let screen = view_rect
-            .filter(|_| self.ui.in_ui_screens() && renderer.view_rect_supported())
+            .filter(|_| {
+                (self.ui.in_ui_screens() || other_screen.is_some())
+                    && renderer.view_rect_supported()
+            })
             .and_then(|r| self.ui.ui_layer([r[2] as f32, r[3] as f32]));
         let shown = screen.is_some();
         if shown || self.game_ui_shown {
