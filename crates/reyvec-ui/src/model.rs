@@ -671,6 +671,7 @@ pub(crate) const KINDS: &[&str] = &[
 pub(crate) const MODIFIERS: &[&str] = &[
     "class",
     "var",
+    "tone",
     "spacing",
     "padding",
     "margin",
@@ -895,7 +896,15 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     if STATES.contains(&name)
         || matches!(
             name,
-            "class" | "var" | "id" | "drag" | "drop" | "follow" | "role" | crate::piece::MARK
+            "class"
+                | "var"
+                | "tone"
+                | "id"
+                | "drag"
+                | "drop"
+                | "follow"
+                | "role"
+                | crate::piece::MARK
         )
         || BEHAVIOURS.contains(&name)
     {
@@ -1487,6 +1496,13 @@ fn styled<'m>(
 fn own_vars(ctx: &Ctx<'_>, mods: &[&Sourced<'_>]) -> Result<Vars, UiError> {
     let mut set: Vec<(String, Value)> = Vec::new();
     for (m, _) in mods.iter().map(|x| (x.0, &x.1)) {
+        if m.name == "tone" {
+            for (n, v) in tone(m, &ctx.vars, &set)? {
+                set.retain(|(k, _)| *k != n);
+                set.push((n, v));
+            }
+            continue;
+        }
         if m.name != "var" {
             continue;
         }
@@ -1509,6 +1525,64 @@ fn own_vars(ctx: &Ctx<'_>, mods: &[&Sourced<'_>]) -> Result<Vars, UiError> {
         }
     }
     Ok(ctx.vars.with(set))
+}
+
+/// `.tone(error)` (МЭ.3): внутри блока роли `primary`, `on_primary`, `primary_container`,
+/// `on_primary_container` берутся у роли или своего цвета темы. Чего у своего цвета нет,
+/// считается по его тоновой палитре.
+fn tone(
+    m: &Modifier,
+    vars: &Vars,
+    set: &[(String, Value)],
+) -> Result<Vec<(String, Value)>, UiError> {
+    let get = |n: &str| {
+        set.iter()
+            .rev()
+            .find(|(k, _)| k == n)
+            .map(|(_, v)| v.clone())
+            .or_else(|| vars.get(n).cloned())
+    };
+    let [
+        Arg {
+            name: None,
+            value: Value::Name(x),
+            pos,
+        },
+    ] = &m.args[..]
+    else {
+        return Err(meaning(
+            m.pos,
+            ".tone: роль или свой цвет темы, .tone(error), .tone(secondary), .tone(success)",
+        ));
+    };
+    let Some(Value::Color(base)) = get(x) else {
+        return Err(meaning(
+            *pos,
+            format!(
+                ".tone({x}): в теме нет цвета «{x}». Роли есть у темы с seed: primary, secondary, tertiary, error; свой цвет — строкой темы: {x} = #2E7D32"
+            ),
+        ));
+    };
+    let dark = !matches!(get("scheme"), Some(Value::Name(n)) if n == "light");
+    let made = crate::colors::tone_group(base, dark);
+    let names = [
+        format!("on_{x}"),
+        format!("{x}_container"),
+        format!("on_{x}_container"),
+    ];
+    let mut out = vec![("primary".to_owned(), Value::Color(base))];
+    for ((role, own), made) in ["on_primary", "primary_container", "on_primary_container"]
+        .into_iter()
+        .zip(&names)
+        .zip(made)
+    {
+        let v = match get(own) {
+            Some(v @ Value::Color(_)) => v,
+            _ => Value::Color(made),
+        };
+        out.push((role.to_owned(), v));
+    }
+    Ok(out)
 }
 
 fn record(origins: &mut Vec<(String, String)>, name: &str, from: &str) {
@@ -1670,7 +1744,7 @@ fn run(
     // на момент броска, а не вид блока.
     if matches!(
         m.name.as_str(),
-        "follow" | "drag" | "drop" | "role" | crate::piece::MARK
+        "follow" | "drag" | "drop" | "role" | "tone" | crate::piece::MARK
     ) || BEHAVIOURS.contains(&m.name.as_str())
     {
         if origins {
@@ -1881,7 +1955,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
             }
             n if matches!(
                 n,
-                "var" | "class" | "id" | "drag" | "drop" | "follow" | "role"
+                "var" | "tone" | "class" | "id" | "drag" | "drop" | "follow" | "role"
             ) || BEHAVIOURS.contains(&n) =>
             {
                 return Err(meaning(

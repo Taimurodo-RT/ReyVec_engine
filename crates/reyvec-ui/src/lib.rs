@@ -28,6 +28,7 @@
 //! Единицы: пиксели экрана 1920×1080. На другом окне всё умножается на высоту / 1080,
 //! поэтому экран выглядит одинаково на любом размере.
 
+pub mod colors;
 pub mod data;
 pub mod edit;
 pub mod image;
@@ -1097,6 +1098,26 @@ impl UiScreen {
             typing: None,
         };
         Ok(ui)
+    }
+
+    /// Пары цветов включённой темы, на которых текст читается плохо (МЭ.3): «текст на
+    /// фоне: контраст». Пусто — у темы нет ролей или все пары не меньше 4.5 (WCAG AA).
+    pub fn weak_colors(&self) -> Vec<String> {
+        let Ok(vars) = self.styles.theme_vars(self.styles.active) else {
+            return Vec::new();
+        };
+        colors::weak_pairs(|n| match vars.get(n) {
+            Some(syntax::Value::Color(c)) => Some(*c),
+            _ => None,
+        })
+        .into_iter()
+        .map(|(bg, fg, k)| {
+            format!(
+                "{fg} на {bg}: контраст {k:.1}, нужно не меньше {}",
+                colors::MIN_CONTRAST
+            )
+        })
+        .collect()
     }
 
     /// Первая тема файла (её включает [`Self::parse_with`]).
@@ -4831,6 +4852,103 @@ mod tests {
             panic!("ждали текст")
         };
         assert_eq!(t.size, model::DEFAULT_FONT);
+    }
+
+    /// Цвета темы (МЭ.3): палитра Material видна всегда; тема с `seed` получает роли
+    /// M3 и тоновые палитры; `.tone(…)` подменяет `primary` внутри блока, в том числе
+    /// своим цветом темы; роль, заданная темой, сильнее посчитанной.
+    #[test]
+    fn theme_colors_come_from_one_seed() {
+        let ui = UiScreen::parse("screen S { Rect().size(4).background(var(teal_700)) }").unwrap();
+        assert_eq!(bg(el(&ui, &[0])), [0x00, 0x79, 0x6B]);
+        let theme = r##"
+            theme Seed {
+                seed = var(blue_500)
+                scheme = dark
+                surface = #101010
+                success = #2E7D32
+                style Rect { .background(var(primary)) }
+            }
+        "##;
+        let ui = with_files(
+            r#"head { theme("t") }
+            screen S {
+                Rect().size(4)
+                Rect().size(4).tone(error)
+                Rect().size(4).tone(success)
+                Rect().size(4).background(var(surface))
+                Rect().size(4).tone(success).background(var(on_primary))
+                Rect().size(4).background(var(primary_80))
+            }"#,
+            &[("t", theme)],
+        )
+        .unwrap();
+        let ours = colors::scheme_vars(colors::SchemeOf {
+            seed: [0x21, 0x96, 0xF3, 255],
+            dark: true,
+            variant: material_colors::dynamic_color::Variant::TonalSpot,
+            contrast: 0.0,
+        });
+        let role = |n: &str| match ours.iter().find(|(k, _)| k == n) {
+            Some((_, syntax::Value::Color([r, g, b, _]))) => [*r, *g, *b],
+            other => panic!("{n}: {other:?}"),
+        };
+        assert_eq!(bg(el(&ui, &[0])), role("primary"));
+        assert_eq!(bg(el(&ui, &[1])), role("error"), ".tone(error)");
+        assert_eq!(bg(el(&ui, &[2])), [0x2E, 0x7D, 0x32], "свой цвет");
+        assert_eq!(
+            bg(el(&ui, &[3])),
+            [0x10, 0x10, 0x10],
+            "роль из темы сильнее"
+        );
+        let on = colors::tone_group([0x2E, 0x7D, 0x32, 255], true)[0];
+        assert_eq!(bg(el(&ui, &[4])), [on[0], on[1], on[2]]);
+        assert_eq!(bg(el(&ui, &[5])), role("primary_80"));
+        assert!(
+            ui.weak_colors().is_empty(),
+            "тёмная surface из темы и светлый on_surface схемы читаются: {:?}",
+            ui.weak_colors()
+        );
+        let grey = with_files(
+            r#"head { theme("t") } screen S { }"#,
+            &[(
+                "t",
+                "theme G { seed = #2196F3 scheme = light on_primary = var(primary_50) }",
+            )],
+        )
+        .unwrap();
+        let weak = grey.weak_colors();
+        assert!(
+            weak.len() == 1 && weak[0].starts_with("on_primary на primary: контраст"),
+            "{weak:?}"
+        );
+        let e = |t: &str, src: &str| {
+            with_files(src, &[("t", t)])
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        };
+        assert!(
+            e(
+                "theme A { seed = #F5A54A scheme = dusk }",
+                r#"head { theme("t") } screen S { }"#
+            )
+            .contains("dark или light")
+        );
+        assert!(
+            e(
+                "theme A { seed = 5 }",
+                r#"head { theme("t") } screen S { }"#
+            )
+            .contains("seed")
+        );
+        assert!(
+            e(
+                "theme A { accent = #FF0000 }",
+                r#"head { theme("t") } screen S { Rect().tone(warn) }"#
+            )
+            .contains("нет цвета «warn»")
+        );
     }
 
     /// Переменные по умолчанию `vars { }` (раунд 6): файл стилей несёт свои цвета и

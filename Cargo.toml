@@ -75,6 +75,7 @@ gilrs = "0.11"
 gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
 raw-window-handle = "0.6"
 thiserror = "2"
+material-colors = { version = "0.5", default-features = false, features = ["std"] }
 # Раскладка интерфейса игры (решение 0022): flexbox и сетка, как в вебе. Версия закреплена:
 # библиотека быстро меняет API, обновлять осознанно.
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }

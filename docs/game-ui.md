@@ -522,6 +522,29 @@ Stack { Bar(settings.volume) }.slide($settings.volume, from: 0, to: 1, step: 0.0
   Модификатор на самом блоке сильнее стиля: `Rect().class(mark).background(…)` перекроет `.checked` из стиля.
 - Состояние можно писать в `.when`: `.when(hover, input: mouse) { … }` — все части через запятую.
 
+### Цвета темы (МЭ.3, 2026-12-07)
+
+Три яруса, как у Material Design 3 (`crates/reyvec-ui/src/colors.rs`):
+
+1. **Палитра** — именованные цвета Material, видны всегда, даже без темы: `var(red_500)`, `var(blue_grey_900)`, `var(teal)` (= `teal_500`), `var(white)`, `var(black)`. Оттенки: red, pink, purple, deep_purple, indigo, blue, light_blue, cyan, teal, green, light_green, lime, yellow, amber, orange, deep_orange, brown, grey, blue_grey; ступени 50, 100, 200 … 900.
+2. **Роли** — тема задаёт один цвет, остальное считает material-color-utilities (крейт `material-colors`, MIT/Apache-2.0):
+   ```
+   theme Mine {
+       seed = var(orange_500)   // или #F5A54A
+       scheme = dark            // dark (по умолчанию) или light
+       variant = tonal_spot     // vibrant, expressive, fidelity, content, neutral, monochrome, rainbow, fruit_salad
+       contrast = 0             // от -1 до 1
+       surface = #101010        // любую роль можно задать самому — она сильнее посчитанной
+       success = #2E7D32        // свой цвет для .tone(success)
+   }
+   ```
+   Роли: `primary`, `on_primary`, `primary_container`, `on_primary_container`, то же для `secondary`, `tertiary`, `error`; `surface`, `surface_dim`, `surface_bright`, `surface_container_lowest` … `_highest`, `on_surface`, `on_surface_variant`, `outline`, `outline_variant`, `inverse_surface`, `inverse_on_surface`, `inverse_primary`, `shadow`, `scrim`, `*_fixed`. Тоновые палитры: `primary_0` … `primary_100` (тоны 0, 10, 20 … 90, 95, 99, 100), так же `secondary_*`, `tertiary_*`, `neutral_*`, `neutral_variant_*`, `error_*`.
+3. **Переменные элемента** — стили берут роли: `style Button { .background(var(primary)) .color(var(on_primary)) }`.
+
+- `.tone(error)` у блока: внутри него `primary`, `on_primary`, `primary_container`, `on_primary_container` берутся у `error`. Годится и свой цвет темы (`.tone(success)`): недостающие `on_success`, `success_container`, `on_success_container` считаются по его тоновой палитре.
+- `UiScreen::weak_colors()` — пары «текст на фоне» включённой темы с контрастом ниже 4.5 (WCAG AA); в редакторе появится в МЭ.7.
+- Системные темы forge и light переходят на роли в МЭ.4.
+
 ### Элементы библиотеки `piece` (Б.1, 2026-12-07)
 
 Системная библиотека интерфейса (документ https://claude.ai/artifact/9ZqYjxazbTszqJmZiUZHga, утверждён Романом 2026-12-07) строится из элементов `.rui` с параметрами:
