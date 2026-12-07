@@ -26,10 +26,6 @@ pub(crate) enum Tab {
     /// Отладчик экрана: кнопки без действия, тексты, что не влезли, и другие
     /// проблемы открытого экрана (И.11г).
     UiDebug,
-    /// Скрипты папки сцены и у каких предметов они стоят (Л.5).
-    Scripts,
-    /// Текст открытого скрипта: редактор кода Luau (Л.5).
-    ScriptText,
     /// Свои действия сцены и клавиши встроенных (Л.6).
     Controls,
     /// Инструмент, который ещё не сделан: название и что в нём будет.
@@ -52,8 +48,6 @@ impl Tab {
             Tab::UiProps => "Стиль",
             Tab::UiLogic => "Логика",
             Tab::UiDebug => "Отладчик экрана",
-            Tab::Scripts => "Скрипты",
-            Tab::ScriptText => "Текст скрипта",
             Tab::Controls => "Управление",
             Tab::Soon { title, .. } => title,
         }
@@ -150,8 +144,10 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
     },
     Workspace {
         name: LOGIC_WORKSPACE,
-        hint: "Поведение: скрипты, физика, управление",
-        left: &[Tab::Hierarchy, Tab::Scripts],
+        // Страница «Уровень» (ЛК.1); «Поведения» и «Журнал игры» рисуются на всё место
+        // (`logic_ui/pages.rs`).
+        hint: "Поведение: провода, детали, поведения предметов, управление",
+        left: &[Tab::Hierarchy],
         right: &[
             Tab::Inspector,
             soon(
@@ -159,7 +155,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
                 "Тело, коллайдер и сочленения выбранного предмета (Rapier).",
             ),
         ],
-        bottom: &[Tab::Controls, Tab::ScriptText, Tab::Console],
+        bottom: &[Tab::Controls, Tab::Console],
     },
     Workspace {
         name: "Интерфейс",
