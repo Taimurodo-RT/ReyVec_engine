@@ -95,6 +95,17 @@ pub struct HeroCarry {
     pub controlled: bool,
 }
 
+/// Полный путь файла музыки `name` (путь от папки сцены); пустое имя — музыки нет.
+pub(super) fn music_path(dir: Option<&std::path::Path>, name: &str) -> Option<Arc<str>> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| {
+        reyvec_files::path_of(dir, name)
+            .to_string_lossy()
+            .into_owned()
+            .into()
+    })
+}
+
 /// Мир сцены: сущности из файла и расписание систем.
 pub struct SceneWorld {
     world: World,
@@ -135,6 +146,11 @@ impl SceneWorld {
             dir: file.dir.clone(),
             list: Arc::default(),
         });
+        world.insert_resource(Music(
+            file.music
+                .as_deref()
+                .and_then(|m| music_path(file.dir.as_deref(), m)),
+        ));
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::Mail>();

@@ -149,6 +149,11 @@ pub struct SceneFile {
     /// Слои векторных фигур снизу вверх (способ 5.1; слой — это предмет без места).
     #[serde(default)]
     pub layers: Vec<LayerDesc>,
+    /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
+    /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
+    /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
+    #[serde(default)]
+    pub music: Option<String>,
     /// Слои столкновений (9.6а): кто с кем не сталкивается.
     #[serde(default)]
     pub collision: Vec<CollisionLayer>,

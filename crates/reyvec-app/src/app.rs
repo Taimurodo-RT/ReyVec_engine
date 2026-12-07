@@ -864,6 +864,12 @@ impl App {
         let camera = renderer.camera();
         let aspect = f64::from(size.width) / f64::from(size.height.max(1));
         let events = self.sound_events.fresh(&self.game.flat.scene().events);
+        // Музыка уровня (Зв.3): файл из сцены с героем; в других сценах — встроенная.
+        let music = (renderer.scene() == DemoScene::File)
+            .then(|| self.game.flat.scene().music.clone())
+            .flatten();
+        self.audio
+            .set_music_file(music.as_deref().map(std::path::Path::new));
         let sound_files = renderer.file_sounds();
         for (_, _, event) in events {
             self.game_ui.on_event(&event);

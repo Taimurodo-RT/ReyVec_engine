@@ -6,6 +6,7 @@
     version: 1,
     background: Lab,
     ambient: "#2a2c36",
+    music: "sounds/cellar.ogg",
     lights: [
         Point(at: (0.5, 0.4), color: "#ffb060", power: 1.4, reach: 3.0, size: 0.05),
     ],
