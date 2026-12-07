@@ -711,6 +711,12 @@ impl StoryUi {
         }
         if let Some(dir) = &self.dir {
             out.extend(mood_problems(&self.story, dir));
+            let root = dir.parent().unwrap_or(dir);
+            let shelf = super::project_files::shelf_root();
+            out.extend(role_problems(
+                &self.story,
+                &screen_roles_in(root, shelf.as_deref()),
+            ));
         }
         out
     }
@@ -3021,6 +3027,80 @@ fn file_of(s: &Story, item: &Item) -> String {
         })
 }
 
+/// Роли экранов проекта (`ui/**/*.rui`) и полки движка (`ui/*.rui`), МС.5: какие
+/// `.role(…)` кто-то объявил. Экран с ошибкой пропускается — о нём скажет «Интерфейс».
+fn screen_roles_in(root: &Path, shelf: Option<&Path>) -> std::collections::BTreeSet<String> {
+    fn walk(dir: &Path, depth: usize, out: &mut std::collections::BTreeSet<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                let hidden = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'));
+                if depth < 4 && !hidden {
+                    walk(&path, depth + 1, out);
+                }
+            } else if path.extension().is_some_and(|x| x == "rui")
+                && let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(roles) = reyvec_ui::screen_roles(&text)
+            {
+                out.extend(roles.into_iter().map(|(_, role)| role));
+            }
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    walk(&root.join("ui"), 0, &mut out);
+    if let Some(shelf) = shelf {
+        walk(&shelf.join("ui"), 0, &mut out);
+    }
+    out
+}
+
+/// Свой экран реплики (МС.5), которого не объявил ни один экран: реплика уйдёт в окно
+/// разговора. Проверяются только свои роли (`phone`); стандартные есть на полке движка.
+fn role_problems(s: &Story, roles: &std::collections::BTreeSet<String>) -> Vec<Problem> {
+    let mut out = Vec::new();
+    let mut check = |settings: &reyvec_story::LineSettings, file: &str, place: &str| {
+        let Some(screen) = settings.screen.as_deref().map(str::trim) else {
+            return;
+        };
+        if screen.is_empty() || reyvec_story::bridge::screen_problem(screen).is_some() {
+            return;
+        }
+        let own = matches!(
+            reyvec_story::bridge::Role::parse(screen),
+            reyvec_story::bridge::Role::Own(_)
+        );
+        if own && !roles.contains(screen) {
+            out.push(Problem::warning(
+                file,
+                place,
+                format!(
+                    "свой экран «{screen}»: ни один экран не объявил .role({screen}) — реплика \
+                     покажется в окне разговора"
+                ),
+            ));
+        }
+    };
+    for c in s.characters.values() {
+        check(&c.lines, &file_of(s, &Item::Character(c.id.clone())), "");
+    }
+    for d in s.dialogs.values() {
+        let file = file_of(s, &Item::Dialog(d.id.clone()));
+        check(&d.lines, &file, "");
+        for n in &d.nodes {
+            if let Node::Line { id, settings, .. } | Node::Generate { id, settings, .. } = n {
+                check(settings, &file, id);
+            }
+        }
+    }
+    out
+}
+
 /// Настроения без картинки (Сю.17): реплика просит «zloy», а у персонажа есть картинки,
 /// но не эта. У персонажа совсем без картинок портрет рисуется буквами — это не ошибка.
 fn mood_problems(s: &Story, dir: &Path) -> Vec<Problem> {
@@ -4044,6 +4124,34 @@ mod tests {
             .map(|p| (p.file.as_str(), p.place.as_str()))
             .collect();
         assert!(smart.is_empty(), "{:#?}", ui.problems);
+    }
+
+    /// МС.5: свой экран реплики, которого не объявил ни один экран `.rui`, —
+    /// предупреждение; объявили `.role(phone)` в `ui/` проекта — тихо.
+    #[test]
+    fn own_screen_needs_a_screen_with_that_role() {
+        let tmp = std::env::temp_dir().join(format!("reyvec-story-roles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("ui/telefon")).unwrap();
+        let (mut s, _) = Story::from_texts(reyvec_story::EXAMPLE);
+        let d = s.dialogs.get_mut("kuznec.privet").unwrap();
+        d.lines.screen = Some("phone".into());
+        let warned = |s: &Story, tmp: &Path| {
+            role_problems(s, &screen_roles_in(tmp, None))
+                .iter()
+                .any(|p| p.warning && p.text.contains(".role(phone)"))
+        };
+        assert!(warned(&s, &tmp));
+        std::fs::write(
+            tmp.join("ui/telefon/ekran.rui"),
+            "screen Phone { Text(story.say.text) }.role(phone)\n",
+        )
+        .unwrap();
+        assert!(!warned(&s, &tmp));
+        // Стандартные роли не проверяются: их даёт полка движка.
+        s.dialogs.get_mut("kuznec.privet").unwrap().lines.screen = Some("bubble".into());
+        assert!(role_problems(&s, &Default::default()).is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
