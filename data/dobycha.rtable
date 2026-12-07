@@ -1,0 +1,27 @@
+// Пример «Данных» (Д.12): добыча врагов — несколько ссылок, шанс в процентах и
+// диапазон «от–до». Скрипт читает: data.dobycha.volk.vsegda[1] == "ruda",
+// data.dobycha.volk.spisok[1].shans == 60, data.dobycha.volk.spisok[1].skolko.max == 3.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Добыча",
+    note: "Что выпадает из врага: всегда и с шансом.",
+    columns: [
+        (id: "name", title: "Враг", kind: Text, required: true),
+        (id: "vsegda", title: "Выпадает всегда", kind: Refs("predmety")),
+        (id: "spisok", title: "С шансом", kind: List([
+            (id: "chto", title: "Что", kind: Ref("predmety")),
+            (id: "shans", title: "Шанс", kind: Chance),
+            (id: "skolko", title: "Сколько", kind: Range(min: 1)),
+        ])),
+    ],
+    rows: [
+        (id: "volk", values: {"name": "Волк", "vsegda": "ruda", "spisok": [
+            {"chto": "muka", "shans": 60, "skolko": "1..3"},
+            {"chto": "nozh", "shans": 10, "skolko": "1..1"},
+        ]}),
+        (id: "razboinik", values: {"name": "Разбойник", "vsegda": "nozh, muka", "spisok": [
+            {"chto": "mech", "shans": 5, "skolko": "1..1"},
+        ]}),
+    ],
+)

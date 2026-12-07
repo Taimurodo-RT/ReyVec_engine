@@ -85,6 +85,20 @@ pub enum Kind {
     Story(StoryKind),
     /// Вложенный список строк со своими столбцами (состав рецепта).
     List(Vec<Column>),
+    /// Несколько строк другой таблицы (Д.12): в файле — имена через запятую,
+    /// `"mech, luk"`; скрипт получает массив имён.
+    Refs(String),
+    /// Шанс в процентах, от 0 до 100 (Д.12). Если во вложенном списке сумма шансов
+    /// больше 100 — предупреждение.
+    Chance,
+    /// Диапазон чисел «от–до» (Д.12): в файле — текст `3..7`; скрипт получает
+    /// `{ min = 3, max = 7 }`.
+    Range {
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
+    },
 }
 
 /// Что именно из сюжета.
@@ -111,13 +125,16 @@ impl Kind {
             Kind::Code => "условие Luau",
             Kind::Story(_) => "имя из сюжета",
             Kind::List(_) => "вложенный список",
+            Kind::Refs(_) => "несколько ссылок",
+            Kind::Chance => "шанс, %",
+            Kind::Range { .. } => "диапазон от–до",
         }
     }
 
     /// Пустое значение этого вида.
     pub fn empty(&self) -> Value {
         match self {
-            Kind::Int { .. } | Kind::Float { .. } => Value::Number(0.0),
+            Kind::Int { .. } | Kind::Float { .. } | Kind::Chance => Value::Number(0.0),
             Kind::Bool => Value::Bool(false),
             Kind::List(_) => Value::List(Vec::new()),
             _ => Value::Text(String::new()),
@@ -426,7 +443,7 @@ impl Data {
                 out.push(Problem::error(file, &at, "два столбца с одним именем"));
             }
             match &c.kind {
-                Kind::Ref(t) if !self.tables.contains_key(t) => {
+                Kind::Ref(t) | Kind::Refs(t) if !self.tables.contains_key(t) => {
                     out.push(Problem::error(file, &at, format!("нет таблицы «{t}»")));
                 }
                 Kind::Choice(list) if list.is_empty() => {
@@ -473,6 +490,19 @@ impl Data {
                 for (i, item) in items.iter().enumerate() {
                     self.check_values(file, &format!("{at}.{}", i + 1), inner, item, out);
                 }
+                for ch in inner.iter().filter(|ch| ch.kind == Kind::Chance) {
+                    let sum: f64 = items
+                        .iter()
+                        .filter_map(|item| item.get(&ch.id).and_then(Value::as_number))
+                        .sum();
+                    if sum > 100.0 + 1e-9 {
+                        out.push(Problem::warning(
+                            file,
+                            &join(&at, &ch.id),
+                            format!("сумма шансов {sum} % больше 100"),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -497,7 +527,12 @@ impl Data {
                 }
             }
             (Kind::Float { min, max }, Value::Number(n)) => range(*n, min, max),
-            (Kind::Int { .. } | Kind::Float { .. }, _) => Some("здесь нужно число".into()),
+            (Kind::Chance, Value::Number(n)) => {
+                (!(0.0..=100.0).contains(n)).then(|| format!("шанс {n} %: нужно от 0 до 100"))
+            }
+            (Kind::Int { .. } | Kind::Float { .. } | Kind::Chance, _) => {
+                Some("здесь нужно число".into())
+            }
             (Kind::Bool, Value::Bool(_)) => None,
             (Kind::Bool, _) => Some("здесь нужно да или нет".into()),
             (Kind::List(_), Value::List(_)) => None,
@@ -511,6 +546,20 @@ impl Data {
                         Some(format!("в таблице «{table}» нет строки «{t}»"))
                     }
                     _ => None,
+                },
+                Kind::Refs(table) => match self.tables.get(table) {
+                    Some(tt) => split_refs(t)
+                        .into_iter()
+                        .find(|id| tt.row(id).is_none())
+                        .map(|id| format!("в таблице «{table}» нет строки «{id}»")),
+                    None => None,
+                },
+                Kind::Range { min, max } if !t.trim().is_empty() => match parse_range(t) {
+                    None => Some(format!(
+                        "«{t}» — не диапазон, нужно «от..до», например 3..7"
+                    )),
+                    Some((a, b)) if a > b => Some(format!("начало {a} больше конца {b}")),
+                    Some((a, b)) => range(a, min, max).or_else(|| range(b, min, max)),
                 },
                 Kind::Color if !t.is_empty() && !is_color(t) => {
                     Some(format!("«{t}» — не цвет, нужно #RRGGBB"))
@@ -553,6 +602,9 @@ fn collect_refs(
     for c in cols {
         match (&c.kind, values.get(&c.id)) {
             (Kind::Ref(t), Some(Value::Text(v))) if t == table && v == row => found(place, &c.id),
+            (Kind::Refs(t), Some(Value::Text(v))) if t == table && split_refs(v).contains(&row) => {
+                found(place, &c.id)
+            }
             (Kind::List(inner), Some(Value::List(items))) => {
                 for item in items {
                     collect_refs(inner, item, table, row, place, found);
@@ -561,6 +613,44 @@ fn collect_refs(
             _ => {}
         }
     }
+}
+
+/// Имена из ячейки «несколько ссылок»: через запятую, пустые пропускаются.
+pub fn split_refs(text: &str) -> Vec<&str> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Имена для ячейки «несколько ссылок»: `a, b, c`.
+pub fn join_refs<S: AsRef<str>>(ids: &[S]) -> String {
+    ids.iter()
+        .map(|s| s.as_ref())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Диапазон из текста: `3..7`, `3-7`, `3–7` или одно число `5` (это `5..5`).
+pub fn parse_range(text: &str) -> Option<(f64, f64)> {
+    let t = text.trim();
+    let num = |s: &str| s.trim().replace(',', ".").parse::<f64>().ok();
+    if let Some(n) = num(t) {
+        return Some((n, n));
+    }
+    for sep in ["..", "–", "—"] {
+        if let Some((a, b)) = t.split_once(sep) {
+            return Some((num(a)?, num(b)?));
+        }
+    }
+    // Дефис: первый после начала, чтобы «-3-5» читалось как от −3 до 5.
+    let at = t.char_indices().skip(1).find(|(_, c)| *c == '-')?.0;
+    Some((num(&t[..at])?, num(&t[at + 1..])?))
+}
+
+/// Текст диапазона для файла: `3..7`.
+pub fn format_range(from: f64, to: f64) -> String {
+    format!("{from}..{to}")
 }
 
 fn join(a: &str, b: &str) -> String {
@@ -583,6 +673,10 @@ pub const EXAMPLE: &[(&str, &str)] = &[
         include_str!("../../../data/predmety.rtable"),
     ),
     (
+        "dobycha.rtable",
+        include_str!("../../../data/dobycha.rtable"),
+    ),
+    (
         "bloki/harakteristiki.rtable",
         include_str!("../../../data/bloki/harakteristiki.rtable"),
     ),
@@ -603,11 +697,97 @@ mod tests {
         let eda = &d.tables["eda"];
         let yabloko = eda.row("yabloko").expect("яблоко");
         assert_eq!(yabloko.values["lechit"], Value::Number(10.0));
-        // На «муку» ссылается состав пирога.
+        // На «муку» ссылается состав пирога (и добыча, Д.12).
         assert_eq!(
             d.refs_to("predmety", "muka"),
-            vec![("eda".into(), "pirog".into(), "chto".into())]
+            vec![
+                ("dobycha".into(), "volk".into(), "chto".into()),
+                ("dobycha".into(), "razboinik".into(), "vsegda".into()),
+                ("eda".into(), "pirog".into(), "chto".into()),
+            ]
         );
+    }
+
+    #[test]
+    fn refs_chance_and_range_kinds() {
+        let (d, problems) = Data::from_texts(EXAMPLE);
+        assert!(problems.is_empty(), "{problems:#?}");
+        // «Несколько ссылок»: каждая строка видна в «Где используется».
+        let refs = d.refs_to("predmety", "muka");
+        assert!(refs.contains(&("dobycha".into(), "razboinik".into(), "vsegda".into())));
+        assert!(refs.contains(&("dobycha".into(), "volk".into(), "chto".into())));
+        let refs = Kind::Refs("predmety".into());
+        assert_eq!(
+            d.value_problem(&refs, &Value::Text("nozh,  muka".into())),
+            None
+        );
+        assert_eq!(
+            d.value_problem(&refs, &Value::Text("nozh, luk".into()))
+                .as_deref(),
+            Some("в таблице «predmety» нет строки «luk»")
+        );
+        assert_eq!(split_refs(" a, ,b "), ["a", "b"]);
+        assert_eq!(join_refs(&["a", "b"]), "a, b");
+        // Шанс: от 0 до 100.
+        assert!(
+            d.value_problem(&Kind::Chance, &Value::Number(100.0))
+                .is_none()
+        );
+        assert!(
+            d.value_problem(&Kind::Chance, &Value::Number(120.0))
+                .is_some()
+        );
+        assert!(
+            d.value_problem(&Kind::Chance, &Value::Text("x".into()))
+                .is_some()
+        );
+        // Диапазон: разные записи, порядок, пределы.
+        assert_eq!(parse_range("3..7"), Some((3.0, 7.0)));
+        assert_eq!(parse_range("3 – 7"), Some((3.0, 7.0)));
+        assert_eq!(parse_range("-3-5"), Some((-3.0, 5.0)));
+        assert_eq!(parse_range("2,5"), Some((2.5, 2.5)));
+        assert_eq!(parse_range("много"), None);
+        assert_eq!(format_range(1.0, 2.5), "1..2.5");
+        let range = Kind::Range {
+            min: Some(1.0),
+            max: None,
+        };
+        assert!(
+            d.value_problem(&range, &Value::Text("1..3".into()))
+                .is_none()
+        );
+        assert!(
+            d.value_problem(&range, &Value::Text("3..1".into()))
+                .is_some()
+        );
+        assert!(
+            d.value_problem(&range, &Value::Text("0..1".into()))
+                .is_some()
+        );
+        assert!(
+            d.value_problem(&range, &Value::Text("от и до".into()))
+                .is_some()
+        );
+        assert!(
+            d.value_problem(&range, &Value::Text(String::new()))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn chance_sum_over_100_in_a_list_is_a_warning() {
+        let (mut d, _) = Data::from_texts(EXAMPLE);
+        let t = d.tables.get_mut("dobycha").unwrap();
+        let volk = t.rows.iter_mut().find(|r| r.id == "volk").unwrap();
+        let Some(Value::List(items)) = volk.values.get_mut("spisok") else {
+            panic!("список");
+        };
+        items[1].insert("shans".into(), Value::Number(50.0));
+        let p: Vec<Problem> = d.check();
+        assert_eq!(p.len(), 1, "{p:#?}");
+        assert!(p[0].warning);
+        assert_eq!(p[0].place, "volk.spisok.shans");
+        assert!(p[0].text.contains("110"), "{}", p[0].text);
     }
 
     #[test]
