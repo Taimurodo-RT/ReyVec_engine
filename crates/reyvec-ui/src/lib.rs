@@ -2100,11 +2100,19 @@ impl UiScreen {
             .as_ref()
             .filter(|t| t.screen == self.current)
             .map(|t| t.path.clone());
+        // Тянут ползунок или несут блок с `.drag` (МЭ.2).
+        let dragged = self.drag.clone().or_else(|| {
+            self.carry
+                .as_ref()
+                .filter(|c| c.moving)
+                .map(|c| c.path.clone())
+        });
         for (path, bit) in [
             (&self.hover, model::HOVER),
             (&self.pressed, model::PRESSED),
             (&self.focus, model::FOCUS),
             (&typing, model::FOCUS),
+            (&dragged, model::DRAGGED),
         ] {
             if let Some(path) = path {
                 let mut el = &mut screen.root;
@@ -3482,25 +3490,29 @@ fn clip_since(out: &mut UiDraw, q0: usize, t0: usize, s0: usize, clip: [f32; 4])
     );
 }
 
-/// Состояния от мыши и клавиш снимаются; `checked` у блоков с `.toggle` и `.choose`
-/// ставится по данным игры (МЭ.1).
+/// Состояния от мыши и клавиш снимаются; `checked` у блоков с `.toggle` и `selected`
+/// у блоков с `.choose` ставятся по данным игры (МЭ.1, МЭ.2).
 fn clear_dynamic(el: &mut Element, data: &UiData) {
     el.dynamic = 0;
     if let Some(b) = &el.bind {
-        let on = match b.control {
-            model::Control::Toggle if el.kind != Kind::Bar => {
-                matches!(data.get(&b.path), Some(syntax::Value::Name(n)) if n == "true")
+        el.dynamic |= match b.control {
+            model::Control::Toggle
+                if el.kind != Kind::Bar
+                    && matches!(data.get(&b.path), Some(syntax::Value::Name(n)) if n == "true") =>
+            {
+                model::CHECKED
             }
             model::Control::Choose => match (&b.choice, data.get(&b.path)) {
-                (Some(want), Some(now)) => data::compute(want, el.pos, data)
-                    .is_ok_and(|w| data::show(&choice_value(w)) == data::show(now)),
-                _ => false,
+                (Some(want), Some(now))
+                    if data::compute(want, el.pos, data)
+                        .is_ok_and(|w| data::show(&choice_value(w)) == data::show(now)) =>
+                {
+                    model::SELECTED
+                }
+                _ => 0,
             },
-            _ => false,
+            _ => 0,
         };
-        if on {
-            el.dynamic |= model::CHECKED;
-        }
     }
     for c in &mut el.children {
         clear_dynamic(c, data);
@@ -5437,7 +5449,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string();
-        assert!(e.contains(".when: width < 1280"), "{e}");
+        assert!(e.contains("width < 1280"), "{e}");
     }
 
     fn texts() -> Texts {
@@ -6027,6 +6039,54 @@ mod tests {
         assert!(e("screen M { TextField($settings.n, size: 3) }").contains("TextField:"));
     }
 
+    /// Состояния (МЭ.2): состояние поведения ставится корню элемента, части видят его
+    /// через стиль; `selected` у выбора, `dragged` у ползунка, `.when(hover, …)`.
+    #[test]
+    fn states_reach_parts_of_an_element() {
+        let mut ui = UiScreen::parse(
+            r#"piece Check($value) {
+                Row { Rect().size(20, 20).class(mark) }.toggle($value)
+            }
+            style Check { mark { .background(#101010) .checked { .background(#00FF00) } } }
+            screen S {
+                Column(spacing: 20) {
+                    Check($settings.music)
+                    Stack { Bar(settings.v) }.slide($settings.v, from: 0, to: 10)
+                        .size(400, 40).background(#101010)
+                        .dragged { .background(#0000FF) }
+                    Rect().size(40, 40).press().background(#101010)
+                        .when(hover, input: mouse) { .background(#FF0000) }
+                }.align(top_left).padding(0)
+            }"#,
+        )
+        .unwrap();
+        ui.set_flag("settings.music", true);
+        ui.set_number("settings.v", 2.0);
+        let targets = ui.draw([1920.0, 1080.0]).targets.clone();
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert_eq!(
+            bg(el(&ui, &[0, 0, 0])),
+            [0, 255, 0],
+            "часть mark видит checked корня"
+        );
+        let mid = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        // Тянут ползунок: dragged, отпустили — нет.
+        ui.pointer_move(mid(targets[1].rect));
+        ui.pointer_down();
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 1])), [0, 0, 255], "ползунок тянут");
+        ui.pointer_up();
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 1])), [16, 16, 16]);
+        // Наведение через .when.
+        ui.pointer_move(mid(targets[2].rect));
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 2])), [255, 0, 0], ".when(hover)");
+        ui.set_input("gamepad");
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 2])), [16, 16, 16], "input: mouse уже нет");
+    }
+
     /// Поведения (МЭ.1): любой блок нажимается, переключается и выбирается; состояние
     /// `checked` — по данным игры; действия из скобок вызова элемента уходят его корню.
     #[test]
@@ -6034,7 +6094,7 @@ mod tests {
         let mut ui = UiScreen::parse(
             r#"piece Choice(label, $value, is) {
                 Row { Text(label) }.choose($value, is).padding(8).background(#101010)
-                    .checked { .background(#FF0000) }
+                    .selected { .background(#FF0000) }
             }
             piece Press(label) { Row { Text(label) }.press() }
             screen S {

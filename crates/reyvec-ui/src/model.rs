@@ -353,7 +353,7 @@ pub struct Element {
     /// `.id(имя)`: как блок назван в событиях нажатия.
     pub id: Option<String>,
     /// Сейчас: наведена мышь, нажат, выбран клавиатурой ([`HOVER`], [`PRESSED`], [`FOCUS`]).
-    pub dynamic: u8,
+    pub dynamic: u16,
     /// Что делает кнопка при нажатии, по порядку.
     pub actions: Vec<Action>,
     /// У `Slider` и `Toggle`: куда в данных игры они смотрят и пишут (`$settings.…`).
@@ -593,11 +593,16 @@ pub enum Step {
 }
 
 /// Состояния блока (биты).
-pub const HOVER: u8 = 1;
-pub const PRESSED: u8 = 2;
-pub const FOCUS: u8 = 4;
-pub const DISABLED: u8 = 8;
-pub const CHECKED: u8 = 16;
+pub const HOVER: u16 = 1;
+pub const PRESSED: u16 = 2;
+pub const FOCUS: u16 = 4;
+pub const DISABLED: u16 = 8;
+/// Включён: `.toggle`, `Toggle`, `.checked()`.
+pub const CHECKED: u16 = 16;
+/// Выбран из группы: `.choose` (МЭ.2).
+pub const SELECTED: u16 = 32;
+/// Тянется мышью: ползунок или блок с `.drag` в пути (МЭ.2).
+pub const DRAGGED: u16 = 64;
 
 /// Экран: корень — `Stack` на весь экран.
 #[derive(Clone, Debug, PartialEq)]
@@ -708,6 +713,8 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "focus",
     "disabled",
     "checked",
+    "selected",
+    "dragged",
     "first",
     "last",
     "odd",
@@ -718,8 +725,8 @@ pub(crate) const MODIFIERS: &[&str] = &[
 /// Модификаторы состояний и места среди соседей: `.hover { ... }` действует, только когда
 /// условие выполнено.
 const STATES: &[&str] = &[
-    "hover", "pressed", "focus", "disabled", "checked", "first", "last", "odd", "even", "nth",
-    "when",
+    "hover", "pressed", "focus", "disabled", "checked", "selected", "dragged", "first", "last",
+    "odd", "even", "nth", "when",
 ];
 /// Размер текста без `.font`.
 pub const DEFAULT_FONT: f32 = 24.0;
@@ -1402,7 +1409,7 @@ struct Ctx<'a> {
     font: f32,
     color: Color,
     /// Постоянные состояния предков (`.disabled()`, `.checked()`).
-    states: u8,
+    states: u16,
     ancestors: Vec<Info>,
 }
 
@@ -1511,15 +1518,17 @@ fn record(origins: &mut Vec<(String, String)>, name: &str, from: &str) {
 
 /// Выполнено ли условие состояния `m` (`.hover`, `.nth(3)`, …) у блока `el` при
 /// состояниях `states`.
-fn state_on(m: &Modifier, el: &Element, states: u8, env: &Env) -> Result<bool, UiError> {
+fn state_on(m: &Modifier, el: &Element, states: u16, env: &Env) -> Result<bool, UiError> {
     let n = el.index + 1;
     Ok(match m.name.as_str() {
-        "when" => when(m, env)?,
+        "when" => when(m, states, env)?,
         "hover" => states & HOVER != 0,
         "pressed" => states & PRESSED != 0,
         "focus" => states & FOCUS != 0,
         "disabled" => states & DISABLED != 0,
         "checked" => states & CHECKED != 0,
+        "selected" => states & SELECTED != 0,
+        "dragged" => states & DRAGGED != 0,
         "first" => el.index == 0,
         "last" => n == el.siblings,
         "odd" => !n.is_multiple_of(2),
@@ -1534,6 +1543,20 @@ fn state_on(m: &Modifier, el: &Element, states: u8, env: &Env) -> Result<bool, U
             }
         },
         _ => false,
+    })
+}
+
+/// Бит состояния взаимодействия по имени: для `.when(hover, …)`.
+fn state_bit(name: &str) -> Option<u16> {
+    Some(match name {
+        "hover" => HOVER,
+        "pressed" => PRESSED,
+        "focus" => FOCUS,
+        "disabled" => DISABLED,
+        "checked" => CHECKED,
+        "selected" => SELECTED,
+        "dragged" => DRAGGED,
+        _ => return None,
     })
 }
 
@@ -1564,11 +1587,11 @@ impl Default for Env {
 }
 
 /// Условие `.when(width < 1280, lang: en)`: все части должны выполняться.
-fn when(m: &Modifier, env: &Env) -> Result<bool, UiError> {
+fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
     let bad = |pos| {
         meaning(
             pos,
-            ".when: width < 1280, height >= 900, lang: en, input: gamepad, game.hero.hp < 2 — через запятую",
+            ".when: hover, checked, width < 1280, height >= 900, lang: en, input: gamepad, game.hero.hp < 2 — через запятую",
         )
     };
     if m.args.is_empty() {
@@ -1577,6 +1600,9 @@ fn when(m: &Modifier, env: &Env) -> Result<bool, UiError> {
     let mut all = true;
     for a in &m.args {
         let ok = match (&a.name, &a.value) {
+            (None, Value::Name(n)) if state_bit(n).is_some() => {
+                states & state_bit(n).unwrap_or(0) != 0
+            }
             (None, v) if is_live(v) => truth(&compute(v, a.pos, &env.data)?, a.pos)?,
             (Some(k), Value::Name(v)) if k == "lang" => env.lang == *v,
             (Some(k), Value::Name(v)) if k == "input" => {
@@ -1614,7 +1640,7 @@ fn run(
     m: &Modifier,
     from: &str,
     el: &mut Element,
-    states: u8,
+    states: u16,
     env: &Env,
     origins: bool,
 ) -> Result<(), UiError> {
@@ -1677,7 +1703,13 @@ fn run(
 }
 
 /// Вид блока заново по его модификаторам при состояниях `states` (без детей).
-fn replay(el: &mut Element, font: f32, color: Color, states: u8, env: &Env) -> Result<(), UiError> {
+fn replay(
+    el: &mut Element,
+    font: f32,
+    color: Color,
+    states: u16,
+    env: &Env,
+) -> Result<(), UiError> {
     el.placement = el.initial;
     el.look = Look::default();
     el.font = font;
@@ -1745,7 +1777,7 @@ fn replay(el: &mut Element, font: f32, color: Color, states: u8, env: &Env) -> R
 
 /// Кадры играющей анимации от нынешнего вида блока: каждый кадр — вид блока с
 /// модификаторами кадра поверх. Без кадра на 0% или 100% там нынешний вид.
-fn keyframe_looks(el: &mut Element, states: u8, env: &Env) -> Result<(), UiError> {
+fn keyframe_looks(el: &mut Element, states: u16, env: &Env) -> Result<(), UiError> {
     el.frames.clear();
     let Some(u) = el.look.motion else {
         return Ok(());
@@ -1798,7 +1830,7 @@ fn joined(parts: &[Arg], data: &UiData) -> Result<String, UiError> {
 
 /// Состояния блока при состояниях родителя `inherited`: свои флаги и то, что сейчас с ним
 /// делают мышь и клавиатура. Наведение и нажатие кнопки действуют и на всё внутри неё.
-fn states_of(el: &Element, inherited: u8) -> u8 {
+fn states_of(el: &Element, inherited: u16) -> u16 {
     inherited
         | el.dynamic
         | if el.disabled { DISABLED } else { 0 }
@@ -1811,7 +1843,7 @@ pub fn restyle(
     el: &mut Element,
     font: f32,
     color: Color,
-    inherited: u8,
+    inherited: u16,
     env: &Env,
 ) -> Result<(), UiError> {
     let states = states_of(el, inherited);
