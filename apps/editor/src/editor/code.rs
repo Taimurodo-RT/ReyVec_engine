@@ -38,6 +38,39 @@ pub(crate) enum CodeOut {
     /// Показать файл в проводнике Windows.
     Reveal(PathBuf),
     Log(Color32, String),
+    /// Открыть уровень на странице «Уровень» (из «Где используется», ЛК.5).
+    OpenScene(PathBuf),
+}
+
+/// Имена предметов сцены `scene`, у которых скрипт `script` стоит поведением.
+fn holders_in(scene: &Path, script: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(scene) else {
+        return Vec::new();
+    };
+    let dir = scene.parent();
+    let Ok(file) = reyvec_scene::SceneFile::parse_in(&text, dir) else {
+        return Vec::new();
+    };
+    let want = std::fs::canonicalize(script).ok();
+    let same = |rel: &str| {
+        dir.and_then(|d| std::fs::canonicalize(d.join(rel)).ok())
+            .is_some_and(|p| Some(p) == want)
+    };
+    fn walk(nodes: &[reyvec_scene::NodeDesc], same: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
+        for n in nodes {
+            if n.behaviour_list()
+                .unwrap_or_default()
+                .iter()
+                .any(|b| same(&b.file))
+            {
+                out.push(super::outline::display_name(n));
+            }
+            walk(&n.children, same, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&file.nodes, &same, &mut out);
+    out
 }
 
 /// Поиск и замена (Ctrl+F, Ctrl+H).
@@ -89,6 +122,8 @@ pub(crate) struct CodeEditor {
     asking_close: bool,
     popup: Option<Popup>,
     used: Option<Vec<(PathBuf, usize)>>,
+    /// Предметы сцен, у которых этот скрипт стоит поведением (ЛК.5): сцена → имена.
+    holders: Vec<(PathBuf, Vec<String>)>,
     /// Где курсор: строка и столбец (с 1).
     at: (usize, usize),
     out: Vec<CodeOut>,
@@ -124,6 +159,7 @@ impl CodeEditor {
             asking_close: false,
             popup: None,
             used: None,
+            holders: Vec::new(),
             at: (1, 1),
             out: Vec::new(),
             disk: Default::default(),
@@ -487,12 +523,19 @@ impl CodeEditor {
         ui.label(RichText::new("Где используется").color(TEXT).strong());
         ui.add_space(GAP_S);
         if self.used.is_none() {
-            self.used = Some(
-                self.project
-                    .as_deref()
-                    .map(|p| pf::used_in(p, &self.path))
-                    .unwrap_or_default(),
-            );
+            let used = self
+                .project
+                .as_deref()
+                .map(|p| pf::used_in(p, &self.path))
+                .unwrap_or_default();
+            self.holders = used
+                .iter()
+                .filter_map(|(scene, _)| {
+                    let names = holders_in(scene, &self.path);
+                    (!names.is_empty()).then(|| (scene.clone(), names))
+                })
+                .collect();
+            self.used = Some(used);
         }
         let used = self.used.clone().unwrap_or_default();
         if used.is_empty() {
@@ -516,7 +559,29 @@ impl CodeEditor {
             } else {
                 name
             };
-            ui.label(RichText::new(text).small().color(SELECT));
+            let holders = self
+                .holders
+                .iter()
+                .find(|(f, _)| *f == file)
+                .map(|(_, names)| names.join(", "));
+            let hint = match &holders {
+                Some(h) => format!("Открыть уровень. Поведение стоит у: {h}"),
+                None => "Открыть уровень".to_owned(),
+            };
+            let is_scene = holders.is_some();
+            let r = ui.add(
+                egui::Label::new(RichText::new(text).small().color(SELECT)).sense(if is_scene {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                }),
+            );
+            if is_scene && r.on_hover_text(hint).clicked() {
+                self.out.push(CodeOut::OpenScene(file.clone()));
+            }
+            if let Some(h) = holders {
+                ui.label(RichText::new(format!("    у: {h}")).small().color(TEXT_DIM));
+            }
         }
     }
 
@@ -1452,6 +1517,22 @@ fn line_start_of(text: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ЛК.5: «Где используется» называет предметы уровня, у которых стоит поведение.
+    #[test]
+    fn holders_are_named_by_scene() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes");
+        let names = holders_in(
+            &root.join("logic-room.rscene"),
+            &root.join("scripts/trap.luau"),
+        );
+        assert_eq!(names, vec!["плитка ловушки"]);
+        let three = holders_in(
+            &root.join("logic-room.rscene"),
+            &root.join("scripts/props-demo.luau"),
+        );
+        assert_eq!(three.len(), 3, "{three:?}");
+    }
     use egui::{Event, Pos2};
 
     fn frame(

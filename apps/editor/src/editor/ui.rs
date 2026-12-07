@@ -1169,6 +1169,10 @@ impl EditorUi {
                 CodeOut::Saved => self.explorer.refresh(),
                 CodeOut::Reveal(p) => self.actions.push(Action::ShowInFolder(p)),
                 CodeOut::Log(c, t) => self.push_log([(c, t)]),
+                CodeOut::OpenScene(p) => {
+                    self.logic_page = Page::Level;
+                    self.actions.push(Action::OpenScene(p));
+                }
             }
         }
         true
