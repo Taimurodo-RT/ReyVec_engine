@@ -1,0 +1,16 @@
+// Образец вида блока «Бой» (Д.11, Бл.2).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Блок: Бой",
+    note: "Вид блока персонажа: чем и как дерётся. Оружие — имя строки таблицы оружия.",
+    columns: [
+        (id: "oruzhie", title: "Оружие", kind: Text),
+        (id: "dalnost", title: "Дальность, м", kind: Float(min: 0)),
+        (id: "pereryv", title: "Перезарядка, с", kind: Float(min: 0)),
+        (id: "umeniya", title: "Умения", kind: List([
+            (id: "chto", title: "Умение", kind: Text),
+        ])),
+    ],
+    rows: [],
+)
