@@ -1653,3 +1653,78 @@ fn debug_view_tells_counters_timers_paths_and_script_errors() {
     assert!(has("сломанный: ошибка скрипта"), "{:?}", v.labels);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Поведения (ЛА.2): два скрипта на предмете, параметры из уровня, общие свойства, свои
+/// поля, сохранение по поведениям; старое `script` и оба сразу.
+#[test]
+fn behaviours_run_together_with_params_and_save_apart() {
+    let dir = std::env::temp_dir().join(format!("reyvec-la2-{}", std::process::id()));
+    let nodes = r##"(name: "ловушка", at: (0.0, -0.6), props: {"счёт": 0},
+        behaviours: [
+            (file: "tick.luau", params: {"step": 2}),
+            (file: "look.luau"),
+        ])"##;
+    let scripts = [
+        (
+            "tick.luau",
+            r#"params { step = number(1, "Шаг") }
+            emits { "тик" }
+            function update(me, hero, dt)
+                me.n = (me.n or 0) + 1
+                me.props["счёт"] = me.props["счёт"] + me.params.step
+            end"#,
+        ),
+        (
+            "look.luau",
+            r#"function update(me, hero, dt)
+                me.seen = me.props["счёт"]
+                me.mine = me.n
+            end"#,
+        ),
+    ];
+    let mut w = scene_in(&dir, nodes, &scripts);
+    run(&mut w, 0.0, 0.1);
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+    let state = w.save();
+    let item = state.items.iter().find(|i| i.name == "ловушка").unwrap();
+    let first = item.script.clone().unwrap();
+    let n = first.get("n").and_then(Prop::number).unwrap();
+    assert_eq!(item.more_scripts.len(), 1);
+    let second = &item.more_scripts[0];
+    // Параметр уровня 2: счёт растёт по 2, второе поведение видит общий счёт.
+    assert_eq!(second.get("seen"), Some(&Prop::Number(2.0 * n)));
+    // Свои поля у каждого: `n` второго не видно.
+    assert!(!second.contains_key("mine") && !second.contains_key("n"));
+    // Загрузка кладёт поля каждому поведению своё.
+    let mut fresh = scene_in(&dir, nodes, &scripts);
+    fresh
+        .load(&SaveState::parse(&state.to_text()).unwrap())
+        .unwrap();
+    let again = fresh.save();
+    let got = again.items.iter().find(|i| i.name == "ловушка").unwrap();
+    assert_eq!(
+        got.script.as_ref().unwrap().get("n"),
+        Some(&Prop::Number(n))
+    );
+    assert_eq!(got.more_scripts[0].get("seen"), second.get("seen"));
+
+    // Не тот вид параметра — ошибка уровня с именем предмета.
+    let bad =
+        r##"(name: "ловушка", behaviours: [(file: "tick.luau", params: {"step": "много"})])"##;
+    let text = format!(r##"(format: "reyvec-scene", version: 1, nodes: [{bad}])"##);
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let e = SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(e.contains("ловушка") && e.contains("step"), "{e}");
+    // И script, и behaviours — ошибка чтения.
+    let both = r##"(name: "x", script: "tick.luau", behaviours: [(file: "look.luau")])"##;
+    let text = format!(r##"(format: "reyvec-scene", version: 1, nodes: [{both}])"##);
+    let e = SceneFile::parse_in(&text, Some(&dir))
+        .err()
+        .map(|e| e.to_string());
+    assert!(e.is_some_and(|e| e.contains("behaviours")));
+    let _ = std::fs::remove_dir_all(&dir);
+}

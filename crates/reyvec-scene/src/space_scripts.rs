@@ -54,7 +54,8 @@ const CHECK_STEPS: u32 = 60;
 struct ScriptActor {
     object: usize,
     name: String,
-    actor: Actor,
+    /// Поведения предмета по порядку (ЛА.2), не пусто.
+    actors: Vec<Actor>,
     /// Место, если скрипт двигает предмет сам (не тело и не деталь).
     at: Vec3,
     turn: [f32; 3],
@@ -90,7 +91,7 @@ impl ScriptSys {
     /// Скрипты предметов сцены; `None` — их нет.
     pub(super) fn new(scene: &SpaceScene, physics: &SpacePhysics) -> Option<Self> {
         let objects = scene.objects();
-        if objects.iter().all(|o| o.script.is_none()) {
+        if objects.iter().all(|o| !o.has_script()) {
             return None;
         }
         let mut scripts = Scripts::new();
@@ -104,25 +105,44 @@ impl ScriptSys {
         }
         let mut actors = Vec::new();
         for (i, o) in objects.iter().enumerate() {
-            let Some(file) = &o.script else {
-                continue;
-            };
-            let path = reyvec_files::path_of(scene.dir.as_deref(), file);
-            let id = scripts.load(&path);
-            let Some(actor) = scripts.actor(id) else {
-                continue;
-            };
-            scripts.set_actor_name(&actor, &o.name, i as u64);
+            // Поведения (ЛА.2): у каждого своя `me`, `props` и `tags` общие. Список
+            // проверен при чтении файла.
+            let list = o.behaviour_list().unwrap_or_default();
             let props: Vec<(String, PropValue)> = o
                 .props
                 .iter()
                 .map(|(k, v)| (k.clone(), v.script()))
                 .collect();
-            scripts.set_props(&actor, &props, &o.tags);
+            let mut own: Vec<Actor> = Vec::new();
+            for b in &list {
+                let path = reyvec_files::path_of(scene.dir.as_deref(), &b.file);
+                let id = scripts.load(&path);
+                let actor = match own.first() {
+                    Some(first) => scripts.actor_beside(id, first),
+                    None => scripts.actor(id),
+                };
+                let Some(actor) = actor else { continue };
+                if own.is_empty() {
+                    scripts.set_actor_name(&actor, &o.name, i as u64);
+                    scripts.set_props(&actor, &props, &o.tags);
+                }
+                let level: Vec<(String, PropValue)> = b
+                    .params
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.script()))
+                    .collect();
+                for p in scripts.set_params(&actor, &level) {
+                    tracing::warn!("Скрипт 3D: {}, {}: {p}", o.name, b.file);
+                }
+                own.push(actor);
+            }
+            if own.is_empty() {
+                continue;
+            }
             actors.push(ScriptActor {
                 object: i,
                 name: o.name.clone(),
-                actor,
+                actors: own,
                 at: Vec3::from(o.at),
                 turn: o.turn,
                 moved: false,
@@ -176,8 +196,10 @@ impl ScriptSys {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.script()))
                 .collect();
-            self.scripts
-                .set_props(&a.actor, &props, &self.tags[a.object]);
+            // props и tags общие у поведений предмета: хватит первого.
+            if let Some(first) = a.actors.first() {
+                self.scripts.set_props(first, &props, &self.tags[a.object]);
+            }
         }
     }
 
@@ -379,11 +401,10 @@ impl SpacePhysics {
         let lent = self.lend_world(&mut sys);
         for (k, &(at, vel)) in nows.iter().enumerate() {
             let object = sys.actors[k].object;
-            for (name, from) in std::mem::take(&mut sys.actors[k].inbox) {
-                let event = ScriptEvent::Signal { name, from };
-                sys.scripts
-                    .event(&sys.actors[k].actor, &event, &hero, sys.time);
-            }
+            let events: Vec<ScriptEvent> = std::mem::take(&mut sys.actors[k].inbox)
+                .into_iter()
+                .map(|(name, from)| ScriptEvent::Signal { name, from })
+                .collect();
             let input = ActorIn {
                 x: f64::from(at.x),
                 y: f64::from(at.y),
@@ -395,9 +416,13 @@ impl SpacePhysics {
                 time: sys.time,
                 ..ActorIn::default()
             };
-            let out = sys
-                .scripts
-                .run(&sys.actors[k].actor, &input, &hero, f64::from(dt));
+            let out = sys.scripts.step_object(
+                &sys.actors[k].actors,
+                &events,
+                &input,
+                &hero,
+                f64::from(dt),
+            );
             let a = &mut sys.actors[k];
             let movable = !a.body && !self.parts.iter().any(|p| p.object == object);
             let next = Vec3::new(

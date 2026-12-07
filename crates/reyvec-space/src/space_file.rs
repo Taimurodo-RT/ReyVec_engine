@@ -39,6 +39,18 @@ pub struct LampEntry {
     pub circle: Circle,
 }
 
+impl ObjectEntry {
+    /// Поведения предмета (ЛА.2): из `behaviours` или старого `script`.
+    pub fn behaviour_list(&self) -> Result<Vec<reyvec_frame::Behaviour>, String> {
+        reyvec_frame::behaviours_of(self.script.as_ref(), &self.behaviours)
+    }
+
+    /// Есть ли у предмета скрипт (старый `script` или поведения).
+    pub fn has_script(&self) -> bool {
+        self.script.is_some() || !self.behaviours.is_empty()
+    }
+}
+
 /// Предмет: форма, её материал, место, поворот (градусы вокруг X, Y, Z) и движение.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +100,10 @@ pub struct ObjectEntry {
     /// шаг логики, `on_signal(me, имя, от кого)` — от провода `do: Signal`.
     #[serde(default)]
     pub script: Option<String>,
+    /// Поведения (ЛА.2), как у предмета листа: `behaviours: [(file: "…", params: {…})]`;
+    /// старое `script` читается как список из одного.
+    #[serde(default)]
+    pub behaviours: Vec<reyvec_frame::Behaviour>,
     /// Связи с сюжетом (С.2в), как у предмета листа: условие сюжета стало верным —
     /// дверь открывается (`do: Open`), лента или мотор включается (`do: Start`)…
     #[serde(default)]
@@ -275,6 +291,7 @@ impl Default for BodyEntry {
 /// Кнопки, двери и провода предмета (9.17б): понятные ошибки вместо тихо не работающей
 /// логики.
 fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), String> {
+    o.behaviour_list().map_err(|m| format!("{label}: {m}"))?;
     let kinds = [
         o.button.is_some(),
         o.door.is_some(),
@@ -395,7 +412,7 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                     w.to
                 ));
             }
-            [t] if w.action == WireAction::Signal && t.script.is_none() => {
+            [t] if w.action == WireAction::Signal && !t.has_script() => {
                 return Err(format!(
                     "{label}: провод Signal к «{}» — у него нет скрипта (script)",
                     w.to
@@ -1037,7 +1054,7 @@ impl SpaceScene {
                 || o.belt.is_some()
                 || o.motor.is_some()
                 || o.hinge.is_some()
-                || o.script.is_some()
+                || o.has_script()
                 || !o.wires.is_empty()
                 || !o.story.is_empty()
             {
@@ -1519,7 +1536,7 @@ impl SpaceScene {
                 || o.door.is_some()
                 || o.belt.is_some()
                 || o.motor.is_some()
-                || o.script.is_some()
+                || o.has_script()
         })
     }
 

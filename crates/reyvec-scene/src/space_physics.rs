@@ -307,7 +307,7 @@ impl SpacePhysics {
             let moving = o.bob.period != 0.0
                 || o.circle.period != 0.0
                 || o.spin != [0.0; 3]
-                || o.script.is_some();
+                || o.has_script();
             if moving || o.shape.morphs() || matches!(o.shape, Shape3::Animate { .. }) {
                 continue;
             }

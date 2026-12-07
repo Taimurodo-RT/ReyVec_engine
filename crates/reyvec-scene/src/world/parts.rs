@@ -249,7 +249,8 @@ pub struct Player {
 /// и видимость.
 #[derive(Component)]
 pub struct Scripted {
-    pub(super) actor: reyvec_script::Actor,
+    /// Поведения предмета по порядку (ЛА.2), не пусто.
+    pub(super) actors: Vec<reyvec_script::Actor>,
     pub(super) touch: [f64; 2],
     /// Прозрачность из файла (скрытый скриптом — 0).
     pub(super) opacity: f32,
