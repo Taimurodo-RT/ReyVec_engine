@@ -5033,6 +5033,13 @@ mod tests {
         assert!(e("screen S { }.layer(top)").contains("слой экрана — system, popup"));
         assert!(e("screen S { Row { }.layer(menu) }").contains("только у экрана"));
         assert!(e("screen S { }.layer(menu).layer(hud)").contains("один слой"));
+        // Окно затемняет мир под собой.
+        let dialog = UiScreen::parse("screen Ask { Text(\"Выйти?\") }.layer(dialog)").unwrap();
+        let scrim = dialog.screens[0].root.look.background.unwrap();
+        assert!(
+            (scrim.a - 82.0 / 255.0).abs() < 1e-3 && scrim.r == 0.0,
+            "{scrim:?}"
+        );
     }
 
     /// Виды элемента (МЭ.5): `.look(filled)` выбирает вид из темы, как стиль по классу;

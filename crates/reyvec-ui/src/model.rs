@@ -3313,6 +3313,27 @@ pub fn screen(
     )?;
     let role = role_of(&decl.modifiers)?;
     let layer = layer_of(&decl.modifiers, role.as_deref())?;
+    // Окно (МЭ.6б, как у Material): мир под ним затемнён цветом `scrim` темы на 32 %.
+    // Свой `.background` у экрана сильнее.
+    if layer == Layer::Dialog {
+        let [r, g, b, _] = match vars.get("scrim") {
+            Some(Value::Color(c)) => *c,
+            _ => [0, 0, 0, 255],
+        };
+        root.script.push(Step::Mod(
+            Modifier {
+                name: "background".into(),
+                args: vec![Arg {
+                    name: None,
+                    value: Value::Color([r, g, b, 82]),
+                    pos: decl.pos,
+                }],
+                inner: None,
+                pos: decl.pos,
+            },
+            "окно: затемнение под ним (scrim)".into(),
+        ));
+    }
     for (m, from) in from_styles.iter().chain(own.iter()) {
         if m.name == "role" || m.name == "layer" {
             continue;
