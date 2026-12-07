@@ -1407,6 +1407,7 @@ impl StoryUi {
                         start: String::new(),
                         lines: LineSettings::default(),
                         notes: Default::default(),
+                        groups: Vec::new(),
                         nodes: vec![
                             Node::Line {
                                 id: "nachalo".into(),

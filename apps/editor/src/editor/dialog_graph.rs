@@ -342,6 +342,49 @@ impl DialogGraph {
             .push(label, d.clone());
     }
 
+    /// Вставить карточки из текста буфера обмена ([`cards_text`]). Имена — новые, если
+    /// заняты; стрелки внутри группы ведут к копиям, наружу — туда же, куда вели (если
+    /// такая карточка есть в этом диалоге), иначе стираются. Копии встают правее и ниже.
+    /// Ключи переводов сбрасываются: у копии свои строки. Возвращает имена новых
+    /// карточек; не карточки — `None`.
+    pub(crate) fn paste(&mut self, d: &mut Dialog, text: &str) -> Option<Vec<String>> {
+        let mut nodes = parse_cards(text)?;
+        self.remember(d, "вставка карточек");
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut taken: Vec<String> = Vec::new();
+        for n in &nodes {
+            let old = n.id().to_string();
+            let base = old.split('_').next().unwrap_or(&old).to_string();
+            let new = (1..)
+                .map(|i| format!("{base}_{i}"))
+                .find(|id| d.node(id).is_none() && !taken.contains(id))
+                .unwrap_or_default();
+            taken.push(new.clone());
+            names.insert(old, new);
+        }
+        for n in &mut nodes {
+            for p in ports(n) {
+                let t = target(n, p).to_string();
+                let to = match names.get(&t) {
+                    Some(new) => new.clone(),
+                    None if d.node(&t).is_some() => t,
+                    None => String::new(),
+                };
+                set_target(n, p, to);
+            }
+            let new = names[n.id()].clone();
+            set_id(n, new);
+            clear_keys(n);
+            let at = at_mut(n);
+            at.0 += PASTE_SHIFT;
+            at.1 += PASTE_SHIFT;
+        }
+        let ids: Vec<String> = nodes.iter().map(|n| n.id().to_string()).collect();
+        d.nodes.extend(nodes);
+        self.selected = ids.last().cloned();
+        Some(ids)
+    }
+
     /// Что отменит Ctrl+Z и вернёт Ctrl+Y в диалоге `id`.
     pub(crate) fn labels(&self, id: &str) -> (Option<&str>, Option<&str>) {
         let s = self.steps.get(id);
@@ -472,9 +515,72 @@ impl DialogGraph {
         if d.start == id {
             d.start.clear();
         }
+        for g in &mut d.groups {
+            g.nodes.retain(|n| n != id);
+        }
+        d.groups.retain(|g| !g.nodes.is_empty());
         if self.selected.as_deref() == Some(id) {
             self.selected = None;
         }
+    }
+
+    /// Сгруппировать карточки (Сю.21): новая рамка «Группа N»; из прежних рамок они
+    /// уходят. Пусто — ничего.
+    pub(crate) fn group(&mut self, d: &mut Dialog, ids: &[String]) -> bool {
+        let ids: Vec<String> = ids
+            .iter()
+            .filter(|i| d.node(i).is_some())
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        self.remember(d, "группа карточек");
+        for g in &mut d.groups {
+            g.nodes.retain(|n| !ids.contains(n));
+        }
+        d.groups.retain(|g| !g.nodes.is_empty());
+        let n = (1..)
+            .find(|n| !d.groups.iter().any(|g| g.title == format!("Группа {n}")))
+            .unwrap_or(1);
+        d.groups.push(reyvec_story::format::Group {
+            title: format!("Группа {n}"),
+            nodes: ids,
+        });
+        true
+    }
+
+    /// Убрать рамку `i` (карточки остаются).
+    pub(crate) fn ungroup(&mut self, d: &mut Dialog, i: usize) -> bool {
+        if i >= d.groups.len() {
+            return false;
+        }
+        self.remember(d, "убрать группу");
+        d.groups.remove(i);
+        true
+    }
+
+    /// Рамки групп на схеме: подпись и прямоугольник вокруг карточек (места — с
+    /// прошлого кадра).
+    fn frames(&self, d: &Dialog) -> Vec<(String, Rect)> {
+        d.groups
+            .iter()
+            .filter_map(|g| {
+                let r = g
+                    .nodes
+                    .iter()
+                    .filter_map(|n| self.rects.get(n))
+                    .copied()
+                    .reduce(|a, b| a.union(b))?;
+                Some((
+                    g.title.clone(),
+                    Rect::from_min_max(
+                        r.min - vec2(GROUP_PAD, GROUP_PAD + GROUP_TITLE),
+                        r.max + vec2(GROUP_PAD, GROUP_PAD),
+                    ),
+                ))
+            })
+            .collect()
     }
 
     /// Рисует холст на всё место `ui`. `true` — диалог поменялся.
@@ -487,6 +593,39 @@ impl DialogGraph {
             let del = ui
                 .ctx()
                 .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete));
+            // Ctrl+C / Ctrl+V / Ctrl+D (Сю.21): копировать, вставить, повторить карточки.
+            let (copy, paste, dup) = ui.ctx().input_mut(|i| {
+                let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+                let paste = i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(t) => Some(t.clone()),
+                    _ => None,
+                });
+                (copy, paste, i.consume_key(Modifiers::COMMAND, Key::D))
+            });
+            let group = ui
+                .ctx()
+                .input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::G));
+            let mut ids: Vec<String> = get_selected_nodes(canvas_id, ui.ctx())
+                .iter()
+                .filter_map(|n| d.nodes.get(n.0).map(|n| n.id().to_string()))
+                .collect();
+            if ids.is_empty() {
+                ids.extend(self.selected.clone());
+            }
+            if (copy || dup) && !ids.is_empty() {
+                let text = cards_text(d, &ids);
+                if dup {
+                    changed |= self.paste(d, &text).is_some();
+                } else {
+                    ui.ctx().copy_text(text);
+                }
+            }
+            if let Some(text) = paste {
+                changed |= self.paste(d, &text).is_some();
+            }
+            if group {
+                changed |= self.group(d, &ids);
+            }
             if del {
                 // Выделенные рамкой или щелчком; иначе выбранная из списка проблем.
                 let mut gone: Vec<String> = get_selected_nodes(canvas_id, ui.ctx())
@@ -504,6 +643,7 @@ impl DialogGraph {
         }
         let outer = ui.available_rect_before_wrap();
         self.viewport = Some(outer);
+        let frames = self.frames(d);
         let view = self.views.entry(d.id.clone()).or_default();
         if view.transform.is_none() {
             view.transform = Some(fit(d, outer));
@@ -561,6 +701,7 @@ impl DialogGraph {
             undo: None,
             act: None,
             rects: HashMap::new(),
+            frames,
         };
         let resp = SnarlWidget::new()
             .id(canvas_id)
@@ -652,6 +793,50 @@ impl DialogGraph {
             ui.ctx().request_repaint();
         }
         self.minimap(ui, d, outer);
+        changed |= self.group_bar(ui, d, outer);
+        changed
+    }
+
+    /// Рамка выбранной карточки (Сю.21): подпись правится в полоске слева вверху
+    /// холста, «Убрать рамку» — карточки остаются.
+    fn group_bar(&mut self, ui: &mut Ui, d: &mut Dialog, outer: Rect) -> bool {
+        let Some(sel) = self.selected.clone() else {
+            return false;
+        };
+        let Some(i) = d.groups.iter().position(|g| g.nodes.contains(&sel)) else {
+            return false;
+        };
+        let mut changed = false;
+        let mut drop = false;
+        egui::Area::new(Id::unique(("dialog-group-bar", &d.id)))
+            .order(egui::Order::Middle)
+            .fixed_pos(outer.min + vec2(GAP_L, GAP_L))
+            .constrain(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(BAR)
+                    .stroke(Stroke::new(LINE, BORDER_STRONG))
+                    .corner_radius(RADIUS_M)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Рамка:").color(TEXT_DIM));
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut d.groups[i].title)
+                                        .desired_width(160.0),
+                                )
+                                .changed();
+                            drop = ui
+                                .button("Убрать рамку")
+                                .on_hover_text("Карточки остаются на месте")
+                                .clicked();
+                        });
+                    });
+            });
+        if drop {
+            changed |= self.ungroup(d, i);
+        }
         changed
     }
 
@@ -753,6 +938,8 @@ struct Canvas<'a> {
     undo: Option<(Dialog, String)>,
     act: Option<Act>,
     rects: HashMap<String, Rect>,
+    /// Рамки групп (Сю.21): подпись и место на схеме.
+    frames: Vec<(String, Rect)>,
 }
 
 impl Canvas<'_> {
@@ -784,6 +971,37 @@ impl Canvas<'_> {
 }
 
 impl SnarlViewer<usize> for Canvas<'_> {
+    /// Сетка, а поверх неё, под карточками, — рамки групп с подписью.
+    fn draw_background(
+        &mut self,
+        background: Option<&egui_snarl::ui::BackgroundPattern>,
+        viewport: &Rect,
+        snarl_style: &egui_snarl::ui::SnarlStyle,
+        style: &egui::Style,
+        painter: &egui::Painter,
+        _snarl: &Snarl<usize>,
+    ) {
+        if let Some(b) = background {
+            b.draw(viewport, snarl_style, style, painter);
+        }
+        for (title, r) in &self.frames {
+            painter.rect(
+                *r,
+                RADIUS_L,
+                GROUP_FILL,
+                Stroke::new(LINE, GROUP_STROKE),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                r.min + vec2(GROUP_PAD, GROUP_PAD * 0.5),
+                egui::Align2::LEFT_TOP,
+                title,
+                egui::FontId::proportional(FONT_BODY),
+                TEXT_DIM,
+            );
+        }
+    }
+
     fn title(&mut self, i: &usize) -> String {
         self.d
             .nodes
@@ -1670,6 +1888,67 @@ fn fit(d: &Dialog, screen: Rect) -> TSTransform {
     TSTransform::new(translation, zoom)
 }
 
+/// Поля рамки группы вокруг карточек и место под подпись.
+const GROUP_PAD: f32 = 16.0;
+const GROUP_TITLE: f32 = 22.0;
+const GROUP_FILL: Color32 = Color32::from_rgba_premultiplied(40, 46, 60, 60);
+const GROUP_STROKE: Color32 = Color32::from_rgb(70, 78, 96);
+
+/// Насколько копия правее и ниже оригинала.
+const PASTE_SHIFT: f32 = 40.0;
+
+/// Метка текста карточек в буфере обмена: чужой текст карточками не считается.
+const CARDS_MARK: &str = "// reyvec: карточки диалога\n";
+
+/// Карточки `ids` диалога текстом для буфера обмена (RON со строкой-меткой).
+fn cards_text(d: &Dialog, ids: &[String]) -> String {
+    let nodes: Vec<&Node> = d
+        .nodes
+        .iter()
+        .filter(|n| ids.iter().any(|i| i == n.id()))
+        .collect();
+    let body =
+        ron::ser::to_string_pretty(&nodes, ron::ser::PrettyConfig::default()).unwrap_or_default();
+    format!("{CARDS_MARK}{body}")
+}
+
+/// Карточки из буфера обмена; не наш текст — `None`.
+fn parse_cards(text: &str) -> Option<Vec<Node>> {
+    let body = text.strip_prefix(CARDS_MARK)?;
+    let nodes: Vec<Node> = ron::from_str(body).ok()?;
+    (!nodes.is_empty()).then_some(nodes)
+}
+
+fn set_id(n: &mut Node, new: String) {
+    match n {
+        Node::Line { id, .. }
+        | Node::Generate { id, .. }
+        | Node::Check { id, .. }
+        | Node::Set { id, .. }
+        | Node::Event { id, .. }
+        | Node::Run { id, .. }
+        | Node::Jump { id, .. }
+        | Node::Random { id, .. }
+        | Node::Chance { id, .. }
+        | Node::Wait { id, .. }
+        | Node::End { id, .. } => *id = new,
+    }
+}
+
+/// Свои ключи перевода копии не нужны: её строки переводятся отдельно.
+fn clear_keys(n: &mut Node) {
+    match n {
+        Node::Line { key, choices, .. } => {
+            key.clear();
+            for c in choices {
+                c.key.clear();
+            }
+        }
+        Node::Generate { key, .. } => key.clear(),
+        _ => {}
+    }
+}
+
 fn free_id(d: &Dialog, base: &str) -> String {
     (1..)
         .map(|i| format!("{base}_{i}"))
@@ -1952,6 +2231,79 @@ mod tests {
 
     /// Стрелка, протянутая мышью, — это выход карточки в диалоге; один шаг отмены.
     #[test]
+    fn copied_cards_paste_with_new_names_and_inner_arrows() {
+        let mut d = privet();
+        let mut g = DialogGraph::default();
+        let a = d.nodes[0].id().to_string();
+        // Карточка, куда ведёт первая, — тоже в группе.
+        let b = ports(&d.nodes[0])
+            .into_iter()
+            .map(|p| target(&d.nodes[0], p).to_string())
+            .find(|t| !t.is_empty())
+            .expect("у первой карточки есть стрелка");
+        let text = cards_text(&d, &[a.clone(), b.clone()]);
+        let before = d.nodes.len();
+        let new = g.paste(&mut d, &text).unwrap();
+        assert_eq!(d.nodes.len(), before + 2);
+        assert!(new.iter().all(|id| *id != a && *id != b), "{new:?}");
+        // Копия первой ведёт к копии второй, а не к оригиналу.
+        let copy = d.node(&new[0]).unwrap();
+        let to: Vec<String> = ports(copy)
+            .into_iter()
+            .map(|p| target(copy, p).to_string())
+            .collect();
+        assert!(to.contains(&new[1]), "{to:?}");
+        // Копии правее и ниже, ключи переводов свои.
+        let (x0, y0) = node_at(d.node(&a).unwrap());
+        let (x1, y1) = node_at(copy);
+        assert_eq!((x1 - x0, y1 - y0), (PASTE_SHIFT, PASTE_SHIFT));
+        // Вставить ещё раз — имена опять свободные; Ctrl+Z убирает вставку.
+        let again = g.paste(&mut d, &text).unwrap();
+        assert!(again.iter().all(|id| !new.contains(id)));
+        assert!(g.undo(&mut d));
+        assert_eq!(d.nodes.len(), before + 2);
+        // Чужой текст карточками не считается.
+        assert!(g.paste(&mut d, "просто текст").is_none());
+    }
+
+    #[test]
+    fn group_frames_follow_cards_and_survive_the_file() {
+        let mut d = privet();
+        let mut g = DialogGraph::default();
+        let a = d.nodes[0].id().to_string();
+        let b = d.nodes[1].id().to_string();
+        assert!(!g.group(&mut d, &[]));
+        assert!(g.group(&mut d, &[a.clone(), b.clone()]));
+        assert_eq!(d.groups[0].title, "Группа 1");
+        // Карточку в новую рамку — из старой она уходит.
+        assert!(g.group(&mut d, std::slice::from_ref(&b)));
+        assert_eq!(d.groups[0].nodes, vec![a.clone()]);
+        assert_eq!(d.groups[1].title, "Группа 2");
+        // Рамка — вокруг карточек, с местом под подпись.
+        g.rects.insert(
+            a.clone(),
+            Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(100.0, 50.0)),
+        );
+        let frames = g.frames(&d);
+        assert_eq!(frames.len(), 1, "у второй рамки мест карточек ещё нет");
+        assert!(frames[0].1.contains_rect(g.rects[&a]));
+        // Файл диалога хранит рамки.
+        let text = reyvec_story::format::write(&d);
+        let back: Dialog = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(&text)
+            .unwrap();
+        assert_eq!(back.groups, d.groups);
+        // Удалили карточку — пустая рамка исчезла.
+        g.remove(&mut d, &b);
+        assert_eq!(d.groups.len(), 1);
+        assert!(g.ungroup(&mut d, 0));
+        assert!(d.groups.is_empty());
+        assert!(g.undo(&mut d));
+        assert_eq!(d.groups.len(), 1);
+    }
+
+    #[test]
     fn canvas_wire_sets_the_target() {
         let mut d = privet();
         let i = d.nodes.iter().position(|n| n.id() == "chuzhak").unwrap();
@@ -1978,6 +2330,7 @@ mod tests {
             undo: None,
             act: None,
             rects: HashMap::new(),
+            frames: Vec::new(),
         };
         let from = snarl.out_pin(OutPinId {
             node: NodeId(i),
