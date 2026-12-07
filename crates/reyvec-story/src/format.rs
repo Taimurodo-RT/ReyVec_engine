@@ -320,12 +320,182 @@ pub enum Node {
         seconds: Option<f32>,
         next: String,
     },
+    /// Кадр визуальной новеллы (Сю.24): фон, кто стоит слева, в центре, справа, музыка.
+    /// Тихая карточка: игрок видит кадр со следующей репликой.
+    Scene {
+        id: String,
+        #[serde(default)]
+        at: At,
+        #[serde(default)]
+        shot: Shot,
+        next: String,
+    },
     /// Конец разговора.
     End {
         id: String,
         #[serde(default)]
         at: At,
     },
+}
+
+/// Кадр визуальной новеллы (Сю.24). Карточка «Сцена» задаёт кадр целиком: пустое место —
+/// там никого, пустой фон — без фона.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shot {
+    /// Картинка фона (путь в проекте).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub background: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<Actor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<Actor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<Actor>,
+    /// Музыка (путь в проекте). Пусто — тишина.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub music: String,
+    /// Переход затемнением, секунды. 0 — сразу.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fade: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+/// Кто стоит в кадре и с каким настроением (портрет из папки персонажа).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Actor {
+    pub who: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mood: String,
+}
+
+/// Место в кадре.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Left,
+    Center,
+    Right,
+}
+
+impl Spot {
+    pub const ALL: [Spot; 3] = [Spot::Left, Spot::Center, Spot::Right];
+
+    /// Имя в ключах и тексте: `left`, `center`, `right`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Spot::Left => "left",
+            Spot::Center => "center",
+            Spot::Right => "right",
+        }
+    }
+
+    /// Подпись по-русски.
+    pub fn word(self) -> &'static str {
+        match self {
+            Spot::Left => "слева",
+            Spot::Center => "в центре",
+            Spot::Right => "справа",
+        }
+    }
+}
+
+/// Слово места в текстовом виде.
+fn spot_key(spot: Spot) -> &'static str {
+    match spot {
+        Spot::Left => "слева",
+        Spot::Center => "центр",
+        Spot::Right => "справа",
+    }
+}
+
+impl Shot {
+    pub fn actor(&self, spot: Spot) -> Option<&Actor> {
+        match spot {
+            Spot::Left => self.left.as_ref(),
+            Spot::Center => self.center.as_ref(),
+            Spot::Right => self.right.as_ref(),
+        }
+    }
+
+    pub fn actor_mut(&mut self, spot: Spot) -> &mut Option<Actor> {
+        match spot {
+            Spot::Left => &mut self.left,
+            Spot::Center => &mut self.center,
+            Spot::Right => &mut self.right,
+        }
+    }
+
+    /// Кадр одной строкой текстового вида: `фон=… слева=kuznec:zloy музыка=… затемнение=0.5`.
+    /// Пустой кадр — пустая строка.
+    pub fn to_line(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.background.is_empty() {
+            parts.push(format!("фон={}", self.background));
+        }
+        for (spot, a) in self.actors() {
+            let key = spot_key(spot);
+            if a.mood.is_empty() {
+                parts.push(format!("{key}={}", a.who));
+            } else {
+                parts.push(format!("{key}={}:{}", a.who, a.mood));
+            }
+        }
+        if !self.music.is_empty() {
+            parts.push(format!("музыка={}", self.music));
+        }
+        if self.fade != 0.0 {
+            parts.push(format!("затемнение={}", self.fade));
+        }
+        parts.join(" ")
+    }
+
+    /// Обратно из строки [`Shot::to_line`]. Пути без пробелов.
+    pub fn parse_line(line: &str) -> Result<Shot, String> {
+        let mut shot = Shot::default();
+        for part in line.split_whitespace() {
+            let (k, v) = part
+                .split_once('=')
+                .ok_or(format!("«{part}»: ждали слово=значение"))?;
+            match k {
+                "фон" => shot.background = v.into(),
+                "музыка" => shot.music = v.into(),
+                "затемнение" => {
+                    shot.fade = v
+                        .replace(',', ".")
+                        .parse()
+                        .map_err(|_| format!("затемнение: «{v}» — не число секунд"))?
+                }
+                _ => {
+                    let spot = Spot::ALL
+                        .into_iter()
+                        .find(|s| spot_key(*s) == k)
+                        .ok_or(format!(
+                            "«{k}»: знаем фон, слева, центр, справа, музыка, затемнение"
+                        ))?;
+                    let (who, mood) = v.split_once(':').unwrap_or((v, ""));
+                    if who.is_empty() {
+                        return Err(format!("{}: не сказано, кто", spot.word()));
+                    }
+                    *shot.actor_mut(spot) = Some(Actor {
+                        who: who.into(),
+                        mood: mood.into(),
+                    });
+                }
+            }
+        }
+        Ok(shot)
+    }
+
+    /// Кто стоит в кадре: (место, актёр).
+    pub fn actors(&self) -> impl Iterator<Item = (Spot, &Actor)> {
+        Spot::ALL
+            .into_iter()
+            .filter_map(|s| self.actor(s).map(|a| (s, a)))
+    }
 }
 
 impl Node {
@@ -341,6 +511,7 @@ impl Node {
             | Node::Random { id, .. }
             | Node::Chance { id, .. }
             | Node::Wait { id, .. }
+            | Node::Scene { id, .. }
             | Node::End { id, .. } => id,
         }
     }
@@ -366,7 +537,8 @@ impl Node {
             Node::Set { next, .. }
             | Node::Event { next, .. }
             | Node::Run { next, .. }
-            | Node::Wait { next, .. } => vec![next],
+            | Node::Wait { next, .. }
+            | Node::Scene { next, .. } => vec![next],
             Node::Random { next, .. } => next.iter().map(String::as_str).collect(),
             Node::Jump { .. } | Node::End { .. } => Vec::new(),
         }

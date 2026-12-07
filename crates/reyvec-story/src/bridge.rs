@@ -14,7 +14,7 @@
 //! Старые ключи `game.story.on`, `game.story.note`, `game.story.bad` — это другое:
 //! сохранение сюжета в меню паузы. Они остаются как есть.
 
-use crate::format::{LineSettings, View};
+use crate::format::{LineSettings, Shot, Spot, View};
 use crate::play::Shown;
 
 /// С чего начинаются ключи разговора.
@@ -139,6 +139,36 @@ pub const KEYS: &[Key] = &[
         "story.history.N.chosen",
         Kind::Flag,
         "Это выбор игрока, а не реплика",
+    ),
+    key(
+        "story.scene.on",
+        Kind::Flag,
+        "Идёт сцена визуальной новеллы (была карточка «Сцена»)",
+    ),
+    key("story.scene.background", Kind::Text, "Картинка фона сцены"),
+    key("story.scene.music", Kind::Text, "Музыка сцены"),
+    key(
+        "story.scene.fade",
+        Kind::Number,
+        "Переход затемнением, секунды",
+    ),
+    key("story.scene.left.who", Kind::Text, "Кто стоит слева"),
+    key(
+        "story.scene.left.mood",
+        Kind::Text,
+        "Его настроение (портрет)",
+    ),
+    key("story.scene.center.who", Kind::Text, "Кто стоит в центре"),
+    key(
+        "story.scene.center.mood",
+        Kind::Text,
+        "Его настроение (портрет)",
+    ),
+    key("story.scene.right.who", Kind::Text, "Кто стоит справа"),
+    key(
+        "story.scene.right.mood",
+        Kind::Text,
+        "Его настроение (портрет)",
     ),
 ];
 
@@ -329,6 +359,8 @@ pub struct Stage {
     /// Реплика ждёт игрока.
     waiting: bool,
     history: Vec<Said>,
+    /// Кадр визуальной новеллы.
+    shot: Option<Shot>,
 }
 
 impl Stage {
@@ -367,6 +399,16 @@ impl Stage {
         self.waiting = false;
         self.push(said);
         true
+    }
+
+    /// Кадр визуальной новеллы (Сю.24): хозяин кладёт сюда `Talk::shot` после шага.
+    /// `None` — сцены нет.
+    pub fn set_shot(&mut self, shot: Option<&Shot>) {
+        self.shot = shot.cloned();
+    }
+
+    pub fn shot(&self) -> Option<&Shot> {
+        self.shot.as_ref()
     }
 
     /// Игрок нажал «Далее»: реплика больше не ждёт.
@@ -454,6 +496,23 @@ impl Stage {
             put(&format!("story.history.{i}.name"), text(&s.name));
             put(&format!("story.history.{i}.text"), text(&s.text));
             put(&format!("story.history.{i}.chosen"), Slot::Flag(s.chosen));
+        }
+        let shot = self.shot.clone().unwrap_or_default();
+        put("story.scene.on", Slot::Flag(self.shot.is_some()));
+        put("story.scene.background", text(&shot.background));
+        put("story.scene.music", text(&shot.music));
+        put("story.scene.fade", Slot::Number(f64::from(shot.fade)));
+        for spot in Spot::ALL {
+            let a = shot.actor(spot);
+            let n = spot.name();
+            put(
+                &format!("story.scene.{n}.who"),
+                text(a.map(|a| a.who.as_str()).unwrap_or_default()),
+            );
+            put(
+                &format!("story.scene.{n}.mood"),
+                text(a.map(|a| a.mood.as_str()).unwrap_or_default()),
+            );
         }
         out
     }
@@ -549,6 +608,35 @@ mod tests {
         }
         for k in KEYS {
             assert!(k.path.starts_with(ROOT), "{}", k.path);
+        }
+    }
+
+    #[test]
+    fn scene_shot_reaches_the_keys() {
+        let mut stage = Stage::new();
+        assert_eq!(slot(&stage.slots(), "story.scene.on"), &Slot::Flag(false));
+        let shot = Shot::parse_line("фон=assets/pictures/kuznya.png слева=kuznec:zloy").unwrap();
+        stage.set_shot(Some(&shot));
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.scene.on"), &Slot::Flag(true));
+        assert_eq!(
+            slot(&s, "story.scene.background"),
+            &Slot::Text("assets/pictures/kuznya.png".into())
+        );
+        assert_eq!(
+            slot(&s, "story.scene.left.who"),
+            &Slot::Text("kuznec".into())
+        );
+        assert_eq!(
+            slot(&s, "story.scene.left.mood"),
+            &Slot::Text("zloy".into())
+        );
+        assert_eq!(
+            slot(&s, "story.scene.right.who"),
+            &Slot::Text(String::new())
+        );
+        for (path, _) in s {
+            assert!(key_of(&path).is_some(), "{path} нет в KEYS");
         }
     }
 

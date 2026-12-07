@@ -487,6 +487,21 @@ impl StoryUi {
                     ui.horizontal_wrapped(|ui| muted(ui, &format!("… пауза {t}")));
                     arrow(ui, "дальше", next, &mut jump_to);
                 }
+                Node::Scene { shot, next, .. } => {
+                    ui.horizontal_wrapped(|ui| {
+                        mark(ui, "clapperboard", MUTED);
+                        let line = shot.to_line();
+                        muted(
+                            ui,
+                            &if line.is_empty() {
+                                "сцена: пустой кадр".to_string()
+                            } else {
+                                format!("сцена: {line}")
+                            },
+                        );
+                    });
+                    arrow(ui, "дальше", next, &mut jump_to);
+                }
                 Node::End { .. } => {
                     muted(ui, "■ конец разговора");
                 }

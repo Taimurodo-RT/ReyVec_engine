@@ -16,6 +16,8 @@ use super::character::mix;
 
 /// Сторона, до которой уменьшаем картинку.
 const SIDE: u32 = 256;
+/// Фон сцены уменьшается до такой стороны.
+const PICTURE_SIDE: u32 = 1024;
 /// Как часто перечитывать папки, секунды.
 const RESCAN: f64 = 1.0;
 
@@ -77,8 +79,22 @@ impl Portraits {
 
     /// Текстура файла: грузится при первом показе.
     pub(super) fn texture(&mut self, ctx: &egui::Context, file: &Path) -> Option<TextureId> {
+        self.texture_sized(ctx, file, SIDE)
+    }
+
+    /// Фон сцены (Сю.24): путь от корня проекта, картинка крупнее портрета.
+    pub(super) fn picture(&mut self, ctx: &egui::Context, path: &str) -> Option<TextureId> {
+        let root = self.story.as_deref()?.parent()?.to_path_buf();
+        let file = root.join(path);
+        if !file.is_file() {
+            return None;
+        }
+        self.texture_sized(ctx, &file, PICTURE_SIDE)
+    }
+
+    fn texture_sized(&mut self, ctx: &egui::Context, file: &Path, side: u32) -> Option<TextureId> {
         let entry = self.textures.entry(file.to_path_buf()).or_insert_with(|| {
-            let tex = load(file).map(|img| {
+            let tex = load(file, side).map(|img| {
                 ctx.load_texture(
                     format!("портрет {}", file.display()),
                     img,
@@ -99,10 +115,10 @@ fn modified(file: &Path) -> Option<SystemTime> {
 }
 
 /// Прочитать и уменьшить картинку.
-fn load(file: &Path) -> Result<egui::ColorImage, String> {
+fn load(file: &Path, side: u32) -> Result<egui::ColorImage, String> {
     let img = image::open(file).map_err(|e| e.to_string())?;
-    let img = if img.width() > SIDE || img.height() > SIDE {
-        img.thumbnail(SIDE, SIDE)
+    let img = if img.width() > side || img.height() > side {
+        img.thumbnail(side, side)
     } else {
         img
     };
@@ -303,7 +319,7 @@ mod tests {
         std::fs::create_dir_all(&f).unwrap();
         let big = image::RgbaImage::from_pixel(600, 300, image::Rgba([200, 80, 40, 255]));
         big.save(f.join("zloy.png")).unwrap();
-        let img = load(&f.join("zloy.png")).unwrap();
+        let img = load(&f.join("zloy.png"), SIDE).unwrap();
         assert_eq!(img.size, [256, 128]);
 
         let ctx = egui::Context::default();

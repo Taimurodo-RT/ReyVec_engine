@@ -1,6 +1,6 @@
 //! Проигрыватель диалога: идёт по карточкам до реплики, события или конца.
 
-use crate::format::{LineSettings, Node, Value};
+use crate::format::{LineSettings, Node, Shot, Value};
 use crate::{State, Story};
 
 /// Сколько «тихих» карточек (развилки, переменные, переходы) подряд можно пройти, прежде
@@ -18,6 +18,8 @@ pub struct Talk {
     shown: Option<Shown>,
     /// Почему разговор оборвался (ошибка в данных), для консоли и редактора.
     pub error: Option<String>,
+    /// Кадр визуальной новеллы от последней карточки «Сцена» (Сю.24). `None` — сцен не было.
+    pub shot: Option<Shot>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +129,7 @@ impl Story {
             pending: Pending::Start,
             shown: None,
             error: None,
+            shot: None,
         })
     }
 
@@ -377,6 +380,10 @@ impl Story {
             Node::Wait { seconds, next, .. } => {
                 talk.pending = Pending::Then(next);
                 Some(Step::Wait { seconds })
+            }
+            Node::Scene { shot, next, .. } => {
+                talk.shot = Some(shot);
+                goto(talk, &next)
             }
             Node::End { .. } => Some(Step::End),
         })
