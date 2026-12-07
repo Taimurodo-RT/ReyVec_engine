@@ -251,7 +251,7 @@ pub fn to_csv(story: &Story, src: &str, dst: &str) -> String {
     out
 }
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     if s.contains([';', ',', '\t', '"', '\n', '\r']) || s.starts_with(' ') || s.ends_with(' ') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
@@ -301,7 +301,7 @@ pub fn from_csv(text: &str) -> Result<Vec<Row>, String> {
 
 /// Разбор CSV по правилам RFC 4180: поле в кавычках может содержать разделитель,
 /// перевод строки и удвоенную кавычку.
-fn parse(text: &str, sep: char) -> Result<Vec<Vec<String>>, String> {
+pub(crate) fn parse(text: &str, sep: char) -> Result<Vec<Vec<String>>, String> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut cell = String::new();
