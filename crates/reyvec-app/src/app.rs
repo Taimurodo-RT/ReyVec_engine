@@ -1082,6 +1082,7 @@ impl App {
                 },
                 crate::rui_demo::Request::Quit => return self.close(event_loop),
                 crate::rui_demo::Request::Volume(v) => self.audio.set_volume(v),
+                crate::rui_demo::Request::BusVolume(bus, v) => self.audio.set_bus_volume(bus, v),
                 crate::rui_demo::Request::Music(on) => {
                     self.audio.set_music(on);
                     tracing::info!("Музыка: {}", if on { "вкл" } else { "выкл" });
@@ -1096,6 +1097,7 @@ impl App {
         let stats = self.audio.stats();
         let sound = crate::rui_demo::SoundSettings {
             volume: stats.volume,
+            buses: stats.buses,
             music: stats.music,
         };
         // Плашки над целями и врагами (И.9): точка над макушкой каждой — на картинке

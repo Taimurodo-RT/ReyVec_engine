@@ -52,6 +52,11 @@ pub(super) fn audio_text(a: &reyvec_audio::AudioStats) -> String {
             if a.files > 0 {
                 text += &format!(", файлов {}", a.files);
             }
+            // Шины громкости (Зв.2): видно, когда хоть одна не на полную.
+            if a.buses.iter().any(|v| *v < 1.0) {
+                let [sfx, music, voice] = a.buses.map(|v| (v * 100.0).round());
+                text += &format!("; громкость: звуки {sfx}%, музыка {music}%, голос {voice}%");
+            }
             // Файл звука не прочитался (Зв.1): причина здесь же.
             if let Some(e) = &a.file_error {
                 text += &format!("\nЗвук из файла: {e}");

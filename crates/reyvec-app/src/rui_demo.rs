@@ -208,11 +208,20 @@ pub(crate) const MACHINE_WORD: &str = "станок";
 const MACHINE_CYCLE: f32 = 12.0;
 const MACHINE_NO_COAL: f32 = 0.25;
 
+/// Ползунки шин громкости (Зв.2) по порядку `reyvec_audio::Bus::ALL`.
+const BUS_PATHS: [&str; 3] = [
+    "settings.audio.sfx",
+    "settings.audio.music_volume",
+    "settings.audio.voice",
+];
+
 /// Настройки звука для экрана «Настройки» (`settings.audio.*`, И.3в).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SoundSettings {
     /// Общая громкость от 0 до 1.
     pub volume: f32,
+    /// Громкость шин (Зв.2): звуки, музыка, голос.
+    pub buses: [f32; 3],
     pub music: bool,
 }
 
@@ -424,6 +433,8 @@ pub(crate) enum Request {
     Quit,
     /// Ползунок громкости и переключатель музыки в «Настройках» (И.3в).
     Volume(f32),
+    /// Громкость шины (Зв.2): звуки игры, музыка или голос.
+    BusVolume(reyvec_audio::Bus, f32),
     Music(bool),
     /// Кнопка меню паузы (И.4в).
     Pause(PauseCommand),
@@ -582,6 +593,19 @@ impl RuiDemo {
                 match (c.path.as_str(), &c.value) {
                     ("settings.audio.volume", Value::Number(v)) => {
                         self.requests.push(Request::Volume(*v));
+                    }
+                    (
+                        "settings.audio.sfx"
+                        | "settings.audio.music_volume"
+                        | "settings.audio.voice",
+                        Value::Number(v),
+                    ) => {
+                        let bus = match c.path.as_str() {
+                            "settings.audio.sfx" => reyvec_audio::Bus::Sfx,
+                            "settings.audio.voice" => reyvec_audio::Bus::Voice,
+                            _ => reyvec_audio::Bus::Music,
+                        };
+                        self.requests.push(Request::BusVolume(bus, *v));
                     }
                     ("settings.audio.music", Value::Name(on)) => {
                         self.requests.push(Request::Music(on == "true"));
@@ -1341,6 +1365,9 @@ impl RuiDemo {
             // Связь в обе стороны: громкость и музыка — из игры, их же меняют ползунок
             // и переключатель. Музыку, включённую клавишей O, экран видит сам.
             s.set_number("settings.audio.volume", f64::from(sound.volume));
+            for (path, v) in BUS_PATHS.iter().zip(sound.buses) {
+                s.set_number(path, f64::from(v));
+            }
             s.set_flag("settings.audio.music", sound.music);
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
             s.set_text("settings.player.name", &self.player_name);
@@ -2126,6 +2153,9 @@ mod tests {
         s.set_text("settings.lang", "Русский");
         s.set_text("settings.theme", "Forge");
         s.set_number("settings.audio.volume", 0.4);
+        for path in BUS_PATHS {
+            s.set_number(path, 1.0);
+        }
         s.set_flag("settings.audio.music", true);
         s.set_number("settings.ui.scale", 1.0);
         // Меню уходит вниз, «Настройки» въезжают справа (И.6д).
@@ -2144,6 +2174,9 @@ mod tests {
             bound,
             [
                 "settings.audio.volume",
+                "settings.audio.sfx",
+                "settings.audio.music_volume",
+                "settings.audio.voice",
                 "settings.ui.scale",
                 "settings.player.name",
                 "settings.audio.music"
@@ -2241,6 +2274,7 @@ mod tests {
         };
         let sound = SoundSettings {
             volume: 1.0,
+            buses: [1.0; 3],
             music: true,
         };
         assert_eq!(
@@ -2284,6 +2318,7 @@ mod tests {
     fn sound() -> SoundSettings {
         SoundSettings {
             volume: 1.0,
+            buses: [1.0; 3],
             music: false,
         }
     }

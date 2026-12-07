@@ -20,6 +20,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+pub use crate::mixer::Bus;
 use crate::mixer::{Command, Mixer};
 use crate::synth::Bank;
 
@@ -64,6 +65,8 @@ pub struct AudioStats {
     pub music: bool,
     /// Общая громкость от 0 до 1 (И.3в: ползунок в настройках).
     pub volume: f32,
+    /// Громкость шин (Зв.2) от 0 до 1 по порядку [`Bus::ALL`]: звуки, музыка, голос.
+    pub buses: [f32; 3],
     /// Сколько файлов звука прочитано (Зв.1) и последняя ошибка чтения.
     pub files: usize,
     pub file_error: Option<String>,
@@ -120,6 +123,7 @@ impl Audio {
             stats: AudioStats {
                 music,
                 volume: 1.0,
+                buses: [1.0; 3],
                 ..AudioStats::default()
             },
             next_id: MUSIC_ID + 1,
@@ -201,6 +205,7 @@ impl Audio {
             samples,
             gain: mixer::gain(decibels, pan),
             looped: false,
+            bus: Bus::Sfx,
         });
         if sent.is_ok() {
             self.stats.played += 1;
@@ -265,6 +270,7 @@ impl Audio {
             samples,
             gain,
             looped: false,
+            bus: Bus::Sfx,
         });
         if sent.is_ok() {
             self.stats.played += 1;
@@ -306,6 +312,7 @@ impl Audio {
                 samples: Arc::clone(&bank.music),
                 gain: mixer::gain(MUSIC_DB, 0.0),
                 looped: true,
+                bus: Bus::Music,
             });
         }
     }
@@ -333,6 +340,19 @@ impl Audio {
         self.stats.volume = volume;
         if let Some(commands) = &self.commands {
             let _ = commands.send(Command::Volume(volume * volume));
+        }
+    }
+
+    /// Громкость шины (Зв.2): 0 — тишина, 1 — как есть; слышится по квадрату ползунка,
+    /// как общая. Меняет и то, что уже звучит.
+    pub fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        let volume = volume.clamp(0.0, 1.0);
+        if volume == self.stats.buses[bus as usize] {
+            return;
+        }
+        self.stats.buses[bus as usize] = volume;
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(Command::BusVolume(bus, volume * volume));
         }
     }
 
