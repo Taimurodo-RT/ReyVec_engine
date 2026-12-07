@@ -846,7 +846,12 @@ impl RuiDemo {
                     if let Some(s) = self.story.screen.as_mut()
                         && !s.back()
                     {
-                        s.open("History");
+                        // Экран истории — по роли (МС.4); старые файлы — по имени.
+                        let name = s
+                            .screen_with_role("history")
+                            .unwrap_or("History")
+                            .to_owned();
+                        s.open(&name);
                     }
                 }
                 Some(action) => self.requests.push(Request::Story(action)),
@@ -1685,6 +1690,31 @@ fn show_story(s: &mut UiScreen, slots: &[(String, Slot)], opened: bool) {
             Slot::Count(n) => s.set_count(path, *n),
         }
     }
+    if let Some(name) = story_screen_for(s, slots)
+        && s.current() != name
+    {
+        s.show(&name);
+    }
+}
+
+/// Какой экран файла берёт эту реплику (МС.4): экран с ролью из `story.role`
+/// (`.role(bubble)`, своя роль…). Нет такого экрана, роль пуста или у реплики есть
+/// варианты ответа (на пузыре и субтитре кнопок нет) — экран с ролью `say`. Открытую
+/// историю не закрываем. `None` — менять нечего (в файле нет ролей).
+fn story_screen_for(s: &UiScreen, slots: &[(String, Slot)]) -> Option<String> {
+    if s.screen_with_role("history") == Some(s.current()) {
+        return None;
+    }
+    let find = |key: &str| slots.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let role = match find("story.role") {
+        Some(Slot::Text(r)) => r.as_str(),
+        _ => "",
+    };
+    let choices = matches!(find("story.choices"), Some(Slot::Count(n)) if *n > 0);
+    let own = (!role.is_empty() && !choices)
+        .then(|| s.screen_with_role(role))
+        .flatten();
+    own.or_else(|| s.screen_with_role("say")).map(str::to_owned)
 }
 
 fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
@@ -2376,6 +2406,37 @@ mod tests {
         demo.set_story(Some(talk(&[])));
         demo.frame([1920.0, 1080.0], None, sound(), None);
         assert_eq!(demo.story.screen.as_ref().unwrap().current(), "Say");
+    }
+
+    /// Реплику берёт экран её роли (МС.4); с вариантами ответа и без своего экрана —
+    /// обычное окно.
+    #[test]
+    fn story_line_goes_to_the_screen_of_its_role() {
+        let mut demo = RuiDemo::new();
+        let with_role = |role: &str, choices: &[&str]| {
+            let mut t = talk(choices);
+            t.push(("story.role".to_owned(), Slot::Text(role.to_owned())));
+            t
+        };
+        let mut shown = |t: Vec<(String, Slot)>| {
+            demo.set_story(Some(t));
+            demo.frame([1920.0, 1080.0], None, sound(), None);
+            demo.story.screen.as_ref().unwrap().current().to_owned()
+        };
+        assert_eq!(shown(with_role("say", &[])), "Say");
+        assert_eq!(shown(with_role("bubble", &[])), "Bubble");
+        assert_eq!(shown(with_role("voiceover", &[])), "Voiceover");
+        // На пузыре кнопок нет: варианты ответа — в окне.
+        assert_eq!(shown(with_role("bubble", &["Да", "Нет"])), "Say");
+        assert_eq!(shown(with_role("bubble", &[])), "Bubble");
+        // Своей роли в файле нет — обычное окно.
+        assert_eq!(shown(with_role("phone", &[])), "Say");
+        // История, открытая с пузыря, не закрывается следующим кадром.
+        assert_eq!(shown(with_role("bubble", &[])), "Bubble");
+        demo.story.screen.as_mut().unwrap().open("History");
+        demo.set_story(Some(with_role("bubble", &[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "History");
     }
 
     /// Журнал заданий и подслушанные реплики — на том же экране, и без разговора.
