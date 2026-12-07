@@ -175,7 +175,13 @@ pub fn to_text(d: &Dialog) -> String {
                 }
                 next(&mut out, nx);
             }
-            Node::End { .. } => out.push_str("конец\n"),
+            Node::End { ending, .. } => {
+                if ending.is_empty() {
+                    out.push_str("конец\n");
+                } else {
+                    out.push_str(&format!("концовка {ending}\n"));
+                }
+            }
         }
     }
     out
@@ -453,7 +459,25 @@ fn parse_card(id: &str, body: &[(usize, &str)]) -> Result<Node, TextError> {
         });
     }
     if first == "конец" {
-        return only(Node::End { id: id.clone(), at });
+        return only(Node::End {
+            id: id.clone(),
+            at,
+            ending: String::new(),
+        });
+    }
+    if word("концовка") {
+        let ending = first["концовка".len()..].trim();
+        if ending.is_empty() {
+            return Err(err(
+                first_line,
+                "концовка: нужно название («концовка Меч героя»)",
+            ));
+        }
+        return only(Node::End {
+            id: id.clone(),
+            at,
+            ending: ending.to_string(),
+        });
     }
     if word("живая") {
         return parse_generate(id, rest, next);

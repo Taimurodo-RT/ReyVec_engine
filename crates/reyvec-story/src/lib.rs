@@ -22,6 +22,7 @@ pub mod bridge;
 pub mod chapter;
 pub mod check;
 pub mod cond;
+pub mod endings;
 pub mod format;
 pub mod life;
 pub mod memory;
@@ -151,6 +152,8 @@ pub struct State {
     pub time: f64,
     /// Жизнь персонажей (Сю.12): где каждый, с кем говорил, что ещё скажет.
     pub life: BTreeMap<String, life::Life>,
+    /// До каких концовок игрок дошёл (Сю.25): названия из карточек «Конец».
+    pub endings: BTreeSet<String>,
 }
 
 impl Story {

@@ -385,7 +385,12 @@ impl Story {
                 talk.shot = Some(shot);
                 goto(talk, &next)
             }
-            Node::End { .. } => Some(Step::End),
+            Node::End { ending, .. } => {
+                if !ending.trim().is_empty() {
+                    state.endings.insert(ending.trim().to_string());
+                }
+                Some(Step::End)
+            }
         })
     }
 
