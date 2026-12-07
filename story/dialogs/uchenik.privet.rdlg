@@ -1,5 +1,6 @@
 // Петька здоровается (Л.4): в «Комнате логики» он заговаривает сам, когда герой входит в
 // зону «у Петьки» (провод Talk), и снова — по E рядом (поле talk у предмета).
+// Ответы Петьки после выбора — пузырём над головой (вид Bubble, МС.4): экран с ролью bubble.
 (
     format: "reyvec-dialog",
     version: 1,
@@ -13,8 +14,8 @@
             (text: "А ты кто?", next: "kto"),
             (text: "Пока!", next: "poka"),
         ]),
-        Line(id: "kto", at: (390, -100), who: "uchenik", text: "Петька, его ученик. Скоро свой меч выкую!", next: "konec"),
-        Line(id: "poka", at: (390, 100), who: "uchenik", text: "Заходи ещё!", next: "konec"),
+        Line(id: "kto", at: (390, -100), who: "uchenik", text: "Петька, его ученик. Скоро свой меч выкую!", settings: (view: Bubble), next: "konec"),
+        Line(id: "poka", at: (390, 100), who: "uchenik", text: "Заходи ещё!", settings: (view: Bubble), next: "konec"),
         End(id: "konec", at: (780, 0)),
     ],
 )
