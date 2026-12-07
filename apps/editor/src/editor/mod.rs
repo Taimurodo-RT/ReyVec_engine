@@ -42,6 +42,7 @@ mod layout;
 mod link;
 mod logic_ui;
 mod luau_text;
+mod luau_tree;
 mod model_params;
 mod node_canvas;
 mod project_check;

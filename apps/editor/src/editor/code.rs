@@ -17,6 +17,7 @@ use egui::{
 };
 
 use super::luau_text::{self, FUNC_TABLES, Func, HERO, Hint, ME, Problem, Tok, Warning};
+use super::luau_tree::{self, Outline};
 use super::project_files as pf;
 use super::theme::*;
 
@@ -65,6 +66,8 @@ pub(crate) struct CodeEditor {
     problem: Option<Problem>,
     /// Похоже на опечатку (С.2).
     warnings: Vec<Warning>,
+    /// Функции файла по дереву разбора (ЛБ.1).
+    outline: Vec<Outline>,
     /// Имена диалогов, заданий и переменных сюжета проекта (Сю.5).
     story: luau_text::StoryNames,
     /// Таблицы данных проекта для `data.*` (Д.3).
@@ -100,6 +103,7 @@ impl CodeEditor {
             text,
             problem: None,
             warnings: Vec::new(),
+            outline: Vec::new(),
             story: project
                 .map(luau_text::StoryNames::of_project)
                 .unwrap_or_default(),
@@ -230,6 +234,7 @@ impl CodeEditor {
         self.warnings
             .extend(luau_text::data_warnings(&self.text, &self.data));
         self.warnings.sort_by_key(|w| w.range.start);
+        self.outline = luau_tree::outline(&self.text);
         self.checked = Some(self.text.clone());
     }
 
@@ -390,6 +395,7 @@ impl CodeEditor {
 
     /// Подсказка справа: что даёт движок и где скрипт используется.
     fn hints(&mut self, ui: &mut Ui) {
+        self.outline_list(ui);
         ui.label(
             RichText::new("Как устроен скрипт")
                 .size(FONT_HEADING)
@@ -484,6 +490,62 @@ impl CodeEditor {
             };
             ui.label(RichText::new(text).small().color(SELECT));
         }
+    }
+
+    /// «В этом файле»: функции скрипта, щелчок — к строке (ЛБ.1).
+    fn outline_list(&mut self, ui: &mut Ui) {
+        if self.outline.is_empty() {
+            return;
+        }
+        ui.label(
+            RichText::new("В этом файле")
+                .size(FONT_HEADING)
+                .color(Color32::WHITE),
+        );
+        ui.add_space(GAP_S);
+        let mut go = None;
+        for f in &self.outline {
+            // Фиолетовые зовёт движок сам, обычные — свои, серые — только внутри файла.
+            let color = if f.engine {
+                KIND_SCRIPT
+            } else if f.local {
+                TEXT_DIM
+            } else {
+                SELECT
+            };
+            let row = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP_M;
+                    ui.label(
+                        RichText::new(format!("{:>4}", f.line))
+                            .monospace()
+                            .small()
+                            .color(MUTED),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&f.name)
+                                .monospace()
+                                .size(FONT_MONO)
+                                .color(color),
+                        )
+                        .sense(Sense::click()),
+                    )
+                })
+                .inner;
+            let row = if f.engine {
+                row.on_hover_text("Эту функцию движок зовёт сам")
+            } else {
+                row
+            };
+            if row.clicked() {
+                go = Some(f.line);
+            }
+        }
+        if let Some(line) = go {
+            self.go_line(line);
+        }
+        ui.add_space(GAP_XL);
     }
 
     /// Перейти к строке: курсор в её начало.
@@ -1241,7 +1303,7 @@ fn highlight(text: &str, font: &FontId) -> LayoutJob {
         },
         ..Default::default()
     };
-    for (range, tok) in luau_text::tokens(text) {
+    for (range, tok) in luau_tree::tokens(text) {
         job.sections.push(egui::text::LayoutSection {
             leading_space: 0.0,
             byte_range: egui::text::ByteIndex(range.start)..egui::text::ByteIndex(range.end),
@@ -1356,6 +1418,9 @@ mod tests {
         frame(&ctx, &mut ed, &mut t, vec![]);
         // Нет «end»: Luau находит ошибку сразу при открытии.
         assert!(ed.problem.is_some(), "незакрытый if — ошибка");
+        // Список функций файла (ЛБ.1): update — её зовёт движок; щелчок ведёт к строке.
+        assert_eq!(ed.outline.len(), 1);
+        assert!(ed.outline[0].engine && ed.outline[0].name == "update");
         // Курсор в конец, Enter: новая строка с отступом на шаг больше.
         ctx.memory_mut(|m| m.request_focus(ed.text_id()));
         let end = ed.text.len();
