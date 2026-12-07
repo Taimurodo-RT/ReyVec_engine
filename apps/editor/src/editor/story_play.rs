@@ -2,9 +2,17 @@
 //! «Дальше». Рядом — мир: значения в начале (их можно задать перед прогоном) и что
 //! поменялось по ходу разговора, задания. Скрипты (`Выполнить`) и события игры здесь не
 //! выполняются, только записываются в ленту.
+//!
+//! Прогон задания целиком (Сю.20): после конца разговора можно продолжить другим, мир
+//! не сбрасывается — так проходится цепочка разговоров задания. Мир в любой момент можно
+//! сохранить под именем («после руды») и потом начать с него. Сохранённые миры лежат в
+//! `story/sostoyaniya.ron` — его читает только редактор.
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use egui::{Color32, Frame, Margin, RichText, Ui, vec2};
-use reyvec_story::{Generated, QuestState, State, Status, Step, Story, Talk};
+use reyvec_story::{Generated, Node, QuestState, State, Status, Step, Story, Talk, Value};
 
 use super::story_ui::{args_text, caption, lang_name, muted, parse_hex, value_edit, value_text};
 use super::theme::*;
@@ -18,6 +26,8 @@ pub(crate) enum Entry {
     Pick(String),
     /// Что случилось в мире или в игре (переменная, задание, событие, скрипт, пауза).
     Note(String),
+    /// Прогон продолжился другим разговором (его заголовок).
+    Next(String),
     /// Ошибка в данных диалога.
     Error(String),
     End,
@@ -37,6 +47,74 @@ pub(crate) type Faces<'a> =
 /// Портрет у реплики в ленте.
 const FACE: f32 = 44.0;
 
+/// Файл сохранённых миров в папке `story/`.
+pub(crate) const WORLDS_FILE: &str = "sostoyaniya.ron";
+
+/// Сохранённые миры: имя → мир в виде сохранения сюжета (`Story::save`). Текстом, чтобы
+/// при чтении `Story::restore` подогнал мир под нынешний сюжет (новые переменные и
+/// задания — из начала игры, исчезнувшие выбрасываются).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Worlds(pub BTreeMap<String, String>);
+
+impl Worlds {
+    pub(crate) fn load(story: &Path) -> Self {
+        std::fs::read_to_string(story.join(WORLDS_FILE))
+            .ok()
+            .and_then(|t| ron::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self, story: &Path) -> std::io::Result<()> {
+        let path = story.join(WORLDS_FILE);
+        if self.0.is_empty() {
+            if path.exists() {
+                std::fs::remove_file(path)?;
+            }
+            return Ok(());
+        }
+        let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(std::io::Error::other)?;
+        crate::editor::disk::write(
+            path,
+            format!(
+                "// Сохранённые миры для прогона в «Сюжете»: читает только редактор.\n{text}\n"
+            ),
+        )
+    }
+}
+
+/// Диалоги, которые сейчас касаются взятых заданий: двигают их событием `quest.*` (кроме
+/// `quest.start`: задание уже взято) или проверяют в развилке. Первыми в списке
+/// «продолжить».
+pub(crate) fn related_dialogs(story: &Story, state: &State) -> Vec<String> {
+    let active: Vec<&str> = state
+        .quests
+        .iter()
+        .filter(|(_, q)| q.status == Status::Active)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if active.is_empty() {
+        return Vec::new();
+    }
+    let mentions = |n: &Node| match n {
+        Node::Event { name, args, .. } => {
+            name.starts_with("quest.")
+                && name != "quest.start"
+                && args
+                    .iter()
+                    .any(|a| matches!(a, Value::Text(t) if active.contains(&t.as_str())))
+        }
+        Node::Check { when, .. } => active.iter().any(|q| when.contains(q)),
+        _ => false,
+    };
+    story
+        .dialogs
+        .iter()
+        .filter(|(_, d)| d.nodes.iter().any(mentions))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// Состояние проигрывателя.
 #[derive(Default)]
 pub(crate) struct Player {
@@ -53,6 +131,14 @@ pub(crate) struct Player {
     /// Реплика без вариантов: ждём «Дальше».
     next: bool,
     runs: u64,
+    /// Сохранённые миры (Сю.20).
+    pub(crate) worlds: Worlds,
+    /// Поле имени для «Сохранить мир».
+    world_name: String,
+    /// Выбранный в «Продолжить» диалог.
+    then: String,
+    /// Сколько разговоров в прогоне (больше одного — цепочка).
+    chain: usize,
 }
 
 impl Player {
@@ -92,6 +178,8 @@ impl Player {
         self.log.clear();
         self.choices.clear();
         self.next = false;
+        self.chain = 1;
+        self.then.clear();
         match story.talk(dialog) {
             Ok(t) => {
                 self.talk = Some(t);
@@ -121,6 +209,7 @@ impl Player {
         self.log.clear();
         self.choices.clear();
         self.next = false;
+        self.chain = 1;
         for d in before {
             let title = story
                 .dialogs
@@ -153,6 +242,62 @@ impl Player {
                 self.log.push(Entry::Error(e));
             }
         }
+    }
+
+    /// Продолжить прогон другим разговором (Сю.20): мир остаётся каким был к концу
+    /// прошлого, лента — тоже, с чертой между разговорами.
+    pub(crate) fn continue_with(&mut self, story: &mut Story, dialog: &str) {
+        if self.active() {
+            return;
+        }
+        let title = story
+            .dialogs
+            .get(dialog)
+            .map_or_else(|| dialog.to_string(), |d| d.title.clone());
+        self.log.push(Entry::Next(title));
+        // Следующий раз «Продолжить» снова предложит лучший по списку.
+        self.then.clear();
+        self.choices.clear();
+        self.next = false;
+        self.chain += 1;
+        match story.talk(dialog) {
+            Ok(t) => {
+                self.talk = Some(t);
+                self.advance(story);
+            }
+            Err(e) => {
+                self.talk = None;
+                self.log.push(Entry::Error(e));
+            }
+        }
+    }
+
+    /// Сохранить мир «сейчас» под именем (то же имя — заменить). Пустое имя — ничего.
+    pub(crate) fn keep_world(&mut self, story: &Story, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.talk.is_none() {
+            return false;
+        }
+        let Ok(text) = story.save(&self.state) else {
+            return false;
+        };
+        self.worlds.0.insert(name.to_string(), text);
+        true
+    }
+
+    /// Взять сохранённый мир как «мир в начале». `false` — нет такого или не читается.
+    pub(crate) fn use_world(&mut self, story: &Story, name: &str) -> bool {
+        let Some(text) = self.worlds.0.get(name) else {
+            return false;
+        };
+        let Ok(mut state) = story.restore(text) else {
+            return false;
+        };
+        if let Some(s) = &self.start {
+            state.lang = s.lang.clone();
+        }
+        self.start = Some(state);
+        true
     }
 
     /// Нажат вариант `i`.
@@ -324,6 +469,9 @@ impl Player {
         {
             self.go_on(story);
         }
+        if self.talk.as_ref().is_some_and(Talk::ended) {
+            self.continue_row(ui, story);
+        }
         // Цифры 1–9 выбирают вариант, пробел — «Дальше», как в игре.
         if !ui.ctx().memory(|m| m.focused().is_some()) {
             let keys = [
@@ -348,8 +496,136 @@ impl Player {
         }
     }
 
-    /// Мир: значения в начале (правятся) и сейчас (что поменялось — цветом), задания.
-    pub(crate) fn world(&mut self, ui: &mut Ui, story: &Story) {
+    /// Разговор кончился: продолжить прогон другим (Сю.20). Первыми — диалоги взятых
+    /// заданий.
+    fn continue_row(&mut self, ui: &mut Ui, story: &mut Story) {
+        let related = related_dialogs(story, &self.state);
+        // Только что кончившийся разговор — в конец списка.
+        let last = self
+            .talk
+            .as_ref()
+            .map(|t| t.dialog.clone())
+            .unwrap_or_default();
+        let mut order: Vec<String> = related.iter().filter(|d| **d != last).cloned().collect();
+        order.extend(
+            story
+                .dialogs
+                .keys()
+                .filter(|d| !order.contains(d) && **d != last)
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        if story.dialogs.contains_key(&last) {
+            order.push(last);
+        }
+        if order.is_empty() {
+            return;
+        }
+        if !order.contains(&self.then) {
+            self.then = order[0].clone();
+        }
+        let title = |d: &str| {
+            story
+                .dialogs
+                .get(d)
+                .map_or_else(|| d.to_string(), |x| x.title.clone())
+        };
+        ui.add_space(GAP_M);
+        let mut go = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Продолжить:").color(TEXT_DIM));
+            egui::ComboBox::from_id_salt("play-then")
+                .selected_text(title(&self.then))
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    for d in &order {
+                        let mut label = title(d);
+                        if related.contains(d) {
+                            label.push_str("  · задание");
+                        }
+                        ui.selectable_value(&mut self.then, d.clone(), label);
+                    }
+                });
+            go = super::story_ui::icon_text(ui, "play", "Дальше", TEXT, true)
+                .on_hover_text("Следующий разговор с тем же миром: так проходится задание целиком")
+                .clicked();
+        });
+        if go {
+            let then = self.then.clone();
+            self.continue_with(story, &then);
+        }
+    }
+
+    /// Сохранённые миры: сохранить нынешний, начать с сохранённого, удалить (Сю.20).
+    /// Что поменялось — сразу на диск, если проект открыт.
+    fn worlds_panel(&mut self, ui: &mut Ui, story: &Story, dir: Option<&Path>) {
+        ui.add_space(GAP_L);
+        caption(ui, "Сохранённые миры");
+        let mut changed = false;
+        if self.talk.is_some() {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.world_name)
+                        .hint_text("после руды")
+                        .desired_width(120.0),
+                );
+                if ui
+                    .add_enabled(
+                        !self.world_name.trim().is_empty(),
+                        egui::Button::new("Сохранить мир"),
+                    )
+                    .on_hover_text("Запомнить мир «сейчас», чтобы потом начать с него")
+                    .clicked()
+                {
+                    let name = std::mem::take(&mut self.world_name);
+                    changed |= self.keep_world(story, &name);
+                }
+            });
+        }
+        if self.worlds.0.is_empty() {
+            muted(
+                ui,
+                "Пока нет. Пройдите разговоры и сохраните мир под именем.",
+            );
+        }
+        let mut use_it = None;
+        let mut drop_it = None;
+        for name in self.worlds.0.keys() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(name).color(TEXT));
+                if ui
+                    .small_button("Начать с него")
+                    .on_hover_text("Сделать этот мир «миром в начале» прогона")
+                    .clicked()
+                {
+                    use_it = Some(name.clone());
+                }
+                if ui.small_button("Удалить").clicked() {
+                    drop_it = Some(name.clone());
+                }
+            });
+        }
+        if let Some(name) = use_it {
+            self.use_world(story, &name);
+        }
+        if let Some(name) = drop_it {
+            self.worlds.0.remove(&name);
+            changed = true;
+        }
+        if changed
+            && let Some(dir) = dir
+            && let Err(e) = self.worlds.save(dir)
+        {
+            self.log
+                .push(Entry::Error(format!("не сохранить миры: {e}")));
+        }
+    }
+
+    /// Мир: значения в начале (правятся) и сейчас (что поменялось — цветом), задания,
+    /// сохранённые миры.
+    pub(crate) fn world(&mut self, ui: &mut Ui, story: &Story, dir: Option<&Path>) {
+        self.worlds_panel(ui, story, dir);
+        ui.add_space(GAP_L);
         let running = self.talk.is_some();
         caption(ui, "Мир в начале прогона");
         let start = self.start_state(story);
@@ -456,6 +732,15 @@ fn entry(ui: &mut Ui, e: &Entry, faces: &mut Faces) {
         }
         Entry::End => {
             ui.label(RichText::new("Конец разговора").color(MUTED).italics());
+        }
+        Entry::Next(title) => {
+            ui.add_space(GAP_M);
+            ui.separator();
+            ui.label(
+                RichText::new(format!("Дальше: «{title}»"))
+                    .color(ACCENT)
+                    .strong(),
+            );
         }
     }
 }
@@ -611,6 +896,68 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Entry::Note(n) if n.contains("Меч для героя")))
         );
+    }
+
+    /// Пройти приветствие: «Мне нужен меч» — задание взято.
+    fn take_the_quest(s: &mut Story, p: &mut Player) {
+        p.start(s, "kuznec.privet");
+        p.go_on(s);
+        p.choose(s, 0);
+        p.go_on(s);
+        assert!(!p.active(), "{:?}", p.log);
+    }
+
+    #[test]
+    fn quest_run_continues_with_the_same_world() {
+        let mut s = story();
+        let mut p = Player::default();
+        take_the_quest(&mut s, &mut p);
+        // Диалоги задания «mech» — первыми.
+        let related = related_dialogs(&s, &p.state);
+        assert!(related.contains(&"kuznec.ruda".to_string()), "{related:?}");
+        assert!(
+            !related.contains(&"uchenik.privet".to_string()),
+            "{related:?}"
+        );
+        let before = p.log.len();
+        p.continue_with(&mut s, "kuznec.ruda");
+        assert_eq!(p.chain, 2);
+        // Лента не стёрта, разговор пошёл дальше, а задание всё ещё взято.
+        assert!(p.log.len() > before);
+        assert!(matches!(&p.log[before], Entry::Next(_)), "{:?}", p.log);
+        assert_eq!(s.quest_state(&p.state, "mech").status, Status::Active);
+        // Пока разговор идёт, продолжить нельзя.
+        if p.active() {
+            let n = p.log.len();
+            p.continue_with(&mut s, "uchenik.privet");
+            assert_eq!(p.log.len(), n);
+        }
+    }
+
+    #[test]
+    fn saved_world_becomes_the_start() {
+        let mut s = story();
+        let mut p = Player::default();
+        assert!(!p.keep_world(&s, "рано"), "до прогона мира «сейчас» нет");
+        take_the_quest(&mut s, &mut p);
+        assert!(!p.keep_world(&s, "  "));
+        assert!(p.keep_world(&s, "после встречи"));
+        // Новый прогон с сохранённого мира: задание уже взято.
+        p.start(&mut s, "uchenik.privet");
+        assert_eq!(s.quest_state(&p.state, "mech").status, Status::None);
+        assert!(p.use_world(&s, "после встречи"));
+        p.start(&mut s, "kuznec.ruda");
+        assert_eq!(s.quest_state(&p.state, "mech").status, Status::Active);
+        assert!(!p.use_world(&s, "нет такого"));
+        // На диск и обратно.
+        let dir = std::env::temp_dir().join(format!("reyvec-worlds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        p.worlds.save(&dir).unwrap();
+        assert_eq!(Worlds::load(&dir), p.worlds);
+        // Пустой список — файла нет.
+        Worlds::default().save(&dir).unwrap();
+        assert!(!dir.join(WORLDS_FILE).exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

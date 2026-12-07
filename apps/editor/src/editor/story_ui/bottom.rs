@@ -123,7 +123,9 @@ impl StoryUi {
                 egui::ScrollArea::vertical()
                     .id_salt("story-test-world")
                     .auto_shrink([false, false])
-                    .show(&mut w, |ui| self.player.world(ui, &self.story));
+                    .show(&mut w, |ui| {
+                        self.player.world(ui, &self.story, self.dir.as_deref())
+                    });
             }
             Bottom::Problems => {
                 let mut p = ui.new_child(
