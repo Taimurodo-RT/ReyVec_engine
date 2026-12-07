@@ -230,12 +230,16 @@ impl GameUi {
     /// Ключи `story.*` для экрана разговора (МС.2); `None` — разговора на экране нет
     /// (его нет, открыто меню или разговор рисует прежнее окно).
     pub(crate) fn story_slots(&self) -> Option<Vec<(String, Slot)>> {
-        (self.host.is_some() && self.talk.talking() && self.story_on_screen() && !self.menu_open())
+        (self.host.is_some() && self.talk.visible() && self.story_on_screen() && !self.menu_open())
             .then(|| self.talk.slots())
     }
 
-    /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто.
+    /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто, журнал.
     pub(crate) fn story_action(&mut self, action: StoryAction) {
+        if action == StoryAction::Journal {
+            self.story.journal = !self.story.journal;
+            return;
+        }
         if let Some(h) = self.host.clone() {
             self.talk.act(&h, action);
         }
@@ -484,10 +488,12 @@ impl GameUi {
         self.host.clone_from(&view.story);
         match &view.story {
             Some(h) => {
+                self.talk.set_journal(self.story.journal);
                 self.talk.sync(h);
-                if !self.menu_open() {
-                    let window = !self.story_on_screen();
-                    self.story.draw(ctx, h, &mut self.talk, window);
+                // Экран `ui/story.rui` показывает и реплику, и журнал, и подслушанное:
+                // окно egui рисует их, только когда экрана нет.
+                if !self.menu_open() && !self.story_on_screen() {
+                    self.story.draw(ctx, h, &mut self.talk, true);
                 }
             }
             None => self.talk.clear(),
