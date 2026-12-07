@@ -6,8 +6,8 @@
 
 use egui::{RichText, Ui, vec2};
 use reyvec_scene::{
-    ButtonDesc, ButtonMode, CheckpointDesc, CounterDesc, DoorDesc, NodeDesc, PathDesc, TimerDesc,
-    ZoneDesc,
+    ButtonDesc, ButtonMode, CheckpointDesc, CounterDesc, DoorDesc, ExitDesc, NodeDesc, PathDesc,
+    TimerDesc, ZoneDesc,
 };
 
 use crate::editor::doc::{Change, Edit};
@@ -27,10 +27,11 @@ pub(crate) enum Piece {
     Counter,
     Zone,
     Talk,
+    Exit,
 }
 
 impl Piece {
-    pub(crate) const ALL: [Piece; 9] = [
+    pub(crate) const ALL: [Piece; 10] = [
         Piece::Button,
         Piece::Door,
         Piece::Timer,
@@ -40,6 +41,7 @@ impl Piece {
         Piece::Counter,
         Piece::Zone,
         Piece::Talk,
+        Piece::Exit,
     ];
 
     /// Поле в файле сцены.
@@ -54,6 +56,7 @@ impl Piece {
             Self::Counter => "counter",
             Self::Zone => "zone",
             Self::Talk => "talk",
+            Self::Exit => "exit",
         }
     }
 
@@ -68,6 +71,7 @@ impl Piece {
             Self::Counter => "Счётчик-замок",
             Self::Zone => "Зона",
             Self::Talk => "Разговор",
+            Self::Exit => "Выход на уровень",
         }
     }
 
@@ -94,6 +98,9 @@ impl Piece {
             Self::Talk => {
                 "Герой рядом нажал E — начинается диалог из «Сюжета». Провод «заговорить» начинает его сам: вошёл в зону — NPC заговорил"
             }
+            Self::Exit => {
+                "Герой вошёл в прямоугольник — игра открывает другой уровень, герой появляется у предмета «точка». Провод «перейти» отправляет туда без касания"
+            }
         }
     }
 
@@ -109,6 +116,7 @@ impl Piece {
             Self::Counter => n.counter.is_some(),
             Self::Zone => n.zone.is_some(),
             Self::Talk => n.talk.is_some(),
+            Self::Exit => n.exit.is_some(),
         }
     }
 
@@ -153,6 +161,12 @@ impl Piece {
             Self::Zone => zone_text(&ZoneDesc::default()),
             // Имя диалога подставляет «+ Деталь» (первый диалог сюжета).
             Self::Talk => string(""),
+            // Уровень подставляет «+ Деталь» (первый другой уровень проекта); пустой
+            // уровень игра не примет.
+            Self::Exit => exit_text(&ExitDesc {
+                to: "scenes/next.rscene".into(),
+                ..ExitDesc::default()
+            }),
         }
     }
 }
@@ -191,6 +205,15 @@ pub(crate) fn checkpoint_text(c: &CheckpointDesc) -> String {
     format!("(size: {})", pair([c.size.0, c.size.1]))
 }
 
+pub(crate) fn exit_text(x: &ExitDesc) -> String {
+    format!(
+        "(to: {}, point: {}, size: {})",
+        string(&x.to),
+        string(&x.point),
+        pair([x.size.0, x.size.1])
+    )
+}
+
 pub(crate) fn counter_text(c: &CounterDesc) -> String {
     format!("(need: {}, count: {})", c.need, c.count)
 }
@@ -205,11 +228,21 @@ pub(crate) fn zone_text(z: &ZoneDesc) -> String {
     )
 }
 
+/// Уровни проекта (пути от папки проекта, как их пишет `exit: (to: …)`) и имена
+/// предметов уровня, куда ведёт выход выбранного предмета.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Levels {
+    pub(crate) list: Vec<String>,
+    pub(crate) points: Vec<String>,
+}
+
 /// Строит правки полей одной детали.
 struct Form<'a> {
     editing: bool,
     /// Диалоги сюжета проекта (для «Разговора»).
     dialogs: &'a [String],
+    /// Уровни проекта и предметы уровня, куда ведёт выход (для «Выхода»).
+    levels: &'a Levels,
     actions: &'a mut Vec<Action>,
     /// Новый текст поля и готова ли правка.
     out: Option<(String, bool)>,
@@ -271,6 +304,7 @@ pub(crate) fn pieces_cards(
     node: &NodeDesc,
     editing: bool,
     dialogs: &[String],
+    levels: &Levels,
     actions: &mut Vec<Action>,
 ) {
     let field = |field: &'static str, value: Option<String>, commit: bool| Action::Edit {
@@ -285,6 +319,7 @@ pub(crate) fn pieces_cards(
         let mut f = Form {
             editing,
             dialogs,
+            levels,
             actions: &mut *actions,
             out: None,
         };
@@ -326,11 +361,17 @@ pub(crate) fn pieces_cards(
     ui.add_enabled_ui(editing, |ui| {
         ui.menu_button("+ Деталь", |ui| {
             for p in &free {
-                let why = p.blocked(node).or_else(|| {
-                    (*p == Piece::Talk && dialogs.is_empty()).then_some(
-                        "В проекте нет диалогов: их пишут во вкладке «Сюжет» (папка story/)",
-                    )
-                });
+                let why = p
+                    .blocked(node)
+                    .or_else(|| {
+                        (*p == Piece::Talk && dialogs.is_empty()).then_some(
+                            "В проекте нет диалогов: их пишут во вкладке «Сюжет» (папка story/)",
+                        )
+                    })
+                    .or_else(|| {
+                        (*p == Piece::Exit && levels.list.is_empty())
+                            .then_some("В проекте нет других уровней (файлов .rscene)")
+                    });
                 let r = ui.add_enabled(why.is_none(), egui::Button::new(p.title()));
                 let r = match why {
                     Some(w) => r.on_disabled_hover_text(w),
@@ -345,8 +386,12 @@ pub(crate) fn pieces_cards(
     if let Some(p) = add
         && !ui.ctx().will_discard()
     {
-        let text = match (p, dialogs.first()) {
-            (Piece::Talk, Some(d)) => string(d),
+        let text = match (p, dialogs.first(), levels.list.first()) {
+            (Piece::Talk, Some(d), _) => string(d),
+            (Piece::Exit, _, Some(l)) => exit_text(&ExitDesc {
+                to: l.clone(),
+                ..ExitDesc::default()
+            }),
             _ => p.fresh(),
         };
         actions.push(field(p.field(), Some(text), true));
@@ -537,6 +582,92 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 );
                 ui.end_row();
             }
+        }
+        Piece::Exit => {
+            let Some(x) = &node.exit else { return };
+            prop(ui, "Уровень");
+            ui.add_enabled_ui(f.editing, |ui| {
+                egui::ComboBox::from_id_salt("logic-exit-to")
+                    .selected_text(x.to.as_str())
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for l in &f.levels.list {
+                            if ui.selectable_label(*l == x.to, l).clicked() && *l != x.to {
+                                f.set(
+                                    exit_text(&ExitDesc {
+                                        to: l.clone(),
+                                        ..x.clone()
+                                    }),
+                                    true,
+                                );
+                            }
+                        }
+                    });
+            });
+            ui.end_row();
+            if !f.levels.list.contains(&x.to) {
+                prop(ui, "");
+                ui.label(
+                    RichText::new(format!("Уровня {} нет в проекте", x.to))
+                        .small()
+                        .color(BAD),
+                );
+                ui.end_row();
+            }
+            prop(ui, "Точка");
+            ui.add_enabled_ui(f.editing, |ui| {
+                let shown = if x.point.is_empty() {
+                    "начало уровня"
+                } else {
+                    x.point.as_str()
+                };
+                egui::ComboBox::from_id_salt("logic-exit-point")
+                    .selected_text(shown)
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(x.point.is_empty(), "начало уровня")
+                            .clicked()
+                            && !x.point.is_empty()
+                        {
+                            f.set(
+                                exit_text(&ExitDesc {
+                                    point: String::new(),
+                                    ..x.clone()
+                                }),
+                                true,
+                            );
+                        }
+                        for n in &f.levels.points {
+                            if ui.selectable_label(*n == x.point, n).clicked() && *n != x.point {
+                                f.set(
+                                    exit_text(&ExitDesc {
+                                        point: n.clone(),
+                                        ..x.clone()
+                                    }),
+                                    true,
+                                );
+                            }
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("У какого предмета того уровня появится герой");
+            ui.end_row();
+            if !x.point.is_empty() && !f.levels.points.contains(&x.point) {
+                prop(ui, "");
+                ui.label(
+                    RichText::new(format!("На том уровне нет предмета «{}»", x.point))
+                        .small()
+                        .color(WARN),
+                );
+                ui.end_row();
+            }
+            prop(ui, "Размер");
+            if let Some((size, c)) = f.pair(ui, x.size, 0.01) {
+                f.set(exit_text(&ExitDesc { size, ..x.clone() }), c);
+            }
+            ui.end_row();
         }
         Piece::Zone => {
             let Some(z) = node.zone else { return };

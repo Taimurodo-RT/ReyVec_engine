@@ -155,6 +155,7 @@ pub(crate) fn badge(n: &NodeDesc) -> Option<String> {
         (n.counter.is_some(), "замок"),
         (n.zone.is_some(), "зона"),
         (n.talk.is_some(), "разговор"),
+        (n.exit.is_some(), "выход"),
         (n.has_script(), "скрипт"),
     ]
     .into_iter()
@@ -282,6 +283,94 @@ fn dialogs(ui: &Ui, scene_dir: Option<&std::path::Path>) -> Vec<String> {
     list
 }
 
+/// Папка проекта сцены: где лежит `project.ron`, иначе папка сцены (как ищет движок).
+fn project_of(file: &reyvec_scene::SceneFile) -> Option<std::path::PathBuf> {
+    let dir = file.dir.as_deref()?;
+    reyvec_files::project::root_of(&dir.join("x")).or_else(|| Some(dir.to_owned()))
+}
+
+/// Уровни проекта (пути от его папки) и имена предметов уровня,
+/// куда ведёт выход `node` (для карточки «Выход на уровень»). Список уровней — раз в 3 с.
+fn levels(ui: &Ui, file: &reyvec_scene::SceneFile, node: &NodeDesc) -> pieces::Levels {
+    let Some(root) = project_of(file) else {
+        return pieces::Levels::default();
+    };
+    let id = Id::unique("logic-levels");
+    let now = ui.input(|i| i.time);
+    type Cached = (std::path::PathBuf, f64, Vec<String>);
+    let all = match ui.data(|d| d.get_temp::<Cached>(id)) {
+        Some((k, at, list)) if k == root && now - at < 3.0 => list,
+        _ => {
+            let list = level_files(&root);
+            ui.data_mut(|d| d.insert_temp::<Cached>(id, (root.clone(), now, list.clone())));
+            list
+        }
+    };
+    let points = node
+        .exit
+        .as_ref()
+        .map(|x| level_points(ui, &reyvec_files::path_of(Some(&root), &x.to)))
+        .unwrap_or_default();
+    pieces::Levels { list: all, points }
+}
+
+/// Файлы уровней 2D (`.rscene`) в папке проекта, до 4 папок вглубь, путями от неё.
+fn level_files(root: &std::path::Path) -> Vec<String> {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, depth: usize, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || matches!(name.as_str(), "target" | "dist" | "node_modules")
+            {
+                continue;
+            }
+            if p.is_dir() {
+                if depth < 4 {
+                    walk(&p, root, depth + 1, out);
+                }
+            } else if p
+                .extension()
+                .is_some_and(|x| x == reyvec_app::for_editor::ext::SCENE)
+                && let Ok(rel) = p.strip_prefix(root)
+            {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, 0, &mut out);
+    out.sort();
+    out
+}
+
+/// Имена предметов уровня (верхний уровень и вложенные), раз в 3 с на файл.
+fn level_points(ui: &Ui, path: &std::path::Path) -> Vec<String> {
+    let id = Id::unique(("logic-level-points", path));
+    let now = ui.input(|i| i.time);
+    type Cached = (f64, Vec<String>);
+    if let Some((at, list)) = ui.data(|d| d.get_temp::<Cached>(id))
+        && now - at < 3.0
+    {
+        return list;
+    }
+    let list: Vec<String> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| reyvec_scene::SceneFile::parse_in(&t, path.parent()).ok())
+        .map(|f| {
+            wires::all_nodes(&f)
+                .into_iter()
+                .map(|(_, n)| n.name.clone())
+                .filter(|n| !n.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.data_mut(|d| d.insert_temp::<Cached>(id, (now, list.clone())));
+    list
+}
+
 /// Карточки «Свойства» и «Метки» выбранного предмета.
 pub(crate) fn logic_cards(
     ui: &mut Ui,
@@ -299,7 +388,8 @@ pub(crate) fn logic_cards(
         commit,
     };
     let dialogs = dialogs(ui, file.dir.as_deref());
-    pieces::pieces_cards(ui, path, node, editing, &dialogs, actions);
+    let levels = levels(ui, file, node);
+    pieces::pieces_cards(ui, path, node, editing, &dialogs, &levels, actions);
     wires::wires_card(ui, path, node, file, editing, actions);
     behaviours::behaviours_card(ui, path, node, file, editing, actions);
     let salt = Id::unique(("logic-props", path));

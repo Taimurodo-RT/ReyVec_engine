@@ -744,6 +744,8 @@ fn chip(ui: &mut Ui, editing: bool, color: Color32, add: impl FnOnce(&mut Ui)) {
 fn guess_action(n: &NodeDesc) -> WireAction {
     if n.talk.is_some() {
         WireAction::Talk
+    } else if n.exit.is_some() {
+        WireAction::Travel
     } else if n.door.is_some() {
         WireAction::Open
     } else if n.counter.is_some() {
