@@ -1399,7 +1399,8 @@ impl UiScreen {
             self.start_typing(&path, at);
             return None;
         }
-        if let Some(b) = &t.bind {
+        if let Some(b) = t.bind.clone() {
+            let has_actions = !t.actions.is_empty();
             // Переключатель нажатием меняется на обратный; ползунок нажатием не меняется.
             if b.control == model::Control::Toggle {
                 let path = b.path.clone();
@@ -1407,7 +1408,20 @@ impl UiScreen {
                     matches!(self.env.data.get(&path), Some(syntax::Value::Name(n)) if n == "true");
                 self.set_bound(&path, syntax::Value::Name((!on).to_string()));
             }
-            return None;
+            if b.control == model::Control::Choose
+                && let Some(v) = b.choice.clone()
+            {
+                let path = b.path.clone();
+                match data::compute(&v, Pos::default(), &self.env.data) {
+                    Ok(v) => self.set_bound(&path, choice_value(v)),
+                    Err(e) => self.problem = Some(e),
+                }
+            }
+            // Выбор или переключатель с действиями (`.press()` вместе с `.toggle`) ещё
+            // и выполняет их.
+            if !has_actions {
+                return None;
+            }
         }
         self.actions_of(i)
     }
@@ -1977,7 +1991,7 @@ impl UiScreen {
     fn slider(&self, path: &[usize]) -> Option<(f32, f32, f32)> {
         match self.bind_at(path)?.control {
             model::Control::Slider { from, to, step } => Some((from, to, step)),
-            model::Control::Toggle | model::Control::Field => None,
+            model::Control::Toggle | model::Control::Field | model::Control::Choose => None,
         }
     }
 
@@ -2080,7 +2094,7 @@ impl UiScreen {
             return;
         };
         model::prime(&mut screen.root);
-        clear_dynamic(&mut screen.root);
+        clear_dynamic(&mut screen.root, &self.env.data);
         let typing = self
             .typing
             .as_ref()
@@ -2991,7 +3005,13 @@ impl UiScreen {
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
-        let bound = el.bind.as_ref().map(|b| b.control);
+        // Кружок и дорожка — только у полоски (`Toggle`, `Slider`); у блока с поведением
+        // `.toggle` или `.choose` вид задают его стили.
+        let bound = el
+            .bind
+            .as_ref()
+            .filter(|_| el.kind == Kind::Bar)
+            .map(|b| b.control);
         let background = look
             .background
             .or(bound.map(|_| Color::WHITE.with_alpha(0.2)));
@@ -3178,7 +3198,7 @@ impl UiScreen {
             // Кружок переключателя — внутри дорожки, ползунка — больше её, на конце
             // заполнения.
             let (d, cx) = match control {
-                model::Control::Toggle | model::Control::Field => {
+                model::Control::Toggle | model::Control::Field | model::Control::Choose => {
                     let d = (h - 6.0).max(2.0);
                     (d, x + 3.0 + d * 0.5 + v * (w - 6.0 - d).max(0.0))
                 }
@@ -3462,10 +3482,36 @@ fn clip_since(out: &mut UiDraw, q0: usize, t0: usize, s0: usize, clip: [f32; 4])
     );
 }
 
-fn clear_dynamic(el: &mut Element) {
+/// Состояния от мыши и клавиш снимаются; `checked` у блоков с `.toggle` и `.choose`
+/// ставится по данным игры (МЭ.1).
+fn clear_dynamic(el: &mut Element, data: &UiData) {
     el.dynamic = 0;
+    if let Some(b) = &el.bind {
+        let on = match b.control {
+            model::Control::Toggle if el.kind != Kind::Bar => {
+                matches!(data.get(&b.path), Some(syntax::Value::Name(n)) if n == "true")
+            }
+            model::Control::Choose => match (&b.choice, data.get(&b.path)) {
+                (Some(want), Some(now)) => data::compute(want, el.pos, data)
+                    .is_ok_and(|w| data::show(&choice_value(w)) == data::show(now)),
+                _ => false,
+            },
+            _ => false,
+        };
+        if on {
+            el.dynamic |= model::CHECKED;
+        }
+    }
     for c in &mut el.children {
-        clear_dynamic(c);
+        clear_dynamic(c, data);
+    }
+}
+
+/// Значение выбора для данных: слово, кроме `true`/`false`, — текст.
+fn choice_value(v: syntax::Value) -> syntax::Value {
+    match v {
+        syntax::Value::Name(n) if n != "true" && n != "false" => syntax::Value::Text(n),
+        v => v,
     }
 }
 
@@ -5979,6 +6025,90 @@ mod tests {
         assert!(e("screen M { TextField(settings.player.name) }").contains("TextField:"));
         assert!(e("screen M { TextField($settings.n, max: 0) }").contains("max:"));
         assert!(e("screen M { TextField($settings.n, size: 3) }").contains("TextField:"));
+    }
+
+    /// Поведения (МЭ.1): любой блок нажимается, переключается и выбирается; состояние
+    /// `checked` — по данным игры; действия из скобок вызова элемента уходят его корню.
+    #[test]
+    fn behaviours_make_any_block_interactive() {
+        let mut ui = UiScreen::parse(
+            r#"piece Choice(label, $value, is) {
+                Row { Text(label) }.choose($value, is).padding(8).background(#101010)
+                    .checked { .background(#FF0000) }
+            }
+            piece Press(label) { Row { Text(label) }.press() }
+            screen S {
+                Column(spacing: 20) {
+                    Row { Text("Музыка") }.toggle($settings.music).background(#101010)
+                        .checked { .background(#00FF00) }
+                    Choice("Легко", $settings.level, "easy")
+                    Choice("Трудно", $settings.level, "hard")
+                    Press("Играть") { new_game() }
+                    Rect().size(10, 10).focusable()
+                }.align(top_left).padding(0)
+            }"#,
+        )
+        .unwrap();
+        ui.set_flag("settings.music", false);
+        ui.set_text("settings.level", "easy");
+        let targets = ui.draw([1920.0, 1080.0]).targets.clone();
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert_eq!(
+            targets.len(),
+            5,
+            "все пять блоков нажимаются или берут фокус"
+        );
+        assert_eq!(bg(el(&ui, &[0, 1])), [255, 0, 0], "выбрано «Легко»");
+        assert_eq!(bg(el(&ui, &[0, 2])), [16, 16, 16]);
+        // Щелчок по переключателю и по «Трудно».
+        let tap = |ui: &mut UiScreen, r: [f32; 4]| {
+            ui.pointer_move([(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0]);
+            ui.pointer_down();
+            ui.pointer_up()
+        };
+        assert_eq!(tap(&mut ui, targets[0].rect), None);
+        assert_eq!(tap(&mut ui, targets[2].rect), None);
+        let changes = ui.take_changes();
+        assert_eq!(
+            changes
+                .iter()
+                .map(|c| (c.path.as_str(), c.value.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("settings.music", syntax::Value::Name("true".into())),
+                ("settings.level", syntax::Value::Text("hard".into()))
+            ]
+        );
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 0])), [0, 255, 0], "переключатель включён");
+        assert_eq!(bg(el(&ui, &[0, 1])), [16, 16, 16]);
+        assert_eq!(bg(el(&ui, &[0, 2])), [255, 0, 0], "выбрано «Трудно»");
+        // Нажатие элемента выполняет действие из скобок вызова.
+        match tap(&mut ui, targets[3].rect) {
+            Some(UiEvent::Click { actions, .. }) => assert_eq!(actions[0].name, "new_game"),
+            other => panic!("{other:?}"),
+        }
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        assert!(e("screen M { Row { open(M) } }").contains(".press()"));
+        assert!(e("screen M { Row { }.toggle(settings.music) }").contains(".toggle($"));
+        assert!(e("screen M { Row { }.choose($settings.l) }").contains(".choose($"));
+        assert!(
+            e("screen M { Toggle($settings.a).toggle($settings.b) }").contains("уже есть связь")
+        );
+        assert!(e("screen M { Row { }.press(1) }").contains("без значений"));
+        // Свой ползунок: любой блок тянется мышью, значение — в данных.
+        let mut ui = UiScreen::parse(
+            r#"screen S { Stack { Bar(settings.v) }.slide($settings.v, from: 0, to: 10, step: 1).size(400, 40).align(top_left) }"#,
+        )
+        .unwrap();
+        ui.set_number("settings.v", 0.0);
+        let r = ui.draw([1920.0, 1080.0]).targets[0].rect;
+        ui.pointer_move([r[0] + 0.62 * (r[2] - r[0]), (r[1] + r[3]) / 2.0]);
+        ui.pointer_down();
+        ui.pointer_up();
+        assert_eq!(ui.take_changes()[0].value, syntax::Value::Number(6.0));
+        assert!(e("screen M { Row { }.slide($settings.v, to: 0) }").contains("to больше"));
+        assert!(e("style Row { .press() } screen M { Row { } }").contains("в стиле"));
     }
 
     #[test]

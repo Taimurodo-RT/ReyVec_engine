@@ -402,6 +402,8 @@ pub enum Behind {
 pub struct Bind {
     pub path: String,
     pub control: Control,
+    /// Значение, которое ставит выбор (`.choose($settings.level, "easy")`).
+    pub choice: Option<Value>,
 }
 
 /// Чем меняется значение по связи.
@@ -413,6 +415,135 @@ pub enum Control {
     Toggle,
     /// Поле ввода текста (И.10в): строка.
     Field,
+    /// Один из группы (МЭ.1): нажатие ставит в путь своё значение [`Bind::choice`];
+    /// выбранный — в состоянии `checked`.
+    Choose,
+}
+
+/// Поведения (МЭ.1, документ «Модель элемента»): модификаторы, которые делают любой блок
+/// нажимаемым, переключаемым или выбираемым. Вид они не меняют — только что блок
+/// делает с мышью, клавишами и геймпадом и какие состояния получает.
+pub const BEHAVIOURS: &[&str] = &["press", "toggle", "choose", "slide", "focusable"];
+
+/// Поведение блока из его модификаторов: нажимается ли он (`.press()`), связь
+/// (`.toggle($путь)`, `.choose($путь, значение)`) и только ли фокус (`.focusable()`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Behaviour {
+    pub(crate) press: bool,
+    pub(crate) focusable: bool,
+    pub(crate) bind: Option<Bind>,
+}
+
+fn behaviour(modifiers: &[Modifier], vars: &Vars) -> Result<Behaviour, UiError> {
+    let mut out = Behaviour::default();
+    for m in modifiers
+        .iter()
+        .filter(|m| BEHAVIOURS.contains(&m.name.as_str()))
+    {
+        if m.inner.is_some() {
+            return Err(meaning(
+                m.pos,
+                format!(
+                    ".{}: без фигурных скобок; что делать по нажатию — в скобках самого блока: Row {{ … open(Settings) }}.press()",
+                    m.name
+                ),
+            ));
+        }
+        let args = vars.resolve_args(&m.args)?;
+        let path = |a: Option<&Arg>, help: &str| -> Result<String, UiError> {
+            match a {
+                Some(Arg {
+                    name: None,
+                    value: Value::Bind(p),
+                    pos,
+                }) => {
+                    if crate::data::is_path(p) {
+                        Ok(p.clone())
+                    } else {
+                        Err(meaning(
+                            *pos,
+                            format!(
+                                "${p}: связь — это путь в данных игры, $settings.… или $game.…"
+                            ),
+                        ))
+                    }
+                }
+                _ => Err(meaning(m.pos, help)),
+            }
+        };
+        let bind = match m.name.as_str() {
+            "press" | "focusable" => {
+                if !args.is_empty() {
+                    return Err(meaning(
+                        m.pos,
+                        format!(".{}() пишется без значений", m.name),
+                    ));
+                }
+                if m.name == "press" {
+                    out.press = true;
+                } else {
+                    out.focusable = true;
+                }
+                None
+            }
+            "toggle" => {
+                let help = ".toggle($путь): переключает да/нет в данных игры, Row { … }.toggle($settings.audio.music)";
+                if args.len() != 1 {
+                    return Err(meaning(m.pos, help));
+                }
+                Some(Bind {
+                    path: path(args.first(), help)?,
+                    control: Control::Toggle,
+                    choice: None,
+                })
+            }
+            "slide" => {
+                let help = ".slide($путь, from: 0, to: 1, step: 0.1): тянется мышью, стрелками и стиком, Stack { … }.slide($settings.audio.volume)";
+                let (mut from, mut to, mut step) = (0.0, 1.0, 0.0);
+                for a in args.iter().skip(1) {
+                    let slot = match a.name.as_deref() {
+                        Some("from") => &mut from,
+                        Some("to") => &mut to,
+                        Some("step") => &mut step,
+                        _ => return Err(meaning(a.pos, help)),
+                    };
+                    *slot = number(a, help)?;
+                }
+                if to <= from || step < 0.0 {
+                    return Err(meaning(
+                        m.pos,
+                        ".slide: to больше from, а шаг step не меньше нуля",
+                    ));
+                }
+                Some(Bind {
+                    path: path(args.first(), help)?,
+                    control: Control::Slider { from, to, step },
+                    choice: None,
+                })
+            }
+            _ => {
+                let help = ".choose($путь, значение): ставит значение в данные игры, Row { … }.choose($settings.level, \"easy\")";
+                match &args[..] {
+                    [_, v] if v.name.is_none() => Some(Bind {
+                        path: path(args.first(), help)?,
+                        control: Control::Choose,
+                        choice: Some(v.value.clone()),
+                    }),
+                    _ => return Err(meaning(m.pos, help)),
+                }
+            }
+        };
+        if let Some(b) = bind {
+            if out.bind.is_some() {
+                return Err(meaning(
+                    m.pos,
+                    "у блока одна связь: .toggle, .choose или .slide",
+                ));
+            }
+            out.bind = Some(b);
+        }
+    }
+    Ok(out)
 }
 
 /// Поле ввода `TextField($settings.player.name, hint: tr("…"), max: 16)` (И.10в).
@@ -568,6 +699,10 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "drag",
     "drop",
     "follow",
+    "press",
+    "toggle",
+    "choose",
+    "focusable",
     "hover",
     "pressed",
     "focus",
@@ -755,6 +890,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             name,
             "class" | "var" | "id" | "drag" | "drop" | "follow" | "role" | crate::piece::MARK
         )
+        || BEHAVIOURS.contains(&name)
     {
         // Состояния — в [`replay`]; классы, переменные и имя — до сопоставления стилей.
         return Ok(());
@@ -1509,7 +1645,8 @@ fn run(
     if matches!(
         m.name.as_str(),
         "follow" | "drag" | "drop" | "role" | crate::piece::MARK
-    ) {
+    ) || BEHAVIOURS.contains(&m.name.as_str())
+    {
         if origins {
             record(&mut el.origins, &m.name, from);
         }
@@ -1710,7 +1847,11 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
                 ));
             }
-            "var" | "class" | "id" | "drag" | "drop" | "follow" | "role" => {
+            n if matches!(
+                n,
+                "var" | "class" | "id" | "drag" | "drop" | "follow" | "role"
+            ) || BEHAVIOURS.contains(&n) =>
+            {
                 return Err(meaning(
                     i.pos,
                     format!(
@@ -2124,6 +2265,7 @@ fn control(node: &Node, ctx: &Ctx<'_>) -> Result<Bind, UiError> {
         } else {
             Control::Slider { from, to, step }
         },
+        choice: None,
     })
 }
 
@@ -2184,6 +2326,7 @@ fn text_field(node: &Node, ctx: &Ctx<'_>) -> Result<(Bind, Field), UiError> {
         Bind {
             path: path.clone(),
             control: Control::Field,
+            choice: None,
         },
         f,
     ))
@@ -2295,14 +2438,18 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             (kids, calls)
         }
     };
+    // Поведения (МЭ.1) пишутся у самого блока, не в стилях: что блок делает, видно
+    // в файле экрана.
+    let acts = behaviour(&node.modifiers, &ctx.vars)?;
     if let Some(c) = calls.first()
         && kind_name != "Button"
         && kind_name != "TextField"
+        && !acts.press
     {
         return Err(meaning(
             c.pos,
             format!(
-                "{}(): действие пишется в скобках кнопки, Button(\"…\") {{ {}() }}; блоки — с большой буквы",
+                "{}(): действие пишется в скобках кнопки, Button(\"…\") {{ {}() }}, или блока с .press(); блоки — с большой буквы",
                 c.kind, c.kind
             ),
         ));
@@ -2461,8 +2608,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                     '/',
                     Box::new(Value::Number(to - from)),
                 ),
-                // TextField собирается своей веткой.
-                Control::Toggle | Control::Field => Value::If(
+                // TextField собирается своей веткой, выбор — поведением.
+                Control::Toggle | Control::Field | Control::Choose => Value::If(
                     path,
                     Box::new(Value::Number(1.0)),
                     Box::new(Value::Number(0.0)),
@@ -2524,6 +2671,17 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         }
         _ => unreachable!("имя проверено выше"),
     };
+    if let Some(b) = acts.bind.clone() {
+        if bind.is_some() {
+            return Err(meaning(
+                node.pos,
+                format!(
+                    "у {kind_name} уже есть связь в скобках; .toggle и .choose — для блоков без неё"
+                ),
+            ));
+        }
+        bind = Some(b);
+    }
     let node = patched.as_ref().unwrap_or(node);
     // Корень элемента библиотеки (Б.1) стили и дерево редактора знают по имени
     // элемента: `style Checkbox { … }`.
@@ -2547,6 +2705,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         index,
         siblings,
         interactive: kind_name == "Button"
+            || acts.press
+            || acts.focusable
             || bind.is_some()
             || node
                 .modifiers
@@ -2567,6 +2727,18 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         frames: Vec::new(),
     };
     let (from_styles, own) = styled(ctx, &me, &node.modifiers)?;
+    if let Some((m, from)) = from_styles
+        .iter()
+        .find(|(m, _)| BEHAVIOURS.contains(&m.name.as_str()))
+    {
+        return Err(meaning(
+            m.pos,
+            format!(
+                ".{} в стиле ({from}) не действует: что блок делает, пишется у самого блока или в элементе библиотеки",
+                m.name
+            ),
+        ));
+    }
     if let Some((m, _)) = from_styles
         .iter()
         .chain(own.iter())

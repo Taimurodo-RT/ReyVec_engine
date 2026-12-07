@@ -213,11 +213,22 @@ fn params_list(p: &PieceDecl) -> String {
 fn call(p: &PieceDecl, n: &Node, kids: Option<&[Node]>) -> Result<Node, UiError> {
     let got = bind_args(p, n)?;
     let mut body = subst_node(&p.body, &got);
+    // Действия в скобках вызова (`Button("Играть") { new_game() }`, с маленькой буквы)
+    // уходят корню элемента: его поведение (`.press()`) их и выполнит. Блоки — в Slot.
+    let (calls, blocks): (Vec<Node>, Vec<Node>) = kids
+        .unwrap_or_default()
+        .iter()
+        .cloned()
+        .partition(|k| k.kind.starts_with(|c: char| c.is_lowercase()));
+    let kids = (!blocks.is_empty()).then_some(&blocks[..]);
     let mut used_slot = false;
     body.children = body
         .children
         .take()
         .map(|c| fill_slots(c, kids.unwrap_or_default(), &mut used_slot));
+    if !calls.is_empty() {
+        body.children.get_or_insert_with(Vec::new).extend(calls);
+    }
     if let Some(k) = kids
         && !k.is_empty()
         && !used_slot
