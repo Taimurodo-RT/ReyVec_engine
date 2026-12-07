@@ -450,6 +450,9 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("log", 1, "написать в консоль: log(\"текст\")"),
 ];
 
+/// Модификаторы, у которых первое значение — цвет (его можно взять из данных игры).
+const COLOR_FIRST: &[&str] = &["color", "background", "fill", "knob", "border"];
+
 /// Шаг пересчёта вида блока: модификатор (с источником) или значения в скобках у
 /// `Column` и `Row`.
 #[derive(Clone, Debug, PartialEq)]
@@ -625,12 +628,20 @@ fn len(arg: &Arg, what: &str) -> Result<Len, UiError> {
 }
 
 fn color(arg: &Arg, what: &str) -> Result<Color, UiError> {
+    let srgb = |[r, g, b, a]: [u8; 4]| {
+        let mut c = Color::from_srgb8(r, g, b);
+        c.a = f32::from(a) / 255.0;
+        c
+    };
     match arg.value {
-        Value::Color([r, g, b, a]) => {
-            let mut c = Color::from_srgb8(r, g, b);
-            c.a = f32::from(a) / 255.0;
-            Ok(c)
-        }
+        Value::Color(c) => Ok(srgb(c)),
+        // Цвет из данных игры приходит текстом: `.color(story.say.color)`.
+        Value::Text(ref t) => crate::syntax::color_from_text(t).map(srgb).ok_or_else(|| {
+            meaning(
+                arg.pos,
+                format!("{what}: ждал цвет вида #F5A54A, а в данных «{t}»"),
+            )
+        }),
         ref v => Err(meaning(
             arg.pos,
             format!(
@@ -1097,7 +1108,8 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             count(1..=1)?;
             if name == "font" {
                 el.font = number(&m.args[0], &what)?.max(1.0);
-            } else {
+            } else if !matches!(&m.args[0].value, Value::Text(t) if t.trim().is_empty()) {
+                // Пустой текст из данных (у говорящего нет своего цвета) — цвет как был.
                 el.color = color(&m.args[0], &what)?;
             }
         }
@@ -1454,6 +1466,15 @@ fn run(
         return Ok(());
     }
     if m.args.iter().any(|a| is_live(&a.value)) {
+        // Цвет из данных (`.color(story.say.color)`), а игра ещё ничего не дала: путь
+        // без данных считается нулём, а ноль — не цвет. Экран смотрят и без игры,
+        // поэтому такой модификатор пока пропускается: цвет остаётся прежним.
+        if env.data.is_empty()
+            && COLOR_FIRST.contains(&m.name.as_str())
+            && matches!(m.args.first(), Some(Arg { value: Value::Name(n), .. }) if crate::data::is_path(n))
+        {
+            return Ok(());
+        }
         let mut m = m.clone();
         for a in &mut m.args {
             a.value = compute(&a.value, a.pos, &env.data)?;
