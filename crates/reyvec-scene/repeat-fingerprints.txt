@@ -1,0 +1,10 @@
+# Отпечатки проверки повтора (шаг Дт.1, src/repeat.rs): «система сцена отпечаток».
+# Новые строки печатает тест scenes_repeat_bit_for_bit, если мир поменялся нарочно.
+linux first-room.rscene 9d47697b99e8a269
+linux logic-room.rscene 167656fa1670ef2b
+linux physics-polygon.rscene c3b1ddca89950999
+linux physics-stress.rscene 5b67fd273a348717
+linux scripts-stress.rscene 85b6149eed6a1c45
+linux earth-hills.rscene 2920a3b401c0e013
+linux water-methods.rscene ebb880d993c75d37
+linux two-heroes.rscene ac9137d1d462f358

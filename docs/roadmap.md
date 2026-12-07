@@ -39,5 +39,6 @@
 | Редактор: вкладка «Данные» | [roadmap/dannye.md](roadmap/dannye.md) |
 | Разделение движка на системы (Д) | [roadmap/razdelenie.md](roadmap/razdelenie.md) |
 | Звук из файлов (Зв) и проект игры (Пр) | [roadmap/zvuk-i-proekt.md](roadmap/zvuk-i-proekt.md) |
+| Повтор, сохранения, мир вдали, прогон без графики (Дт, Сб, Мв, Пг) | [roadmap/povtor-i-sohraneniya.md](roadmap/povtor-i-sohraneniya.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.

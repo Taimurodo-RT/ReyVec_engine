@@ -8,6 +8,7 @@
 //!
 //! Флаги:
 //! - `--list-gpus`: показать видеокарты и выйти;
+//! - `--repeat-check`: проверка повтора мира без окна (Дт.1) и выход;
 //! - `--gpu <номер или часть названия>`: выбрать видеокарту, например `--gpu radeon`;
 //! - `--no-vsync`: без вертикальной синхронизации (показывает предельный FPS);
 //! - `--no-hot-reload`: не следить за файлами шейдеров;
@@ -54,6 +55,8 @@ const HELP: &str = "\
 Запуск: reyvec-sandbox [флаги]
 
   --list-gpus            показать видеокарты и выйти
+  --repeat-check         без окна: 8 сцен по 10 секунд игры дважды, совпадает ли мир
+                         до бита и с эталоном (проверка повтора), и выйти
   --gpu <номер|имя>      выбрать видеокарту, например --gpu radeon или --gpu 1
   --no-vsync             без вертикальной синхронизации
   --no-hot-reload        не перезагружать шейдеры после сохранения файлов
@@ -109,6 +112,7 @@ struct Args {
     help: bool,
     version: bool,
     list_gpus: bool,
+    repeat_check: bool,
     gpu: Option<String>,
     no_vsync: bool,
     no_hot_reload: bool,
@@ -141,6 +145,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--help" | "-h" => out.help = true,
             "--version" | "-V" => out.version = true,
             "--list-gpus" => out.list_gpus = true,
+            "--repeat-check" => out.repeat_check = true,
             "--no-vsync" => out.no_vsync = true,
             "--no-hot-reload" => out.no_hot_reload = true,
             "--no-tracy" => out.no_tracy = true,
@@ -323,6 +328,60 @@ fn user_file(
     }
 }
 
+/// Проверка повтора (Дт.1): сцены из `scenes/` шагают без окна по одному сценарию
+/// нажатий дважды; отпечаток мира сравнивается с эталоном этой системы.
+fn repeat_check() -> ExitCode {
+    use reyvec_app::repeat;
+    let Some(dir) = project_file("scenes/first-room.rscene")
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
+    else {
+        println!("Папка scenes не найдена: запусти из папки движка (run.bat --repeat-check).");
+        return ExitCode::FAILURE;
+    };
+    let os = std::env::consts::OS;
+    println!(
+        "Проверка повтора: {} сцен по {} шагов (10 секунд игры), каждая дважды. Эталон: {os}.",
+        repeat::REPEAT_SCENES.len(),
+        repeat::REPEAT_STEPS
+    );
+    let mut ok = true;
+    for scene in repeat::REPEAT_SCENES {
+        let run = || repeat::fingerprint_file(&dir, scene, repeat::REPEAT_STEPS);
+        let (a, b) = match (run(), run()) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                println!("  {scene}: ошибка: {e}");
+                ok = false;
+                continue;
+            }
+        };
+        let twice = if a == b {
+            "повторяется"
+        } else {
+            ok = false;
+            "НЕ повторяется"
+        };
+        let reference = match repeat::expected(os, scene) {
+            Some(e) if e == a => "совпал с эталоном".to_owned(),
+            Some(e) => {
+                ok = false;
+                format!("НЕ совпал с эталоном ({a:016x}, а эталон {e:016x})")
+            }
+            None => format!("эталона нет ({a:016x})"),
+        };
+        println!("  {scene}: {twice}, {reference}");
+    }
+    if ok {
+        println!("Итог: всё совпало до бита.");
+        ExitCode::SUCCESS
+    } else {
+        println!("Итог: есть расхождения — пришли этот текст Claude.");
+        ExitCode::FAILURE
+    }
+}
+
 /// Рисует кадр без окна и сохраняет его в `path`.
 fn snapshot_headless(
     path: &str,
@@ -433,6 +492,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+
+    if args.repeat_check {
+        return repeat_check();
     }
 
     // В отладочной сборке валидация включена всегда: так ошибки ловятся сразу.
@@ -623,6 +686,11 @@ mod tests {
         assert_eq!(a.gpu.as_deref(), Some("radeon"));
         assert!(a.no_vsync && a.no_hot_reload && a.validation);
         assert_eq!(a.frames, Some(120));
+    }
+
+    #[test]
+    fn repeat_check_flag() {
+        assert!(parse("--repeat-check").unwrap().repeat_check);
     }
 
     #[test]

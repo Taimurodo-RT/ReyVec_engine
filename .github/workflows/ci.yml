@@ -139,6 +139,10 @@ jobs:
         run: |
           echo "REYVEC_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/slang/bin/slangc" -v
+      # Мир сцены повторяется до бита (Дт.1): эталоны Linux. Эталоны Windows проверяет
+      # основное задание (cargo test --workspace).
+      - name: World repeats bit for bit (Linux fingerprints)
+        run: cargo test -p reyvec-scene --lib repeat::
       # Включая проверку перезагрузки шейдеров: правка файла пересобирает шейдер,
       # ошибка в шейдере не ломает прошлую версию.
       - name: GPU tests (headless scene with validation, shader hot reload)
