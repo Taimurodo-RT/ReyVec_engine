@@ -80,6 +80,21 @@ use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_ke
 use spawn::*;
 use water::{WaterRes, water_step};
 
+/// Что герои несут с уровня на уровень (Пр.3): по записи на героя, по порядку в файле.
+/// Список, а не один герой: героев в сцене бывает несколько (9.13б, игра вдвоём).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Carry {
+    pub heroes: Vec<HeroCarry>,
+}
+
+/// Что несёт один герой: имя предмета-героя, здоровье, управляется ли он.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeroCarry {
+    pub name: String,
+    pub hp: u32,
+    pub controlled: bool,
+}
+
 /// Мир сцены: сущности из файла и расписание систем.
 pub struct SceneWorld {
     world: World,
@@ -454,6 +469,56 @@ impl SceneWorld {
         };
         self.world.resource_mut::<signals::Logic>().arrive = Some(e);
         true
+    }
+
+    /// Что герои несут на другой уровень (Пр.3): здоровье каждого и кто управляется.
+    pub fn carry(&mut self) -> Carry {
+        let mut q = self.world.query::<(Entity, &Player, Option<&Name>)>();
+        let mut all: Vec<_> = q
+            .iter(&self.world)
+            .map(|(e, p, n)| {
+                let hero = HeroCarry {
+                    name: n.map(|n| n.as_str().to_owned()).unwrap_or_default(),
+                    hp: p.health.hp,
+                    controlled: p.controlled,
+                };
+                (e.index(), hero)
+            })
+            .collect();
+        all.sort_by_key(|(i, _)| *i);
+        Carry {
+            heroes: all.into_iter().map(|(_, h)| h).collect(),
+        }
+    }
+
+    /// Герои этого мира принимают принесённое с прошлого уровня (Пр.3). Героя находят
+    /// по имени, а если имён нет или они другие — по порядку в файле. Здоровье — не
+    /// больше своего наибольшего и не меньше 1; управляется тот, кто управлялся, если он
+    /// здесь есть.
+    pub fn set_carry(&mut self, carry: &Carry) {
+        let mut q = self.world.query::<(Entity, &mut Player, Option<&Name>)>();
+        let mut all: Vec<_> = q.iter_mut(&mut self.world).collect();
+        all.sort_by_key(|(e, _, _)| e.index());
+        let mut lead = None;
+        for (k, (_, p, name)) in all.iter_mut().enumerate() {
+            let name = name.map_or("", |n| n.as_str());
+            let from = carry
+                .heroes
+                .iter()
+                .find(|h| !h.name.is_empty() && h.name == name)
+                .or_else(|| carry.heroes.get(k).filter(|_| carry.heroes.len() == 1));
+            if let Some(h) = from {
+                p.health.hp = h.hp.clamp(1, p.health.max.max(1));
+                if h.controlled {
+                    lead = Some(k);
+                }
+            }
+        }
+        if let Some(lead) = lead {
+            for (k, (_, p, _)) in all.iter_mut().enumerate() {
+                p.controlled = k == lead;
+            }
+        }
     }
 
     /// Все герои по порядку в файле (9.13б): тело и управляемый ли.

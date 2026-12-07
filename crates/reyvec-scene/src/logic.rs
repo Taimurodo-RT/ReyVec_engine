@@ -26,10 +26,21 @@ pub const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// дальше с текущего момента.
 const MAX_CATCH_UP: u32 = 5;
 
+/// Что герои нового мира берут от прежнего.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keep {
+    /// Тот же файл после правки: герои остаются там, где были.
+    Bodies,
+    /// Другой файл: герои на местах из файла, с начальным здоровьем.
+    Nothing,
+    /// Другой уровень, на который герой пришёл (Пр.3): места из файла, а здоровье и кто
+    /// управляется — прежние.
+    Carry,
+}
+
 enum Command {
-    /// Новый мир (файл сцены сохранили): время сцены продолжается. `keep_player` —
-    /// персонаж остаётся там, где был (тот же файл), иначе стоит на месте из файла.
-    Replace(Box<SceneWorld>, bool),
+    /// Новый мир: время сцены продолжается, а что остаётся от героев, говорит [`Keep`].
+    Replace(Box<SceneWorld>, Keep),
     /// Команда консоли разработчика (6.11); ответ уходит в [`SceneLogic::take_replies`].
     Debug(DebugCommand),
     /// Сохранить мир в файл (9.12): путь, имя файла сцены, куда ответить.
@@ -135,12 +146,24 @@ impl SceneLogic {
 
     /// Заменяет мир (после сохранения файла сцены). Время сцены не сбрасывается.
     pub fn replace(&self, world: SceneWorld) {
-        let _ = self.commands.send(Command::Replace(Box::new(world), true));
+        let _ = self
+            .commands
+            .send(Command::Replace(Box::new(world), Keep::Bodies));
     }
 
     /// Другая сцена (другой файл): время идёт дальше, персонаж — на месте из файла.
     pub fn switch(&self, world: SceneWorld) {
-        let _ = self.commands.send(Command::Replace(Box::new(world), false));
+        let _ = self
+            .commands
+            .send(Command::Replace(Box::new(world), Keep::Nothing));
+    }
+
+    /// Другой уровень, на который герой пришёл через выход (Пр.3): как [`Self::switch`],
+    /// но герои несут с собой здоровье ([`SceneWorld::carry`]).
+    pub fn travel(&self, world: SceneWorld) {
+        let _ = self
+            .commands
+            .send(Command::Replace(Box::new(world), Keep::Carry));
     }
 
     /// Мышь для физики: где она в координатах сцены и держат ли кнопку захвата.
@@ -382,16 +405,19 @@ fn run(
             match command {
                 // Файл сцены сохранили: персонаж остаётся там, где был.
                 // Другой файл (`keep_player` — нет): герой на месте из файла.
-                Command::Replace(mut new, keep_player) => {
+                Command::Replace(mut new, keep) => {
                     let heroes = world.heroes();
+                    let carry = world.carry();
                     let old = world.take_all_shape_mail();
                     shared.mail.lock().expect("почта фигур").append(old);
                     new.keep_story_from(&world);
                     *shared.story.lock().expect("сюжет") = new.story();
                     world = *new;
                     world.continue_from(start + step_index as f64 * step);
-                    if keep_player {
-                        world.set_heroes(&heroes);
+                    match keep {
+                        Keep::Bodies => world.set_heroes(&heroes),
+                        Keep::Carry => world.set_carry(&carry),
+                        Keep::Nothing => {}
                     }
                 }
                 Command::Debug(c) => {
