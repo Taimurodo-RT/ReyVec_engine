@@ -1572,6 +1572,16 @@ fn fix_refs(
                 *v = new.to_string();
                 n += 1;
             }
+            (Kind::Refs(t), Some(Value::Text(v)))
+                if t == table && reyvec_data::split_refs(v).contains(&old) =>
+            {
+                let ids: Vec<&str> = reyvec_data::split_refs(v)
+                    .into_iter()
+                    .map(|id| if id == old { new } else { id })
+                    .collect();
+                *v = reyvec_data::join_refs(&ids);
+                n += 1;
+            }
             (Kind::List(inner), Some(Value::List(items))) => {
                 for item in items {
                     n += fix_refs(inner, item, table, old, new);
@@ -1588,7 +1598,7 @@ fn retarget(cols: &mut [reyvec_data::Column], old: &str, new: &str) -> bool {
     let mut any = false;
     for c in cols {
         match &mut c.kind {
-            Kind::Ref(t) if t == old => {
+            Kind::Ref(t) | Kind::Refs(t) if t == old => {
                 *t = new.to_string();
                 any = true;
             }
@@ -1852,6 +1862,13 @@ mod tests {
         assert!(d.problems.is_empty(), "{:?}", d.problems);
         let eda = std::fs::read_to_string(tmp.join("data/eda.rtable")).unwrap();
         assert!(eda.contains("muka_pshenichnaya"), "{eda}");
+        // Д.12: и в ячейке «несколько ссылок», и в ссылке во вложенном списке.
+        let dobycha = std::fs::read_to_string(tmp.join("data/dobycha.rtable")).unwrap();
+        assert!(dobycha.contains("\"nozh, muka_pshenichnaya\""), "{dobycha}");
+        assert!(
+            dobycha.contains("\"chto\": \"muka_pshenichnaya\""),
+            "{dobycha}"
+        );
         assert!(d.rename_row("predmety", "nozh", "Нож").is_err());
         assert!(d.rename_row("predmety", "nozh", "ruda").is_err());
         let _ = std::fs::remove_dir_all(&tmp);
@@ -2271,7 +2288,14 @@ mod tests {
         let tmp = project();
         let mut d = DataUi::default();
         d.sync(Some(&tmp));
-        d.open = Some("eda".into());
+        draw_table(&mut d, "eda");
+        // Д.12: несколько ссылок, шанс и диапазон рисуются без правок.
+        draw_table(&mut d, "dobycha");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn draw_table(d: &mut DataUi, table: &str) {
+        d.open = Some(table.into());
         let ctx = egui::Context::default();
         ctx.set_fonts(reyvec_app::for_editor::fonts());
         for (view, column) in [
@@ -2292,6 +2316,5 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(d.dirty.is_empty(), "без нажатий правок нет");
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
