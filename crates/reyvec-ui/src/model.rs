@@ -481,6 +481,39 @@ pub struct Screen {
     /// её `font` и `text` (И.14г), иначе обычные.
     pub base_font: f32,
     pub base_color: Color,
+    /// Роль экрана для сюжета (МС.3): `screen Say { … }.role(say)` — этот экран
+    /// показывает реплики с видом «окно»; своя роль — любое слово, `role(phone)`.
+    pub role: Option<String>,
+}
+
+/// Подсказка к `.role`.
+const ROLE_HELP: &str = ".role(say): роль экрана для сюжета — say, choice, bubble, voiceover, heard, history, journal, nvl или своё слово; пишется после экрана: screen Say { … }.role(say)";
+
+/// Роль экрана из его модификаторов: `None` — роли нет.
+pub(crate) fn role_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "role") {
+        let word = match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Name(w),
+                    ..
+                },
+            ] if m.inner.is_none()
+                && !w.contains('.')
+                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+            {
+                w.clone()
+            }
+            _ => return Err(meaning(m.pos, ROLE_HELP)),
+        };
+        if out.is_some() {
+            return Err(meaning(m.pos, "у экрана одна роль: .role(…) уже есть"));
+        }
+        out = Some(word);
+    }
+    Ok(out)
 }
 
 pub(crate) const KINDS: &[&str] = &[
@@ -525,6 +558,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "enter",
     "offset",
     "free",
+    "role",
     "rotate",
     "animation",
     "font",
@@ -716,7 +750,11 @@ fn align_word(arg: &Arg) -> Result<(Option<Edge>, Option<Edge>), UiError> {
 
 fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
     let name = m.name.as_str();
-    if STATES.contains(&name) || matches!(name, "class" | "var" | "id" | "drag" | "drop" | "follow")
+    if STATES.contains(&name)
+        || matches!(
+            name,
+            "class" | "var" | "id" | "drag" | "drop" | "follow" | "role"
+        )
     {
         // Состояния — в [`replay`]; классы, переменные и имя — до сопоставления стилей.
         return Ok(());
@@ -1459,7 +1497,7 @@ fn run(
     }
     // Пути у `.follow`, `.drag` и `.drop` считаются не здесь: это имя точки и значения
     // на момент броска, а не вид блока.
-    if matches!(m.name.as_str(), "follow" | "drag" | "drop") {
+    if matches!(m.name.as_str(), "follow" | "drag" | "drop" | "role") {
         if origins {
             record(&mut el.origins, &m.name, from);
         }
@@ -1660,7 +1698,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
                 ));
             }
-            "var" | "class" | "id" | "drag" | "drop" | "follow" => {
+            "var" | "class" | "id" | "drag" | "drop" | "follow" | "role" => {
                 return Err(meaning(
                     i.pos,
                     format!(
@@ -2515,6 +2553,16 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         frames: Vec::new(),
     };
     let (from_styles, own) = styled(ctx, &me, &node.modifiers)?;
+    if let Some((m, _)) = from_styles
+        .iter()
+        .chain(own.iter())
+        .find(|(m, _)| m.name == "role")
+    {
+        return Err(meaning(
+            m.pos,
+            "роль бывает только у экрана: screen Say { … }.role(say)",
+        ));
+    }
     let vars = own_vars(
         ctx,
         &from_styles.iter().chain(own.iter()).collect::<Vec<_>>(),
@@ -2673,7 +2721,11 @@ pub fn screen(
         &root_ctx,
         &from_styles.iter().chain(own.iter()).collect::<Vec<_>>(),
     )?;
+    let role = role_of(&decl.modifiers)?;
     for (m, from) in from_styles.iter().chain(own.iter()) {
+        if m.name == "role" {
+            continue;
+        }
         if matches!(
             m.name.as_str(),
             "size" | "width" | "height" | "align" | "anchor" | "free"
@@ -2715,6 +2767,7 @@ pub fn screen(
         deps: expanded.deps,
         base_font,
         base_color,
+        role,
     })
 }
 
