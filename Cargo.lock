@@ -3799,6 +3799,7 @@ dependencies = [
  "png",
  "resvg",
  "reyvec-audio",
+ "reyvec-files",
  "reyvec-frame",
  "reyvec-gpu",
  "reyvec-scene",

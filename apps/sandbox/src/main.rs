@@ -13,6 +13,8 @@
 //! - `--no-hot-reload`: не следить за файлами шейдеров;
 //! - `--no-tracy`: не ждать подключения программы Tracy;
 //! - `--scene gpu|vector|morph|layers|masks|svg|motif|stream|text|stress|stress-morph|light|lamps|blobs|lab|file|3d`: с какой сцены начать (по умолчанию `vector`);
+//! - `--project <папка>`: проект игры (Пр.1): папка с файлом `project.ron`. Игра берёт из него
+//!   имя для заголовка окна и первую сцену и начинает с неё;
 //! - `--scene-file <файл.ron>`: свой файл сцены для сцены «из файла» (клавиша N); без него
 //!   берётся `scenes/first-room.rscene` из папки проекта. После сохранения файла сцена обновляется;
 //!   в этой сцене N ещё раз — следующий файл из той же папки (например, полигон физики
@@ -66,6 +68,8 @@ const HELP: &str = "\
                          из SDF; клавиша J), lab (демо-сцена «лаборатория мага»;
                          клавиша H), file (сцена из файла, этап 5; клавиша N)
                          или 3d (объёмный мир, этап 7; клавиша I)
+  --project <папка>      проект игры: папка с файлом project.ron. Имя игры идёт в заголовок
+                         окна, игра начинает с первой сцены проекта (пример: --project .)
   --scene-file <файл.ron>  свой файл сцены для сцены «из файла» (с неё и начнёт); без него
                          берётся scenes\\first-room.rscene из папки проекта. Правка файла
                          видна в окне сразу после сохранения. В этой сцене N ещё раз —
@@ -122,6 +126,7 @@ struct Args {
     zoom: bool,
     svg: Option<String>,
     motif: Option<String>,
+    project: Option<String>,
     scene_file: Option<String>,
     space_file: Option<String>,
     world_file: Option<String>,
@@ -191,6 +196,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     it.next()
                         .ok_or("после --motif нужен путь к файлу *.reyvec.json")?,
                 );
+            }
+            "--project" => {
+                out.project = Some(it.next().ok_or("после --project нужна папка проекта")?);
             }
             "--scene-file" => {
                 out.scene_file = Some(
@@ -442,6 +450,33 @@ fn main() -> ExitCode {
             }
         },
     };
+    // Проект игры (Пр.1): его первая сцена открывается как свой файл, если флагами не
+    // назвали другой; имя игры идёт в заголовок окна.
+    let project = match &args.project {
+        None => None,
+        Some(dir) => match reyvec_app::Project::open(std::path::Path::new(dir)) {
+            Ok(project) => {
+                let (path, kind) = &project.first;
+                tracing::info!("Проект «{}»: первая сцена {}", project.name, path.display());
+                if args.scene_file.is_none()
+                    && args.space_file.is_none()
+                    && args.world_file.is_none()
+                {
+                    let file = Some(path.to_string_lossy().into_owned());
+                    match kind {
+                        reyvec_app::SceneKind::Sheet => args.scene_file = file,
+                        reyvec_app::SceneKind::Volume => args.space_file = file,
+                        reyvec_app::SceneKind::Level => args.world_file = file,
+                    }
+                }
+                Some(project)
+            }
+            Err(e) => {
+                tracing::error!("Проект не открыт: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     // Файл уровня (С.1): его объём и лист открываются как свои файлы сцен.
     let world = match &args.world_file {
         None => None,
@@ -511,7 +546,10 @@ fn main() -> ExitCode {
         return snapshot_headless(path, &args, validation, files, world);
     }
     let config = reyvec_app::AppConfig {
-        title: reyvec_app::engine_title(),
+        title: match &project {
+            Some(project) => format!("{} | {}", project.name, reyvec_app::engine_title()),
+            None => reyvec_app::engine_title(),
+        },
         gpu: reyvec_app::GpuOptions {
             validation,
             gpu: args.gpu,
@@ -710,6 +748,15 @@ mod tests {
         assert_eq!(parse("--msaa 2").unwrap().msaa, Some(reyvec_app::Msaa::X2));
         assert!(parse("--msaa 3").is_err());
         assert!(parse("--scene").is_err());
+    }
+
+    #[test]
+    fn project_flag_takes_a_folder() {
+        assert_eq!(
+            parse("--project игра").unwrap().project.as_deref(),
+            Some("игра")
+        );
+        assert!(parse("--project").is_err());
     }
 
     #[test]
