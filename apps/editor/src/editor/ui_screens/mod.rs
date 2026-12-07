@@ -298,7 +298,8 @@ struct Open {
     /// Ошибка разбора: место и текст. Прежний экран (если был) остаётся виден.
     error: Option<String>,
     watched: Vec<(PathBuf, Option<SystemTime>)>,
-    /// Растёт при каждом разборе: по нему видеокарта перезагружает атлас букв.
+    /// Растёт при каждом разборе файла: по нему пересчитываются снимки размеров и пример
+    /// данных. Атлас букв видеокарта сверяет по его собственной отметке.
     key: u64,
     selected: Option<Vec<usize>>,
     /// Ещё выбранные блоки (Shift+щелчок, И.13и), кроме главного `selected`.
@@ -582,6 +583,42 @@ mod tests {
         let screen = s.open.as_ref().unwrap().screen.as_ref().unwrap();
         assert_eq!(screen.generation() >> 32, 1, "одна сборка на перечитывание");
         assert_eq!((screen.lang(), screen.theme()), ("en", Some("B")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вставка блока без новых букв не гонит атлас букв на видеокарту заново (Роман,
+    /// 2026-12-07: «при добавлении кнопки в экран кадры падают»). Загрузка атласа ждёт
+    /// видеокарту — это и был рывок; новая буква атлас, конечно, меняет.
+    #[test]
+    fn insert_keeps_the_letter_atlas() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-atlas-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            "screen Main {\n    Column {\n        Button(\"Кнопка\") { log(\"нажата\") }\n    }\n}\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.open_file("main.rui");
+        let o = s.open.as_ref().expect("файл открыт");
+        assert!(o.screen.is_some(), "{:?}", o.error);
+        let key = |s: &mut UiScreens| s.layer([1920.0, 1080.0]).map(|(_, _, k)| k).unwrap();
+        let insert = |s: &mut UiScreens, text: &str| {
+            let o = s.open.as_mut().unwrap();
+            o.selected = Some(vec![0]);
+            let place = edit::default_place(o.screen.as_ref().unwrap(), Some(&[0])).unwrap();
+            s.run(vec![Op::Insert(place, text.into())]);
+            assert_eq!(s.open.as_ref().unwrap().note, None);
+        };
+        let before = key(&mut s);
+        insert(&mut s, "Button(\"Кнопка\") { log(\"нажата\") }");
+        assert_eq!(key(&mut s), before, "буквы те же — атлас прежний");
+        insert(&mut s, "Rect().size(10, 10)");
+        assert_eq!(key(&mut s), before);
+        insert(&mut s, "Text(\"Жёлудь\")");
+        assert_ne!(key(&mut s), before, "новые буквы — новый атлас");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
