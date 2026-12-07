@@ -118,6 +118,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         dummy,
         bone,
         script,
+        behaviours,
         touch,
         body,
         joints,
@@ -153,10 +154,15 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
     }
     take!(
         name, at, depth, angle, scale, shadow, opacity, shapes, lights, objects, spin, swing, bob,
-        pictures, morphs, solids, tiles, player, strike, dummy, bone, script, touch, body, joints,
-        soft, repeat, spawn, layer, zone, button, door, timer, wires, path, checkpoint, start,
-        counter, story, talk, pump, sensor,
+        pictures, morphs, solids, tiles, player, strike, dummy, bone, touch, body, joints, soft,
+        repeat, spawn, layer, zone, button, door, timer, wires, path, checkpoint, start, counter,
+        story, talk, pump, sensor,
     );
+    // Поведения экземпляра заменяют поведения детали целиком (старое `script` — тоже).
+    if script != empty.script || behaviours != empty.behaviours {
+        out.script = script;
+        out.behaviours = behaviours;
+    }
     out.props.extend(props);
     for t in tags {
         if !out.tags.contains(&t) {

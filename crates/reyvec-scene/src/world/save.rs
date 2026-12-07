@@ -121,9 +121,13 @@ pub struct ItemState {
     /// Враг: место, скорость, здоровье, сколько ещё разбит.
     #[serde(default)]
     pub enemy: Option<([f64; 2], [f64; 2], u32, f64)>,
-    /// Свои простые поля `me` скрипта (9.12б).
+    /// Свои простые поля `me` скрипта (9.12б): первого поведения.
     #[serde(default)]
     pub script: Option<BTreeMap<String, Prop>>,
+    /// Поля `me` следующих поведений предмета (ЛА.2), по порядку списка. Старые
+    /// сохранения без них — состояние только первого поведения.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_scripts: Vec<BTreeMap<String, Prop>>,
     /// Насос работает (10.12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pump: Option<bool>,
@@ -200,6 +204,25 @@ impl SceneWorld {
             let moves = w.get::<Door>(e).is_some()
                 || w.get::<Mover>(e).is_some()
                 || w.get::<Button>(e).is_some();
+            let states: Vec<BTreeMap<String, Prop>> = w
+                .get::<Scripted>(e)
+                .zip(w.get_resource::<ScriptRes>())
+                .map(|(s, r)| {
+                    // По номеру поведения в уровне, а не по порядку живых.
+                    let mut all = vec![BTreeMap::new(); s.behaviours];
+                    for (a, &slot) in s.actors.iter().zip(&s.slots) {
+                        if let Some(place) = all.get_mut(slot) {
+                            *place = r
+                                .scripts
+                                .state(a)
+                                .iter()
+                                .map(|(k, v)| (k.clone(), Prop::from_script(v)))
+                                .collect();
+                        }
+                    }
+                    all
+                })
+                .unwrap_or_default();
             let item = ItemState {
                 id,
                 name,
@@ -220,16 +243,8 @@ impl SceneWorld {
                     let d = &t.dummy;
                     (d.body.pos, d.body.vel, d.hp, d.broken)
                 }),
-                script: w
-                    .get::<Scripted>(e)
-                    .zip(w.get_resource::<ScriptRes>())
-                    .map(|(s, r)| {
-                        r.scripts
-                            .state(&s.actor)
-                            .iter()
-                            .map(|(k, v)| (k.clone(), Prop::from_script(v)))
-                            .collect()
-                    }),
+                script: states.first().cloned(),
+                more_scripts: states.iter().skip(1).cloned().collect(),
                 pump: w.get::<super::water::Pump>(e).map(|p| p.run),
                 sensor: w.get::<super::water::Sensor>(e).map(|s| s.wet),
             };
@@ -456,16 +471,22 @@ impl SceneWorld {
                 s.wet = wet;
                 s.changed = None;
             }
-            if let Some(state) = &i.script {
-                let state: Vec<(String, reyvec_script::PropValue)> =
-                    state.iter().map(|(k, v)| (k.clone(), v.script())).collect();
-                if w.contains_resource::<ScriptRes>() {
-                    w.resource_scope::<ScriptRes, _>(|w, mut res| {
-                        if let Some(s) = w.get::<Scripted>(e) {
-                            res.scripts.set_state(&s.actor, &state);
+            // Поля `me` по поведениям (ЛА.2): первое — `script`, дальше — `more_scripts`.
+            let states: Vec<&BTreeMap<String, Prop>> =
+                i.script.iter().chain(&i.more_scripts).collect();
+            if !states.is_empty() && w.contains_resource::<ScriptRes>() {
+                w.resource_scope::<ScriptRes, _>(|w, mut res| {
+                    if let Some(s) = w.get::<Scripted>(e) {
+                        for (actor, &slot) in s.actors.iter().zip(&s.slots) {
+                            let Some(state) = states.get(slot) else {
+                                continue;
+                            };
+                            let state: Vec<(String, reyvec_script::PropValue)> =
+                                state.iter().map(|(k, v)| (k.clone(), v.script())).collect();
+                            res.scripts.set_state(actor, &state);
                         }
-                    });
-                }
+                    }
+                });
             }
         }
         // Земля перестроится на следующем шаге (изменённые куски помечены), вода

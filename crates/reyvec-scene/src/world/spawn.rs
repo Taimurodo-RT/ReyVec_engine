@@ -462,23 +462,54 @@ impl Spawner<'_> {
                 .add_soft(n, soft);
             self.units()?;
         }
-        if let Some(file) = &n.script {
-            let path = reyvec_files::path_of(self.dir, file);
+        // Поведения (ЛА.2): у каждого своя `me`, `props` и `tags` общие.
+        let list = n
+            .behaviour_list()
+            .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
+        if !list.is_empty() {
             let mut res = self.world.resource_mut::<ScriptRes>();
-            let id = res.scripts.load(&path);
             let touch = n.dummy.map(|d| d.size).or(n.touch).unwrap_or((0.1, 0.1));
-            if let Some(actor) = res.scripts.actor(id) {
-                let props = Props {
-                    values: n.props.clone(),
-                    tags: n.tags.clone(),
-                    order: 0,
+            let mut actors: Vec<reyvec_script::Actor> = Vec::new();
+            let mut slots: Vec<usize> = Vec::new();
+            for (slot, b) in list.iter().enumerate() {
+                let path = reyvec_files::path_of(self.dir, &b.file);
+                let id = res.scripts.load(&path);
+                let actor = match actors.first() {
+                    Some(first) => res.scripts.actor_beside(id, first),
+                    None => res.scripts.actor(id),
                 };
-                res.scripts
-                    .set_props(&actor, &props.for_script(), &props.tags);
-                res.scripts.set_actor_name(&actor, &name, me.to_bits());
+                let Some(actor) = actor else { continue };
+                if actors.is_empty() {
+                    let props = Props {
+                        values: n.props.clone(),
+                        tags: n.tags.clone(),
+                        order: 0,
+                    };
+                    res.scripts
+                        .set_props(&actor, &props.for_script(), &props.tags);
+                    res.scripts.set_actor_name(&actor, &name, me.to_bits());
+                }
+                let level: Vec<(String, reyvec_script::PropValue)> = b
+                    .params
+                    .iter()
+                    .map(|(k, v)| (k.clone(), crate::PropScript::script(v)))
+                    .collect();
+                // Не тот вид — в ошибках скриптов (их положил set_params), лишний ключ —
+                // в журнал.
+                for p in res.scripts.set_params(&actor, &level) {
+                    if !p.is_error() {
+                        tracing::warn!("{name}, {}: {p}", b.file);
+                    }
+                }
+                actors.push(actor);
+                slots.push(slot);
+            }
+            if !actors.is_empty() {
                 self.world.entity_mut(me).insert((
                     Scripted {
-                        actor,
+                        actors,
+                        slots,
+                        behaviours: list.len(),
                         touch: [touch.0, touch.1],
                         opacity: n.opacity,
                         collected: false,

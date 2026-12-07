@@ -678,7 +678,7 @@ fn icons(c: &Ctx) {
         }
         let (mark, col) = if !n.lights.is_empty() {
             ("sun", Color32::from_rgb(255, 214, 102))
-        } else if n.script.is_some() {
+        } else if n.has_script() {
             ("braces", Color32::from_rgb(180, 140, 255))
         } else if n.body.is_some() {
             ("box", ACCENT)

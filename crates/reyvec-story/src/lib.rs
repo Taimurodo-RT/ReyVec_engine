@@ -33,6 +33,7 @@ pub mod reach;
 pub mod rename;
 pub mod text;
 pub mod translate;
+pub mod voice;
 pub mod writer;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

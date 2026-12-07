@@ -143,7 +143,7 @@ impl SceneWorld {
             let scripts = &self.world.resource::<ScriptRes>().scripts;
             q.iter(&self.world)
                 .filter_map(|(s, g, name)| {
-                    let e = scripts.error_of(&s.actor)?;
+                    let e = s.actors.iter().find_map(|a| scripts.error_of(a))?;
                     let who = name.map_or("скрипт", Name::as_str);
                     Some((center(g), format!("{who}: ошибка скрипта — {e}")))
                 })

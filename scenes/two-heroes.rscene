@@ -140,7 +140,7 @@
             ],
         ),
         // Пульт фары: скрипт читает своё действие «фара» и прячет или показывает свет.
-        (name: "пульт фары", script: "scripts/headlight.luau"),
+        (name: "пульт фары", behaviours: [(file: "scripts/headlight.luau")]),
         (part: "parts/lamp.rpart", name: "огонёк", at: (-1.25, -0.05)),
         (part: "parts/door.rpart", name: "дверь", at: (-1.0, -0.47)),
         (part: "parts/finish.rpart", name: "финиш", at: (3.6, 0.06)),

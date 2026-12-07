@@ -166,6 +166,50 @@ impl Prop {
     }
 }
 
+/// Поведение предмета (ЛА.2): скрипт и значения его параметров в уровне.
+/// `behaviours: [(file: "scripts/trap.luau", params: {"delay": 0.5})]`. Одно для листа и
+/// объёма. Старое `script: "x.luau"` читается как список из одного поведения.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Behaviour {
+    /// Путь к `.luau` от папки сцены.
+    pub file: String,
+    /// Значения параметров, объявленных в `params { }` скрипта; чего нет — по умолчанию.
+    #[serde(default)]
+    pub params: std::collections::BTreeMap<String, Prop>,
+    /// Взять параметры из строки таблицы «Данных» (`"enemies.zhuk"`). Имя занято на
+    /// будущее: пока не поддерживается, чтение уровня скажет об этом.
+    #[serde(default)]
+    pub params_from: Option<String>,
+}
+
+/// Поведения предмета из старого `script` и нового `behaviours` (ЛА.2): одно из двух.
+pub fn behaviours_of(
+    script: Option<&String>,
+    behaviours: &[Behaviour],
+) -> Result<Vec<Behaviour>, String> {
+    match (script, behaviours) {
+        (Some(_), [_, ..]) => Err(
+            "у предмета и script, и behaviours: оставьте behaviours (script — старая запись)"
+                .into(),
+        ),
+        (Some(file), []) => Ok(vec![Behaviour {
+            file: file.clone(),
+            params: Default::default(),
+            params_from: None,
+        }]),
+        (None, list) => {
+            if let Some(b) = list.iter().find(|b| b.params_from.is_some()) {
+                return Err(format!(
+                    "поведение {}: params_from пока не поддерживается",
+                    b.file
+                ));
+            }
+            Ok(list.to_vec())
+        }
+    }
+}
+
 /// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
 /// делается `do`, снова неверным — `else` (если есть). `(when: "quest.dver.state ==
 /// 'done'", do: Show)`. Одна запись для листа и объёма (С.2в); что из действий умеет

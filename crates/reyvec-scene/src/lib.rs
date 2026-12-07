@@ -351,8 +351,14 @@ pub struct NodeDesc {
     /// Скрипт поведения на Luau (6.9): путь к файлу `.luau` от папки сцены. У манекена
     /// скрипт решает, куда идти и когда прыгать (враг); у других предметов — где
     /// предмет и виден ли он (монета). Только у предмета верхнего уровня.
+    /// Старая запись одного поведения; новая — `behaviours` (ЛА.2), читается как список из
+    /// одного.
     #[serde(default)]
     pub script: Option<String>,
+    /// Поведения (ЛА.2): несколько скриптов с параметрами, по порядку списка.
+    /// `behaviours: [(file: "scripts/trap.luau", params: {"delay": 0.5})]`.
+    #[serde(default)]
+    pub behaviours: Vec<reyvec_frame::Behaviour>,
     /// Размер прямоугольника касания героя для предмета со скриптом (`me.touching`),
     /// середина — место предмета. У манекена — его прямоугольник.
     #[serde(default)]
@@ -596,7 +602,26 @@ pub struct WireDesc {
     pub after: f64,
 }
 
-pub use reyvec_frame::{Signal, WireAction};
+pub use reyvec_frame::{Behaviour, Signal, WireAction};
+
+impl NodeDesc {
+    /// Поведения предмета (ЛА.2): из `behaviours` или старого `script`.
+    pub fn behaviour_list(&self) -> Result<Vec<Behaviour>, String> {
+        reyvec_frame::behaviours_of(self.script.as_ref(), &self.behaviours)
+    }
+
+    /// Есть ли у предмета скрипт (старый `script` или поведения).
+    pub fn has_script(&self) -> bool {
+        self.script.is_some() || !self.behaviours.is_empty()
+    }
+
+    /// Файл первого поведения (`script` или `behaviours[0]`).
+    pub fn first_script(&self) -> Option<&str> {
+        self.script
+            .as_deref()
+            .or_else(|| self.behaviours.first().map(|b| b.file.as_str()))
+    }
+}
 
 /// Связь предмета с сюжетом (9.14): условие сюжета `when` стало верным — с предметом
 /// делается `do`, снова неверным — `else` (если есть). Общая с объёмом (С.2в).
@@ -1304,6 +1329,7 @@ impl NodeDesc {
             dummy: None,
             bone: None,
             script: None,
+            behaviours: Vec::new(),
             touch: None,
             body: None,
             joints: Vec::new(),
@@ -1607,7 +1633,9 @@ impl NodeDesc {
             d.check()
                 .map_err(|m| SceneError::new(format!("{here}, dummy: {m}")))?;
         }
-        if self.script.is_some() && self.player.is_some() {
+        self.behaviour_list()
+            .map_err(|m| SceneError::new(format!("{here}: {m}")))?;
+        if self.has_script() && self.player.is_some() {
             return Err(SceneError::new(format!(
                 "{here}: героем управляет игрок, скрипт (script) бывает у манекенов и \
                  предметов"
@@ -1649,7 +1677,7 @@ impl NodeDesc {
                 .map_err(|m| SceneError::new(format!("{here}, soft: {m}")))?;
         }
         if let Some(r) = &self.repeat {
-            if self.player.is_some() || self.script.is_some() || self.spawn.is_some() {
+            if self.player.is_some() || self.has_script() || self.spawn.is_some() {
                 return Err(SceneError::new(format!(
                     "{here}: repeat (повтор) не бывает у героя, предмета со скриптом и spawn"
                 )));
@@ -1675,7 +1703,7 @@ impl NodeDesc {
             for (what, set) in [
                 ("player", child.player.is_some()),
                 ("dummy", child.dummy.is_some()),
-                ("script", child.script.is_some()),
+                ("script", child.has_script()),
                 ("body", child.body.is_some()),
                 ("joints", !child.joints.is_empty()),
                 ("soft", child.soft.is_some()),

@@ -29,6 +29,8 @@ use reyvec_story::Value;
 pub mod catalog;
 pub use catalog::{Field, Func};
 mod data;
+mod params;
+pub use params::{Declared, ParamDecl, ParamKind, ParamProblem, resolve as resolve_params};
 mod scene;
 pub use scene::{
     InputView, Ray3Fn, Ray3Hit, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView,
@@ -192,6 +194,8 @@ struct ScriptFile {
     error: Option<String>,
     /// Набор функций без `update` (например, действия кнопок интерфейса, И.3б).
     module: bool,
+    /// Что файл объявил в `params { }` и `emits { }` (ЛА.2).
+    declared: Declared,
 }
 
 /// Куда команды из Luau (`ui.close()`) складываются для игры: имя и значения.
@@ -227,6 +231,12 @@ pub struct Scripts {
     hero_cache: Option<(HeroIn, Table)>,
     /// Ключи полей `me` и `hero` строками Luau, созданными один раз (9.20).
     keys: Option<Keys>,
+    /// Идёт проход одного предмета (ЛА.2): все его поведения тратят один запас
+    /// времени, вызовы не заводят его заново.
+    object: bool,
+    /// Значения уровня не того вида (ЛА.2): «предмет, файл: параметр…». Видны в
+    /// [`Self::errors`] рядом с ошибками файлов.
+    level_errors: Vec<String>,
 }
 
 /// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
@@ -308,6 +318,10 @@ impl Scripts {
             r.store(left - 1, Ordering::Relaxed);
             Ok(VmState::Continue)
         });
+        // seconds(…), number(…), flag(…)… для `params { }` (ЛА.2).
+        if let Err(e) = params::install_kinds(&lua) {
+            tracing::warn!("params для скриптов: {e}");
+        }
         let view = SharedView::default();
         if let Err(e) = scene::install(&lua, &view) {
             tracing::warn!("scene для скриптов: {e}");
@@ -344,6 +358,8 @@ impl Scripts {
             spare: Vec::new(),
             hero_cache: None,
             keys,
+            object: false,
+            level_errors: Vec::new(),
         }
     }
 
@@ -512,6 +528,7 @@ impl Scripts {
             env: None,
             error: None,
             module: false,
+            declared: Declared::default(),
         });
         let i = self.files.len() - 1;
         self.compile(i);
@@ -536,6 +553,7 @@ impl Scripts {
             env: None,
             error: None,
             module: true,
+            declared: Declared::default(),
         });
         let i = self.files.len() - 1;
         self.compile(i);
@@ -552,6 +570,7 @@ impl Scripts {
             env: None,
             error: None,
             module: true,
+            declared: Declared::default(),
         });
         let i = self.files.len() - 1;
         self.compile_source(i, source);
@@ -612,6 +631,7 @@ impl Scripts {
             env: None,
             error: None,
             module: false,
+            declared: Declared::default(),
         });
         let i = self.files.len() - 1;
         self.compile_source(i, source);
@@ -632,11 +652,19 @@ impl Scripts {
     fn compile_source(&mut self, i: usize, source: &str) {
         let name = self.files[i].name.clone();
         let module = self.files[i].module;
+        let declared = Arc::new(std::sync::Mutex::new(Declared::default()));
         let result = (|| -> mlua::Result<(Option<Function>, Table)> {
             let env = self.lua.create_table()?;
             let meta = self.lua.create_table()?;
             meta.raw_set("__index", self.lua.globals())?;
             env.set_metatable(Some(meta))?;
+            // `params`/`emits` (ЛА.2) — только на время верха файла: потом их в файле нет,
+            // ни в списке функций, ни лишним шагом поиска имён каждый вызов.
+            params::install_decl(&self.lua, &env, &declared)?;
+            let ours: Vec<(&str, mlua::Value)> = catalog::PER_FILE
+                .iter()
+                .map(|n| (*n, env.raw_get(*n).unwrap_or(mlua::Value::Nil)))
+                .collect();
             self.arm();
             let run = self
                 .lua
@@ -645,6 +673,12 @@ impl Scripts {
                 .set_environment(env.clone())
                 .exec();
             self.disarm();
+            for (n, f) in &ours {
+                // Своё `params` скрипта (переопределил) не трогаем.
+                if env.raw_get::<mlua::Value>(*n)? == *f {
+                    env.raw_set(*n, mlua::Value::Nil)?;
+                }
+            }
             run?;
             let update = env.get::<Option<Function>>("update")?;
             if update.is_none() && !module {
@@ -658,6 +692,7 @@ impl Scripts {
                 f.update = update;
                 f.env = Some(env);
                 f.error = None;
+                f.declared = declared.lock().map(|d| d.clone()).unwrap_or_default();
             }
             Err(e) => {
                 // Старая версия (если была) продолжает работать.
@@ -698,23 +733,101 @@ impl Scripts {
     }
 
     /// Новый предмет со скриптом `script`. Свойства и метки пустые, их кладёт
-    /// [`Self::set_props`].
+    /// [`Self::set_props`]; параметры — умолчания из `params { }`, значения уровня
+    /// кладёт [`Self::set_params`].
     pub fn actor(&mut self, script: ScriptId) -> Option<Actor> {
+        let props = self.lua.create_table().ok()?;
+        let tags = self.lua.create_table().ok()?;
+        self.actor_with(script, props, tags)
+    }
+
+    /// Ещё одно поведение того же предмета (ЛА.2): своя таблица `me` (свои поля
+    /// скрипта), а `me.props` и `me.tags` — те же, что у `first`. Поля движка (место,
+    /// `touching`…) движок пишет всем поведениям предмета одинаково.
+    pub fn actor_beside(&mut self, script: ScriptId, first: &Actor) -> Option<Actor> {
+        let me: Table = self.lua.registry_value(&first.me).ok()?;
+        let props: Table = me.raw_get("props").ok()?;
+        let tags: Table = me.raw_get("tags").ok()?;
+        let a = self.actor_with(script, props, tags)?;
+        // Имя предмета для сигналов — то же.
+        if let Some(n) = self.names.get(&first.key).cloned() {
+            self.names.insert(a.key, n);
+        }
+        Some(a)
+    }
+
+    fn actor_with(&mut self, script: ScriptId, props: Table, tags: Table) -> Option<Actor> {
         let me = self.lua.create_table().ok()?;
-        me.raw_set("props", self.lua.create_table().ok()?).ok()?;
-        me.raw_set("tags", self.lua.create_table().ok()?).ok()?;
+        me.raw_set("props", props).ok()?;
+        me.raw_set("tags", tags).ok()?;
         let me = self.lua.create_registry_value(me).ok()?;
         let key = self.next_actor;
         self.next_actor += 1;
-        Some(Actor { script, me, key })
+        let actor = Actor { script, me, key };
+        let _ = self.set_params(&actor, &[]);
+        Some(actor)
+    }
+
+    /// Что объявил скрипт: параметры и сигналы (ЛА.2).
+    pub fn declared(&self, script: ScriptId) -> Option<&Declared> {
+        self.files.get(script.0).map(|f| &f.declared)
+    }
+
+    /// Параметры поведения из уровня (ЛА.2): `me.params` — умолчания скрипта, поверх —
+    /// значения уровня подходящего вида; только для чтения. Лишний ключ — предупреждение,
+    /// не тот вид — ошибка (значение не берётся); их возвращает вызов.
+    pub fn set_params(
+        &mut self,
+        actor: &Actor,
+        level: &[(String, PropValue)],
+    ) -> Vec<ParamProblem> {
+        let decls = self
+            .files
+            .get(actor.script.0)
+            .map(|f| f.declared.params.as_slice())
+            .unwrap_or_default();
+        let (values, problems) = params::resolve(decls, level);
+        let set = || -> mlua::Result<()> {
+            let me: Table = self.lua.registry_value(&actor.me)?;
+            let t = self.lua.create_table()?;
+            for (k, v) in &values {
+                t.raw_set(k.as_str(), params::prop_to_lua(&self.lua, v)?)?;
+            }
+            t.set_readonly(true);
+            me.raw_set("params", t)
+        };
+        if let Err(e) = set() {
+            tracing::warn!("скрипт: параметры не положены: {e}");
+        }
+        // Не тот вид — не ошибка загрузки уровня (уровень не трогали, поменяли скрипт):
+        // значение по умолчанию и строка в ошибках скриптов, её видно на экране.
+        let file = self
+            .files
+            .get(actor.script.0)
+            .map_or("?", |f| f.name.as_str());
+        let who = self.names.get(&actor.key).map_or("предмет", String::as_str);
+        let new: Vec<String> = problems
+            .iter()
+            .filter(|p| p.is_error())
+            .map(|p| format!("{who}, {file}: {p} — взято значение по умолчанию"))
+            .collect();
+        for e in new {
+            tracing::warn!("скрипт: {e}");
+            if !self.level_errors.contains(&e) {
+                self.level_errors.push(e);
+            }
+        }
+        problems
     }
 
     /// Свойства и метки предмета из файла сцены (9.8): `me.props.имя` — значение,
     /// `me.tags.метка` — `true`. Скрипт может их менять, движок их больше не трогает.
     pub fn set_props(&self, actor: &Actor, props: &[(String, PropValue)], tags: &[String]) {
         let set = || -> mlua::Result<()> {
+            // Таблицы меняются на месте: их делят все поведения предмета (ЛА.2).
             let me: Table = self.lua.registry_value(&actor.me)?;
-            let p = self.lua.create_table()?;
+            let p: Table = me.raw_get("props")?;
+            p.clear()?;
             for (k, v) in props {
                 match v {
                     PropValue::Flag(b) => p.raw_set(k.as_str(), *b)?,
@@ -722,12 +835,12 @@ impl Scripts {
                     PropValue::Text(t) => p.raw_set(k.as_str(), t.as_str())?,
                 }
             }
-            let t = self.lua.create_table()?;
+            let t: Table = me.raw_get("tags")?;
+            t.clear()?;
             for tag in tags {
                 t.raw_set(tag.as_str(), true)?;
             }
-            me.raw_set("props", p)?;
-            me.raw_set("tags", t)
+            Ok(())
         };
         if let Err(e) = set() {
             tracing::warn!("скрипт: свойства не положены: {e}");
@@ -740,7 +853,9 @@ impl Scripts {
         let Ok(me) = self.lua.registry_value::<Table>(&actor.me) else {
             return Vec::new();
         };
-        let engine = |k: &str| k == "props" || k == "tags" || ME_FIELDS.iter().any(|f| f.name == k);
+        let engine = |k: &str| {
+            k == "props" || k == "tags" || k == "params" || ME_FIELDS.iter().any(|f| f.name == k)
+        };
         let mut out = Vec::new();
         for (k, v) in me.pairs::<mlua::Value, mlua::Value>().flatten() {
             let mlua::Value::String(k) = k else { continue };
@@ -868,6 +983,65 @@ impl Scripts {
         }
     }
 
+    /// Шаг предмета с несколькими поведениями (ЛА.2): события, потом `update` каждого
+    /// по порядку списка, все — из одного запаса времени на предмет. Поведение видит, куда
+    /// предмет сдвинули поведения перед ним. Ошибка одного не останавливает остальные
+    /// (кроме исчерпанного запаса: он общий). Что решили: бег — последнее ненулевое,
+    /// прыжок, «спрятан» и «подобран» — если решило любое, место — последнее сдвинувшее.
+    pub fn step_object(
+        &mut self,
+        actors: &[Actor],
+        events: &[ScriptEvent],
+        input: &ActorIn,
+        hero: &HeroIn,
+        dt: f64,
+    ) -> ActorOut {
+        if let [one] = actors {
+            for ev in events {
+                self.event(one, ev, hero, input.time);
+            }
+            return self.run(one, input, hero, dt);
+        }
+        self.arm();
+        self.object = true;
+        for a in actors {
+            for ev in events {
+                self.event(a, ev, hero, input.time);
+            }
+        }
+        let mut input = *input;
+        let mut out = ActorOut::default();
+        for a in actors {
+            let got = self.run(a, &input, hero, dt);
+            if got.move_x != 0.0 {
+                out.move_x = got.move_x;
+            }
+            out.jump |= got.jump;
+            out.hidden |= got.hidden;
+            out.collected |= got.collected;
+            let moved = |v: Option<f64>, was: f64| v.filter(|v| *v != was);
+            if let Some(x) = moved(got.x, input.x) {
+                input.x = x;
+                out.x = Some(x);
+            }
+            if let Some(y) = moved(got.y, input.y) {
+                input.y = y;
+                out.y = Some(y);
+            }
+            if let Some(z) = moved(got.z, input.z) {
+                input.z = z;
+                out.z = Some(z);
+            }
+        }
+        self.object = false;
+        self.disarm();
+        // Никто не сдвинул — место прежнее (как у одного поведения).
+        out.x = out.x.or(Some(input.x));
+        out.y = out.y.or(Some(input.y));
+        out.z = out.z.or(Some(input.z));
+        out
+    }
+
     /// Событие с предметом (9.10): его обработчик (`on_touch`…), если он есть в скрипте.
     /// Обработчик может уснуть в `wait()` и продолжится потом, в [`Self::run`].
     pub fn event(&mut self, actor: &Actor, event: &ScriptEvent, hero: &HeroIn, time: f64) {
@@ -948,9 +1122,13 @@ impl Scripts {
                 view.current.push_str(name);
             }
         }
-        self.arm();
+        if !self.object {
+            self.arm();
+        }
         let got = thread.resume::<Option<f64>>(args);
-        self.disarm();
+        if !self.object {
+            self.disarm();
+        }
         let secs = got?;
         if thread.status() == mlua::thread::ThreadStatus::Finished {
             if self.spare.len() < SPARE_THREADS {
@@ -1016,7 +1194,11 @@ impl Scripts {
     }
 
     pub fn errors(&self) -> Vec<String> {
-        self.files.iter().filter_map(|f| f.error.clone()).collect()
+        self.files
+            .iter()
+            .filter_map(|f| f.error.clone())
+            .chain(self.level_errors.iter().cloned())
+            .collect()
     }
 
     /// Сколько скриптов загружено.

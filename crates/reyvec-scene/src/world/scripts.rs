@@ -143,9 +143,6 @@ pub(super) fn run_scripts(
         for (name, from) in signals.remove(&entity).unwrap_or_default() {
             happened.push(reyvec_script::ScriptEvent::Signal { name, from });
         }
-        for ev in &happened {
-            res.scripts.event(&s.actor, ev, &hero, time.0);
-        }
         let input = reyvec_script::ActorIn {
             x: pos[0],
             y: pos[1],
@@ -159,9 +156,13 @@ pub(super) fn run_scripts(
             time: time.0,
             ..reyvec_script::ActorIn::default()
         };
-        let out = res
-            .scripts
-            .run(&s.actor, &input, &hero, crate::STEP.as_secs_f64());
+        let out = res.scripts.step_object(
+            &s.actors,
+            &happened,
+            &input,
+            &hero,
+            crate::STEP.as_secs_f64(),
+        );
         match target {
             Some(mut t) => {
                 t.dummy.intent.x = out.move_x;
