@@ -145,6 +145,8 @@ pub(crate) struct Player {
     then: String,
     /// Сколько разговоров в прогоне (больше одного — цепочка).
     chain: usize,
+    /// Концовки, до которых дошли в прогонах с запуска редактора (Сю.25).
+    reached: std::collections::BTreeSet<String>,
 }
 
 impl Player {
@@ -335,6 +337,7 @@ impl Player {
             let before = self.state.clone();
             let step = story.step(talk, &mut self.state);
             self.log.extend(world_notes(story, &before, &self.state));
+            self.reached.extend(self.state.endings.iter().cloned());
             match step {
                 Step::Line(s) => {
                     let color = parse_hex(&s.color).unwrap_or(TEXT);
@@ -426,6 +429,13 @@ impl Player {
                 self.state.lang = lang;
             }
         }
+    }
+
+    /// Концовки, до которых дошли в «Тесте» с запуска редактора (Сю.25).
+    pub(crate) fn endings_reached(&self) -> std::collections::BTreeSet<String> {
+        let mut out = self.reached.clone();
+        out.extend(self.state.endings.iter().cloned());
+        out
     }
 
     /// Есть ли кадр сцены (Сю.24): разговор прошёл карточку «Сцена».
@@ -653,6 +663,20 @@ impl Player {
     /// Мир: значения в начале (правятся) и сейчас (что поменялось — цветом), задания,
     /// сохранённые миры.
     pub(crate) fn world(&mut self, ui: &mut Ui, story: &Story, dir: Option<&Path>) {
+        let all = reyvec_story::endings::endings(story);
+        if !all.is_empty() {
+            let reached = self.endings_reached();
+            let done: Vec<&str> = all
+                .iter()
+                .filter(|e| reached.contains(&e.title))
+                .map(|e| e.title.as_str())
+                .collect();
+            caption(ui, &format!("Концовки: {} из {}", done.len(), all.len()));
+            if !done.is_empty() {
+                muted(ui, &done.join(", "));
+            }
+            ui.add_space(GAP_L);
+        }
         self.worlds_panel(ui, story, dir);
         ui.add_space(GAP_L);
         let running = self.talk.is_some();
@@ -974,6 +998,9 @@ fn world_notes(story: &Story, before: &State, after: &State) -> Vec<Entry> {
                 )));
             }
         }
+    }
+    for e in after.endings.difference(&before.endings) {
+        out.push(Entry::Note(format!("концовка «{e}» пройдена")));
     }
     out
 }

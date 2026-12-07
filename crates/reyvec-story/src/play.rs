@@ -66,6 +66,9 @@ pub struct Shown {
     pub choices: Vec<ShownChoice>,
     /// Откуда текст у карточки «Сгенерировать» (Сю.10): `None` — обычная реплика.
     pub generated: Option<Generated>,
+    /// Игрок эту реплику уже видел (МС.6): «пропустить прочитанное» её пролистает. Текст
+    /// модели всегда новый — он не бывает прочитанным.
+    pub read: bool,
 }
 
 /// Чей текст у карточки «Сгенерировать».
@@ -234,10 +237,12 @@ impl Story {
                     });
                     options.push((c.next.clone(), k));
                 }
+                let read = !state.read.insert(line_key.clone());
                 let shown = Shown {
                     name: ch.map_or_else(|| who.clone(), |c| c.name.clone()),
                     color: ch.map(|c| c.color.clone()).unwrap_or_default(),
                     text: fill(self.text(&line_key, &text, state), state),
+                    read,
                     key: line_key,
                     settings: settings
                         .over(&dialog.lines)
@@ -306,10 +311,13 @@ impl Story {
                     ),
                 };
                 let ch = self.characters.get(&who);
+                let seen_before = !state.read.insert(line_key.clone());
+                let read = seen_before && matches!(generated, Generated::Fallback(_));
                 let shown = Shown {
                     name: ch.map_or_else(|| who.clone(), |c| c.name.clone()),
                     color: ch.map(|c| c.color.clone()).unwrap_or_default(),
                     text,
+                    read,
                     key: line_key,
                     settings: settings
                         .over(&lines)
@@ -385,7 +393,12 @@ impl Story {
                 talk.shot = Some(shot);
                 goto(talk, &next)
             }
-            Node::End { .. } => Some(Step::End),
+            Node::End { ending, .. } => {
+                if !ending.trim().is_empty() {
+                    state.endings.insert(ending.trim().to_string());
+                }
+                Some(Step::End)
+            }
         })
     }
 

@@ -29,6 +29,7 @@ mod bottom;
 mod chapter_text;
 mod character;
 mod dialog;
+mod endings;
 mod folders;
 mod lanes;
 mod lang;
@@ -206,6 +207,8 @@ enum Wide {
     Web,
     /// Озвучка: реплики и их звук (Сю.22).
     Voice,
+    /// Концовки и выборы, которые к ним ведут (Сю.25).
+    Endings,
 }
 
 impl Wide {
@@ -222,6 +225,7 @@ enum Glyph {
     Pin,
     Web,
     Mic,
+    Trophy,
     Person,
     Bubble,
     Flag,
@@ -1074,6 +1078,16 @@ impl StoryUi {
             {
                 self.wide = self.wide.toggle(Wide::Voice);
             }
+            if glyph_button(
+                ui,
+                Glyph::Trophy,
+                "Концовки: какие выборы ведут к какой концовке",
+                self.wide == Wide::Endings,
+            )
+            .clicked()
+            {
+                self.wide = self.wide.toggle(Wide::Endings);
+            }
             ui.add_space(GAP_L);
             let cur = self.current();
             for (g, hint, item) in [
@@ -1427,6 +1441,7 @@ impl StoryUi {
                             Node::End {
                                 id: "konec".into(),
                                 at: (380.0, 0.0),
+                                ending: String::new(),
                             },
                         ],
                     },
@@ -1605,6 +1620,7 @@ impl StoryUi {
                 Wide::Places => self.places_view(&mut s),
                 Wide::Web => self.web_view(&mut s),
                 Wide::Voice => self.voice_view(&mut s),
+                Wide::Endings => self.endings_view(&mut s),
                 _ => self.map_view(&mut s),
             }
             return;
@@ -2311,6 +2327,7 @@ fn node_kind(n: &Node) -> &'static str {
         Node::Chance { .. } => "процент",
         Node::Wait { .. } => "пауза",
         Node::Scene { .. } => "сцена",
+        Node::End { ending, .. } if !ending.is_empty() => "концовка",
         Node::End { .. } => "конец",
     }
 }
@@ -2942,6 +2959,7 @@ fn glyph_name(g: Glyph) -> &'static str {
         Glyph::Pin => "map-pin",
         Glyph::Web => "network",
         Glyph::Mic => "mic",
+        Glyph::Trophy => "trophy",
         Glyph::Person => "user",
         Glyph::Bubble => "message-square",
         Glyph::Flag => "flag",

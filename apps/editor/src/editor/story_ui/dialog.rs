@@ -502,6 +502,12 @@ impl StoryUi {
                     });
                     arrow(ui, "дальше", next, &mut jump_to);
                 }
+                Node::End { ending, .. } if !ending.is_empty() => {
+                    ui.horizontal_wrapped(|ui| {
+                        mark(ui, "trophy", MUTED);
+                        muted(ui, &format!("концовка «{ending}»"));
+                    });
+                }
                 Node::End { .. } => {
                     muted(ui, "■ конец разговора");
                 }

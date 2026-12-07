@@ -185,7 +185,16 @@ pub(super) fn convert(v: &Value, kind: &Kind) -> Option<Value> {
         (Kind::Int { .. }, Value::Number(n)) if n.fract() != 0.0 => Some(Value::Number(n.round())),
         (Kind::Int { .. }, Value::Text(t)) => number(t).map(|n| Value::Number(n.round())),
         (Kind::Float { .. }, Value::Text(t)) => number(t).map(Value::Number),
-        (Kind::Int { .. } | Kind::Float { .. }, Value::Bool(b)) => {
+        (Kind::Chance, Value::Text(t)) => {
+            number(t.trim_end_matches('%')).map(|n| Value::Number(n.clamp(0.0, 100.0)))
+        }
+        (Kind::Chance, Value::Number(n)) if !(0.0..=100.0).contains(n) => {
+            Some(Value::Number(n.clamp(0.0, 100.0)))
+        }
+        (Kind::Range { .. }, Value::Number(n)) => {
+            Some(Value::Text(reyvec_data::format_range(*n, *n)))
+        }
+        (Kind::Int { .. } | Kind::Float { .. } | Kind::Chance, Value::Bool(b)) => {
             Some(Value::Number(if *b { 1.0 } else { 0.0 }))
         }
         (Kind::Bool, Value::Number(n)) => Some(Value::Bool(*n != 0.0)),
@@ -194,7 +203,9 @@ pub(super) fn convert(v: &Value, kind: &Kind) -> Option<Value> {
             "нет" | "false" | "0" | "ложь" | "" => Some(Value::Bool(false)),
             _ => None,
         },
-        (Kind::Int { .. } | Kind::Float { .. } | Kind::Bool | Kind::List(_), _) => None,
+        (Kind::Int { .. } | Kind::Float { .. } | Kind::Chance | Kind::Bool | Kind::List(_), _) => {
+            None
+        }
         (_, Value::Number(n)) => Some(Value::Text(if n.fract() == 0.0 {
             format!("{}", *n as i64)
         } else {
@@ -227,6 +238,12 @@ fn kinds(tables: &[String]) -> Vec<Kind> {
         Kind::Bool,
         Kind::Choice(Vec::new()),
         Kind::Ref(tables.first().cloned().unwrap_or_default()),
+        Kind::Refs(tables.first().cloned().unwrap_or_default()),
+        Kind::Chance,
+        Kind::Range {
+            min: None,
+            max: None,
+        },
         Kind::Asset,
         Kind::Color,
         Kind::Code,
@@ -309,7 +326,7 @@ fn column_editor(
             changed |= ui.checkbox(&mut c.required, "").changed();
             ui.end_row();
             match &mut c.kind {
-                Kind::Int { min, max } | Kind::Float { min, max } => {
+                Kind::Int { min, max } | Kind::Float { min, max } | Kind::Range { min, max } => {
                     for (name, v) in [("Не меньше", min), ("Не больше", max)] {
                         ui.label(RichText::new(name).color(TEXT_DIM));
                         ui.horizontal(|ui| {
@@ -325,7 +342,7 @@ fn column_editor(
                         ui.end_row();
                     }
                 }
-                Kind::Ref(table) => {
+                Kind::Ref(table) | Kind::Refs(table) => {
                     ui.label(RichText::new("Таблица").color(TEXT_DIM));
                     egui::ComboBox::from_id_salt(salt.with("ref"))
                         .selected_text(table.as_str())
@@ -487,6 +504,20 @@ mod tests {
         assert_eq!(convert(&t("Да"), &Kind::Bool), Some(Value::Bool(true)));
         assert_eq!(convert(&Value::Number(7.0), &Kind::Text), Some(t("7")));
         assert_eq!(convert(&Value::Bool(true), &Kind::Color), Some(t("да")));
+        // Д.12: шанс — число 0–100, диапазон из числа — «n..n».
+        assert_eq!(
+            convert(&t("35 %"), &Kind::Chance),
+            Some(Value::Number(35.0))
+        );
+        assert_eq!(
+            convert(&Value::Number(140.0), &Kind::Chance),
+            Some(Value::Number(100.0))
+        );
+        let range = Kind::Range {
+            min: None,
+            max: None,
+        };
+        assert_eq!(convert(&Value::Number(4.0), &range), Some(t("4..4")));
         assert_eq!(
             convert(&t("x"), &Kind::Text),
             None,

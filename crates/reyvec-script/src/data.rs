@@ -98,6 +98,26 @@ fn row_table(
                 list.set_readonly(true);
                 Lv::Table(list)
             }
+            // Д.12: несколько ссылок — массив имён, диапазон — `{ min, max }`.
+            (Kind::Refs(_), Value::Text(s)) => {
+                let list = lua.create_table()?;
+                for (i, id) in reyvec_data::split_refs(&s).into_iter().enumerate() {
+                    list.raw_set(i + 1, id)?;
+                }
+                list.set_readonly(true);
+                Lv::Table(list)
+            }
+            // Пустой или неверный диапазон — таблица без `min` и `max` (ошибку видно в
+            // «Проверке» редактора).
+            (Kind::Range { .. }, Value::Text(s)) => {
+                let r = lua.create_table()?;
+                if let Some((from, to)) = reyvec_data::parse_range(&s) {
+                    r.raw_set("min", from)?;
+                    r.raw_set("max", to)?;
+                }
+                r.set_readonly(true);
+                Lv::Table(r)
+            }
             (_, Value::Number(n)) => Lv::Number(n),
             (_, Value::Bool(b)) => Lv::Boolean(b),
             (_, Value::Text(s)) => Lv::String(lua.create_string(&s)?),
@@ -211,6 +231,26 @@ mod tests {
             end"#,
         );
         assert!(s2.errors().is_empty(), "{:?}", s2.errors());
+    }
+
+    /// Д.12: несколько ссылок — массив имён, шанс — число, диапазон — `{ min, max }`.
+    #[test]
+    fn script_reads_refs_chance_and_range() {
+        let mut s = scripts();
+        run(
+            &mut s,
+            "dobycha.luau",
+            r#"function update(me)
+                local razb = data.dobycha.razboinik
+                assert(#razb.vsegda == 2 and razb.vsegda[1] == "nozh" and razb.vsegda[2] == "muka")
+                assert(data.predmety[razb.vsegda[2]].name == "Мука")
+                local v = data.dobycha.volk.spisok[1]
+                assert(v.chto == "muka" and v.shans == 60)
+                assert(v.skolko.min == 1 and v.skolko.max == 3)
+                assert(#data.dobycha.volk.vsegda == 1)
+            end"#,
+        );
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
     }
 
     #[test]

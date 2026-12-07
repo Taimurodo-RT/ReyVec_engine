@@ -330,11 +330,14 @@ pub enum Node {
         shot: Shot,
         next: String,
     },
-    /// Конец разговора.
+    /// Конец разговора. С названием концовки (Сю.25) — одна из концовок истории: игра
+    /// запоминает, что игрок до неё дошёл.
     End {
         id: String,
         #[serde(default)]
         at: At,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        ending: String,
     },
 }
 

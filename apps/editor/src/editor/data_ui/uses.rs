@@ -111,6 +111,11 @@ fn walk(cols: &[Column], values: &BTreeMap<String, Value>, found: &mut dyn FnMut
     for c in cols {
         match (&c.kind, values.get(&c.id)) {
             (Kind::Ref(t), Some(Value::Text(v))) if !v.is_empty() => found(t, v),
+            (Kind::Refs(t), Some(Value::Text(v))) => {
+                for id in reyvec_data::split_refs(v) {
+                    found(t, id);
+                }
+            }
             (Kind::List(inner), Some(Value::List(items))) => {
                 for item in items {
                     walk(inner, item, found);

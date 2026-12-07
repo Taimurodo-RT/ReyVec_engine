@@ -31,7 +31,9 @@ pub(super) struct Out {
 /// Ширина поля ячейки в листе по виду столбца.
 fn width(kind: &Kind) -> f32 {
     match kind {
-        Kind::Int { .. } | Kind::Float { .. } => 70.0,
+        Kind::Int { .. } | Kind::Float { .. } | Kind::Chance => 70.0,
+        Kind::Range { .. } => 130.0,
+        Kind::Refs(_) => 170.0,
         Kind::Bool => 24.0,
         Kind::Color => 130.0,
         Kind::Code => 170.0,
@@ -722,6 +724,103 @@ fn value_widgets(
             );
             if r.changed() {
                 new = Some(Value::Number(n));
+            }
+        }
+        Kind::Chance => {
+            let mut n = v.as_number().unwrap_or(0.0);
+            let r = ui.add_sized(
+                [w, 20.0],
+                DragValue::new(&mut n)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .max_decimals(2)
+                    .suffix(" %"),
+            );
+            if r.changed() {
+                new = Some(Value::Number(n));
+            }
+        }
+        Kind::Range { min, max } => {
+            let lo = min.unwrap_or(f64::MIN);
+            let hi = max.unwrap_or(f64::MAX);
+            let parsed = reyvec_data::parse_range(&text);
+            match parsed {
+                _ if parsed.is_some() || text.trim().is_empty() => {
+                    let (mut a, mut b) = parsed.unwrap_or((min.unwrap_or(0.0), min.unwrap_or(0.0)));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let half = (w - 14.0) / 2.0;
+                        let ra = ui.add_sized(
+                            [half, 20.0],
+                            DragValue::new(&mut a)
+                                .range(lo..=hi)
+                                .speed(0.2)
+                                .max_decimals(2),
+                        );
+                        ui.label(RichText::new("–").color(MUTED));
+                        let rb = ui.add_sized(
+                            [half, 20.0],
+                            DragValue::new(&mut b)
+                                .range(lo..=hi)
+                                .speed(0.2)
+                                .max_decimals(2),
+                        );
+                        if ra.changed() || rb.changed() {
+                            // Начало не больше конца: тянешь одно — второе подстраивается.
+                            if ra.changed() && a > b {
+                                b = a;
+                            } else if a > b {
+                                a = b;
+                            }
+                            new = Some(Value::Text(reyvec_data::format_range(a, b)));
+                        }
+                    });
+                }
+                _ => {
+                    // Неверный текст из файла или вставки: правится как текст.
+                    let mut s = text.clone();
+                    ui.add_sized([w, 22.0], TextEdit::singleline(&mut s).hint_text("3..7"));
+                    if s != text {
+                        new = Some(Value::Text(s));
+                    }
+                }
+            }
+        }
+        Kind::Refs(table) => {
+            let ids: Vec<String> = reyvec_data::split_refs(&text)
+                .into_iter()
+                .map(String::from)
+                .collect();
+            let shown = if ids.is_empty() {
+                "—".to_string()
+            } else {
+                reyvec_data::join_refs(&ids)
+            };
+            let b = ui
+                .add_sized([w, 20.0], egui::Button::new(shown).truncate())
+                .on_hover_text(format!("Строки таблицы data.{table}: отметьте нужные"));
+            let mut next = ids.clone();
+            egui::Popup::menu(&b)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| match data.tables.get(table) {
+                    Some(t) => {
+                        for r in &t.rows {
+                            let mut on = next.contains(&r.id);
+                            if ui.checkbox(&mut on, row_label(t, r)).changed() {
+                                if on {
+                                    next.push(r.id.clone());
+                                } else {
+                                    next.retain(|x| x != &r.id);
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        ui.label(RichText::new(format!("нет таблицы «{table}»")).color(BAD));
+                    }
+                });
+            if next != ids {
+                new = Some(Value::Text(reyvec_data::join_refs(&next)));
             }
         }
         Kind::Bool => {
