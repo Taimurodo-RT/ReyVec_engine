@@ -538,14 +538,15 @@ mod tests {
         img.save(&f).unwrap();
         let p = render(&f).unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        // 4×2 → 256×128 по 64 точки на пиксель, сверху и снизу по 64 строки пусто.
+        // 4×2 → SIZE × SIZE/2, по q = SIZE/4 точки на пиксель, сверху и снизу по q строк пусто.
         let n = SIZE as usize;
+        let q = n / 4;
         let at = |x: usize, y: usize| &p.rgba[(y * n + x) * 4..(y * n + x) * 4 + 4];
-        assert_eq!(at(0, 63), [0, 0, 0, 0]);
-        assert_eq!(at(0, 64), [255, 0, 0, 255]);
-        assert_eq!(at(63, 127), [255, 0, 0, 255]);
-        assert_eq!(at(64, 64), [0, 0, 255, 255]);
-        assert_eq!(at(0, 192), [0, 0, 0, 0]);
+        assert_eq!(at(0, q - 1), [0, 0, 0, 0]);
+        assert_eq!(at(0, q), [255, 0, 0, 255]);
+        assert_eq!(at(q - 1, 2 * q - 1), [255, 0, 0, 255]);
+        assert_eq!(at(q, q), [0, 0, 255, 255]);
+        assert_eq!(at(0, 3 * q), [0, 0, 0, 0]);
     }
 
     #[test]

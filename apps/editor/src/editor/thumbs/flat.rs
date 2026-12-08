@@ -28,6 +28,35 @@ type Tri = ([[f32; 2]; 3], [f32; 4]);
 
 /// Снять миниатюру файла сцены 2D.
 pub(crate) fn scene_2d(path: &Path) -> Result<Picture, String> {
+    let (tris, hero, back) = shapes(path)?;
+    Ok(raster(&tris, hero, back))
+}
+
+/// Большой снимок для просмотра (Space): вся сцена целиком, по её пропорциям, длинная
+/// сторона до `long` точек. Одна проба на точку: снимок крупный, лесенка не видна.
+pub(crate) fn scene_2d_big(path: &Path, long: usize) -> Result<super::Frame, String> {
+    let (tris, _, back) = shapes(path)?;
+    let (lo, hi) = bounds(&tris);
+    let (sw, sh) = ((hi[0] - lo[0]).max(1e-3), (hi[1] - lo[1]).max(1e-3));
+    // Не больше ~8 млн точек: очень длинная сцена всё равно влезет по длинной стороне.
+    let long = long.min((8_000_000.0 * sw.max(sh) / sw.min(sh)).sqrt() as usize);
+    let k = long as f32 / sw.max(sh);
+    let (w, h) = (
+        ((sw * k).round() as usize).max(1),
+        ((sh * k).round() as usize).max(1),
+    );
+    let px = paint(&tris, lo, hi, w, h, back, 0.02);
+    let rgba = px
+        .iter()
+        .flat_map(|v| [to_srgb8(v[0]), to_srgb8(v[1]), to_srgb8(v[2]), 255])
+        .collect();
+    Ok(super::Frame { w, h, rgba })
+}
+
+/// Фигуры сцены треугольниками, где стоит герой, и фон.
+type Shapes = (Vec<Tri>, Option<[f32; 2]>, [f32; 3]);
+
+fn shapes(path: &Path) -> Result<Shapes, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let file = SceneFile::parse_in(&text, path.parent()).map_err(|e| e.to_string())?;
     let mut library = ShapeLibrary::new(0.002);
@@ -72,7 +101,43 @@ pub(crate) fn scene_2d(path: &Path) -> Result<Picture, String> {
         reyvec_scene::Background::Lab => BACK_LAB,
         reyvec_scene::Background::Plain => BACK_PLAIN,
     };
-    Ok(raster(&tris, scene.player.map(|p| p.at), back))
+    Ok((tris, scene.player.map(|p| p.at), back))
+}
+
+/// Рамка всех треугольников.
+fn bounds(tris: &[Tri]) -> ([f32; 2], [f32; 2]) {
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for (p, _) in tris {
+        for v in p {
+            lo = [lo[0].min(v[0]), lo[1].min(v[1])];
+            hi = [hi[0].max(v[0]), hi[1].max(v[1])];
+        }
+    }
+    (lo, hi)
+}
+
+/// Закрасить треугольники в холст `w × h` (линейные цвета): участок `lo..hi` сцены по
+/// середине, с полями `margin` (доля холста), пропорции сохраняются.
+fn paint(
+    tris: &[Tri],
+    lo: [f32; 2],
+    hi: [f32; 2],
+    w: usize,
+    h: usize,
+    back: [f32; 3],
+    margin: f32,
+) -> Vec<[f32; 3]> {
+    let (sw, sh) = ((hi[0] - lo[0]).max(1e-3), (hi[1] - lo[1]).max(1e-3));
+    let k = ((w as f32 / sw).min(h as f32 / sh)) * (1.0 - 2.0 * margin);
+    // По центру; y сцены вверх, у картинки вниз.
+    let ox = (w as f32 - sw * k) * 0.5 - lo[0] * k;
+    let oy = (h as f32 - sh * k) * 0.5 + hi[1] * k;
+    let mut px = vec![back; w * h];
+    for (p, c) in tris {
+        let q = p.map(|v| [ox + v[0] * k, oy - v[1] * k]);
+        fill(&mut px, w, h, q, *c);
+    }
+    px
 }
 
 /// Цвет заливки: один цвет или средний цвет градиента.
@@ -98,16 +163,9 @@ fn paint_color(p: &Paint) -> Color {
 /// Закрасить треугольники по порядку в квадрат `SIZE`. Кадр — по всем фигурам, но не
 /// больше [`VIEW`]: тогда вокруг героя `hero` (или середины сцены).
 fn raster(tris: &[Tri], hero: Option<[f32; 2]>, back: [f32; 3]) -> Picture {
-    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for (p, _) in tris {
-        for v in p {
-            lo = [lo[0].min(v[0]), lo[1].min(v[1])];
-            hi = [hi[0].max(v[0]), hi[1].max(v[1])];
-        }
-    }
-    let mut span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-3);
+    let (mut lo, mut hi) = bounds(tris);
+    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-3);
     if span > VIEW {
-        span = VIEW;
         let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
         let c = hero.unwrap_or(mid);
         // Сцена ниже края кадра не уходит: снизу — пол сцены, если он близко.
@@ -121,19 +179,15 @@ fn raster(tris: &[Tri], hero: Option<[f32; 2]>, back: [f32; 3]) -> Picture {
         );
         lo = [cx - VIEW * 0.5, cy - VIEW * 0.5];
         hi = [cx + VIEW * 0.5, cy + VIEW * 0.5];
+    } else {
+        // Квадратный кадр по длинной стороне.
+        let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+        lo = [mid[0] - span * 0.5, mid[1] - span * 0.5];
+        hi = [mid[0] + span * 0.5, mid[1] + span * 0.5];
     }
     let n = SIZE as usize;
-    let side = (n * SUB) as f32;
-    let k = side * (1.0 - 2.0 * MARGIN) / span;
-    // По центру; y сцены вверх, у картинки вниз.
-    let ox = (side - (hi[0] - lo[0]) * k) * 0.5 - lo[0] * k;
-    let oy = (side - (hi[1] - lo[1]) * k) * 0.5 + hi[1] * k;
     let w = n * SUB;
-    let mut px = vec![back; w * w];
-    for (p, c) in tris {
-        let q = p.map(|v| [ox + v[0] * k, oy - v[1] * k]);
-        fill(&mut px, w, q, *c);
-    }
+    let px = paint(tris, lo, hi, w, w, back, MARGIN);
     let mut rgba = Vec::with_capacity(n * n * 4);
     for y in 0..n {
         for x in 0..n {
@@ -155,7 +209,7 @@ fn raster(tris: &[Tri], hero: Option<[f32; 2]>, back: [f32; 3]) -> Picture {
 }
 
 /// Закрасить треугольник `q` (в точках картинки) цветом `c` поверх того, что есть.
-fn fill(px: &mut [[f32; 3]], w: usize, q: [[f32; 2]; 3], c: [f32; 4]) {
+fn fill(px: &mut [[f32; 3]], w: usize, h: usize, q: [[f32; 2]; 3], c: [f32; 4]) {
     let area =
         (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
     if area.abs() < 1e-6 {
@@ -174,7 +228,7 @@ fn fill(px: &mut [[f32; 3]], w: usize, q: [[f32; 2]; 3], c: [f32; 4]) {
         .fold(f32::MAX, f32::min)
         .floor()
         .max(0.0) as usize;
-    let y1 = (q.iter().map(|v| v[1]).fold(f32::MIN, f32::max).ceil() as usize).min(w);
+    let y1 = (q.iter().map(|v| v[1]).fold(f32::MIN, f32::max).ceil() as usize).min(h);
     let edge = |a: [f32; 2], b: [f32; 2], x: f32, y: f32| {
         ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) * area.signum()
     };
