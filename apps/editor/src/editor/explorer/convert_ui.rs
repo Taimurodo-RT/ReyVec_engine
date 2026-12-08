@@ -314,7 +314,8 @@ impl Explorer {
 
     /// Звук: длительность, частота, каналы; картинка: размер (считается раз на выбор).
     pub(super) fn media_fact(&mut self, ui: &mut Ui, item: &Item) {
-        if item.folder || convert::media_of(&item.path).is_none() {
+        let video = reyvec_app::video::is_video_file(&item.path);
+        if item.folder || (convert::media_of(&item.path).is_none() && !video) {
             return;
         }
         if self.about.as_ref().is_none_or(|(p, _)| p != &item.path) {
@@ -322,6 +323,7 @@ impl Explorer {
         }
         if let Some((_, Some(text))) = &self.about {
             let name = match convert::media_of(&item.path) {
+                _ if video => "Ролик",
                 Some(Media::Sound) => "Звук",
                 _ => "Размер в точках",
             };

@@ -42,6 +42,8 @@ pub(super) enum Want {
     /// Экран `.rui` и сцена 2D: свой большой снимок под просмотр, пока он готовится —
     /// миниатюра.
     Big,
+    /// Ролик (Вд.5): свой проигрыватель с бегунком.
+    Video,
     Picture,
     Svg,
     Sound,
@@ -63,6 +65,9 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
         .unwrap_or_default();
     if kind == "сцена 2D" || ext == "rui" {
         return Want::Big;
+    }
+    if reyvec_app::video::is_video_file(path) {
+        return Want::Video;
     }
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" => Want::Picture,
@@ -143,7 +148,7 @@ pub(super) fn load(path: &Path, want: Want) -> Loaded {
             Some(Err(e)) => Loaded::Failed(e),
             None => Loaded::Failed("снимка для этого файла нет".into()),
         },
-        Want::Folder | Want::Model | Want::Nothing => Loaded::Failed(String::new()),
+        Want::Folder | Want::Model | Want::Video | Want::Nothing => Loaded::Failed(String::new()),
     }
 }
 
@@ -199,6 +204,8 @@ pub(super) struct Look {
     /// Приближение и сдвиг картинки (колесо и перетаскивание); новый файл — с начала.
     zoom: f32,
     pan: Vec2,
+    /// Открытый ролик (Вд.5).
+    reel: Option<super::reel::Reel>,
 }
 
 /// `Body` без `Default` — обёртка, чтобы `Look` собирался через `Default`.
@@ -226,6 +233,7 @@ impl Look {
 
     pub(super) fn close(&mut self) {
         self.open = false;
+        self.reel = None;
         self.player.stop();
     }
 
@@ -237,7 +245,11 @@ impl Look {
         self.player.stop();
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
-        let needs_read = !matches!(want, Want::Folder | Want::Model | Want::Nothing);
+        self.reel = None;
+        let needs_read = !matches!(
+            want,
+            Want::Folder | Want::Model | Want::Video | Want::Nothing
+        );
         let body = if needs_read {
             Body::Waiting
         } else {
@@ -476,6 +488,14 @@ impl Explorer {
                     Some(tex) => fit_texture(ui, area, tex, [1.0, 1.0], false),
                     None => centered_note(ui, "Снимок готовится…"),
                 }
+                return;
+            }
+            Want::Video => {
+                let reel = self
+                    .look
+                    .reel
+                    .get_or_insert_with(|| super::reel::Reel::open(path));
+                reel.ui(ui, area);
                 return;
             }
             Want::Nothing => {
@@ -778,6 +798,8 @@ mod tests {
         assert_eq!(want(Path::new("x.shape.ron"), "модель формы"), Want::Model);
         assert_eq!(k("menu.rui"), Want::Big);
         assert_eq!(want(Path::new("room.rscene"), "сцена 2D"), Want::Big);
+        assert_eq!(k("intro.webm"), Want::Video);
+        assert_eq!(k("intro.MP4"), Want::Video);
     }
 
     /// Экран и сцена 2D в просмотре — свой большой снимок, а не растянутая миниатюра:

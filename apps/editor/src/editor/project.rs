@@ -71,7 +71,7 @@ pub(crate) fn first_scene(dir: &Path) -> Option<PathBuf> {
 /// Это места по умолчанию, а не условие работы: файл в своей папке работает так же, ссылки
 /// идут по пути. Модели — в `scenes/models`, потому что `Use(model: …)` ищет их в папках
 /// `models` у сцены и выше.
-pub(crate) const STANDARD: [&str; 14] = [
+pub(crate) const STANDARD: [&str; 15] = [
     "scenes",
     "scenes/worlds",
     "scenes/models",
@@ -81,6 +81,7 @@ pub(crate) const STANDARD: [&str; 14] = [
     "assets",
     "assets/pictures",
     "assets/sounds",
+    "assets/video",
     "assets/fonts",
     "assets/prefabs",
     "data",
@@ -136,6 +137,7 @@ pub(crate) fn home_for(name: &str, folder: bool) -> &'static str {
         "glb" | "gltf" | "clay" => "scenes/models",
         "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" | "svg" => "assets/pictures",
         "wav" | "ogg" | "mp3" | "flac" => "assets/sounds",
+        "webm" | "mkv" | "mp4" | "m4v" | "mov" => "assets/video",
         "ttf" | "otf" => "assets/fonts",
         "rui" => "ui",
         "md" => "story",

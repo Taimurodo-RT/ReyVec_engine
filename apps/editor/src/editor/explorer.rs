@@ -43,6 +43,7 @@ mod nav;
 mod ops;
 mod player;
 mod quick;
+mod reel;
 mod settings;
 mod shelf;
 #[cfg(test)]

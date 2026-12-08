@@ -24,6 +24,7 @@ pub(super) enum Group {
     Scenes,
     Pictures,
     Sounds,
+    Video,
     Code,
     Fonts,
     Tables,
@@ -31,11 +32,12 @@ pub(super) enum Group {
 }
 
 impl Group {
-    pub(super) const ALL: [Group; 8] = [
+    pub(super) const ALL: [Group; 9] = [
         Group::Models,
         Group::Scenes,
         Group::Pictures,
         Group::Sounds,
+        Group::Video,
         Group::Code,
         Group::Fonts,
         Group::Tables,
@@ -48,6 +50,7 @@ impl Group {
             Group::Scenes => "Сцены",
             Group::Pictures => "Картинки и рисунки",
             Group::Sounds => "Звуки",
+            Group::Video => "Видео",
             Group::Code => "Скрипты и код",
             Group::Fonts => "Шрифты",
             Group::Tables => "Таблицы данных",
@@ -62,6 +65,7 @@ impl Group {
             "сцена" | "сцена 2D" | "сцена 3D" => Group::Scenes,
             "картинка" | "рисунок" => Group::Pictures,
             "звук" => Group::Sounds,
+            "видео" => Group::Video,
             "код" => Group::Code,
             "шрифт" => Group::Fonts,
             "таблица" => Group::Tables,
@@ -130,7 +134,7 @@ pub(super) struct Facts {
 pub(super) fn is_asset(kind: &str) -> bool {
     matches!(
         Group::of(kind),
-        Group::Models | Group::Pictures | Group::Sounds | Group::Fonts | Group::Code
+        Group::Models | Group::Pictures | Group::Sounds | Group::Video | Group::Fonts | Group::Code
     )
 }
 
