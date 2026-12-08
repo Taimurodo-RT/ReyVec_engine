@@ -109,7 +109,37 @@ pub struct Audio {
     voice_id: Option<u64>,
     /// Когда голос реплики доиграет: по длине файла (смеситель назад ничего не шлёт).
     voice_until: Option<std::time::Instant>,
+    /// Настройки импорта файлов (Зв.6), которые назвал хозяин.
+    settings: HashMap<PathBuf, FileSettings>,
 }
+
+/// Настройки импорта звука (Зв.6): хозяин читает их из записки `.rset` рядом с файлом и
+/// называет службе через [`Audio::set_file_settings`]. Сама служба записок не читает.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FileSettings {
+    /// Громкость файла: 1 — как записан, 0,5 — вдвое тише. Не больше [`VOLUME_MAX`].
+    pub volume: f32,
+    /// По кругу. `None` — как принято: музыка сцены по кругу, остальное один раз.
+    /// Действует на музыку сцены; звук по событию всегда звучит один раз.
+    pub looped: Option<bool>,
+    /// Читать по частям, а не целиком: для длинных звуков (длиннее
+    /// [`files::MAX_SECONDS`] с целиком не читаются). Такой звук играет посередине.
+    pub stream: bool,
+}
+
+impl Default for FileSettings {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            looped: None,
+            stream: false,
+        }
+    }
+}
+
+/// Самая большая громкость файла из настроек импорта (вчетверо, +12 дБ): больше — уже
+/// хрип, а не громкость.
+pub const VOLUME_MAX: f32 = 4.0;
 
 /// За сколько секунд замолкает голос прошлой реплики, когда пришла новая (Зв.5).
 const VOICE_OUT: f32 = 0.08;
@@ -160,6 +190,7 @@ impl Audio {
             voice_file: None,
             voice_id: None,
             voice_until: None,
+            settings: HashMap::new(),
         };
         match open() {
             Ok((stream, commands, rate, name)) => {
@@ -271,6 +302,36 @@ impl Audio {
         }
     }
 
+    /// Настройки импорта файла (Зв.6): громкость, круг, чтение по частям. Действуют на
+    /// всё, что этот файл сыграет после; назвать нужно до первой просьбы сыграть.
+    /// Поменялись у звучащей музыки — она начинается заново с новыми.
+    pub fn set_file_settings(&mut self, path: &Path, settings: FileSettings) {
+        let settings = FileSettings {
+            volume: if settings.volume.is_finite() {
+                settings.volume.clamp(0.0, VOLUME_MAX)
+            } else {
+                1.0
+            },
+            ..settings
+        };
+        if settings == self.settings_of(path) {
+            return;
+        }
+        if settings == FileSettings::default() {
+            self.settings.remove(path);
+        } else {
+            self.settings.insert(path.to_owned(), settings);
+        }
+        if self.stats.music && self.music_file.as_deref() == Some(path) {
+            self.stop_music(0.2);
+            self.start_music();
+        }
+    }
+
+    fn settings_of(&self, path: &Path) -> FileSettings {
+        self.settings.get(path).copied().unwrap_or_default()
+    }
+
     /// Голос реплики ещё звучит или ещё читается с диска (Зв.5): «Авто» в разговоре ждёт
     /// его конца. Считается по длине файла; файл не прочитался или звука нет — `false`.
     pub fn voice_playing(&self) -> bool {
@@ -282,7 +343,37 @@ impl Audio {
     }
 
     fn play_file_on(&mut self, path: &Path, gain: [f32; 2], bus: Bus) {
-        if self.commands.is_none() {
+        let Some(commands) = self.commands.clone() else {
+            return;
+        };
+        let how = self.settings_of(path);
+        let gain = [gain[0] * how.volume, gain[1] * how.volume];
+        // Чтение по частям (Зв.6): длинный звук идёт тем же путём, что музыка, один раз.
+        // Голосу реплики нужна длина файла («Авто» ждёт его конца) — он читается целиком.
+        if how.stream && bus != Bus::Voice {
+            if self.files.contains_key(path) {
+                self.stats.skipped += 1;
+                return;
+            }
+            match stream::start(path, self.rate, false, self.music_errors.clone()) {
+                Ok(blocks) => {
+                    self.next_id += 1;
+                    let sent = commands.send(Command::Stream {
+                        id: self.next_id,
+                        blocks,
+                        gain: 0.5 * (gain[0] + gain[1]),
+                        bus,
+                        fade_in: 0,
+                    });
+                    if sent.is_ok() {
+                        self.stats.played += 1;
+                    }
+                }
+                Err(why) => {
+                    self.file_failed(path, why);
+                    self.files.insert(path.to_owned(), FileSound::Failed);
+                }
+            }
             return;
         }
         match self.files.get_mut(path) {
@@ -386,17 +477,27 @@ impl Audio {
     /// Начинает музыку, которую сейчас просят: файл игры ([`Self::set_music_file`]) или
     /// встроенную. Файл читается по частям в своём потоке и нарастает от тишины.
     fn start_music(&mut self) {
+        let how = self
+            .music_file
+            .as_deref()
+            .map(|f| self.settings_of(f))
+            .unwrap_or_default();
         let Some(commands) = &self.commands else {
             return;
         };
         match &self.music_file {
-            Some(file) => match stream::start(file, self.rate, self.music_errors.clone()) {
+            Some(file) => match stream::start(
+                file,
+                self.rate,
+                how.looped.unwrap_or(true),
+                self.music_errors.clone(),
+            ) {
                 Ok(blocks) => {
                     self.next_id += 1;
                     let _ = commands.send(Command::Stream {
                         id: self.next_id,
                         blocks,
-                        gain: 10f32.powf(MUSIC_DB / 20.0),
+                        gain: 10f32.powf(MUSIC_DB / 20.0) * how.volume,
                         bus: Bus::Music,
                         fade_in: (MUSIC_CROSS * self.rate as f32) as u32,
                     });

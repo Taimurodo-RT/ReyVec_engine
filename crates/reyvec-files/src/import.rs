@@ -80,8 +80,9 @@ impl Default for MeshSettings {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SoundSettings {
-    /// Играть по кругу.
-    pub looped: bool,
+    /// Играть по кругу. `None` — как принято там, где звук играет: музыка сцены идёт
+    /// по кругу, остальное звучит один раз.
+    pub looped: Option<bool>,
     pub volume: f32,
     /// Читать с диска по мере игры, а не целиком в память (музыка).
     pub stream: bool,
@@ -90,7 +91,7 @@ pub struct SoundSettings {
 impl Default for SoundSettings {
     fn default() -> Self {
         Self {
-            looped: false,
+            looped: None,
             volume: 1.0,
             stream: false,
         }
@@ -224,7 +225,7 @@ pub fn parse(text: &str, kind: ImportSettings) -> Result<ImportSettings, String>
                 return Err(format!("volume: {volume} — нужна громкость от нуля"));
             }
             ImportSettings::Sound(SoundSettings {
-                looped: note.looped.unwrap_or(d.looped),
+                looped: note.looped.or(d.looped),
                 volume,
                 stream: note.stream.unwrap_or(d.stream),
             })
@@ -255,7 +256,7 @@ pub fn to_text(settings: &ImportSettings) -> String {
             note.up = Some(s.up);
         }
         ImportSettings::Sound(s) => {
-            note.looped = Some(s.looped);
+            note.looped = s.looped;
             note.volume = Some(s.volume);
             note.stream = Some(s.stream);
         }
@@ -311,7 +312,7 @@ mod tests {
         assert_eq!(
             settings_of(&d.join("step.ogg")),
             Ok(Some(ImportSettings::Sound(SoundSettings {
-                looped: false,
+                looped: None,
                 volume: 1.0,
                 stream: false
             })))
@@ -346,7 +347,7 @@ mod tests {
             (
                 "music.flac",
                 ImportSettings::Sound(SoundSettings {
-                    looped: true,
+                    looped: Some(true),
                     volume: 0.5,
                     stream: true,
                 }),
@@ -385,7 +386,7 @@ mod tests {
             Ok(image)
         );
         let text = to_text(&ImportSettings::Sound(SoundSettings {
-            looped: true,
+            looped: Some(true),
             ..SoundSettings::default()
         }));
         assert!(

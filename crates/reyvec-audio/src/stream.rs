@@ -3,7 +3,8 @@
 //! Длинный файл целиком в память не читается: свой поток разбирает его кусками, сводит
 //! в два канала под частоту звуковой карты и кладёт блоки в короткую очередь. Смеситель
 //! берёт блоки из очереди, а отыгранные возвращает обратно — в потоке звука память не
-//! выделяется. Файл кончился — читается с начала: музыка идёт по кругу. Смеситель
+//! выделяется. Файл кончился — читается с начала: музыка идёт по кругу (а звук «один раз»,
+//! Зв.6, на этом кончается). Смеситель
 //! перестал слушать (музыку сменили) — поток чтения заканчивается сам.
 
 use std::fs::File;
@@ -179,6 +180,7 @@ impl Resampler {
 pub fn start(
     path: &Path,
     rate: u32,
+    looped: bool,
     errors: std::sync::mpsc::Sender<String>,
 ) -> Result<Blocks, String> {
     let (ready_tx, ready) = sync_channel::<Vec<f32>>(QUEUE);
@@ -187,7 +189,7 @@ pub fn start(
     std::thread::Builder::new()
         .name("reyvec-music".into())
         .spawn(move || {
-            if let Err(e) = pump(&file, rate, &ready_tx, &spent_rx) {
+            if let Err(e) = pump(&file, rate, looped, &ready_tx, &spent_rx) {
                 let _ = errors.send(e);
             }
         })
@@ -195,10 +197,12 @@ pub fn start(
     Ok(Blocks { ready, spent })
 }
 
-/// Читает файл по кругу и шлёт блоки, пока их слушают.
+/// Читает файл (по кругу, если `looped`) и шлёт блоки, пока их слушают. Файл «один раз»
+/// кончился — хвост досылается, очередь закрывается: смеситель доиграет и уберёт звук.
 fn pump(
     path: &Path,
     rate: u32,
+    looped: bool,
     ready: &SyncSender<Vec<f32>>,
     spent: &Receiver<Vec<f32>>,
 ) -> Result<(), String> {
@@ -234,6 +238,12 @@ fn pump(
         if frames == 0 {
             return Err(format!("{}: в файле нет звука", path.display()));
         }
+        if !looped {
+            if !block.is_empty() {
+                let _ = ready.send(std::mem::take(&mut block));
+            }
+            return Ok(());
+        }
     }
 }
 
@@ -264,7 +274,7 @@ mod tests {
         }
         w.finalize().unwrap();
         let (errors, got_errors) = std::sync::mpsc::channel();
-        let blocks = start(&path, 48_000, errors).unwrap();
+        let blocks = start(&path, 48_000, true, errors).unwrap();
         let mut heard = 0;
         for _ in 0..6 {
             let block = blocks
@@ -286,13 +296,39 @@ mod tests {
         assert!(got_errors.try_recv().is_err());
     }
 
+    /// Зв.6: файл «один раз» отдаёт весь звук с хвостом и закрывает очередь.
+    #[test]
+    fn a_one_shot_file_ends_and_closes_the_queue() {
+        let path = temp("once.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..6_000 {
+            w.write_sample(16_384i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let (errors, got_errors) = std::sync::mpsc::channel();
+        let blocks = start(&path, 48_000, false, errors).unwrap();
+        let mut heard = 0;
+        while let Ok(block) = blocks.ready.recv_timeout(std::time::Duration::from_secs(5)) {
+            heard += block.len() / 2;
+        }
+        // 6000 кадров файла: один полный блок и хвост (пересчёт держит последний кадр).
+        assert!((5_990..=6_000).contains(&heard), "{heard}");
+        assert!(got_errors.try_recv().is_err());
+    }
+
     /// Музыка примера (`scenes/sounds`) читается по частям и не молчит.
     #[test]
     fn example_music_streams() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/sounds");
         for name in ["yard.ogg", "cellar.ogg"] {
             let (errors, got_errors) = std::sync::mpsc::channel();
-            let blocks = start(&dir.join(name), 48_000, errors).unwrap();
+            let blocks = start(&dir.join(name), 48_000, true, errors).unwrap();
             let mut peak = 0.0f32;
             for _ in 0..8 {
                 let block = blocks
@@ -308,7 +344,7 @@ mod tests {
     #[test]
     fn a_missing_file_says_why() {
         let (errors, got) = std::sync::mpsc::channel();
-        let _blocks = start(Path::new("нет-такой-музыки.ogg"), 48_000, errors).unwrap();
+        let _blocks = start(Path::new("нет-такой-музыки.ogg"), 48_000, true, errors).unwrap();
         let why = got
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("причина");

@@ -186,8 +186,16 @@ impl Mixer {
     /// отыгранный уходит назад потоку чтения; очередь пуста (чтение не успело) — тишина.
     fn stream_frame(s: &mut StreamVoice, bus: f32) -> [f32; 2] {
         if s.pos + 1 >= s.now.len() {
-            let Ok(next) = s.blocks.ready.try_recv() else {
-                return [0.0; 2];
+            let next = match s.blocks.ready.try_recv() {
+                Ok(next) => next,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return [0.0; 2],
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // Файл «один раз» доигран (Зв.6) или чтение сломалось: звук уходит.
+                    s.now.clear();
+                    s.level = 0.0;
+                    s.step = -1.0;
+                    return [0.0; 2];
+                }
             };
             let spent = std::mem::replace(&mut s.now, next);
             if spent.capacity() > 0 {
@@ -428,6 +436,32 @@ mod tests {
         assert!(out[0] > out[2 * 5000], "затихает");
         assert_eq!(out[out.len() - 1], 0.0, "затих");
         assert_eq!(m.playing(), 0);
+    }
+
+    /// Зв.6: звук по частям «один раз» доигрывает свои блоки и уходит сам, когда поток
+    /// чтения закрыл очередь.
+    #[test]
+    fn one_shot_stream_leaves_when_its_file_ends() {
+        use std::sync::mpsc::sync_channel;
+        let (tx, rx) = channel();
+        let mut m = Mixer::new(rx);
+        let (ready_tx, ready) = sync_channel(8);
+        let (spent, _spent_rx) = sync_channel(8);
+        ready_tx.send(vec![0.4f32; 2 * 100]).unwrap();
+        drop(ready_tx);
+        tx.send(Command::Stream {
+            id: 3,
+            blocks: crate::stream::Blocks { ready, spent },
+            gain: 1.0,
+            bus: Bus::Sfx,
+            fade_in: 0,
+        })
+        .unwrap();
+        let mut out = vec![0.0f32; 2 * 150];
+        m.fill(&mut out, 2);
+        assert!((out[2 * 50] - 0.4).abs() < 1e-5, "звучит: {}", out[2 * 50]);
+        assert_eq!(out[2 * 120], 0.0);
+        assert_eq!(m.streaming(), 0, "доиграл и ушёл");
     }
 
     /// Зв.3: музыка по частям нарастает от тишины, идёт в оба канала через шину музыки,
