@@ -1192,6 +1192,7 @@ fn project_health_finds_same_and_unused_files() {
         ("assets/pictures/x.png", "одна и та же картинка"),
         ("assets/pictures/y.png", "одна и та же картинка"),
         ("assets/sounds/lost.wav", "звук, который никто не зовёт"),
+        ("assets/video/broken.mp4", "не ролик"),
     ]);
     let mut ex = Explorer::new(Some(&t.0));
     let root = ex.project.clone().unwrap();
@@ -1201,8 +1202,11 @@ fn project_health_finds_same_and_unused_files() {
     let names: Vec<String> = r.same[0].iter().map(|e| pf::file_name(&e.path)).collect();
     assert_eq!(names, ["x.png", "y.png"]);
     let unused: Vec<String> = r.unused.iter().map(|e| pf::file_name(&e.path)).collect();
-    assert_eq!(unused, ["lost.wav"]);
+    assert_eq!(unused, ["lost.wav", "broken.mp4"]);
     assert_eq!(pf::file_name(&r.heavy[0].path), "lost.wav");
+    // Вд.5: ролик, который игра не покажет, — в своём списке с причиной.
+    assert_eq!(r.bad_video.len(), 1);
+    assert_eq!(pf::file_name(&r.bad_video[0].0.path), "broken.mp4");
 
     let keep = r.same[0][0].path.clone();
     let dup = r.same[0][1].path.clone();

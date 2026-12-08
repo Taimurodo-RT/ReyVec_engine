@@ -36,6 +36,7 @@ pub(crate) fn render(path: &Path) -> Option<Result<Picture, String>> {
         "wav" | "ogg" | "mp3" | "flac" => sound(path),
         "ttf" | "otf" => font(path),
         "glb" | "gltf" => mesh(path),
+        "webm" | "mkv" | "mp4" | "m4v" | "mov" => video(path),
         _ => return None,
     })
 }
@@ -62,7 +63,70 @@ pub(crate) fn has_media_thumb(name: &str) -> bool {
             | "otf"
             | "glb"
             | "gltf"
+            | "webm"
+            | "mkv"
+            | "mp4"
+            | "m4v"
+            | "mov"
     )
+}
+
+/// Ролик (Вд.5): кадр с десятой доли длины (первый часто чёрный), вписан в квадрат, в углу
+/// значок «играть». Не AV1 — ошибка с названием сжатия.
+fn video(path: &Path) -> Result<Picture, String> {
+    let frame = video_frame(path, None)?;
+    let (w, h, rgba) = frame;
+    let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("кадр не того размера")?;
+    let img = image::DynamicImage::ImageRgba8(img).thumbnail(SIZE, SIZE);
+    let rgba = img.to_rgba8();
+    let mut pic = centered(rgba.width(), rgba.height(), rgba.as_raw());
+    play_badge(&mut pic);
+    Ok(pic)
+}
+
+/// Кадр ролика RGBA на секунде `at` (или с десятой доли длины): (ширина, высота, точки).
+pub(crate) fn video_frame(path: &Path, at: Option<f64>) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut v = reyvec_app::video::Video::open(path).map_err(|e| e.to_string())?;
+    let at = at.unwrap_or(v.info().duration * 0.1);
+    if at > 0.0 {
+        v.seek(at).map_err(|e| e.to_string())?;
+    }
+    let pic = match v.next_frame().map_err(|e| e.to_string())? {
+        Some(p) => p,
+        None => {
+            v.seek(0.0).map_err(|e| e.to_string())?;
+            v.next_frame()
+                .map_err(|e| e.to_string())?
+                .ok_or("в ролике нет кадров")?
+        }
+    };
+    Ok((pic.width, pic.height, pic.to_rgba()))
+}
+
+/// Значок «играть» в левом нижнем углу: тёмный квадрат и белый треугольник.
+fn play_badge(pic: &mut Picture) {
+    let n = pic.size as usize;
+    let side = n / 6;
+    let (x0, y0) = (n / 24, n - n / 24 - side);
+    for y in 0..side {
+        for x in 0..side {
+            let i = ((y0 + y) * n + x0 + x) * 4;
+            let px = &mut pic.rgba[i..i + 4];
+            // Треугольник остриём вправо в средней части квадрата.
+            let (fx, fy) = (x as f32 / side as f32, y as f32 / side as f32);
+            let inside = fx > 0.34 && fx < 0.74 && (fy - 0.5).abs() < (0.74 - fx) * 0.6;
+            let c: [u8; 4] = if inside {
+                [255, 255, 255, 255]
+            } else {
+                [20, 22, 28, 200]
+            };
+            let a = f32::from(c[3]) / 255.0;
+            for k in 0..3 {
+                px[k] = (f32::from(px[k]) * (1.0 - a) + f32::from(c[k]) * a) as u8;
+            }
+            px[3] = px[3].max(c[3]);
+        }
+    }
 }
 
 fn picture(path: &Path) -> Result<Picture, String> {
@@ -496,6 +560,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_ne!(plain.rgba, turned.rgba, "модель повернулась");
         assert!(covered(&turned) > 500);
+    }
+
+    /// Вд.5: у ролика миниатюра — его кадр со значком «играть»; ролик не AV1 — ошибка
+    /// с названием сжатия.
+    #[test]
+    fn video_gets_a_frame_thumbnail() {
+        let r = repo();
+        let p = render(&r.join("assets/video/proba-1080.webm"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.size, SIZE);
+        let n = covered(&p);
+        // 16:9 в квадрате: закрашено около 9/16 точек.
+        assert!(n > (SIZE * SIZE) as usize / 2, "закрашено {n}");
+        let e = render(&r.join("crates/reyvec-video/tests/data/h264.mp4"))
+            .unwrap()
+            .unwrap_err();
+        assert!(e.contains("H.264") || e.contains("AV1"), "{e}");
+        assert!(has_media_thumb("Ролик.WEBM"));
     }
 
     /// Все шрифты полки движка видны: и без кириллицы (знаки Noto, смайлики, урезанный

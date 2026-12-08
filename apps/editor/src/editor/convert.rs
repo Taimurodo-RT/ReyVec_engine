@@ -86,6 +86,9 @@ pub(crate) fn out_path(src: &Path, target: Target) -> PathBuf {
 /// Короткие сведения о файле для панели свойств: «2:31 · 44 100 Гц · стерео» или
 /// «1920 × 1080». `None` — не прочитать быстро.
 pub(crate) fn about(path: &Path) -> Option<String> {
+    if reyvec_app::video::is_video_file(path) {
+        return Some(about_video(path));
+    }
     match media_of(path)? {
         Media::Picture => {
             let (w, h) = image::image_dimensions(path).ok()?;
@@ -367,6 +370,31 @@ fn picture(src: &Path, dst: &Path, s: Settings) -> Result<(), String> {
         _ => img
             .save_with_format(dst, image::ImageFormat::Png)
             .map_err(|e| bad(&e)),
+    }
+}
+
+/// Сведения о ролике (Вд.5): «1920 × 1080, 24 к/с, 0:12, AV1 в WebM» или почему не читается.
+pub(crate) fn about_video(path: &Path) -> String {
+    use reyvec_app::video::{Container, Video, VideoError};
+    match Video::open(path) {
+        Ok(v) => {
+            let i = v.info();
+            let s = i.duration.max(0.0) as u64;
+            let box_name = match i.container {
+                Container::Webm => "WebM",
+                Container::Mp4 => "MP4",
+            };
+            format!(
+                "{} × {}, {:.0} к/с, {}:{:02}, AV1 в {box_name}",
+                i.width,
+                i.height,
+                i.fps,
+                s / 60,
+                s % 60
+            )
+        }
+        Err(VideoError::Codec(c)) => format!("{c} — игра такой ролик не покажет, нужен AV1"),
+        Err(e) => format!("не читается: {e}"),
     }
 }
 

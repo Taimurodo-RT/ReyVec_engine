@@ -341,12 +341,15 @@ pub(crate) fn kind_of(name: &str, folder: bool, prefab: bool) -> (&'static str, 
         "png" | "jpg" | "jpeg" | "webp" | "ktx2" => ("картинка", FILE_IMAGE),
         "glb" | "gltf" | "obj" => ("3D-сетка", KIND_PLAYER),
         "wav" | "ogg" | "mp3" | "flac" => ("звук", FILE_SOUND),
+        "webm" | "mkv" | "mp4" | "m4v" | "mov" => ("видео", FILE_VIDEO),
         "ttf" | "otf" => ("шрифт", FILE_FONT),
         "slang" | "rs" | "lua" | "luau" | "rhai" => ("код", BAD),
         _ => ("файл", MUTED),
     }
 }
 
+/// Цвет вида «видео» (Вд.5).
+const FILE_VIDEO: Color32 = Color32::from_rgb(96, 165, 250);
 /// Плитка файла или папки: цветная полоса и подпись по виду файла.
 fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool) -> egui::Response {
     let sense = if drag {

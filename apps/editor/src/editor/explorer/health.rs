@@ -28,6 +28,8 @@ pub(crate) struct Report {
     pub heavy: Vec<Entry>,
     /// Нигде не используются, самые тяжёлые сверху.
     pub unused: Vec<Entry>,
+    /// Ролики, которые игра не покажет (не AV1 или испорчены), и почему (Вд.5).
+    pub bad_video: Vec<(Entry, String)>,
     /// Всего файлов и их размер.
     pub files: usize,
     pub total: u64,
@@ -121,6 +123,13 @@ pub(crate) fn scan(project: &Path, index: &crate::editor::refs::Index) -> Report
     report
         .unused
         .sort_by(|a, b| b.size.cmp(&a.size).then(a.path.cmp(&b.path)));
+    for (p, s) in &all {
+        if reyvec_app::video::is_video_file(p)
+            && let Err(e) = reyvec_app::video::Video::open(p)
+        {
+            report.bad_video.push((entry(p, *s), e.to_string()));
+        }
+    }
     report
 }
 
@@ -222,6 +231,20 @@ impl Explorer {
                             row(ui, e, &mut show, rel);
                         }
                     });
+                    if !r.bad_video.is_empty() {
+                        egui::CollapsingHeader::new(format!(
+                            "Ролики, которые игра не покажет: {}",
+                            r.bad_video.len()
+                        ))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for (e, why) in &r.bad_video {
+                                let rel = self.rel(&e.path).unwrap_or_default();
+                                row(ui, e, &mut show, rel);
+                                ui.label(RichText::new(why).small().color(WARN));
+                            }
+                        });
+                    }
                     let unused_size: u64 = r.unused.iter().map(|e| e.size).sum();
                     egui::CollapsingHeader::new(format!(
                         "Не используются нигде: {} ({})",
