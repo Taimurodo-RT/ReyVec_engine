@@ -121,6 +121,8 @@ pub enum WireAction {
     /// Перейти на другой уровень (Пр.2): цель — предмет с выходом (`exit`), игра
     /// открывает его уровень, как если бы герой вошёл в выход.
     Travel,
+    /// Сыграть звук предмета (Зв.4): файл из его поля `sound`, из его места.
+    Play,
 }
 
 impl WireAction {
@@ -139,6 +141,7 @@ impl WireAction {
             Self::Count | Self::Uncount | Self::Reset => Some("counter"),
             Self::Talk => Some("talk"),
             Self::Travel => Some("exit"),
+            Self::Play => Some("sound"),
             Self::Show | Self::Hide | Self::Enter => None,
         }
     }

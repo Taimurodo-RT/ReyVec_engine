@@ -377,6 +377,12 @@ impl Spawner<'_> {
                 inside: None,
             });
         }
+        if let Some(s) = &n.sound {
+            self.world.entity_mut(me).insert(super::signals::Speaker {
+                file: s.file.trim().to_owned(),
+                power: s.power as f32,
+            });
+        }
         if let Some(c) = n.counter {
             self.world.entity_mut(me).insert(Counter::of(c));
         }

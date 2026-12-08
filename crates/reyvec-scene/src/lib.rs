@@ -435,6 +435,10 @@ pub struct NodeDesc {
     /// `point` того уровня.
     #[serde(default)]
     pub exit: Option<ExitDesc>,
+    /// Звук предмета (Зв.4): файл WAV или OGG (путь от папки сцены) и сила. Его играет
+    /// провод `Play` — из места предмета: дальше от героя — тише.
+    #[serde(default)]
+    pub sound: Option<SoundDesc>,
     /// Точка появления (9.11): герой начинает сцену здесь, стоя ногами на месте
     /// предмета. Одна на сцену, только у предмета верхнего уровня.
     #[serde(default)]
@@ -559,6 +563,24 @@ impl Default for ExitDesc {
             to: String::new(),
             point: String::new(),
             size: (0.6, 1.2),
+        }
+    }
+}
+
+/// Звук предмета (Зв.4): файл (путь от папки сцены) и сила (1 — как записан, 0,5 —
+/// вдвое тише, до 2).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SoundDesc {
+    pub file: String,
+    pub power: f64,
+}
+
+impl Default for SoundDesc {
+    fn default() -> Self {
+        Self {
+            file: String::new(),
+            power: 1.0,
         }
     }
 }
@@ -1384,6 +1406,7 @@ impl NodeDesc {
             path: None,
             checkpoint: None,
             exit: None,
+            sound: None,
             start: false,
             counter: None,
             part: None,
@@ -1453,6 +1476,17 @@ impl NodeDesc {
                 return Err(
                     "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\"".to_owned(),
                 );
+            }
+        }
+        if let Some(s) = &self.sound {
+            if !reyvec_frame::is_sound_file(s.file.trim()) {
+                return Err(format!(
+                    "sound: «{}» — нужен файл звука (.wav или .ogg), путь от папки сцены",
+                    s.file
+                ));
+            }
+            if !(s.power.is_finite() && (0.0..=2.0).contains(&s.power)) {
+                return Err(format!("sound: power {} — нужно от 0 до 2", s.power));
             }
         }
         if let Some(c) = self.counter
@@ -1540,6 +1574,7 @@ impl NodeDesc {
                     Some("path") => self.path.is_some() || self.pump.is_some(),
                     Some("counter") => self.counter.is_some(),
                     Some("exit") => self.exit.is_some(),
+                    Some("sound") => self.sound.is_some(),
                     _ => true,
                 };
                 if !has {

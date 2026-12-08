@@ -871,12 +871,23 @@ impl App {
         self.audio
             .set_music_file(music.as_deref().map(std::path::Path::new));
         let sound_files = renderer.file_sounds();
+        // Слушатель (Зв.4): герой, а без героя — середина кадра. Дальние звуки тише.
+        let listener = self
+            .game
+            .flat
+            .scene()
+            .player
+            .as_ref()
+            .map_or([camera.center.x as f32, camera.center.y as f32], |p| p.at);
         for (_, _, event) in events {
             self.game_ui.on_event(&event);
             if let reyvec_scene::GameEvent::Sound { at, file, power } = event {
-                if let Some(path) = sound_files.get(file as usize) {
+                if let (Some(path), Some(far)) = (
+                    sound_files.get(file as usize),
+                    crate::sound::distance_decibels(at, listener),
+                ) {
                     let pan = crate::sound::pan_for(at[0], camera.center.x, camera.zoom, aspect);
-                    let decibels = crate::sound::file_decibels(power);
+                    let decibels = crate::sound::file_decibels(power) + far;
                     self.audio
                         .play_file(std::path::Path::new(path), decibels, pan);
                 }
@@ -885,8 +896,11 @@ impl App {
             let Some((sound, decibels, at)) = crate::sound::sound_for(&event) else {
                 continue;
             };
+            let Some(far) = crate::sound::distance_decibels(at, listener) else {
+                continue;
+            };
             let pan = crate::sound::pan_for(at[0], camera.center.x, camera.zoom, aspect);
-            self.audio.play(sound, decibels, pan);
+            self.audio.play(sound, decibels + far, pan);
         }
         // Свои действия игры (9.13в): сменилась сцена — клавиши назначаются заново.
         let own = renderer.file_actions();
