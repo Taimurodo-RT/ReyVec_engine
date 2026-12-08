@@ -1801,7 +1801,7 @@ impl Editor {
             .then(|| renderer.scene_logic().and_then(|l| l.debug_view()))
             .flatten();
         if let Some(v) = &shown {
-            self.ui.feed_game_log(&v.signals);
+            self.ui.feed_game_log(&v.signals, &v.labels);
         }
         let debug = shown
             .filter(|_| want_logic || want_physics)

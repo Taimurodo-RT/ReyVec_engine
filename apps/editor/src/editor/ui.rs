@@ -859,8 +859,22 @@ impl EditorUi {
     }
 
     /// Свежие сигналы из показа движка — в журнал игры.
-    pub(crate) fn feed_game_log(&mut self, notes: &[reyvec_scene::SignalNote]) {
+    /// Показ движка во время игры: сигналы — в «Журнал игры», ошибки скриптов (подписи
+    /// «…: ошибка скрипта — …») — открытым поведениям узлами, чтобы показать их на
+    /// узле (ЛВ.3).
+    pub(crate) fn feed_game_log(
+        &mut self,
+        notes: &[reyvec_scene::SignalNote],
+        labels: &[([f32; 2], String)],
+    ) {
         self.game_log.feed(notes);
+        let errors: Vec<String> = labels
+            .iter()
+            .filter_map(|(_, t)| t.split_once("ошибка скрипта — ").map(|(_, e)| e.to_owned()))
+            .collect();
+        for c in self.code.iter_mut().chain(self.code_tabs.iter_mut()) {
+            c.set_game_errors(&errors);
+        }
     }
 
     pub(crate) fn debug_wanted(&self) -> (bool, bool) {

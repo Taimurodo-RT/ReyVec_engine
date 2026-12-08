@@ -70,17 +70,20 @@ fn declared_of(ui: &Ui, path: &Path) -> Option<Declared> {
     {
         return d;
     }
-    let d = std::fs::read_to_string(path)
-        .ok()
-        .map(|t| luau_tree::declared(&t));
+    let d = std::fs::read_to_string(path).ok().map(|t| {
+        let text = crate::editor::logic_nodes::luau_text(path, &t).unwrap_or_default();
+        luau_tree::declared(&text)
+    });
     ui.data_mut(|m| m.insert_temp::<Cached>(id, (now, d.clone())));
     d
 }
 
-/// Имя поведения для показа: файл без папки и `.luau`.
+/// Имя поведения для показа: файл без папки и `.luau` (`.rlogic`).
 fn short(file: &str) -> &str {
     let name = file.rsplit('/').next().unwrap_or(file);
-    name.strip_suffix(".luau").unwrap_or(name)
+    name.strip_suffix(".luau")
+        .or_else(|| name.strip_suffix(".rlogic"))
+        .unwrap_or(name)
 }
 
 /// Карточка «Поведения» выбранного предмета.
@@ -163,9 +166,13 @@ pub(crate) fn behaviours_card(
                         if ui
                             .add(
                                 egui::Label::new(
-                                    RichText::new(format!("строка {line}: {text}"))
-                                        .small()
-                                        .color(BAD),
+                                    RichText::new(if *line > 0 {
+                                        format!("строка {line}: {text}")
+                                    } else {
+                                        text.clone()
+                                    })
+                                    .small()
+                                    .color(BAD),
                                 )
                                 .sense(egui::Sense::click()),
                             )
@@ -502,5 +509,6 @@ mod tests {
             Prop::Text("дверь".into())
         );
         assert_eq!(short("scripts/trap.luau"), "trap");
+        assert_eq!(short("scripts/trap-nodes.rlogic"), "trap-nodes");
     }
 }

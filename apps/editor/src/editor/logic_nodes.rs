@@ -22,6 +22,74 @@ use reyvec_script::graph::{
 use super::node_canvas::{self, Base, Look, PinKind, View};
 use super::theme::*;
 
+/// Текст Luau поведения из файла `path` с текстом `text`: у `.luau` — сам текст, у
+/// узлов (`.rlogic`) — перевод графа, как его соберёт движок. Ошибки графа — строками
+/// «узел N «Название»: …», как их пишет движок.
+pub(crate) fn luau_text(path: &std::path::Path, text: &str) -> Result<String, Vec<String>> {
+    if !super::code::is_nodes(path) {
+        return Ok(text.to_owned());
+    }
+    let g = graph::parse(text).map_err(|e| vec![e])?;
+    graph::to_luau(&g).map(|l| l.text).map_err(|list| {
+        list.into_iter()
+            .map(|e| match e.node {
+                Some(id) => {
+                    let title = g
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == id)
+                        .and_then(|n| graph::spec(&n.kind))
+                        .map(|s| format!(" «{}»", s.title))
+                        .unwrap_or_default();
+                    format!("узел {id}{title}: {}", e.text)
+                }
+                None => e.text,
+            })
+            .collect()
+    })
+}
+
+/// Замечания проверки поведения (строка с 1, текст). У узлов строки нет (0), а
+/// замечание проверки Luau переносится на узел, из которого строка собрана.
+pub(crate) fn remarks_of(path: &std::path::Path, file: &str) -> Vec<(usize, String)> {
+    let check = |text: &str| super::luau_check::check(text);
+    if !super::code::is_nodes(path) {
+        return check(file).into_iter().map(|w| (w.line, w.text)).collect();
+    }
+    let Ok(g) = graph::parse(file) else {
+        return luau_text(path, file)
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (0, e))
+            .collect();
+    };
+    match graph::to_luau(&g) {
+        Err(_) => luau_text(path, file)
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (0, e))
+            .collect(),
+        Ok(l) => check(&l.text)
+            .into_iter()
+            .map(|w| {
+                let node = l.node_of(w.line).map(|id| {
+                    let title = g
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == id)
+                        .and_then(|n| graph::spec(&n.kind))
+                        .map(|s| format!(" «{}»", s.title))
+                        .unwrap_or_default();
+                    format!("узел {id}{title}: ")
+                });
+                (0, format!("{}{}", node.unwrap_or_default(), w.text))
+            })
+            .collect(),
+    }
+}
+
 /// Новое поведение узлами: одно событие «Когда коснулся».
 pub(crate) const STARTER: &str = r#"(
     format: "reyvec-logic",
@@ -187,6 +255,25 @@ pub(crate) struct NodeGraph {
     /// строки точек (узел, выход?, номер → середина по высоте): для проверок мышью.
     pub(crate) rects: BTreeMap<u32, Rect>,
     rows: BTreeMap<(u32, bool, usize), f32>,
+    /// Ошибки из идущей игры по узлам (ЛВ.3): движок пишет «файл, узел N «…»: текст».
+    game: BTreeMap<u32, String>,
+}
+
+/// Узел и текст из ошибки движка `…имя_файла, узел N «Название»: текст`.
+pub(crate) fn game_error_node(file: &str, error: &str) -> Option<(u32, String)> {
+    let key = format!("{file}, узел ");
+    // Имя целиком: «mytrap.rlogic» — не «trap.rlogic».
+    let at = error.match_indices(&key).map(|(i, _)| i).find(|&i| {
+        error[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| matches!(c, '/' | '\\' | ' '))
+    })?;
+    let rest = &error[at + file.len() + ", узел ".len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let id = digits.parse().ok()?;
+    let text = rest.split_once(": ").map_or(rest, |(_, t)| t);
+    Some((id, text.to_owned()))
 }
 
 impl NodeGraph {
@@ -234,6 +321,7 @@ impl NodeGraph {
             look: Look::default(),
             rects: BTreeMap::new(),
             rows: BTreeMap::new(),
+            game: BTreeMap::new(),
         };
         me.retranslate();
         Ok(me)
@@ -285,16 +373,28 @@ impl NodeGraph {
         self.luau = graph::to_luau(&self.graph());
     }
 
-    /// Ошибки графа у узла с номером `id`.
-    fn errors_of(&self, id: u32) -> Vec<&str> {
-        match &self.luau {
+    /// Ошибки у узла с номером `id`: перевода графа и из идущей игры.
+    fn errors_of(&self, id: u32) -> Vec<String> {
+        let mut out: Vec<String> = match &self.luau {
             Err(list) => list
                 .iter()
                 .filter(|e| e.node == Some(id))
-                .map(|e| e.text.as_str())
+                .map(|e| e.text.clone())
                 .collect(),
             Ok(_) => Vec::new(),
+        };
+        if let Some(e) = self.game.get(&id) {
+            out.push(format!("в игре: {e}"));
         }
+        out
+    }
+
+    /// Ошибки скриптов из идущей игры; про файл `file` — на свои узлы.
+    pub(crate) fn set_game_errors(&mut self, file: &str, errors: &[String]) {
+        self.game = errors
+            .iter()
+            .filter_map(|e| game_error_node(file, e))
+            .collect();
     }
 
     /// Ошибки графа без узла (настройки поведения).
@@ -581,12 +681,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         snarl: &mut Snarl<LNode>,
     ) {
         let params = self.g.param_names();
-        let errors: Vec<String> = self
-            .g
-            .errors_of(snarl[node].id)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let errors = self.g.errors_of(snarl[node].id);
         let n = &mut snarl[node];
         let mut dirty = false;
         ui.vertical(|ui| {
@@ -1000,6 +1095,35 @@ mod tests {
             "{}",
             l.text
         );
+    }
+
+    #[test]
+    fn behaviour_text_of_nodes_is_luau() {
+        let p = std::path::Path::new("a.rlogic");
+        let l = luau_text(p, TRAP).unwrap();
+        assert!(l.contains("function on_touch(me, hero)"), "{l}");
+        let bad = TRAP.replace(r#"args: {"предмет": "шипы"}"#, "");
+        let e = luau_text(p, &bad).unwrap_err();
+        assert!(e[0].starts_with("узел 4 «Показать»: "), "{e:?}");
+        assert_eq!(luau_text(std::path::Path::new("a.luau"), "x").unwrap(), "x");
+    }
+
+    #[test]
+    fn game_errors_land_on_their_node() {
+        let mut g = NodeGraph::parse(TRAP).unwrap();
+        g.set_game_errors(
+            "trap.rlogic",
+            &[
+                "scripts/trap.rlogic, узел 2 «Ждать»: attempt to compare nil < number".into(),
+                "other.rlogic, узел 4 «Показать»: чужая".into(),
+                "mytrap.rlogic, узел 4 «Показать»: чужая".into(),
+            ],
+        );
+        assert_eq!(
+            g.errors_of(2),
+            vec!["в игре: attempt to compare nil < number".to_owned()]
+        );
+        assert!(g.errors_of(4).is_empty());
     }
 
     #[test]
