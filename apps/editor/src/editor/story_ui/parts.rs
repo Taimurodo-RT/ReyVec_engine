@@ -178,6 +178,8 @@ pub(super) fn order(c: &Character, portraits: bool) -> Vec<Part> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Change {
     Add(Part),
+    /// Блоки набора (Сю.34б), которых ещё нет.
+    AddMany(Vec<Part>),
     Remove(Part),
     /// Блок с места `from` встаёт перед блоком на месте `to` (`to` = длина — в конец).
     Move {
@@ -198,6 +200,16 @@ pub(super) fn apply(c: &mut Character, portraits: bool, change: Change) {
                 list.push(p);
             }
         }
+        Change::AddMany(many) => {
+            for p in many {
+                if let Part::Block(b) = &p {
+                    c.blocks.entry(b.clone()).or_default();
+                }
+                if !list.contains(&p) {
+                    list.push(p);
+                }
+            }
+        }
         Change::Remove(p) => {
             match &p {
                 Part::Story(s) => s.clear(c),
@@ -216,6 +228,109 @@ pub(super) fn apply(c: &mut Character, portraits: bool, change: Change) {
         }
     }
     c.parts = list.iter().map(|p| p.id().to_string()).collect();
+}
+
+/// Набор блоков под жанр игры (Сю.34б): с ним создаётся новый персонаж, его же можно
+/// добавить готовому («+ Блок» → «Набор»). Набор проекта — в `story/nabor.ron`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Preset {
+    #[default]
+    Empty,
+    Novel,
+    Rpg,
+}
+
+/// Файл набора проекта (читает только редактор).
+const PRESET_FILE: &str = "nabor.ron";
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct PresetFile {
+    nabor: Preset,
+}
+
+impl Preset {
+    pub(super) const ALL: [Preset; 3] = [Preset::Novel, Preset::Rpg, Preset::Empty];
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Preset::Empty => "Пустой",
+            Preset::Novel => "Визуальная новелла",
+            Preset::Rpg => "РПГ",
+        }
+    }
+
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Preset::Empty => "square",
+            Preset::Novel => "book-open",
+            Preset::Rpg => "swords",
+        }
+    }
+
+    /// Блоки набора. Игровые блоки — только те, чей вид есть в `data/bloki` (`kinds`).
+    pub(super) fn parts(self, kinds: &[String]) -> Vec<Part> {
+        let story = |s: &[Section]| s.iter().copied().map(Part::Story).collect::<Vec<_>>();
+        match self {
+            Preset::Empty => Vec::new(),
+            Preset::Novel => story(&[Section::Portraits, Section::About, Section::Lines]),
+            Preset::Rpg => {
+                let mut out = story(&[
+                    Section::Portraits,
+                    Section::About,
+                    Section::Relations,
+                    Section::Day,
+                    Section::Memory,
+                ]);
+                out.extend(
+                    ["harakteristiki"]
+                        .into_iter()
+                        .filter(|k| kinds.iter().any(|x| x == k))
+                        .map(|k| Part::Block(k.to_string())),
+                );
+                out
+            }
+        }
+    }
+
+    /// Что в наборе, одной строкой (для меню).
+    pub(super) fn about(self, kinds: &[String]) -> String {
+        let p = self.parts(kinds);
+        if p.is_empty() {
+            return "только имя и цвет".into();
+        }
+        p.iter()
+            .map(|p| match p {
+                Part::Story(s) => s.title().to_lowercase(),
+                Part::Block(b) => b.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub(super) fn load(story: &std::path::Path) -> Preset {
+        std::fs::read_to_string(story.join(PRESET_FILE))
+            .ok()
+            .and_then(|t| ron::from_str::<PresetFile>(&t).ok())
+            .map(|f| f.nabor)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn save(self, story: &std::path::Path) -> std::io::Result<()> {
+        let text =
+            ron::ser::to_string(&PresetFile { nabor: self }).map_err(std::io::Error::other)?;
+        crate::editor::disk::write(
+            story.join(PRESET_FILE),
+            format!(
+                "// Набор блоков для новых персонажей «Сюжета» (Сю.34б): читает только редактор.\n{text}\n"
+            ),
+        )
+    }
+}
+
+/// Добавляет персонажу блоки набора, которых у него ещё нет (свои не трогает).
+pub(super) fn add_preset(c: &mut Character, portraits: bool, preset: Preset, kinds: &[String]) {
+    apply(c, portraits, Change::AddMany(preset.parts(kinds)));
 }
 
 #[cfg(test)]
@@ -286,5 +401,39 @@ mod tests {
         assert!(order(&empty, false).is_empty());
         apply(&mut empty, false, Change::Add(Part::Story(Section::Day)));
         assert_eq!(order(&empty, false), [Part::Story(Section::Day)]);
+    }
+
+    /// Сю.34б: набор добавляет свои блоки (игровые — только если вид есть), чужие и
+    /// порядок не трогает; набор проекта пишется в файл и читается обратно.
+    #[test]
+    fn presets_add_their_blocks() {
+        let mut c = kuznec();
+        for s in Section::ALL {
+            s.clear(&mut c);
+        }
+        c.blocks.clear();
+        c.parts = vec!["pamyat".into()];
+        add_preset(&mut c, false, Preset::Novel, &[]);
+        assert_eq!(c.parts, ["pamyat", "portrety", "harakter", "rech"]);
+        let kinds = ["harakteristiki".to_string()];
+        add_preset(&mut c, false, Preset::Rpg, &kinds);
+        assert!(c.parts.ends_with(&["harakteristiki".to_string()]));
+        assert!(c.blocks.contains_key("harakteristiki"));
+        assert!(
+            Preset::Rpg
+                .parts(&[])
+                .iter()
+                .all(|p| matches!(p, Part::Story(_)))
+        );
+        let dir = std::env::temp_dir().join(format!("reyvec-nabor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            Preset::load(&dir),
+            Preset::Empty,
+            "по умолчанию — пустая страница"
+        );
+        Preset::Rpg.save(&dir).unwrap();
+        assert_eq!(Preset::load(&dir), Preset::Rpg);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

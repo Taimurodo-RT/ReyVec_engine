@@ -20,7 +20,7 @@ use reyvec_story::life::{Chat, Routine, START_HOUR, routine_at};
 use reyvec_story::rename::Kind;
 
 use super::super::theme::*;
-use super::parts::{self, Part, Section};
+use super::parts::{self, Part, Preset, Section};
 use super::{
     FONT_H2, FONT_NOTE, Glyph, StoryUi, glyph_button, inline_title, line_settings, parse_hex,
     portrait, rename_button,
@@ -327,7 +327,8 @@ impl StoryUi {
             ui.label(
                 RichText::new(
                     "Пустая страница: у персонажа пока только имя и цвет. «+ Блок» добавит \
-                     характер, портреты, отношения или игровые блоки — что нужно этой игре.",
+                     характер, портреты, отношения или игровые блоки — что нужно этой игре, \
+                     «Набор…» — сразу всё под жанр (визуальная новелла, РПГ).",
                 )
                 .color(MUTED)
                 .size(FONT_BODY),
@@ -366,7 +367,18 @@ impl StoryUi {
                 ui.add_space(GAP_XL);
             }
         }
-        add_card(ui, &cid, &present, &kinds, &mut change);
+        let mut project = self.preset;
+        if add_card(ui, &cid, &present, &kinds, &mut change, &mut project) {
+            self.preset = project;
+            if let Some(dir) = &self.dir
+                && let Err(e) = project.save(dir)
+            {
+                self.out.push(super::StoryOut::Log(
+                    BAD,
+                    format!("Набор проекта не записался: {e}"),
+                ));
+            }
+        }
         if let Some(ch) = change
             && !ui.ctx().will_discard()
         {
@@ -404,6 +416,11 @@ fn block_kinds(data: &reyvec_data::Data) -> Kinds<'_> {
         .filter(|(id, _)| data.file(id).starts_with("bloki/"))
         .map(|(id, t)| (id.clone(), t))
         .collect()
+}
+
+/// Имена видов игровых блоков (для наборов, Сю.34б).
+pub(super) fn kind_ids(data: &reyvec_data::Data) -> Vec<String> {
+    block_kinds(data).into_iter().map(|(k, _)| k).collect()
 }
 
 /// Название вида блока: заголовок таблицы без «Блок:», иначе имя.
@@ -654,7 +671,10 @@ fn add_card(
     present: &[Part],
     kinds: &Kinds<'_>,
     change: &mut Option<parts::Change>,
-) {
+    project: &mut Preset,
+) -> bool {
+    let mut project_changed = false;
+    let ids: Vec<String> = kinds.iter().map(|(k, _)| k.clone()).collect();
     let resp = Frame::NONE
         .stroke(Stroke::new(LINE, BORDER))
         .corner_radius(RADIUS_L)
@@ -720,6 +740,50 @@ fn add_card(
                     });
                 menu.response
                     .on_hover_text("Добавить на лист раздел сюжета или игровой блок");
+                ui.menu_button(RichText::new("Набор…").color(TEXT_DIM), |ui| {
+                    ui.set_min_width(340.0);
+                    ui.label(
+                        RichText::new("ДОБАВИТЬ ЭТОМУ ПЕРСОНАЖУ")
+                            .size(FONT_SMALL)
+                            .color(MUTED),
+                    );
+                    for p in Preset::ALL {
+                        if p == Preset::Empty {
+                            continue;
+                        }
+                        let missing: Vec<Part> = p
+                            .parts(&ids)
+                            .into_iter()
+                            .filter(|x| !present.contains(x))
+                            .collect();
+                        let about = if missing.is_empty() {
+                            "всё уже на листе".to_string()
+                        } else {
+                            p.about(&ids)
+                        };
+                        if menu_row(ui, p.icon(), ACCENT, p.title(), &about) && !missing.is_empty()
+                        {
+                            *change = Some(parts::Change::AddMany(missing));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.label(
+                        RichText::new("НОВЫЕ ПЕРСОНАЖИ ПРОЕКТА НАЧИНАЮТСЯ С")
+                            .size(FONT_SMALL)
+                            .color(MUTED),
+                    );
+                    for p in Preset::ALL {
+                        let on = *project == p;
+                        let r = ui.radio(on, p.title()).on_hover_text(p.about(&ids));
+                        if r.clicked() && !on {
+                            *project = p;
+                            project_changed = true;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Наборы блоков под жанр игры");
                 ui.label(
                     RichText::new("характер, портреты, отношения, характеристики…")
                         .color(MUTED)
@@ -741,6 +805,7 @@ fn add_card(
             to: present.len(),
         });
     }
+    project_changed
 }
 
 /// Строка меню «+ Блок»: значок, название, пояснение серым. `true` — выбрали.
