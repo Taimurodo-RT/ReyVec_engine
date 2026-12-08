@@ -1603,6 +1603,10 @@ impl App {
     fn save_or_load(&mut self, save: bool) {
         // Игра с проектом (Пр.5): сохраняется вся игра, а не одна сцена.
         if self.config.main_menu.is_some() {
+            // За главным меню игры ещё нет.
+            if self.rui_demo.main_menu_shown() {
+                return;
+            }
             if save {
                 self.save_game();
             } else {
