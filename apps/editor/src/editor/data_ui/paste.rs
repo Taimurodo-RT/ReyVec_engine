@@ -229,6 +229,7 @@ pub(super) fn apply(t: &mut Table, grid: &[Vec<String>]) -> Pasted {
                 let id = id.unwrap_or_else(|| free_id(t, "stroka"));
                 t.rows.push(Row {
                     id,
+                    base: None,
                     values: Default::default(),
                 });
                 done.added += 1;
@@ -420,6 +421,7 @@ mod tests {
         let mut t = Table::new("X");
         t.rows.push(Row {
             id: "a".into(),
+            base: None,
             values: [("name".into(), Value::Text("x\ty \"z\"".into()))].into(),
         });
         let text = to_tsv(&t, &[0]);

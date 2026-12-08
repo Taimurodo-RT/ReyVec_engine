@@ -9,3 +9,11 @@ linux scripts-stress.rscene 17d8b0aef32dc448
 linux earth-hills.rscene eab09bda5b058943
 linux water-methods.rscene 29d5b521b9b15009
 linux two-heroes.rscene af5e2067db7a7aae
+windows first-room.rscene 28392cb695834cb5
+windows logic-room.rscene ffbe041955fefa5f
+windows physics-polygon.rscene 647b2edb9898b370
+windows physics-stress.rscene 367d60e6de9308c7
+windows scripts-stress.rscene bb56074bcfdbdef1
+windows earth-hills.rscene e52c0146f6cb49b0
+windows water-methods.rscene 00d6e3c9c8c52f8d
+windows two-heroes.rscene a59280b1804f21f7

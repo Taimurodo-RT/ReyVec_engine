@@ -28,7 +28,13 @@ pub(crate) fn install(lua: &Lua, data: &Data) -> mlua::Result<()> {
         let rows = lua.create_table()?;
         for r in &t.rows {
             let at = format!("{tid}.{}", r.id);
-            let row = row_table(lua, &t.columns, &r.values, &at, Some(&r.id))?;
+            // Д.13: поля, не заданные у строки, берутся у её образца.
+            let values = if r.base.is_some() {
+                t.resolved(r)
+            } else {
+                r.values.clone()
+            };
+            let row = row_table(lua, &t.columns, &values, &at, Some(&r.id))?;
             rows.raw_set(r.id.as_str(), row)?;
         }
         strict(lua, &rows, format!("таблице {tid}"), "строки")?;
@@ -248,6 +254,33 @@ mod tests {
                 assert(v.chto == "muka" and v.shans == 60)
                 assert(v.skolko.min == 1 and v.skolko.max == 3)
                 assert(#data.dobycha.volk.vsegda == 1)
+            end"#,
+        );
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    /// Д.13: строка с образцом читается со всеми полями образца.
+    #[test]
+    fn row_with_base_reads_inherited_fields() {
+        let text = r#"(
+            format: "reyvec-table",
+            columns: [(id: "name", kind: Text), (id: "uron", kind: Int()), (id: "ves", kind: Float())],
+            rows: [
+                (id: "mech", values: {"name": "Меч", "uron": 10, "ves": 2.0}),
+                (id: "ognenny", base: "mech", values: {"name": "Огненный меч", "uron": 15}),
+            ],
+        )"#;
+        let (data, problems) = reyvec_data::Data::from_texts(&[("oruzhie.rtable", text)]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let mut s = Scripts::new();
+        s.set_data(&data);
+        run(
+            &mut s,
+            "obrazec.luau",
+            r#"function update(me)
+                local o = data.oruzhie.ognenny
+                assert(o.name == "Огненный меч" and o.uron == 15 and o.ves == 2)
+                assert(data.oruzhie.mech.uron == 10)
             end"#,
         );
         assert!(s.errors().is_empty(), "{:?}", s.errors());

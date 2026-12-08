@@ -152,6 +152,7 @@ mod tests {
         let mut t = Table::new("Еда");
         let row = |id: &str, name: &str, heal: f64| Row {
             id: id.into(),
+            base: None,
             values: BTreeMap::from([
                 ("name".into(), Value::Text(name.into())),
                 ("heal".into(), Value::Number(heal)),

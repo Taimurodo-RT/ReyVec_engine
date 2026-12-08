@@ -3162,8 +3162,8 @@ pub use reyvec_script::{Answer, Heard, Screen, SharedStory, StoryHost, lock_stor
 pub use reyvec_story as story;
 pub use tiles::TilesDesc;
 pub use world::{
-    BodyState, Button, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
-    HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
+    BodyState, Button, Carry, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
+    HeroCarry, HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
     SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState, SceneDebug, SceneTime, SceneWorld,
     SdfShape, ShapeMail, SheetLink, SvgPicture, VectorShape,
 };

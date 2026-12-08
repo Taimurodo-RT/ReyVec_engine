@@ -1246,6 +1246,35 @@ fn example_levels_lead_to_each_other() {
     assert!(yard.find(&back.point).is_some());
 }
 
+/// Пр.3: героев несколько — каждый несёт своё здоровье (по имени), управляется тот же,
+/// кто управлялся; здоровье не больше наибольшего у героя нового уровня.
+#[test]
+fn carry_is_per_hero_and_keeps_who_is_led() {
+    let mut a = two_heroes();
+    let carry = a.carry();
+    assert_eq!(carry.heroes.len(), 2);
+    assert_eq!(carry.heroes[0].name, "герой");
+    assert!(carry.heroes[0].controlled && !carry.heroes[1].controlled);
+    let came = crate::Carry {
+        heroes: vec![
+            crate::HeroCarry {
+                name: "робот".into(),
+                hp: 3,
+                controlled: true,
+            },
+            crate::HeroCarry {
+                name: "герой".into(),
+                hp: 99,
+                controlled: false,
+            },
+        ],
+    };
+    a.set_carry(&came);
+    let now = a.carry();
+    assert_eq!((now.heroes[0].hp, now.heroes[0].controlled), (5, false));
+    assert_eq!((now.heroes[1].hp, now.heroes[1].controlled), (3, true));
+}
+
 fn two_heroes() -> SceneWorld {
     let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.rscene");
     let text = std::fs::read_to_string(&path).unwrap();

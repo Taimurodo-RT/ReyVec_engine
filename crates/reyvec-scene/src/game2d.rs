@@ -51,6 +51,8 @@ pub struct Game2d {
     fresh: bool,
     /// У какого предмета нового мира появится герой (переход между уровнями, Пр.2).
     arrive: Option<String>,
+    /// Новый мир — уровень, на который герой пришёл (Пр.3): здоровье героев переносится.
+    travel: bool,
     threads: bool,
     /// Поток загрузки файла сцены и последнее задание (старые сохранения не нужны).
     loader: Option<Loader>,
@@ -146,6 +148,7 @@ impl Game2d {
         library: &mut ShapeLibrary,
     ) -> Option<Accepted> {
         self.arrive = Some(point.to_owned()).filter(|p| !p.is_empty());
+        self.travel = true;
         self.switch_file(text, dir, library)
     }
 
@@ -237,7 +240,12 @@ impl Game2d {
         if !fresh && let Some(body) = self.world.as_mut().and_then(SceneWorld::player_body) {
             world.set_player_body(body);
         }
+        let travel = std::mem::take(&mut self.travel) && fresh;
+        if travel && let Some(carry) = self.world.as_mut().map(SceneWorld::carry) {
+            world.set_carry(&carry);
+        }
         match &self.logic {
+            Some(logic) if travel => logic.travel(world),
             Some(logic) if fresh => logic.switch(world),
             Some(logic) => logic.replace(world),
             None if self.threads => self.logic = Some(SceneLogic::start(world, 0.0)),
@@ -257,6 +265,7 @@ impl Game2d {
     fn reject(&mut self, error: String) {
         self.fresh = false;
         self.arrive = None;
+        self.travel = false;
         tracing::warn!("Файл сцены не принят: {error}");
         self.error = Some(error);
     }
@@ -537,6 +546,29 @@ mod tests {
         let hero = game.scene().player.as_ref().expect("герой").at;
         assert!((hero[0] + 2.4).abs() < 0.05, "{hero:?}");
         assert!(game.scene().travel.is_none(), "стоит в двери — не уходит");
+    }
+
+    /// Пр.3: на новый уровень герой приходит с тем здоровьем, что было; при смене файла
+    /// клавишей N (другой файл, не переход) — с начальным.
+    #[test]
+    fn travel_carries_the_health_and_a_plain_switch_does_not() {
+        let mut lib = ShapeLibrary::new(0.0005);
+        let mut game = Game2d::new();
+        let dir = Path::new(crate::EXAMPLE_DIR);
+        let yard = std::fs::read_to_string(dir.join("level-yard.rscene")).unwrap();
+        let cellar = std::fs::read_to_string(dir.join("level-cellar.rscene")).unwrap();
+        game.set_file(&yard, Some(dir), &mut lib)
+            .expect("мир сразу");
+        let world = game.world.as_mut().unwrap();
+        world.debug(&crate::DebugCommand::Health(2)).unwrap();
+        assert_eq!(world.carry().heroes[0].hp, 2);
+        game.travel_to(&cellar, Some(dir), "дверь во двор", &mut lib)
+            .expect("мир сразу");
+        let carry = game.world.as_mut().unwrap().carry();
+        assert_eq!((carry.heroes[0].hp, carry.heroes[0].controlled), (2, true));
+        game.switch_file(&yard, Some(dir), &mut lib)
+            .expect("мир сразу");
+        assert_eq!(game.world.as_mut().unwrap().carry().heroes[0].hp, 5);
     }
 
     #[test]
