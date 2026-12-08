@@ -821,9 +821,12 @@ impl App {
         // Геймпад: в игру, только пока открыта сцена с героем и не открыто меню.
         let in_file = renderer.scene() == DemoScene::File;
         let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
-        self.game
-            .flat
-            .set_paused(in_file && (self.game_ui.menu_open() || self.rui_demo.main_menu_shown()));
+        self.game.flat.set_paused(
+            in_file
+                && (self.game_ui.menu_open()
+                    || self.rui_demo.main_menu_shown()
+                    || self.rui_demo.modal_open()),
+        );
         let mut pad_menu = Vec::new();
         self.gamepads.poll(
             |action, down| {
