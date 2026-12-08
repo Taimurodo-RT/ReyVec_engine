@@ -25,4 +25,6 @@
         "harakteristiki": {"zdorovie": 120, "sila": 8, "lovkost": 4, "udacha": 3},
         "torgovlya": {"tovar": [{"chto": "nozh", "cena": 6}, {"chto": "mech", "cena": 45}], "nacenka": 1.2},
     },
+    // Порядок блоков на листе в редакторе (Сю.34): игра это поле не читает.
+    parts: ["harakter", "rech", "portrety", "otnosheniya", "rasporyadok", "razgovory", "pamyat", "harakteristiki", "torgovlya"],
 )

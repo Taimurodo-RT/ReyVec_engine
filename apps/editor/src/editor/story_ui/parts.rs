@@ -333,13 +333,111 @@ pub(super) fn add_preset(c: &mut Character, portraits: bool, preset: Preset, kin
     apply(c, portraits, Change::AddMany(preset.parts(kinds)));
 }
 
+/// Каких разделов не хватает персонажу `id`, судя по сюжету (Сю.34в): диалог меняет
+/// его отношения или память, условие их читает, реплика или сцена просит настроение
+/// портрета. Раздел и почему, первая причина на раздел; уже стоящие на листе (`have`) —
+/// не в счёт.
+pub(super) fn wanted(
+    story: &reyvec_story::Story,
+    id: &str,
+    have: &[Part],
+) -> Vec<(Section, String)> {
+    use reyvec_story::{Node, Value};
+    let mut out: Vec<(Section, String)> = Vec::new();
+    let mut want = |s: Section, why: String| {
+        if !have.contains(&Part::Story(s)) && !out.iter().any(|(x, _)| *x == s) {
+            out.push((s, why));
+        }
+    };
+    let reads = |when: &str, what: &str| when.contains(&format!("{what}.{id}."));
+    for d in story.dialogs.values() {
+        let title = if d.title.is_empty() { &d.id } else { &d.title };
+        for n in &d.nodes {
+            match n {
+                Node::Event { name, args, .. } => {
+                    let about_me = matches!(args.first(), Some(Value::Text(t)) if t == id);
+                    if about_me && name.starts_with("relation.") {
+                        want(
+                            Section::Relations,
+                            format!("диалог «{title}» меняет его отношения"),
+                        );
+                    }
+                    if about_me && name.starts_with("memory.") {
+                        want(
+                            Section::Memory,
+                            format!("диалог «{title}» пишет ему в память"),
+                        );
+                    }
+                }
+                Node::Check { when, .. } => {
+                    if reads(when, "relation") {
+                        want(
+                            Section::Relations,
+                            format!("условие в «{title}» читает его отношения"),
+                        );
+                    }
+                    if reads(when, "memory") {
+                        want(
+                            Section::Memory,
+                            format!("условие в «{title}» читает его память"),
+                        );
+                    }
+                }
+                Node::Line {
+                    who,
+                    settings,
+                    choices,
+                    ..
+                } => {
+                    if who == id && settings.mood.as_deref().is_some_and(|m| !m.is_empty()) {
+                        want(
+                            Section::Portraits,
+                            format!("в «{title}» он говорит с настроением портрета"),
+                        );
+                    }
+                    for c in choices {
+                        if reads(&c.when, "relation") {
+                            want(
+                                Section::Relations,
+                                format!("ответ в «{title}» зависит от его отношений"),
+                            );
+                        }
+                        if reads(&c.when, "memory") {
+                            want(
+                                Section::Memory,
+                                format!("ответ в «{title}» зависит от его памяти"),
+                            );
+                        }
+                    }
+                }
+                Node::Scene { shot, .. }
+                    if shot
+                        .actors()
+                        .any(|(_, a)| a.who == id && !a.mood.is_empty()) =>
+                {
+                    want(
+                        Section::Portraits,
+                        format!("сцена в «{title}» ставит его портрет"),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+    out.sort_by_key(|(s, _)| Section::ALL.iter().position(|x| x == s));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Кузнец примера как старый файл, без `parts`.
     fn kuznec() -> Character {
         let (story, _) = reyvec_story::Story::from_texts(reyvec_story::EXAMPLE);
-        story.characters["kuznec"].clone()
+        let mut c = story.characters["kuznec"].clone();
+        c.parts.clear();
+        c
     }
 
     /// Старый файл без `parts`: на листе заполненное в обычном порядке и блоки; память
@@ -435,5 +533,28 @@ mod tests {
         Preset::Rpg.save(&dir).unwrap();
         assert_eq!(Preset::load(&dir), Preset::Rpg);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Сю.34в: диалоги примера меняют отношения кузнеца и пишут ему память, его реплики
+    /// просят настроение — пустому листу всего этого не хватает; стоящее на листе — нет.
+    #[test]
+    fn story_asks_for_missing_blocks() {
+        let (story, _) = reyvec_story::Story::from_texts(reyvec_story::EXAMPLE);
+        let all: Vec<Section> = wanted(&story, "kuznec", &[])
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+        assert!(all.contains(&Section::Relations), "{all:?}");
+        assert!(all.contains(&Section::Memory), "{all:?}");
+        let have = [
+            Part::Story(Section::Relations),
+            Part::Story(Section::Memory),
+        ];
+        assert!(
+            wanted(&story, "kuznec", &have)
+                .iter()
+                .all(|(s, _)| !matches!(s, Section::Relations | Section::Memory))
+        );
+        assert!(wanted(&story, "nikto", &[]).is_empty());
     }
 }

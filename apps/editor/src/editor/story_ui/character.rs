@@ -131,6 +131,11 @@ impl StoryUi {
             .map(|m| self.portraits.texture(ui.ctx(), &m.file))
             .collect();
         let mut faces_out = portrait::CardOut::default();
+        // Чего листу не хватает по сюжету (Сю.34в).
+        let wants = match self.story.characters.get(id) {
+            Some(c) => parts::wanted(&self.story, id, &parts::order(c, !moods.is_empty())),
+            None => Vec::new(),
+        };
         let Some(c) = self.story.characters.get_mut(id) else {
             return false;
         };
@@ -229,6 +234,24 @@ impl StoryUi {
         let width = ui.available_width();
         let c_name = c.name.clone();
         let mut change: Option<parts::Change> = None;
+        for (sec, why) in &wants {
+            ui.horizontal(|ui| {
+                super::mark(ui, "lightbulb", ACCENT);
+                ui.label(
+                    RichText::new(format!("Не хватает блока «{}»: {why}.", sec.title()))
+                        .color(TEXT_DIM),
+                );
+                if ui
+                    .button(RichText::new(format!("+ {}", sec.title())).color(ACCENT))
+                    .clicked()
+                {
+                    change = Some(parts::Change::Add(Part::Story(*sec)));
+                }
+            });
+        }
+        if !wants.is_empty() {
+            ui.add_space(GAP_L);
+        }
         let kinds = block_kinds(&self.data);
         let data = &self.data;
         let reyvec_story::Character {
