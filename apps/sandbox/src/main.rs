@@ -9,6 +9,7 @@
 //! Флаги:
 //! - `--list-gpus`: показать видеокарты и выйти;
 //! - `--repeat-check`: проверка повтора мира без окна (Дт.1) и выход;
+//! - `--replay <файл>`: проиграть запись игры без окна (Дт.2) и выйти;
 //! - `--gpu <номер или часть названия>`: выбрать видеокарту, например `--gpu radeon`;
 //! - `--no-vsync`: без вертикальной синхронизации (показывает предельный FPS);
 //! - `--no-hot-reload`: не следить за файлами шейдеров;
@@ -57,6 +58,8 @@ const HELP: &str = "\
   --list-gpus            показать видеокарты и выйти
   --repeat-check         без окна: 8 сцен по 10 секунд игры дважды, совпадает ли мир
                          до бита и с эталоном (проверка повтора), и выйти
+  --replay <файл>        без окна: проиграть запись игры (.rreplay, консоль «запись»),
+                         совпал ли мир в конце, и выйти
   --gpu <номер|имя>      выбрать видеокарту, например --gpu radeon или --gpu 1
   --no-vsync             без вертикальной синхронизации
   --no-hot-reload        не перезагружать шейдеры после сохранения файлов
@@ -113,6 +116,7 @@ struct Args {
     version: bool,
     list_gpus: bool,
     repeat_check: bool,
+    replay: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
     no_hot_reload: bool,
@@ -146,6 +150,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--version" | "-V" => out.version = true,
             "--list-gpus" => out.list_gpus = true,
             "--repeat-check" => out.repeat_check = true,
+            "--replay" => {
+                out.replay = Some(it.next().ok_or("после --replay нужен файл записи")?);
+            }
             "--no-vsync" => out.no_vsync = true,
             "--no-hot-reload" => out.no_hot_reload = true,
             "--no-tracy" => out.no_tracy = true,
@@ -328,6 +335,41 @@ fn user_file(
     }
 }
 
+/// Запись игры (Дт.2): проигрывает файл без окна на сцене из `scenes/` и сверяет мир в
+/// конце с записанным.
+fn replay(path: &std::path::Path) -> ExitCode {
+    let Some(dir) = project_file("scenes/first-room.rscene")
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
+    else {
+        println!("Папка scenes не найдена: запусти из папки движка (run.bat --replay файл).");
+        return ExitCode::FAILURE;
+    };
+    println!("Проигрываю запись {} …", path.display());
+    match reyvec_app::replay::play_file(path, &dir) {
+        Ok(p) if p.matches => {
+            println!(
+                "Итог: {} шагов ({:.0} с игры), мир в конце совпал до бита.",
+                p.steps,
+                p.steps as f64 / 60.0
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(p) => {
+            println!(
+                "Итог: {} шагов, мир в конце РАЗОШЁЛСЯ с записанным (отпечаток {:016x}). Пришли этот текст и файл записи Claude.",
+                p.steps, p.fingerprint
+            );
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            println!("Ошибка: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Проверка повтора (Дт.1): сцены из `scenes/` шагают без окна по одному сценарию
 /// нажатий дважды; отпечаток мира сравнивается с эталоном этой системы.
 fn repeat_check() -> ExitCode {
@@ -496,6 +538,9 @@ fn main() -> ExitCode {
 
     if args.repeat_check {
         return repeat_check();
+    }
+    if let Some(file) = &args.replay {
+        return replay(std::path::Path::new(file));
     }
 
     // В отладочной сборке валидация включена всегда: так ошибки ловятся сразу.
@@ -691,6 +736,13 @@ mod tests {
     #[test]
     fn repeat_check_flag() {
         assert!(parse("--repeat-check").unwrap().repeat_check);
+    }
+
+    #[test]
+    fn replay_flag() {
+        let a = parse("--replay запись.rreplay").unwrap();
+        assert_eq!(a.replay.as_deref(), Some("запись.rreplay"));
+        assert!(parse("--replay").is_err());
     }
 
     #[test]

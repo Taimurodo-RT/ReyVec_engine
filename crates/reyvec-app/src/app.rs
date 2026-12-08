@@ -132,6 +132,7 @@ pub fn run_with(
         grabbing: false,
         debug_on: false,
         save_reply: None,
+        replay_reply: None,
         own_actions: std::sync::Arc::default(),
         sound_events: reyvec_frame::EventCursor::default(),
         scene_watcher: None,
@@ -213,6 +214,8 @@ struct App {
     debug_on: bool,
     /// Ждём ответа потока логики на F5 или F9 (9.12).
     save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Ответ потока логики на «запись» в консоли (Дт.2).
+    replay_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Свои действия игры, клавиши которых уже назначены (9.13в): меняются со сценой.
     own_actions: std::sync::Arc<Vec<reyvec_scene::GameActionDesc>>,
     /// Докуда звук и интерфейс прочитали события игры (Д.6): берёт их из снимка мира
@@ -920,6 +923,35 @@ impl App {
         if let Some(on) = self.game_ui.console.take_physics() {
             toggle_debug(&mut self.debug_on, &mut self.game_ui, on);
         }
+        // «запись» в консоли (Дт.2): игра с открытия сцены — в файл.
+        if self.game_ui.console.take_record() {
+            match (
+                self.scene_watcher.as_ref().map(|w| w.path().to_path_buf()),
+                self.game.logic(),
+            ) {
+                (Some(scene), Some(logic)) => {
+                    let name = scene
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.replay_reply = Some(logic.save_replay(&replay_path(&scene), &name));
+                }
+                _ => self
+                    .game_ui
+                    .console
+                    .reply(Err("запись работает в сцене из файла (N)".into())),
+            }
+        }
+        if let Some(rx) = &self.replay_reply
+            && let Ok(reply) = rx.try_recv()
+        {
+            self.replay_reply = None;
+            match &reply {
+                Ok(text) => tracing::info!("{text}"),
+                Err(text) => tracing::warn!("{text}"),
+            }
+            self.game_ui.console.reply(reply);
+        }
         // Ответ на F5 / F9 (9.12) — надписью поверх игры и в журнал консоли.
         if let Some(rx) = &self.save_reply
             && let Ok(reply) = rx.try_recv()
@@ -1618,6 +1650,20 @@ fn save_path(scene: &std::path::Path) -> std::path::PathBuf {
     crate::controls::controls_path()
         .with_file_name("saves")
         .join(format!("{stem}.ron"))
+}
+
+/// Свободный файл записи игры для сцены `scene` (Дт.2):
+/// `settings/replays/<имя без окончания>-<N>.rreplay`.
+fn replay_path(scene: &std::path::Path) -> std::path::PathBuf {
+    let stem = scene
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "сцена".into());
+    let dir = crate::controls::controls_path().with_file_name("replays");
+    (1u32..)
+        .map(|n| dir.join(format!("{stem}-{n}.{}", reyvec_scene::replay::REPLAY_EXT)))
+        .find(|p| !p.exists())
+        .expect("свободное имя найдётся")
 }
 
 fn next_scene_path(current: &std::path::Path) -> Option<std::path::PathBuf> {

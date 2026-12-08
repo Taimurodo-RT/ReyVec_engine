@@ -15,7 +15,7 @@ use crate::{
 
 /// Мышь в мире сцены: где (в координатах сцены), нажата ли кнопка захвата и нажат ли
 /// взрыв (срабатывает один раз на следующем шаге).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pointer {
     pub at: [f64; 2],
     pub held: bool,
