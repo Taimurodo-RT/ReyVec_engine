@@ -496,7 +496,11 @@ pub(crate) fn burst(event: &reyvec_frame::GameEvent, seed: u64) -> Vec<Particle>
             }
         }
         // Взмах слышно, но пыли он не поднимает; число урона рисует интерфейс.
-        E::Swing { .. } | E::Damage { .. } | E::Zone { .. } | E::Sound { .. } => {}
+        E::Swing { .. }
+        | E::Damage { .. }
+        | E::Zone { .. }
+        | E::Sound { .. }
+        | E::Checkpoint { .. } => {}
         // Отклик скрипта (9.10): частицы того же события игры, если он их просит.
         E::Cue { burst: wanted, .. } => {
             return if wanted {

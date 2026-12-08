@@ -17,7 +17,9 @@ pub(crate) fn sound_for(event: &GameEvent) -> Option<(Sound, f32, [f32; 2])> {
         GameEvent::Hit { at, .. } => (Sound::Hit, -2.0, at),
         GameEvent::Hurt { at, .. } => (Sound::Hurt, -4.0, at),
         GameEvent::Died { at } => (Sound::Land, 0.0, at),
-        GameEvent::Damage { .. } | GameEvent::Zone { .. } => return None,
+        GameEvent::Damage { .. } | GameEvent::Zone { .. } | GameEvent::Checkpoint { .. } => {
+            return None;
+        }
         // Звук из файла (Зв.1) играет сама программа: ему нужен путь из снимка сцены.
         GameEvent::Sound { .. } => return None,
         // Отклик скрипта (9.10): звук того же события игры, если он его просит.

@@ -67,6 +67,15 @@ pub struct Game2d {
     mail: Option<crate::bridge::Mailbox>,
     /// Лист стоит в объёме (С.3): каждый новый мир получает связь с ним.
     sheet: Option<crate::SheetLink>,
+    /// Имя уровня следующего мира (путь от папки проекта, Пр.5): его называет хозяин.
+    level: String,
+    /// Память пройденных уровней, пока логика шагает в кадре (без окна).
+    levels: crate::Levels,
+    /// Сохранение игры, которое ляжет на следующий мир (Пр.5).
+    restore: Option<crate::GameSave>,
+    /// Ответ на загрузку игры: из потока логики или готовый.
+    game_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    game_result: Option<Result<String, String>>,
 }
 
 impl Game2d {
@@ -150,6 +159,43 @@ impl Game2d {
         self.arrive = Some(point.to_owned()).filter(|p| !p.is_empty());
         self.travel = true;
         self.switch_file(text, dir, library)
+    }
+
+    /// Имя уровня, который откроется следующим (путь от папки проекта, Пр.5). По нему
+    /// игра помнит, каким уровень оставили. Без имени уровни не запоминаются.
+    pub fn name_level(&mut self, level: &str) {
+        level.clone_into(&mut self.level);
+    }
+
+    /// Загрузить всю игру (Пр.5): `text` — файл уровня `save.level`; мир строится из
+    /// него, сохранение кладётся поверх. Итог — в [`Self::take_game_reply`].
+    pub fn load_game(
+        &mut self,
+        save: crate::GameSave,
+        text: &str,
+        dir: Option<&Path>,
+        library: &mut ShapeLibrary,
+    ) -> Option<Accepted> {
+        save.level.clone_into(&mut self.level);
+        self.restore = Some(save);
+        self.switch_file(text, dir, library)
+    }
+
+    /// Сохранение всей игры сейчас, пока логика шагает в кадре (без окна); в окне его
+    /// пишет поток логики ([`SceneLogic::save_game`]).
+    pub fn game_save(&mut self, coins: u32) -> Result<crate::GameSave, String> {
+        let world = self.world.as_mut().ok_or("мира сцены нет")?;
+        self.levels.save(world, coins)
+    }
+
+    /// Чем кончилась загрузка игры ([`Self::load_game`]), когда это стало известно.
+    pub fn take_game_reply(&mut self) -> Option<Result<String, String>> {
+        if let Some(done) = self.game_result.take() {
+            return Some(done);
+        }
+        let got = self.game_reply.as_ref()?.try_recv().ok()?;
+        self.game_reply = None;
+        Some(got)
     }
 
     /// Забирает готовое из потока загрузки. `Some`, если принят новый мир.
@@ -244,12 +290,44 @@ impl Game2d {
         if travel && let Some(carry) = self.world.as_mut().map(SceneWorld::carry) {
             world.set_carry(&carry);
         }
+        let level = self.level.clone();
+        let restore = self.restore.take().filter(|_| fresh);
         match &self.logic {
-            Some(logic) if travel => logic.travel(world),
-            Some(logic) if fresh => logic.switch(world),
-            Some(logic) => logic.replace(world),
-            None if self.threads => self.logic = Some(SceneLogic::start(world, 0.0)),
+            Some(logic) => match restore {
+                Some(save) => self.game_reply = Some(logic.load_game(world, save)),
+                None if travel => logic.travel(world, &level),
+                None if fresh => logic.switch(world, &level),
+                None => logic.replace(world),
+            },
+            None if self.threads => {
+                let logic = SceneLogic::start(world, 0.0);
+                logic.set_level(&level);
+                self.logic = Some(logic);
+            }
             None => {
+                if let Some(save) = restore {
+                    match self.levels.restore(&save, &mut world) {
+                        Ok(_) => {
+                            self.game_result = Some(Ok(format!("игра загружена: {}", save.level)));
+                        }
+                        Err(e) => {
+                            // Сохранение не легло: остаётся прежний мир.
+                            self.game_result = Some(Err(e));
+                            return Accepted {
+                                fresh: false,
+                                old_generation: self.scene.generation,
+                            };
+                        }
+                    }
+                } else if travel {
+                    if let Some(old) = self.world.as_mut() {
+                        for note in self.levels.travel(old, &level, &mut world) {
+                            tracing::warn!("Уровень «{level}»: {note}");
+                        }
+                    }
+                } else if fresh || self.world.is_none() {
+                    self.levels.fresh(&level);
+                }
                 if let Some(mut old) = self.world.replace(world) {
                     old.take_all_shape_mail().post(library);
                 }

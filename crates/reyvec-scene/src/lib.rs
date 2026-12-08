@@ -3169,6 +3169,7 @@ pub mod ext {
 }
 mod game2d;
 mod game3d;
+mod game_save;
 mod level_game;
 mod loader;
 mod logic;
@@ -3190,6 +3191,7 @@ mod tiles;
 pub mod upgrade;
 mod world;
 mod world_file;
+pub use game_save::{GAME_SAVE_FORMAT, GAME_SAVE_VERSION, GameSave, Levels};
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use game3d::Game3d;
 pub use level_game::Game;
