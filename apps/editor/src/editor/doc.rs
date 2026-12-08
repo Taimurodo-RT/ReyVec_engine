@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use reyvec_scene::SceneFile;
+use reyvec_scene::{NodeDesc, SceneFile};
 
 use super::history::Steps;
 use super::ron_edit::{self, EditError};
@@ -321,6 +321,7 @@ impl SceneDoc {
     ) -> Result<Vec<usize>, EditError> {
         let index = index.min(self.list_len(parent));
         let t = ron_edit::insert_node(&self.text, parent, index, item)?;
+        let t = self.with_ids(t, &child(parent, index), Ids::Keep)?;
         self.label = "вставка".into();
         self.replace(t)?;
         Ok(child(parent, index))
@@ -341,6 +342,7 @@ impl SceneDoc {
         if !name.is_empty() {
             t = ron_edit::set_field(&t, &new, "name", &ron_edit::string(&next_name(&name)))?;
         }
+        let t = self.with_ids(t, &new, Ids::Fresh)?;
         self.label = format!("копия{}", self.quoted_name(path));
         self.replace(t)?;
         Ok(new)
@@ -447,6 +449,8 @@ impl SceneDoc {
         for item in &items {
             t = ron_edit::insert_node(&t, &g, usize::MAX, item)?;
         }
+        // Номер получает только сама группа: вложенные остаются собой.
+        let t = self.with_ids(t, &g, Ids::Top)?;
         self.last = None;
         self.label = format!("группа из {} шт.", idx.len());
         self.replace(t)?;
@@ -490,6 +494,66 @@ impl SceneDoc {
         self.label = format!("разгруппировка{}", self.quoted_name(path));
         self.replace(t)?;
         Ok(child(parent, i))
+    }
+
+    /// Постоянные номера (`id`, Сб.1) для предмета `path`, только что вставленного в текст
+    /// `t`, и вложенных в него (кроме [`Ids::Top`]). Номер — следующий за самым большим в
+    /// файле, один раз. Старые предметы файла без номера не трогаем: они узнаются по именам.
+    fn with_ids(&self, t: String, path: &[usize], ids: Ids) -> Result<String, EditError> {
+        let Ok(file) = SceneFile::parse_in(&t, self.dir()) else {
+            return Ok(t);
+        };
+        let Some(new) = super::outline::node_at(&file, path) else {
+            return Ok(t);
+        };
+        fn all(nodes: &[NodeDesc], skip: *const NodeDesc, out: &mut Vec<u64>) {
+            for n in nodes {
+                if std::ptr::eq(n, skip) {
+                    continue;
+                }
+                out.extend(n.id);
+                all(&n.children, skip, out);
+            }
+        }
+        let mut used = Vec::new();
+        all(&file.nodes, new, &mut used);
+        let mut next = used.iter().max().map_or(1, |m| m + 1);
+        // Сначала решаем, потом пишем: правка поля не сдвигает пути предметов.
+        let mut plan = Vec::new();
+        fn walk(
+            n: &NodeDesc,
+            path: Vec<usize>,
+            ids: Ids,
+            used: &mut Vec<u64>,
+            next: &mut u64,
+            plan: &mut Vec<(Vec<usize>, u64)>,
+        ) {
+            match n.id {
+                Some(id) if ids == Ids::Keep && !used.contains(&id) => used.push(id),
+                _ => {
+                    plan.push((path.clone(), *next));
+                    used.push(*next);
+                    *next += 1;
+                }
+            }
+            for (i, c) in n.children.iter().enumerate() {
+                walk(c, child(&path, i), ids, used, next, plan);
+            }
+        }
+        if ids == Ids::Top {
+            // Вложенные в новую группу — прежние предметы со своими номерами.
+            let mut inner = Vec::new();
+            all(&new.children, std::ptr::null(), &mut inner);
+            next = next.max(inner.iter().max().map_or(1, |m| m + 1));
+            plan.push((path.to_vec(), next));
+        } else {
+            walk(new, path.to_vec(), ids, &mut used, &mut next, &mut plan);
+        }
+        let mut t = t;
+        for (p, id) in plan {
+            t = ron_edit::set_field(&t, &p, "id", &id.to_string())?;
+        }
+        Ok(t)
     }
 
     fn list_len(&self, parent: &[usize]) -> usize {
@@ -561,6 +625,18 @@ fn split(path: &[usize]) -> Result<(&[usize], usize), EditError> {
     path.split_last()
         .map(|(i, p)| (p, *i))
         .ok_or_else(|| EditError("пустой путь к предмету".into()))
+}
+
+/// Как раздать номера вставленному предмету ([`SceneDoc::with_ids`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Ids {
+    /// Вставка: свой номер остаётся, если в файле его ещё нет (вырезали и вставили — тот
+    /// же предмет); повтор номера или его нет — новый.
+    Keep,
+    /// Копия: всем новые.
+    Fresh,
+    /// Новая группа: номер только ей, вложенные не трогаем.
+    Top,
 }
 
 fn child(parent: &[usize], i: usize) -> Vec<usize> {
@@ -759,6 +835,66 @@ mod tests {
         assert_eq!(next_name("ящик"), "ящик 2");
         assert_eq!(next_name("ящик 9"), "ящик 10");
         assert_eq!(next_name("x2"), "x2 2");
+    }
+
+    /// Номера предметов (Сб.1): новым — один раз, следующий за самым большим; копии —
+    /// новый; вырезанный и вставленный остаётся собой; старые без номера не трогаем.
+    #[test]
+    fn new_items_get_ids_once() {
+        let ids = |d: &SceneDoc| {
+            fn walk(nodes: &[NodeDesc], out: &mut Vec<(String, Option<u64>)>) {
+                for n in nodes {
+                    out.push((n.name.clone(), n.id));
+                    walk(&n.children, out);
+                }
+            }
+            let mut out = Vec::new();
+            walk(&d.file().unwrap().nodes, &mut out);
+            out
+        };
+        let id = |d: &SceneDoc, name: &str| {
+            ids(d)
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .and_then(|(_, id)| id)
+        };
+        let mut d = SceneDoc::new(None, TREE.into());
+        assert!(ids(&d).iter().all(|(_, id)| id.is_none()));
+        // Копия стола с вложенными: номера всем новым, у старых по-прежнему нет.
+        let copy = d.duplicate(&[0]).unwrap();
+        assert_eq!(copy, vec![1]);
+        assert_eq!(id(&d, "стол 2"), Some(1));
+        let inner: Vec<_> = ids(&d)[4..6].iter().map(|(_, id)| *id).collect();
+        assert_eq!(inner, [Some(2), Some(3)], "вложенные в копию");
+        assert_eq!(id(&d, "стол"), None, "старый предмет без номера");
+        // Копия копии — новые номера, больше прежних.
+        d.duplicate(&[1]).unwrap();
+        assert_eq!(id(&d, "стол 3"), Some(4));
+        // Вставка из буфера при живом оригинале — новый номер; после выреза — тот же.
+        let text = d.node_text(&[1]).unwrap();
+        d.paste(&text, &[], usize::MAX).unwrap();
+        let all = ids(&d);
+        let last = all.iter().rev().find(|(n, _)| n == "стол 2").unwrap().1;
+        assert_eq!(last, Some(7), "копия через буфер — новый номер");
+        d.delete(&[1]).unwrap();
+        d.paste(&text, &[], 0).unwrap();
+        assert_eq!(
+            ids(&d)[0],
+            ("стол 2".to_owned(), Some(1)),
+            "вырезали и вставили"
+        );
+        // Номера в файле не повторяются.
+        let mut seen: Vec<u64> = ids(&d).iter().filter_map(|(_, id)| *id).collect();
+        let n = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), n);
+        // Новая группа получает номер, вложенные свои сохраняют.
+        let before = id(&d, "стол 3");
+        let g = d.group(&[vec![0], vec![1]]).unwrap();
+        let group = d.file().unwrap().nodes[g[0]].id;
+        assert!(group.is_some_and(|g| g > 9));
+        assert_eq!(id(&d, "стол 3"), before);
     }
 
     #[test]
