@@ -56,7 +56,7 @@ impl StoryUi {
     }
 
     pub(super) fn bottom_panel(&mut self, ui: &mut Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, 0, PANEL);
+        super::fill_around(ui.painter(), rect, self.game_hole, PANEL);
         ui.painter()
             .hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(LINE, BORDER));
         // Верхний край тянется мышью, как у терминала.
@@ -97,8 +97,15 @@ impl StoryUi {
                 let mut talk = Rect::from_min_max(body.min, world.left_bottom());
                 ui.painter()
                     .vline(world.min.x, world.y_range(), Stroke::new(LINE, BORDER));
-                // Кадр сцены (Сю.24) — слева от ленты, не уезжает с прокруткой.
-                if self.player.has_shot() {
+                // «Как в игре» (МС.5): слева от ленты — настоящий экран игры, 16:9.
+                if self.as_game {
+                    let inner = talk.shrink2(vec2(GAP_XXL, GAP_L));
+                    let w = (inner.height() * 16.0 / 9.0).min(inner.width() * 0.5);
+                    let game = Rect::from_min_size(inner.min, vec2(w, w * 9.0 / 16.0));
+                    talk.min.x = game.max.x - GAP_L;
+                    self.game_frame(ui, game);
+                } else if self.player.has_shot() {
+                    // Кадр сцены (Сю.24) — слева от ленты, не уезжает с прокруткой.
                     let inner = talk.shrink2(vec2(GAP_XXL, GAP_L));
                     let w = (inner.height() * 16.0 / 9.0).min(inner.width() * 0.5);
                     let shot = Rect::from_min_size(inner.min, vec2(w, inner.height()));
@@ -235,8 +242,50 @@ impl StoryUi {
                 ui.add_space(GAP_L);
                 // Справа налево: «Начать» с краю, язык левее.
                 self.player.controls(ui, &mut self.story, dialog);
+                ui.add_space(GAP_L);
+                let color = if self.as_game { ACCENT } else { TEXT };
+                if super::icon_text(ui, "monitor", "Как в игре", color, true)
+                    .on_hover_text(
+                        "Показывать реплику настоящим экраном игры: экран с ролью реплики из \
+                         ui/story.rui проекта, а нет его — с полки движка",
+                    )
+                    .clicked()
+                {
+                    self.as_game = !self.as_game;
+                }
             }
         });
+    }
+
+    /// Место экрана «Как в игре»: экран рисует движок под egui, здесь только рамка, а если
+    /// экрана нет — почему.
+    fn game_frame(&mut self, ui: &mut Ui, rect: Rect) {
+        if self.game.is_none() {
+            let Some(project) = self.dir.as_ref().and_then(|d| d.parent()) else {
+                return;
+            };
+            self.game = Some(crate::editor::ui_screens::preview::Preview::new(
+                project.join("ui"),
+            ));
+        }
+        // Место отдаётся движку и при ошибке: так экран перечитывается, и правка файла
+        // видна сразу. Нечего рисовать — поверх ровный фон и текст ошибки.
+        self.game_rect = Some(rect);
+        if let Some(p) = self.game.as_ref().and_then(|g| g.problem()) {
+            ui.painter().rect_filled(rect, RADIUS_S, BG);
+            let mut c = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(rect.shrink(GAP_L))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            c.label(RichText::new(format!("Экран игры не показать: {p}")).color(BAD));
+        }
+        ui.painter().rect_stroke(
+            rect,
+            RADIUS_S,
+            Stroke::new(LINE, BORDER),
+            egui::StrokeKind::Outside,
+        );
     }
 
     /// Ошибки и предупреждения: сначала открытой заметки. Щелчок — открыть место.

@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use egui::{Color32, Frame, Margin, RichText, Ui, vec2};
+use reyvec_story::bridge::Stage;
 use reyvec_story::{Generated, Node, QuestState, State, Status, Step, Story, Talk, Value};
 
 use super::story_ui::{args_text, caption, lang_name, muted, parse_hex, value_edit, value_text};
@@ -147,6 +148,8 @@ pub(crate) struct Player {
     chain: usize,
     /// Концовки, до которых дошли в прогонах с запуска редактора (Сю.25).
     reached: std::collections::BTreeSet<String>,
+    /// Что разговор показывает экранам игры (ключи `story.*`): для «Как в игре» (МС.5).
+    stage: Stage,
 }
 
 impl Player {
@@ -188,6 +191,7 @@ impl Player {
         self.next = false;
         self.chain = 1;
         self.then.clear();
+        self.stage.clear();
         match story.talk(dialog) {
             Ok(t) => {
                 self.talk = Some(t);
@@ -218,6 +222,7 @@ impl Player {
         self.choices.clear();
         self.next = false;
         self.chain = 1;
+        self.stage.clear();
         for d in before {
             let title = story
                 .dialogs
@@ -315,6 +320,7 @@ impl Player {
             return;
         };
         if talk.choose(i, &mut self.state) {
+            self.stage.choose(i);
             self.log.push(Entry::Pick(text));
             self.choices.clear();
             self.advance(story);
@@ -325,6 +331,7 @@ impl Player {
     pub(crate) fn go_on(&mut self, story: &mut Story) {
         if self.next {
             self.next = false;
+            self.stage.next();
             self.advance(story);
         }
     }
@@ -336,10 +343,12 @@ impl Player {
         for _ in 0..1000 {
             let before = self.state.clone();
             let step = story.step(talk, &mut self.state);
+            self.stage.set_shot(talk.shot.as_ref());
             self.log.extend(world_notes(story, &before, &self.state));
             self.reached.extend(self.state.endings.iter().cloned());
             match step {
                 Step::Line(s) => {
+                    self.stage.show(&s);
                     let color = parse_hex(&s.color).unwrap_or(TEXT);
                     let face = Face {
                         who: s.who.clone(),
@@ -379,6 +388,7 @@ impl Player {
                     None => "Пауза до нажатия".into(),
                 })),
                 Step::End => {
+                    self.stage.end();
                     if let Some(e) = talk.error.take() {
                         self.log.push(Entry::Error(e));
                     }
@@ -436,6 +446,11 @@ impl Player {
         let mut out = self.reached.clone();
         out.extend(self.state.endings.iter().cloned());
         out
+    }
+
+    /// Что разговор показывает экранам игры сейчас (МС.5 «Как в игре»).
+    pub(crate) fn stage(&self) -> &Stage {
+        &self.stage
     }
 
     /// Есть ли кадр сцены (Сю.24): разговор прошёл карточку «Сцена».
