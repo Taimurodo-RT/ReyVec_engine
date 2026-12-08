@@ -2218,6 +2218,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
         ));
     }
     state_on(m, el, 0, &Env::default())?;
+    let mut scratch: Option<Element> = None;
     for i in inner {
         match i.name.as_str() {
             "font" => {
@@ -2251,12 +2252,17 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
             }
             _ => {}
         }
-        let mut scratch = el.clone();
-        scratch.children.clear();
+        // Пробная копия блока одна на всё состояние (копия на каждый модификатор была
+        // заметной частью сборки экрана); её дети не нужны.
+        let scratch = scratch.get_or_insert_with(|| {
+            let mut c = el.clone();
+            c.children.clear();
+            c
+        });
         if STATES.contains(&i.name.as_str()) {
-            check_states(i, &scratch)?;
+            check_states(i, scratch)?;
         } else {
-            apply(i, &mut scratch)?;
+            apply(i, scratch)?;
         }
     }
     Ok(())

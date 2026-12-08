@@ -100,6 +100,23 @@ impl GlyphAtlas {
         }
     }
 
+    /// Пустое место под атлас без пикселей (ничего не выделяет): у библиотеки-заглушки
+    /// [`crate::TextLibrary::placeholder`]. Рисовать с ним нельзя.
+    pub(crate) fn empty() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+            glyphs: HashMap::new(),
+            shelf_y: 0,
+            shelf_height: 0,
+            shelf_x: 0,
+            overflow: 0,
+            prints: HashMap::new(),
+            stamp: next_stamp(),
+        }
+    }
+
     /// Отметка пикселей: та же, пока в атлас не добавилась буква; у другого атласа —
     /// другая. Видеокарте незачем загружать атлас заново, пока отметка не поменялась.
     pub fn stamp(&self) -> u64 {

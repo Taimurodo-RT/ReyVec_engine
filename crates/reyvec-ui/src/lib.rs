@@ -666,7 +666,7 @@ impl UiScreen {
             // Готовые буквы и разложенные тексты прежней сборки (самое долгое в сборке)
             // и данные игры, которые ему дали (иначе их кладут заново и экран
             // собирается ещё раз).
-            self.text = std::mem::take(&mut o.text);
+            self.text = std::mem::replace(&mut o.text, TextLibrary::placeholder());
             self.share_with(o);
         } else if let Some(l) = like {
             self.text = l.text.clone();
@@ -681,7 +681,7 @@ impl UiScreen {
             && let Some(o) = old
         {
             // Прежний экран остаётся на виду: буквы возвращаются ему.
-            o.text = std::mem::take(&mut self.text);
+            o.text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
         }
         built
     }
@@ -1146,7 +1146,8 @@ impl UiScreen {
             texts: Texts::default(),
             screens: Vec::new(),
             current: 0,
-            text: TextLibrary::new(),
+            // Настоящая библиотека — при первой сборке (или прежнего экрана).
+            text: TextLibrary::placeholder(),
             fallback_fonts: Vec::new(),
             wraps: std::collections::HashMap::new(),
             text_ids: Vec::new(),
@@ -1242,8 +1243,8 @@ impl UiScreen {
             .inspect_err(|_| self.styles.active = was)?;
         // Шрифты и готовые буквы атласа прежней сборки остаются: подготовка букв —
         // самое долгое в сборке, а после правки или смены языка буквы почти те же.
-        let mut text = std::mem::take(&mut self.text);
-        if text.fallback_count() == self.fallback_fonts.len() {
+        let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
+        if !text.is_placeholder() && text.fallback_count() == self.fallback_fonts.len() {
             text.clear_blocks();
         } else {
             text = TextLibrary::new();
