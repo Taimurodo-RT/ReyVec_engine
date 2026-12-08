@@ -30,7 +30,7 @@ screen Main {
         Button(tr("menu.quit")) { quit() }.class(danger)
     }
     .class(menu, panel)
-}
+}.layer(menu)
 
 screen Settings {
     Rect().size(100%, 100%).background(#10141C)
@@ -80,4 +80,4 @@ screen Settings {
         Button(tr("settings.back")) { back() }
     }
     .class(menu, panel)
-}
+}.layer(menu)

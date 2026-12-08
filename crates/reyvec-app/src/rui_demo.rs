@@ -30,6 +30,7 @@ use reyvec_scene::game::Action;
 use reyvec_script::{CommandSink, Scripts, catalog};
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
+use reyvec_ui::model::Layer as UiLayer;
 use reyvec_ui::syntax::Value;
 use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
@@ -529,6 +530,16 @@ pub(crate) struct RuiDemo {
     player_name: String,
 }
 
+/// Экран, которому предлагается ввод (МЭ.6): меню F3 или главное меню, экраны в мире,
+/// меню паузы, разговор.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputPage {
+    Demo,
+    World,
+    Pause,
+    Story,
+}
+
 /// Что кладёт в сумку кнопка «Взять» (по кругу).
 const LOOT: &[&str] = &[
     "Меч",
@@ -1006,10 +1017,18 @@ impl RuiDemo {
         let event = match key {
             PadMenu::Back => {
                 screen.set_input("gamepad");
-                if !screen.stop_typing() && !screen.back() {
-                    self.shown = false;
+                if screen.stop_typing() {
+                    return;
                 }
-                return;
+                if screen.modal() {
+                    // Как Esc: назад по экранам, с первого — `close()` (МЭ.6).
+                    screen.take_pad(UiPad::Back).1
+                } else {
+                    if !screen.back() {
+                        self.shown = false;
+                    }
+                    return;
+                }
             }
             PadMenu::Start => return,
             k => screen.pad(ui_pad(k)),
@@ -1244,17 +1263,62 @@ impl RuiDemo {
             WindowEvent::CursorLeft { .. } => self.cursor = None,
             _ => {}
         }
-        if self.demo_event(event, offset, shift) {
-            return true;
+        // Экраны получают ввод сверху вниз по слоям (МЭ.6): слой берётся у экрана
+        // (`.layer(…)` или роль). Модальный экран (меню, окно, панель) ниже ничего не
+        // пускает. Экраны в мире — между интерфейсом и разговором, как раньше.
+        for page in self.input_order(pause) {
+            let (took, modal) = match page {
+                InputPage::Demo => (
+                    self.demo_event(event, offset, shift),
+                    self.demo.screen.as_ref().is_some_and(UiScreen::modal),
+                ),
+                InputPage::World => (self.world_event(event, shift), false),
+                InputPage::Pause => (self.pause_event(event, offset), true),
+                InputPage::Story => (self.story_event(event, offset), false),
+            };
+            if took {
+                return true;
+            }
+            // Под модальным экраном мышь и клавиши экранам ниже не достаются. Движение
+            // мыши и клавиши самой игры (их разбирает приложение) идут дальше.
+            if modal {
+                return false;
+            }
         }
-        if self.world_event(event, shift) {
-            return true;
+        false
+    }
+
+    /// Какие экраны сейчас получают ввод, сверху вниз по слоям (МЭ.6). При равных слоях
+    /// порядок прежний: меню F3, экраны в мире, пауза, разговор.
+    fn input_order(&self, pause: bool) -> Vec<InputPage> {
+        let layer = |page: &Page| page.screen.as_ref().map_or(UiLayer::Hud, UiScreen::layer);
+        let mut order = Vec::with_capacity(4);
+        if self.shown && self.demo.error.is_none() && self.demo.screen.is_some() {
+            // Главное меню — меню, даже если в его файле слой не написан.
+            let top = if self.main_menu_shown() {
+                UiLayer::Menu
+            } else {
+                UiLayer::World
+            };
+            order.push((layer(&self.demo).min(top), InputPage::Demo));
         }
+        order.push((UiLayer::Hud, InputPage::World));
         if pause && self.pause_open && self.pause.ready() {
-            return self.pause_event(event, offset);
+            order.push((layer(&self.pause).min(UiLayer::Menu), InputPage::Pause));
         }
-        // Разговор (МС.2): под меню паузы, пока оно закрыто.
-        self.talk_open && self.story.ready() && self.story_event(event, offset)
+        if self.talk_open && self.story.ready() {
+            order.push((layer(&self.story), InputPage::Story));
+        }
+        order.sort_by_key(|(layer, _)| *layer);
+        order.into_iter().map(|(_, page)| page).collect()
+    }
+
+    /// Открыт модальный экран из файла (МЭ.6): меню, окно или панель. Игра на это время
+    /// останавливает мир.
+    pub(crate) fn modal_open(&self) -> bool {
+        self.shown
+            && self.demo.error.is_none()
+            && self.demo.screen.as_ref().is_some_and(UiScreen::modal)
     }
 
     fn demo_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
@@ -1360,10 +1424,19 @@ impl RuiDemo {
                 if key.state == ElementState::Pressed
                     && key.logical_key == Key::Named(NamedKey::Escape) =>
             {
-                if !screen.back() {
-                    self.shown = false;
+                // Модальный экран сам идёт назад, а с первого экрана просит закрыть себя
+                // (`close()`): главное меню до начала игры так не закрыть (МЭ.6).
+                if screen.modal() {
+                    match screen.take_key(UiKey::Back).1 {
+                        Some(e) => e,
+                        None => return true,
+                    }
+                } else {
+                    if !screen.back() {
+                        self.shown = false;
+                    }
+                    return true;
                 }
-                return true;
             }
             WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
                 let k = match &key.logical_key {
@@ -1375,9 +1448,11 @@ impl RuiDemo {
                     Key::Named(NamedKey::Enter | NamedKey::Space) => UiKey::Activate,
                     _ => return false,
                 };
-                match screen.key(k) {
-                    Some(e) => e,
-                    None => return true,
+                // Съедено, если экран модальный или клавиша что-то поменяла (МЭ.6):
+                // иначе она идёт ниже — разговору и игре.
+                match screen.take_key(k) {
+                    (_, Some(e)) => e,
+                    (took, None) => return took,
                 }
             }
             _ => return false,
@@ -2382,6 +2457,62 @@ mod tests {
         // Без проекта этих кнопок нет: меню F3 остаётся примером.
         let mut plain = RuiDemo::new();
         assert!(!plain.menu_action("start_game"));
+    }
+
+    /// МЭ.6: ввод идёт экранам сверху вниз по слоям. Главное меню — модальное и первое;
+    /// меню F3 из примера не модальное и стоит под разговором; кнопка B и Esc на первом
+    /// экране главного меню его не закрывают, а из «Настроек» возвращают назад.
+    #[test]
+    fn input_goes_top_down_by_layers_and_back_respects_the_main_menu() {
+        let mut plain = RuiDemo::new();
+        assert!(!plain.modal_open());
+        plain.toggle();
+        assert!(
+            plain.shown() && !plain.modal_open(),
+            "меню F3 мир не останавливает"
+        );
+        plain.talk_open = plain.story.ready();
+        let order = plain.input_order(false);
+        if plain.talk_open {
+            assert_eq!(
+                order,
+                [InputPage::Story, InputPage::Demo, InputPage::World],
+                "разговор выше экранов слоя hud"
+            );
+        }
+
+        let mut menu = RuiDemo::new();
+        menu.set_main_menu("Проба");
+        assert!(menu.modal_open(), "главное меню модальное: мир стоит");
+        assert_eq!(menu.input_order(false)[0], InputPage::Demo);
+        // B на первом экране: меню остаётся.
+        menu.pad(PadMenu::Back);
+        assert!(menu.main_menu_shown());
+        // Из «Настроек» B возвращает на первый экран.
+        let screen = menu.demo.screen.as_mut().unwrap();
+        assert!(screen.open("Settings"));
+        assert_eq!(screen.current(), "Settings");
+        menu.pad(PadMenu::Back);
+        assert_eq!(menu.demo.screen.as_ref().unwrap().current(), "Main");
+        assert!(menu.main_menu_shown());
+
+        // Пауза — меню: она выше разговора.
+        menu.run(
+            &[UiAction {
+                name: "start_game".into(),
+                args: Vec::new(),
+                pos: Default::default(),
+            }],
+            None,
+        );
+        menu.pause_open = menu.pause.ready();
+        menu.talk_open = menu.story.ready();
+        if menu.pause_open && menu.talk_open {
+            assert_eq!(
+                menu.input_order(true),
+                [InputPage::Pause, InputPage::Story, InputPage::World]
+            );
+        }
     }
 
     #[test]

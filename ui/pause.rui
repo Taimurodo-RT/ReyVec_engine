@@ -61,7 +61,7 @@ screen Pause {
         }
     }
     .class(menu, panel)
-}
+}.layer(menu)
 
 screen Controls {
     Rect().size(100%, 100%).background(#00000096)
@@ -185,4 +185,4 @@ screen Controls {
         }
     }
     .class(menu, panel)
-}
+}.layer(menu)
