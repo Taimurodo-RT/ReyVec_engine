@@ -70,7 +70,9 @@ use play::*;
 pub use props::Props;
 use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
-pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState};
+pub use save::{
+    BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState,
+};
 use script_api::{script_commands, script_view};
 use scripts::*;
 pub use sheet::SheetLink;
@@ -217,6 +219,7 @@ impl SceneWorld {
         };
         // Источники и объекты верхнего уровня (способ 5.1) — в общем корне без места.
         let root = NodeDesc {
+            id: None,
             name: "сцена".into(),
             at: (0.0, 0.0),
             depth: 0.0,
@@ -284,6 +287,8 @@ impl SceneWorld {
                 return Err(SceneError::new(e.clone()));
             }
         }
+        // Ключи сохранения (Сб.1) — когда все предметы уже есть.
+        save::assign_keys(&mut world);
         // Провода (9.9) — когда все предметы уже есть.
         signals::resolve(&mut world)?;
         // Связи с сюжетом (9.14): сюжет есть, условия разбираются.
