@@ -1993,3 +1993,101 @@ fn behaviours_run_together_with_params_and_save_apart() {
     assert!(e.is_some_and(|e| e.contains("behaviours")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Пр.5: уровень, с которого ушли, помнится: вернулся — флажок взят и огонёк горит,
+/// хотя мир построен из файла заново. Герой при этом стоит там, где в файле.
+#[test]
+fn a_left_level_is_found_as_it_was_left() {
+    const YARD: &str = r##"(name: "флажок", at: (0.6, -0.38), checkpoint: (size: (0.3, 0.8)),
+            wires: [(on: Reached, to: "огонёк", do: Show)]),
+           (name: "огонёк", at: (0.6, 0.1), props: {"hidden": true},
+            shapes: [Circle(at: (0.0, 0.0), r: 0.03, color: "#ffcc44")])"##;
+    const CELLAR: &str = r##"(name: "бочка", at: (1.0, -0.6))"##;
+    let mut levels = crate::Levels::default();
+    levels.fresh("scenes/yard.rscene");
+    let mut yard = scene(YARD).unwrap();
+    let t = run(&mut yard, 0.0, 0.3);
+    stand(&mut yard, 0.6, 1.0);
+    run(&mut yard, t, 0.1);
+    assert_eq!(yard.checkpoint("флажок"), Some(true));
+    // Хозяину — событие «дошёл до контрольной точки»: по нему игра сохраняется.
+    let reached = yard
+        .snapshot()
+        .events
+        .iter()
+        .filter(|(_, e)| matches!(e, GameEvent::Checkpoint { .. }))
+        .count();
+    assert_eq!(reached, 1);
+
+    let mut cellar = scene(CELLAR).unwrap();
+    assert!(
+        levels
+            .travel(&mut yard, "scenes/cellar.rscene", &mut cellar)
+            .is_empty()
+    );
+    assert_eq!((levels.level(), levels.seen()), ("scenes/cellar.rscene", 1));
+
+    let mut back = scene(YARD).unwrap();
+    assert_eq!(back.checkpoint("флажок"), Some(false));
+    let notes = levels.travel(&mut cellar, "scenes/yard.rscene", &mut back);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(back.checkpoint("флажок"), Some(true));
+    assert_eq!(back.is_hidden("огонёк"), Some(false));
+    let hero = back.player_body().unwrap().pos;
+    assert!(
+        (hero[0] + 1.5).abs() < 0.01,
+        "герой на месте из файла: {hero:?}"
+    );
+    // Погреб тоже запомнен, двор теперь нынешний.
+    assert_eq!((levels.level(), levels.seen()), ("scenes/yard.rscene", 2));
+}
+
+/// Пр.5: сохранение игры — нынешний уровень с героями, пройденные и монеты; после
+/// чтения из текста кладётся на заново построенный мир.
+#[test]
+fn game_save_brings_back_the_level_the_hero_and_the_coins() {
+    const YARD: &str = r##"(name: "флажок", at: (0.6, -0.38), checkpoint: (size: (0.3, 0.8)))"##;
+    const CELLAR: &str = r##"(name: "бочка", at: (1.0, -0.6))"##;
+    let mut levels = crate::Levels::default();
+    // Без имени уровня сохранять нечего.
+    let mut yard = scene(YARD).unwrap();
+    assert!(levels.save(&mut yard, 0).is_err());
+    levels.fresh("scenes/yard.rscene");
+    let t = run(&mut yard, 0.0, 0.3);
+    stand(&mut yard, 0.6, 1.0);
+    run(&mut yard, t, 0.1);
+    let mut cellar = scene(CELLAR).unwrap();
+    levels.travel(&mut yard, "scenes/cellar.rscene", &mut cellar);
+    let t = run(&mut cellar, 0.0, 0.3);
+    stand(&mut cellar, 0.9, -1.0);
+    run(&mut cellar, t, 0.1);
+    let at = cellar.player_body().unwrap().pos;
+
+    let save = levels.save(&mut cellar, 7).unwrap();
+    assert_eq!(save.level, "scenes/cellar.rscene");
+    assert_eq!(save.levels.len(), 2);
+    assert!(save.levels["scenes/yard.rscene"].heroes.is_empty());
+    let read = crate::GameSave::parse(&save.to_text()).unwrap();
+    assert_eq!(read, save);
+
+    // Другой запуск: память пуста, мир погреба построен из файла.
+    let mut later = crate::Levels::default();
+    let mut world = scene(CELLAR).unwrap();
+    let notes = later.restore(&read, &mut world).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(read.coins, 7);
+    let hero = world.player_body().unwrap().pos;
+    assert!((hero[0] - at[0]).abs() < 1e-9, "{hero:?} и {at:?}");
+    assert_eq!((later.level(), later.seen()), ("scenes/cellar.rscene", 1));
+    // И двор при возвращении — с взятым флажком.
+    let mut back = scene(YARD).unwrap();
+    later.travel(&mut world, "scenes/yard.rscene", &mut back);
+    assert_eq!(back.checkpoint("флажок"), Some(true));
+
+    let Err(e) =
+        crate::GameSave::parse(r#"(format: "reyvec-save", version: 1, level: "a", levels: {})"#)
+    else {
+        panic!("чужой файл принят");
+    };
+    assert!(e.contains("reyvec-game"), "{e}");
+}

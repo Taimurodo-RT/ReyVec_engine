@@ -152,6 +152,8 @@ pub fn run_with(
         travel: None,
         travel_done: None,
         new_game: false,
+        load_game: false,
+        loading_coins: None,
         scene_file_label: None,
         space_watcher: None,
         space_file_label: None,
@@ -165,6 +167,7 @@ pub fn run_with(
             let mut ui = crate::rui_demo::RuiDemo::new();
             if let Some(name) = &main_menu {
                 ui.set_main_menu(name);
+                ui.set_saved(game_save_path().is_file());
             }
             ui
         },
@@ -252,6 +255,10 @@ struct App {
     travel_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
     /// «Новая игра» главного меню (Пр.4) нажата: первую сцену откроет начало кадра.
     new_game: bool,
+    /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
+    load_game: bool,
+    /// Монеты из сохранения игры, пока оно загружается.
+    loading_coins: Option<u32>,
     scene_file_label: Option<String>,
     /// Слежка за файлом сцены «3D» (7.5) и его путь для панели.
     space_watcher: Option<reyvec_scene::SceneWatcher>,
@@ -321,6 +328,10 @@ impl App {
                 files: self.config.files.clone(),
             },
         )?;
+        // Имя первого уровня — для памяти уровней и сохранения игры (Пр.5).
+        if let Some(first) = &self.config.scene_file {
+            self.game.flat.name_level(&level_key(first));
+        }
         // Первые файлы сцен читает игра, графика получает готовое (Д.7в).
         self.game.start(&mut renderer);
         self.stats.adapter = renderer.adapter().name.clone();
@@ -746,6 +757,9 @@ impl App {
         if std::mem::take(&mut self.new_game) {
             self.start_new_game();
         }
+        if std::mem::take(&mut self.load_game) {
+            self.load_game();
+        }
         self.travel_step();
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
@@ -910,8 +924,10 @@ impl App {
             .player
             .as_ref()
             .map_or([camera.center.x as f32, camera.center.y as f32], |p| p.at);
+        let mut reached = false;
         for (_, _, event) in events {
             self.game_ui.on_event(&event);
+            reached |= matches!(event, reyvec_scene::GameEvent::Checkpoint { .. });
             if let reyvec_scene::GameEvent::Sound { at, file, power } = event {
                 if let (Some(path), Some(far)) = (
                     sound_files.get(file as usize),
@@ -932,6 +948,13 @@ impl App {
             };
             let pan = crate::sound::pan_for(at[0], camera.center.x, camera.zoom, aspect);
             self.audio.play(sound, decibels + far, pan);
+        }
+        // Контрольная точка в игре с проектом (Пр.5): игра сохраняется сама.
+        if reached
+            && self.config.main_menu.is_some()
+            && let Some(logic) = self.game.logic()
+        {
+            self.save_reply = Some(logic.save_game(&game_save_path(), self.game_ui.coins()));
         }
         // Свои действия игры (9.13в): сменилась сцена — клавиши назначаются заново.
         let own = renderer.file_actions();
@@ -980,6 +1003,24 @@ impl App {
             }
             self.game_ui.console.reply(reply);
         }
+        // Загрузка всей игры (Пр.5) кончилась: монеты из сохранения и надпись.
+        if let Some(reply) = self.game.flat.take_game_reply() {
+            let coins = self.loading_coins.take();
+            match &reply {
+                Ok(text) => {
+                    if let Some(coins) = coins {
+                        self.game_ui.set_coins(coins);
+                    }
+                    self.game_ui.toast("Игра загружена", false);
+                    tracing::info!("{text}");
+                }
+                Err(text) => {
+                    self.game_ui.toast(text, true);
+                    tracing::warn!("Игра не загружена: {text}");
+                }
+            }
+            self.game_ui.console.reply(reply);
+        }
         // Ответ на F5 / F9 (9.12) — надписью поверх игры и в журнал консоли.
         if let Some(rx) = &self.save_reply
             && let Ok(reply) = rx.try_recv()
@@ -992,6 +1033,9 @@ impl App {
                     } else {
                         "Сохранено"
                     };
+                    if text.starts_with("игра сохранена") {
+                        self.rui_demo.set_saved(true);
+                    }
                     self.game_ui.toast(short, false);
                     tracing::info!("{text}");
                 }
@@ -1180,6 +1224,7 @@ impl App {
                 crate::rui_demo::Request::PauseScreen(n) => self.game_ui.set_menu_screen(n),
                 crate::rui_demo::Request::Story(a) => self.game_ui.story_action(a),
                 crate::rui_demo::Request::NewGame => self.new_game = true,
+                crate::rui_demo::Request::LoadGame => self.load_game = true,
             }
         }
         // Меню паузы из ui/pause.rui (И.4в) показывает то, что знает GameUi.
@@ -1556,6 +1601,19 @@ impl App {
     /// F5 — сохранить мир сцены из файла, F9 — загрузить (9.12). Слот один на сцену:
     /// `settings/saves/<имя сцены>.ron` рядом с программой.
     fn save_or_load(&mut self, save: bool) {
+        // Игра с проектом (Пр.5): сохраняется вся игра, а не одна сцена.
+        if self.config.main_menu.is_some() {
+            // За главным меню игры ещё нет.
+            if self.rui_demo.main_menu_shown() {
+                return;
+            }
+            if save {
+                self.save_game();
+            } else {
+                self.load_game();
+            }
+            return;
+        }
         let Some(scene) = self.scene_watcher.as_ref().map(|w| w.path().to_path_buf()) else {
             self.game_ui
                 .toast("Сохранение работает в сцене из файла (N)", true);
@@ -1637,7 +1695,7 @@ impl App {
     /// «Новая игра» главного меню (Пр.4): первая сцена проекта открывается с начала,
     /// монеты считаются с нуля.
     fn start_new_game(&mut self) {
-        self.game_ui.reset_coins();
+        self.game_ui.set_coins(0);
         self.travel = None;
         self.travel_done = None;
         self.rui_demo.set_curtain(false);
@@ -1651,11 +1709,66 @@ impl App {
     /// Открывает другой файл 2D-сцены: герой встаёт на место из него, за файлом теперь и
     /// следим.
     fn open_scene_file(&mut self, next: std::path::PathBuf) {
-        self.open_scene_file_at(next, None);
+        self.open_scene_file_as(next, Open::Fresh);
     }
 
     /// То же; с `point` герой пришёл с другого уровня и появляется у этого предмета.
     fn open_scene_file_at(&mut self, next: std::path::PathBuf, point: Option<&str>) {
+        match point {
+            Some(point) => self.open_scene_file_as(next, Open::Travel(point)),
+            None => self.open_scene_file_as(next, Open::Fresh),
+        }
+    }
+
+    /// F5 в игре с проектом и контрольная точка (Пр.5): сохранить всю игру.
+    fn save_game(&mut self) {
+        if let Some(logic) = self.game.logic() {
+            self.save_reply = Some(logic.save_game(&game_save_path(), self.game_ui.coins()));
+        }
+    }
+
+    /// F9 в игре с проектом и «Продолжить» главного меню (Пр.5): загрузить всю игру —
+    /// открыть уровень, на котором сохранились, и положить сохранение поверх.
+    fn load_game(&mut self) {
+        let path = game_save_path();
+        let save = std::fs::read_to_string(&path)
+            .map_err(|_| "Сохранения игры ещё нет".to_owned())
+            .and_then(|text| {
+                reyvec_scene::GameSave::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+            });
+        let save = match save {
+            Ok(save) => save,
+            Err(e) => {
+                tracing::warn!("{e}");
+                self.game_ui.toast(&e, true);
+                return;
+            }
+        };
+        // Путь уровня — от папки проекта, как у перехода между уровнями.
+        let current = self
+            .scene_watcher
+            .as_ref()
+            .map(|w| w.path().to_path_buf())
+            .or_else(|| self.config.scene_file.clone());
+        let root = current
+            .as_deref()
+            .and_then(reyvec_files::project::root_of)
+            .or_else(|| {
+                current
+                    .as_deref()?
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+            });
+        let level = reyvec_files::path_of(root.as_deref(), &save.level);
+        self.travel = None;
+        self.travel_done = None;
+        self.rui_demo.set_curtain(false);
+        self.game.flat.release_all();
+        self.loading_coins = Some(save.coins);
+        self.open_scene_file_as(level, Open::Game(Box::new(save)));
+    }
+
+    fn open_scene_file_as(&mut self, next: std::path::PathBuf, open: Open<'_>) {
         let text = match std::fs::read_to_string(&next) {
             Ok(t) => t,
             Err(e) => {
@@ -1673,12 +1786,53 @@ impl App {
         }
         if let Some(r) = self.renderer.as_mut() {
             r.set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
-            match point {
-                Some(point) => self.game.travel_scene_file(r, &text, point),
-                None => self.game.switch_scene_file(r, &text),
+            self.game.flat.name_level(&level_key(&next));
+            match open {
+                Open::Travel(point) => self.game.travel_scene_file(r, &text, point),
+                Open::Fresh => self.game.switch_scene_file(r, &text),
+                Open::Game(save) => self.game.load_game_file(r, *save, &text),
             }
             r.set_follow(true);
         }
+    }
+}
+
+/// Как открыть файл сцены.
+enum Open<'a> {
+    /// Заново: герой на месте из файла, память уровней пуста.
+    Fresh,
+    /// Герой пришёл с другого уровня к этому предмету (Пр.2).
+    Travel(&'a str),
+    /// Уровень из сохранения игры (Пр.5).
+    Game(Box<reyvec_scene::GameSave>),
+}
+
+/// Файл сохранения игры (Пр.5): `settings/saves/game.ron` рядом с программой. Слот один.
+fn game_save_path() -> std::path::PathBuf {
+    crate::controls::controls_path()
+        .with_file_name("saves")
+        .join("game.ron")
+}
+
+/// Имя уровня для сохранения (Пр.5): путь файла от папки проекта с прямыми чертами;
+/// без проекта — имя файла.
+fn level_key(scene: &std::path::Path) -> String {
+    let full = std::path::absolute(scene).unwrap_or_else(|_| scene.to_path_buf());
+    let inside = reyvec_files::project::root_of(&full).and_then(|root| {
+        full.strip_prefix(&root)
+            .ok()
+            .map(std::path::Path::to_path_buf)
+    });
+    match inside {
+        Some(rel) => rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+        None => scene
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     }
 }
 

@@ -497,6 +497,14 @@ pub(super) fn signals(world: &mut World) {
             p.spawn = [(area.min[0] + area.max[0]) * 0.5, area.min[1] + half[1]];
         }
         fired.push((e, Signal::Reached));
+        // Хозяин игры по этому событию сохраняет игру (Пр.5).
+        let at = [
+            ((area.min[0] + area.max[0]) * 0.5) as f32,
+            ((area.min[1] + area.max[1]) * 0.5) as f32,
+        ];
+        let mut events = world.resource_mut::<Events>();
+        let step = events.step;
+        events.list.push_back((step, GameEvent::Checkpoint { at }));
     }
     if let Some(e) = world.resource_mut::<Logic>().arrive.take() {
         enter(world, e);

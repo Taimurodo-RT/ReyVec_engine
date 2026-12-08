@@ -40,7 +40,18 @@ enum Keep {
 
 enum Command {
     /// Новый мир: время сцены продолжается, а что остаётся от героев, говорит [`Keep`].
-    Replace(Box<SceneWorld>, Keep),
+    /// Имя уровня (путь от папки проекта, Пр.5) — для памяти пройденных уровней.
+    Replace(Box<SceneWorld>, Keep, String),
+    /// Хозяин назвал нынешний уровень (Пр.5): игра начата с него, пройденное забыто.
+    Level(String),
+    /// Сохранить всю игру (Пр.5): путь, монеты, куда ответить.
+    SaveGame(std::path::PathBuf, u32, Sender<Result<String, String>>),
+    /// Загрузить всю игру (Пр.5): только что построенный мир её уровня и сохранение.
+    LoadGame(
+        Box<SceneWorld>,
+        Box<crate::GameSave>,
+        Sender<Result<String, String>>,
+    ),
     /// Команда консоли разработчика (6.11); ответ уходит в [`SceneLogic::take_replies`].
     Debug(DebugCommand),
     /// Сохранить мир в файл (9.12): путь, имя файла сцены, куда ответить.
@@ -148,24 +159,72 @@ impl SceneLogic {
 
     /// Заменяет мир (после сохранения файла сцены). Время сцены не сбрасывается.
     pub fn replace(&self, world: SceneWorld) {
-        let _ = self
-            .commands
-            .send(Command::Replace(Box::new(world), Keep::Bodies));
+        let _ = self.commands.send(Command::Replace(
+            Box::new(world),
+            Keep::Bodies,
+            String::new(),
+        ));
     }
 
     /// Другая сцена (другой файл): время идёт дальше, персонаж — на месте из файла.
-    pub fn switch(&self, world: SceneWorld) {
+    /// `level` — имя уровня для памяти пройденных (Пр.5): она начинается заново.
+    pub fn switch(&self, world: SceneWorld, level: &str) {
+        let _ = self.commands.send(Command::Replace(
+            Box::new(world),
+            Keep::Nothing,
+            level.to_owned(),
+        ));
+    }
+
+    /// Имя нынешнего уровня (путь от папки проекта, Пр.5): игра начата с него.
+    pub fn set_level(&self, level: &str) {
+        let _ = self.commands.send(Command::Level(level.to_owned()));
+    }
+
+    /// Сохранить всю игру в файл `path` (Пр.5): нынешний уровень, пройденные и монеты
+    /// `coins`. Ответ придёт в возвращённый приёмник.
+    pub fn save_game(
+        &self,
+        path: &std::path::Path,
+        coins: u32,
+    ) -> Receiver<Result<String, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
         let _ = self
             .commands
-            .send(Command::Replace(Box::new(world), Keep::Nothing));
+            .send(Command::SaveGame(path.to_path_buf(), coins, tx));
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+        rx
+    }
+
+    /// Загрузить всю игру (Пр.5): `world` — мир уровня `save.level`, построенный из его
+    /// файла; сохранение кладётся поверх. При ошибке остаётся прежний мир.
+    pub fn load_game(
+        &self,
+        world: SceneWorld,
+        save: crate::GameSave,
+    ) -> Receiver<Result<String, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = self
+            .commands
+            .send(Command::LoadGame(Box::new(world), Box::new(save), tx));
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+        rx
     }
 
     /// Другой уровень, на который герой пришёл через выход (Пр.3): как [`Self::switch`],
-    /// но герои несут с собой здоровье ([`SceneWorld::carry`]).
-    pub fn travel(&self, world: SceneWorld) {
-        let _ = self
-            .commands
-            .send(Command::Replace(Box::new(world), Keep::Carry));
+    /// но герои несут с собой здоровье ([`SceneWorld::carry`]). Уровень, с которого
+    /// ушли, запоминается, а `level`, если в нём уже были, становится таким, каким его
+    /// оставили (Пр.5).
+    pub fn travel(&self, world: SceneWorld, level: &str) {
+        let _ = self.commands.send(Command::Replace(
+            Box::new(world),
+            Keep::Carry,
+            level.to_owned(),
+        ));
     }
 
     /// Мышь для физики: где она в координатах сцены и держат ли кнопку захвата.
@@ -411,6 +470,8 @@ fn run(
     let mut next = Instant::now() + STEP;
     let mut average_us = 0.0f64;
     let mut input = InputReader::default();
+    // Память пройденных уровней (Пр.5).
+    let mut levels = crate::Levels::default();
     // Запись игры (Дт.2): с открытия сцены, шаг за шагом.
     let mut recorder = crate::replay::Recorder::new(start);
     if world.is_part() {
@@ -429,9 +490,18 @@ fn run(
             match command {
                 // Файл сцены сохранили: персонаж остаётся там, где был.
                 // Другой файл (`keep_player` — нет): герой на месте из файла.
-                Command::Replace(mut new, keep) => {
+                Command::Replace(mut new, keep, level) => {
                     let heroes = world.heroes();
                     let carry = world.carry();
+                    match keep {
+                        Keep::Bodies => {}
+                        Keep::Nothing => levels.fresh(&level),
+                        Keep::Carry => {
+                            for note in levels.travel(&mut world, &level, &mut new) {
+                                tracing::warn!("Уровень «{level}»: {note}");
+                            }
+                        }
+                    }
                     let old = world.take_all_shape_mail();
                     shared.mail.lock().expect("почта фигур").append(old);
                     new.keep_story_from(&world);
@@ -459,6 +529,34 @@ fn run(
                 Command::Debug(c) => {
                     recorder.debug(c);
                     let _ = replies.send(world.debug(&c));
+                    changed = true;
+                }
+                Command::Level(level) => levels.fresh(&level),
+                Command::SaveGame(path, coins, reply) => {
+                    let saved = levels
+                        .save(&mut world, coins)
+                        .and_then(|save| write_game(&path, &save));
+                    let _ = reply.send(saved);
+                }
+                Command::LoadGame(mut new, save, reply) => {
+                    match levels.restore(&save, &mut new) {
+                        Ok(notes) => {
+                            let old = world.take_all_shape_mail();
+                            shared.mail.lock().expect("почта фигур").append(old);
+                            *shared.story.lock().expect("сюжет") = new.story();
+                            world = *new;
+                            world.continue_from(start + step_index as f64 * step);
+                            recorder =
+                                crate::replay::Recorder::new(start + step_index as f64 * step);
+                            for note in &notes {
+                                tracing::warn!("Загрузка игры: {note}");
+                            }
+                            let _ = reply.send(Ok(format!("игра загружена: {}", save.level)));
+                        }
+                        Err(e) => {
+                            let _ = reply.send(Err(e));
+                        }
+                    }
                     changed = true;
                 }
                 Command::Save(path, scene, reply) => {
@@ -587,6 +685,16 @@ fn publish_debug(world: &mut SceneWorld, shared: &Shared, logged: &mut u64) {
         }
     }
     *logged = (*logged).max(last);
+}
+
+/// Пишет сохранение игры в файл (Пр.5).
+pub(crate) fn write_game(path: &std::path::Path, save: &crate::GameSave) -> Result<String, String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("не создать {}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, save.to_text())
+        .map_err(|e| format!("не записать {}: {e}", path.display()))?;
+    Ok(format!("игра сохранена: {}", path.display()))
 }
 
 /// Пишет сохранение мира в файл.

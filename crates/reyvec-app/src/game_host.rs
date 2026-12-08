@@ -148,6 +148,22 @@ impl GameHost {
         renderer.accept_world(accepted);
     }
 
+    /// Загрузить всю игру (Пр.5): `text` — файл уровня, на котором сохранились.
+    pub fn load_game_file(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        save: reyvec_scene::GameSave,
+        text: &str,
+    ) {
+        renderer.note_scene_file(text);
+        let dir = renderer.files().scene_dir.clone();
+        let Some(library) = renderer.shapes_mut() else {
+            return;
+        };
+        let accepted = self.flat.load_game(save, text, dir.as_deref(), library);
+        renderer.accept_world(accepted);
+    }
+
     /// Герой просит перейти на другой уровень (Пр.2): выход или `scene.travel` скрипта.
     pub fn travel(&self) -> Option<std::sync::Arc<reyvec_frame::Travel>> {
         self.flat.scene().travel.clone()
