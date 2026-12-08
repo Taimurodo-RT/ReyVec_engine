@@ -86,6 +86,15 @@ impl Preview {
         Some((draw, atlas, key))
     }
 
+    /// Экран печатает реплику по буквам (МС.6): в файле есть ключ `story.say.shown`.
+    pub(crate) fn types_letters(&self) -> bool {
+        const KEY: &str = "story.say.shown";
+        match self.path() {
+            Some(p) => std::fs::read_to_string(p).is_ok_and(|t| t.contains(KEY)),
+            None => SHELF_STORY.contains(KEY),
+        }
+    }
+
     /// Файл, который читается сейчас: свой, `ui/story.rui` проекта или `None` — полка.
     fn path(&self) -> Option<PathBuf> {
         self.file.clone().or_else(|| {

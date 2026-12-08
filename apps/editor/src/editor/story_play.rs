@@ -329,6 +329,11 @@ impl Player {
 
     /// Нажато «Дальше».
     pub(crate) fn go_on(&mut self, story: &mut Story) {
+        // Реплика экрана игры ещё печатается («Как в игре»): «Дальше» допечатывает её.
+        if self.stage.typing() {
+            self.stage.finish_typing();
+            return;
+        }
         if self.next {
             self.next = false;
             self.stage.next();
@@ -451,6 +456,11 @@ impl Player {
     /// Что разговор показывает экранам игры сейчас (МС.5 «Как в игре»).
     pub(crate) fn stage(&self) -> &Stage {
         &self.stage
+    }
+
+    /// То же для печати по буквам (МС.6): скорость и ход времени.
+    pub(crate) fn stage_mut(&mut self) -> &mut Stage {
+        &mut self.stage
     }
 
     /// Есть ли кадр сцены (Сю.24): разговор прошёл карточку «Сцена».

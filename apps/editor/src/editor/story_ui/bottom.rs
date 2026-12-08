@@ -13,6 +13,8 @@ use crate::editor::theme::*;
 pub(super) const STRIP: f32 = 30.0;
 /// Высота развёрнутой панели по умолчанию.
 pub(super) const OPEN_H: f32 = 300.0;
+/// Скорость печати по буквам в «Как в игре», букв в секунду.
+const GAME_LETTERS_PER_S: f32 = 40.0;
 /// Ширина колонки «Мир» во вкладке «Тест».
 const WORLD_W: f32 = 340.0;
 
@@ -99,6 +101,24 @@ impl StoryUi {
                     .vline(world.min.x, world.y_range(), Stroke::new(LINE, BORDER));
                 // «Как в игре» (МС.5): слева от ленты — настоящий экран игры, 16:9.
                 if self.as_game {
+                    // Печать по буквам, как в игре (МС.6): 40 букв в секунду, если экран
+                    // показывает напечатанное (`story.say.shown`). Файл смотрится раз в секунду.
+                    let now = ui.input(|i| i.time);
+                    if now - self.game_types.1 > 1.0 {
+                        let types = self.game.as_ref().is_some_and(|g| g.types_letters());
+                        self.game_types = (types, now);
+                    }
+                    let speed = if self.game_types.0 {
+                        GAME_LETTERS_PER_S
+                    } else {
+                        0.0
+                    };
+                    let stage = self.player.stage_mut();
+                    stage.set_speed(speed);
+                    stage.tick(ui.input(|i| i.stable_dt).min(0.1));
+                    if stage.typing() {
+                        ui.ctx().request_repaint();
+                    }
                     let inner = talk.shrink2(vec2(GAP_XXL, GAP_L));
                     let w = (inner.height() * 16.0 / 9.0).min(inner.width() * 0.5);
                     let game = Rect::from_min_size(inner.min, vec2(w, w * 9.0 / 16.0));
@@ -252,6 +272,10 @@ impl StoryUi {
                     .clicked()
                 {
                     self.as_game = !self.as_game;
+                    if !self.as_game {
+                        // Лента печатает сразу: недопечатанная реплика показывается вся.
+                        self.player.stage_mut().set_speed(0.0);
+                    }
                 }
             }
         });
