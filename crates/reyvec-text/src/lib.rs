@@ -213,6 +213,23 @@ impl Default for TextLibrary {
     }
 }
 
+/// Копия: те же шрифты, атлас (с той же отметкой) и готовые блоки; место для
+/// раскладки — своё, пустое.
+impl Clone for TextLibrary {
+    fn clone(&self) -> Self {
+        Self {
+            fonts: self.fonts.clone(),
+            layouts: LayoutContext::new(),
+            atlas: self.atlas.clone(),
+            blocks: self.blocks.clone(),
+            revision: self.revision,
+            fallbacks: self.fallbacks.clone(),
+            fallback_files: self.fallback_files,
+            kept: self.kept.clone(),
+        }
+    }
+}
+
 impl TextLibrary {
     /// Пустая библиотека со встроенным шрифтом Inter.
     pub fn new() -> Self {
@@ -229,6 +246,29 @@ impl TextLibrary {
         lib.add_font(INTER.to_vec())
             .expect("встроенный шрифт Inter читается");
         lib
+    }
+
+    /// Заглушка, которая только держит место (её не рисуют и в неё не добавляют
+    /// тексты): без шрифтов и атласа, ничего не копирует и не выделяет. Нужна, когда
+    /// библиотеку на время забирают у владельца (`std::mem::replace`), — настоящая
+    /// [`Self::new`] копирует встроенный шрифт и чистит атлас, а это заметная часть
+    /// пересборки экрана интерфейса (Роман, 2026-12-08: рывки при правке экранов).
+    pub fn placeholder() -> Self {
+        Self {
+            fonts: FontContext::new(),
+            layouts: LayoutContext::new(),
+            atlas: GlyphAtlas::empty(),
+            blocks: Vec::new(),
+            revision: 0,
+            fallbacks: Vec::new(),
+            fallback_files: 0,
+            kept: HashMap::new(),
+        }
+    }
+
+    /// Это заглушка [`Self::placeholder`]: ей нужна настоящая библиотека взамен.
+    pub fn is_placeholder(&self) -> bool {
+        self.atlas.size() == (0, 0)
     }
 
     /// Добавляет шрифт из файла (OTF, TTF или коллекция). Возвращает имена его семейств
@@ -470,6 +510,22 @@ impl TextLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Заглушка ничего не выделяет и отличима от настоящей; копия настоящей держит ту
+    /// же отметку атласа (видеокарте нечего грузить), пока в неё не добавят букву.
+    #[test]
+    fn placeholder_and_copy() {
+        let p = TextLibrary::placeholder();
+        assert!(p.is_placeholder());
+        assert!(p.atlas().pixels().is_empty());
+        let mut a = TextLibrary::new();
+        assert!(!a.is_placeholder());
+        a.add(TextBlock::new("аб", 0.1));
+        let mut b = a.clone();
+        assert_eq!(b.atlas().stamp(), a.atlas().stamp());
+        b.add(TextBlock::new("Ж", 0.1));
+        assert_ne!(b.atlas().stamp(), a.atlas().stamp());
+    }
 
     /// Буквы, готовые в одной библиотеке, во второй берутся из общего запаса: атлас тот
     /// же до пикселя.

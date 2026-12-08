@@ -48,6 +48,9 @@ pub struct AtlasGlyph {
 type Key = (u64, u32, u32);
 
 /// Атлас букв в памяти процессора. На видеокарту уходит целиком, когда меняется.
+/// Копия держит ту же отметку, что и оригинал (пиксели те же): видеокарте не нужно
+/// загружать её заново.
+#[derive(Clone)]
 pub struct GlyphAtlas {
     width: u32,
     height: u32,
@@ -87,6 +90,23 @@ impl GlyphAtlas {
             width: ATLAS_WIDTH,
             height: START_HEIGHT,
             pixels: vec![0; (ATLAS_WIDTH * START_HEIGHT * 4) as usize],
+            glyphs: HashMap::new(),
+            shelf_y: 0,
+            shelf_height: 0,
+            shelf_x: 0,
+            overflow: 0,
+            prints: HashMap::new(),
+            stamp: next_stamp(),
+        }
+    }
+
+    /// Пустое место под атлас без пикселей (ничего не выделяет): у библиотеки-заглушки
+    /// [`crate::TextLibrary::placeholder`]. Рисовать с ним нельзя.
+    pub(crate) fn empty() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
             glyphs: HashMap::new(),
             shelf_y: 0,
             shelf_height: 0,

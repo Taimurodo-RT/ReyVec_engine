@@ -131,6 +131,11 @@ pub struct Before<'a> {
     /// разложенные тексты и данные игры переходят в новый. После удачной загрузки
     /// прежний экран рисовать нельзя (его тексты ушли); при ошибке он цел.
     pub old: Option<&'a mut UiScreen>,
+    /// Экран того же файла, который остаётся на виду (редактор показывает поверх него
+    /// правку, пока тянут рамку): новый берёт копии его букв, картинок и фонов, сам он
+    /// ничего не теряет. Копия атласа с той же отметкой — видеокарте нечего грузить.
+    /// Действует, только если `old` нет.
+    pub like: Option<&'a UiScreen>,
 }
 
 /// Один прямоугольник списка рисования.
@@ -646,6 +651,7 @@ impl UiScreen {
             lang,
             theme,
             old,
+            like,
         } = before;
         if let Some(t) = texts {
             self.texts = t;
@@ -660,20 +666,11 @@ impl UiScreen {
             // Готовые буквы и разложенные тексты прежней сборки (самое долгое в сборке)
             // и данные игры, которые ему дали (иначе их кладут заново и экран
             // собирается ещё раз).
-            self.text = std::mem::take(&mut o.text);
-            self.fallback_fonts = o.fallback_fonts.clone();
-            self.env.data = o.env.data.clone();
-            // Прочитанные картинки, рисунки, фоны и значки: копии ссылок, прежний экран
-            // их не теряет. Поменявшиеся файлы `read_images` прочитает заново.
-            if self.dir.is_some() && self.dir == o.dir {
-                self.images = o.images.clone();
-                self.vectors = o.vectors.clone();
-                self.effects = o.effects.clone();
-                self.rasters = o.rasters.clone();
-                self.icon_files = o.icon_files.clone();
-                self.icons = o.icons.clone();
-                self.read_stamps = o.read_stamps.clone();
-            }
+            self.text = std::mem::replace(&mut o.text, TextLibrary::placeholder());
+            self.share_with(o);
+        } else if let Some(l) = like {
+            self.text = l.text.clone();
+            self.share_with(l);
         }
         let mut built = self.rebuild_keep_theme_at(chosen);
         if built.is_err() && (self.env.lang != default_lang || chosen != self.first_theme()) {
@@ -684,9 +681,27 @@ impl UiScreen {
             && let Some(o) = old
         {
             // Прежний экран остаётся на виду: буквы возвращаются ему.
-            o.text = std::mem::take(&mut self.text);
+            o.text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
         }
         built
+    }
+
+    /// Берёт у экрана `o` того же файла данные игры, запасные шрифты и прочитанные
+    /// картинки, рисунки, фоны и значки — копиями ссылок, `o` их не теряет. С теми же
+    /// ключами видеокарта не грузит картинки и не собирает фоны заново; поменявшиеся
+    /// файлы `read_images` прочитает снова.
+    fn share_with(&mut self, o: &UiScreen) {
+        self.fallback_fonts = o.fallback_fonts.clone();
+        self.env.data = o.env.data.clone();
+        if self.dir.is_some() && self.dir == o.dir {
+            self.images = o.images.clone();
+            self.vectors = o.vectors.clone();
+            self.effects = o.effects.clone();
+            self.rasters = o.rasters.clone();
+            self.icon_files = o.icon_files.clone();
+            self.icons = o.icons.clone();
+            self.read_stamps = o.read_stamps.clone();
+        }
     }
 
     /// Даёт экрану картинку по пути, как он написан в файле (для экранов, данных текстом,
@@ -1131,7 +1146,8 @@ impl UiScreen {
             texts: Texts::default(),
             screens: Vec::new(),
             current: 0,
-            text: TextLibrary::new(),
+            // Настоящая библиотека — при первой сборке (или прежнего экрана).
+            text: TextLibrary::placeholder(),
             fallback_fonts: Vec::new(),
             wraps: std::collections::HashMap::new(),
             text_ids: Vec::new(),
@@ -1227,8 +1243,8 @@ impl UiScreen {
             .inspect_err(|_| self.styles.active = was)?;
         // Шрифты и готовые буквы атласа прежней сборки остаются: подготовка букв —
         // самое долгое в сборке, а после правки или смены языка буквы почти те же.
-        let mut text = std::mem::take(&mut self.text);
-        if text.fallback_count() == self.fallback_fonts.len() {
+        let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
+        if !text.is_placeholder() && text.fallback_count() == self.fallback_fonts.len() {
             text.clear_blocks();
         } else {
             text = TextLibrary::new();
