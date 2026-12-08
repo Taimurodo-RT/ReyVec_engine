@@ -1,0 +1,290 @@
+//! Конструктор персонажа (Сю.34): лист собирается из блоков. Новый персонаж — пустая
+//! страница с именем и цветом; разделы сюжета (характер, портреты, отношения…) и
+//! игровые блоки из `data/bloki` добавляются кнопкой «+ Блок», порядок меняется
+//! перетаскиванием за ручку. Порядок хранится в `Character::parts`; у старых файлов без
+//! него лист показывает заполненное.
+
+use egui::Color32;
+use reyvec_story::Character;
+
+use crate::editor::theme::*;
+
+/// Раздел сюжета на листе персонажа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Section {
+    About,
+    Lines,
+    Portraits,
+    Relations,
+    Day,
+    Chats,
+    Memory,
+}
+
+impl Section {
+    pub(super) const ALL: [Section; 7] = [
+        Section::About,
+        Section::Lines,
+        Section::Portraits,
+        Section::Relations,
+        Section::Day,
+        Section::Chats,
+        Section::Memory,
+    ];
+
+    /// Имя в файле (`parts`).
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Section::About => "harakter",
+            Section::Lines => "rech",
+            Section::Portraits => "portrety",
+            Section::Relations => "otnosheniya",
+            Section::Day => "rasporyadok",
+            Section::Chats => "razgovory",
+            Section::Memory => "pamyat",
+        }
+    }
+
+    pub(super) fn of(id: &str) -> Option<Section> {
+        Section::ALL.into_iter().find(|s| s.id() == id)
+    }
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Section::About => "Характер",
+            Section::Lines => "Как говорит",
+            Section::Portraits => "Портреты",
+            Section::Relations => "Отношения",
+            Section::Day => "Распорядок дня",
+            Section::Chats => "Разговоры с другими",
+            Section::Memory => "Память",
+        }
+    }
+
+    /// Одна строка для меню «+ Блок».
+    pub(super) fn about(self) -> &'static str {
+        match self {
+            Section::About => "кто он, чего хочет, как держится",
+            Section::Lines => "окно реплик, настроение, голос по умолчанию",
+            Section::Portraits => "картинки по настроениям",
+            Section::Relations => "как относится к другим в начале игры",
+            Section::Day => "где и чем занят по часам",
+            Section::Chats => "о чём говорит с другими без игрока",
+            Section::Memory => "что запоминает в игре",
+        }
+    }
+
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Section::About => "scroll-text",
+            Section::Lines => "message-square",
+            Section::Portraits => "image",
+            Section::Relations => "heart-handshake",
+            Section::Day => "clock",
+            Section::Chats => "messages-square",
+            Section::Memory => "brain",
+        }
+    }
+
+    /// Цвет полоски карточки (кроме характера и портретов — они цвета персонажа).
+    pub(super) fn accent(self, own: Color32) -> Color32 {
+        match self {
+            Section::About | Section::Portraits => own,
+            Section::Lines => KIND_SCRIPT,
+            Section::Relations => GOOD,
+            Section::Day => ACCENT,
+            Section::Chats => SELECT,
+            Section::Memory => KIND_PLAYER,
+        }
+    }
+
+    /// Есть ли в разделе что-то своё (такой раздел на листе виден всегда). Портреты —
+    /// картинки на диске: `portraits` — их у персонажа есть.
+    pub(super) fn filled(self, c: &Character, portraits: bool) -> bool {
+        match self {
+            Section::About => !c.about.trim().is_empty(),
+            Section::Lines => c.lines != reyvec_story::LineSettings::default(),
+            Section::Portraits => portraits,
+            Section::Relations => !c.relations.is_empty(),
+            Section::Day => !c.day.is_empty(),
+            Section::Chats => !c.chats.is_empty(),
+            Section::Memory => false,
+        }
+    }
+
+    /// Стереть то, что раздел хранит в файле персонажа (картинки портретов остаются).
+    pub(super) fn clear(self, c: &mut Character) {
+        match self {
+            Section::About => c.about.clear(),
+            Section::Lines => c.lines = reyvec_story::LineSettings::default(),
+            Section::Relations => c.relations.clear(),
+            Section::Day => c.day.clear(),
+            Section::Chats => c.chats.clear(),
+            Section::Portraits | Section::Memory => {}
+        }
+    }
+}
+
+/// Блок на листе: раздел сюжета или игровой блок вида из `data/bloki`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Part {
+    Story(Section),
+    Block(String),
+}
+
+impl Part {
+    pub(super) fn of(id: &str) -> Part {
+        Section::of(id).map_or_else(|| Part::Block(id.to_string()), Part::Story)
+    }
+
+    pub(super) fn id(&self) -> &str {
+        match self {
+            Part::Story(s) => s.id(),
+            Part::Block(b) => b,
+        }
+    }
+}
+
+/// Блоки листа по порядку: записанные в `parts`, а за ними всё заполненное, чего там
+/// нет (данные не прячутся никогда; портреты — только у старых файлов без `parts`).
+pub(super) fn order(c: &Character, portraits: bool) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::new();
+    for id in &c.parts {
+        let p = Part::of(id);
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    let fresh = c.parts.is_empty();
+    for s in Section::ALL {
+        let has = match s {
+            Section::Portraits => fresh && portraits,
+            _ => s.filled(c, portraits),
+        };
+        if has && !out.contains(&Part::Story(s)) {
+            out.push(Part::Story(s));
+        }
+    }
+    for b in c.blocks.keys() {
+        let p = Part::Block(b.clone());
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Что сделать с блоками листа (после кадра).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Change {
+    Add(Part),
+    Remove(Part),
+    /// Блок с места `from` встаёт перед блоком на месте `to` (`to` = длина — в конец).
+    Move {
+        from: usize,
+        to: usize,
+    },
+}
+
+/// Применяет правку и записывает порядок в `parts`. `portraits` — есть ли картинки.
+pub(super) fn apply(c: &mut Character, portraits: bool, change: Change) {
+    let mut list = order(c, portraits);
+    match change {
+        Change::Add(p) => {
+            if let Part::Block(b) = &p {
+                c.blocks.entry(b.clone()).or_default();
+            }
+            if !list.contains(&p) {
+                list.push(p);
+            }
+        }
+        Change::Remove(p) => {
+            match &p {
+                Part::Story(s) => s.clear(c),
+                Part::Block(b) => {
+                    c.blocks.remove(b);
+                }
+            }
+            list.retain(|x| *x != p);
+        }
+        Change::Move { from, to } => {
+            if from < list.len() && to <= list.len() && from != to && from + 1 != to {
+                let p = list.remove(from);
+                let to = if to > from { to - 1 } else { to };
+                list.insert(to, p);
+            }
+        }
+    }
+    c.parts = list.iter().map(|p| p.id().to_string()).collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kuznec() -> Character {
+        let (story, _) = reyvec_story::Story::from_texts(reyvec_story::EXAMPLE);
+        story.characters["kuznec"].clone()
+    }
+
+    /// Старый файл без `parts`: на листе заполненное в обычном порядке и блоки; память
+    /// не видна, пока её не добавили.
+    #[test]
+    fn old_files_show_what_is_filled() {
+        let c = kuznec();
+        let ids: Vec<String> = order(&c, true).iter().map(|p| p.id().to_string()).collect();
+        assert_eq!(
+            ids,
+            [
+                "harakter",
+                "rech",
+                "portrety",
+                "otnosheniya",
+                "rasporyadok",
+                "razgovory",
+                "harakteristiki",
+                "torgovlya"
+            ]
+        );
+    }
+
+    /// Добавить, передвинуть, убрать: порядок пишется в `parts`, убранный раздел
+    /// стирает свои данные, а пустой добавленный остаётся на листе.
+    #[test]
+    fn parts_are_added_moved_and_removed() {
+        let mut c = kuznec();
+        apply(&mut c, false, Change::Add(Part::Story(Section::Memory)));
+        assert_eq!(c.parts.last().map(String::as_str), Some("pamyat"));
+        // Память (в конце) — наверх.
+        let last = c.parts.len() - 1;
+        apply(&mut c, false, Change::Move { from: last, to: 0 });
+        assert_eq!(c.parts[0], "pamyat");
+        // Портреты без картинок и без строки в parts не видны.
+        assert!(!c.parts.iter().any(|p| p == "portrety"));
+        apply(
+            &mut c,
+            false,
+            Change::Remove(Part::Story(Section::Relations)),
+        );
+        assert!(c.relations.is_empty());
+        assert!(!c.parts.iter().any(|p| p == "otnosheniya"));
+        apply(
+            &mut c,
+            false,
+            Change::Remove(Part::Block("torgovlya".into())),
+        );
+        assert!(!c.blocks.contains_key("torgovlya"));
+        apply(&mut c, false, Change::Add(Part::Block("torgovlya".into())));
+        assert!(c.blocks.contains_key("torgovlya"));
+        // Пустой персонаж: только то, что добавили.
+        let mut empty = kuznec();
+        for s in Section::ALL {
+            s.clear(&mut empty);
+        }
+        empty.blocks.clear();
+        empty.parts.clear();
+        assert!(order(&empty, false).is_empty());
+        apply(&mut empty, false, Change::Add(Part::Story(Section::Day)));
+        assert_eq!(order(&empty, false), [Part::Story(Section::Day)]);
+    }
+}

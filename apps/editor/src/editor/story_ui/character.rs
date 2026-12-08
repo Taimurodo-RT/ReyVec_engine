@@ -20,6 +20,7 @@ use reyvec_story::life::{Chat, Routine, START_HOUR, routine_at};
 use reyvec_story::rename::Kind;
 
 use super::super::theme::*;
+use super::parts::{self, Part, Section};
 use super::{
     FONT_H2, FONT_NOTE, Glyph, StoryUi, glyph_button, inline_title, line_settings, parse_hex,
     portrait, rename_button,
@@ -137,6 +138,9 @@ impl StoryUi {
             .and_then(|p| moods.iter().position(|m| m == p))
             .and_then(|i| faces[i]);
         let color = parse_hex(&c.color).unwrap_or(TEXT_DIM);
+        let has_faces = !moods.is_empty();
+        let list = parts::order(c, has_faces);
+        let shows = |s: Section| list.contains(&Part::Story(s));
 
         // Плашка: портрет, имя, первая фраза характера, сведения.
         let bg = ui.painter().add(Shape::Noop);
@@ -187,24 +191,30 @@ impl StoryUi {
                         ui.add_space(GAP_XS);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = GAP_M;
-                            match routine_at(&c.day, START_HOUR) {
-                                Some(r) => chip(
-                                    ui,
-                                    &format!("в 8:00 — {}", place_doing(r, &places)),
-                                    place_color(&c.day, &r.place, &places),
-                                ),
-                                None => chip(ui, "без распорядка", MUTED),
+                            if shows(Section::Day) {
+                                match routine_at(&c.day, START_HOUR) {
+                                    Some(r) => chip(
+                                        ui,
+                                        &format!("в 8:00 — {}", place_doing(r, &places)),
+                                        place_color(&c.day, &r.place, &places),
+                                    ),
+                                    None => chip(ui, "без распорядка", MUTED),
+                                }
                             }
-                            chip(
-                                ui,
-                                &format!("отношений: {}", c.relations.len()),
-                                if c.relations.values().sum::<i64>() >= 0 {
-                                    GOOD
-                                } else {
-                                    BAD
-                                },
-                            );
-                            chip(ui, &format!("разговоров: {}", c.chats.len()), SELECT);
+                            if shows(Section::Relations) {
+                                chip(
+                                    ui,
+                                    &format!("отношений: {}", c.relations.len()),
+                                    if c.relations.values().sum::<i64>() >= 0 {
+                                        GOOD
+                                    } else {
+                                        BAD
+                                    },
+                                );
+                            }
+                            if shows(Section::Chats) {
+                                chip(ui, &format!("разговоров: {}", c.chats.len()), SELECT);
+                            }
                             chip(ui, &format!("говорит в диалогах: {speaks_in}"), ACCENT);
                         });
                     });
@@ -214,9 +224,13 @@ impl StoryUi {
             .set(bg, banner_background(banner.response.rect, color));
         ui.add_space(GAP_XL);
 
-        // Две колонки карточек (узко — одна под другой).
+        // Блоки листа (Сю.34): по порядку из `parts`, в две колонки (узко — одна под
+        // другой); «+ Блок» — последней карточкой.
         let width = ui.available_width();
         let c_name = c.name.clone();
+        let mut change: Option<parts::Change> = None;
+        let kinds = block_kinds(&self.data);
+        let data = &self.data;
         let reyvec_story::Character {
             id: cid,
             about,
@@ -226,49 +240,59 @@ impl StoryUi {
             chats,
             blocks,
             ..
-        } = c;
-        let mut left = |ui: &mut Ui| {
-            let mut changed = sheet_card(
+        } = &mut *c;
+        let cid = cid.clone();
+        let n = list.len();
+        let mut card = |ui: &mut Ui, i: usize, change: &mut Option<parts::Change>| -> bool {
+            let part = &list[i];
+            let (icon, accent, title, help): (&str, Color32, String, &str) = match part {
+                Part::Story(s) => (
+                    s.icon(),
+                    s.accent(color),
+                    s.title().to_string(),
+                    help_of(*s),
+                ),
+                Part::Block(b) => (
+                    "box",
+                    if kinds.iter().any(|(k, _)| k == b) {
+                        KIND_SCRIPT
+                    } else {
+                        MUTED
+                    },
+                    title_of(&kinds, b),
+                    "",
+                ),
+            };
+            let removing = match part {
+                Part::Story(Section::Portraits) if has_faces => {
+                    "Убрать с листа (картинки останутся в папке персонажа)"
+                }
+                _ => "Убрать блок (Ctrl+Z вернёт)",
+            };
+            let (changed, act) = part_card(
                 ui,
-                color,
-                "Характер",
-                "Кто он, как говорит, чего хочет, что знает. Это читает автор, а позже и \
-                 модель для живых реплик (Сю.10). Первая фраза видна на плашке наверху.",
-                |ui| {
-                    ui.add(
-                        TextEdit::multiline(about)
-                            .frame(Frame::NONE)
-                            .font(FontId::proportional(FONT_NOTE))
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(7)
-                            .hint_text("Ворчливый, но добрый кузнец деревни…"),
-                    )
-                    .changed()
-                },
-            );
-            ui.add_space(GAP_XL);
-            changed |= sheet_card(
-                ui,
-                KIND_SCRIPT,
-                "Как говорит",
-                "Настройки реплик этого персонажа по умолчанию: вид окна, настроение \
-                 портрета, голос, камера и пауза. Диалог и сама реплика могут их поменять.",
-                |ui| {
-                    ui.spacing_mut().item_spacing.y = GAP_XS;
-                    line_settings(ui, lines, "char")
-                },
-            );
-            ui.add_space(GAP_XL);
-            changed |= sheet_card(
-                ui,
-                color,
-                "Портреты",
-                "Картинки персонажа по настроениям: папка characters/<имя в коде>/ рядом с \
-                 файлом персонажа, имя картинки — настроение. Реплика выбирает настроение \
-                 списком на карточке, без него — обычное (выделено). Нет картинок — портрет \
-                 рисуется буквами.",
-                |ui| {
-                    portrait::card(
+                (&cid, i, n, part),
+                icon,
+                accent,
+                &title,
+                help,
+                removing,
+                |ui| match part {
+                    Part::Story(Section::About) => ui
+                        .add(
+                            TextEdit::multiline(about)
+                                .frame(Frame::NONE)
+                                .font(FontId::proportional(FONT_NOTE))
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(7)
+                                .hint_text("Ворчливый, но добрый кузнец деревни…"),
+                        )
+                        .changed(),
+                    Part::Story(Section::Lines) => {
+                        ui.spacing_mut().item_spacing.y = GAP_XS;
+                        line_settings(ui, lines, "char")
+                    }
+                    Part::Story(Section::Portraits) => portrait::card(
                         ui,
                         &moods,
                         &faces,
@@ -276,88 +300,79 @@ impl StoryUi {
                         &c_name,
                         color,
                         &mut faces_out,
-                    )
+                    ),
+                    Part::Story(Section::Relations) => relations_edit(ui, relations, &others),
+                    Part::Story(Section::Day) => day_edit(ui, day, &places),
+                    Part::Story(Section::Chats) => {
+                        chats_edit(ui, chats, &others, &dialogs, &incoming)
+                    }
+                    Part::Story(Section::Memory) => {
+                        memory_body(ui, &cid);
+                        false
+                    }
+                    Part::Block(b) => {
+                        let kind = kinds.iter().find(|(k, _)| k == b).map(|(_, t)| *t);
+                        let values = blocks.entry(b.clone()).or_default();
+                        block_body(ui, &cid, b, values, kind, data, &names)
+                    }
                 },
             );
+            if act.is_some() {
+                *change = act;
+            }
             changed
         };
-        let mut right = |ui: &mut Ui| {
-            let mut changed = sheet_card(
-                ui,
-                GOOD,
-                "Отношения",
-                "Как персонаж относится к другим в начале игры: 0 — никак, больше — лучше, \
-                 меньше — хуже. Щёлкни или тяни по шкале, точное число — справа. В игре \
-                 меняются событием «relation.add», условия читают relation.кто.к_кому.",
-                |ui| relations_edit(ui, relations, &others),
+        let present: Vec<Part> = list.clone();
+        if n == 0 {
+            ui.label(
+                RichText::new(
+                    "Пустая страница: у персонажа пока только имя и цвет. «+ Блок» добавит \
+                     характер, портреты, отношения или игровые блоки — что нужно этой игре.",
+                )
+                .color(MUTED)
+                .size(FONT_BODY),
             );
-            ui.add_space(GAP_XL);
-            changed |= sheet_card(
-                ui,
-                ACCENT,
-                "Распорядок дня",
-                "С какого часа где персонаж и чем занят. День идёт по кругу: до первой \
-                 строки действует последняя. Игра начинается в 8 утра, час игры — минута. \
-                 Скрипты читают место так: npc.place(\"кто\").",
-                |ui| day_edit(ui, day, &places),
-            );
-            ui.add_space(GAP_XL);
-            changed |= sheet_card(
-                ui,
-                SELECT,
-                "Разговоры с другими",
-                "Когда оба в одном месте по распорядку, диалог идёт сам, без игрока. Его \
-                 события меняют мир и память; если кто-то из двоих рядом с героем — \
-                 реплики слышно.",
-                |ui| chats_edit(ui, chats, &others, &dialogs, &incoming),
-            );
-            ui.add_space(GAP_XL);
-            sheet_card(
-                ui,
-                KIND_PLAYER,
-                "Память",
-                "Неважное забывается: важность 1 — через 10 минут игры, 10 — никогда. \
-                 Не больше 64 фактов, вытесняется самый слабый.",
-                |ui| {
-                    ui.label(
-                        RichText::new(
-                            "В игре персонаж запоминает факты: событие «memory.add» в \
-                             диалоге (кто, имя факта, текст, важность 1–10) или \
-                             npc.remember в скрипте.",
-                        )
-                        .color(TEXT_DIM)
-                        .size(FONT_BODY),
-                    );
-                    ui.add_space(GAP_S);
-                    ui.label(RichText::new("Условия читают:").color(MUTED));
-                    code_chip(ui, &format!("memory.{cid}.ruda_prinesena"));
-                    code_chip(ui, &format!("relation.{cid}.hero >= 2"));
-                },
-            );
-            changed
-        };
-        if width >= TWO_COLUMNS {
-            let gap = GAP_XXL;
-            let left_w = ((width - gap) * 0.42).floor();
-            let right_w = width - gap - left_w;
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(left_w);
-                    changed |= left(ui);
-                });
-                ui.add_space(gap);
-                ui.vertical(|ui| {
-                    ui.set_width(right_w);
-                    changed |= right(ui);
-                });
-            });
-        } else {
-            changed |= left(ui);
-            ui.add_space(GAP_XL);
-            changed |= right(ui);
+            ui.add_space(GAP_L);
         }
-        ui.add_space(GAP_XL);
-        changed |= blocks_section(ui, cid, blocks, &self.data, &names);
+        if width >= TWO_COLUMNS {
+            // Широкие блоки (отношения, распорядок, разговоры) — во всю ширину, узкие
+            // идут парами; порядок листа сохраняется.
+            let wide = |i: usize| {
+                matches!(
+                    list.get(i),
+                    Some(Part::Story(
+                        Section::Relations | Section::Day | Section::Chats
+                    ))
+                )
+            };
+            let mut i = 0;
+            while i < n {
+                if !wide(i) && i + 1 < n && !wide(i + 1) {
+                    ui.spacing_mut().item_spacing.x = GAP_XXL;
+                    ui.columns(2, |cols| {
+                        changed |= card(&mut cols[0], i, &mut change);
+                        changed |= card(&mut cols[1], i + 1, &mut change);
+                    });
+                    i += 2;
+                } else {
+                    changed |= card(ui, i, &mut change);
+                    i += 1;
+                }
+                ui.add_space(GAP_XL);
+            }
+        } else {
+            for i in 0..n {
+                changed |= card(ui, i, &mut change);
+                ui.add_space(GAP_XL);
+            }
+        }
+        add_card(ui, &cid, &present, &kinds, &mut change);
+        if let Some(ch) = change
+            && !ui.ctx().will_discard()
+        {
+            parts::apply(c, has_faces, ch);
+            changed = true;
+        }
         if faces_out.open_folder
             && let Some(dir) = &self.dir
         {
@@ -380,179 +395,369 @@ impl StoryUi {
     }
 }
 
-/// Блоки персонажа (Бл.1): карточка на каждый блок, поля — по столбцам вида блока из
-/// `data/bloki`; «+ блок» и «Убрать блок». `true` — что-то поменяли.
-fn blocks_section(
+/// Виды игровых блоков (Бл.1): таблицы из `data/bloki`.
+type Kinds<'a> = Vec<(String, &'a reyvec_data::Table)>;
+
+fn block_kinds(data: &reyvec_data::Data) -> Kinds<'_> {
+    data.tables
+        .iter()
+        .filter(|(id, _)| data.file(id).starts_with("bloki/"))
+        .map(|(id, t)| (id.clone(), t))
+        .collect()
+}
+
+/// Название вида блока: заголовок таблицы без «Блок:», иначе имя.
+fn title_of(kinds: &Kinds<'_>, id: &str) -> String {
+    kinds
+        .iter()
+        .find(|(k, _)| k == id)
+        .map(|(_, t)| {
+            let t = t.title.trim();
+            t.strip_prefix("Блок:").unwrap_or(t).trim().to_string()
+        })
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Пояснение к разделу сюжета (кружок «?» на карточке).
+fn help_of(s: Section) -> &'static str {
+    match s {
+        Section::About => {
+            "Кто он, как говорит, чего хочет, что знает. Это читает автор, а позже и \
+             модель для живых реплик (Сю.10). Первая фраза видна на плашке наверху."
+        }
+        Section::Lines => {
+            "Настройки реплик этого персонажа по умолчанию: вид окна, настроение \
+             портрета, голос, камера и пауза. Диалог и сама реплика могут их поменять."
+        }
+        Section::Portraits => {
+            "Картинки персонажа по настроениям: папка characters/<имя в коде>/ рядом с \
+             файлом персонажа, имя картинки — настроение. Реплика выбирает настроение \
+             списком на карточке, без него — обычное (выделено). Нет картинок — портрет \
+             рисуется буквами."
+        }
+        Section::Relations => {
+            "Как персонаж относится к другим в начале игры: 0 — никак, больше — лучше, \
+             меньше — хуже. Щёлкни или тяни по шкале, точное число — справа. В игре \
+             меняются событием «relation.add», условия читают relation.кто.к_кому."
+        }
+        Section::Day => {
+            "С какого часа где персонаж и чем занят. День идёт по кругу: до первой \
+             строки действует последняя. Игра начинается в 8 утра, час игры — минута. \
+             Скрипты читают место так: npc.place(\"кто\")."
+        }
+        Section::Chats => {
+            "Когда оба в одном месте по распорядку, диалог идёт сам, без игрока. Его \
+             события меняют мир и память; если кто-то из двоих рядом с героем — \
+             реплики слышно."
+        }
+        Section::Memory => {
+            "Неважное забывается: важность 1 — через 10 минут игры, 10 — никогда. \
+             Не больше 64 фактов, вытесняется самый слабый."
+        }
+    }
+}
+
+/// Раздел «Память»: в файле ничего не хранит, объясняет, как она работает.
+fn memory_body(ui: &mut Ui, cid: &str) {
+    ui.label(
+        RichText::new(
+            "В игре персонаж запоминает факты: событие «memory.add» в диалоге (кто, имя \
+             факта, текст, важность 1–10) или npc.remember в скрипте.",
+        )
+        .color(TEXT_DIM)
+        .size(FONT_BODY),
+    );
+    ui.add_space(GAP_S);
+    ui.label(RichText::new("Условия читают:").color(MUTED));
+    code_chip(ui, &format!("memory.{cid}.ruda_prinesena"));
+    code_chip(ui, &format!("relation.{cid}.hero >= 2"));
+}
+
+/// Поля игрового блока по столбцам его вида из `data/bloki`. `true` — что-то поменяли.
+fn block_body(
     ui: &mut Ui,
     cid: &str,
-    blocks: &mut BTreeMap<String, BTreeMap<String, reyvec_data::Value>>,
+    bid: &str,
+    values: &mut BTreeMap<String, reyvec_data::Value>,
+    kind: Option<&reyvec_data::Table>,
     data: &reyvec_data::Data,
     names: &super::super::data_ui::StoryNames,
 ) -> bool {
     use super::super::data_ui::cells::{list_editor, value_cell};
-    let kinds: Vec<(&String, &reyvec_data::Table)> = data
-        .tables
-        .iter()
-        .filter(|(id, _)| data.file(id).starts_with("bloki/"))
-        .collect();
-    let title_of = |id: &str| {
-        kinds
-            .iter()
-            .find(|(k, _)| k.as_str() == id)
-            .map(|(_, t)| {
-                let t = t.title.trim();
-                t.strip_prefix("Блок:").unwrap_or(t).trim().to_string()
-            })
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| id.to_string())
-    };
     let mut changed = false;
-    let mut add = None;
-    let mut remove = None;
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Блоки")
-                .size(FONT_H2 - 2.0)
-                .strong()
-                .color(TEXT),
-        );
-        help_dot(
-            ui,
-            "Игровые блоки персонажа: характеристики, торговля, бой — что нужно игре. \
-             Виды блоков — таблицы в папке data/bloki (вкладка «Данные»): их столбцы — поля \
-             блока. Игра загружает только блоки, вид которых есть в data/bloki. Скрипт \
-             читает так: npc.block(\"кто\", \"блок\").поле.",
-        );
-        let free: Vec<&(&String, &reyvec_data::Table)> = kinds
-            .iter()
-            .filter(|(k, _)| !blocks.contains_key(*k))
-            .collect();
-        ui.add_enabled_ui(!free.is_empty(), |ui| {
-            ui.menu_button("+ блок", |ui| {
-                for (k, _) in free {
-                    if ui.button(title_of(k)).clicked() {
-                        add = Some((*k).clone());
-                        ui.close();
+    match kind {
+        Some(t) => {
+            egui::Grid::new(Id::unique(("char-block", cid, bid)))
+                .num_columns(2)
+                .spacing(vec2(GAP_XL, GAP_M))
+                .show(ui, |ui| {
+                    for col in &t.columns {
+                        if matches!(col.kind, reyvec_data::Kind::List(_)) {
+                            continue;
+                        }
+                        let title = if col.title.is_empty() {
+                            &col.id
+                        } else {
+                            &col.title
+                        };
+                        ui.label(RichText::new(title).color(TEXT_DIM))
+                            .on_hover_text(format!("{} · {}", col.id, col.kind.name()));
+                        changed |= value_cell(
+                            ui,
+                            data,
+                            names,
+                            col,
+                            values,
+                            Id::unique(("char-block-f", cid, bid, col.id.as_str())),
+                            200.0,
+                        );
+                        ui.end_row();
                     }
+                });
+            for col in &t.columns {
+                if let reyvec_data::Kind::List(inner) = &col.kind {
+                    ui.add_space(GAP_M);
+                    ui.label(
+                        RichText::new(if col.title.is_empty() {
+                            &col.id
+                        } else {
+                            &col.title
+                        })
+                        .color(TEXT_DIM),
+                    );
+                    changed |= list_editor(
+                        ui,
+                        data,
+                        names,
+                        inner,
+                        values,
+                        &col.id,
+                        Id::unique(("char-block-l", cid, bid, col.id.as_str())),
+                    );
                 }
-            })
-            .response
-            .on_disabled_hover_text("Все виды блоков из data/bloki уже добавлены");
+            }
+        }
+        None => {
+            ui.label(
+                RichText::new(format!(
+                    "Вида блока «{bid}» нет в data/bloki — игра этот блок не загружает."
+                ))
+                .color(MUTED),
+            );
+            for (k, v) in values.iter() {
+                ui.label(
+                    RichText::new(format!("{k}: {v:?}"))
+                        .monospace()
+                        .color(MUTED)
+                        .size(FONT_SMALL),
+                );
+            }
+        }
+    }
+    ui.add_space(GAP_S);
+    code_chip(ui, &format!("npc.block(\"{cid}\", \"{bid}\")"));
+    changed
+}
+
+/// Карточка блока листа (Сю.34): ручка для перетаскивания, значок, название, «?» и «⋯»
+/// (выше, ниже, убрать). Карточку можно бросить на другую — встанет перед ней.
+/// `at` — (персонаж, место, сколько всего, сам блок).
+#[allow(clippy::too_many_arguments)]
+fn part_card<R>(
+    ui: &mut Ui,
+    at: (&str, usize, usize, &Part),
+    icon: &str,
+    accent: Color32,
+    title: &str,
+    help: &str,
+    removing: &str,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, Option<parts::Change>) {
+    let (cid, i, n, part) = at;
+    let mut act = None;
+    let frame = Frame::NONE
+        .fill(CARD)
+        .stroke(Stroke::new(LINE, BORDER))
+        .corner_radius(RADIUS_L)
+        .inner_margin(Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.dnd_drag_source(Id::unique(("part-drag", cid, i)), i, |ui| {
+                    super::mark(ui, "grip-vertical", MUTED);
+                })
+                .response
+                .on_hover_text("Перетащи на другую карточку — встанет перед ней")
+                .on_hover_cursor(egui::CursorIcon::Grab);
+                let (bar, _) = ui.allocate_exact_size(vec2(4.0, 18.0), Sense::hover());
+                ui.painter().rect_filled(bar, 2.0, accent);
+                ui.add_space(GAP_XS);
+                super::mark(ui, icon, accent);
+                ui.label(
+                    RichText::new(title)
+                        .size(FONT_H2 - 2.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                if !help.is_empty() {
+                    help_dot(ui, help);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button(RichText::new("⋯").color(MUTED), |ui| {
+                        if ui.add_enabled(i > 0, egui::Button::new("Выше")).clicked() {
+                            act = Some(parts::Change::Move { from: i, to: i - 1 });
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(i + 1 < n, egui::Button::new("Ниже"))
+                            .clicked()
+                        {
+                            act = Some(parts::Change::Move { from: i, to: i + 2 });
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button(RichText::new(removing).color(BAD)).clicked() {
+                            act = Some(parts::Change::Remove(part.clone()));
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_hover_text("Порядок и «убрать»");
+                });
+            });
+            ui.add_space(GAP_M);
+            add(ui)
         });
-    });
-    ui.add_space(GAP_M);
-    if blocks.is_empty() {
-        ui.label(
-            RichText::new(if kinds.is_empty() {
-                "Видов блоков пока нет: создай таблицу в папке data/bloki во вкладке «Данные» — \
-                 её столбцы станут полями блока."
-            } else {
-                "У персонажа нет блоков. «+ блок» добавит, например, характеристики."
-            })
-            .color(MUTED)
-            .size(FONT_BODY),
+    let r = &frame.response;
+    if let Some(from) = r.dnd_hover_payload::<usize>()
+        && *from != i
+    {
+        let top = r.rect.shrink2(vec2(GAP_L, 0.0));
+        ui.painter().hline(
+            top.x_range(),
+            r.rect.top() - GAP_S,
+            Stroke::new(LINE_FOCUS + 1.0, ACCENT),
         );
     }
-    for (bid, values) in blocks.iter_mut() {
-        let kind = kinds.iter().find(|(k, _)| *k == bid).map(|(_, t)| *t);
-        let accent = if kind.is_some() { KIND_SCRIPT } else { MUTED };
-        sheet_card(ui, accent, &title_of(bid), "", |ui| {
-            match kind {
-                Some(t) => {
-                    egui::Grid::new(Id::unique(("char-block", cid, bid.as_str())))
-                        .num_columns(2)
-                        .spacing(vec2(GAP_XL, GAP_M))
-                        .show(ui, |ui| {
-                            for col in &t.columns {
-                                if matches!(col.kind, reyvec_data::Kind::List(_)) {
-                                    continue;
-                                }
-                                let title = if col.title.is_empty() {
-                                    &col.id
-                                } else {
-                                    &col.title
-                                };
-                                ui.label(RichText::new(title).color(TEXT_DIM))
-                                    .on_hover_text(format!("{} · {}", col.id, col.kind.name()));
-                                changed |= value_cell(
-                                    ui,
-                                    data,
-                                    names,
-                                    col,
-                                    values,
-                                    Id::unique((
-                                        "char-block-f",
-                                        cid,
-                                        bid.as_str(),
-                                        col.id.as_str(),
-                                    )),
-                                    200.0,
-                                );
-                                ui.end_row();
+    if let Some(from) = r.dnd_release_payload::<usize>() {
+        act = Some(parts::Change::Move { from: *from, to: i });
+    }
+    (frame.inner, act)
+}
+
+/// Последняя карточка листа «+ Блок»: меню с поиском — разделы сюжета и игровые блоки
+/// из `data/bloki`, которых на листе ещё нет. На неё можно бросить карточку — в конец.
+fn add_card(
+    ui: &mut Ui,
+    cid: &str,
+    present: &[Part],
+    kinds: &Kinds<'_>,
+    change: &mut Option<parts::Change>,
+) {
+    let resp = Frame::NONE
+        .stroke(Stroke::new(LINE, BORDER))
+        .corner_radius(RADIUS_L)
+        .inner_margin(Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let menu =
+                    ui.menu_button(RichText::new("+ Блок").color(ACCENT).strong(), |ui| {
+                        ui.set_min_width(300.0);
+                        let id = Id::unique(("part-find", cid));
+                        let mut find: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+                        ui.add(
+                            TextEdit::singleline(&mut find)
+                                .hint_text("Найти блок…")
+                                .desired_width(f32::INFINITY),
+                        )
+                        .request_focus();
+                        ui.data_mut(|d| d.insert_temp(id, find.clone()));
+                        let q = find.trim().to_lowercase();
+                        let fits = |t: &str, a: &str| {
+                            q.is_empty()
+                                || t.to_lowercase().contains(&q)
+                                || a.to_lowercase().contains(&q)
+                        };
+                        ui.add_space(GAP_S);
+                        ui.label(RichText::new("СЮЖЕТ").size(FONT_SMALL).color(MUTED));
+                        for s in Section::ALL {
+                            if present.contains(&Part::Story(s)) || !fits(s.title(), s.about()) {
+                                continue;
                             }
-                        });
-                    for col in &t.columns {
-                        if let reyvec_data::Kind::List(inner) = &col.kind {
-                            ui.add_space(GAP_M);
+                            if menu_row(ui, s.icon(), s.accent(TEXT_DIM), s.title(), s.about()) {
+                                *change = Some(parts::Change::Add(Part::Story(s)));
+                                ui.close();
+                            }
+                        }
+                        ui.add_space(GAP_S);
+                        ui.label(
+                            RichText::new("ИГРОВЫЕ БЛОКИ (ДАННЫЕ)")
+                                .size(FONT_SMALL)
+                                .color(MUTED),
+                        );
+                        if kinds.is_empty() {
                             ui.label(
-                                RichText::new(if col.title.is_empty() {
-                                    &col.id
-                                } else {
-                                    &col.title
-                                })
-                                .color(TEXT_DIM),
-                            );
-                            changed |= list_editor(
-                                ui,
-                                data,
-                                names,
-                                inner,
-                                values,
-                                &col.id,
-                                Id::unique(("char-block-l", cid, bid.as_str(), col.id.as_str())),
+                                RichText::new(
+                                    "Видов пока нет: таблица в папке data/bloki во вкладке \
+                                 «Данные» станет блоком, её столбцы — его полями.",
+                                )
+                                .size(FONT_SMALL)
+                                .color(MUTED),
                             );
                         }
-                    }
-                }
-                None => {
-                    ui.label(
-                        RichText::new(format!(
-                            "Вида блока «{bid}» нет в data/bloki — игра этот блок не загружает."
-                        ))
-                        .color(MUTED),
-                    );
-                    for (k, v) in values.iter() {
-                        ui.label(
-                            RichText::new(format!("{k}: {v:?}"))
-                                .monospace()
-                                .color(MUTED)
-                                .size(FONT_SMALL),
-                        );
-                    }
-                }
-            }
-            ui.add_space(GAP_S);
-            code_chip(ui, &format!("npc.block(\"{cid}\", \"{bid}\")"));
-            if ui
-                .small_button(RichText::new("Убрать блок").color(BAD))
-                .clicked()
-            {
-                remove = Some(bid.clone());
-            }
+                        for (k, _) in kinds {
+                            let title = title_of(kinds, k);
+                            if present.contains(&Part::Block(k.clone())) || !fits(&title, k) {
+                                continue;
+                            }
+                            if menu_row(ui, "box", KIND_SCRIPT, &title, k) {
+                                *change = Some(parts::Change::Add(Part::Block(k.clone())));
+                                ui.close();
+                            }
+                        }
+                    });
+                menu.response
+                    .on_hover_text("Добавить на лист раздел сюжета или игровой блок");
+                ui.label(
+                    RichText::new("характер, портреты, отношения, характеристики…")
+                        .color(MUTED)
+                        .size(FONT_SMALL),
+                );
+            });
         });
-        ui.add_space(GAP_L);
+    let r = &resp.response;
+    if r.dnd_hover_payload::<usize>().is_some() {
+        ui.painter().hline(
+            r.rect.shrink2(vec2(GAP_L, 0.0)).x_range(),
+            r.rect.top() - GAP_S,
+            Stroke::new(LINE_FOCUS + 1.0, ACCENT),
+        );
     }
-    if !ui.ctx().will_discard() {
-        if let Some(k) = add {
-            blocks.insert(k, BTreeMap::new());
-            changed = true;
-        }
-        if let Some(k) = remove {
-            blocks.remove(&k);
-            changed = true;
-        }
+    if let Some(from) = r.dnd_release_payload::<usize>() {
+        *change = Some(parts::Change::Move {
+            from: *from,
+            to: present.len(),
+        });
     }
-    changed
+}
+
+/// Строка меню «+ Блок»: значок, название, пояснение серым. `true` — выбрали.
+fn menu_row(ui: &mut Ui, icon: &str, color: Color32, title: &str, about: &str) -> bool {
+    let r = ui
+        .horizontal(|ui| {
+            super::mark(ui, icon, color);
+            ui.label(RichText::new(title).color(TEXT));
+            ui.label(RichText::new(about).size(FONT_SMALL).color(MUTED));
+        })
+        .response;
+    let r = ui.interact(r.rect, Id::unique(("part-row", title)), Sense::click());
+    if r.hovered() {
+        ui.painter()
+            .rect_filled(r.rect.expand(2.0), RADIUS_S, HOVER.gamma_multiply(0.6));
+    }
+    r.clicked()
 }
 
 /// Первая фраза текста (до точки, «!» или «?»), не длиннее 120 знаков.
@@ -628,41 +833,6 @@ fn banner_background(rect: Rect, color: Color32) -> Shape {
         .collect();
     shapes.push(Shape::mesh(mesh));
     Shape::Vec(shapes)
-}
-
-/// Карточка листа: цветная метка, заголовок, «?» с пояснением, содержимое.
-fn sheet_card<R>(
-    ui: &mut Ui,
-    accent: Color32,
-    title: &str,
-    help: &str,
-    add: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    Frame::NONE
-        .fill(CARD)
-        .stroke(Stroke::new(LINE, BORDER))
-        .corner_radius(RADIUS_L)
-        .inner_margin(Margin::symmetric(16, 14))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (bar, _) = ui.allocate_exact_size(vec2(4.0, 18.0), Sense::hover());
-                ui.painter().rect_filled(bar, 2.0, accent);
-                ui.add_space(GAP_S);
-                ui.label(
-                    RichText::new(title)
-                        .size(FONT_H2 - 2.0)
-                        .strong()
-                        .color(TEXT),
-                );
-                if !help.is_empty() {
-                    help_dot(ui, help);
-                }
-            });
-            ui.add_space(GAP_M);
-            add(ui)
-        })
-        .inner
 }
 
 /// Кружок «?»: наведи — пояснение.

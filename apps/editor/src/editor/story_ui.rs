@@ -37,6 +37,7 @@ mod lens;
 mod machine;
 mod map;
 mod page;
+mod parts;
 mod place;
 mod places_map;
 pub(crate) mod portrait;
@@ -1435,6 +1436,7 @@ impl StoryUi {
                         day: Vec::new(),
                         chats: Vec::new(),
                         blocks: BTreeMap::new(),
+                        parts: Vec::new(),
                     },
                 );
                 s.files.insert(
@@ -1772,6 +1774,12 @@ impl StoryUi {
                         }
                     });
             });
+    }
+
+    /// Для снимка окна: нижняя панель свёрнута, лист во весь рост.
+    #[cfg(test)]
+    pub(crate) fn preview_sheet(&mut self) {
+        self.bottom_open = false;
     }
 
     /// Для снимка вида: проигрыватель справа, разговор дошёл до вариантов.
@@ -3477,6 +3485,50 @@ mod tests {
         frame(&mut ui);
         assert!(ui.ui_layer_rect().is_none());
         assert!(ui.ui_layer([1280.0, 720.0]).is_none());
+    }
+
+    /// Сю.34: новый персонаж — пустая страница; лист кузнеца собирается из его блоков;
+    /// добавленный пустой блок и порядок переживают запись в файл.
+    #[test]
+    fn character_sheet_is_built_from_blocks() {
+        let mut ui = StoryUi::default();
+        ui.story = Story::from_texts(reyvec_story::EXAMPLE).0;
+        let ctx = egui::Context::default();
+        let frame = |ui: &mut StoryUi| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| {
+                ui.draw(u);
+            });
+            out.textures_delta.clear();
+        };
+        ui.open(Item::Character("kuznec".into()), false);
+        frame(&mut ui);
+        ui.create(Folder::Characters);
+        frame(&mut ui);
+        let id = match ui.current() {
+            Some(Item::Character(id)) => id,
+            other => panic!("{other:?}"),
+        };
+        let c = ui.story.characters.get_mut(&id).unwrap();
+        assert!(parts::order(c, false).is_empty(), "пустая страница");
+        parts::apply(
+            c,
+            false,
+            parts::Change::Add(parts::Part::Story(parts::Section::Memory)),
+        );
+        parts::apply(
+            c,
+            false,
+            parts::Change::Add(parts::Part::Story(parts::Section::About)),
+        );
+        parts::apply(c, false, parts::Change::Move { from: 1, to: 0 });
+        let text = format::write(&*c);
+        let back: reyvec_story::Character = ron::from_str(&text).unwrap();
+        assert_eq!(back.parts, ["harakter", "pamyat"]);
+        frame(&mut ui);
     }
 
     #[test]

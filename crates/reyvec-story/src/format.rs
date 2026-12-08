@@ -148,6 +148,12 @@ pub struct Character {
     /// Какие поля бывают, описывает вид блока; здесь только заполненные.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blocks: BTreeMap<String, BTreeMap<String, reyvec_data::Value>>,
+    /// Какие блоки на листе персонажа и в каком порядке (Сю.34, только для редактора):
+    /// разделы сюжета (`harakter`, `rech`, `portrety`, `otnosheniya`, `rasporyadok`,
+    /// `razgovory`, `pamyat`) и виды блоков из `data/bloki`. Пусто — лист сам берёт
+    /// заполненное. Игра это поле не читает.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
 }
 
 /// Место (Сю.16): `story/places/<id>.ron`. Распорядок дня персонажей ссылается на место
