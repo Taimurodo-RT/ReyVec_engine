@@ -13,12 +13,18 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
+use egui::Vec2;
+
 use super::player::Player;
 use super::*;
 use crate::editor::convert::{self, Pcm};
 
 /// Картинку больше этой стороны уменьшаем: на экран всё равно больше не влезет.
 const MAX_SIDE: u32 = 2048;
+/// Большой снимок экрана `.rui` и сцены 2D — такой ширины (длинной стороны).
+const BIG_SIDE: usize = 2560;
+/// Во сколько раз можно приблизить картинку колесом.
+const MAX_ZOOM: f32 = 32.0;
 /// Рисунок SVG растеризуется в квадрат такой стороны.
 const SVG_SIDE: u32 = 1024;
 /// Сколько столбиков в волне звука.
@@ -33,6 +39,9 @@ pub(super) enum Want {
     Folder,
     /// Модель формы или сцена 3D: большая миниатюра (Э.3).
     Model,
+    /// Экран `.rui` и сцена 2D: свой большой снимок под просмотр, пока он готовится —
+    /// миниатюра.
+    Big,
     Picture,
     Svg,
     Sound,
@@ -45,14 +54,16 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
     if path.is_dir() {
         return Want::Folder;
     }
-    if kind == "модель формы" || kind == "сцена 2D" || kind == "сцена 3D" || kind == "3D-сетка"
-    {
+    if kind == "модель формы" || kind == "сцена 3D" || kind == "3D-сетка" {
         return Want::Model;
     }
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    if kind == "сцена 2D" || ext == "rui" {
+        return Want::Big;
+    }
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" => Want::Picture,
         "svg" => Want::Svg,
@@ -124,6 +135,14 @@ pub(super) fn load(path: &Path, want: Want) -> Loaded {
             let head: Vec<&str> = text.lines().take(TEXT_LINES).collect();
             Loaded::Text(head.join("\n"), total)
         }
+        Want::Big => match crate::editor::thumbs::big(path, BIG_SIDE) {
+            Some(Ok(f)) => Loaded::Picture(egui::ColorImage::from_rgba_unmultiplied(
+                [f.w, f.h],
+                &f.rgba,
+            )),
+            Some(Err(e)) => Loaded::Failed(e),
+            None => Loaded::Failed("снимка для этого файла нет".into()),
+        },
         Want::Folder | Want::Model | Want::Nothing => Loaded::Failed(String::new()),
     }
 }
@@ -177,6 +196,9 @@ pub(super) struct Look {
     /// Шрифты, уже отданные egui (по одному разу на файл).
     fonts: HashSet<PathBuf>,
     pub(super) player: Player,
+    /// Приближение и сдвиг картинки (колесо и перетаскивание); новый файл — с начала.
+    zoom: f32,
+    pan: Vec2,
 }
 
 /// `Body` без `Default` — обёртка, чтобы `Look` собирался через `Default`.
@@ -213,6 +235,8 @@ impl Look {
             return;
         }
         self.player.stop();
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
         let needs_read = !matches!(want, Want::Folder | Want::Model | Want::Nothing);
         let body = if needs_read {
             Body::Waiting
@@ -435,8 +459,22 @@ impl Explorer {
             }
             Want::Model => {
                 match self.thumbs.get(path, now, true) {
-                    Some(tex) => fit_texture(ui, area, tex, [1.0, 1.0], false),
+                    Some(tex) => self.look.zoomable(ui, area, tex, [1.0, 1.0], false),
                     None => centered_note(ui, "Снимок модели готовится…"),
+                }
+                return;
+            }
+            Want::Big
+                if self
+                    .look
+                    .shown
+                    .as_ref()
+                    .is_some_and(|(_, _, b)| matches!(b.0, Body::Waiting)) =>
+            {
+                // Пока большой снимок готовится — миниатюра.
+                match self.thumbs.get(path, now, true) {
+                    Some(tex) => fit_texture(ui, area, tex, [1.0, 1.0], false),
+                    None => centered_note(ui, "Снимок готовится…"),
                 }
                 return;
             }
@@ -465,7 +503,9 @@ impl Explorer {
             Body::Picture(tex) => {
                 let s = tex.size();
                 let checker = want == Want::Picture;
-                fit_texture(ui, area, tex.id(), [s[0] as f32, s[1] as f32], checker);
+                let id = tex.id();
+                self.look
+                    .zoomable(ui, area, id, [s[0] as f32, s[1] as f32], checker);
             }
             Body::Font(family, lines) => {
                 let family = egui::FontFamily::Name(family.clone().into());
@@ -606,13 +646,77 @@ fn centered_note(ui: &mut Ui, text: &str) {
 }
 
 /// Картинка, вписанная в область с сохранением пропорций; под прозрачным — шашечки.
+impl Look {
+    /// Картинка с приближением: колесо приближает к курсору, перетаскивание двигает,
+    /// двойной щелчок возвращает целиком.
+    fn zoomable(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        tex: egui::TextureId,
+        size: [f32; 2],
+        checker: bool,
+    ) {
+        let r = ui.allocate_rect(area, Sense::click_and_drag());
+        if r.double_clicked() {
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+        if r.dragged() {
+            self.pan += r.drag_delta();
+        }
+        if let Some(at) = r.hover_pos() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                let z = (self.zoom * (scroll * 0.004).exp()).clamp(1.0, MAX_ZOOM);
+                // Точка под курсором остаётся на месте.
+                let mid = area.center() + self.pan;
+                self.pan += (at - mid) * (1.0 - z / self.zoom);
+                self.zoom = z;
+            }
+        }
+        if self.zoom <= 1.0 {
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+        draw_texture(ui, area, tex, size, checker, self.zoom, self.pan);
+        let hint = if self.zoom > 1.0 {
+            format!("×{:.1} · двойной щелчок — целиком", self.zoom)
+        } else {
+            "колесо — приблизить, мышью — двигать".to_string()
+        };
+        {
+            ui.painter().text(
+                area.right_bottom() - vec2(GAP_S, GAP_S),
+                Align2::RIGHT_BOTTOM,
+                hint,
+                egui::FontId::proportional(FONT_SMALL),
+                MUTED,
+            );
+        }
+    }
+}
+
 fn fit_texture(ui: &mut Ui, area: Rect, tex: egui::TextureId, size: [f32; 2], checker: bool) {
+    ui.allocate_rect(area, Sense::hover());
+    draw_texture(ui, area, tex, size, checker, 1.0, Vec2::ZERO);
+}
+
+/// Нарисовать картинку вписанной в `area`, приближенной в `zoom` раз и сдвинутой на `pan`.
+fn draw_texture(
+    ui: &mut Ui,
+    area: Rect,
+    tex: egui::TextureId,
+    size: [f32; 2],
+    checker: bool,
+    zoom: f32,
+    pan: Vec2,
+) {
     let (w, h) = (size[0].max(1.0), size[1].max(1.0));
     let k = (area.width() / w).min(area.height() / h);
     // Мелкую картинку увеличиваем не больше чем в 8 раз.
-    let k = k.min(8.0);
-    let r = Rect::from_center_size(area.center(), vec2(w * k, h * k));
-    ui.allocate_rect(area, Sense::hover());
+    let k = k.min(8.0) * zoom;
+    let r = Rect::from_center_size(area.center() + pan, vec2(w * k, h * k));
     let p = ui.painter_at(area);
     if checker {
         let cell = 12.0;
@@ -672,6 +776,32 @@ mod tests {
         assert_eq!(k("door.luau"), Want::Text);
         assert_eq!(k("a.bin"), Want::Nothing);
         assert_eq!(want(Path::new("x.shape.ron"), "модель формы"), Want::Model);
+        assert_eq!(k("menu.rui"), Want::Big);
+        assert_eq!(want(Path::new("room.rscene"), "сцена 2D"), Want::Big);
+    }
+
+    /// Экран и сцена 2D в просмотре — свой большой снимок, а не растянутая миниатюра:
+    /// экран 16:9 без полос, сцена целиком по своим пропорциям.
+    #[test]
+    fn screens_and_2d_scenes_get_a_big_picture() {
+        let r = repo();
+        let Loaded::Picture(img) = load(&r.join("ui/demo.rui"), Want::Big) else {
+            panic!("экран");
+        };
+        assert_eq!(img.size, [BIG_SIDE, BIG_SIDE * 9 / 16]);
+        let Loaded::Picture(img) = load(&r.join("scenes/earth-hills.rscene"), Want::Big) else {
+            panic!("сцена");
+        };
+        let long = img.size[0].max(img.size[1]);
+        assert!(
+            long == BIG_SIDE && img.size[0] > img.size[1],
+            "{:?}",
+            img.size
+        );
+        assert!(matches!(
+            load(&r.join("CLAUDE.md"), Want::Big),
+            Loaded::Failed(_)
+        ));
     }
 
     #[test]

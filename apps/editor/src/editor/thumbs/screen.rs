@@ -18,6 +18,25 @@ const SUB: usize = 2;
 
 /// Снять миниатюру экрана `.rui`.
 pub(crate) fn screen(path: &Path) -> Result<Picture, String> {
+    Ok(laid(path, SIZE as usize * SUB)?.picture())
+}
+
+/// Большой снимок экрана для просмотра: 16:9 шириной `w`, без полей, одна проба на точку.
+pub(crate) fn screen_big(path: &Path, w: usize) -> Result<super::Frame, String> {
+    let c = laid(path, w)?;
+    let rgba =
+        c.px.iter()
+            .flat_map(|v| [to_srgb8(v[0]), to_srgb8(v[1]), to_srgb8(v[2]), 255])
+            .collect();
+    Ok(super::Frame {
+        w: c.w,
+        h: c.h,
+        rgba,
+    })
+}
+
+/// Разложить экран под окно 1920×1080 и закрасить в холст шириной `w`.
+fn laid(path: &Path, w: usize) -> Result<Canvas, String> {
     let dir = path.parent().ok_or("нет папки")?;
     let name = path.file_name().ok_or("нет имени")?.to_string_lossy();
     // Слова — на главном языке проекта, как во вкладке «Интерфейс».
@@ -34,8 +53,12 @@ pub(crate) fn screen(path: &Path) -> Result<Picture, String> {
     let mut s = UiScreen::load_before(dir, &name, None, before).map_err(|e| e.to_string())?;
     let (draw, atlas) = s.draw_with_atlas(VIEW);
     let (aw, ah) = atlas.size();
-    let canvas = Canvas::paint(draw, atlas.pixels(), [aw as usize, ah as usize]);
-    Ok(canvas.picture())
+    Ok(Canvas::paint(
+        draw,
+        atlas.pixels(),
+        [aw as usize, ah as usize],
+        w,
+    ))
 }
 
 /// Холст с пробами: экран 16:9 по ширине квадрата, сверху и снизу поля.
@@ -48,8 +71,7 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn paint(draw: &UiDraw, atlas: &[u8], asize: [usize; 2]) -> Self {
-        let w = SIZE as usize * SUB;
+    fn paint(draw: &UiDraw, atlas: &[u8], asize: [usize; 2], w: usize) -> Self {
         let h = (w as f32 * VIEW[1] / VIEW[0]).round() as usize;
         let mut c = Canvas {
             w,

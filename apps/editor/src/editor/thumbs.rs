@@ -28,7 +28,7 @@ pub(crate) use media::font_sample;
 pub(crate) use media::has_media_thumb;
 
 /// Сторона миниатюры, пикселей.
-pub(crate) const SIZE: u32 = 256;
+pub(crate) const SIZE: u32 = 512;
 /// Скрытая папка миниатюр в проекте.
 const DIR: &str = ".thumbs";
 /// Как часто для видимого файла проверять, не сохранили ли его, секунд.
@@ -37,6 +37,29 @@ const CHECK_S: f64 = 2.0;
 const STEPS: usize = 160;
 
 /// Картинка миниатюры: пиксели RGBA подряд.
+/// Большой снимок для просмотра (не квадрат, на диск не пишется): sRGB с прозрачностью.
+#[derive(Clone, Debug)]
+pub(crate) struct Frame {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// Большой снимок файла для просмотра по пробелу: экран `.rui` 16:9 шириной `long`,
+/// сцена 2D целиком длинной стороной `long`. Для других файлов — `None`.
+pub(crate) fn big(path: &Path, long: usize) -> Option<Result<Frame, String>> {
+    if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("rui"))
+    {
+        return Some(screen::screen_big(path, long));
+    }
+    if std::fs::read_to_string(path).is_ok_and(|t| t.contains("\"reyvec-scene\"")) {
+        return Some(flat::scene_2d_big(path, long));
+    }
+    None
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Picture {
     pub size: u32,
@@ -232,7 +255,12 @@ pub(crate) fn render(path: &Path) -> Result<(Picture, Vec<PathBuf>), String> {
     let mut rgba = vec![0u8; n * n * 4];
     // Четыре луча на точку: края без лесенки.
     let offsets = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
-    for y in 0..n {
+    // Строки делятся между ядрами: снимок 512 точек не дольше прежнего 256.
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 16);
+    let rows = n.div_ceil(threads);
+    let shade_row = |y: usize, row: &mut [u8]| {
         for x in 0..n {
             let mut sum = Vec3::ZERO;
             let mut cover = 0.0;
@@ -272,11 +300,21 @@ pub(crate) fn render(path: &Path) -> Result<(Picture, Vec<PathBuf>), String> {
             }
             let c = sum / cover;
             let a = cover / offsets.len() as f32;
-            let i = (y * n + x) * 4;
+            let i = x * 4;
             let srgb = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-            rgba[i..i + 4].copy_from_slice(&[srgb(c.x), srgb(c.y), srgb(c.z), (a * 255.0) as u8]);
+            row[i..i + 4].copy_from_slice(&[srgb(c.x), srgb(c.y), srgb(c.z), (a * 255.0) as u8]);
         }
-    }
+    };
+    std::thread::scope(|scope| {
+        for (k, chunk) in rgba.chunks_mut(rows * n * 4).enumerate() {
+            let shade_row = &shade_row;
+            scope.spawn(move || {
+                for (j, row) in chunk.chunks_mut(n * 4).enumerate() {
+                    shade_row(k * rows + j, row);
+                }
+            });
+        }
+    });
     let mut deps = deps;
     deps.retain(|d| d != path);
     Ok((Picture { size: SIZE, rgba }, deps))
@@ -581,6 +619,12 @@ mod tests {
             let (pic, deps) = render(&p.join(file)).unwrap();
             println!("{name}: {:?}", started.elapsed());
             save(&out.join(format!("thumb-{name}.png")), &pic, &deps).unwrap();
+            if let Some(Ok(f)) = big(&p.join(file), 2560) {
+                image::RgbaImage::from_raw(f.w as u32, f.h as u32, f.rgba)
+                    .unwrap()
+                    .save(out.join(format!("big-{name}.png")))
+                    .unwrap();
+            }
         }
     }
 
