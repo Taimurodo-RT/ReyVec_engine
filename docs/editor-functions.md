@@ -190,6 +190,7 @@
 | «Поведения»: «+» создаёт поведение из образца, «Где используется» называет предметы (ЛК.5а) | `new_behaviour_from_the_library`, `holders_are_named_by_scene` |
 | «Поведения»: файлы вкладками, справочник под кодом — перетащить или дважды щёлкнуть (ЛК.5б) | `behaviour_files_open_as_tabs`, `book_words_are_inserted_and_dropped`, `snippets_put_caret_inside_brackets` |
 | «Поведения»: вид «Кратко» — обработчики и шаги словами (ЛК.6) | `trap_reads_as_steps`, `else_and_loops_and_own_functions`, `brief_view_follows_text` |
+| «Журнал игры»: сигналы за игру, поиск, переход к предмету (ЛК.7) | `feed_keeps_new_and_restarts`, `line_reads_as_sentence` |
 | Деталь «Выход на уровень»: уровень и точка списками, провод «перейти» (Пр.2) | `exit_to_another_level_is_set_with_the_mouse`, `fresh_pieces_parse_in_scene_file` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |

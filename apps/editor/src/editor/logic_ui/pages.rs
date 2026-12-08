@@ -305,28 +305,6 @@ pub(crate) fn library(
         });
 }
 
-/// Страница «Журнал игры»: что в ней будет.
-pub(crate) fn journal(ui: &mut Ui) {
-    ui.add_space(GAP_XL);
-    ui.label(RichText::new("Журнал игры").size(FONT_TITLE).color(TEXT));
-    ui.add_space(GAP_M);
-    ui.label(
-        RichText::new(
-            "Здесь будет видно, что происходило во время игры или «Симуляции»: какие сигналы \
-             послали предметы, какие провода сработали, какие значения были у me в каждом \
-             поведении — с перемоткой по времени. Щелчок по строке — к предмету на странице \
-             «Уровень» или к строке кода.",
-        )
-        .color(TEXT_DIM),
-    );
-    ui.add_space(GAP_M);
-    ui.label(
-        RichText::new("Появится в следующих шагах «Логики» (ЛК.7).")
-            .small()
-            .color(MUTED),
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
