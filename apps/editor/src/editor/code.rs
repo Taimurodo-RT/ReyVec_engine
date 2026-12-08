@@ -17,6 +17,7 @@ use egui::{
 };
 
 use super::code_book::{self, Snippet};
+use super::luau_brief::{self, StepKind};
 use super::luau_check;
 use super::luau_help;
 use super::luau_text::{self, Problem, Tok, Warning};
@@ -131,6 +132,10 @@ pub(crate) struct CodeEditor {
     book_find: String,
     /// Слово справочника, которое вставить у курсора (двойной щелчок).
     book_insert: Option<Snippet>,
+    /// Вид «Кратко» вместо кода (ЛК.6).
+    pub(crate) brief: bool,
+    /// Блоки «Кратко» и текст, по которому они собраны.
+    brief_cache: Option<(String, Vec<luau_brief::Block>)>,
     out: Vec<CodeOut>,
     /// Файл поменяли не отсюда (другая вкладка, другая программа).
     disk: super::disk_watch::DiskWatch,
@@ -168,6 +173,8 @@ impl CodeEditor {
             at: (1, 1),
             book_find: String::new(),
             book_insert: None,
+            brief: false,
+            brief_cache: None,
             out: Vec::new(),
             disk: Default::default(),
         })
@@ -380,7 +387,13 @@ impl CodeEditor {
             });
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
-            .show(ui, |ui| self.code(ui));
+            .show(ui, |ui| {
+                if self.brief {
+                    self.brief_view(ui);
+                } else {
+                    self.code(ui);
+                }
+            });
         self.close_dialog(&ctx);
         std::mem::take(&mut self.out)
     }
@@ -404,6 +417,25 @@ impl CodeEditor {
             ui.label(RichText::new("скрипт Luau").color(KIND_SCRIPT));
             if self.dirty() {
                 ui.label(RichText::new("●  не сохранён").small().color(ACCENT));
+            }
+            ui.add_space(GAP_L);
+            // Код или «Кратко» (ЛК.6): то же поведение словами, только читать.
+            for (brief, text, hint) in [
+                (false, "Код", "Править текст скрипта"),
+                (
+                    true,
+                    "Кратко",
+                    "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — к \
+                     его строке в коде",
+                ),
+            ] {
+                if ui
+                    .add(egui::Button::selectable(self.brief == brief, text))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.brief = brief;
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP_M;
@@ -590,6 +622,122 @@ impl CodeEditor {
             if let Some(h) = holders {
                 ui.label(RichText::new(format!("    у: {h}")).small().color(TEXT_DIM));
             }
+        }
+    }
+
+    /// «Кратко» (ЛК.6): настройки, сигналы и обработчики карточками, шаги словами.
+    /// Щелчок по шагу или заголовку — к строке в коде.
+    fn brief_view(&mut self, ui: &mut Ui) {
+        if self
+            .brief_cache
+            .as_ref()
+            .is_none_or(|(t, _)| *t != self.text)
+        {
+            self.brief_cache = Some((self.text.clone(), luau_brief::brief(&self.text)));
+        }
+        let blocks = self
+            .brief_cache
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_default();
+        let mut go = None;
+        egui::ScrollArea::vertical()
+            .id_salt("code-brief")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.add_space(GAP_XL);
+                let card = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(GAP_XL);
+                        Frame::NONE
+                            .fill(PANEL)
+                            .stroke(Stroke::new(LINE, BORDER))
+                            .corner_radius(RADIUS_S)
+                            .inner_margin(PAD_CARD)
+                            .show(ui, |ui| {
+                                ui.set_width((ui.available_width() - GAP_XL).clamp(200.0, 760.0));
+                                ui.vertical(|ui| add(ui));
+                            });
+                    });
+                    ui.add_space(GAP_L);
+                };
+                if !self.declared.params.is_empty() || !self.declared.emits.is_empty() {
+                    let params = self.declared.params.clone();
+                    let emits = self.declared.emits.clone();
+                    card(ui, &mut |ui| {
+                        if !params.is_empty() {
+                            ui.label(RichText::new("Настройки").color(TEXT).strong());
+                            for p in &params {
+                                let title = if p.title.is_empty() {
+                                    &p.name
+                                } else {
+                                    &p.title
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{title} = {}   ({})",
+                                        p.default,
+                                        kind_word(p.kind)
+                                    ))
+                                    .color(SELECT),
+                                );
+                            }
+                        }
+                        if !emits.is_empty() {
+                            ui.add_space(GAP_S);
+                            ui.label(RichText::new("Шлёт сигналы").color(TEXT).strong());
+                            ui.label(RichText::new(emits.join(", ")).color(KIND_SCRIPT));
+                        }
+                    });
+                }
+                if blocks.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(GAP_XL);
+                        ui.label(
+                            RichText::new("В файле нет функций — смотрите «Код»").color(MUTED),
+                        );
+                    });
+                }
+                for b in &blocks {
+                    card(ui, &mut |ui| {
+                        let head = ui.add(
+                            egui::Label::new(
+                                RichText::new(&b.title)
+                                    .size(FONT_HEADING)
+                                    .color(if b.engine { KIND_SCRIPT } else { TEXT }),
+                            )
+                            .sense(Sense::click()),
+                        );
+                        if head.on_hover_text(&b.code).clicked() {
+                            go = Some(b.line);
+                        }
+                        if b.steps.is_empty() {
+                            ui.label(RichText::new("ничего не делает").small().color(MUTED));
+                        }
+                        for st in &b.steps {
+                            ui.horizontal(|ui| {
+                                ui.add_space(GAP_XL * st.depth as f32);
+                                let color = match st.kind {
+                                    StepKind::Engine => SELECT,
+                                    StepKind::Branch => ACCENT,
+                                    StepKind::Set => TEXT,
+                                    StepKind::Plain => TEXT_DIM,
+                                };
+                                let r = ui.add(
+                                    egui::Label::new(RichText::new(&st.text).color(color))
+                                        .sense(Sense::click()),
+                                );
+                                if r.on_hover_text(format!("Строка {}", st.line)).clicked() {
+                                    go = Some(st.line);
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+        if let Some(line) = go {
+            self.brief = false;
+            self.go_line(line);
         }
     }
 
@@ -1407,6 +1555,18 @@ fn line_note(p: &Problem) -> String {
     }
 }
 
+/// Вид настройки поведения по-русски.
+fn kind_word(kind: &str) -> &'static str {
+    match kind {
+        "seconds" => "секунды",
+        "number" => "число",
+        "flag" => "да/нет",
+        "thing" => "предмет",
+        "sound" => "звук",
+        _ => "текст",
+    }
+}
+
 /// Карточка под курсором: `scene.open(name, fast?)`, набираемый аргумент выделен (ЛБ.4).
 fn call_card(ui: &Ui, call: &luau_help::Call, at: egui::Pos2) {
     egui::Area::new(egui::Id::unique("code-call"))
@@ -1630,6 +1790,24 @@ mod tests {
         assert_ne!(ed.text, first, "слово брошено в код");
         assert!(ed.text.contains("me.x"), "{}", ed.text);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ЛК.6: «Кратко» собирается по тексту и пересобирается после правки.
+    #[test]
+    fn brief_view_follows_text() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let ctx = ctx();
+        let mut ed = CodeEditor::open(&root.join("scenes/scripts/trap.luau"), None).unwrap();
+        ed.brief = true;
+        let mut t = 0.0;
+        frame(&ctx, &mut ed, &mut t, vec![]);
+        let n = |ed: &CodeEditor| ed.brief_cache.as_ref().map(|(_, b)| b.len());
+        assert_eq!(n(&ed), Some(2));
+        ed.text
+            .push_str("\nfunction on_signal(me, name)\n    wait(1)\nend\n");
+        frame(&ctx, &mut ed, &mut t, vec![]);
+        assert_eq!(n(&ed), Some(3));
+        assert!(ed.brief, "«Кратко» не выключается само");
     }
 
     /// Скрипт поменяли в другом месте: без своих правок он подхватывается, со своими —

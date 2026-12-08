@@ -42,6 +42,7 @@ mod labels;
 mod layout;
 mod link;
 mod logic_ui;
+mod luau_brief;
 mod luau_check;
 mod luau_help;
 mod luau_text;
