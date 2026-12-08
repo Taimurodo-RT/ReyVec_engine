@@ -5,9 +5,19 @@
 //! что спрятано, свойства предметов, враги и тела физики. Сам мир строится из файла
 //! сцены как обычно, а сохранение кладётся поверх.
 //!
-//! Предмет узнаётся по номеру сборки ([`SaveId`]) и имени: мир из того же файла сцены
-//! собирается в том же порядке. Если имя под номером другое — файл сцены с тех пор
-//! поменяли, и сохранение не подходит (ошибка, мир не тронут).
+//! Предмет узнаётся по ключу ([`SaveKey`], Сб.1): постоянный номер из файла (`id`,
+//! его пишет редактор) или путь имён от корня (`сцена/комната/ящик`), одинаковые имена
+//! рядом различаются по порядку (`~2`, `~3`). Поэтому сохранение переживает правку
+//! уровня: предмет, которого больше нет, пропускается с заметкой; новый предмет
+//! берётся из файла; остальное загружается. Тела физики и герои узнаются по ключу своего
+//! предмета.
+//!
+//! Версии (Сб.2): [`SAVE_VERSION`] — текущая, читаются все с [`SAVE_OLDEST`]. Старое
+//! сохранение сначала поднимается до текущей версии шаг за шагом ([`SceneWorld::upgrade`]),
+//! потом кладётся как обычно. Версия 1 узнавала предметы по номеру сборки
+//! ([`SaveId`]) и имени, поэтому её можно поднять, только если файл сцены с тех пор
+//! не менялся (как и раньше). Сохранения прошлых версий лежат в `tests/saves/` и
+//! загружаются тестом.
 
 use std::collections::BTreeMap;
 
@@ -25,9 +35,60 @@ use reyvec_script::lock_story;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SaveId(pub u32);
 
+/// Постоянный номер предмета из файла сцены (`id`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileId(pub(super) u64);
+
+/// Ключ предмета в сохранении (Сб.1): `#номер` из файла или путь имён.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SaveKey(pub String);
+
 /// Что пишет файл сохранения.
 pub const SAVE_FORMAT: &str = "reyvec-save";
-pub const SAVE_VERSION: u32 = 1;
+/// Версия, которую пишет движок. 2 — ключи предметов (Сб.1).
+pub const SAVE_VERSION: u32 = 2;
+/// Самая старая версия, которую движок ещё читает.
+pub const SAVE_OLDEST: u32 = 1;
+
+/// Предмет для раздачи ключей: порядок сборки, сущность, имя, родитель, номер из файла.
+type KeySource = (u32, Entity, String, Option<Entity>, Option<u64>);
+
+/// Ключи сохранения всем предметам мира (после сборки): по порядку сборки, родитель
+/// раньше детей.
+pub(super) fn assign_keys(w: &mut World) {
+    let mut q = w.query::<(Entity, &SaveId, &Name, Option<&ChildOf>, Option<&FileId>)>();
+    let mut list: Vec<KeySource> = q
+        .iter(w)
+        .map(|(e, id, n, parent, file)| {
+            (
+                id.0,
+                e,
+                n.as_str().to_owned(),
+                parent.map(ChildOf::parent),
+                file.map(|f| f.0),
+            )
+        })
+        .collect();
+    list.sort_by_key(|x| x.0);
+    let mut keys: std::collections::HashMap<Entity, String> = Default::default();
+    let mut used: BTreeMap<String, u32> = BTreeMap::new();
+    let mut out = Vec::with_capacity(list.len());
+    for (_, e, name, parent, file) in list {
+        let base = match (file, parent.and_then(|p| keys.get(&p))) {
+            (Some(id), _) => format!("#{id}"),
+            (None, Some(pk)) => format!("{pk}/{name}"),
+            (None, None) => name,
+        };
+        let n = used.entry(base.clone()).or_insert(0);
+        *n += 1;
+        let key = if *n == 1 { base } else { format!("{base}~{n}") };
+        keys.insert(e, key.clone());
+        out.push((e, key));
+    }
+    for (e, key) in out {
+        w.entity_mut(e).insert(SaveKey(key));
+    }
+}
 
 /// Состояние мира сцены для файла сохранения.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +144,9 @@ fn from_hex(text: &str) -> Result<Vec<u8>, String> {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeroState {
+    /// Ключ предмета героя (Сб.1); в версии 1 его нет, герои шли по порядку.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     pub at: [f64; 2],
     pub vel: [f64; 2],
     pub facing: f64,
@@ -96,6 +160,10 @@ pub struct HeroState {
 /// Предмет: номер сборки, имя и что у него есть из меняющегося.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ItemState {
+    /// Ключ предмета (Сб.1); в версии 1 его нет.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// Номер сборки: нужен только для сохранений версии 1.
     pub id: u32,
     pub name: String,
     #[serde(default)]
@@ -139,6 +207,9 @@ pub struct ItemState {
 /// Тело физики по порядку тел предметов: место, поворот (градусы), скорость.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BodyState {
+    /// Ключ предмета тела (Сб.1); в версии 1 его нет, тела шли по порядку `index`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     pub index: usize,
     pub at: [f64; 2],
     pub angle: f64,
@@ -163,9 +234,15 @@ impl SaveState {
         if s.format != SAVE_FORMAT {
             return Err(format!("format «{}», а нужно «{SAVE_FORMAT}»", s.format));
         }
-        if s.version != SAVE_VERSION {
+        if s.version > SAVE_VERSION {
             return Err(format!(
-                "version {} — эта версия понимает только {SAVE_VERSION}",
+                "version {} — сохранение из более новой версии движка, эта понимает {SAVE_OLDEST}–{SAVE_VERSION}",
+                s.version
+            ));
+        }
+        if s.version < SAVE_OLDEST {
+            return Err(format!(
+                "version {} — такие старые сохранения уже не читаются (самое старое — {SAVE_OLDEST})",
                 s.version
             ));
         }
@@ -177,11 +254,12 @@ impl SceneWorld {
     /// Состояние мира сейчас.
     pub fn save(&mut self) -> SaveState {
         let w = &mut self.world;
-        let mut q = w.query::<(Entity, &Player)>();
+        let mut q = w.query::<(Entity, &Player, Option<&SaveKey>)>();
         let mut heroes: Vec<(_, HeroState)> = q
             .iter(w)
-            .map(|(e, p)| {
+            .map(|(e, p, key)| {
                 let h = HeroState {
+                    key: key.map(|k| k.0.clone()).unwrap_or_default(),
                     at: p.body.pos,
                     vel: p.body.vel,
                     facing: p.body.facing,
@@ -195,12 +273,12 @@ impl SceneWorld {
         heroes.sort_by_key(|(i, _)| *i);
         let heroes = heroes.into_iter().map(|(_, h)| h).collect();
         let mut items = Vec::new();
-        let mut q = w.query::<(Entity, &SaveId, &Name)>();
-        let list: Vec<(Entity, u32, String)> = q
+        let mut q = w.query::<(Entity, &SaveId, &Name, &SaveKey)>();
+        let list: Vec<(Entity, u32, String, String)> = q
             .iter(w)
-            .map(|(e, id, n)| (e, id.0, n.as_str().to_owned()))
+            .map(|(e, id, n, k)| (e, id.0, n.as_str().to_owned(), k.0.clone()))
             .collect();
-        for (e, id, name) in list {
+        for (e, id, name, key) in list {
             let moves = w.get::<Door>(e).is_some()
                 || w.get::<Mover>(e).is_some()
                 || w.get::<Button>(e).is_some();
@@ -224,6 +302,7 @@ impl SceneWorld {
                 })
                 .unwrap_or_default();
             let item = ItemState {
+                key,
                 id,
                 name,
                 hidden: w.get::<Hidden>(e).is_some(),
@@ -264,6 +343,7 @@ impl SceneWorld {
             }
         }
         items.sort_by_key(|i| i.id);
+        let body_keys = body_keys(w);
         let res = w.resource::<PhysicsRes>();
         let bodies = res
             .bodies
@@ -272,6 +352,11 @@ impl SceneWorld {
             .filter_map(|(index, &b)| {
                 let (at, angle) = res.physics.pose(b)?;
                 Some(BodyState {
+                    key: body_keys
+                        .iter()
+                        .find(|(_, id)| *id == b)
+                        .map(|(k, _)| k.clone())
+                        .unwrap_or_default(),
                     index,
                     at,
                     angle,
@@ -316,39 +401,112 @@ impl SceneWorld {
         }
     }
 
-    /// Кладёт сохранение поверх мира. Ошибка — сохранение от другого файла сцены (мир
-    /// тогда не тронут).
-    pub fn load(&mut self, s: &SaveState) -> Result<(), String> {
+    /// Поднимает сохранение старой версии до [`SAVE_VERSION`] (Сб.2), шаг за шагом.
+    /// Сохранение текущей версии возвращается как есть.
+    pub fn upgrade(&mut self, s: &SaveState) -> Result<SaveState, String> {
+        let mut s = s.clone();
+        if s.version < 2 {
+            self.upgrade_1_to_2(&mut s)?;
+        }
+        Ok(s)
+    }
+
+    /// 1 → 2: ключи предметов. Версия 1 узнавала предметы по номеру сборки и имени,
+    /// тела — по порядку, героев — по порядку; ключи берутся из этого же мира, поэтому
+    /// файл сцены не должен был поменяться (как и раньше в версии 1).
+    fn upgrade_1_to_2(&mut self, s: &mut SaveState) -> Result<(), String> {
         let w = &mut self.world;
-        let mut q = w.query::<(Entity, &SaveId, &Name)>();
-        let by_id: BTreeMap<u32, (Entity, String)> = q
+        let mut q = w.query::<(&SaveId, &Name, &SaveKey)>();
+        let by_id: BTreeMap<u32, (String, String)> = q
             .iter(w)
-            .map(|(e, id, n)| (id.0, (e, n.as_str().to_owned())))
+            .map(|(id, n, k)| (id.0, (n.as_str().to_owned(), k.0.clone())))
             .collect();
-        for i in &s.items {
+        for i in &mut s.items {
             match by_id.get(&i.id) {
-                Some((_, n)) if *n == i.name => {}
+                Some((n, key)) if *n == i.name => i.key = key.clone(),
                 _ => {
                     return Err(format!(
-                        "в сцене нет предмета «{}» на его месте — файл сцены поменялся после сохранения",
+                        "в сцене нет предмета «{}» на его месте — файл сцены поменялся после сохранения (сохранение версии 1)",
                         i.name
                     ));
                 }
             }
         }
-        let bodies = w.resource::<PhysicsRes>().bodies.len();
-        if let Some(b) = s.bodies.iter().find(|b| b.index >= bodies) {
+        let keys = body_keys(w);
+        let bodies = w.resource::<PhysicsRes>().bodies.clone();
+        for b in &mut s.bodies {
+            let Some(id) = bodies.get(b.index) else {
+                return Err(format!(
+                    "тела {} в сцене нет — файл сцены поменялся после сохранения (сохранение версии 1)",
+                    b.index + 1
+                ));
+            };
+            b.key = keys
+                .iter()
+                .find(|(_, k)| k == id)
+                .map(|(key, _)| key.clone())
+                .unwrap_or_default();
+        }
+        // Прежнее сохранение с одним героем — он первый и управляемый.
+        if s.heroes.is_empty()
+            && let Some(h) = s.hero.take()
+        {
+            s.heroes.push(HeroState {
+                controlled: true,
+                ..h
+            });
+        }
+        let mut q = w.query::<(Entity, &Player, &SaveKey)>();
+        let mut now: Vec<(Entity, String)> = q.iter(w).map(|(e, _, k)| (e, k.0.clone())).collect();
+        now.sort_by_key(|(e, _)| e.index());
+        if !s.heroes.is_empty() && s.heroes.len() != now.len() {
             return Err(format!(
-                "тела {} в сцене нет — файл сцены поменялся после сохранения",
-                b.index + 1
+                "героев в сохранении {}, а в сцене {} — файл сцены поменялся после сохранения (сохранение версии 1)",
+                s.heroes.len(),
+                now.len()
             ));
         }
-        let heroes_now = w.query::<&Player>().iter(w).count();
-        if !s.heroes.is_empty() && s.heroes.len() != heroes_now {
+        for (h, (_, key)) in s.heroes.iter_mut().zip(&now) {
+            h.key = key.clone();
+        }
+        s.version = 2;
+        Ok(())
+    }
+
+    /// Кладёт сохранение поверх мира (Сб.1): предметы, тела и герои — по ключам.
+    /// Чего в сцене больше нет, пропускается; ответ — заметки о пропущенном. Ошибка —
+    /// сохранение от другой сцены или сломано (мир тогда не тронут).
+    pub fn load(&mut self, s: &SaveState) -> Result<Vec<String>, String> {
+        let s = self.upgrade(s)?;
+        let w = &mut self.world;
+        let mut notes = Vec::new();
+        let mut q = w.query::<(Entity, &SaveKey)>();
+        let by_key: BTreeMap<String, Entity> = q.iter(w).map(|(e, k)| (k.0.clone(), e)).collect();
+        let mut saved: std::collections::HashMap<Entity, &ItemState> = Default::default();
+        for i in &s.items {
+            match by_key.get(&i.key) {
+                Some(&e) => {
+                    saved.insert(e, i);
+                }
+                None => notes.push(format!("предмета «{}» в сцене больше нет", i.name)),
+            }
+        }
+        // Правка уровня убирает или переименовывает немногое; если не нашлась
+        // даже половина сохранённых предметов, это сохранение другой сцены.
+        if !s.items.is_empty() && saved.len() * 2 < s.items.len() {
             return Err(format!(
-                "героев в сохранении {}, а в сцене {heroes_now} — файл сцены поменялся после сохранения",
-                s.heroes.len()
+                "это сохранение другой сцены: из {} его предметов в ней нашлось {}",
+                s.items.len(),
+                saved.len()
             ));
+        }
+        let keys = body_keys(w);
+        let mut bodies = Vec::with_capacity(s.bodies.len());
+        for b in &s.bodies {
+            match keys.iter().find(|(k, _)| *k == b.key) {
+                Some(&(_, id)) => bodies.push((id, b)),
+                None => notes.push(format!("тела «{}» в сцене больше нет", b.key)),
+            }
         }
         // Вода и земля (10.11): сначала в копиях, чтобы ошибка ничего не тронула.
         let water = load_list(
@@ -357,6 +515,7 @@ impl SceneWorld {
             &w.resource::<WaterRes>().list,
             |b| b.water.clone(),
             |water, bytes| water.load(bytes),
+            &mut notes,
         )?;
         let earth = load_list(
             "земля",
@@ -364,6 +523,7 @@ impl SceneWorld {
             &w.resource::<EarthRes>().list,
             |b| b.earth.clone(),
             |earth, bytes| earth.load(bytes),
+            &mut notes,
         )?;
         // Сюжет — до первого изменения мира: его ошибка тоже ничего не трогает.
         let story = w
@@ -375,20 +535,13 @@ impl SceneWorld {
                 .map_err(|e| format!("сюжет: {e}"))?;
         }
 
-        // Прежнее сохранение с одним героем — он первый и управляемый.
-        let old = s.hero.iter().map(|h| HeroState {
-            controlled: true,
-            ..h.clone()
-        });
-        let saved_heroes: Vec<HeroState> = if s.heroes.is_empty() {
-            old.collect()
-        } else {
-            s.heroes.clone()
-        };
-        let mut q = w.query::<(Entity, &mut Player, &mut Placement)>();
-        let mut heroes: Vec<_> = q.iter_mut(w).collect();
-        heroes.sort_by_key(|(e, _, _)| e.index());
-        for ((_, p, place), h) in heroes.iter_mut().zip(&saved_heroes) {
+        let mut q = w.query::<(&mut Player, &mut Placement, &SaveKey)>();
+        let mut found = 0;
+        for (mut p, mut place, key) in q.iter_mut(w) {
+            let Some(h) = s.heroes.iter().find(|h| h.key == key.0) else {
+                continue;
+            };
+            found += 1;
             let mut body = reyvec_game::Body::new(h.at);
             body.vel = h.vel;
             body.facing = h.facing;
@@ -399,12 +552,15 @@ impl SceneWorld {
             place.at = h.at;
             place.flip = h.facing < 0.0;
         }
-        drop(heroes);
+        if found < s.heroes.len() {
+            notes.push(format!(
+                "героев в сохранении {}, в сцене нашлось {found}",
+                s.heroes.len()
+            ));
+        }
         // Спрятанное — ровно как в сохранении; свойства — до этого (их `hidden` тоже).
-        let saved: BTreeMap<u32, &ItemState> = s.items.iter().map(|i| (i.id, i)).collect();
-        for (id, (e, _)) in &by_id {
-            let e = *e;
-            let item = saved.get(id);
+        for &e in by_key.values() {
+            let item = saved.get(&e).copied();
             if let Some(props) = item.and_then(|i| i.props.as_ref()) {
                 let old: Vec<String> = w
                     .get::<Props>(e)
@@ -507,8 +663,7 @@ impl SceneWorld {
         }
         let mut res = w.resource_mut::<PhysicsRes>();
         let res = &mut *res;
-        for b in &s.bodies {
-            let id = res.bodies[b.index];
+        for (id, b) in bodies {
             res.physics.set_place(id, b.at, b.angle);
             res.physics.set_velocity(id, b.vel, 0.0);
         }
@@ -526,8 +681,17 @@ impl SceneWorld {
         if let (Some(space), Some(mail)) = (&s.space, &w.resource::<super::signals::Mail>().0) {
             mail.post.put_space_load(space.clone());
         }
-        Ok(())
+        for n in &notes {
+            tracing::warn!("загрузка: {n}");
+        }
+        Ok(notes)
     }
+}
+
+/// Тела физики предметов и ключи этих предметов.
+fn body_keys(w: &mut World) -> Vec<(String, BodyId)> {
+    let mut q = w.query::<(&SaveKey, &PhysBody)>();
+    q.iter(w).map(|(k, b)| (k.0.clone(), b.id)).collect()
 }
 
 /// Состояния по списку из сохранения в копиях `now`: `None` — в сохранении их нет
@@ -538,16 +702,18 @@ fn load_list<B, T>(
     now: &[B],
     copy: impl Fn(&B) -> T,
     load: impl Fn(&mut T, &[u8]) -> Result<(), String>,
+    notes: &mut Vec<String>,
 ) -> Result<Option<Vec<T>>, String> {
     if saved.is_empty() {
         return Ok(None);
     }
     if saved.len() != now.len() {
-        return Err(format!(
-            "{what}: в сохранении {}, а в сцене {} — файл сцены поменялся после сохранения",
+        notes.push(format!(
+            "{what}: в сохранении {}, а в сцене {} — остаётся как в файле сцены",
             saved.len(),
             now.len()
         ));
+        return Ok(None);
     }
     saved
         .iter()

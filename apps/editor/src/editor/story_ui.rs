@@ -363,6 +363,15 @@ pub(crate) struct StoryUi {
     watch_md: crate::editor::disk::FolderWatch,
     /// Время кадра (для автосохранения после отмены из меню).
     now: f64,
+    /// «Как в игре» (МС.5): реплика в «Тесте» показана настоящим экраном игры.
+    as_game: bool,
+    /// Экран игры для «Как в игре»: создаётся при первом показе.
+    game: Option<crate::editor::ui_screens::preview::Preview>,
+    /// Где в этом кадре экран игры, точки окна: движок рисует его под egui, сам «Сюжет»
+    /// это место не закрашивает.
+    game_rect: Option<Rect>,
+    /// Место экрана игры прошлого кадра: его фон не закрашивается.
+    game_hole: Option<Rect>,
 }
 
 impl Default for StoryUi {
@@ -408,6 +417,10 @@ impl Default for StoryUi {
             portraits: portrait::Portraits::default(),
             watch_md: crate::editor::disk::FolderWatch::default(),
             now: 0.0,
+            as_game: false,
+            game: None,
+            game_rect: None,
+            game_hole: None,
             player: Player::default(),
             script: false,
             scripts: Vec::new(),
@@ -901,6 +914,30 @@ impl StoryUi {
         self.rewatch();
     }
 
+    /// Экран игры «Как в игре» (МС.5) для движка, разложенный под `size` пикселей: экран
+    /// роли текущей реплики с ключами `story.*` проигрывателя. `None` — «Как в игре»
+    /// выключено или «Тест» не виден.
+    pub(crate) fn ui_layer(
+        &mut self,
+        size: [f32; 2],
+    ) -> Option<crate::editor::ui_screens::Layer<'_>> {
+        self.game_rect?;
+        let stage = self.player.stage();
+        let role = stage
+            .role()
+            .map_or_else(|| "say".to_string(), |r| r.name().to_string());
+        let data = game_data(stage);
+        let game = self.game.as_mut()?;
+        game.set_source(crate::editor::ui_screens::preview::Source::Role(role), None);
+        game.set_data(&data);
+        game.layer(size)
+    }
+
+    /// Где рисовать экран «Как в игре», точки окна; `None` — нигде.
+    pub(crate) fn ui_layer_rect(&self) -> Option<Rect> {
+        self.game_rect
+    }
+
     /// Рисует всё пространство «Сюжет» на месте `ui`.
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Vec<StoryOut> {
         let now = ui.input(|i| i.time);
@@ -921,7 +958,9 @@ impl StoryUi {
             }
         }
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0, BG);
+        // Место экрана игры прошлого кадра не закрашивается: его рисует движок под egui.
+        self.game_hole = self.game_rect.take();
+        fill_around(ui.painter(), full, self.game_hole, BG);
         let ribbon = Rect::from_min_size(full.min, vec2(RIBBON, full.height()));
         let left = Rect::from_min_size(
             Pos2::new(ribbon.max.x, full.min.y),
@@ -3043,6 +3082,43 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, g: Glyph, color: Color32) {
     super::icons::paint_sized(p, c, size, glyph_name(g), color);
 }
 
+/// Заливает `rect` цветом, кроме дыры `hole` (там экран игры от движка, МС.5).
+pub(super) fn fill_around(painter: &egui::Painter, rect: Rect, hole: Option<Rect>, color: Color32) {
+    let Some(h) = hole.map(|h| h.intersect(rect)).filter(|h| h.is_positive()) else {
+        painter.rect_filled(rect, 0, color);
+        return;
+    };
+    for r in [
+        Rect::from_min_max(rect.min, Pos2::new(rect.max.x, h.min.y)),
+        Rect::from_min_max(Pos2::new(rect.min.x, h.max.y), rect.max),
+        Rect::from_min_max(Pos2::new(rect.min.x, h.min.y), Pos2::new(h.min.x, h.max.y)),
+        Rect::from_min_max(Pos2::new(h.max.x, h.min.y), Pos2::new(rect.max.x, h.max.y)),
+    ] {
+        if r.is_positive() {
+            painter.rect_filled(r, 0, color);
+        }
+    }
+}
+
+/// Ключи `story.*` проигрывателя значениями для экрана `.rui` (МС.5): длина списка —
+/// числом под `путь.count`, да/нет — словами `true`/`false`.
+pub(crate) fn game_data(
+    stage: &reyvec_story::bridge::Stage,
+) -> Vec<(String, reyvec_ui::syntax::Value)> {
+    use reyvec_story::bridge::Slot;
+    use reyvec_ui::syntax::Value;
+    stage
+        .slots()
+        .into_iter()
+        .map(|(k, slot)| match slot {
+            Slot::Text(t) => (k, Value::Text(t)),
+            Slot::Number(n) => (k, Value::Number(n as f32)),
+            Slot::Flag(f) => (k, Value::Name(f.to_string())),
+            Slot::Count(n) => (format!("{k}.count"), Value::Number(n as f32)),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3324,6 +3400,56 @@ mod tests {
         ui.side = Side::Outline;
         frame(&mut ui);
         assert_eq!(ui.side, Side::Links);
+    }
+
+    /// МС.5 «Как в игре»: реплика «Теста» отдаётся движку экраном с ролью say и ключами
+    /// `story.*`, место экрана «Сюжет» не закрашивает; выключили — места нет.
+    #[test]
+    fn as_game_gives_the_engine_a_say_screen() {
+        let mut ui = StoryUi::default();
+        ui.story = Story::from_texts(reyvec_story::EXAMPLE).0;
+        ui.dir = Some(example_dir().join("story"));
+        ui.open(Item::Dialog("kuznec.privet".into()), false);
+        let ctx = egui::Context::default();
+        let frame = |ui: &mut StoryUi| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| {
+                ui.draw(u);
+            });
+            out.textures_delta.clear();
+        };
+        ui.test_dialog("kuznec.privet");
+        frame(&mut ui);
+        assert!(ui.ui_layer_rect().is_none(), "по умолчанию выключено");
+        ui.as_game = true;
+        frame(&mut ui);
+        let rect = ui.ui_layer_rect().expect("место экрана игры");
+        assert!(rect.width() > 100.0 && (rect.width() / rect.height() - 16.0 / 9.0).abs() < 0.01);
+        let data = game_data(ui.player.stage());
+        let has = |k: &str, v: &str| {
+            data.iter().any(|(key, val)| {
+                key == k && matches!(val, reyvec_ui::syntax::Value::Text(t) | reyvec_ui::syntax::Value::Name(t) if t == v)
+            })
+        };
+        assert!(has("story.talking", "true"), "{data:?}");
+        assert!(has("story.say.who", "kuznec"), "{data:?}");
+        assert!(data.iter().any(|(k, _)| k == "story.choices.count"));
+        let quads = ui.ui_layer([1280.0, 720.0]).map(|(d, ..)| d.quads.len());
+        assert!(
+            quads.is_some_and(|n| n > 0),
+            "{:?}",
+            ui.game.as_ref().and_then(|g| g.problem())
+        );
+        // Следующий кадр не закрашивает место экрана.
+        frame(&mut ui);
+        assert_eq!(ui.game_hole, Some(rect));
+        ui.as_game = false;
+        frame(&mut ui);
+        assert!(ui.ui_layer_rect().is_none());
+        assert!(ui.ui_layer([1280.0, 720.0]).is_none());
     }
 
     #[test]

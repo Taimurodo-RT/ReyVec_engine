@@ -213,9 +213,15 @@ pub(super) fn sheet(
                             out.renames.push((r.id.clone(), new));
                         }
                         let mut changed = false;
+                        let inherited = base_values(data, id, &r);
+                        let inherit = r.base.as_deref().map(|base| Inherit {
+                            values: &inherited,
+                            base,
+                            reset: false,
+                        });
                         for c in &columns {
                             if let Kind::List(_) = c.kind {
-                                let n = match r.values.get(&c.id) {
+                                let n = match r.values.get(&c.id).or(inherited.get(&c.id)) {
                                     Some(Value::List(l)) => l.len(),
                                     _ => 0,
                                 };
@@ -229,12 +235,13 @@ pub(super) fn sheet(
                                 }
                                 continue;
                             }
-                            changed |= value_cell(
+                            changed |= row_cell(
                                 ui,
                                 data,
                                 story,
                                 c,
                                 &mut r.values,
+                                inherit.as_ref(),
                                 salt.with(&c.id),
                                 width(&c.kind),
                             );
@@ -462,6 +469,15 @@ pub(super) fn card(
     ui.add_space(GAP_M);
     let ri = *row;
     let columns = t.columns.clone();
+    let original = t.clone();
+    let inherited = base_values(data, id, &t.rows[ri]);
+    let base_name = t.rows[ri].base.clone();
+    let inherit = base_name.as_deref().map(|base| Inherit {
+        values: &inherited,
+        base,
+        reset: true,
+    });
+    let mut derive = false;
     let r = &mut t.rows[ri];
     let salt = Id::unique(("data-card", id, ri));
     egui::ScrollArea::vertical()
@@ -479,17 +495,24 @@ pub(super) fn card(
                             out.renames.push((r.id.clone(), new));
                         }
                         ui.end_row();
+                        ui.label(RichText::new("Образец").color(TEXT_DIM))
+                            .on_hover_text(
+                                "Строка, у которой берутся поля, не заданные здесь (Д.13)",
+                            );
+                        out.changed |= base_picker(ui, &original, r, salt.with("base"));
+                        ui.end_row();
                         for c in &columns {
                             if matches!(c.kind, Kind::List(_)) {
                                 continue;
                             }
                             field_label(ui, c);
-                            out.changed |= value_cell(
+                            out.changed |= row_cell(
                                 ui,
                                 data,
                                 story,
                                 c,
                                 &mut r.values,
+                                inherit.as_ref(),
                                 salt.with(&c.id),
                                 260.0,
                             );
@@ -501,16 +524,47 @@ pub(super) fn card(
                 if let Kind::List(inner) = &c.kind {
                     ui.add_space(GAP_XL);
                     caption(ui, if c.title.is_empty() { &c.id } else { &c.title });
-                    out.changed |= list_editor(
-                        ui,
-                        data,
-                        story,
-                        inner,
-                        &mut r.values,
-                        &c.id,
-                        salt.with(&c.id),
-                    );
+                    // Список образца (Д.13): виден, а правка делает его своим.
+                    let from_base = !r.values.contains_key(&c.id) && inherited.contains_key(&c.id);
+                    if from_base {
+                        let mut shown = inherited.clone();
+                        ui.label(
+                            RichText::new(format!(
+                                "Из образца «{}»: правка сделает список своим",
+                                base_name.as_deref().unwrap_or_default()
+                            ))
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                        );
+                        if list_editor(ui, data, story, inner, &mut shown, &c.id, salt.with(&c.id))
+                            && let Some(v) = shown.remove(&c.id)
+                        {
+                            r.values.insert(c.id.clone(), v);
+                            out.changed = true;
+                        }
+                    } else {
+                        out.changed |= list_editor(
+                            ui,
+                            data,
+                            story,
+                            inner,
+                            &mut r.values,
+                            &c.id,
+                            salt.with(&c.id),
+                        );
+                    }
                 }
+            }
+            ui.add_space(GAP_M);
+            if ui
+                .button("+ строка на основе этой")
+                .on_hover_text(
+                    "Новая строка с этой строкой как образцом: задайте только то, что отличается \
+                     («огненный меч» на основе «меча»)",
+                )
+                .clicked()
+            {
+                derive = true;
             }
             let refs = data.refs_to(id, &r.id);
             let elsewhere = story.uses.of(id, &r.id);
@@ -542,10 +596,126 @@ pub(super) fn card(
                 }
             }
         });
+    if derive && !ui.ctx().will_discard() {
+        let base = t.rows[ri].id.clone();
+        if let Some(new) = (2..)
+            .map(|n| format!("{base}_{n}"))
+            .find(|x| t.row(x).is_none())
+        {
+            t.rows.insert(
+                ri + 1,
+                Row {
+                    id: new,
+                    base: Some(base),
+                    values: BTreeMap::new(),
+                },
+            );
+            *row = ri + 1;
+            out.changed = true;
+        }
+    }
     if out.changed {
         data.tables.insert(id.to_string(), t);
     }
     out
+}
+
+/// Поля образцов строки (Д.13): что она берёт, если своё не задано.
+fn base_values(data: &Data, table: &str, r: &Row) -> BTreeMap<String, Value> {
+    let Some(t) = data.tables.get(table).filter(|_| r.base.is_some()) else {
+        return BTreeMap::new();
+    };
+    let probe = Row {
+        id: r.id.clone(),
+        base: r.base.clone(),
+        values: BTreeMap::new(),
+    };
+    t.resolved(&probe)
+}
+
+/// Что строка берёт у образца: для ячеек [`row_cell`].
+struct Inherit<'a> {
+    values: &'a BTreeMap<String, Value>,
+    base: &'a str,
+    /// Показать кнопку «как у образца» у своего значения (в карточке).
+    reset: bool,
+}
+
+/// Ячейка строки (Д.13): своё значение или, если его нет, значение образца с пометкой;
+/// правка значения образца делает его своим.
+#[allow(clippy::too_many_arguments)]
+fn row_cell(
+    ui: &mut Ui,
+    data: &Data,
+    story: &StoryNames,
+    c: &Column,
+    values: &mut BTreeMap<String, Value>,
+    inherit: Option<&Inherit>,
+    salt: Id,
+    w: f32,
+) -> bool {
+    let Some(inh) = inherit else {
+        return value_cell(ui, data, story, c, values, salt, w);
+    };
+    let from_base = inh.values.contains_key(&c.id);
+    ui.horizontal(|ui| {
+        if values.contains_key(&c.id) {
+            let mut changed = value_cell(ui, data, story, c, values, salt, w);
+            if inh.reset
+                && from_base
+                && icon(ui, "rotate-ccw", &format!("Как у образца «{}»", inh.base)).clicked()
+            {
+                values.remove(&c.id);
+                changed = true;
+            }
+            changed
+        } else {
+            let mut shown: BTreeMap<String, Value> = inh
+                .values
+                .get(&c.id)
+                .map(|v| BTreeMap::from([(c.id.clone(), v.clone())]))
+                .unwrap_or_default();
+            let changed = value_cell(ui, data, story, c, &mut shown, salt, w);
+            if changed && let Some(v) = shown.remove(&c.id) {
+                values.insert(c.id.clone(), v);
+            }
+            if from_base {
+                mark(ui, "link", MUTED).on_hover_text(format!(
+                    "Из образца «{}»: правка сделает поле своим",
+                    inh.base
+                ));
+            }
+            changed
+        }
+    })
+    .inner
+}
+
+/// Выбор образца строки (Д.13): строки этой таблицы, кроме самой и тех, что на ней
+/// основаны (иначе образцы пошли бы по кругу).
+fn base_picker(ui: &mut Ui, t: &Table, r: &mut Row, salt: Id) -> bool {
+    let banned: Vec<String> = t.based_on(&r.id).iter().map(|x| x.id.clone()).collect();
+    let mut cur = r.base.clone();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(cur.as_deref().and_then(|b| t.row(b)).map_or_else(
+            || cur.clone().unwrap_or_else(|| "—".into()),
+            |b| row_label(t, b),
+        ))
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut cur, None, "— нет");
+            for x in &t.rows {
+                if x.id != r.id && !banned.contains(&x.id) {
+                    ui.selectable_value(&mut cur, Some(x.id.clone()), row_label(t, x));
+                }
+            }
+        });
+    if cur != r.base {
+        r.base = cur;
+        true
+    } else {
+        false
+    }
 }
 
 fn row_label(t: &Table, r: &Row) -> String {

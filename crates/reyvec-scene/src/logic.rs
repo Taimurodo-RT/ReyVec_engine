@@ -570,6 +570,18 @@ fn load_from(
             state.scene
         ));
     }
-    world.load(&state)?;
-    Ok(format!("загружено: {}", path.display()))
+    let notes = world.load(&state)?;
+    if notes.is_empty() {
+        Ok(format!("загружено: {}", path.display()))
+    } else {
+        // Уровень поменяли после сохранения (Сб.1): чего нет — пропущено.
+        let shown: Vec<&str> = notes.iter().take(3).map(String::as_str).collect();
+        Ok(format!(
+            "загружено: {}; пропущено {}: {}{}",
+            path.display(),
+            notes.len(),
+            shown.join("; "),
+            if notes.len() > 3 { "…" } else { "" }
+        ))
+    }
 }

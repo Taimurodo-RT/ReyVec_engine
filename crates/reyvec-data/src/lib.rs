@@ -183,9 +183,19 @@ impl Value {
 pub struct Row {
     /// Имя в коде: `yabloko`.
     pub id: String,
+    /// Образец (Д.13): строка этой же таблицы, у которой берутся поля, не заданные здесь.
+    /// «Огненный меч» = «меч» + свой урон и цвет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     #[serde(default)]
     pub values: BTreeMap<String, Value>,
 }
+
+/// Имя «столбца» в [`Data::refs_to`], когда строка — образец другой строки (Д.13).
+pub const BASE_COLUMN: &str = "образец";
+
+/// Сколько образцов подряд можно пройти: дальше считаем, что они идут по кругу.
+pub const BASE_DEPTH: usize = 16;
 
 impl Table {
     /// Новая таблица с одним столбцом «Название».
@@ -214,12 +224,64 @@ impl Table {
         self.rows.iter().find(|r| r.id == id)
     }
 
-    /// Значение ячейки или пустое значение вида столбца.
+    /// Значение ячейки (своё или у образца) или пустое значение вида столбца.
     pub fn value(&self, row: &Row, col: &Column) -> Value {
-        row.values
-            .get(&col.id)
+        self.inherited(row, &col.id)
             .cloned()
             .unwrap_or_else(|| col.kind.empty())
+    }
+
+    /// Строки-образцы `row` по порядку: образец, образец образца… Без повторов и не
+    /// дальше [`BASE_DEPTH`]. Образца нет в таблице — цепочка на нём кончается.
+    pub fn bases(&self, row: &Row) -> Vec<&Row> {
+        let mut out: Vec<&Row> = Vec::new();
+        let mut at = row.base.as_deref();
+        while let Some(id) = at {
+            if out.len() >= BASE_DEPTH || id == row.id || out.iter().any(|r| r.id == id) {
+                break;
+            }
+            let Some(b) = self.row(id) else { break };
+            out.push(b);
+            at = b.base.as_deref();
+        }
+        out
+    }
+
+    /// Образцы строки идут по кругу (или длиннее [`BASE_DEPTH`]).
+    pub fn base_loops(&self, row: &Row) -> bool {
+        let chain = self.bases(row);
+        if chain.len() >= BASE_DEPTH {
+            return true;
+        }
+        let next = chain
+            .last()
+            .map_or(row.base.as_deref(), |l| l.base.as_deref());
+        next.is_some_and(|x| x == row.id || chain.iter().any(|b| b.id == x))
+    }
+
+    /// Значение поля `col` у строки или ближайшего образца, где оно задано.
+    pub fn inherited<'a>(&'a self, row: &'a Row, col: &str) -> Option<&'a Value> {
+        row.values
+            .get(col)
+            .or_else(|| self.bases(row).into_iter().find_map(|b| b.values.get(col)))
+    }
+
+    /// Все поля строки с полями образцов (свои главнее).
+    pub fn resolved(&self, row: &Row) -> BTreeMap<String, Value> {
+        let mut out = BTreeMap::new();
+        for b in self.bases(row).into_iter().rev() {
+            out.extend(b.values.clone());
+        }
+        out.extend(row.values.clone());
+        out
+    }
+
+    /// Строки, у которых `id` — образец (прямо или через другие образцы).
+    pub fn based_on(&self, id: &str) -> Vec<&Row> {
+        self.rows
+            .iter()
+            .filter(|r| r.id != id && self.bases(r).iter().any(|b| b.id == id))
+            .collect()
     }
 }
 
@@ -422,7 +484,31 @@ impl Data {
                 if !seen.insert(r.id.as_str()) {
                     out.push(Problem::error(&file, &r.id, "две строки с одним именем"));
                 }
-                self.check_values(&file, &r.id, &t.columns, &r.values, &mut out);
+                if let Some(b) = &r.base {
+                    if b == &r.id {
+                        out.push(Problem::error(&file, &r.id, "строка — образец сама себе"));
+                    } else if t.row(b).is_none() {
+                        out.push(Problem::error(
+                            &file,
+                            &r.id,
+                            format!("образца «{b}» нет в таблице"),
+                        ));
+                    } else if t.base_loops(r) {
+                        out.push(Problem::error(&file, &r.id, "образцы идут по кругу"));
+                    }
+                }
+                // Обязательное поле может прийти от образца (Д.13).
+                let mut values = r.values.clone();
+                if r.base.is_some() {
+                    for c in t.columns.iter().filter(|c| c.required) {
+                        if !values.contains_key(&c.id)
+                            && let Some(v) = t.inherited(r, &c.id)
+                        {
+                            values.insert(c.id.clone(), v.clone());
+                        }
+                    }
+                }
+                self.check_values(&file, &r.id, &t.columns, &values, &mut out);
             }
         }
         out
@@ -575,6 +661,9 @@ impl Data {
         let mut out = Vec::new();
         for (tid, t) in &self.tables {
             for r in &t.rows {
+                if tid == table && r.base.as_deref() == Some(row) {
+                    out.push((tid.clone(), r.id.clone(), BASE_COLUMN.to_string()));
+                }
                 collect_refs(
                     &t.columns,
                     &r.values,
@@ -788,6 +877,65 @@ mod tests {
         assert!(p[0].warning);
         assert_eq!(p[0].place, "volk.spisok.shans");
         assert!(p[0].text.contains("110"), "{}", p[0].text);
+    }
+
+    #[test]
+    fn row_takes_missing_fields_from_its_base() {
+        let text = r##"(
+            format: "reyvec-table",
+            title: "Оружие",
+            columns: [
+                (id: "name", title: "Название", kind: Text, required: true),
+                (id: "uron", kind: Int(min: 0)),
+                (id: "cvet", kind: Color),
+            ],
+            rows: [
+                (id: "mech", values: {"name": "Меч", "uron": 10, "cvet": "#888888"}),
+                (id: "ognenny", base: "mech", values: {"name": "Огненный меч", "uron": 15}),
+                (id: "ochen", base: "ognenny", values: {"cvet": "#FF0000"}),
+            ],
+        )"##;
+        let (d, problems) = Data::from_texts(&[("oruzhie.rtable", text)]);
+        assert!(problems.is_empty(), "{problems:#?}");
+        let t = &d.tables["oruzhie"];
+        let ochen = t.row("ochen").unwrap();
+        let cvet = t.column("cvet").unwrap();
+        let uron = t.column("uron").unwrap();
+        assert_eq!(t.value(ochen, cvet), Value::Text("#FF0000".into()));
+        assert_eq!(t.value(ochen, uron), Value::Number(15.0));
+        let all = t.resolved(ochen);
+        assert_eq!(all["name"], Value::Text("Огненный меч".into()));
+        assert_eq!(all["cvet"], Value::Text("#FF0000".into()));
+        let ids = |rows: Vec<&Row>| rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(t.bases(ochen)), ["ognenny", "mech"]);
+        assert_eq!(ids(t.based_on("mech")), ["ognenny", "ochen"]);
+        // «Где используется» у образца: кто на нём основан.
+        assert_eq!(
+            d.refs_to("oruzhie", "mech"),
+            vec![("oruzhie".into(), "ognenny".into(), BASE_COLUMN.into())]
+        );
+        // Файл без образцов пишется как раньше, с образцом — с полем `base`.
+        let back = write_table(t);
+        assert!(back.contains("base: \"mech\""), "{back}");
+        assert_eq!(parse_table(&back).unwrap(), *t);
+
+        // Ошибки: образца нет, сам себе, по кругу.
+        let broken = text.replace(r#"base: "mech""#, r#"base: "ochen""#).replace(
+            r#"(id: "mech", values"#,
+            r#"(id: "mech", base: "net", values"#,
+        );
+        let (_, problems) = Data::from_texts(&[("oruzhie.rtable", &broken)]);
+        let texts: Vec<&str> = problems.iter().map(|p| p.text.as_str()).collect();
+        assert!(texts.contains(&"образца «net» нет в таблице"), "{texts:?}");
+        assert!(texts.contains(&"образцы идут по кругу"), "{texts:?}");
+        let selfish = text.replace(r#"base: "mech""#, r#"base: "ognenny""#);
+        let (_, problems) = Data::from_texts(&[("oruzhie.rtable", &selfish)]);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.text == "строка — образец сама себе"),
+            "{problems:#?}"
+        );
     }
 
     #[test]
