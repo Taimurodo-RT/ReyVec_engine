@@ -13,7 +13,6 @@ use egui::{RichText, Ui};
 use reyvec_scene::{NodeDesc, SceneFile};
 
 use super::wires::{all_nodes, problem};
-use crate::editor::luau_check;
 use crate::editor::outline::display_name;
 use crate::editor::theme::*;
 
@@ -66,12 +65,11 @@ pub(crate) fn script_seen(path: &Path) -> Option<Seen> {
     }) {
         return Some(found);
     }
-    let text = std::fs::read_to_string(path).ok()?;
+    let file = std::fs::read_to_string(path).ok()?;
+    // Узлы (`.rlogic`): проверяется их перевод в Luau, замечания — на узлах.
+    let text = crate::editor::logic_nodes::luau_text(path, &file).unwrap_or_default();
     let seen = Seen {
-        remarks: luau_check::check(&text)
-            .into_iter()
-            .map(|w| (w.line, w.text))
-            .collect(),
+        remarks: crate::editor::logic_nodes::remarks_of(path, &file),
         params: crate::editor::luau_tree::declared(&text)
             .params
             .into_iter()
@@ -113,8 +111,13 @@ fn of_node(file: &SceneFile, dir: Option<&Path>, path: &[usize], n: &NodeDesc) -
             None => add(format!("нет файла {}", b.file), None),
             Some(seen) => {
                 for (line, text) in seen.remarks {
+                    let at = if line > 0 {
+                        format!(", строка {line}")
+                    } else {
+                        String::new()
+                    };
                     add(
-                        format!("{}, строка {line}: {text}", b.file),
+                        format!("{}{at}: {text}", b.file),
                         Some((full.clone(), line)),
                     );
                 }
@@ -219,8 +222,24 @@ mod tests {
             "function on_touch(me, hero)\n    scene.shwo(\"дверь\")\nend\n",
         )
         .unwrap();
+        // Узлы: хорошие — без замечаний (RON не проверяется как Luau), без предмета у
+        // «Показать» — замечание на узле.
+        std::fs::write(
+            dir.join("scripts/good.rlogic"),
+            crate::editor::logic_nodes::STARTER,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("scripts/broken.rlogic"),
+            r#"(format: "reyvec-logic", version: 1,
+    nodes: [(id: 1, kind: "handlers.on_touch"), (id: 2, kind: "scene.show")],
+    wires: [(from: (1, "next"), to: (2, "in"))])"#,
+        )
+        .unwrap();
         let text = r#"(format: "reyvec-scene", version: 1, nodes: [
             (name: "плита", shapes: [], button: (size: (0.24, 0.04)), wires: [(on: Pressed, to: "нет такого", do: Open)]),
+            (name: "узлы", shapes: [], behaviours: [(file: "scripts/good.rlogic")]),
+            (name: "сломанные узлы", shapes: [], behaviours: [(file: "scripts/broken.rlogic")]),
             (name: "a", shapes: [], behaviours: [(file: "scripts/ok.luau", params: {"delay": 1.0, "лишняя": 2.0})]),
             (name: "b", shapes: [], behaviours: [(file: "scripts/bad.luau")]),
             (name: "c", shapes: [], behaviours: [(file: "scripts/none.luau")]),
@@ -241,6 +260,11 @@ mod tests {
         );
         assert!(says("b").iter().any(|t| t.contains("строка 2")), "{list:?}");
         assert_eq!(says("c"), vec!["нет файла scripts/none.luau"]);
+        assert!(says("узлы").is_empty(), "{list:?}");
+        assert_eq!(
+            says("сломанные узлы"),
+            vec!["scripts/broken.rlogic: узел 2 «Показать»: нет значения «предмет»"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

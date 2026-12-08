@@ -205,6 +205,15 @@ impl CodeEditor {
         egui::Id::unique(("code-text", self.path.clone()))
     }
 
+    /// Ошибки скриптов из идущей игры: у поведения узлами те, что про этот файл, встают
+    /// на свои узлы.
+    pub(crate) fn set_game_errors(&mut self, errors: &[String]) {
+        let name = pf::file_name(&self.path);
+        if let Some(g) = self.nodes.as_mut() {
+            g.set_game_errors(&name, errors);
+        }
+    }
+
     /// Граф узлов, если открыт холст.
     #[cfg(test)]
     pub(crate) fn nodes(&self) -> Option<&NodeGraph> {
