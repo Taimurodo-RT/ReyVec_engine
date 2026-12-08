@@ -204,6 +204,63 @@ struct ScriptFile {
     module: bool,
     /// Что файл объявил в `params { }` и `emits { }` (ЛА.2).
     declared: Declared,
+    /// Файл узлов `.rlogic` (ЛВ.1): из какого узла вышла каждая строка Luau, чтобы
+    /// ошибка Luau показала узел, а не строку текста, которого автор не видел.
+    nodes: Option<Arc<NodeMap>>,
+}
+
+/// Карта строк Luau, собранного из узлов: строка (с 1) → узел и его название.
+#[derive(Debug, Default)]
+struct NodeMap {
+    lines: Vec<Option<u32>>,
+    titles: std::collections::BTreeMap<u32, String>,
+}
+
+impl NodeMap {
+    fn of(g: &graph::Graph) -> Self {
+        Self {
+            lines: Vec::new(),
+            titles: g
+                .nodes
+                .iter()
+                .filter_map(|n| Some((n.id, graph::spec(&n.kind)?.title)))
+                .collect(),
+        }
+    }
+
+    /// «узел 7 «Если»».
+    fn node(&self, id: u32) -> String {
+        match self.titles.get(&id) {
+            Some(t) => format!("узел {id} «{t}»"),
+            None => format!("узел {id}"),
+        }
+    }
+
+    /// Ошибка Luau `имя:строка: текст` → `имя, узел N «…»: текст`.
+    fn locate(&self, name: &str, text: String) -> String {
+        let Some(rest) = text.strip_prefix(name).and_then(|r| r.strip_prefix(':')) else {
+            return text;
+        };
+        let Some((line, tail)) = rest.split_once(':') else {
+            return text;
+        };
+        let node = line
+            .parse::<usize>()
+            .ok()
+            .and_then(|l| self.lines.get(l.checked_sub(1)?).copied().flatten());
+        match node {
+            Some(id) => format!("{name}, {}:{tail}", self.node(id)),
+            None => text,
+        }
+    }
+}
+
+/// Расширение файла узлов (ЛВ.1): его скрипт — Luau, собранный из графа.
+pub const NODES_EXT: &str = "rlogic";
+
+fn is_nodes(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(NODES_EXT))
 }
 
 /// Куда команды из Luau (`ui.close()`) складываются для игры: имя и значения.
@@ -512,12 +569,12 @@ impl Scripts {
 
     /// Зовёт функцию `func` из первого скрипта, где она есть, с пределом работы.
     pub fn call(&mut self, func: &str, args: &[Value]) -> Result<(), String> {
-        let found = self.files.iter().find_map(|f| {
+        let found = self.files.iter().enumerate().find_map(|(i, f)| {
             let env = f.env.as_ref()?;
             let fun = env.raw_get::<Option<Function>>(func).ok().flatten()?;
-            Some((f.name.clone(), fun))
+            Some((i, fun))
         });
-        let Some((name, fun)) = found else {
+        let Some((file, fun)) = found else {
             return Err(format!("ни в одном скрипте нет функции {func}()"));
         };
         let args = args
@@ -528,7 +585,7 @@ impl Scripts {
         self.arm();
         let called = fun.call::<()>(mlua::MultiValue::from_iter(args));
         self.disarm();
-        called.map_err(|e| named(&name, &e))
+        called.map_err(|e| self.file_error(file, &e))
     }
 
     /// Загружает скрипт из файла (один и тот же файл — один раз). Ошибка не мешает:
@@ -550,6 +607,7 @@ impl Scripts {
             error: None,
             module: false,
             declared: Declared::default(),
+            nodes: None,
         });
         let i = self.files.len() - 1;
         self.compile(i);
@@ -575,6 +633,7 @@ impl Scripts {
             error: None,
             module: true,
             declared: Declared::default(),
+            nodes: None,
         });
         let i = self.files.len() - 1;
         self.compile(i);
@@ -592,6 +651,7 @@ impl Scripts {
             error: None,
             module: true,
             declared: Declared::default(),
+            nodes: None,
         });
         let i = self.files.len() - 1;
         self.compile_source(i, source);
@@ -653,6 +713,7 @@ impl Scripts {
             error: None,
             module: false,
             declared: Declared::default(),
+            nodes: None,
         });
         let i = self.files.len() - 1;
         self.compile_source(i, source);
@@ -663,10 +724,54 @@ impl Scripts {
         let f = &mut self.files[i];
         f.modified = std::fs::metadata(&f.path).and_then(|m| m.modified()).ok();
         match std::fs::read_to_string(&f.path) {
+            Ok(source) if is_nodes(&f.path) => self.compile_nodes(i, &source),
             Ok(source) => self.compile_source(i, &source),
             Err(e) => {
                 f.error = Some(format!("{}: не прочитать файл: {e}", f.path.display()));
             }
+        }
+    }
+
+    /// Файл узлов (ЛВ.1): граф → Luau → как обычный скрипт. Граф с ошибками не
+    /// собирается; прежняя версия, если была, работает дальше, как у Luau.
+    fn compile_nodes(&mut self, i: usize, source: &str) {
+        let name = self.files[i].name.clone();
+        let built = graph::parse(source).map_err(|e| vec![e]).and_then(|g| {
+            let mut map = NodeMap::of(&g);
+            match graph::to_luau(&g) {
+                Ok(luau) => {
+                    map.lines = luau.lines;
+                    Ok((map, luau.text))
+                }
+                Err(errors) => Err(errors
+                    .into_iter()
+                    .map(|e| match e.node {
+                        Some(id) => format!("{}: {}", map.node(id), e.text),
+                        None => e.text,
+                    })
+                    .collect()),
+            }
+        });
+        match built {
+            Ok((map, text)) => {
+                self.files[i].nodes = Some(Arc::new(map));
+                self.compile_source(i, &text);
+            }
+            Err(errors) => {
+                let text = format!("{name}: {}", errors.join("; "));
+                tracing::warn!("скрипт: {text}");
+                self.files[i].error = Some(text);
+            }
+        }
+    }
+
+    /// Текст ошибки файла `i`: у файла узлов — с узлом вместо строки Luau.
+    fn file_error(&self, i: usize, e: &mlua::Error) -> String {
+        let f = &self.files[i];
+        let text = named(&f.name, e);
+        match &f.nodes {
+            Some(map) => map.locate(&f.name, text),
+            None => text,
         }
     }
 
@@ -717,7 +822,10 @@ impl Scripts {
             }
             Err(e) => {
                 // Старая версия (если была) продолжает работать.
-                let text = named(&name, &e);
+                let text = match &f.nodes {
+                    Some(map) => map.locate(&name, named(&name, &e)),
+                    None => named(&name, &e),
+                };
                 tracing::warn!("скрипт: {text}");
                 f.error = Some(text);
             }
@@ -1198,8 +1306,8 @@ impl Scripts {
     }
 
     fn fail(&mut self, i: usize, e: &mlua::Error, disable: bool) {
+        let text = self.file_error(i, e);
         let f = &mut self.files[i];
-        let text = named(&f.name, e);
         tracing::warn!("скрипт: {text}");
         // Сломанный update выключается до правки файла: иначе ошибка 60 раз в секунду.
         if disable {
@@ -1520,6 +1628,75 @@ mod tests {
             assert_eq!(out.move_x, 1.0, "{:?}", s.errors());
         }
         assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    /// ЛВ.1: файл узлов `.rlogic` загружается как скрипт, правка подхватывается на лету,
+    /// а ошибки — и графа, и Luau во время игры — называют узел, а не строку.
+    #[test]
+    fn nodes_file_runs_and_its_errors_name_the_node() {
+        let dir = std::env::temp_dir().join(format!("reyvec-nodes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("walk.rlogic");
+        let graph = |nodes: &str, wires: &str| {
+            format!("(format: \"reyvec-logic\", version: 1, nodes: [{nodes}], wires: [{wires}])")
+        };
+        std::fs::write(
+            &path,
+            graph(
+                r#"(id: 1, kind: "handlers.update"),
+                   (id: 2, kind: "set.me", args: {"name": "move", "value": 0.25})"#,
+                r#"(from: (1, "next"), to: (2, "in"))"#,
+            ),
+        )
+        .unwrap();
+        let mut s = Scripts::new();
+        let id = s.load(&path);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        let a = s.actor(id).unwrap();
+        let run = |s: &mut Scripts| s.run(&a, &input(), &HeroIn::default(), 0.0).move_x;
+        assert_eq!(run(&mut s), 0.25);
+        let touch = |text: String, secs: u64| {
+            std::fs::write(&path, text).unwrap();
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(SystemTime::now() + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        // Ошибка во время игры: сравнение пустого поля с числом — на узле «Если».
+        touch(
+            graph(
+                r#"(id: 1, kind: "handlers.update"),
+                   (id: 2, kind: "flow.if"),
+                   (id: 3, kind: "value.compare", args: {"op": "<", "b": 1.0}),
+                   (id: 4, kind: "value.me", args: {"name": "nothing"}),
+                   (id: 5, kind: "set.me", args: {"name": "move", "value": 0.5})"#,
+                r#"(from: (1, "next"), to: (2, "in")),
+                   (from: (3, "value"), to: (2, "condition")),
+                   (from: (4, "value"), to: (3, "a")),
+                   (from: (2, "then"), to: (5, "in"))"#,
+            ),
+            5,
+        );
+        assert_eq!(s.reload_changed(), 1);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        run(&mut s);
+        let e = s.errors();
+        assert!(e[0].starts_with("walk.rlogic, узел 2 «Если»:"), "{e:?}");
+        // Ошибка графа: файл не собирается, работает прежняя версия, в ошибке — узел.
+        touch(
+            graph(
+                r#"(id: 1, kind: "handlers.update"),
+                   (id: 9, kind: "нет.такого")"#,
+                "",
+            ),
+            10,
+        );
+        assert_eq!(s.reload_changed(), 1);
+        let e = s.errors();
+        assert!(
+            e[0].starts_with("walk.rlogic: узел 9") && e[0].contains("нет.такого"),
+            "{e:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
