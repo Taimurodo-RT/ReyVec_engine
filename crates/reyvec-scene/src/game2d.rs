@@ -481,6 +481,16 @@ impl Game2d {
         self.scene.actions.clone()
     }
 
+    /// Забыть просьбу о переходе (Пр.6): хозяин, который не меняет уровни («Симуляция»
+    /// редактора), показал надпись и ждёт следующего входа в выход.
+    pub fn forget_travel(&mut self) {
+        if let Some(logic) = &self.logic {
+            logic.forget_travel();
+        } else if let Some(w) = &mut self.world {
+            w.forget_travel();
+        }
+    }
+
     /// Мышь для физики (6.13): точка сцены и держат ли кнопку захвата.
     pub fn pointer(&mut self, at: [f64; 2], held: bool) {
         if let Some(logic) = &self.logic {

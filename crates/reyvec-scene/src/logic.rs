@@ -44,6 +44,8 @@ enum Command {
     Replace(Box<SceneWorld>, Keep, String),
     /// Хозяин назвал нынешний уровень (Пр.5): игра начата с него, пройденное забыто.
     Level(String),
+    /// Хозяин показал просьбу о переходе и никуда не пошёл (Пр.6): забыть её.
+    ForgetTravel,
     /// Сохранить всю игру (Пр.5): путь, монеты, куда ответить.
     SaveGame(std::path::PathBuf, u32, Sender<Result<String, String>>),
     /// Загрузить всю игру (Пр.5): только что построенный мир её уровня и сохранение.
@@ -174,6 +176,11 @@ impl SceneLogic {
             Keep::Nothing,
             level.to_owned(),
         ));
+    }
+
+    /// Забыть просьбу о переходе на другой уровень (Пр.6): см. [`SceneWorld::forget_travel`].
+    pub fn forget_travel(&self) {
+        let _ = self.commands.send(Command::ForgetTravel);
     }
 
     /// Имя нынешнего уровня (путь от папки проекта, Пр.5): игра начата с него.
@@ -532,6 +539,10 @@ fn run(
                     changed = true;
                 }
                 Command::Level(level) => levels.fresh(&level),
+                Command::ForgetTravel => {
+                    world.forget_travel();
+                    changed = true;
+                }
                 Command::SaveGame(path, coins, reply) => {
                     let saved = levels
                         .save(&mut world, coins)

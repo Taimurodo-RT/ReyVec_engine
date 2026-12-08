@@ -811,6 +811,16 @@ fn exit_asks_for_another_level_when_the_hero_walks_in() {
     stand(&mut w, 0.6, 1.0);
     run(&mut w, t, 0.2);
     assert!(w.travel().is_some());
+    // Пр.6: хозяин без переходов забыл просьбу — стоя в выходе, герой не просит снова,
+    // а выйдя и вернувшись, просит.
+    w.forget_travel();
+    let t = run(&mut w, t + 0.2, 0.2);
+    assert_eq!(w.travel(), None);
+    stand(&mut w, -1.2, 1.0);
+    let t = run(&mut w, t, 0.2);
+    stand(&mut w, 0.6, 1.0);
+    run(&mut w, t, 0.2);
+    assert!(w.travel().is_some());
 }
 
 /// Пр.2: провод `Travel` ведёт на уровень выхода-цели без касания самого выхода; цель
