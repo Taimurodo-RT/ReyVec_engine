@@ -3435,6 +3435,17 @@ mod tests {
             })
         };
         assert!(has("story.talking", "true"), "{data:?}");
+        // Печать по буквам (МС.6): реплика ещё печатается, «Дальше» её допечатывает.
+        assert!(has("story.say.typing", "true"), "{data:?}");
+        let line = ui.player.stage().line().unwrap().text.clone();
+        ui.player.go_on(&mut ui.story);
+        assert!(!ui.player.stage().typing());
+        assert_eq!(
+            ui.player.stage().line().unwrap().text,
+            line,
+            "не пролистала"
+        );
+        let data = game_data(ui.player.stage());
         assert!(has("story.say.who", "kuznec"), "{data:?}");
         assert!(data.iter().any(|(k, _)| k == "story.choices.count"));
         let quads = ui.ui_layer([1280.0, 720.0]).map(|(d, ..)| d.quads.len());

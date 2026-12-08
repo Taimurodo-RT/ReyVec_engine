@@ -70,6 +70,16 @@ pub const KEYS: &[Key] = &[
     key("story.say.color", Kind::Text, "Цвет имени"),
     key("story.say.text", Kind::Text, "Текст реплики"),
     key(
+        "story.say.shown",
+        Kind::Text,
+        "Сколько текста реплики уже напечатано (печать по буквам; без неё — весь)",
+    ),
+    key(
+        "story.say.typing",
+        Kind::Flag,
+        "Реплика ещё печатается: «Далее» допечатает её сразу",
+    ),
+    key(
         "story.say.mood",
         Kind::Text,
         "Настроение: какой портрет показать",
@@ -366,6 +376,10 @@ pub struct Stage {
     history: Vec<Said>,
     /// Кадр визуальной новеллы.
     shot: Option<Shot>,
+    /// Печать по буквам (МС.6): букв в секунду, 0 — сразу весь текст.
+    speed: f32,
+    /// Сколько букв реплики уже напечатано (дробное — копится между кадрами).
+    typed: f32,
 }
 
 impl Stage {
@@ -383,6 +397,48 @@ impl Stage {
         });
         self.line = Some(shown.clone());
         self.waiting = true;
+        self.typed = 0.0;
+    }
+
+    /// Скорость печати по буквам, букв в секунду; 0 — текст появляется сразу (так по
+    /// умолчанию). Хозяин берёт её из настроек игрока.
+    pub fn set_speed(&mut self, letters_per_second: f32) {
+        self.speed = letters_per_second.max(0.0);
+    }
+
+    /// Прошло `seconds`: печать идёт дальше.
+    pub fn tick(&mut self, seconds: f32) {
+        if self.typing() {
+            self.typed += self.speed * seconds.max(0.0);
+        }
+    }
+
+    /// Реплика ещё печатается. «Далее» в это время должно допечатать её
+    /// ([`Stage::finish_typing`]), а не листать; «Авто» ждёт конца печати.
+    pub fn typing(&self) -> bool {
+        self.speed > 0.0
+            && self
+                .line
+                .as_ref()
+                .is_some_and(|l| (self.typed as usize) < l.text.chars().count())
+    }
+
+    /// Допечатать реплику сразу.
+    pub fn finish_typing(&mut self) {
+        if let Some(l) = &self.line {
+            self.typed = l.text.chars().count() as f32;
+        }
+    }
+
+    /// Напечатанная часть текста реплики.
+    pub fn shown_text(&self) -> String {
+        let Some(l) = &self.line else {
+            return String::new();
+        };
+        if !self.typing() {
+            return l.text.clone();
+        }
+        l.text.chars().take(self.typed as usize).collect()
     }
 
     /// Игрок выбрал вариант `index`: выбор уходит в историю, варианты прячутся.
@@ -402,6 +458,7 @@ impl Stage {
         };
         line.choices.clear();
         self.waiting = false;
+        self.finish_typing();
         self.push(said);
         true
     }
@@ -419,6 +476,7 @@ impl Stage {
     /// Игрок нажал «Далее»: реплика больше не ждёт.
     pub fn next(&mut self) {
         self.waiting = false;
+        self.finish_typing();
     }
 
     /// Разговор кончился: окно пустеет, история остаётся.
@@ -427,9 +485,12 @@ impl Stage {
         self.waiting = false;
     }
 
-    /// Забыть историю (новая игра, загрузка).
+    /// Забыть историю (новая игра, загрузка). Скорость печати остаётся.
     pub fn clear(&mut self) {
-        *self = Stage::default();
+        *self = Stage {
+            speed: self.speed,
+            ..Stage::default()
+        };
     }
 
     /// Идёт ли разговор.
@@ -480,6 +541,8 @@ impl Stage {
         put("story.say.name", text(get(|l| &l.name)));
         put("story.say.color", text(get(|l| &l.color)));
         put("story.say.text", text(get(|l| &l.text)));
+        put("story.say.shown", Slot::Text(self.shown_text()));
+        put("story.say.typing", Slot::Flag(self.typing()));
         put(
             "story.say.mood",
             text(get(|l| l.settings.mood.as_deref().unwrap_or_default())),
@@ -595,6 +658,42 @@ mod tests {
             .find(|(p, _)| p == path)
             .unwrap_or_else(|| panic!("нет ключа {path}"))
             .1
+    }
+
+    /// МС.6 печать по буквам: без скорости текст сразу весь; со скоростью растёт с
+    /// временем, «допечатать» и «Далее» показывают всё, новая реплика печатается снова.
+    #[test]
+    fn typewriter_reveals_letters_over_time() {
+        let mut st = Stage::new();
+        st.show(&line("Привет, путник", &[]));
+        assert!(!st.typing());
+        assert_eq!(
+            slot(&st.slots(), "story.say.shown"),
+            &Slot::Text("Привет, путник".into())
+        );
+        st.set_speed(10.0);
+        st.show(&line("Привет, путник", &[]));
+        assert!(st.typing());
+        assert_eq!(st.shown_text(), "");
+        st.tick(0.35);
+        assert_eq!(st.shown_text(), "При");
+        assert_eq!(slot(&st.slots(), "story.say.typing"), &Slot::Flag(true));
+        st.finish_typing();
+        assert!(!st.typing());
+        assert_eq!(st.shown_text(), "Привет, путник");
+        st.show(&line("Ещё", &[]));
+        st.tick(0.1);
+        assert_eq!(st.shown_text(), "Е");
+        st.tick(5.0);
+        assert!(!st.typing() && st.shown_text() == "Ещё");
+        st.clear();
+        st.show(&line("Снова", &[]));
+        assert!(st.typing(), "скорость переживает clear");
+        st.next();
+        assert_eq!(
+            slot(&st.slots(), "story.say.shown"),
+            &Slot::Text("Снова".into())
+        );
     }
 
     #[test]
