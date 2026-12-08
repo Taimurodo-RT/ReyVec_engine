@@ -59,6 +59,13 @@ pub(super) fn audio_text(a: &reyvec_audio::AudioStats) -> String {
                     .map_or_else(|| m.clone(), |n| n.to_string_lossy().into_owned());
                 text += &format!(", музыка {name}");
             }
+            // Голос реплики (Зв.5): какой файл просит разговор.
+            if let Some(v) = &a.voice_file {
+                let name = std::path::Path::new(v)
+                    .file_name()
+                    .map_or_else(|| v.clone(), |n| n.to_string_lossy().into_owned());
+                text += &format!(", голос {name}");
+            }
             // Шины громкости (Зв.2): видно, когда хоть одна не на полную.
             if a.buses.iter().any(|v| *v < 1.0) {
                 let [sfx, music, voice] = a.buses.map(|v| (v * 100.0).round());
