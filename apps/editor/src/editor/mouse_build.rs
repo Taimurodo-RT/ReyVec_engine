@@ -1243,4 +1243,25 @@ mod tests {
         bot.click("Только с логикой");
         bot.find("границы");
     }
+
+    /// ЛК.5: на странице «Поведения» «+» создаёт поведение из образца (открытие кода бот
+    /// не исполняет — это `Action::OpenScript`).
+    #[test]
+    fn new_behaviour_from_the_library() {
+        let dir = root().join("scenes");
+        let made = dir.join("scripts/povedenie.luau");
+        let _ = std::fs::remove_file(&made);
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.click("Поведения");
+        bot.click("+");
+        bot.pick("Каждый кадр");
+        let ok = made.is_file();
+        let text = std::fs::read_to_string(&made).unwrap_or_default();
+        let _ = std::fs::remove_file(&made);
+        assert!(ok, "файл поведения создан");
+        assert!(text.contains("function update"), "{text}");
+    }
 }

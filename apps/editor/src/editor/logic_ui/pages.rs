@@ -163,6 +163,12 @@ pub(crate) fn find(project: &Path) -> Vec<Entry> {
 }
 
 /// Библиотека, перечитывается раз в 2 с.
+/// Забыть список: после нового файла он соберётся заново.
+fn forget(ui: &Ui) {
+    type Cached = (PathBuf, f64, Vec<Entry>);
+    ui.data_mut(|d| d.remove_temp::<Cached>(Id::unique("logic-library")));
+}
+
 fn cached(ui: &Ui, project: &Path) -> Vec<Entry> {
     let id = Id::unique("logic-library");
     let now = ui.input(|i| i.time);
@@ -176,6 +182,48 @@ fn cached(ui: &Ui, project: &Path) -> Vec<Entry> {
     let list = find(project);
     ui.data_mut(|d| d.insert_temp::<Cached>(id, (project.to_path_buf(), now, list.clone())));
     list
+}
+
+/// Папка, где лежат поведения проекта: `scenes/` (скрипты лежат рядом со сценами и
+/// ставятся предметам путём от папки сцены), иначе корень проекта.
+fn scripts_home(project: &Path) -> PathBuf {
+    let scenes = project.join("scenes");
+    if scenes.is_dir() {
+        scenes
+    } else {
+        project.to_owned()
+    }
+}
+
+/// «+»: новое поведение из образца в `scripts/` папки сцен; сразу открывается (ЛК.5).
+fn new_behaviour(ui: &mut Ui, project: &Path, actions: &mut Vec<Action>) {
+    ui.menu_button(RichText::new("+").color(ACCENT), |ui| {
+        ui.set_min_width(240.0);
+        let dir = scripts_home(project);
+        let rel = super::scripts::new_script_name(&dir, "povedenie");
+        ui.label(
+            RichText::new(format!("Новое поведение → {rel}"))
+                .small()
+                .color(MUTED),
+        );
+        for t in &super::scripts::TEMPLATES {
+            if ui.button(t.title).on_hover_text(t.hint).clicked() {
+                if !ui.ctx().will_discard() {
+                    match super::scripts::create_script(&dir, &rel, t) {
+                        Ok(p) => {
+                            super::scripts::forget(ui);
+                            forget(ui);
+                            actions.push(Action::OpenScript(p));
+                        }
+                        Err(e) => actions.push(Action::Log(e)),
+                    }
+                }
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("Новое поведение из образца");
 }
 
 /// Левая колонка страницы «Поведения»: поиск и поведения проекта по группам. Щелчок
@@ -192,11 +240,14 @@ pub(crate) fn library(
     };
     let id = Id::unique("logic-library-search");
     let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-    ui.add(
-        egui::TextEdit::singleline(&mut search)
-            .hint_text("Поиск поведения")
-            .desired_width(f32::INFINITY),
-    );
+    ui.horizontal(|ui| {
+        new_behaviour(ui, project, actions);
+        ui.add(
+            egui::TextEdit::singleline(&mut search)
+                .hint_text("Поиск поведения")
+                .desired_width(f32::INFINITY),
+        );
+    });
     ui.data_mut(|d| d.insert_temp(id, search.clone()));
     let needle = search.trim().to_lowercase();
     let list: Vec<Entry> = cached(ui, project)
@@ -206,8 +257,8 @@ pub(crate) fn library(
     if list.is_empty() {
         ui.add_space(GAP_L);
         let text = if needle.is_empty() {
-            "В проекте нет поведений. Новое — кнопкой «+ Поведение» в карточке предмета на \
-             странице «Уровень»."
+            "В проекте нет поведений. Новое — кнопкой «+» выше или «+ Поведение» в карточке \
+             предмета на странице «Уровень»."
         } else {
             "Ничего не нашлось."
         };
