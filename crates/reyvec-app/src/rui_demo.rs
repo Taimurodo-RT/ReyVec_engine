@@ -445,6 +445,8 @@ pub(crate) enum Request {
     Story(StoryAction),
     /// «Новая игра» главного меню (Пр.4): первая сцена с начала.
     NewGame,
+    /// «Продолжить» главного меню с сохранения (Пр.5).
+    LoadGame,
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
@@ -482,6 +484,8 @@ pub(crate) struct RuiDemo {
     main_menu: Option<String>,
     /// «Новая игра» уже нажата: меню можно закрыть и вернуться в игру.
     game_started: bool,
+    /// Есть файл сохранения игры (Пр.5): «Продолжить» видна и до начала игры.
+    game_saved: bool,
     hud: Page,
     /// Меню паузы (И.4в) и было ли оно видно в прошлом кадре.
     pause: Page,
@@ -548,6 +552,7 @@ impl RuiDemo {
             demo: Page::new("demo.rui", 1),
             main_menu: None,
             game_started: false,
+            game_saved: false,
             hud: Page::new("hud.rui", 2),
             pause: Page::new("pause.rui", 3),
             pause_open: false,
@@ -608,6 +613,12 @@ impl RuiDemo {
         self.shown = true;
     }
 
+    /// Есть ли файл сохранения игры (Пр.5): тогда «Продолжить» главного меню видна
+    /// сразу и загружает его.
+    pub(crate) fn set_saved(&mut self, saved: bool) {
+        self.game_saved = saved;
+    }
+
     /// Главное меню на экране: мир стоит, Esc паузу не открывает.
     pub(crate) fn main_menu_shown(&self) -> bool {
         self.main_menu.is_some() && self.shown
@@ -630,8 +641,13 @@ impl RuiDemo {
                 self.game_started = true;
                 self.shown = false;
             }
+            // В начатую игру — просто вернуться; до неё — загрузить сохранение (Пр.5).
             "continue_game" => {
                 if self.game_started {
+                    self.shown = false;
+                } else if self.game_saved {
+                    self.requests.push(Request::LoadGame);
+                    self.game_started = true;
                     self.shown = false;
                 }
             }
@@ -1449,6 +1465,8 @@ impl RuiDemo {
             if let Some(name) = &self.main_menu {
                 s.set_text("game.name", name);
                 s.set_flag("game.started", self.game_started);
+                s.set_flag("game.saved", self.game_saved);
+                s.set_flag("game.can_continue", self.game_started || self.game_saved);
             }
             show_bag(s, &self.bag);
         }
@@ -2342,6 +2360,14 @@ mod tests {
         demo.run(&[action("start_game")], None);
         assert!(!demo.main_menu_shown());
         assert_eq!(demo.take_requests(), [Request::NewGame]);
+
+        // Пр.5: есть сохранение — «Продолжить» до начала игры загружает его.
+        let mut saved = RuiDemo::new();
+        saved.set_main_menu("Проба");
+        saved.set_saved(true);
+        saved.run(&[action("continue_game")], None);
+        assert!(!saved.main_menu_shown());
+        assert_eq!(saved.take_requests(), [Request::LoadGame]);
 
         // Из паузы — в главное меню: пауза закрывается, «Продолжить» возвращает в игру.
         demo.run_pause(&[action("main_menu")]);

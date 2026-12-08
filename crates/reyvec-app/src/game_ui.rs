@@ -255,9 +255,9 @@ impl GameUi {
         self.coins
     }
 
-    /// Новая игра (Пр.4): монеты с нуля.
-    pub(crate) fn reset_coins(&mut self) {
-        self.coins = 0;
+    /// Новая игра (Пр.4) — монеты с нуля; загрузка игры (Пр.5) — сколько было.
+    pub(crate) fn set_coins(&mut self, coins: u32) {
+        self.coins = coins;
     }
 
     /// Привязки и поведение управления.

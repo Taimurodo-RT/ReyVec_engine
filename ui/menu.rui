@@ -4,10 +4,12 @@
 //
 // Что делают кнопки (кроме общих open, back, quit):
 //   start_game()    — новая игра: первая сцена проекта с начала, монеты с нуля
-//   continue_game() — вернуться в начатую игру (из паузы сюда ведёт «В главное меню»)
+//   continue_game() — вернуться в начатую игру (из паузы сюда ведёт «В главное меню»);
+//                     до начала игры — загрузить сохранение (Пр.5)
 // Данные, которые даёт игра:
 //   game.name    — имя игры из project.ron
-//   game.started — игра уже начата: тогда видна кнопка «Продолжить»
+//   game.started — игра уже начата, game.saved — есть сохранение игры;
+//   game.can_continue — одно из двух: тогда видна кнопка «Продолжить»
 // Настройки — те же, что в примере ui/demo.rui: settings.audio.*, settings.ui.scale.
 
 head {
@@ -22,7 +24,7 @@ screen Main {
     Column(align: stretch) {
         Text("\(game.name)").class(title)
         Rect().height(12)
-        Button(tr("menu.continue")) { continue_game() }.visible(game.started)
+        Button(tr("menu.continue")) { continue_game() }.visible(game.can_continue)
         Button(tr("menu.new_game")) { start_game() }
         Button(tr("menu.settings")) { open(Settings) }
         Button(tr("menu.quit")) { quit() }.class(danger)

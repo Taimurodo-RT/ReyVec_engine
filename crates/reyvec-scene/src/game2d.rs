@@ -90,7 +90,9 @@ impl Game2d {
     pub fn use_threads(&mut self, library: &ShapeLibrary) {
         self.threads = true;
         if let Some(world) = self.world.take() {
-            self.logic = Some(SceneLogic::start(world, 0.0));
+            let logic = SceneLogic::start(world, 0.0);
+            logic.set_level(self.levels.level());
+            self.logic = Some(logic);
             tracing::info!("Логика сцены из файла: свой поток, 60 шагов в секунду");
         }
         if self.loader.is_none() {
@@ -647,6 +649,118 @@ mod tests {
         game.switch_file(&yard, Some(dir), &mut lib)
             .expect("мир сразу");
         assert_eq!(game.world.as_mut().unwrap().carry().heroes[0].hp, 5);
+    }
+
+    /// Пр.5: игра сохраняется на втором уровне и загружается в другом запуске: уровень
+    /// тот же, здоровье то же, первый уровень помнится.
+    #[test]
+    fn the_whole_game_saves_and_loads_without_a_window() {
+        let dir = Path::new(crate::EXAMPLE_DIR);
+        let yard = std::fs::read_to_string(dir.join("level-yard.rscene")).unwrap();
+        let cellar = std::fs::read_to_string(dir.join("level-cellar.rscene")).unwrap();
+        let mut lib = ShapeLibrary::new(0.0005);
+        let mut game = Game2d::new();
+        game.name_level("scenes/level-yard.rscene");
+        game.set_file(&yard, Some(dir), &mut lib)
+            .expect("мир сразу");
+        game.world
+            .as_mut()
+            .unwrap()
+            .debug(&crate::DebugCommand::Health(2))
+            .unwrap();
+        game.name_level("scenes/level-cellar.rscene");
+        game.travel_to(&cellar, Some(dir), "дверь во двор", &mut lib)
+            .expect("мир сразу");
+        let save = game.game_save(4).unwrap();
+        assert_eq!(save.level, "scenes/level-cellar.rscene");
+        assert_eq!(save.levels.len(), 2);
+
+        let mut lib = ShapeLibrary::new(0.0005);
+        let mut later = Game2d::new();
+        later.name_level("scenes/level-yard.rscene");
+        later
+            .set_file(&yard, Some(dir), &mut lib)
+            .expect("мир сразу");
+        let accepted = later
+            .load_game(save.clone(), &cellar, Some(dir), &mut lib)
+            .expect("мир сразу");
+        assert!(accepted.fresh);
+        assert!(matches!(later.take_game_reply(), Some(Ok(_))));
+        assert_eq!(later.world.as_mut().unwrap().carry().heroes[0].hp, 2);
+        assert_eq!(later.levels.level(), "scenes/level-cellar.rscene");
+        assert_eq!(later.levels.seen(), 1);
+    }
+
+    /// Пр.5 в окне: то же через поток логики и файл на диске.
+    #[test]
+    fn the_whole_game_saves_and_loads_through_the_logic_thread() {
+        let dir = Path::new(crate::EXAMPLE_DIR);
+        let yard = std::fs::read_to_string(dir.join("level-yard.rscene")).unwrap();
+        let cellar = std::fs::read_to_string(dir.join("level-cellar.rscene")).unwrap();
+        let wait = |game: &mut Game2d, lib: &mut ShapeLibrary| {
+            let started = Instant::now();
+            while game.poll(lib).is_none() {
+                assert!(started.elapsed().as_secs() < 30, "загрузка зависла");
+                std::thread::yield_now();
+            }
+        };
+        let mut lib = ShapeLibrary::new(0.0005);
+        let mut game = Game2d::new();
+        game.name_level("scenes/level-yard.rscene");
+        game.set_file(&yard, Some(dir), &mut lib)
+            .expect("мир сразу");
+        game.use_threads(&lib);
+        game.name_level("scenes/level-cellar.rscene");
+        assert!(
+            game.travel_to(&cellar, Some(dir), "дверь во двор", &mut lib)
+                .is_none()
+        );
+        wait(&mut game, &mut lib);
+        let logic = game.logic().unwrap();
+        logic.debug(crate::DebugCommand::Health(3));
+        let file = std::env::temp_dir()
+            .join(format!("reyvec-game-save-{}", std::process::id()))
+            .join("game.ron");
+        let reply = logic
+            .save_game(&file, 9)
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("ответ потока логики");
+        assert!(reply.is_ok(), "{reply:?}");
+        let save = crate::GameSave::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            (save.level.as_str(), save.coins),
+            ("scenes/level-cellar.rscene", 9)
+        );
+        assert_eq!(save.levels.len(), 2);
+        assert_eq!(save.levels[&save.level].heroes[0].hp, 3);
+
+        // «Новая игра» и загрузка: герой снова в погребе с тем же здоровьем.
+        game.name_level("scenes/level-yard.rscene");
+        assert!(game.switch_file(&yard, Some(dir), &mut lib).is_none());
+        wait(&mut game, &mut lib);
+        assert!(game.load_game(save, &cellar, Some(dir), &mut lib).is_none());
+        wait(&mut game, &mut lib);
+        let started = Instant::now();
+        let reply = loop {
+            if let Some(r) = game.take_game_reply() {
+                break r;
+            }
+            assert!(started.elapsed().as_secs() < 30, "ответа нет");
+            std::thread::yield_now();
+        };
+        assert!(reply.is_ok(), "{reply:?}");
+        let again = game
+            .logic()
+            .unwrap()
+            .save_game(&file, 0)
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("ответ потока логики");
+        assert!(again.is_ok(), "{again:?}");
+        let save = crate::GameSave::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(save.level, "scenes/level-cellar.rscene");
+        assert_eq!(save.levels[&save.level].heroes[0].hp, 3);
+        assert_eq!(save.levels.len(), 2);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     #[test]
