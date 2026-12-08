@@ -268,23 +268,28 @@ impl StoryUi {
         let n = list.len();
         let mut card = |ui: &mut Ui, i: usize, change: &mut Option<parts::Change>| -> bool {
             let part = &list[i];
-            let (icon, accent, title, help): (&str, Color32, String, &str) = match part {
+            let (icon, accent, title, help, sub): (&str, Color32, String, &str, String) = match part
+            {
                 Part::Story(s) => (
                     s.icon(),
                     s.accent(color),
                     s.title().to_string(),
                     help_of(*s),
+                    s.about().to_string(),
                 ),
-                Part::Block(b) => (
-                    "box",
-                    if kinds.iter().any(|(k, _)| k == b) {
-                        KIND_SCRIPT
-                    } else {
-                        MUTED
-                    },
-                    title_of(&kinds, b),
-                    "",
-                ),
+                Part::Block(b) => {
+                    let kind = kinds.iter().find(|(k, _)| k == b).map(|(_, t)| *t);
+                    let (icon, c) = block_look(b);
+                    (
+                        icon,
+                        if kind.is_some() { c } else { MUTED },
+                        title_of(&kinds, b),
+                        "",
+                        kind.map(|t| t.note.trim().to_string())
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or_else(|| "игровой блок из «Данных»".into()),
+                    )
+                }
             };
             let removing = match part {
                 Part::Story(Section::Portraits) if has_faces => {
@@ -297,7 +302,7 @@ impl StoryUi {
                 (&cid, i, n, part),
                 icon,
                 accent,
-                &title,
+                (&title, &sub),
                 help,
                 removing,
                 |ui| match part {
@@ -609,7 +614,7 @@ fn part_card<R>(
     at: (&str, usize, usize, &Part),
     icon: &str,
     accent: Color32,
-    title: &str,
+    (title, sub): (&str, &str),
     help: &str,
     removing: &str,
     add: impl FnOnce(&mut Ui) -> R,
@@ -618,31 +623,39 @@ fn part_card<R>(
     let mut act = None;
     let frame = Frame::NONE
         .fill(CARD)
-        .stroke(Stroke::new(LINE, BORDER))
+        .stroke(Stroke::new(LINE, mix(BORDER, accent, 0.25)))
         .corner_radius(RADIUS_L)
         .inner_margin(Margin::symmetric(16, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            // Шапка на лёгкой подложке цвета блока (рисуется под текстом, после фона).
+            let band = ui.painter().add(Shape::Noop);
+            let head = ui.horizontal(|ui| {
                 ui.dnd_drag_source(Id::unique(("part-drag", cid, i)), i, |ui| {
                     super::mark(ui, "grip-vertical", MUTED);
                 })
                 .response
                 .on_hover_text("Перетащи на другую карточку — встанет перед ней")
                 .on_hover_cursor(egui::CursorIcon::Grab);
-                let (bar, _) = ui.allocate_exact_size(vec2(4.0, 18.0), Sense::hover());
-                ui.painter().rect_filled(bar, 2.0, accent);
+                badge(ui, icon, accent, 30.0);
                 ui.add_space(GAP_XS);
-                super::mark(ui, icon, accent);
-                ui.label(
-                    RichText::new(title)
-                        .size(FONT_H2 - 2.0)
-                        .strong()
-                        .color(TEXT),
-                );
-                if !help.is_empty() {
-                    help_dot(ui, help);
-                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(title)
+                                .size(FONT_H2 - 2.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        if !help.is_empty() {
+                            help_dot(ui, help);
+                        }
+                    });
+                    if !sub.is_empty() {
+                        ui.label(RichText::new(sub).size(FONT_SMALL).color(MUTED));
+                    }
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button(RichText::new("⋯").color(MUTED), |ui| {
                         if ui.add_enabled(i > 0, egui::Button::new("Выше")).clicked() {
@@ -666,7 +679,32 @@ fn part_card<R>(
                     .on_hover_text("Порядок и «убрать»");
                 });
             });
-            ui.add_space(GAP_M);
+            let head = head.response.rect;
+            let full = ui.max_rect().expand2(vec2(16.0, 14.0));
+            let line_y = head.bottom() + GAP_M;
+            let r = (f32::from(RADIUS_L) - LINE) as u8;
+            ui.painter().set(
+                band,
+                Shape::rect_filled(
+                    Rect::from_min_max(
+                        full.min + vec2(LINE, LINE),
+                        Pos2::new(full.max.x - LINE, line_y),
+                    ),
+                    egui::CornerRadius {
+                        nw: r,
+                        ne: r,
+                        sw: 0,
+                        se: 0,
+                    },
+                    mix(CARD, accent, 0.10),
+                ),
+            );
+            ui.painter().hline(
+                full.x_range().shrink(LINE),
+                line_y,
+                Stroke::new(LINE, mix(BORDER, accent, 0.30)),
+            );
+            ui.add_space(GAP_M * 2.0);
             add(ui)
         });
     let r = &frame.response;
@@ -685,6 +723,73 @@ fn part_card<R>(
     }
     (frame.inner, act)
 }
+
+/// Значок блока на цветной подложке (шапка карточки, плитки «+ Блок»).
+fn badge(ui: &mut Ui, icon: &str, color: Color32, side: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+    ui.painter().rect(
+        rect,
+        RADIUS_S,
+        mix(CARD, color, 0.22),
+        Stroke::new(LINE, mix(BORDER, color, 0.5)),
+        egui::StrokeKind::Inside,
+    );
+    super::super::icons::paint_sized(ui.painter(), rect.center(), side * 0.55, icon, color);
+}
+
+/// Значок и цвет игрового блока по его виду: характеристики, торговля, бой… (Сю.34г).
+fn block_look(id: &str) -> (&'static str, Color32) {
+    let has = |words: &[&str]| words.iter().any(|w| id.contains(w));
+    let (icon, i) = if has(&["harakter", "stat", "parametr"]) {
+        ("activity", 0)
+    } else if has(&["torg", "magaz", "trade", "lavk"]) {
+        ("coins", 1)
+    } else if has(&["boi", "boy", "atak", "oruzh", "fight"]) {
+        ("swords", 2)
+    } else if has(&["inventar", "sumk", "vesch", "item"]) {
+        ("backpack", 3)
+    } else if has(&["magi", "zaklin", "spell"]) {
+        ("sparkles", 4)
+    } else if has(&["zashch", "bron", "armor"]) {
+        ("shield", 5)
+    } else {
+        let h = id
+            .bytes()
+            .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+        ("box", 6 + h % 2)
+    };
+    (icon, PLACE_COLORS[i % PLACE_COLORS.len()])
+}
+
+/// Плитка меню «+ Блок»: значок на подложке, название, пояснение. `true` — выбрали.
+fn tile(ui: &mut Ui, icon: &str, color: Color32, title: &str, about: &str) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(TILE_W, 76.0), Sense::click());
+    let hover = r.hovered();
+    ui.painter().rect(
+        rect,
+        RADIUS_M,
+        if hover { mix(CARD, color, 0.16) } else { CARD },
+        Stroke::new(LINE, if hover { color } else { BORDER }),
+        egui::StrokeKind::Inside,
+    );
+    let mut c = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(GAP_M))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    c.horizontal(|ui| {
+        badge(ui, icon, color, 22.0);
+        ui.label(RichText::new(title).strong().color(TEXT));
+    });
+    c.add(egui::Label::new(RichText::new(about).size(FONT_SMALL).color(MUTED)).wrap());
+    if hover {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r.clicked()
+}
+
+/// Ширина плитки меню «+ Блок».
+const TILE_W: f32 = 168.0;
 
 /// Последняя карточка листа «+ Блок»: меню с поиском — разделы сюжета и игровые блоки
 /// из `data/bloki`, которых на листе ещё нет. На неё можно бросить карточку — в конец.
@@ -707,7 +812,8 @@ fn add_card(
             ui.horizontal(|ui| {
                 let menu =
                     ui.menu_button(RichText::new("+ Блок").color(ACCENT).strong(), |ui| {
-                        ui.set_min_width(300.0);
+                        ui.set_min_width(3.0 * TILE_W + 2.0 * GAP_M);
+                        ui.set_max_width(3.0 * TILE_W + 2.0 * GAP_M);
                         let id = Id::unique(("part-find", cid));
                         let mut find: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
                         ui.add(
@@ -725,15 +831,19 @@ fn add_card(
                         };
                         ui.add_space(GAP_S);
                         ui.label(RichText::new("СЮЖЕТ").size(FONT_SMALL).color(MUTED));
-                        for s in Section::ALL {
-                            if present.contains(&Part::Story(s)) || !fits(s.title(), s.about()) {
-                                continue;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(GAP_M, GAP_M);
+                            for s in Section::ALL {
+                                if present.contains(&Part::Story(s)) || !fits(s.title(), s.about())
+                                {
+                                    continue;
+                                }
+                                if tile(ui, s.icon(), s.accent(ACCENT), s.title(), s.about()) {
+                                    *change = Some(parts::Change::Add(Part::Story(s)));
+                                    ui.close();
+                                }
                             }
-                            if menu_row(ui, s.icon(), s.accent(TEXT_DIM), s.title(), s.about()) {
-                                *change = Some(parts::Change::Add(Part::Story(s)));
-                                ui.close();
-                            }
-                        }
+                        });
                         ui.add_space(GAP_S);
                         ui.label(
                             RichText::new("ИГРОВЫЕ БЛОКИ (ДАННЫЕ)")
@@ -750,16 +860,20 @@ fn add_card(
                                 .color(MUTED),
                             );
                         }
-                        for (k, _) in kinds {
-                            let title = title_of(kinds, k);
-                            if present.contains(&Part::Block(k.clone())) || !fits(&title, k) {
-                                continue;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(GAP_M, GAP_M);
+                            for (k, _) in kinds {
+                                let title = title_of(kinds, k);
+                                if present.contains(&Part::Block(k.clone())) || !fits(&title, k) {
+                                    continue;
+                                }
+                                let (icon, color) = block_look(k);
+                                if tile(ui, icon, color, &title, k) {
+                                    *change = Some(parts::Change::Add(Part::Block(k.clone())));
+                                    ui.close();
+                                }
                             }
-                            if menu_row(ui, "box", KIND_SCRIPT, &title, k) {
-                                *change = Some(parts::Change::Add(Part::Block(k.clone())));
-                                ui.close();
-                            }
-                        }
+                        });
                     });
                 menu.response
                     .on_hover_text("Добавить на лист раздел сюжета или игровой блок");
