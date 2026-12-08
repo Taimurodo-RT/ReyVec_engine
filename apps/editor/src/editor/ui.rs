@@ -363,6 +363,8 @@ pub(crate) struct Info<'a> {
     pub scene_path: Option<&'a Path>,
     /// Камера отцеплена от героя во время игры (F8).
     pub ejected: bool,
+    /// «Симуляция» дошла до выхода на другой уровень (Пр.6): надпись над сценой.
+    pub travel_note: Option<&'a str>,
     /// Скорость игры.
     pub time_scale: f64,
     /// Идёт симуляция (без управления героем).
@@ -3089,6 +3091,7 @@ mod tests {
             can_restore: false,
             scene_path: None,
             ejected: false,
+            travel_note: None,
             time_scale: 1.0,
             simulating: false,
             shape: None,
@@ -3292,6 +3295,34 @@ mod tests {
             ui.world.selected, None,
             "пропавший предмет больше не выбран"
         );
+    }
+
+    /// Пр.6: «Симуляция» дошла до выхода на другой уровень — над сценой надпись.
+    #[test]
+    fn simulation_shows_travel_note() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let texts = |ui: &mut EditorUi, note: Option<&str>| {
+            let mut info = info(Some(&file), PlayState::Playing);
+            info.travel_note = note;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &info));
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let note = "Здесь переход на уровень «зал.rscene»";
+        assert!(!texts(&mut ui, None).iter().any(|t| t == note));
+        assert!(texts(&mut ui, Some(note)).iter().any(|t| t == note));
     }
 
     #[test]

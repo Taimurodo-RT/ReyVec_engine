@@ -22,6 +22,9 @@ use winit::window::Window;
 pub(crate) struct EditorEngine {
     renderer: WindowRenderer,
     game: GameHost,
+    /// Последняя показанная просьба о переходе (адрес её `Arc`): снятие доходит до мира
+    /// за шаг-два, и та же просьба может прийти ещё кадр-другой.
+    last_travel: usize,
 }
 
 impl EditorEngine {
@@ -51,7 +54,11 @@ impl EditorEngine {
         renderer.set_msaa(msaa);
         game.flat.set_paused(true);
         renderer.set_follow(true);
-        Ok(Self { renderer, game })
+        Ok(Self {
+            renderer,
+            game,
+            last_travel: 0,
+        })
     }
 
     pub(crate) fn adapter_name(&self) -> String {
@@ -154,6 +161,20 @@ impl EditorEngine {
     /// Включает или выключает камеру за персонажем.
     pub(crate) fn set_follow(&mut self, on: bool) {
         self.renderer.set_follow(on)
+    }
+
+    /// Пр.6: герой вошёл в выход на другой уровень (или скрипт, провод попросили
+    /// переход). «Симуляция» уровни не меняет: просьба снимается, ответ — уровень и
+    /// предмет, у которого герой появился бы. Каждая просьба приходит один раз.
+    pub(crate) fn take_travel(&mut self) -> Option<(String, String)> {
+        let t = self.game.travel()?;
+        self.game.forget_travel();
+        let at = Arc::as_ptr(&t) as *const () as usize;
+        if at == self.last_travel {
+            return None;
+        }
+        self.last_travel = at;
+        Some((t.level.clone(), t.point.clone()))
     }
 
     /// Пауза игры (6.10б, открыто меню).

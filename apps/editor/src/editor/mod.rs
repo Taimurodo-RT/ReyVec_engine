@@ -150,6 +150,8 @@ use ui::{Action, EditorUi, Info, PlayState};
 
 /// Как часто пересчитывать счётчик кадров.
 const STATS_INTERVAL: Duration = Duration::from_millis(500);
+/// Сколько висит надпись о переходе на другой уровень в «Симуляции».
+const TRAVEL_NOTE: Duration = Duration::from_secs(4);
 /// Во сколько раз приближает один щелчок колеса мыши.
 const ZOOM_STEP: f64 = 1.2;
 /// Сторона кадра сцены, пока её закрывает проводник «Ассетов», пикселей.
@@ -279,6 +281,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         clipboard: None,
         hidden: HashSet::new(),
         ejected: false,
+        travel_note: None,
         simulating: false,
         time_scale: 1.0,
         watcher: None,
@@ -394,6 +397,8 @@ struct Editor {
     ejected: bool,
     /// Симуляция: игра идёт, но герой не слушает клавиш, камера свободна.
     simulating: bool,
+    /// Надпись «здесь переход на уровень …» в «Симуляции» (Пр.6) и когда она появилась.
+    travel_note: Option<(String, Instant)>,
     /// Скорость игры (замедление).
     time_scale: f64,
     watcher: Option<reyvec_scene::SceneWatcher>,
@@ -1853,6 +1858,29 @@ impl Editor {
             });
             logic.set_aim(aim);
         }
+        // «Симуляция» уровни не меняет: вместо перехода — надпись над сценой (Пр.6).
+        if self.play != PlayState::Edit
+            && let Some((level, point)) = renderer.take_travel()
+        {
+            let name = Path::new(&level)
+                .file_name()
+                .map_or(level.clone(), |n| n.to_string_lossy().into_owned());
+            let text = if point.is_empty() {
+                format!("Здесь переход на уровень «{name}»")
+            } else {
+                format!("Здесь переход на уровень «{name}», к «{point}»")
+            };
+            tracing::info!("{text} (в «Играть» игра перейдёт)");
+            self.travel_note = Some((text, Instant::now()));
+        }
+        if self.play == PlayState::Edit
+            || self
+                .travel_note
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() > TRAVEL_NOTE)
+        {
+            self.travel_note = None;
+        }
         let scene_name = level_3d
             .as_ref()
             .or(self.config.scene_file.as_ref())
@@ -1921,6 +1949,7 @@ impl Editor {
             can_restore: self.restore.is_some(),
             scene_path: self.config.scene_file.as_deref(),
             ejected: self.ejected,
+            travel_note: self.travel_note.as_ref().map(|(t, _)| t.as_str()),
             time_scale: self.time_scale,
             simulating: self.simulating,
             shape: self.shape.as_ref().map(|s| ui::ShapeInfo {

@@ -859,6 +859,9 @@ impl EditorUi {
         let mut focus = false;
         let vp = &mut self.world.vp;
         let actions = &mut self.actions;
+        if let Some(note) = info.travel_note {
+            travel_note(ui, rect, note);
+        }
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(bar.shrink2(vec2(GAP_L, 0.0)))
@@ -1281,6 +1284,25 @@ pub(in crate::editor::ui) fn camera_menu(
         actions.push(Action::ResetCamera);
         ui.close();
     }
+}
+
+/// Надпись «здесь переход на уровень …» сверху посередине сцены (Пр.6): «Симуляция»
+/// уровни не меняет, переход есть только в «Играть».
+fn travel_note(ui: &Ui, scene: Rect, text: &str) {
+    let painter = ui.painter_at(scene);
+    let galley =
+        painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(FONT_BODY), TEXT);
+    let size = galley.size() + vec2(2.0 * GAP_L, 2.0 * GAP_M);
+    let at = pos2(scene.center().x - size.x / 2.0, scene.top() + GAP_L);
+    let pill = Rect::from_min_size(at, size);
+    painter.rect(
+        pill,
+        size.y / 2.0,
+        PANEL.gamma_multiply(0.92),
+        Stroke::new(LINE, ACCENT),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(pill.min + vec2(GAP_L, GAP_M), galley, TEXT);
 }
 
 /// Кнопки игры над сценой: скорость, шаг кадра на паузе, отцепить камеру.
