@@ -21,6 +21,7 @@ mod backup;
 mod clay_edit;
 mod code;
 mod code_book;
+mod code_stand;
 mod contour;
 mod convert;
 mod cost;

@@ -15,6 +15,9 @@ pub use crate::game_host::GameHost;
 pub use crate::panel::fonts;
 /// Семейство заголовков (Inter SemiBold) в шрифтах [`fonts`]: `FontFamily::Name(HEADING_FONT.into())`.
 pub use crate::panel::fonts::HEADING as HEADING_FONT;
+/// Какие файлы звука играет игра (Зв.1): стенд поведения в «Логике» (ЛК.8) кладёт их
+/// в вид сцены скриптов, как движок, чтобы `scene.sound("a.wav", …)` работал и там.
+pub use reyvec_frame::SOUND_EXTENSIONS;
 /// Каталог возможностей логики (ЛА.1): поля, функции, сигналы и действия проводов с
 /// русскими названиями и подсказками — для подсказок кода, проводов и узлов «Логики».
 pub use reyvec_script::catalog;
