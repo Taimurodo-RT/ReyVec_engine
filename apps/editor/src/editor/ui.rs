@@ -75,9 +75,13 @@ const TOOLS: [&str; 3] = [STORY_WORKSPACE, DATA_WORKSPACE, UI_WORKSPACE];
 /// Что попросили сделать в интерфейсе.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Action {
+    /// «Симуляция» (F5): уровень оживает прямо в окне сцены, инструменты редактора рядом.
     Play,
-    /// Играть без героя: физика и логика идут, клавиши герою не идут, камера свободна.
+    /// «Без героя»: физика и логика идут, клавиши герою не идут, камера свободна.
     Simulate,
+    /// «Играть» (Пр.6): вся игра проекта отдельным окном; `true` — сразу с открытой сцены,
+    /// без меню.
+    PlayGame(bool),
     Pause,
     Resume,
     Stop,
@@ -961,6 +965,11 @@ impl EditorUi {
     }
 
     /// Новые строки журнала программы.
+    /// Открыть «Консоль» внизу.
+    pub(crate) fn show_console(&mut self) {
+        docks::show(&mut self.docks[self.workspace], Tab::Console);
+    }
+
     pub(crate) fn push_log(&mut self, lines: impl IntoIterator<Item = (Color32, String)>) {
         for line in lines {
             if self.log.len() == LOG_LINES {
@@ -1940,6 +1949,23 @@ impl EditorUi {
             .width()
     }
 
+    /// «Играть» (Пр.6): вся игра отдельным окном, как у игрока — меню, переходы между
+    /// уровнями, сохранения. Перед запуском всё сохраняется.
+    fn play_game_button(&mut self, ui: &mut Ui) {
+        let b = icon_button(ui, Icon::Game, "Играть", true).on_hover_text(
+            "Вся игра отдельным окном, как у игрока: меню, переходы, сохранения. Перед \
+             запуском всё сохраняется.",
+        );
+        egui::Popup::menu(&b).show(|ui| {
+            if ui.button("С начала (главное меню)").clicked() {
+                self.actions.push(Action::PlayGame(false));
+            }
+            if ui.button("С этой сцены").clicked() {
+                self.actions.push(Action::PlayGame(true));
+            }
+        });
+    }
+
     fn play_buttons(&mut self, ui: &mut Ui, play: PlayState) {
         // Справа налево: последняя кнопка в коде — левая на экране.
         match play {
@@ -1953,9 +1979,7 @@ impl EditorUi {
                 }
             }
             PlayState::Edit if self.in_ui_screens() => {
-                if icon_button(ui, Icon::Play, "Играть", true).clicked() {
-                    self.actions.push(Action::Play);
-                }
+                // Уровень в окне сцены здесь — по F5.
                 if icon_button(ui, Icon::Play, "Симуляция", false)
                     .on_hover_text(
                         "Экран живёт, как в игре: кнопки нажимаются, экраны сменяются, а что \
@@ -1968,12 +1992,10 @@ impl EditorUi {
                     // Внизу сразу видна «Консоль».
                     docks::show(&mut self.docks[self.workspace], Tab::Console);
                 }
+                self.play_game_button(ui);
             }
             PlayState::Edit => {
-                if icon_button(ui, Icon::Play, "Играть", true).clicked() {
-                    self.actions.push(Action::Play);
-                }
-                if icon_button(ui, Icon::Play, "Симуляция", false)
+                if icon_button(ui, Icon::Play, "Без героя", false)
                     .on_hover_text(
                         "Физика и логика идут, а герой стоит: смотреть, как падают и катятся \
                          предметы. Камера свободна.",
@@ -1982,6 +2004,18 @@ impl EditorUi {
                 {
                     self.actions.push(Action::Simulate);
                 }
+                if icon_button(ui, Icon::Play, "Симуляция", false)
+                    .on_hover_text(
+                        "Уровень оживает прямо здесь, с несохранёнными правками (F5). Рядом — \
+                         выбор, свойства, провода и журнал сигналов. Меню нет, сохранения не \
+                         пишутся, переход на другой уровень не делается. «Стоп» возвращает \
+                         сцену как была.",
+                    )
+                    .clicked()
+                {
+                    self.actions.push(Action::Play);
+                }
+                self.play_game_button(ui);
             }
             PlayState::Playing => {
                 if icon_button(ui, Icon::Stop, "Стоп", false).clicked() {
@@ -2738,6 +2772,7 @@ fn chip(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Icon {
     Play,
+    Game,
     Pause,
     Stop,
     Minimize,
@@ -2752,6 +2787,7 @@ fn paint_icon(painter: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
     // Значки Lucide (И.14в, `icons.rs`), а не рисунки кодом.
     let (name, size) = match icon {
         Icon::Play => ("play", 14.0),
+        Icon::Game => ("gamepad-2", 15.0),
         Icon::Pause => ("pause", 14.0),
         Icon::Stop => ("square", 13.0),
         Icon::Minimize => ("minus", 14.0),
