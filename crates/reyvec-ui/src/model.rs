@@ -419,14 +419,16 @@ pub enum Control {
     /// Поле ввода текста (И.10в): строка.
     Field,
     /// Один из группы (МЭ.1): нажатие ставит в путь своё значение [`Bind::choice`];
-    /// выбранный — в состоянии `checked`.
+    /// выбранный — в состоянии `selected`.
     Choose,
+    /// Раскрывашка (МЭ.6): нажатие переключает да/нет, раскрытый — в состоянии `open`.
+    Expand,
 }
 
 /// Поведения (МЭ.1, документ «Модель элемента»): модификаторы, которые делают любой блок
 /// нажимаемым, переключаемым или выбираемым. Вид они не меняют — только что блок
 /// делает с мышью, клавишами и геймпадом и какие состояния получает.
-pub const BEHAVIOURS: &[&str] = &["press", "toggle", "choose", "slide", "focusable"];
+pub const BEHAVIOURS: &[&str] = &["press", "toggle", "choose", "slide", "expand", "focusable"];
 
 /// Поведение блока из его модификаторов: нажимается ли он (`.press()`), связь
 /// (`.toggle($путь)`, `.choose($путь, значение)`) и только ли фокус (`.focusable()`).
@@ -489,14 +491,22 @@ fn behaviour(modifiers: &[Modifier], vars: &Vars) -> Result<Behaviour, UiError> 
                 }
                 None
             }
-            "toggle" => {
-                let help = ".toggle($путь): переключает да/нет в данных игры, Row { … }.toggle($settings.audio.music)";
+            "toggle" | "expand" => {
+                let help = if m.name == "toggle" {
+                    ".toggle($путь): переключает да/нет в данных игры, Row { … }.toggle($settings.audio.music)"
+                } else {
+                    ".expand($путь): заголовок раскрывает тело, Row { … }.expand($game.ui.more), а тело — .visible(game.ui.more)"
+                };
                 if args.len() != 1 {
                     return Err(meaning(m.pos, help));
                 }
                 Some(Bind {
                     path: path(args.first(), help)?,
-                    control: Control::Toggle,
+                    control: if m.name == "toggle" {
+                        Control::Toggle
+                    } else {
+                        Control::Expand
+                    },
                     choice: None,
                 })
             }
@@ -540,7 +550,7 @@ fn behaviour(modifiers: &[Modifier], vars: &Vars) -> Result<Behaviour, UiError> 
             if out.bind.is_some() {
                 return Err(meaning(
                     m.pos,
-                    "у блока одна связь: .toggle, .choose или .slide",
+                    "у блока одна связь: .toggle, .choose, .slide или .expand",
                 ));
             }
             out.bind = Some(b);
@@ -606,6 +616,8 @@ pub const CHECKED: u16 = 16;
 pub const SELECTED: u16 = 32;
 /// Тянется мышью: ползунок или блок с `.drag` в пути (МЭ.2).
 pub const DRAGGED: u16 = 64;
+/// Раскрыт: `.expand` (МЭ.6).
+pub const OPEN: u16 = 128;
 
 /// Экран: корень — `Stack` на весь экран.
 #[derive(Clone, Debug, PartialEq)]
@@ -623,6 +635,111 @@ pub struct Screen {
     /// Роль экрана для сюжета (МС.3): `screen Say { … }.role(say)` — этот экран
     /// показывает реплики с видом «окно»; своя роль — любое слово, `role(phone)`.
     pub role: Option<String>,
+    /// Слой экрана (МЭ.6): `.layer(menu)` или по роли.
+    pub layer: Layer,
+}
+
+/// Слои экранов сверху вниз (МЭ.6, одна таблица с сюжетными): верхний первым получает
+/// клавиши и мышь. Слой задаёт `.layer(…)` у экрана; без него экран сюжетной роли — в
+/// `story` (пузырь `bubble` — в `world`), остальные — в `hud`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layer {
+    /// Системное поверх всего: «Сохранение…», ошибки.
+    System,
+    /// Всплывающее у блока: подсказка, выпадающий список.
+    Popup,
+    /// Уведомления очередью; ввод не берут.
+    Toast,
+    /// Окно поверх: вопрос, подтверждение. Модальное.
+    Dialog,
+    /// Меню: главное, пауза. Модальное.
+    Menu,
+    /// Панель игры: сумка, карта, журнал. Модальная.
+    Panel,
+    /// Разговор: say, choice, history, nvl, voiceover.
+    Story,
+    /// Постоянное поверх мира: полоски, монеты.
+    #[default]
+    Hud,
+    /// Таблички и пузыри над предметами мира.
+    World,
+}
+
+/// Слои по порядку сверху вниз и их слова для `.layer(…)`.
+pub const LAYERS: [(Layer, &str); 9] = [
+    (Layer::System, "system"),
+    (Layer::Popup, "popup"),
+    (Layer::Toast, "toast"),
+    (Layer::Dialog, "dialog"),
+    (Layer::Menu, "menu"),
+    (Layer::Panel, "panel"),
+    (Layer::Story, "story"),
+    (Layer::Hud, "hud"),
+    (Layer::World, "world"),
+];
+
+impl Layer {
+    /// Слово слоя, как в `.layer(…)`.
+    pub fn word(self) -> &'static str {
+        LAYERS
+            .iter()
+            .find(|(l, _)| *l == self)
+            .map_or("hud", |(_, w)| w)
+    }
+
+    /// Модальный слой: пока экран открыт, клавиши и мышь ниже не уходят, а игра решает,
+    /// стоит ли мир (системное, окно, меню, панель).
+    pub fn modal(self) -> bool {
+        matches!(
+            self,
+            Layer::System | Layer::Dialog | Layer::Menu | Layer::Panel
+        )
+    }
+
+    /// Слой по роли экрана, если `.layer` не написан.
+    pub fn of_role(role: Option<&str>) -> Self {
+        match role {
+            Some("bubble") => Layer::World,
+            Some(_) => Layer::Story,
+            None => Layer::Hud,
+        }
+    }
+}
+
+/// Слой экрана из его модификаторов: `.layer(menu)`; без него — по роли.
+pub(crate) fn layer_of(modifiers: &[Modifier], role: Option<&str>) -> Result<Layer, UiError> {
+    let help = || {
+        format!(
+            ".layer: слой экрана — {}; пишется после экрана: screen Pause {{ … }}.layer(menu)",
+            LAYERS
+                .iter()
+                .map(|(_, w)| *w)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "layer") {
+        let layer = match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Name(w),
+                    ..
+                },
+            ] => LAYERS
+                .iter()
+                .find(|(_, n)| n == w)
+                .map(|(l, _)| *l)
+                .ok_or_else(|| meaning(m.pos, help()))?,
+            _ => return Err(meaning(m.pos, help())),
+        };
+        if out.is_some() {
+            return Err(meaning(m.pos, "у экрана один слой: .layer(…) уже есть"));
+        }
+        out = Some(layer);
+    }
+    Ok(out.unwrap_or_else(|| Layer::of_role(role)))
 }
 
 /// Подсказка к `.role`.
@@ -721,6 +838,9 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "checked",
     "selected",
     "dragged",
+    "open",
+    "layer",
+    "expand",
     "first",
     "last",
     "odd",
@@ -731,8 +851,8 @@ pub(crate) const MODIFIERS: &[&str] = &[
 /// Модификаторы состояний и места среди соседей: `.hover { ... }` действует, только когда
 /// условие выполнено.
 const STATES: &[&str] = &[
-    "hover", "pressed", "focus", "disabled", "checked", "selected", "dragged", "first", "last",
-    "odd", "even", "nth", "when",
+    "hover", "pressed", "focus", "disabled", "checked", "selected", "dragged", "open", "first",
+    "last", "odd", "even", "nth", "when",
 ];
 /// Размер текста без `.font`.
 pub const DEFAULT_FONT: f32 = 24.0;
@@ -902,8 +1022,11 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         || matches!(
             name,
             "class"
+                | "look"
                 | "var"
                 | "tone"
+                | "state_layer"
+                | "layer"
                 | "id"
                 | "drag"
                 | "drop"
@@ -1742,6 +1865,7 @@ fn state_on(m: &Modifier, el: &Element, states: u16, env: &Env) -> Result<bool, 
         "checked" => states & CHECKED != 0,
         "selected" => states & SELECTED != 0,
         "dragged" => states & DRAGGED != 0,
+        "open" => states & OPEN != 0,
         "first" => el.index == 0,
         "last" => n == el.siblings,
         "odd" => !n.is_multiple_of(2),
@@ -1769,6 +1893,7 @@ fn state_bit(name: &str) -> Option<u16> {
         "checked" => CHECKED,
         "selected" => SELECTED,
         "dragged" => DRAGGED,
+        "open" => OPEN,
         _ => return None,
     })
 }
@@ -1883,7 +2008,15 @@ fn run(
     // на момент броска, а не вид блока.
     if matches!(
         m.name.as_str(),
-        "follow" | "drag" | "drop" | "role" | "tone" | "state_layer" | "look" | crate::piece::MARK
+        "follow"
+            | "drag"
+            | "drop"
+            | "role"
+            | "tone"
+            | "state_layer"
+            | "look"
+            | "layer"
+            | crate::piece::MARK
     ) || BEHAVIOURS.contains(&m.name.as_str())
     {
         if origins {
@@ -2098,6 +2231,8 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                 "var"
                     | "tone"
                     | "state_layer"
+                    | "look"
+                    | "layer"
                     | "class"
                     | "id"
                     | "drag"
@@ -2863,7 +2998,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                     Box::new(Value::Number(to - from)),
                 ),
                 // TextField собирается своей веткой, выбор — поведением.
-                Control::Toggle | Control::Field | Control::Choose => Value::If(
+                Control::Toggle | Control::Field | Control::Choose | Control::Expand => Value::If(
                     path,
                     Box::new(Value::Number(1.0)),
                     Box::new(Value::Number(0.0)),
@@ -3002,6 +3137,16 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         return Err(meaning(
             m.pos,
             "роль бывает только у экрана: screen Say { … }.role(say)",
+        ));
+    }
+    if let Some((m, _)) = from_styles
+        .iter()
+        .chain(own.iter())
+        .find(|(m, _)| m.name == "layer")
+    {
+        return Err(meaning(
+            m.pos,
+            "слой бывает только у экрана: screen Pause { … }.layer(menu)",
         ));
     }
     let vars = own_vars(
@@ -3167,8 +3312,30 @@ pub fn screen(
         &from_styles.iter().chain(own.iter()).collect::<Vec<_>>(),
     )?;
     let role = role_of(&decl.modifiers)?;
+    let layer = layer_of(&decl.modifiers, role.as_deref())?;
+    // Окно (МЭ.6б, как у Material): мир под ним затемнён цветом `scrim` темы на 32 %.
+    // Свой `.background` у экрана сильнее.
+    if layer == Layer::Dialog {
+        let [r, g, b, _] = match vars.get("scrim") {
+            Some(Value::Color(c)) => *c,
+            _ => [0, 0, 0, 255],
+        };
+        root.script.push(Step::Mod(
+            Modifier {
+                name: "background".into(),
+                args: vec![Arg {
+                    name: None,
+                    value: Value::Color([r, g, b, 82]),
+                    pos: decl.pos,
+                }],
+                inner: None,
+                pos: decl.pos,
+            },
+            "окно: затемнение под ним (scrim)".into(),
+        ));
+    }
     for (m, from) in from_styles.iter().chain(own.iter()) {
-        if m.name == "role" {
+        if m.name == "role" || m.name == "layer" {
             continue;
         }
         if matches!(
@@ -3213,6 +3380,7 @@ pub fn screen(
         base_font,
         base_color,
         role,
+        layer,
     })
 }
 

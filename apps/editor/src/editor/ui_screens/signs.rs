@@ -185,6 +185,15 @@ const MODIFIERS: &[(&str, &str)] = &[
         "selected",
         ".selected { модификаторы }   выбран через .choose",
     ),
+    ("open", ".open { модификаторы }   раскрыт через .expand"),
+    (
+        "expand",
+        ".expand($путь)   заголовок раскрывает тело: тело .visible(путь)",
+    ),
+    (
+        "layer",
+        "screen … { }.layer(menu)   слой экрана: system, popup, toast, dialog, menu, panel, story, hud, world",
+    ),
     (
         "dragged",
         ".dragged { модификаторы }   ползунок или .drag тянут",

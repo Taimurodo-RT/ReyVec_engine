@@ -64,12 +64,15 @@ pub(crate) const HINTS: &[(&str, &str)] = &[
     ("checked", "вид включённого { … }"),
     ("selected", "вид выбранного из группы { … }"),
     ("dragged", "вид, пока тянут { … }"),
+    ("open", "вид раскрытого { … }"),
+    ("expand", "раскрывает тело: да/нет в данных"),
+    ("layer", "слой экрана: .layer(menu)"),
     ("when", "вид при условии (…) { … }"),
 ];
 
 /// Состояния: после имени идут фигурные скобки, а не круглые.
-const STATES: [&str; 6] = [
-    "hover", "pressed", "focus", "checked", "selected", "dragged",
+const STATES: [&str; 7] = [
+    "hover", "pressed", "focus", "checked", "selected", "dragged", "open",
 ];
 
 /// Сколько строк подсказки видно сразу.
