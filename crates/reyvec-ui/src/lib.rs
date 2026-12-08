@@ -545,6 +545,10 @@ pub struct UiScreen {
     icon_files: std::collections::HashMap<String, (String, bool)>,
     /// Готовые значки по имени и толщине: номер, рисунок и красить ли его.
     icons: std::cell::RefCell<std::collections::HashMap<(String, u32), Option<IconDrawing>>>,
+    /// Отметки файлов прочитанных картинок, рисунков, живых фонов и значков: по ним
+    /// новая сборка того же файла берёт готовое у прежней (видеокарта тогда не грузит
+    /// картинки и не собирает фоны заново), пока файл не поменялся.
+    read_stamps: std::collections::HashMap<Carried, Vec<(PathBuf, Option<FileStamp>)>>,
     /// Где мышь (пиксели окна) и какой ползунок она тянет.
     pointer: [f32; 2],
     drag: Option<Vec<usize>>,
@@ -659,6 +663,17 @@ impl UiScreen {
             self.text = std::mem::take(&mut o.text);
             self.fallback_fonts = o.fallback_fonts.clone();
             self.env.data = o.env.data.clone();
+            // Прочитанные картинки, рисунки, фоны и значки: копии ссылок, прежний экран
+            // их не теряет. Поменявшиеся файлы `read_images` прочитает заново.
+            if self.dir.is_some() && self.dir == o.dir {
+                self.images = o.images.clone();
+                self.vectors = o.vectors.clone();
+                self.effects = o.effects.clone();
+                self.rasters = o.rasters.clone();
+                self.icon_files = o.icon_files.clone();
+                self.icons = o.icons.clone();
+                self.read_stamps = o.read_stamps.clone();
+            }
         }
         let mut built = self.rebuild_keep_theme_at(chosen);
         if built.is_err() && (self.env.lang != default_lang || chosen != self.first_theme()) {
@@ -711,6 +726,7 @@ impl UiScreen {
             image_paths(&s.root, &mut found);
             icon_names(&s.root, &mut icons);
         }
+        self.forget_changed_reads(&found, &icons);
         for (name, pos) in icons {
             if self.icon_files.contains_key(&name) {
                 continue;
@@ -752,6 +768,10 @@ impl UiScreen {
                 Ok(t) => {
                     self.icon_files.insert(name.clone(), t);
                     self.icons.borrow_mut().retain(|k, _| k.0 != name);
+                    self.read_stamps.insert(
+                        Carried::Icon(name.clone()),
+                        vec![(file.clone(), file_stamp(&file))],
+                    );
                     if !self.files.contains(&file) {
                         self.files.push(file);
                     }
@@ -807,6 +827,14 @@ impl UiScreen {
             };
             match read {
                 Ok(()) => {
+                    let note = reyvec_files::import::note_path(&file);
+                    self.read_stamps.insert(
+                        Carried::Image(id),
+                        vec![
+                            (file.clone(), file_stamp(&file)),
+                            (note.clone(), file_stamp(&note)),
+                        ],
+                    );
                     if !self.files.contains(&file) {
                         self.files.push(file);
                     }
@@ -817,6 +845,49 @@ impl UiScreen {
             }
         }
         Ok(())
+    }
+
+    /// Забывает взятое у прежней сборки, если файл с тех пор поменялся или экранам
+    /// больше не нужен: тогда [`Self::read_images`] прочитает его заново.
+    fn forget_changed_reads(&mut self, found: &[(String, Pos)], icons: &[(String, Pos)]) {
+        let need: std::collections::HashSet<Carried> = found
+            .iter()
+            .map(|(p, _)| Carried::Image(image::intern(p)))
+            .chain(icons.iter().map(|(n, _)| Carried::Icon(n.clone())))
+            .collect();
+        let stale: Vec<Carried> = self
+            .read_stamps
+            .iter()
+            .filter(|(what, files)| {
+                !need.contains(*what) || files.iter().any(|(f, st)| file_stamp(f) != *st)
+            })
+            .map(|(what, _)| what.clone())
+            .collect();
+        for what in stale {
+            self.read_stamps.remove(&what);
+            match what {
+                Carried::Image(id) => {
+                    self.images.remove(&id);
+                    self.vectors.remove(&id);
+                    self.effects.remove(&id);
+                    self.rasters.borrow_mut().retain(|k, _| k.0 != id);
+                }
+                Carried::Icon(name) => {
+                    self.icon_files.remove(&name);
+                    let mut gone = Vec::new();
+                    self.icons.borrow_mut().retain(|k, d| {
+                        let keep = k.0 != name;
+                        if !keep && let Some(d) = d {
+                            gone.push(d.id);
+                        }
+                        keep
+                    });
+                    self.rasters
+                        .borrow_mut()
+                        .retain(|k, _| !gone.contains(&k.0));
+                }
+            }
+        }
     }
 
     /// Ошибка смысла на месте `pos`, с именем подключённого файла, если она в нём.
@@ -1098,6 +1169,7 @@ impl UiScreen {
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
             icons: std::cell::RefCell::new(std::collections::HashMap::new()),
+            read_stamps: std::collections::HashMap::new(),
             pointer: [0.0; 2],
             drag: None,
             changes: Vec::new(),
@@ -3645,6 +3717,21 @@ fn choice_value(v: syntax::Value) -> syntax::Value {
 }
 
 /// Готовый значок: номер для картинок под размер, рисунок и красить ли его цветом букв.
+/// Что прочитано из файла папки `ui/`: картинка, рисунок или фон по пути, свой значок по имени.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Carried {
+    Image(image::ImageId),
+    Icon(String),
+}
+
+/// Отметка файла: время правки и длина (`None` — файла нет).
+type FileStamp = (std::time::SystemTime, u64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
 #[derive(Clone)]
 struct IconDrawing {
     id: image::ImageId,
@@ -5467,6 +5554,61 @@ mod tests {
         assert!(UiScreen::load_before(&dir, "a.rui", Some(bad), before).is_err());
         assert_eq!(kept.text.atlas().len(), letters);
         assert!(!kept.text.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Правка экрана в редакторе (Роман, 2026-12-08: «изменение экранов сильно садит
+    /// фпс»): новая сборка того же файла берёт у прежней прочитанные картинки и живые
+    /// фоны с теми же ключами — видеокарта не грузит их и не собирает фон заново. Файл,
+    /// который поменялся, читается снова.
+    #[test]
+    fn reload_keeps_images_and_effects_until_their_files_change() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-carry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        std::fs::create_dir_all(dir.join("fx")).unwrap();
+        let png = |v: u8, side: u32| {
+            let mut bytes = Vec::new();
+            let mut enc = png::Encoder::new(&mut bytes, side, side);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&vec![v; (side * side * 4) as usize])
+                .unwrap();
+            drop(w);
+            bytes
+        };
+        std::fs::write(dir.join("images/p.png"), png(200, 4)).unwrap();
+        std::fs::write(dir.join("fx/f.slang"), "float4 effect() { return 1; }").unwrap();
+        let src = r#"screen S {
+            Rect().size(64, 64).background(image("images/p.png"))
+            Rect().size(64, 64).background(shader("fx/f.slang"))
+        }"#;
+        std::fs::write(dir.join("s.rui"), src).unwrap();
+        let keys = |ui: &mut UiScreen| {
+            let d = ui.draw([400.0, 300.0]);
+            (d.images[0].key, d.effects[0].key)
+        };
+        let mut old = UiScreen::load(&dir, "s.rui").unwrap();
+        let first = keys(&mut old);
+        let edited = src.replace("64, 64", "80, 64");
+        let before = Before {
+            old: Some(&mut old),
+            ..Before::default()
+        };
+        let mut new = UiScreen::load_before(&dir, "s.rui", Some(&edited), before).unwrap();
+        assert_eq!(keys(&mut new), first, "картинка и фон те же");
+        // Картинку перерисовали: её читают заново, фон остаётся.
+        std::fs::write(dir.join("images/p.png"), png(90, 8)).unwrap();
+        let before = Before {
+            old: Some(&mut new),
+            ..Before::default()
+        };
+        let mut again = UiScreen::load_before(&dir, "s.rui", Some(&edited), before).unwrap();
+        let (img, fx) = keys(&mut again);
+        assert_ne!(img, first.0, "новая картинка");
+        assert_eq!(again.draw([400.0, 300.0]).images[0].size, [8, 8]);
+        assert_eq!(fx, first.1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
