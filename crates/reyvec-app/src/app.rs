@@ -933,6 +933,7 @@ impl App {
             let path = file.map(|f| reyvec_files::path_of(root.as_deref(), &f));
             self.audio.say_file(path.as_deref());
         }
+        self.game_ui.set_voice_playing(self.audio.voice_playing());
         let sound_files = renderer.file_sounds();
         // Слушатель (Зв.4): герой, а без героя — середина кадра. Дальние звуки тише.
         let listener = self

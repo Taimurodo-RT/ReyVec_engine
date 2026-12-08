@@ -48,6 +48,8 @@ pub(crate) struct StoryScreen {
     /// когда печать двигали в прошлый раз.
     type_speed: f32,
     typed_at: Option<Instant>,
+    /// Голос реплики ещё звучит (Зв.5): «Авто» ждёт его конца, как конца печати.
+    voice_on: bool,
 }
 
 /// Скорость печати реплики в игре, букв в секунду (МС.6).
@@ -105,6 +107,11 @@ impl StoryScreen {
     pub(crate) fn set_type_speed(&mut self, letters_per_second: f32) {
         self.type_speed = letters_per_second.max(0.0);
         self.stage.set_speed(self.type_speed);
+    }
+
+    /// Игра говорит, звучит ли ещё голос реплики (Зв.5): «Авто» его дослушивает.
+    pub(crate) fn set_voice_playing(&mut self, on: bool) {
+        self.voice_on = on;
     }
 
     /// Раз в кадр: что сюжет показывает сейчас.
@@ -176,19 +183,19 @@ impl StoryScreen {
         // «Пропуск» и «Авто» отвечают сами, выбор всегда за игроком.
         let waits = h.screen.is_some() && !self.answered && h.answer.is_none();
         let choices = matches!(&h.screen, Some(Screen::Line(s)) if !s.choices.is_empty());
-        if self.stage.typing() {
-            if self.skip {
-                // «Пропуск» не ждёт печати.
-                self.stage.finish_typing();
-            } else {
-                // «Авто» отсчитывает время на чтение с конца печати.
-                self.since = Some(now);
-            }
+        if self.stage.typing() && self.skip {
+            // «Пропуск» не ждёт печати.
+            self.stage.finish_typing();
+        }
+        // «Авто» отсчитывает время на чтение с конца печати и с конца голоса.
+        let busy = self.stage.typing() || self.voice_on;
+        if busy && !self.skip {
+            self.since = Some(now);
         }
         if waits && !choices && (self.skip || self.auto) {
             let read = match (&h.screen, self.since) {
                 _ if self.skip => true,
-                _ if self.stage.typing() => false,
+                _ if busy => false,
                 (Some(Screen::Line(s)), Some(since)) => {
                     let letters = s.text.chars().count() as u32;
                     now.duration_since(since) >= AUTO_BASE + AUTO_PER_LETTER * letters
@@ -451,6 +458,20 @@ mod tests {
         s.sync_at(&h, t0 + Duration::from_millis(300));
         assert!(lock_story(&h).answer.is_none());
         s.auto = false;
+        // Голос ещё звучит: «Авто» ждёт и его, хотя текст уже напечатан целиком.
+        s.stage.finish_typing();
+        s.auto = true;
+        s.set_voice_playing(true);
+        s.since = Some(t0 - Duration::from_secs(60));
+        s.sync_at(&h, t0 + Duration::from_millis(400));
+        assert!(lock_story(&h).answer.is_none(), "голос не дослушан");
+        s.auto = false;
+        s.set_voice_playing(false);
+        s.set_type_speed(10.0);
+        s.stage.show(&match lock_story(&h).screen.clone() {
+            Some(Screen::Line(shown)) => shown,
+            other => panic!("{other:?}"),
+        });
         // Первое «дальше» допечатывает, второе — листает.
         let whole = text(&s, "story.say.text");
         assert!(s.act(&h, Action::Next));
