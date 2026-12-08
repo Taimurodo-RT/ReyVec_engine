@@ -400,17 +400,17 @@ impl Page {
                 self.problem = now;
             }
         }
-        // Ключ плашки ошибки отличается от ключа экрана: у неё свой атлас.
-        let slot = self.slot << 60;
-        let (screen, key) = match (self.error.as_mut(), self.screen.as_mut()) {
-            (Some(e), _) => (e, slot | 1 << 59 | self.key),
-            (None, Some(s)) => {
-                let key = slot | ((self.key << 40) ^ s.generation()) & ((1 << 59) - 1);
-                (s, key)
-            }
+        let screen = match (self.error.as_mut(), self.screen.as_mut()) {
+            (Some(e), _) => e,
+            (None, Some(s)) => s,
             (None, None) => return None,
         };
         let (draw, atlas) = screen.draw_with_atlas(viewport);
+        // Ключ атласа — его отметка (`GlyphAtlas::stamp`): она своя у каждого атласа и
+        // меняется только с новой буквой. Перечитали файл с теми же буквами — видеокарта
+        // текстуру не пересоздаёт (раньше ключ менялся при каждой перезагрузке экрана).
+        // Отметку берём после рисования: оно могло добавить буквы.
+        let key = (self.slot << 60) | atlas.stamp() & ((1 << 60) - 1);
         Some((draw, atlas, key))
     }
 }
