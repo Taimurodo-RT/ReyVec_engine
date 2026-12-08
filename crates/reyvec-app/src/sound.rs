@@ -74,6 +74,107 @@ pub(crate) fn pan_for(x: f32, center: f64, zoom: f64, aspect: f64) -> f32 {
     (screen.clamp(-1.0, 1.0) * 0.8) as f32
 }
 
+/// Громкости из «Настроек» в файле `settings/sound.ron` рядом с программой (Пр.4):
+/// общая и три шины. Игра читает их при запуске и пишет после перемены.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct SoundFile {
+    pub volume: f32,
+    pub sfx: f32,
+    pub music: f32,
+    pub voice: f32,
+}
+
+impl Default for SoundFile {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            sfx: 1.0,
+            music: 1.0,
+            voice: 1.0,
+        }
+    }
+}
+
+impl SoundFile {
+    pub(crate) fn of(stats: &reyvec_audio::AudioStats) -> Self {
+        Self {
+            volume: stats.volume,
+            sfx: stats.buses[reyvec_audio::Bus::Sfx as usize],
+            music: stats.buses[reyvec_audio::Bus::Music as usize],
+            voice: stats.buses[reyvec_audio::Bus::Voice as usize],
+        }
+    }
+
+    pub(crate) fn apply(&self, audio: &mut reyvec_audio::Audio) {
+        audio.set_volume(self.volume);
+        audio.set_bus_volume(reyvec_audio::Bus::Sfx, self.sfx);
+        audio.set_bus_volume(reyvec_audio::Bus::Music, self.music);
+        audio.set_bus_volume(reyvec_audio::Bus::Voice, self.voice);
+    }
+}
+
+/// Сколько громкость должна постоять на месте, чтобы её записали: ползунок тянут
+/// десятки кадров подряд, файл пишется один раз в конце.
+const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// Следит за громкостями и пишет их в файл, когда они перестали меняться.
+pub(crate) struct SoundKeeper {
+    path: std::path::PathBuf,
+    saved: SoundFile,
+    seen: SoundFile,
+    since: std::time::Instant,
+}
+
+impl SoundKeeper {
+    /// Читает файл `path`; `None` — файла нет или он не читается (тогда громкости как
+    /// у программы по умолчанию, а файл появится после первой перемены).
+    pub(crate) fn open(path: std::path::PathBuf, now: SoundFile) -> (Self, Option<SoundFile>) {
+        let file = std::fs::read_to_string(&path).ok().and_then(|text| {
+            match ron::from_str::<SoundFile>(&text) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    tracing::warn!("Настройки звука {}: {e}", path.display());
+                    None
+                }
+            }
+        });
+        let start = file.unwrap_or(now);
+        let keeper = Self {
+            path,
+            saved: start,
+            seen: start,
+            since: std::time::Instant::now(),
+        };
+        (keeper, file)
+    }
+
+    /// Громкости этого кадра. `true` — записал файл.
+    pub(crate) fn watch(&mut self, now: SoundFile, at: std::time::Instant) -> bool {
+        if now != self.seen {
+            self.seen = now;
+            self.since = at;
+            return false;
+        }
+        if now == self.saved || at.duration_since(self.since) < SAVE_AFTER {
+            return false;
+        }
+        self.saved = now;
+        let text =
+            ron::ser::to_string_pretty(&now, ron::ser::PrettyConfig::default()).unwrap_or_default();
+        let written = self
+            .path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&self.path, text));
+        match written {
+            Ok(()) => tracing::info!("Громкость сохранена: {}", self.path.display()),
+            Err(e) => tracing::warn!("Громкость не сохранена ({}): {e}", self.path.display()),
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +255,30 @@ mod tests {
         assert_eq!(pan_for(0.0, 0.0, 1.0, 16.0 / 9.0), 0.0);
         assert!(pan_for(1.0, 0.0, 1.0, 16.0 / 9.0) > 0.4);
         assert!(pan_for(-5.0, 0.0, 1.0, 16.0 / 9.0) == -0.8);
+    }
+
+    /// Пр.4: громкость пишется в файл, когда ползунок отпустили, и читается при запуске.
+    #[test]
+    fn volumes_are_saved_once_settled_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("reyvec-sound-{}", std::process::id()));
+        let path = dir.join("settings").join("sound.ron");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut keeper, file) = SoundKeeper::open(path.clone(), SoundFile::default());
+        assert_eq!(file, None);
+        let t = std::time::Instant::now();
+        let quiet = SoundFile {
+            music: 0.25,
+            ..SoundFile::default()
+        };
+        // Пока значение меняется и только что поменялось — не пишем.
+        assert!(!keeper.watch(quiet, t));
+        assert!(!keeper.watch(quiet, t + SAVE_AFTER / 2));
+        assert!(!path.exists());
+        assert!(keeper.watch(quiet, t + SAVE_AFTER));
+        // Записано один раз.
+        assert!(!keeper.watch(quiet, t + SAVE_AFTER * 3));
+        let (_, file) = SoundKeeper::open(path, SoundFile::default());
+        assert_eq!(file, Some(quiet));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

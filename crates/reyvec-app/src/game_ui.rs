@@ -255,6 +255,11 @@ impl GameUi {
         self.coins
     }
 
+    /// Новая игра (Пр.4): монеты с нуля.
+    pub(crate) fn reset_coins(&mut self) {
+        self.coins = 0;
+    }
+
     /// Привязки и поведение управления.
     pub(crate) fn controls(&self) -> &Controls {
         &self.controls

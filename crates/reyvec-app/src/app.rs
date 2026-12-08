@@ -56,6 +56,9 @@ pub struct AppConfig {
     /// Файл уровня (С.1), если программа открыта с ним: объём и лист из него уже лежат
     /// в `files`, а мир узнаёт отсюда, где лист стоит в объёме.
     pub world: Option<reyvec_scene::WorldFile>,
+    /// Главное меню (Пр.4): имя игры из проекта. Игра начинает с экрана `ui/menu.rui`, мир
+    /// первой сцены стоит за ним до «Новой игры». `None` — сразу в сцену, как раньше.
+    pub main_menu: Option<String>,
     /// Закрыть окно после стольких нарисованных кадров (для автопроверок).
     pub max_frames: Option<u64>,
     /// Закрыть окно через столько секунд (для автопроверок).
@@ -110,6 +113,16 @@ pub fn run_with(
     if let Some(world) = config.world.clone() {
         game.set_world(world);
     }
+    let main_menu = config.main_menu.clone();
+    // Громкости из «Настроек» прошлого запуска (Пр.4).
+    let mut audio = reyvec_audio::Audio::new(true);
+    let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
+        crate::controls::controls_path().with_file_name("sound.ron"),
+        crate::sound::SoundFile::of(&audio.stats()),
+    );
+    if let Some(saved) = saved {
+        saved.apply(&mut audio);
+    }
     let mut app = App {
         config,
         window: None,
@@ -138,6 +151,7 @@ pub fn run_with(
         scene_watcher: None,
         travel: None,
         travel_done: None,
+        new_game: false,
         scene_file_label: None,
         space_watcher: None,
         space_file_label: None,
@@ -147,8 +161,15 @@ pub fn run_with(
         modifiers: ModifiersState::empty(),
         gamepads: crate::gamepad::Gamepads::new(),
         game_ui: crate::game_ui::GameUi::new(),
-        rui_demo: crate::rui_demo::RuiDemo::new(),
-        audio: reyvec_audio::Audio::new(true),
+        rui_demo: {
+            let mut ui = crate::rui_demo::RuiDemo::new();
+            if let Some(name) = &main_menu {
+                ui.set_main_menu(name);
+            }
+            ui
+        },
+        audio,
+        sound_keeper,
         fly: crate::fly::Fly::default(),
         close_up: None,
         hand: crate::close_up::Hand::default(),
@@ -229,6 +250,8 @@ struct App {
     /// Последняя выполненная просьба перехода: если уровень не открылся, она остаётся в
     /// старом мире, и повторять её каждый кадр не нужно.
     travel_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
+    /// «Новая игра» главного меню (Пр.4) нажата: первую сцену откроет начало кадра.
+    new_game: bool,
     scene_file_label: Option<String>,
     /// Слежка за файлом сцены «3D» (7.5) и его путь для панели.
     space_watcher: Option<reyvec_scene::SceneWatcher>,
@@ -247,6 +270,8 @@ struct App {
     rui_demo: crate::rui_demo::RuiDemo,
     /// Звук (6.7): звуки событий игры и музыка.
     audio: reyvec_audio::Audio,
+    /// Пишет громкости в `settings/sound.ron`, когда их перестали менять (Пр.4).
+    sound_keeper: crate::sound::SoundKeeper,
     /// Полёт камерой в сцене «3D» (7.1) и время прошлого кадра для шага полёта.
     fly: crate::fly::Fly,
     /// «Поднести к лицу» (И.7в): камера сцены «3D» у экрана в мире или в пути.
@@ -718,6 +743,9 @@ impl App {
                 r.set_world_sheet(self.game.sheet());
             }
         }
+        if std::mem::take(&mut self.new_game) {
+            self.start_new_game();
+        }
         self.travel_step();
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
@@ -775,7 +803,7 @@ impl App {
         let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
         self.game
             .flat
-            .set_paused(in_file && self.game_ui.menu_open());
+            .set_paused(in_file && (self.game_ui.menu_open() || self.rui_demo.main_menu_shown()));
         let mut pad_menu = Vec::new();
         self.gamepads.poll(
             |action, down| {
@@ -1151,11 +1179,14 @@ impl App {
                 crate::rui_demo::Request::Pause(c) => self.game_ui.pause_command(c),
                 crate::rui_demo::Request::PauseScreen(n) => self.game_ui.set_menu_screen(n),
                 crate::rui_demo::Request::Story(a) => self.game_ui.story_action(a),
+                crate::rui_demo::Request::NewGame => self.new_game = true,
             }
         }
         // Меню паузы из ui/pause.rui (И.4в) показывает то, что знает GameUi.
         let pause = (in_game && self.game_ui.menu_open()).then(|| self.game_ui.pause_data());
         let stats = self.audio.stats();
+        self.sound_keeper
+            .watch(crate::sound::SoundFile::of(&stats), Instant::now());
         let sound = crate::rui_demo::SoundSettings {
             volume: stats.volume,
             buses: stats.buses,
@@ -1603,6 +1634,20 @@ impl App {
         }
     }
 
+    /// «Новая игра» главного меню (Пр.4): первая сцена проекта открывается с начала,
+    /// монеты считаются с нуля.
+    fn start_new_game(&mut self) {
+        self.game_ui.reset_coins();
+        self.travel = None;
+        self.travel_done = None;
+        self.rui_demo.set_curtain(false);
+        self.game.flat.release_all();
+        match self.config.scene_file.clone() {
+            Some(first) => self.open_scene_file(first),
+            None => tracing::warn!("Новая игра: у проекта нет первой сцены 2D"),
+        }
+    }
+
     /// Открывает другой файл 2D-сцены: герой встаёт на место из него, за файлом теперь и
     /// следим.
     fn open_scene_file(&mut self, next: std::path::PathBuf) {
@@ -1750,6 +1795,12 @@ impl ApplicationHandler for App {
                             self.game.flat.release_all();
                         }
                     }
+                    return;
+                }
+                // За главным меню (Пр.4) игры ещё нет: ни паузы, ни героя.
+                Route::OpenMenu | Route::Menu(_) | Route::Game(_)
+                    if self.rui_demo.main_menu_shown() =>
+                {
                     return;
                 }
                 Route::OpenMenu => {

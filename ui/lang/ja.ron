@@ -42,6 +42,7 @@
         "pause.save_story": "物語をセーブ",
         "pause.load_story": "物語をロード",
         "pause.quit": "デスクトップに戻る",
+        "pause.main_menu": "メインメニュー",
         "pause.keys": "Esc で戻る、↑ ↓ と Enter で選択",
         "controls.title": "操作",
         "controls.left": "左",

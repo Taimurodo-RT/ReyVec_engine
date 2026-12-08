@@ -56,6 +56,7 @@ use reyvec_story::bridge::{Action as StoryAction, Slot};
 const BUILT_IN: &[(&str, &str)] = &[
     ("demo.rui", include_str!("../../../ui/demo.rui")),
     ("hud.rui", include_str!("../../../ui/hud.rui")),
+    ("menu.rui", include_str!("../../../ui/menu.rui")),
     ("pause.rui", include_str!("../../../ui/pause.rui")),
     ("phone.rui", include_str!("../../../ui/phone.rui")),
     ("space.rui", include_str!("../../../ui/space.rui")),
@@ -442,6 +443,8 @@ pub(crate) enum Request {
     PauseScreen(&'static str),
     /// Кнопка экрана разговора (МС.2).
     Story(StoryAction),
+    /// «Новая игра» главного меню (Пр.4): первая сцена с начала.
+    NewGame,
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
@@ -468,12 +471,17 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
-                             save_story(), load_story(), close(), quit()";
+                             save_story(), load_story(), main_menu(), close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
     shown: bool,
+    /// Меню F3 из `ui/demo.rui`, а у игры с проектом — главное меню из `ui/menu.rui`.
     demo: Page,
+    /// Главное меню (Пр.4): имя игры; `None` — песочница без проекта, меню — пример F3.
+    main_menu: Option<String>,
+    /// «Новая игра» уже нажата: меню можно закрыть и вернуться в игру.
+    game_started: bool,
     hud: Page,
     /// Меню паузы (И.4в) и было ли оно видно в прошлом кадре.
     pause: Page,
@@ -538,6 +546,8 @@ impl RuiDemo {
             dir,
             shown: false,
             demo: Page::new("demo.rui", 1),
+            main_menu: None,
+            game_started: false,
             hud: Page::new("hud.rui", 2),
             pause: Page::new("pause.rui", 3),
             pause_open: false,
@@ -586,6 +596,48 @@ impl RuiDemo {
         demo.space.load(&demo.dir, &demo.choice);
         demo.story.load(&demo.dir, &demo.choice);
         demo
+    }
+
+    /// Игра с проектом (Пр.4): вместо примера F3 — главное меню из `ui/menu.rui`, и
+    /// начинают с него. `name` — имя игры для заголовка меню.
+    pub(crate) fn set_main_menu(&mut self, name: &str) {
+        self.demo = Page::new("menu.rui", 1);
+        self.demo.load(&self.dir, &self.choice);
+        self.main_menu = Some(name.to_owned());
+        self.game_started = false;
+        self.shown = true;
+    }
+
+    /// Главное меню на экране: мир стоит, Esc паузу не открывает.
+    pub(crate) fn main_menu_shown(&self) -> bool {
+        self.main_menu.is_some() && self.shown
+    }
+
+    /// Главное меню нельзя спрятать, пока игра не начата: за ним ничего нет.
+    fn menu_locked(&self) -> bool {
+        self.main_menu.is_some() && !self.game_started
+    }
+
+    /// Кнопки главного меню (Пр.4): `start_game()` и `continue_game()`. `false` — не они
+    /// или главного меню нет.
+    fn menu_action(&mut self, name: &str) -> bool {
+        if self.main_menu.is_none() {
+            return false;
+        }
+        match name {
+            "start_game" => {
+                self.requests.push(Request::NewGame);
+                self.game_started = true;
+                self.shown = false;
+            }
+            "continue_game" => {
+                if self.game_started {
+                    self.shown = false;
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Что интерфейс попросил у игры с прошлого кадра.
@@ -637,7 +689,7 @@ impl RuiDemo {
                 }
                 continue;
             }
-            if self.bag_action(&a.name, &a.args) {
+            if self.bag_action(&a.name, &a.args) || self.menu_action(&a.name) {
                 continue;
             }
             let args: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
@@ -760,7 +812,7 @@ impl RuiDemo {
     /// `false` — такой команды нет (в каталоге `ui`/`game` её быть не должно).
     fn command(&mut self, name: &str, args: &[ScriptValue]) -> bool {
         match name {
-            "close" => self.shown = false,
+            "close" => self.shown = self.menu_locked(),
             "quit" => self.requests.push(Request::Quit),
             "log" => {
                 let text: Vec<String> = args.iter().map(script_text).collect();
@@ -789,6 +841,9 @@ impl RuiDemo {
 
     /// F3: показать или спрятать.
     pub(crate) fn toggle(&mut self) {
+        if self.shown && self.menu_locked() {
+            return;
+        }
         self.shown = !self.shown;
         if !self.shown
             && let Some(s) = self.demo.screen.as_mut()
@@ -1060,6 +1115,17 @@ impl RuiDemo {
                         return;
                     }
                 },
+                // В главное меню (Пр.4): пауза закрывается, мир стоит уже за меню.
+                "main_menu" if self.main_menu.is_some() => {
+                    self.requests.push(Request::Pause(PauseCommand::Resume));
+                    if !self.shown {
+                        self.toggle();
+                    }
+                    if let Some(s) = self.demo.screen.as_mut() {
+                        while s.back() {}
+                    }
+                    continue;
+                }
                 "reset_controls" => PauseCommand::ResetControls,
                 "save_story" => PauseCommand::SaveStory,
                 "load_story" => PauseCommand::LoadStory,
@@ -1380,6 +1446,10 @@ impl RuiDemo {
             s.set_flag("settings.audio.music", sound.music);
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
             s.set_text("settings.player.name", &self.player_name);
+            if let Some(name) = &self.main_menu {
+                s.set_text("game.name", name);
+                s.set_flag("game.started", self.game_started);
+            }
             show_bag(s, &self.bag);
         }
         for page in [
@@ -1433,6 +1503,7 @@ impl RuiDemo {
             Some(p) => {
                 if let Some(s) = self.pause.screen.as_mut() {
                     show_pause(s, p, !self.pause_open);
+                    s.set_flag("game.menu", self.main_menu.is_some());
                 }
                 self.pause_open = true;
                 layers.extend(self.pause.frame(&self.dir, viewport, &self.choice));
@@ -1923,7 +1994,14 @@ mod tests {
         // Длинные переводы (И.10б): на каждом экране примера и на каждом языке тексты
         // влезают в свои места. Японский — из запасного шрифта.
         let mut problems = Vec::new();
-        for file in ["demo.rui", "hud.rui", "pause.rui", "space.rui", "phone.rui"] {
+        for file in [
+            "demo.rui",
+            "hud.rui",
+            "menu.rui",
+            "pause.rui",
+            "space.rui",
+            "phone.rui",
+        ] {
             for lang in ["ru", "en", "ja"] {
                 let mut s = built_in(file);
                 for f in BUILT_IN_FONTS {
@@ -2240,6 +2318,44 @@ mod tests {
             assert!(demo.command(c.name, &args), "{}", c.name);
         }
         assert!(!demo.command("nonexistent", &[]));
+    }
+
+    /// Пр.4: главное меню нельзя спрятать до «Новой игры»; она просит первую сцену и
+    /// прячет меню, из паузы в меню возвращает `main_menu()`.
+    #[test]
+    fn main_menu_starts_the_game_and_comes_back_from_pause() {
+        let action = |name: &str| UiAction {
+            name: name.into(),
+            args: Vec::new(),
+            pos: Default::default(),
+        };
+        let mut demo = RuiDemo::new();
+        demo.set_main_menu("Проба");
+        assert!(demo.demo.ready(), "ui/menu.rui читается");
+        assert!(demo.main_menu_shown());
+        // Ни F3, ни close(), ни «Продолжить» меню до начала игры не прячут.
+        demo.toggle();
+        demo.run(&[action("close"), action("continue_game")], None);
+        assert!(demo.main_menu_shown());
+        assert!(demo.take_requests().is_empty());
+
+        demo.run(&[action("start_game")], None);
+        assert!(!demo.main_menu_shown());
+        assert_eq!(demo.take_requests(), [Request::NewGame]);
+
+        // Из паузы — в главное меню: пауза закрывается, «Продолжить» возвращает в игру.
+        demo.run_pause(&[action("main_menu")]);
+        assert!(demo.main_menu_shown());
+        assert!(
+            demo.take_requests()
+                .contains(&Request::Pause(PauseCommand::Resume))
+        );
+        demo.run(&[action("continue_game")], None);
+        assert!(!demo.main_menu_shown());
+
+        // Без проекта этих кнопок нет: меню F3 остаётся примером.
+        let mut plain = RuiDemo::new();
+        assert!(!plain.menu_action("start_game"));
     }
 
     #[test]

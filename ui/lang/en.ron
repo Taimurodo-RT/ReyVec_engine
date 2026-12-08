@@ -39,6 +39,7 @@
         "pause.save_story": "Save story",
         "pause.load_story": "Load story",
         "pause.quit": "Quit to desktop",
+        "pause.main_menu": "Main menu",
         "pause.keys": "Esc to return, ↑ ↓ and Enter to choose",
         "controls.title": "Controls",
         "controls.left": "Left",
