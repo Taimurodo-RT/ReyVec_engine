@@ -211,6 +211,7 @@
 | Карточки деталей у каждого предмета, шаблоны деталей | `parts_card_for_every_node`, `templates_are_valid_scene_text` |
 | F5 — «Симуляция» и стоп; анимация стоит при правке; спрятанное не уходит в движок | `f5_plays_and_stops`, `scene_animation_stands_still_while_editing`, `hidden_nodes_leave_engine_text` |
 | «Играть» — вся игра отдельным окном: «С начала (главное меню)» или «С этой сцены», есть и в «Интерфейсе»; рядом «Симуляция» и «Без героя»; флаги запуска игры | `play_game_offers_menu_or_open_scene`, `game_flags_for_menu_and_open_scene` |
+| «Симуляция» дошла до выхода на другой уровень — надпись «Здесь переход на уровень X» над сценой | `simulation_shows_travel_note` |
 | Камера окна: туда и обратно, фокус, шаги ручек | `view_round_trip`, `focus_centers_bounds_in_viewport`, `move_along_axis_snaps_only_that_axis`, `rotate_and_scale_snap` |
 | Клавиши «Сюжета» не трогают сцену | `story_keys_do_not_touch_scene` |
 | Уровень 3D: игра с полётом без правки, лампы выбираются, тянутся, удаляются | `level_3d_play_flies_and_does_not_edit`, `scene_lamps_are_picked_dragged_and_deleted`, `lamp_moves_along_the_floor_or_up`, `lamps_are_added_moved_recoloured_and_removed` |

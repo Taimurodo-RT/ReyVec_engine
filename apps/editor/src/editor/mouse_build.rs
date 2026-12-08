@@ -130,6 +130,7 @@ impl Bot {
             can_restore: false,
             scene_path: None,
             ejected: false,
+            travel_note: None,
             time_scale: 1.0,
             simulating: false,
             shape: None,
