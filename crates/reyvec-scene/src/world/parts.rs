@@ -526,6 +526,11 @@ impl SoundFiles {
     }
 }
 
+/// Музыка уровня (Зв.3): полный путь файла; её задаёт файл сцены и меняет скрипт
+/// (`scene.music`).
+#[derive(Resource, Default)]
+pub(super) struct Music(pub(super) Option<Arc<str>>);
+
 /// Сколько шагов логики события лежат в снимке.
 pub(super) const EVENT_STEPS: u64 = 16;
 

@@ -1275,6 +1275,21 @@ fn carry_is_per_hero_and_keeps_who_is_led() {
     assert_eq!((now.heroes[1].hp, now.heroes[1].controlled), (3, true));
 }
 
+/// Зв.3: музыка уровня из файла сцены попадает в снимок полным путём к существующему
+/// файлу; у двора и погреба она разная.
+#[test]
+fn example_levels_have_their_own_music() {
+    let mut names = Vec::new();
+    for level in ["level-yard.rscene", "level-cellar.rscene"] {
+        let mut w = example_level(level);
+        run(&mut w, 0.0, 0.1);
+        let music = w.snapshot().music.clone().expect("музыка уровня");
+        assert!(std::path::Path::new(&*music).is_file(), "{music}");
+        names.push(music);
+    }
+    assert_ne!(names[0], names[1]);
+}
+
 fn two_heroes() -> SceneWorld {
     let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.rscene");
     let text = std::fs::read_to_string(&path).unwrap();

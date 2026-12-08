@@ -11,6 +11,7 @@
 
 pub mod files;
 pub mod mixer;
+pub mod stream;
 pub mod synth;
 
 use std::collections::HashMap;
@@ -70,11 +71,15 @@ pub struct AudioStats {
     /// Сколько файлов звука прочитано (Зв.1) и последняя ошибка чтения.
     pub files: usize,
     pub file_error: Option<String>,
+    /// Файл музыки, который игра просит играть (Зв.3); нет — музыка встроенная.
+    pub music_file: Option<String>,
 }
 
 /// Громкость музыки, дБ: тише звуков игры.
 const MUSIC_DB: f32 = -10.0;
 const MUSIC_ID: u64 = 1;
+/// Сколько секунд одна музыка сменяет другую (Зв.3).
+const MUSIC_CROSS: f32 = 1.5;
 
 /// Звук игры: звуковая карта, банк звуков и музыка.
 pub struct Audio {
@@ -92,6 +97,11 @@ pub struct Audio {
     files: HashMap<PathBuf, FileSound>,
     file_tx: Sender<Loaded>,
     file_rx: Receiver<Loaded>,
+    /// Файл музыки, который просит игра (Зв.3), и номер звучащей музыки у смесителя.
+    music_file: Option<PathBuf>,
+    music_id: Option<u64>,
+    music_errors: Sender<String>,
+    music_failed: Receiver<String>,
 }
 
 /// Прочитанный в фоне файл: путь и отсчёты или причина, почему их нет.
@@ -115,6 +125,7 @@ impl Audio {
     /// мешают игре: без звуковой карты звук просто молчит.
     pub fn new(music: bool) -> Self {
         let (file_tx, file_rx) = channel();
+        let (music_errors, music_failed) = channel();
         let mut audio = Self {
             stream: None,
             commands: None,
@@ -132,6 +143,10 @@ impl Audio {
             files: HashMap::new(),
             file_tx,
             file_rx,
+            music_file: None,
+            music_id: None,
+            music_errors,
+            music_failed,
         };
         match open() {
             Ok((stream, commands, rate, name)) => {
@@ -164,6 +179,10 @@ impl Audio {
     /// Забирает готовые звуки из фона; вызывать каждый кадр.
     pub fn poll(&mut self) {
         self.poll_files();
+        while let Ok(why) = self.music_failed.try_recv() {
+            tracing::warn!("Музыка из файла: {why}");
+            self.stats.file_error = Some(why);
+        }
         let Some(rx) = &self.loading else {
             return;
         };
@@ -172,7 +191,8 @@ impl Audio {
             self.loading = None;
             self.stats.load_ms = Some(ms);
             self.bank = Some(bank);
-            if self.stats.music {
+            // Музыка из файла могла начаться раньше, чем собрались звуки.
+            if self.stats.music && self.music_id.is_none() {
                 self.start_music();
             }
         }
@@ -305,14 +325,51 @@ impl Audio {
         }
     }
 
+    /// Начинает музыку, которую сейчас просят: файл игры ([`Self::set_music_file`]) или
+    /// встроенную. Файл читается по частям в своём потоке и нарастает от тишины.
     fn start_music(&mut self) {
-        if let (Some(bank), Some(commands)) = (&self.bank, &self.commands) {
-            let _ = commands.send(Command::Play {
-                id: MUSIC_ID,
-                samples: Arc::clone(&bank.music),
-                gain: mixer::gain(MUSIC_DB, 0.0),
-                looped: true,
-                bus: Bus::Music,
+        let Some(commands) = &self.commands else {
+            return;
+        };
+        match &self.music_file {
+            Some(file) => match stream::start(file, self.rate, self.music_errors.clone()) {
+                Ok(blocks) => {
+                    self.next_id += 1;
+                    let _ = commands.send(Command::Stream {
+                        id: self.next_id,
+                        blocks,
+                        gain: 10f32.powf(MUSIC_DB / 20.0),
+                        bus: Bus::Music,
+                        fade_in: (MUSIC_CROSS * self.rate as f32) as u32,
+                    });
+                    self.music_id = Some(self.next_id);
+                }
+                Err(why) => {
+                    tracing::warn!("Музыка из файла: {why}");
+                    self.stats.file_error = Some(why);
+                }
+            },
+            None => {
+                if let Some(bank) = &self.bank {
+                    let _ = commands.send(Command::Play {
+                        id: MUSIC_ID,
+                        samples: Arc::clone(&bank.music),
+                        gain: mixer::gain(MUSIC_DB, 0.0),
+                        looped: true,
+                        bus: Bus::Music,
+                    });
+                    self.music_id = Some(MUSIC_ID);
+                }
+            }
+        }
+    }
+
+    /// Плавно выключает звучащую музыку за `seconds`.
+    fn stop_music(&mut self, seconds: f32) {
+        if let (Some(id), Some(commands)) = (self.music_id.take(), &self.commands) {
+            let _ = commands.send(Command::StopIn {
+                id,
+                samples: (seconds * self.rate as f32) as u32,
             });
         }
     }
@@ -325,8 +382,23 @@ impl Audio {
         self.stats.music = on;
         if on {
             self.start_music();
-        } else if let Some(commands) = &self.commands {
-            let _ = commands.send(Command::Stop { id: MUSIC_ID });
+        } else {
+            self.stop_music(0.2);
+        }
+    }
+
+    /// Музыка из файла WAV или OGG (Зв.3): играет по кругу, читается по частям, прежняя
+    /// музыка плавно сменяется новой. `None` — снова встроенная музыка. Тот же файл —
+    /// ничего не меняется. Пока музыка выключена, файл только запоминается.
+    pub fn set_music_file(&mut self, file: Option<&Path>) {
+        if self.music_file.as_deref() == file {
+            return;
+        }
+        self.music_file = file.map(Path::to_path_buf);
+        self.stats.music_file = file.map(|f| f.display().to_string());
+        if self.stats.music {
+            self.stop_music(MUSIC_CROSS);
+            self.start_music();
         }
     }
 
