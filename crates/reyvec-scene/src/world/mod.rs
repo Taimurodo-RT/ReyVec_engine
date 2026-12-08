@@ -60,7 +60,7 @@ use crate::{
     Background, GameEvent, LightKind, NodeDesc, PlayerView, Scene, SceneError, SceneFile,
     SceneLight, SceneObject, ShapeCache, ShapeDesc,
 };
-pub use debug::SceneDebug;
+pub use debug::{SceneDebug, SignalNote};
 use draw::*;
 pub use parts::*;
 pub use phys::Pointer;

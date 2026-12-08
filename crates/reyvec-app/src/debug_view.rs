@@ -225,6 +225,7 @@ mod tests {
                     dropped: 3,
                 },
                 labels: vec![([0.0, 0.0], "дверь: закрыта".into())],
+                ..Default::default()
             },
             center: [0.0, 0.0],
             zoom: 1.0,
