@@ -213,6 +213,23 @@ impl Default for TextLibrary {
     }
 }
 
+/// Копия: те же шрифты, атлас (с той же отметкой) и готовые блоки; место для
+/// раскладки — своё, пустое.
+impl Clone for TextLibrary {
+    fn clone(&self) -> Self {
+        Self {
+            fonts: self.fonts.clone(),
+            layouts: LayoutContext::new(),
+            atlas: self.atlas.clone(),
+            blocks: self.blocks.clone(),
+            revision: self.revision,
+            fallbacks: self.fallbacks.clone(),
+            fallback_files: self.fallback_files,
+            kept: self.kept.clone(),
+        }
+    }
+}
+
 impl TextLibrary {
     /// Пустая библиотека со встроенным шрифтом Inter.
     pub fn new() -> Self {

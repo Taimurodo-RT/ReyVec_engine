@@ -476,7 +476,7 @@ fn load(dir: &Path, file: &str) -> Result<Loaded, String> {
 
 /// Как [`load`], но текст файла может быть дан готовым (правка, пока её тянут).
 fn load_src(dir: &Path, file: &str, src: Option<&str>) -> Result<Loaded, String> {
-    load_as(dir, file, src, None, None, None)
+    load_as(dir, file, src, None, None, None, None)
 }
 
 /// Как [`load_src`], но взамен экрана `old`: его язык, тема, данные для просмотра и
@@ -490,11 +490,13 @@ fn load_over(
 ) -> Result<Loaded, String> {
     let lang = old.as_ref().map(|o| o.lang().to_owned());
     let theme = old.as_ref().and_then(|o| o.theme().map(str::to_owned));
-    load_as(dir, file, src, lang.as_deref(), theme.as_deref(), old)
+    load_as(dir, file, src, lang.as_deref(), theme.as_deref(), old, None)
 }
 
 /// Как [`load_src`], но сразу с языком и темой экрана `like` (показ правки, пока её
-/// тянут). Готовые буквы берутся у `old` — прошлого показа, который новый заменит.
+/// тянут). Готовые буквы берутся у `old` — прошлого показа, который новый заменит, а без
+/// него — копией у `like`: первый кадр показа не грузит в видеокарту атлас, картинки и
+/// фоны заново (Роман, 2026-12-08: «при старте растягивания контейнера рывок»).
 fn load_like(
     dir: &Path,
     file: &str,
@@ -504,7 +506,7 @@ fn load_like(
 ) -> Result<Loaded, String> {
     let lang = like.map(UiScreen::lang);
     let theme = like.and_then(UiScreen::theme);
-    load_as(dir, file, src, lang, theme, old)
+    load_as(dir, file, src, lang, theme, old, like)
 }
 
 fn load_as(
@@ -514,6 +516,7 @@ fn load_as(
     lang: Option<&str>,
     theme: Option<&str>,
     old: Option<&mut UiScreen>,
+    like: Option<&UiScreen>,
 ) -> Result<Loaded, String> {
     if theme_table::is_theme_file(&dir.join(file)) {
         return Ok((
@@ -538,6 +541,7 @@ fn load_as(
         texts,
         theme,
         old,
+        like,
     };
     let screen = UiScreen::load_before(dir, file, src, before).map_err(|e| show(&e, file))?;
     Ok((screen, langs, gaps))
@@ -552,6 +556,29 @@ fn show(e: &reyvec_ui::UiError, file: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Рывок в начале растягивания рамки (Роман, 2026-12-08): первый кадр показа правки
+    /// собирался с нуля — новый атлас букв, новые ключи картинок и живого фона, и
+    /// видеокарта грузила всё заново (и ещё раз, когда показ уходил). Теперь показ берёт
+    /// копии у открытого экрана: ключи те же.
+    #[test]
+    fn first_preview_reuses_letters_pictures_and_effects() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
+        let (mut open, ..) = load_src(&dir, "demo.rui", None).unwrap();
+        let keys = |s: &mut UiScreen| {
+            let (d, atlas) = s.draw_with_atlas([1600.0, 900.0]);
+            let images: Vec<u64> = d.images.iter().map(|i| i.key).collect();
+            let effects: Vec<u64> = d.effects.iter().map(|e| e.key).collect();
+            (atlas.stamp(), images, effects)
+        };
+        let before = keys(&mut open);
+        assert!(!before.2.is_empty(), "в demo.rui есть живой фон");
+        let src = std::fs::read_to_string(dir.join("demo.rui")).unwrap();
+        let (mut preview, ..) = load_like(&dir, "demo.rui", Some(&src), Some(&open), None).unwrap();
+        assert_eq!(keys(&mut preview), before, "атлас, картинки и фон те же");
+        // Открытый экран цел и рисуется, как раньше.
+        assert_eq!(keys(&mut open), before);
+    }
+
     use super::*;
 
     /// Правка блока перечитывает экран (Роман, 2026-12-06: «при добавлении элементов

@@ -131,6 +131,11 @@ pub struct Before<'a> {
     /// разложенные тексты и данные игры переходят в новый. После удачной загрузки
     /// прежний экран рисовать нельзя (его тексты ушли); при ошибке он цел.
     pub old: Option<&'a mut UiScreen>,
+    /// Экран того же файла, который остаётся на виду (редактор показывает поверх него
+    /// правку, пока тянут рамку): новый берёт копии его букв, картинок и фонов, сам он
+    /// ничего не теряет. Копия атласа с той же отметкой — видеокарте нечего грузить.
+    /// Действует, только если `old` нет.
+    pub like: Option<&'a UiScreen>,
 }
 
 /// Один прямоугольник списка рисования.
@@ -646,6 +651,7 @@ impl UiScreen {
             lang,
             theme,
             old,
+            like,
         } = before;
         if let Some(t) = texts {
             self.texts = t;
@@ -661,19 +667,10 @@ impl UiScreen {
             // и данные игры, которые ему дали (иначе их кладут заново и экран
             // собирается ещё раз).
             self.text = std::mem::take(&mut o.text);
-            self.fallback_fonts = o.fallback_fonts.clone();
-            self.env.data = o.env.data.clone();
-            // Прочитанные картинки, рисунки, фоны и значки: копии ссылок, прежний экран
-            // их не теряет. Поменявшиеся файлы `read_images` прочитает заново.
-            if self.dir.is_some() && self.dir == o.dir {
-                self.images = o.images.clone();
-                self.vectors = o.vectors.clone();
-                self.effects = o.effects.clone();
-                self.rasters = o.rasters.clone();
-                self.icon_files = o.icon_files.clone();
-                self.icons = o.icons.clone();
-                self.read_stamps = o.read_stamps.clone();
-            }
+            self.share_with(o);
+        } else if let Some(l) = like {
+            self.text = l.text.clone();
+            self.share_with(l);
         }
         let mut built = self.rebuild_keep_theme_at(chosen);
         if built.is_err() && (self.env.lang != default_lang || chosen != self.first_theme()) {
@@ -687,6 +684,24 @@ impl UiScreen {
             o.text = std::mem::take(&mut self.text);
         }
         built
+    }
+
+    /// Берёт у экрана `o` того же файла данные игры, запасные шрифты и прочитанные
+    /// картинки, рисунки, фоны и значки — копиями ссылок, `o` их не теряет. С теми же
+    /// ключами видеокарта не грузит картинки и не собирает фоны заново; поменявшиеся
+    /// файлы `read_images` прочитает снова.
+    fn share_with(&mut self, o: &UiScreen) {
+        self.fallback_fonts = o.fallback_fonts.clone();
+        self.env.data = o.env.data.clone();
+        if self.dir.is_some() && self.dir == o.dir {
+            self.images = o.images.clone();
+            self.vectors = o.vectors.clone();
+            self.effects = o.effects.clone();
+            self.rasters = o.rasters.clone();
+            self.icon_files = o.icon_files.clone();
+            self.icons = o.icons.clone();
+            self.read_stamps = o.read_stamps.clone();
+        }
     }
 
     /// Даёт экрану картинку по пути, как он написан в файле (для экранов, данных текстом,
