@@ -10,7 +10,9 @@ BIN=$1
 DIR="$(dirname "$BIN")/snapshots"
 rm -rf "$DIR"
 LOG=$(mktemp)
-"$BIN" --validation --world-file scenes/worlds/two-paths.rlevel --seconds 70 >"$LOG" 2>&1 &
+# REYVEC_TRACE_HERO: once a second the game logs the frame number, how many key presses
+# reached the window and where the hero is. Printed when the check fails.
+REYVEC_TRACE_HERO=1 "$BIN" --validation --world-file scenes/worlds/two-paths.rlevel --seconds 70 >"$LOG" 2>&1 &
 pid=$!
 win=""
 for _ in $(seq 1 50); do
@@ -61,6 +63,10 @@ if [ "$entered" -ne 1 ]; then
   sleep 3
   kill "$pid" 2>/dev/null || true
   tail -40 "$LOG"
+  echo "--- hero trace ---"
+  grep -a "След героя" "$LOG" || echo "no trace lines"
+  echo "--- xdotool: focused window, expected $win ---"
+  xdotool getwindowfocus 2>&1 || true
   shot=$(ls "$DIR"/*.png 2>/dev/null | head -1 || true)
   if [ -n "$shot" ]; then
     echo "--- PNG door-stuck ---"

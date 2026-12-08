@@ -135,6 +135,7 @@ pub fn run_with(
         error: None,
         start: Instant::now(),
         frames: 0,
+        trace: std::env::var_os("REYVEC_TRACE_HERO").map(|_| HeroTrace::default()),
         stats: FrameStats::new(Instant::now()),
         gpu_total: GpuTimingAverage::default(),
         minimized: false,
@@ -220,6 +221,8 @@ struct App {
     error: Option<AppError>,
     start: Instant,
     frames: u64,
+    /// След героя для автопроверок (`REYVEC_TRACE_HERO`): раз в секунду в журнал.
+    trace: Option<HeroTrace>,
     stats: FrameStats,
     /// Замеры видеокарты за всё время работы окна.
     gpu_total: GpuTimingAverage,
@@ -943,6 +946,20 @@ impl App {
             .player
             .as_ref()
             .map_or([camera.center.x as f32, camera.center.y as f32], |p| p.at);
+        if let Some(trace) = &mut self.trace
+            && trace.said.is_none_or(|t| t.elapsed().as_secs_f32() >= 1.0)
+        {
+            // Проверка «герой дошёл до двери» иногда стоит: по этим строкам видно, шли ли
+            // кадры, доходили ли клавиши и где герой.
+            let scene = self.game.flat.scene();
+            tracing::info!(
+                "След героя: кадр {}, клавиш получено {}, герой {:?}",
+                self.frames,
+                trace.keys,
+                scene.player.as_ref().map(|p| p.at),
+            );
+            trace.said = Some(std::time::Instant::now());
+        }
         let mut reached = false;
         for (_, _, event) in events {
             self.game_ui.on_event(&event);
@@ -1833,6 +1850,13 @@ fn game_save_path() -> std::path::PathBuf {
         .join("game.ron")
 }
 
+/// След героя для автопроверок: сколько нажатий дошло до окна и когда о нём писали.
+#[derive(Default)]
+struct HeroTrace {
+    keys: u64,
+    said: Option<std::time::Instant>,
+}
+
 /// Папка проекта игры: где лежит `project.ron` над сценой `current`; без файла проекта —
 /// папка сцены. От неё считаются пути уровней и голосов реплик.
 fn project_root(current: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
@@ -1945,6 +1969,9 @@ impl ApplicationHandler for App {
         // Управление (6.12): клавиши, кнопки мыши и колесо в сцене с героем идут через
         // схемы (консоль, меню, игра, песочница) — нажатие получает верхняя схема, у
         // которой оно что-то значит. Без игры всё достаётся песочнице, как раньше.
+        if let (Some(trace), Some((_, true, false))) = (&mut self.trace, input_of(&event)) {
+            trace.keys += 1;
+        }
         if in_game && let Some((input, down, repeat)) = input_of(&event) {
             // Меню ждёт клавишу или кнопку для назначения (6.10б): её забирает меню.
             if self.game_ui.capturing() {
