@@ -44,7 +44,16 @@ pub(crate) struct StoryScreen {
     /// Голос нынешней реплики (Зв.5): номер растёт с каждой новой репликой и с концом
     /// разговора, файл — путь от папки проекта (пусто — реплика без голоса).
     voice: (u64, String),
+    /// Печать реплики по буквам (МС.6): скорость, букв в секунду (0 — текст сразу), и
+    /// когда печать двигали в прошлый раз.
+    type_speed: f32,
+    typed_at: Option<Instant>,
 }
+
+/// Скорость печати реплики в игре, букв в секунду (МС.6).
+const TYPE_SPEED: f32 = 40.0;
+/// Длинный кадр (окно тащили, игра грузилась) печатает не больше этого, секунд.
+const TYPE_STEP_MAX: f32 = 0.1;
 
 /// Говорящий нынешней реплики: по нему игра ищет предмет сцены для пузыря.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,12 +94,31 @@ impl StoryScreen {
         (self.voice.0, &self.voice.1)
     }
 
+    /// Экран разговора игры: реплики печатаются по буквам со скоростью [`TYPE_SPEED`].
+    pub(crate) fn typing() -> Self {
+        let mut talk = Self::default();
+        talk.set_type_speed(TYPE_SPEED);
+        talk
+    }
+
+    /// Скорость печати реплик по буквам (МС.6): 0 — текст появляется сразу.
+    pub(crate) fn set_type_speed(&mut self, letters_per_second: f32) {
+        self.type_speed = letters_per_second.max(0.0);
+        self.stage.set_speed(self.type_speed);
+    }
+
     /// Раз в кадр: что сюжет показывает сейчас.
     pub(crate) fn sync(&mut self, host: &SharedStory) {
         self.sync_at(host, Instant::now());
     }
 
     fn sync_at(&mut self, host: &SharedStory, now: Instant) {
+        // Печать по буквам идёт по часам кадра; новая реплика начнёт с первой буквы.
+        let dt = self
+            .typed_at
+            .map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
+        self.typed_at = Some(now);
+        self.stage.tick(dt.min(TYPE_STEP_MAX));
         let mut h = lock_story(host);
         self.heard.clone_from(&h.heard);
         self.quests = if self.journal {
@@ -148,9 +176,19 @@ impl StoryScreen {
         // «Пропуск» и «Авто» отвечают сами, выбор всегда за игроком.
         let waits = h.screen.is_some() && !self.answered && h.answer.is_none();
         let choices = matches!(&h.screen, Some(Screen::Line(s)) if !s.choices.is_empty());
+        if self.stage.typing() {
+            if self.skip {
+                // «Пропуск» не ждёт печати.
+                self.stage.finish_typing();
+            } else {
+                // «Авто» отсчитывает время на чтение с конца печати.
+                self.since = Some(now);
+            }
+        }
         if waits && !choices && (self.skip || self.auto) {
             let read = match (&h.screen, self.since) {
                 _ if self.skip => true,
+                _ if self.stage.typing() => false,
                 (Some(Screen::Line(s)), Some(since)) => {
                     let letters = s.text.chars().count() as u32;
                     now.duration_since(since) >= AUTO_BASE + AUTO_PER_LETTER * letters
@@ -185,7 +223,15 @@ impl StoryScreen {
         };
         match action {
             Action::Next => {
-                if h.screen.is_none() || choices > 0 || self.answered {
+                if h.screen.is_none() || self.answered {
+                    return false;
+                }
+                // Реплика ещё печатается: первое нажатие допечатывает её, а не листает.
+                if self.stage.typing() {
+                    self.stage.finish_typing();
+                    return true;
+                }
+                if choices > 0 {
                     return false;
                 }
                 h.answer = Some(Answer::Next);
@@ -224,7 +270,8 @@ impl StoryScreen {
             for (path, slot) in &mut slots {
                 match path.as_str() {
                     "story.talking" | "story.say.waiting" => *slot = Slot::Flag(true),
-                    "story.say.text" => *slot = Slot::Text("…".to_owned()),
+                    "story.say.text" | "story.say.shown" => *slot = Slot::Text("…".to_owned()),
+                    "story.say.typing" => *slot = Slot::Flag(false),
                     "story.say.name" | "story.say.who" => *slot = Slot::Text(String::new()),
                     "story.role" => *slot = Slot::Text("say".to_owned()),
                     _ => {}
@@ -284,9 +331,10 @@ impl StoryScreen {
     /// Новая игра или загрузка: история разговоров забывается.
     pub(crate) fn clear(&mut self) {
         // Номер голоса только растёт: игра по его смене замолкает (Зв.5).
-        let voice = self.voice.0 + 1;
+        let (voice, speed) = (self.voice.0 + 1, self.type_speed);
         *self = Self::default();
         self.voice.0 = voice;
+        self.set_type_speed(speed);
     }
 }
 
@@ -381,6 +429,39 @@ mod tests {
             (3, ""),
             "после сброса номер не возвращается назад"
         );
+    }
+
+    /// МС.6: реплика печатается по буквам; «дальше» сначала допечатывает её и только
+    /// вторым нажатием листает; «Авто» не листает, пока идёт печать.
+    #[test]
+    fn a_line_types_by_letters_and_next_finishes_it_first() {
+        let h = host();
+        let mut s = StoryScreen::default();
+        s.set_type_speed(10.0);
+        let t0 = Instant::now();
+        s.sync_at(&h, t0);
+        assert_eq!(text(&s, "story.say.shown"), "");
+        assert!(flag(&s, "story.say.typing"));
+        s.sync_at(&h, t0 + Duration::from_millis(100));
+        s.sync_at(&h, t0 + Duration::from_millis(200));
+        assert_eq!(text(&s, "story.say.shown").chars().count(), 2);
+        // «Авто» ждёт конца печати, сколько бы времени ни прошло с показа.
+        s.auto = true;
+        s.since = Some(t0 - Duration::from_secs(60));
+        s.sync_at(&h, t0 + Duration::from_millis(300));
+        assert!(lock_story(&h).answer.is_none());
+        s.auto = false;
+        // Первое «дальше» допечатывает, второе — листает.
+        let whole = text(&s, "story.say.text");
+        assert!(s.act(&h, Action::Next));
+        assert!(lock_story(&h).answer.is_none(), "ещё не листаем");
+        assert_eq!(text(&s, "story.say.shown"), whole);
+        assert!(!flag(&s, "story.say.typing"));
+        assert!(s.act(&h, Action::Next));
+        assert_eq!(lock_story(&h).answer, Some(Answer::Next));
+        // Сброс разговора скорость не теряет.
+        s.clear();
+        assert_eq!(s.type_speed, 10.0);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //
 // Что даёт сюжет (ключи story.*, полный список — в путеводителе):
 //   story.talking        — идёт разговор (true или false)
-//   story.say.name       — кто говорит, story.say.text — что говорит
+//   story.say.name       — кто говорит, story.say.text — что говорит (story.say.shown — та часть, что уже напечатана)
 //   story.say.color      — цвет говорящего текстом (#E07A5F), пусто — своего нет
 //   story.say.waiting    — реплика ждёт игрока («Дальше» или выбор)
 //   story.choices        — варианты ответа: story.choices.count — сколько их,
@@ -91,7 +91,7 @@ screen Say {
             // Цвет имени — цвет персонажа из «Сюжета»; своего нет — цвет темы.
             Text("\(story.say.name)").font(20).color(var(accent)).color(story.say.color)
                 .visible(story.say.name != "")
-            Text("\(story.say.text)").font(22).color(var(text))
+            Text("\(story.say.shown)").font(22).color(var(text))
             Rect().height(4)
             for choice in story.choices {
                 Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
@@ -160,7 +160,7 @@ screen Bubble {
         Column(spacing: 2, align: start) {
             Text("\(story.say.name)").font(16).color(var(accent)).color(story.say.color)
                 .visible(story.say.name != "")
-            Text("\(story.say.text)").font(18).color(#1B1E24)
+            Text("\(story.say.shown)").font(18).color(#1B1E24)
         }
         .padding(10, 14)
         .background(#F2F0EA)
@@ -173,7 +173,7 @@ screen Bubble {
 // Голос за кадром (вид «за кадром»): только текст, как субтитр, без имени и кнопок.
 screen Voiceover {
     if story.talking == true {
-        Text("\(story.say.text)").font(22).color(var(text))
+        Text("\(story.say.shown)").font(22).color(var(text))
             .padding(8, 16)
             .background(#000000A0)
             .radius(6)

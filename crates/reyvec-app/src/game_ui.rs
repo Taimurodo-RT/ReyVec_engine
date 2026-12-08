@@ -191,7 +191,7 @@ impl GameUi {
             last: Instant::now(),
             console: Console::new(),
             story: StoryWindow::new(),
-            talk: StoryScreen::default(),
+            talk: StoryScreen::typing(),
             host: None,
         }
     }
@@ -899,7 +899,7 @@ mod tests {
             last: Instant::now(),
             console: Console::new(),
             story: StoryWindow::at(std::env::temp_dir().join("reyvec-test-story.ron")),
-            talk: StoryScreen::default(),
+            talk: StoryScreen::typing(),
             host: None,
         }
     }
