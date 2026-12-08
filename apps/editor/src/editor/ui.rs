@@ -407,6 +407,8 @@ pub(crate) struct EditorUi {
     pub(crate) code_tabs: Vec<CodeEditor>,
     /// Порядок вкладок файлов слева направо (текущий файл тоже здесь).
     code_order: Vec<PathBuf>,
+    /// Журнал игры (ЛК.7): сигналы предметов, накопленные за игру.
+    pub(crate) game_log: super::logic_ui::journal::GameLog,
     /// Страница «Логики»: «Уровень», «Поведения», «Журнал игры» (ЛК.1).
     pub(crate) logic_page: Page,
     /// Где сцена в прошлом кадре (точки интерфейса).
@@ -487,6 +489,7 @@ impl EditorUi {
             code: None,
             code_tabs: Vec::new(),
             code_order: Vec::new(),
+            game_log: Default::default(),
             logic_page: Page::Level,
             viewport: None,
             viewport_hovered: false,
@@ -843,6 +846,17 @@ impl EditorUi {
 
     /// Что показывать поверх сцены во время игры (Л.7): провода и состояния деталей
     /// (только в «Логике») и формы физики.
+    /// Копить журнал игры (ЛК.7): открыта «Логика» — сигналы собираются всю игру, чтобы
+    /// журнал был полным, когда на него посмотрят.
+    pub(crate) fn journal_wanted(&self) -> bool {
+        self.in_logic()
+    }
+
+    /// Свежие сигналы из показа движка — в журнал игры.
+    pub(crate) fn feed_game_log(&mut self, notes: &[reyvec_scene::SignalNote]) {
+        self.game_log.feed(notes);
+    }
+
     pub(crate) fn debug_wanted(&self) -> (bool, bool) {
         let logic =
             WORKSPACES[self.workspace].name == LOGIC_WORKSPACE && self.world.ov.show.play_logic;
@@ -1082,7 +1096,7 @@ impl EditorUi {
             ctx.request_repaint();
             return;
         }
-        if self.in_logic() && self.logic_pages(ui) {
+        if self.in_logic() && self.logic_pages(ui, info.scene) {
             self.overlays(&ctx, info);
             return;
         }
@@ -1506,7 +1520,7 @@ impl EditorUi {
 
     /// Полоса страниц «Логики» (ЛК.1) и страница не «Уровень» на всё место. Ответ — `true`,
     /// если нарисована такая страница (сцены и панелей нет).
-    fn logic_pages(&mut self, ui: &mut Ui) -> bool {
+    fn logic_pages(&mut self, ui: &mut Ui, scene: Option<&SceneFile>) -> bool {
         // «Играть» и «Симуляция» видны только на сцене: страница — «Уровень».
         if self
             .actions
@@ -1536,13 +1550,34 @@ impl EditorUi {
         self.viewport = None;
         self.viewport_hovered = false;
         if self.logic_page == Page::Journal {
-            egui::CentralPanel::default()
+            let playing = self.play_now != PlayState::Edit;
+            let pick = egui::CentralPanel::default()
                 .frame(
                     Frame::NONE
                         .fill(BG)
                         .inner_margin(Margin::same(GAP_XL as i8)),
                 )
-                .show(ui, pages::journal);
+                .show(ui, |ui| {
+                    super::logic_ui::journal::page(ui, &mut self.game_log, playing)
+                })
+                .inner;
+            if let Some(super::logic_ui::journal::Pick::Thing(name)) = pick {
+                self.logic_page = Page::Level;
+                // Имя из журнала — предмет текущего уровня (первый с таким именем).
+                let path = scene.and_then(|f| {
+                    super::logic_ui::wires::all_nodes(f)
+                        .into_iter()
+                        .find(|(_, n)| n.name == name)
+                        .map(|(p, _)| p)
+                });
+                match path {
+                    Some(p) => self.select(Some(p)),
+                    None => self.push_log([(
+                        WARN,
+                        format!("«{name}» нет в файле уровня: его создала игра"),
+                    )]),
+                }
+            }
             return true;
         }
         let project = self.explorer.project().map(Path::to_path_buf);

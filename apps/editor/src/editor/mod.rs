@@ -1737,16 +1737,24 @@ impl Editor {
         // Показ логики и физики во время игры (Л.7): поток логики собирает его, только
         // пока он нужен.
         let (want_logic, want_physics) = self.ui.debug_wanted();
+        // Журнал игры (ЛК.7) берёт сигналы из того же показа.
+        let want_journal = self.ui.journal_wanted();
         let flat = renderer.scene() == DemoScene::File && !renderer.level_view();
-        let want = self.play != PlayState::Edit && flat && (want_logic || want_physics);
+        let want =
+            self.play != PlayState::Edit && flat && (want_logic || want_physics || want_journal);
         if let Some(l) = renderer.scene_logic()
             && l.debug_view_on() != want
         {
             l.set_debug_view(want);
         }
-        let debug = want
+        let shown = want
             .then(|| renderer.scene_logic().and_then(|l| l.debug_view()))
-            .flatten()
+            .flatten();
+        if let Some(v) = &shown {
+            self.ui.feed_game_log(&v.signals);
+        }
+        let debug = shown
+            .filter(|_| want_logic || want_physics)
             .map(|mut view| {
                 use reyvec_scene::game::debug_view::DebugKind as K;
                 let logic_kind = |k: K| matches!(k, K::Wire | K::WireLive | K::Sensor | K::Walker);
