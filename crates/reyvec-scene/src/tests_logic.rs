@@ -417,6 +417,24 @@ fn trap_springs_after_a_delay_and_hides_again() {
     assert_eq!(w.is_hidden("шипы ловушки"), Some(true), "не спрятались");
 }
 
+/// ЛВ.1: плитка с поведением из файла узлов (`trap-nodes.rlogic`) ведёт себя как
+/// ловушка на Luau: шипы выскакивают через «Задержку» и прячутся через «Держать».
+#[test]
+fn trap_made_of_nodes_springs_and_hides_too() {
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(true));
+    stand(&mut w, 0.6, 1.0);
+    t = run(&mut w, t, 0.15);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(true), "выскочили сразу");
+    t = run(&mut w, t, 0.3);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(false), "не выскочили");
+    run(&mut w, t, 0.9);
+    assert_eq!(w.is_hidden("шипы ловушки"), Some(true), "не спрятались");
+}
+
 fn scene_in(dir: &std::path::Path, nodes: &str, scripts: &[(&str, &str)]) -> SceneWorld {
     std::fs::create_dir_all(dir).unwrap();
     for (name, text) in scripts {
