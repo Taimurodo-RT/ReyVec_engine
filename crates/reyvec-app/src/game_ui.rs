@@ -239,6 +239,11 @@ impl GameUi {
         self.talk.speaker()
     }
 
+    /// Звучит ли ещё голос реплики (Зв.5): «Авто» разговора ждёт его конца.
+    pub(crate) fn set_voice_playing(&mut self, on: bool) {
+        self.talk.set_voice_playing(on);
+    }
+
     /// Голос реплики на экране (Зв.5): номер и файл от папки проекта.
     pub(crate) fn story_voice(&self) -> (u64, &str) {
         self.talk.voice()

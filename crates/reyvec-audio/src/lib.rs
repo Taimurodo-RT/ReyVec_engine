@@ -107,6 +107,8 @@ pub struct Audio {
     /// Голос реплики (Зв.5): какой файл просят и номер звучащего голоса у смесителя.
     voice_file: Option<PathBuf>,
     voice_id: Option<u64>,
+    /// Когда голос реплики доиграет: по длине файла (смеситель назад ничего не шлёт).
+    voice_until: Option<std::time::Instant>,
 }
 
 /// За сколько секунд замолкает голос прошлой реплики, когда пришла новая (Зв.5).
@@ -157,6 +159,7 @@ impl Audio {
             music_failed,
             voice_file: None,
             voice_id: None,
+            voice_until: None,
         };
         match open() {
             Ok((stream, commands, rate, name)) => {
@@ -260,10 +263,21 @@ impl Audio {
                 samples: (VOICE_OUT * self.rate as f32) as u32,
             });
         }
+        self.voice_until = None;
         self.voice_file = file.map(Path::to_path_buf);
         self.stats.voice_file = file.map(|f| f.display().to_string());
         if let Some(file) = file {
             self.play_file_on(file, mixer::gain(0.0, 0.0), Bus::Voice);
+        }
+    }
+
+    /// Голос реплики ещё звучит или ещё читается с диска (Зв.5): «Авто» в разговоре ждёт
+    /// его конца. Считается по длине файла; файл не прочитался или звука нет — `false`.
+    pub fn voice_playing(&self) -> bool {
+        match (&self.voice_file, self.voice_until) {
+            (_, Some(until)) => std::time::Instant::now() < until,
+            (Some(file), None) => matches!(self.files.get(file), Some(FileSound::Loading(_))),
+            (None, None) => false,
         }
     }
 
@@ -315,6 +329,7 @@ impl Audio {
         let Some(commands) = &self.commands else {
             return;
         };
+        let length = samples.len();
         self.next_id += 1;
         let sent = commands.send(Command::Play {
             id: self.next_id,
@@ -327,6 +342,9 @@ impl Audio {
             self.stats.played += 1;
             if bus == Bus::Voice {
                 self.voice_id = Some(self.next_id);
+                let seconds = length as f32 / self.rate.max(1) as f32;
+                self.voice_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs_f32(seconds));
             }
         }
     }
