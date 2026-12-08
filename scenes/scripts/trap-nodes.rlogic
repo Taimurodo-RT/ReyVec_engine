@@ -1,0 +1,33 @@
+(
+    format: "reyvec-logic",
+    version: 1,
+    params: [
+        (name: "delay", kind: "seconds", default: 0.5, title: "Задержка"),
+        (name: "hold", kind: "seconds", default: 1.0, title: "Держать"),
+    ],
+    nodes: [
+        (id: 1, kind: "handlers.on_touch", at: (40.0, 60.0)),
+        (id: 2, kind: "flow.if", at: (280.0, 60.0)),
+        (id: 3, kind: "value.me", at: (60.0, 200.0), args: {"name": "busy"}),
+        (id: 4, kind: "set.me", at: (520.0, 140.0), args: {"name": "busy", "value": true}),
+        (id: 5, kind: "wait", at: (780.0, 140.0)),
+        (id: 6, kind: "value.param", at: (560.0, 320.0), args: {"name": "delay"}),
+        (id: 7, kind: "scene.show", at: (1020.0, 140.0), args: {"предмет": "шипы ловушки"}),
+        (id: 8, kind: "wait", at: (520.0, 460.0)),
+        (id: 9, kind: "value.param", at: (300.0, 560.0), args: {"name": "hold"}),
+        (id: 10, kind: "scene.hide", at: (780.0, 460.0), args: {"предмет": "шипы ловушки"}),
+        (id: 11, kind: "set.me", at: (1020.0, 460.0), args: {"name": "busy", "value": false}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (2, "else"), to: (4, "in")),
+        (from: (3, "value"), to: (2, "condition")),
+        (from: (4, "next"), to: (5, "in")),
+        (from: (5, "next"), to: (7, "in")),
+        (from: (6, "value"), to: (5, "секунды")),
+        (from: (7, "next"), to: (8, "in")),
+        (from: (8, "next"), to: (10, "in")),
+        (from: (9, "value"), to: (8, "секунды")),
+        (from: (10, "next"), to: (11, "in")),
+    ],
+)

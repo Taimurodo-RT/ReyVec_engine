@@ -18,6 +18,7 @@ use egui::{
 
 use super::code_book::{self, Snippet};
 use super::code_stand;
+use super::logic_nodes::NodeGraph;
 use super::luau_brief::{self, StepKind};
 use super::luau_check;
 use super::luau_help;
@@ -144,13 +145,25 @@ pub(crate) struct CodeEditor {
     out: Vec<CodeOut>,
     /// Файл поменяли не отсюда (другая вкладка, другая программа).
     disk: super::disk_watch::DiskWatch,
+    /// Поведение узлами (`.rlogic`, ЛВ.2): холст вместо текста. `None` у `.luau` и у
+    /// файла узлов, который не прочитать (тогда правится как текст, ошибка внизу).
+    nodes: Option<NodeGraph>,
+}
+
+/// Файл поведения узлами.
+pub(crate) fn is_nodes(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "rlogic")
 }
 
 impl CodeEditor {
     pub(crate) fn open(path: &Path, project: Option<&Path>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("Скрипт «{}» не открыть: {e}", pf::file_name(path)))?;
+        let nodes = is_nodes(path)
+            .then(|| NodeGraph::parse(&text).ok())
+            .flatten();
         Ok(Self {
+            nodes,
             path: path.to_path_buf(),
             project: project.map(Path::to_path_buf),
             saved: text.clone(),
@@ -190,6 +203,18 @@ impl CodeEditor {
     /// Поле кода.
     fn text_id(&self) -> egui::Id {
         egui::Id::unique(("code-text", self.path.clone()))
+    }
+
+    /// Граф узлов, если открыт холст.
+    #[cfg(test)]
+    pub(crate) fn nodes(&self) -> Option<&NodeGraph> {
+        self.nodes.as_ref()
+    }
+
+    /// Открыт холст узлов (`.rlogic`), а не текст.
+    #[cfg(test)]
+    pub(crate) fn has_nodes(&self) -> bool {
+        self.nodes.is_some()
     }
 
     pub(crate) fn dirty(&self) -> bool {
@@ -258,6 +283,13 @@ impl CodeEditor {
     }
 
     fn take_disk(&mut self, text: String) {
+        if is_nodes(&self.path) {
+            let view = self.nodes.as_ref().map(|g| g.view);
+            self.nodes = NodeGraph::parse(&text).ok();
+            if let (Some(g), Some(v)) = (self.nodes.as_mut(), view) {
+                g.view = v;
+            }
+        }
         self.text = text.clone();
         self.saved = text;
         self.checked = None;
@@ -284,6 +316,10 @@ impl CodeEditor {
             return;
         }
         if self.checked.is_some() && now - self.edited_at < CHECK_AFTER_S {
+            return;
+        }
+        if is_nodes(&self.path) {
+            self.recheck_nodes();
             return;
         }
         self.problem = luau_text::check(&self.lua, &self.name(), &self.text).map(|mut p| {
@@ -319,6 +355,29 @@ impl CodeEditor {
         }
         self.warnings.sort_by_key(|w| w.range.start);
         self.outline = luau_tree::outline(&self.text);
+        self.checked = Some(self.text.clone());
+    }
+
+    /// Проверка файла узлов: прочитать граф; настройки и сигналы — из его текста Luau.
+    fn recheck_nodes(&mut self) {
+        self.warnings.clear();
+        self.outline.clear();
+        self.problem = None;
+        if self.nodes.is_none() {
+            match NodeGraph::parse(&self.text) {
+                Ok(g) => self.nodes = Some(g),
+                Err(e) => {
+                    self.problem = Some(Problem {
+                        line: 0,
+                        text: format!("файл узлов не прочитать: {e}"),
+                    })
+                }
+            }
+        }
+        self.declared = match self.nodes.as_ref().map(|g| &g.luau) {
+            Some(Ok(l)) => luau_tree::declared(&l.text),
+            _ => luau_tree::Declared::default(),
+        };
         self.checked = Some(self.text.clone());
     }
 
@@ -371,12 +430,14 @@ impl CodeEditor {
                     .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
             )
             .show(ui, |ui| self.status(ui));
-        egui::Panel::bottom("code-book")
-            .resizable(true)
-            .default_size(190.0)
-            .size_range(90.0..=480.0)
-            .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
-            .show(ui, |ui| self.bottom(ui));
+        if self.nodes.is_none() {
+            egui::Panel::bottom("code-book")
+                .resizable(true)
+                .default_size(190.0)
+                .size_range(90.0..=480.0)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
+                .show(ui, |ui| self.bottom(ui));
+        }
         egui::Panel::right("code-hints")
             .resizable(true)
             .default_size(RIGHT_WIDTH)
@@ -391,7 +452,9 @@ impl CodeEditor {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {
-                if self.brief {
+                if self.nodes.is_some() {
+                    self.nodes_view(ui);
+                } else if self.brief {
                     self.brief_view(ui);
                 } else {
                     self.code(ui);
@@ -417,21 +480,39 @@ impl CodeEditor {
                     .size(FONT_HEADING)
                     .color(Color32::WHITE),
             );
-            ui.label(RichText::new("скрипт Luau").color(KIND_SCRIPT));
+            let nodes = is_nodes(&self.path);
+            let kind = if nodes {
+                "узлы"
+            } else {
+                "скрипт Luau"
+            };
+            ui.label(RichText::new(kind).color(KIND_SCRIPT));
             if self.dirty() {
                 ui.label(RichText::new("●  не сохранён").small().color(ACCENT));
             }
             ui.add_space(GAP_L);
             // Код или «Кратко» (ЛК.6): то же поведение словами, только читать.
-            for (brief, text, hint) in [
-                (false, "Код", "Править текст скрипта"),
-                (
-                    true,
-                    "Кратко",
-                    "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — к \
-                     его строке в коде",
-                ),
-            ] {
+            let modes = if nodes {
+                [
+                    (false, "Узлы", "Собирать поведение узлами"),
+                    (
+                        true,
+                        "Как код",
+                        "Тот же граф текстом Luau — так его исполняет движок. Только чтение",
+                    ),
+                ]
+            } else {
+                [
+                    (false, "Код", "Править текст скрипта"),
+                    (
+                        true,
+                        "Кратко",
+                        "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — \
+                         к его строке в коде",
+                    ),
+                ]
+            };
+            for (brief, text, hint) in modes {
                 if ui
                     .add(egui::Button::selectable(self.brief == brief, text))
                     .on_hover_text(hint)
@@ -463,6 +544,35 @@ impl CodeEditor {
     }
 
     fn status(&mut self, ui: &mut Ui) {
+        if let Some(g) = &self.nodes {
+            ui.horizontal_centered(|ui| {
+                let errors = g.error_count();
+                if errors == 0 {
+                    ui.label(RichText::new("Ошибок нет").small().color(GOOD));
+                } else {
+                    let first = match &g.luau {
+                        Err(list) => list.first().map(|e| e.text.clone()).unwrap_or_default(),
+                        Ok(_) => String::new(),
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Ошибок в узлах: {errors}. {first}"))
+                                .small()
+                                .color(BAD),
+                        )
+                        .truncate(),
+                    );
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("Правый щелчок — новый узел; провод в пустоту — подходящие")
+                            .small()
+                            .color(MUTED),
+                    );
+                });
+            });
+            return;
+        }
         ui.horizontal_centered(|ui| {
             match self.problem.clone() {
                 Some(p) => {
@@ -512,6 +622,29 @@ impl CodeEditor {
     fn hints(&mut self, ui: &mut Ui) {
         self.outline_list(ui);
         self.declared_list(ui);
+        if self.nodes.is_some() {
+            ui.label(
+                RichText::new("Как собирать узлами")
+                    .size(FONT_HEADING)
+                    .color(Color32::WHITE),
+            );
+            ui.add_space(GAP_S);
+            for line in [
+                "Поведение начинается с события (фиолетовые узлы) и идёт по белым проводам \
+                 слева направо.",
+                "Правый щелчок по пустому месту — найти и поставить узел. Провод, брошенный в \
+                 пустоту, предложит только подходящие узлы и сразу подключится.",
+                "Значение без провода пишется прямо в карточке. Синие «пилюли» — значения: \
+                 они считаются там, где их берут.",
+                "«Как код» — тот же граф текстом Luau: так его исполняет движок.",
+            ] {
+                ui.label(RichText::new(line).small().color(TEXT_DIM));
+                ui.add_space(GAP_S);
+            }
+            ui.add_space(GAP_L);
+            self.used_list(ui);
+            return;
+        }
         ui.label(
             RichText::new("Как устроен скрипт")
                 .size(FONT_HEADING)
@@ -563,6 +696,11 @@ impl CodeEditor {
             }
         }
         ui.add_space(GAP_XL);
+        self.used_list(ui);
+    }
+
+    /// «Где используется»: уровни, где поведение стоит у предметов.
+    fn used_list(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("Где используется").color(TEXT).strong());
         ui.add_space(GAP_S);
         if self.used.is_none() {
@@ -685,6 +823,50 @@ impl CodeEditor {
             Some((level, name, code_stand::items_of(scene)))
         });
         code_stand::Stand::new(&self.path, holder)
+    }
+
+    /// Холст узлов или «Как код» (ЛВ.2).
+    fn nodes_view(&mut self, ui: &mut Ui) {
+        let Some(g) = self.nodes.as_mut() else {
+            return;
+        };
+        if !self.brief {
+            if g.draw(ui) {
+                self.text = g.text();
+                self.edited_at = ui.input(|i| i.time);
+                self.checked = None;
+            }
+            return;
+        }
+        let general = g.general_errors();
+        let text = match &g.luau {
+            Ok(l) => l.text.clone(),
+            Err(list) => {
+                let mut t = String::from("-- Граф пока не собирается в Luau:\n");
+                for e in list {
+                    let at = e.node.map(|n| format!("узел {n}: ")).unwrap_or_default();
+                    t.push_str(&format!("--   {at}{}\n", e.text));
+                }
+                t
+            }
+        };
+        egui::ScrollArea::both()
+            .id_salt("nodes-as-code")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                Frame::NONE
+                    .inner_margin(Margin::symmetric(GAP_XL as i8, GAP_L as i8))
+                    .show(ui, |ui| {
+                        for e in general {
+                            ui.label(RichText::new(e).color(BAD));
+                        }
+                        ui.label(
+                            RichText::new(text)
+                                .font(FontId::monospace(CODE_FONT))
+                                .color(TEXT_DIM),
+                        );
+                    });
+            });
     }
 
     /// «Кратко» (ЛК.6): настройки, сигналы и обработчики карточками, шаги словами.

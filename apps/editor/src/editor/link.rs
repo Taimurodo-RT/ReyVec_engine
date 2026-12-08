@@ -143,7 +143,7 @@ pub(crate) fn opens(path: &Path, project: Option<&Path>) -> Opens {
         .and_then(Path::file_name)
         .is_some_and(|p| p == PREFABS);
     let game = super::ext::is_game_text(path);
-    if name.ends_with(".luau") {
+    if name.ends_with(".luau") || name.ends_with(".rlogic") {
         Opens::Script
     } else if reyvec_ui::EXTENSIONS
         .iter()
@@ -298,6 +298,7 @@ mod tests {
         assert_eq!(opens(&dir.join("story/dialogs/a.ron"), p), Opens::Story);
         assert_eq!(opens(&dir.join("story/notes/Кузня.md"), p), Opens::Story);
         assert_eq!(opens(&dir.join("scripts/a.luau"), p), Opens::Script);
+        assert_eq!(opens(&dir.join("scripts/a.rlogic"), p), Opens::Script);
         assert_eq!(opens(&dir.join("ui/main.rui"), p), Opens::Screen);
         assert_eq!(opens(&dir.join("assets/m.shape.ron"), p), Opens::Shape);
         assert_eq!(opens(&dir.join("assets/a.png"), p), Opens::System);

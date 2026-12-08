@@ -192,6 +192,7 @@
 | «Поведения»: вид «Кратко» — обработчики и шаги словами (ЛК.6) | `trap_reads_as_steps`, `else_and_loops_and_own_functions`, `brief_view_follows_text` |
 | «Журнал игры»: сигналы за игру, поиск, переход к предмету (ЛК.7) | `feed_keeps_new_and_restarts`, `line_reads_as_sentence` |
 | «Стенд» под кодом: поведение без уровня (ЛК.8) | `trap_runs_on_the_stand`, `unknown_thing_is_an_error_line` |
+| Поведение узлами (`.rlogic`): холст, провод в пустоту → подходящие узлы, значения в карточке, «Как код» (ЛВ.2) | `nodes_are_built_with_the_mouse`, `nodes_behaviour_opens_as_canvas`, `wires_only_join_fitting_pins`, `dropped_wire_lists_fitting_nodes` |
 | Деталь «Выход на уровень»: уровень и точка списками, провод «перейти» (Пр.2) | `exit_to_another_level_is_set_with_the_mouse`, `fresh_pieces_parse_in_scene_file` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |
