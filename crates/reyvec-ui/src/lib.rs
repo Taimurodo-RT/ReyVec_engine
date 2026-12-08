@@ -4873,6 +4873,46 @@ mod tests {
         assert_eq!(t.size, model::DEFAULT_FONT);
     }
 
+    /// Виды элемента (МЭ.5): `.look(filled)` выбирает вид из темы, как стиль по классу;
+    /// с `.tone(error)` — опасная кнопка.
+    #[test]
+    fn looks_pick_a_style_of_the_same_element() {
+        let ui = with_files(
+            r#"head { theme("system:light") }
+            screen S {
+                Column {
+                    Button("Обычная")
+                    Button("Главная").look(filled)
+                    Button("Рамка").look(outlined)
+                    Button("Удалить").look(filled).tone(error)
+                }
+            }"#,
+            &[],
+        )
+        .unwrap();
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        let roles = colors::scheme_vars(colors::SchemeOf {
+            seed: [0x2F, 0x6F, 0xEB, 255],
+            dark: false,
+            variant: material_colors::dynamic_color::Variant::Fidelity,
+            contrast: 0.0,
+        });
+        let role = |n: &str| match roles.iter().find(|(k, _)| k == n) {
+            Some((_, syntax::Value::Color([r, g, b, _]))) => [*r, *g, *b],
+            other => panic!("{n}: {other:?}"),
+        };
+        assert_eq!(bg(el(&ui, &[0, 0])), role("surface_container_high"));
+        assert_eq!(bg(el(&ui, &[0, 1])), role("primary"));
+        let outlined = el(&ui, &[0, 2]);
+        assert_eq!(outlined.look.background.map(|c| c.a), Some(0.0));
+        assert!(outlined.look.border.is_some_and(|(_, w)| w == 1.0));
+        assert_eq!(bg(el(&ui, &[0, 3])), role("error"), "опасная кнопка");
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        assert!(e("screen S { Button(\"a\").look(filled).look(text) }").contains("один вид"));
+        assert!(e("style Button { .look(filled) } screen S { Button(\"a\") }").contains("у блока"));
+        assert!(e("screen S { Button(\"a\").look(Big) }").contains(".look: один вид"));
+    }
+
     /// Слой состояния (МЭ.4): у блока с поведением наведение и нажатие сами подсвечивают
     /// фон цветом содержимого (8 % и 10 %, смешение в sRGB); тема меняет силы,
     /// `.state_layer(off)` выключает.

@@ -137,6 +137,10 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("class", ".class(имя, …)"),
     ("var", ".var(имя: значение)"),
     (
+        "look",
+        ".look(filled | tonal | outlined | text | elevated)   вид элемента из темы",
+    ),
+    (
         "state_layer",
         ".state_layer(off)   без подсветки наведения и нажатия (слой состояния)",
     ),

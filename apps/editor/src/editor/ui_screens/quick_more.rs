@@ -39,6 +39,7 @@ pub(crate) const HINTS: &[(&str, &str)] = &[
     ("class", "стили-классы блока"),
     ("var", "своя переменная для блока и детей"),
     ("tone", "цвет роли внутри: .tone(error)"),
+    ("look", "вид элемента из темы: .look(filled)"),
     (
         "state_layer",
         "подсветка наведения и нажатия: .state_layer(off)",

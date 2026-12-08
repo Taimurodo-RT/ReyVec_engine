@@ -561,6 +561,10 @@ Stack { Bar(settings.volume) }.slide($settings.volume, from: 0, to: 1, step: 0.0
 
 **Системные темы** forge и light теперь из одного цвета: `seed` (оранжевый и синий), `scheme`, `variant = fidelity`; кнопки и дорожки — `surface_container_high`, надписи — `on_surface`, главный цвет — `primary`, рамки — `outline_variant`. Прежние имена (`accent`, `button`, `button_hover`, `button_down`, `text`, `muted`, `danger`) остались псевдонимами ролей; полупрозрачные `panel`, `shadow`, `glow`, `line` тема задаёт сама. Обе темы проходят проверку контраста.
 
+### Виды элемента `.look` (МЭ.5, 2026-12-07)
+
+Один элемент — несколько видов из темы, как у Apple и Material: `Button("Начать").look(filled)`. Для стилей вид — класс: тема пишет `style Button.filled { … }`. Системные темы дают виды кнопки Material 3: `filled` (главная, `primary`), `tonal` (`secondary_container`), `outlined` (рамка `outline`), `text` (только надпись), `elevated` (тень `elevation_1`). Без `.look` — обычная кнопка темы. Опасная кнопка — `.look(filled).tone(error)`. У блока один вид; `.look` в стиле — ошибка (стиль сам выбирает блоки по виду).
+
 ### Элементы библиотеки `piece` (Б.1, 2026-12-07)
 
 Системная библиотека интерфейса (документ https://claude.ai/artifact/9ZqYjxazbTszqJmZiUZHga, утверждён Романом 2026-12-07) строится из элементов `.rui` с параметрами:

@@ -60,6 +60,31 @@ theme Forge {
         .focus    { .border(var(accent), 2) }
         .disabled { .opacity(var(disabled_content)) }
     }
+    // Виды кнопки (МЭ.5), как у Material 3: Button("Да").look(filled). Без .look —
+    // обычная кнопка выше. Опасная — .look(filled).tone(error).
+    style Button.filled {
+        .background(var(primary)) .color(var(on_primary)) .border(var(primary), 0)
+        .hover { .color(var(on_primary)) }
+    }
+    style Button.tonal {
+        .background(var(secondary_container)) .color(var(on_secondary_container))
+        .border(var(secondary_container), 0)
+        .hover { .color(var(on_secondary_container)) }
+    }
+    style Button.outlined {
+        .background(#00000000) .color(var(primary)) .border(var(outline), 1)
+        .hover { .color(var(primary)) }
+    }
+    style Button.text {
+        .background(#00000000) .color(var(primary)) .border(var(primary), 0)
+        .padding(12, var(gap))
+        .hover { .color(var(primary)) }
+    }
+    style Button.elevated {
+        .background(var(surface_container_low)) .color(var(primary)) .border(var(primary), 0)
+        .shadow(var(shadow), var(elevation_1), y: 1)
+        .hover { .color(var(primary)) .shadow(var(shadow), var(elevation_2), y: 2) }
+    }
     style Bar { .height(12) .background(var(button)) .fill(var(accent)) .radius(var(radius_full)) }
     style Slider {
         .background(var(button))
