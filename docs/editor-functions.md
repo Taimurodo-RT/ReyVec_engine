@@ -13,6 +13,7 @@
 | Просьба вкладки «открыть уровень» уводит в «Мир» | `full_window_tabs_work_through_the_shell` |
 | Файлы пишутся только через службу `disk::write` | `nobody_writes_past_the_service` |
 | Плашка «поменяли в другом месте» над сценой «Мира» | `level_conflict_banner_offers_both_choices` |
+| Новый предмет уровня получает постоянный номер `id` один раз (следующий за самым большим в файле), копия — новый, вырезанный и вставленный — свой; старые без номера не трогаются (Сб.1) | `new_items_get_ids_once`, `puzzle_room_logic_is_built_with_the_mouse` |
 | Ctrl+Shift+S — «Сохранить всё» в любой вкладке | `save_all_from_keys_in_any_tab` |
 | Общая история шагов с подписями; «Правка → Отменить: сдвиг «Ящик»» | `undo_redo_keep_labels_and_limit`, `history_steps_are_labelled` |
 | Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
