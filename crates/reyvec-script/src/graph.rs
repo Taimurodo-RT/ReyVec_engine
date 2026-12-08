@@ -171,6 +171,51 @@ fn function_cap(kind: &str) -> Option<&'static Cap> {
         .find(|c| c.name == name && c.kind == Kind::Function)
 }
 
+/// Все виды узлов: свои узлы графа, события и функции каталога — для поиска в редакторе.
+pub fn kinds() -> Vec<String> {
+    let mut out: Vec<String> = [
+        "flow.if",
+        "set.me",
+        "value.me",
+        "value.hero",
+        "value.param",
+        "value.const",
+        "value.compare",
+        "value.not",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    out.extend(
+        catalog::HANDLERS
+            .iter()
+            .map(|h| format!("handlers.{}", h.name)),
+    );
+    for table in TABLES {
+        let Some(section) = catalog::section(table) else {
+            continue;
+        };
+        for c in section.caps {
+            if c.kind == Kind::Function && !not_node(table, c.name) {
+                out.push(if table.is_empty() {
+                    c.name.to_owned()
+                } else {
+                    format!("{table}.{}", c.name)
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Запись каталога для узла-функции или события (подсказка, название): `None` у своих
+/// узлов графа.
+pub fn cap_of(kind: &str) -> Option<&'static Cap> {
+    match kind.strip_prefix("handlers.") {
+        Some(name) => catalog::HANDLERS.iter().find(|c| c.name == name),
+        None => function_cap(kind),
+    }
+}
+
 /// Точки и смысл узла вида `kind`. `None` — такого вида нет.
 pub fn spec(kind: &str) -> Option<NodeSpec> {
     let simple = |title: &str, ins, outs, pure, settings| NodeSpec {
@@ -942,6 +987,9 @@ end
             assert!(spec(&format!("handlers.{}", h.name)).unwrap().event);
         }
         assert!(spec("ui.show").is_none(), "экраны — не для предметов");
+        for k in kinds() {
+            assert!(spec(&k).is_some(), "{k}");
+        }
     }
 
     #[test]
