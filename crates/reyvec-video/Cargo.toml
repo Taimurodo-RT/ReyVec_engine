@@ -1,0 +1,22 @@
+[package]
+name = "reyvec-video"
+description = "ReyVec: видео: ролики AV1 в .webm и .mp4 — чтение файла, распаковка кадров, перевод цвета."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Распаковка AV1 (Вд.1): rav1d — перевод dav1d на Rust, BSD-2. Без ассемблера: ему нужен
+# nasm, которого нет на ПК Романа и в CI Windows. Скорость без него — слабое место, замер на ПК.
+rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# Коды ошибок dav1d — это errno (EAGAIN: «дай ещё данных» / «забери кадр»).
+libc = "0.2"
+# Контейнеры: WebM/Matroska (Zlib/MIT/Apache) и MP4 (MIT, понимает дорожки av01).
+matroska-demuxer = "0.8"
+re_mp4 = "0.6"
+
+[lints]
+workspace = true

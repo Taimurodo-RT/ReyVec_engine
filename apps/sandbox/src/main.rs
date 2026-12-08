@@ -10,6 +10,8 @@
 //! - `--list-gpus`: показать видеокарты и выйти;
 //! - `--repeat-check`: проверка повтора мира без окна (Дт.1) и выход;
 //! - `--replay <файл>`: проиграть запись игры без окна (Дт.2) и выйти;
+//! - `--video <файл>`: проверить ролик AV1 без окна (Вд.1): сведения, скорость распаковки,
+//!   кадр из середины в PNG — и выйти;
 //! - `--gpu <номер или часть названия>`: выбрать видеокарту, например `--gpu radeon`;
 //! - `--no-vsync`: без вертикальной синхронизации (показывает предельный FPS);
 //! - `--no-hot-reload`: не следить за файлами шейдеров;
@@ -48,6 +50,7 @@ use std::process::ExitCode;
 
 mod field_bench;
 mod lab;
+mod video_check;
 
 const GIT_COMMIT: &str = env!("REYVEC_GIT_COMMIT");
 
@@ -61,6 +64,9 @@ const HELP: &str = "\
                          до бита и с эталоном (проверка повтора), и выйти
   --replay <файл>        без окна: проиграть запись игры (.rreplay, консоль «запись»),
                          совпал ли мир в конце, и выйти
+  --video <файл>         без окна: проверить ролик AV1 (.webm, .mp4): размер, длина,
+                         успевает ли процессор распаковывать вживую, кадр из середины
+                         в snapshots (пример: --video assets\\video\\proba-1080.webm), и выйти
   --gpu <номер|имя>      выбрать видеокарту, например --gpu radeon или --gpu 1
   --no-vsync             без вертикальной синхронизации
   --no-hot-reload        не перезагружать шейдеры после сохранения файлов
@@ -120,6 +126,7 @@ struct Args {
     list_gpus: bool,
     repeat_check: bool,
     replay: Option<String>,
+    video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
     no_hot_reload: bool,
@@ -156,6 +163,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--repeat-check" => out.repeat_check = true,
             "--replay" => {
                 out.replay = Some(it.next().ok_or("после --replay нужен файл записи")?);
+            }
+            "--video" => {
+                out.video = Some(it.next().ok_or("после --video нужен файл ролика")?);
             }
             "--no-vsync" => out.no_vsync = true,
             "--no-hot-reload" => out.no_hot_reload = true,
@@ -547,6 +557,22 @@ fn main() -> ExitCode {
     if let Some(file) = &args.replay {
         return replay(std::path::Path::new(file));
     }
+    if let Some(file) = &args.video {
+        // Путь от текущей папки, а если там нет — от папки движка (как у примеров сцен).
+        let path = std::path::PathBuf::from(file);
+        let path = if path.is_file() {
+            Some(path)
+        } else {
+            project_file(file)
+        };
+        return match path {
+            Some(path) => video_check::run(&path),
+            None => {
+                println!("Ролик не найден: {file}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     // В отладочной сборке валидация включена всегда: так ошибки ловятся сразу.
     let validation = args.validation || cfg!(debug_assertions);
@@ -746,6 +772,13 @@ mod tests {
     #[test]
     fn repeat_check_flag() {
         assert!(parse("--repeat-check").unwrap().repeat_check);
+    }
+
+    #[test]
+    fn video_flag() {
+        let a = parse("--video ролик.webm").unwrap();
+        assert_eq!(a.video.as_deref(), Some("ролик.webm"));
+        assert!(parse("--video").is_err());
     }
 
     #[test]

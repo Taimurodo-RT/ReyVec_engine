@@ -7,3 +7,5 @@
 *.otf binary
 *.wav binary
 *.ogg binary
+*.webm binary
+*.mp4 binary
