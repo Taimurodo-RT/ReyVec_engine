@@ -1156,9 +1156,15 @@ mod tests {
         // Сцена та же, что написана руками (порядок предметов не важен).
         let built = bot.file().clone();
         assert_eq!(built.nodes.len(), goal.nodes.len());
+        // Новые предметы получили постоянные номера (Сб.1), старые остались без них; в
+        // остальном — как руками.
+        let id = |name: &str| built.nodes[index(&built, name)].id;
+        assert_eq!((id("начало"), id("замок")), (Some(1), Some(2)));
+        assert_eq!(built.nodes.iter().filter(|n| n.id.is_some()).count(), 2);
         for want in &goal.nodes {
-            let got: &NodeDesc = &built.nodes[index(&built, &want.name)];
-            assert_eq!(got, want, "предмет «{}»", want.name);
+            let mut got: NodeDesc = built.nodes[index(&built, &want.name)].clone();
+            got.id = None;
+            assert_eq!(&got, want, "предмет «{}»", want.name);
         }
 
         // И проходится: ящик на плиту, герой на дальнюю — дверь открыта; флажок ловит

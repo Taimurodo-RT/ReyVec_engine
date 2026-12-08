@@ -13,6 +13,7 @@
 | Просьба вкладки «открыть уровень» уводит в «Мир» | `full_window_tabs_work_through_the_shell` |
 | Файлы пишутся только через службу `disk::write` | `nobody_writes_past_the_service` |
 | Плашка «поменяли в другом месте» над сценой «Мира» | `level_conflict_banner_offers_both_choices` |
+| Новый предмет уровня получает постоянный номер `id` один раз (следующий за самым большим в файле), копия — новый, вырезанный и вставленный — свой; старые без номера не трогаются (Сб.1) | `new_items_get_ids_once`, `puzzle_room_logic_is_built_with_the_mouse` |
 | Ctrl+Shift+S — «Сохранить всё» в любой вкладке | `save_all_from_keys_in_any_tab` |
 | Общая история шагов с подписями; «Правка → Отменить: сдвиг «Ящик»» | `undo_redo_keep_labels_and_limit`, `history_steps_are_labelled` |
 | Ctrl+Z и меню «Правка» — про видимую вкладку, сцену из «Сюжета», «Данных», «Интерфейса» не трогают | `story_keys_do_not_touch_scene` |
@@ -99,6 +100,7 @@
 | Сыграть отсюда (Сю.32): с карточки схемы, сцены доски или главы — раньше стоящие сцены сыграны сами, путь до карточки пройден, подогнанное — строками «Подогнано» | `play_from_a_card_after_earlier_scenes`, `walk_to_a_card_sets_the_world_on_the_way`, `walk_says_what_it_had_to_force` |
 | Прогон задания целиком (Сю.20): после конца разговора «Продолжить» другим с тем же миром (диалоги взятых заданий первыми), сохранённые миры «Начать с него» | `quest_run_continues_with_the_same_world`, `saved_world_becomes_the_start` |
 | Свой экран реплики (МС.5): поле «Свой экран», проверка имени и того, что экран с такой ролью есть | `screen_names_are_checked`, `own_screen_needs_a_screen_with_that_role` |
+| «Как в игре» в «Тесте» (МС.5): реплика показана настоящим экраном игры своей роли (`ui/story.rui` проекта или полка движка) с ключами `story.*`; движок рисует его под панелью, «Сюжет» это место не закрашивает | `as_game_gives_the_engine_a_say_screen`, `preview_draws_the_say_screen_with_story_keys` |
 | Две заметки рядом (Сю.19): «Открыть рядом» в дереве и на вкладке, правая половина листом, «⇄» и «×», та же или удалённая заметка закрывает половину | `two_notes_side_by_side` |
 | Озвучка (Сю.22): реплики со звуком и без, таблица для актёров туда и обратно | `voice_table_out_and_back_in_a_project`, `table_out_and_back`, `existing_file_is_seen_and_suggested_file_is_taken` |
 | Копировать, вставить и повторить карточки схемы (Сю.21): Ctrl+C/V/D, новые имена, стрелки внутри группы — к копиям, отмена | `copied_cards_paste_with_new_names_and_inner_arrows` |
@@ -184,6 +186,7 @@
 | Библиотека поведений: группы по месту и тексту, поведения проекта находятся (ЛК.1) | `groups_by_place_and_text`, `project_behaviours_are_found` |
 | Карточка «Поведения»: настройки мышкой, второе поведение из меню, запись `behaviours` с `params` (ЛК.2) | `behaviour_settings_are_set_with_the_mouse`, `behaviours_text_round_trips`, `defaults_follow_kind` |
 | Иерархия «Логики»: деталь и число проводов у предмета, фильтр «Только с логикой» (ЛК.3) | `badges_name_piece_and_wires`, `logic_filter_keeps_only_objects_with_logic` |
+| Вкладка «Проблемы»: провода, поведения без файла, ошибки скриптов, лишние настройки (ЛК.4) | `wires_scripts_and_params_are_listed` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |
 | «Логика» с 3D-уровнем: свои подсказки и двери | `ui_and_logic_workspaces_with_3d_level` |

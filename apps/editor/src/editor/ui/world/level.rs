@@ -317,6 +317,15 @@ impl EditorUi {
         };
         // «Логика» (ЛК.3): фильтр «с логикой» — предметы с деталями, скриптами,
         // проводами и те, в ком они лежат.
+        // Предметы с проблемами (ЛК.4): их подпись справа красная.
+        let troubled: std::collections::HashSet<Vec<usize>> = if logic {
+            crate::editor::logic_ui::problems::recent(file)
+                .into_iter()
+                .map(|p| p.path)
+                .collect()
+        } else {
+            Default::default()
+        };
         if logic && self.world.only_logic {
             rows.retain(|r| {
                 outline::node_at(file, &r.path).is_some_and(crate::editor::logic_ui::has_logic)
@@ -434,16 +443,24 @@ impl EditorUi {
                     && !response.hovered()
                     && !info.hidden.contains(&row.path)
                     && !self.world.locked.contains(&row.path)
-                    && let Some(b) =
-                        outline::node_at(file, &row.path).and_then(crate::editor::logic_ui::badge)
                 {
-                    painter.text(
-                        pos2(rect.right() - GAP_M, rect.center().y),
-                        Align2::RIGHT_CENTER,
-                        b,
-                        FontId::proportional(FONT_SMALL),
-                        MUTED,
-                    );
+                    let bad = troubled.contains(&row.path);
+                    let b =
+                        outline::node_at(file, &row.path).and_then(crate::editor::logic_ui::badge);
+                    let text = match (b, bad) {
+                        (Some(b), true) => Some(format!("! {b}")),
+                        (None, true) => Some("! проблема".to_owned()),
+                        (b, false) => b,
+                    };
+                    if let Some(text) = text {
+                        painter.text(
+                            pos2(rect.right() - GAP_M, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            text,
+                            FontId::proportional(FONT_SMALL),
+                            if bad { BAD } else { MUTED },
+                        );
+                    }
                 }
             }
             let own_hidden = info.hidden.contains(&row.path);

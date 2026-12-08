@@ -28,6 +28,8 @@ pub(crate) enum Tab {
     UiDebug,
     /// Свои действия сцены и клавиши встроенных (Л.6).
     Controls,
+    /// Проблемы уровня одним списком: провода, поведения, скрипты (ЛК.4).
+    Problems,
     /// Инструмент, который ещё не сделан: название и что в нём будет.
     Soon {
         title: &'static str,
@@ -49,6 +51,7 @@ impl Tab {
             Tab::UiLogic => "Логика",
             Tab::UiDebug => "Отладчик экрана",
             Tab::Controls => "Управление",
+            Tab::Problems => "Проблемы",
             Tab::Soon { title, .. } => title,
         }
     }
@@ -155,7 +158,7 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
                 "Тело, коллайдер и сочленения выбранного предмета (Rapier).",
             ),
         ],
-        bottom: &[Tab::Controls, Tab::Console],
+        bottom: &[Tab::Problems, Tab::Controls, Tab::Console],
     },
     Workspace {
         name: "Интерфейс",

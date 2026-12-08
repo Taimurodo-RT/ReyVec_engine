@@ -272,6 +272,11 @@ fn command(world: &mut World, c: SceneCommand) {
                 wish.0 = Some(Arc::new(reyvec_frame::Travel { level, point }));
             }
         }
+        SceneCommand::Music { file } => {
+            let dir = world.resource::<SoundFiles>().dir.clone();
+            let path = file.and_then(|f| super::music_path(dir.as_deref(), &f));
+            world.resource_mut::<Music>().0 = path;
+        }
         SceneCommand::Shake { power, time } => {
             let mut c = world.resource_mut::<Combat>();
             if time > 0.0 && power > 0.0 {

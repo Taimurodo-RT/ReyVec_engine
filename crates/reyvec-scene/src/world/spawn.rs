@@ -291,6 +291,9 @@ impl Spawner<'_> {
             (Name::new(name.clone()), placement, GlobalPlacement::ROOT),
             parent,
         );
+        if let Some(id) = n.id {
+            self.world.entity_mut(me).insert(super::save::FileId(id));
+        }
         if !n.props.is_empty() || !n.tags.is_empty() {
             let order = self.next();
             self.world.entity_mut(me).insert(Props {
@@ -372,6 +375,12 @@ impl Spawner<'_> {
                     point: x.point.trim().to_owned(),
                 }),
                 inside: None,
+            });
+        }
+        if let Some(s) = &n.sound {
+            self.world.entity_mut(me).insert(super::signals::Speaker {
+                file: s.file.trim().to_owned(),
+                power: s.power as f32,
             });
         }
         if let Some(c) = n.counter {

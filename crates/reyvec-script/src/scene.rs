@@ -78,6 +78,8 @@ pub enum SceneCommand {
     /// Перейти на другой уровень (Пр.2): файл уровня от папки проекта и имя предмета,
     /// у которого герой появится (пусто — на точке появления уровня).
     Travel { level: String, point: String },
+    /// Сменить музыку уровня (Зв.3): файл от папки сцены; `None` — встроенная музыка.
+    Music { file: Option<String> },
     /// Тряска камеры: размах и длительность.
     Shake { power: f64, time: f64 },
     /// Земля (10.7): выкопать круг (`matter` — `None`) или заполнить его веществом
@@ -609,6 +611,16 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             lock(&v).commands.push(SceneCommand::Travel {
                 level: level.trim().to_owned(),
                 point: point.unwrap_or_default().trim().to_owned(),
+            });
+            Ok(())
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "music",
+        lua.create_function(move |_, file: Option<String>| {
+            lock(&v).commands.push(SceneCommand::Music {
+                file: file.filter(|f| !f.trim().is_empty()),
             });
             Ok(())
         })?,

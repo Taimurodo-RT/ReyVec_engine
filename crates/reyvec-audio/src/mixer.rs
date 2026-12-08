@@ -26,6 +26,9 @@ impl Bus {
     pub const ALL: [Self; 3] = [Self::Sfx, Self::Music, Self::Voice];
 }
 
+/// Сколько музык по частям звучит сразу: старая затихает, новая нарастает, и запас.
+pub const STREAMS: usize = 4;
+
 /// Что сделать смесителю.
 pub enum Command {
     /// Сыграть звук: громкость левого и правого канала; `id` нужен, чтобы остановить.
@@ -38,8 +41,19 @@ pub enum Command {
     },
     /// Громкость шины: 0 — тишина, 1 — как есть.
     BusVolume(Bus, f32),
+    /// Музыка из файла по частям (Зв.3): блоки двух каналов из потока чтения. Громкость
+    /// нарастает от тишины за `fade_in` отсчётов.
+    Stream {
+        id: u64,
+        blocks: crate::stream::Blocks,
+        gain: f32,
+        bus: Bus,
+        fade_in: u32,
+    },
     /// Плавно выключить звук `id` (музыку).
     Stop { id: u64 },
+    /// Плавно выключить звук `id` за `samples` отсчётов (смена музыки, Зв.3).
+    StopIn { id: u64, samples: u32 },
     /// Общая громкость: 0 — тишина, 1 — как есть.
     Volume(f32),
 }
@@ -51,8 +65,23 @@ struct Voice {
     gain: [f32; 2],
     looped: bool,
     bus: Bus,
-    /// Плавный выход: сколько отсчётов осталось (0 — не выходит).
+    /// Плавный выход: сколько отсчётов осталось (0 — не выходит) и сколько он длится.
     fade: u32,
+    fade_len: u32,
+}
+
+/// Музыка по частям: очередь блоков и блок, который звучит сейчас.
+struct StreamVoice {
+    id: u64,
+    blocks: crate::stream::Blocks,
+    now: Vec<f32>,
+    pos: usize,
+    gain: f32,
+    bus: Bus,
+    /// Громкость перехода от 0 до 1 и её шаг на отсчёт: плюс — нарастает, минус —
+    /// затихает; затихла — музыка убирается.
+    level: f32,
+    step: f32,
 }
 
 /// Сколько отсчётов длится плавный выход при остановке (около 0,2 с при 48 кГц).
@@ -61,6 +90,7 @@ const FADE: u32 = 9_600;
 pub struct Mixer {
     commands: Receiver<Command>,
     voices: Vec<Voice>,
+    streams: Vec<StreamVoice>,
     master: f32,
     /// Громкость шин по порядку [`Bus::ALL`].
     buses: [f32; 3],
@@ -71,6 +101,7 @@ impl Mixer {
         Self {
             commands,
             voices: Vec::with_capacity(VOICES),
+            streams: Vec::with_capacity(STREAMS),
             master: 1.0,
             buses: [1.0; 3],
         }
@@ -101,18 +132,75 @@ impl Mixer {
                             looped,
                             bus,
                             fade: 0,
+                            fade_len: FADE,
                         });
                     }
                 }
-                Command::Stop { id } => {
-                    for v in self.voices.iter_mut().filter(|v| v.id == id) {
-                        v.fade = FADE;
+                Command::Stream {
+                    id,
+                    blocks,
+                    gain,
+                    bus,
+                    fade_in,
+                } => {
+                    if self.streams.len() < STREAMS {
+                        self.streams.push(StreamVoice {
+                            id,
+                            blocks,
+                            now: Vec::new(),
+                            pos: 0,
+                            gain,
+                            bus,
+                            level: if fade_in == 0 { 1.0 } else { 0.0 },
+                            step: 1.0 / fade_in.max(1) as f32,
+                        });
                     }
                 }
+                Command::Stop { id } => self.stop(id, FADE),
+                Command::StopIn { id, samples } => self.stop(id, samples.max(1)),
                 Command::Volume(v) => self.master = v.clamp(0.0, 1.0),
                 Command::BusVolume(bus, v) => self.buses[bus as usize] = v.clamp(0.0, 1.0),
             }
         }
+    }
+
+    fn stop(&mut self, id: u64, samples: u32) {
+        for v in self.voices.iter_mut().filter(|v| v.id == id) {
+            v.fade = samples;
+            v.fade_len = samples;
+        }
+        for s in self.streams.iter_mut().filter(|s| s.id == id) {
+            s.step = -1.0 / samples as f32;
+        }
+    }
+
+    /// Музыка по частям: её вклад в кадр. Блок кончился — берётся следующий из очереди,
+    /// отыгранный уходит назад потоку чтения; очередь пуста (чтение не успело) — тишина.
+    fn stream_frame(s: &mut StreamVoice, bus: f32) -> [f32; 2] {
+        if s.pos + 1 >= s.now.len() {
+            let Ok(next) = s.blocks.ready.try_recv() else {
+                return [0.0; 2];
+            };
+            let spent = std::mem::replace(&mut s.now, next);
+            if spent.capacity() > 0 {
+                let _ = s.blocks.spent.try_send(spent);
+            }
+            s.pos = 0;
+            if s.now.len() < 2 {
+                return [0.0; 2];
+            }
+        }
+        let k = s.gain * bus * s.level;
+        let frame = [s.now[s.pos] * k, s.now[s.pos + 1] * k];
+        s.pos += 2;
+        s.level = (s.level + s.step).clamp(0.0, 1.0);
+        frame
+    }
+
+    /// Звучащих музык по частям.
+    #[cfg(test)]
+    pub fn streaming(&self) -> usize {
+        self.streams.len()
     }
 
     /// Заполняет `out` (каналы подряд, `channels` на кадр) сводом всех звуков.
@@ -128,7 +216,7 @@ impl Mixer {
                 }
                 let mut s = v.samples[v.pos];
                 if v.fade > 0 {
-                    s *= v.fade as f32 / FADE as f32;
+                    s *= v.fade as f32 / v.fade_len.max(1) as f32;
                     v.fade -= 1;
                     if v.fade == 0 {
                         // Затих полностью: дальше не звучит.
@@ -145,6 +233,11 @@ impl Mixer {
                     v.pos = 0;
                 }
             }
+            for s in &mut self.streams {
+                let f = Self::stream_frame(s, self.buses[s.bus as usize]);
+                l += f[0];
+                r += f[1];
+            }
             // Мягкое ограничение: много звуков разом не хрипят, а чуть сжимаются.
             let (l, r) = (soft_clip(l * self.master), soft_clip(r * self.master));
             match frame.len() {
@@ -160,6 +253,8 @@ impl Mixer {
         }
         // Доигравшие уходят (порядок не важен; память не освобождается: отсчёты общие).
         self.voices.retain(|v| v.pos < v.samples.len());
+        // Затихшая музыка уходит: поток чтения увидит это и закончится.
+        self.streams.retain(|s| !(s.step < 0.0 && s.level <= 0.0));
     }
 }
 
@@ -283,6 +378,51 @@ mod tests {
         assert!(out[0] > out[2 * 5000], "затихает");
         assert_eq!(out[out.len() - 1], 0.0, "затих");
         assert_eq!(m.playing(), 0);
+    }
+
+    /// Зв.3: музыка по частям нарастает от тишины, идёт в оба канала через шину музыки,
+    /// а после остановки плавно затихает и уходит.
+    #[test]
+    fn stream_fades_in_plays_stereo_and_fades_out() {
+        use std::sync::mpsc::sync_channel;
+        let (tx, rx) = channel();
+        let mut m = Mixer::new(rx);
+        let (ready_tx, ready) = sync_channel(8);
+        let (spent, spent_rx) = sync_channel(8);
+        for _ in 0..4 {
+            let block: Vec<f32> = (0..200).flat_map(|_| [0.4f32, -0.2]).collect();
+            ready_tx.send(block).unwrap();
+        }
+        tx.send(Command::BusVolume(Bus::Music, 0.5)).unwrap();
+        tx.send(Command::Stream {
+            id: 9,
+            blocks: crate::stream::Blocks { ready, spent },
+            gain: 1.0,
+            bus: Bus::Music,
+            fade_in: 100,
+        })
+        .unwrap();
+        let mut out = vec![0.0f32; 2 * 300];
+        m.fill(&mut out, 2);
+        assert_eq!(&out[..2], &[0.0, 0.0], "начинает с тишины");
+        assert!(out[2 * 50] > 0.05 && out[2 * 50] < 0.15, "нарастает");
+        assert!((out[2 * 250] - 0.2).abs() < 1e-5 && (out[2 * 250 + 1] + 0.1).abs() < 1e-5);
+        assert!(spent_rx.try_recv().is_ok(), "отыгранный блок вернулся");
+        tx.send(Command::StopIn {
+            id: 9,
+            samples: 100,
+        })
+        .unwrap();
+        let mut out = vec![0.0f32; 2 * 200];
+        m.fill(&mut out, 2);
+        assert!(out[2 * 50] > 0.0 && out[2 * 50] < 0.2, "затихает");
+        assert_eq!(out[2 * 150], 0.0);
+        assert_eq!(m.streaming(), 0);
+        // Очередь пуста — тишина, а не ошибка.
+        assert!(
+            ready_tx.send(Vec::new()).is_err(),
+            "смеситель больше не слушает"
+        );
     }
 
     #[test]

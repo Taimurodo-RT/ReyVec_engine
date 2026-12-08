@@ -18,7 +18,7 @@
 //! Единицы — единицы сцены (герой ростом 0,28). Чтобы допуски `rapier` подходили к
 //! таким мелким телам, задан масштаб длины [`LENGTH_UNIT`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use rapier2d::prelude::*;
@@ -201,8 +201,10 @@ pub struct Physics {
     ccd: CCDSolver,
     params: IntegrationParameters,
     gravity: Vector,
-    /// Кинематические тела по номеру (`Collider::id` или номер героя/врага).
-    movers: HashMap<u64, Mover>,
+    /// Кинематические тела по номеру (`Collider::id` или номер героя/врага). Упорядочены
+    /// (Дт.4): ушедшие тела снимаются по порядку номеров, и Rapier выдаёт следующим
+    /// телам одни и те же ручки в каждом запуске.
+    movers: BTreeMap<u64, Mover>,
     /// Где были тела на прошлом шаге (для платформ: на сколько сдвинулись).
     last: HashMap<RigidBodyHandle, [f64; 2]>,
     /// Поворот тел на прошлом шаге, радианы (вращающаяся опора везёт стоящего).
@@ -259,7 +261,7 @@ impl Physics {
             ccd: CCDSolver::new(),
             params,
             gravity: Vector::new(0.0, -gravity as f32),
-            movers: HashMap::new(),
+            movers: BTreeMap::new(),
             last: HashMap::new(),
             last_angle: HashMap::new(),
             ground: None,

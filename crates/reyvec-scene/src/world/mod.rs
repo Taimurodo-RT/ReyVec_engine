@@ -70,7 +70,9 @@ use play::*;
 pub use props::Props;
 use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
-pub use save::{BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState};
+pub use save::{
+    BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState,
+};
 use script_api::{script_commands, script_view};
 use scripts::*;
 pub use sheet::SheetLink;
@@ -93,6 +95,17 @@ pub struct HeroCarry {
     pub name: String,
     pub hp: u32,
     pub controlled: bool,
+}
+
+/// Полный путь файла музыки `name` (путь от папки сцены); пустое имя — музыки нет.
+pub(super) fn music_path(dir: Option<&std::path::Path>, name: &str) -> Option<Arc<str>> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| {
+        reyvec_files::path_of(dir, name)
+            .to_string_lossy()
+            .into_owned()
+            .into()
+    })
 }
 
 /// Мир сцены: сущности из файла и расписание систем.
@@ -135,6 +148,11 @@ impl SceneWorld {
             dir: file.dir.clone(),
             list: Arc::default(),
         });
+        world.insert_resource(Music(
+            file.music
+                .as_deref()
+                .and_then(|m| music_path(file.dir.as_deref(), m)),
+        ));
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::Mail>();
@@ -217,6 +235,7 @@ impl SceneWorld {
         };
         // Источники и объекты верхнего уровня (способ 5.1) — в общем корне без места.
         let root = NodeDesc {
+            id: None,
             name: "сцена".into(),
             at: (0.0, 0.0),
             depth: 0.0,
@@ -258,6 +277,7 @@ impl SceneWorld {
             path: None,
             checkpoint: None,
             exit: None,
+            sound: None,
             start: false,
             counter: None,
             part: None,
@@ -284,6 +304,8 @@ impl SceneWorld {
                 return Err(SceneError::new(e.clone()));
             }
         }
+        // Ключи сохранения (Сб.1) — когда все предметы уже есть.
+        save::assign_keys(&mut world);
         // Провода (9.9) — когда все предметы уже есть.
         signals::resolve(&mut world)?;
         // Связи с сюжетом (9.14): сюжет есть, условия разбираются.

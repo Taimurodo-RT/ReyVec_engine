@@ -870,14 +870,18 @@ impl EditorUi {
         self.story_ui_layer_rect()
     }
 
-    /// Слой «Сюжета» (МС.5). Пока заглушка: «Сюжет» отдаст сюда `StoryUi::ui_layer`.
-    fn story_ui_layer(&mut self, _size: [f32; 2]) -> Option<super::ui_screens::Layer<'_>> {
-        None
+    /// Слой «Сюжета» (МС.5): реплика «Теста» экраном игры («Как в игре»).
+    fn story_ui_layer(&mut self, size: [f32; 2]) -> Option<super::ui_screens::Layer<'_>> {
+        self.story_ui_layer_rect()?;
+        self.story.ui_layer(size)
     }
 
-    /// Прямоугольник слоя «Сюжета». Пока заглушка: «Сюжет» отдаст `StoryUi::ui_layer_rect`.
+    /// Прямоугольник слоя «Сюжета»: только пока «Сюжет» открыт (место прошлого показа
+    /// не должно всплыть в другой вкладке).
     fn story_ui_layer_rect(&self) -> Option<Rect> {
-        None
+        (self.workspace_name() == STORY_WORKSPACE)
+            .then(|| self.story.ui_layer_rect())
+            .flatten()
     }
 
     /// Вместо сцены сейчас проводник «Ассетов»: движку незачем рисовать сцену крупно.
@@ -1957,6 +1961,17 @@ impl EditorUi {
                     | Tab::UiLogic
                     | Tab::UiDebug
                     | Tab::UiScreens => {}
+                    Tab::Problems => {
+                        match super::logic_ui::problems::problems_tab(ui, info.scene) {
+                            Some(super::logic_ui::problems::Pick::Node(path)) => {
+                                self.select(Some(path))
+                            }
+                            Some(super::logic_ui::problems::Pick::Script(path)) => {
+                                self.actions.push(Action::OpenScript(path))
+                            }
+                            None => {}
+                        }
+                    }
                     Tab::Controls => super::logic_ui::controls::controls_tab(
                         ui,
                         info.scene,

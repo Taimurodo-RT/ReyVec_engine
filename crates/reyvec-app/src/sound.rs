@@ -47,6 +47,25 @@ pub(crate) fn file_decibels(power: f32) -> f32 {
     20.0 * power.clamp(0.02, 2.0).log10()
 }
 
+/// Ближе этого (единицы сцены) звук звучит в полную силу.
+const NEAR: f32 = 1.5;
+/// Дальше этого звук не играется вовсе.
+const FAR: f32 = 14.0;
+
+/// Насколько тише звук из точки `at` для слушателя в точке `listener` (Зв.4), дБ: рядом —
+/// 0, дальше — минус 6 дБ на каждое удвоение расстояния, у самой границы слышимости
+/// плавно сходит на нет. `None` — слишком далеко, звук не играется.
+pub(crate) fn distance_decibels(at: [f32; 2], listener: [f32; 2]) -> Option<f32> {
+    let d = (at[0] - listener[0]).hypot(at[1] - listener[1]);
+    if !d.is_finite() || d >= FAR {
+        return None;
+    }
+    let fall = -20.0 * (d.max(NEAR) / NEAR).log10();
+    // Последняя четверть пути до границы: ещё до −24 дБ сверху, чтобы звук не обрывался.
+    let edge = ((d - FAR * 0.75) / (FAR * 0.25)).clamp(0.0, 1.0);
+    Some(fall - 24.0 * edge)
+}
+
 /// Положение слева направо (-1…1) для точки сцены `x` при камере с серединой
 /// `center`, приближением `zoom` и отношением сторон окна `aspect`. Край экрана — 0,8:
 /// совсем в одно ухо звучит неестественно.
@@ -106,6 +125,28 @@ mod tests {
         };
         assert_eq!(knock(1.0).0, Sound::Knock(Knock::Metal));
         assert!(knock(4.0).1 > knock(1.0).1 && knock(9.0).1 <= 0.0);
+    }
+
+    #[test]
+    fn far_sounds_are_quieter_and_very_far_are_silent() {
+        let me = [1.0, 0.0];
+        assert_eq!(distance_decibels([1.0, 0.0], me), Some(0.0));
+        assert_eq!(
+            distance_decibels([2.0, 0.5], me),
+            Some(0.0),
+            "рядом — в полную силу"
+        );
+        let near = distance_decibels([4.0, 0.0], me).unwrap();
+        let far = distance_decibels([7.0, 0.0], me).unwrap();
+        assert!((near + 6.02).abs() < 0.01, "{near}");
+        assert!(
+            (far - near + 6.02).abs() < 0.01,
+            "вдвое дальше — на 6 дБ тише"
+        );
+        let edge = distance_decibels([14.9, 0.0], me).unwrap();
+        assert!(edge < -40.0, "{edge}");
+        assert_eq!(distance_decibels([15.0, 0.0], me), None);
+        assert_eq!(distance_decibels([f32::NAN, 0.0], me), None);
     }
 
     #[test]

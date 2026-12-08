@@ -181,6 +181,13 @@ pub struct Exit {
     pub(super) inside: Option<bool>,
 }
 
+/// Звук предмета (`sound` в файле, Зв.4): файл от папки сцены и сила.
+#[derive(Component, Clone, Debug)]
+pub struct Speaker {
+    pub(super) file: String,
+    pub(super) power: f32,
+}
+
 /// Просьба перейти на другой уровень (Пр.2): её ставит выход или скрипт
 /// (`scene.travel`), хозяин видит её в снимке. Одна на мир: первая и остаётся.
 #[derive(Resource, Default)]
@@ -389,6 +396,7 @@ fn fits(world: &World, t: Entity, a: WireAction) -> bool {
         }
         Some("talk") => world.get::<Talker>(t).is_some(),
         Some("exit") => world.get::<Exit>(t).is_some(),
+        Some("sound") => world.get::<Speaker>(t).is_some(),
         Some(_) => world.get::<Counter>(t).is_some(),
     }
 }
@@ -402,6 +410,7 @@ fn unfit(a: WireAction, t: &str) -> String {
         "path" => "платформы по пути или насоса",
         "talk" => "предмета с разговором",
         "exit" => "предмета с выходом на другой уровень",
+        "sound" => "предмета со звуком",
         _ => "счётчика-замка",
     };
     format!("{a:?} — только для {what}, а у «{t}» нет {need}")
@@ -1115,6 +1124,31 @@ pub(super) fn apply(world: &mut World, t: Entity, a: WireAction) {
             start_talk(world, &dialog);
         }
         WireAction::Enter => enter(world, t),
+        WireAction::Play => {
+            let Some(s) = e.get::<Speaker>().cloned() else {
+                return;
+            };
+            let at = e
+                .get::<GlobalPlacement>()
+                .map(|g| g.affine.translation())
+                .map(|c| [c.x as f32, c.y as f32])
+                .or_else(|| {
+                    e.get::<Placement>()
+                        .map(|p| [p.at[0] as f32, p.at[1] as f32])
+                })
+                .unwrap_or_default();
+            let file = world.resource_mut::<SoundFiles>().index(&s.file);
+            let mut events = world.resource_mut::<Events>();
+            let step = events.step;
+            events.list.push_back((
+                step,
+                GameEvent::Sound {
+                    at,
+                    file,
+                    power: s.power,
+                },
+            ));
+        }
         WireAction::Travel => {
             let Some(to) = e.get::<Exit>().map(|x| x.to.clone()) else {
                 return;

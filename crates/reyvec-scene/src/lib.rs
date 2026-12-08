@@ -149,6 +149,11 @@ pub struct SceneFile {
     /// Слои векторных фигур снизу вверх (способ 5.1; слой — это предмет без места).
     #[serde(default)]
     pub layers: Vec<LayerDesc>,
+    /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
+    /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
+    /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
+    #[serde(default)]
+    pub music: Option<String>,
     /// Слои столкновений (9.6а): кто с кем не сталкивается.
     #[serde(default)]
     pub collision: Vec<CollisionLayer>,
@@ -287,6 +292,11 @@ type P = (f64, f64);
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeDesc {
+    /// Постоянный номер предмета (Сб.1): по нему сохранение узнаёт предмет, даже если его
+    /// переименовали или переставили в файле. Пишет редактор, один раз; номера в файле не
+    /// повторяются. Без номера предмет узнаётся по пути имён (`комната/ящик`).
+    #[serde(default)]
+    pub id: Option<u64>,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -425,6 +435,10 @@ pub struct NodeDesc {
     /// `point` того уровня.
     #[serde(default)]
     pub exit: Option<ExitDesc>,
+    /// Звук предмета (Зв.4): файл WAV или OGG (путь от папки сцены) и сила. Его играет
+    /// провод `Play` — из места предмета: дальше от героя — тише.
+    #[serde(default)]
+    pub sound: Option<SoundDesc>,
     /// Точка появления (9.11): герой начинает сцену здесь, стоя ногами на месте
     /// предмета. Одна на сцену, только у предмета верхнего уровня.
     #[serde(default)]
@@ -549,6 +563,24 @@ impl Default for ExitDesc {
             to: String::new(),
             point: String::new(),
             size: (0.6, 1.2),
+        }
+    }
+}
+
+/// Звук предмета (Зв.4): файл (путь от папки сцены) и сила (1 — как записан, 0,5 —
+/// вдвое тише, до 2).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SoundDesc {
+    pub file: String,
+    pub power: f64,
+}
+
+impl Default for SoundDesc {
+    fn default() -> Self {
+        Self {
+            file: String::new(),
+            power: 1.0,
         }
     }
 }
@@ -1332,6 +1364,7 @@ impl NodeDesc {
     /// Предмет из слоя способа 5.1: без места, на глубине по номеру слоя.
     fn from_layer(i: usize, layer: &LayerDesc) -> Self {
         Self {
+            id: None,
             name: layer.name.clone(),
             at: (0.0, 0.0),
             depth: i as f64,
@@ -1373,6 +1406,7 @@ impl NodeDesc {
             path: None,
             checkpoint: None,
             exit: None,
+            sound: None,
             start: false,
             counter: None,
             part: None,
@@ -1442,6 +1476,17 @@ impl NodeDesc {
                 return Err(
                     "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\"".to_owned(),
                 );
+            }
+        }
+        if let Some(s) = &self.sound {
+            if !reyvec_frame::is_sound_file(s.file.trim()) {
+                return Err(format!(
+                    "sound: «{}» — нужен файл звука (.wav или .ogg), путь от папки сцены",
+                    s.file
+                ));
+            }
+            if !(s.power.is_finite() && (0.0..=2.0).contains(&s.power)) {
+                return Err(format!("sound: power {} — нужно от 0 до 2", s.power));
             }
         }
         if let Some(c) = self.counter
@@ -1529,6 +1574,7 @@ impl NodeDesc {
                     Some("path") => self.path.is_some() || self.pump.is_some(),
                     Some("counter") => self.counter.is_some(),
                     Some("exit") => self.exit.is_some(),
+                    Some("sound") => self.sound.is_some(),
                     _ => true,
                 };
                 if !has {
@@ -2249,6 +2295,7 @@ impl SceneFile {
     /// рисункам (5.5).
     pub fn parse_in(text: &str, dir: Option<&Path>) -> Result<Self, SceneError> {
         let mut file = Self::read(text)?;
+        upgrade::level(&mut file)?;
         file.dir = dir.map(Path::to_path_buf);
         prefab::expand_all(&mut file.nodes, dir)?;
         file.check()?;
@@ -2259,6 +2306,7 @@ impl SceneFile {
     /// для них нужна папка сцены ([`SceneFile::parse_in`]).
     pub fn parse(text: &str) -> Result<Self, SceneError> {
         let mut file = Self::read(text)?;
+        upgrade::level(&mut file)?;
         prefab::expand_all(&mut file.nodes, None)?;
         file.check()?;
         Ok(file)
@@ -3138,6 +3186,7 @@ pub mod space_flow;
 pub mod space_logic;
 pub mod space_physics;
 mod tiles;
+pub mod upgrade;
 mod world;
 mod world_file;
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
@@ -3155,8 +3204,8 @@ pub use tiles::TilesDesc;
 pub use world::{
     BodyState, Button, Carry, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroCarry, HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
-    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveState, SceneDebug, SceneTime, SceneWorld, SdfShape,
-    ShapeMail, SheetLink, SvgPicture, VectorShape,
+    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState, SceneDebug, SceneTime, SceneWorld,
+    SdfShape, ShapeMail, SheetLink, SvgPicture, VectorShape,
 };
 pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 
@@ -3170,3 +3219,5 @@ mod tests_catalog;
 mod tests_logic;
 #[cfg(test)]
 mod tests_phys;
+#[cfg(test)]
+mod tests_saves;

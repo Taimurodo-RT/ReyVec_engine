@@ -842,6 +842,43 @@ fn travel_wire_uses_the_exit_of_its_target() {
     assert!(e.to_string().contains("exit"), "{e}");
 }
 
+/// Зв.4: провод `Play` играет файл предмета-цели из его места.
+#[test]
+fn play_wire_plays_the_sound_of_its_target() {
+    let mut w = scene(
+        r##"(name: "плита", at: (0.6, -0.76), button: (size: (0.2, 0.04)),
+            wires: [(on: Pressed, to: "колокол", do: Play)]),
+           (name: "колокол", at: (2.0, 0.5), sound: (file: "sounds/clack.wav", power: 0.5))"##,
+    )
+    .unwrap();
+    let t = run(&mut w, 0.0, 0.3);
+    stand(&mut w, 0.6, 1.0);
+    // События лежат в снимке 16 шагов: смотрим сразу после нажатия.
+    run(&mut w, t, 0.15);
+    let scene_now = w.snapshot();
+    let played: Vec<_> = scene_now
+        .events
+        .iter()
+        .filter_map(|(_, e)| match e {
+            GameEvent::Sound { at, file, power } => Some((*at, *file, *power)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(played.len(), 1, "{played:?}");
+    let (at, file, power) = played[0];
+    assert!(
+        (at[0] - 2.0).abs() < 1e-4 && (at[1] - 0.5).abs() < 1e-4,
+        "{at:?}"
+    );
+    assert_eq!(power, 0.5);
+    assert!(scene_now.sounds[file as usize].ends_with("clack.wav"));
+
+    let Err(e) = scene(r##"(name: "колокол", sound: (file: "metal"))"##) else {
+        panic!("звук без файла принят");
+    };
+    assert!(e.contains("sound"), "{e}");
+}
+
 #[test]
 fn exit_needs_a_level() {
     let Err(e) = scene(r##"(name: "дверь", exit: (point: "вход"))"##) else {
@@ -1135,7 +1172,7 @@ fn save_from_another_scene_is_refused() {
     let mut w = puzzle();
     run(&mut w, 0.0, 0.2);
     let e = w.load(&state).unwrap_err();
-    assert!(e.contains("файл сцены поменялся"), "{e}");
+    assert!(e.contains("другой сцены"), "{e}");
     assert!(!w.door("дверь").unwrap().want, "мир не тронут");
     let e = SaveState::parse(r#"(format: "другое", version: 1)"#).unwrap_err();
     assert!(e.contains("reyvec-save"), "{e}");
@@ -1273,6 +1310,21 @@ fn carry_is_per_hero_and_keeps_who_is_led() {
     let now = a.carry();
     assert_eq!((now.heroes[0].hp, now.heroes[0].controlled), (5, false));
     assert_eq!((now.heroes[1].hp, now.heroes[1].controlled), (3, true));
+}
+
+/// Зв.3: музыка уровня из файла сцены попадает в снимок полным путём к существующему
+/// файлу; у двора и погреба она разная.
+#[test]
+fn example_levels_have_their_own_music() {
+    let mut names = Vec::new();
+    for level in ["level-yard.rscene", "level-cellar.rscene"] {
+        let mut w = example_level(level);
+        run(&mut w, 0.0, 0.1);
+        let music = w.snapshot().music.clone().expect("музыка уровня");
+        assert!(std::path::Path::new(&*music).is_file(), "{music}");
+        names.push(music);
+    }
+    assert_ne!(names[0], names[1]);
 }
 
 fn two_heroes() -> SceneWorld {

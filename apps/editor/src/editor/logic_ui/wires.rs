@@ -73,7 +73,7 @@ fn own_signals(n: &NodeDesc) -> Vec<Signal> {
     out
 }
 
-pub(crate) const ACTIONS: [WireAction; 14] = [
+pub(crate) const ACTIONS: [WireAction; 15] = [
     WireAction::Open,
     WireAction::Close,
     WireAction::Toggle,
@@ -88,6 +88,7 @@ pub(crate) const ACTIONS: [WireAction; 14] = [
     WireAction::Talk,
     WireAction::Enter,
     WireAction::Travel,
+    WireAction::Play,
 ];
 
 pub(crate) fn action_title(a: WireAction) -> &'static str {
@@ -106,6 +107,7 @@ pub(crate) fn action_title(a: WireAction) -> &'static str {
         WireAction::Talk => "заговорить",
         WireAction::Enter => "войти",
         WireAction::Travel => "перейти",
+        WireAction::Play => "сыграть звук",
     }
 }
 
@@ -125,6 +127,7 @@ fn action_name(a: WireAction) -> &'static str {
         WireAction::Talk => "Talk",
         WireAction::Enter => "Enter",
         WireAction::Travel => "Travel",
+        WireAction::Play => "Play",
     }
 }
 
@@ -136,6 +139,7 @@ fn can(n: &NodeDesc, a: WireAction) -> bool {
         Some("path") => n.path.is_some() || n.pump.is_some(),
         Some("talk") => n.talk.is_some(),
         Some("exit") => n.exit.is_some(),
+        Some("sound") => n.sound.is_some(),
         Some(_) => n.counter.is_some(),
         None => true,
     }
@@ -149,6 +153,7 @@ fn need_title(a: WireAction) -> &'static str {
         Some("path") => "платформой по пути",
         Some("talk") => "предметом с разговором",
         Some("exit") => "выходом",
+        Some("sound") => "предметом со звуком",
         Some(_) => "счётчиком-замком",
         None => "",
     }
@@ -180,7 +185,7 @@ pub(crate) fn wires_text(wires: &[WireDesc]) -> Option<String> {
 }
 
 /// Все предметы сцены со вложенными: путь и сам предмет.
-fn all_nodes(file: &SceneFile) -> Vec<(Vec<usize>, &NodeDesc)> {
+pub(crate) fn all_nodes(file: &SceneFile) -> Vec<(Vec<usize>, &NodeDesc)> {
     fn walk<'a>(
         nodes: &'a [NodeDesc],
         at: &mut Vec<usize>,
