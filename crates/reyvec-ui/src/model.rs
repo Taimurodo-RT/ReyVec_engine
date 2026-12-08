@@ -354,6 +354,9 @@ pub struct Element {
     pub id: Option<String>,
     /// Сейчас: наведена мышь, нажат, выбран клавиатурой ([`HOVER`], [`PRESSED`], [`FOCUS`]).
     pub dynamic: u16,
+    /// Слой состояния (МЭ.4): силы наведения, фокуса, нажатия и перетаскивания — доля
+    /// цвета содержимого поверх фона. `None` — у блока без поведения или `.state_layer(off)`.
+    pub layer: Option<[f32; 4]>,
     /// Что делает кнопка при нажатии, по порядку.
     pub actions: Vec<Action>,
     /// У `Slider` и `Toggle`: куда в данных игры они смотрят и пишут (`$settings.…`).
@@ -672,6 +675,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "class",
     "var",
     "tone",
+    "state_layer",
     "spacing",
     "padding",
     "margin",
@@ -1527,6 +1531,112 @@ fn own_vars(ctx: &Ctx<'_>, mods: &[&Sourced<'_>]) -> Result<Vars, UiError> {
     Ok(ctx.vars.with(set))
 }
 
+/// Силы слоя состояния блока с поведением (МЭ.4): из переменных темы `state_hover`,
+/// `state_focus`, `state_pressed`, `state_dragged`; `.state_layer(off)` в стиле или у
+/// блока выключает слой (последнее слово главнее).
+fn state_layer(
+    from_styles: &[Sourced<'_>],
+    own: &[Sourced<'_>],
+    vars: &Vars,
+) -> Result<Option<[f32; 4]>, UiError> {
+    let mut on = true;
+    for (m, _) in from_styles.iter().chain(own) {
+        if m.name != "state_layer" {
+            continue;
+        }
+        on = match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Name(v),
+                    ..
+                },
+            ] if v == "on" || v == "off" => v == "on",
+            _ => {
+                return Err(meaning(
+                    m.pos,
+                    ".state_layer(off) — без подсветки наведения и нажатия, .state_layer(on) — вернуть",
+                ));
+            }
+        };
+    }
+    if !on {
+        return Ok(None);
+    }
+    let mut k = [0.0; 4];
+    for (i, name) in [
+        "state_hover",
+        "state_focus",
+        "state_pressed",
+        "state_dragged",
+    ]
+    .iter()
+    .enumerate()
+    {
+        k[i] = match vars.get(name) {
+            Some(Value::Number(v)) => *v,
+            _ => 0.0,
+        };
+    }
+    Ok((k != [0.0; 4]).then_some(k))
+}
+
+/// Слой состояния поверх фона: цвет содержимого с силой самого сильного из включённых
+/// состояний (перетаскивание, нажатие, фокус, наведение), как у Material 3.
+fn lay_state(el: &mut Element, states: u16) {
+    let Some([hover, focus, pressed, dragged]) = el.layer else {
+        return;
+    };
+    if states & DISABLED != 0 || el.look.image.is_some() || el.look.effect.is_some() {
+        return;
+    }
+    let k = [
+        (DRAGGED, dragged),
+        (PRESSED, pressed),
+        (FOCUS, focus),
+        (HOVER, hover),
+    ]
+    .iter()
+    .filter(|(bit, _)| states & bit != 0)
+    .map(|(_, k)| *k)
+    .fold(0.0_f32, f32::max);
+    if k <= 0.0 {
+        return;
+    }
+    let top = Color {
+        a: el.color.a * k,
+        ..el.color
+    };
+    el.look.background = Some(match el.look.background {
+        None => top,
+        Some(bg) => over(top, bg),
+    });
+}
+
+/// Цвет `top` поверх `bottom`. Смешивается в sRGB, как у Material и в вебе: в линейных
+/// каналах 8 % белого выглядят втрое ярче задуманного.
+fn over(top: Color, bottom: Color) -> Color {
+    // Непрозрачный низ остаётся непрозрачным ровно, без 0.9999997.
+    let a = if bottom.a >= 1.0 {
+        1.0
+    } else {
+        top.a + bottom.a * (1.0 - top.a)
+    };
+    if a <= 0.0 {
+        return bottom;
+    }
+    let (t, b) = (top.to_srgb_array(), bottom.to_srgb_array());
+    let mix = |i: usize| (t[i] * top.a + b[i] * bottom.a * (1.0 - top.a)) / a;
+    let lin = |c: f32| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Color::linear(lin(mix(0)), lin(mix(1)), lin(mix(2)), a)
+}
+
 /// `.tone(error)` (МЭ.3): внутри блока роли `primary`, `on_primary`, `primary_container`,
 /// `on_primary_container` берутся у роли или своего цвета темы. Чего у своего цвета нет,
 /// считается по его тоновой палитре.
@@ -1744,7 +1854,7 @@ fn run(
     // на момент броска, а не вид блока.
     if matches!(
         m.name.as_str(),
-        "follow" | "drag" | "drop" | "role" | "tone" | crate::piece::MARK
+        "follow" | "drag" | "drop" | "role" | "tone" | "state_layer" | crate::piece::MARK
     ) || BEHAVIOURS.contains(&m.name.as_str())
     {
         if origins {
@@ -1818,6 +1928,7 @@ fn replay(
     el.script = script;
     result?;
     keyframe_looks(el, states, env)?;
+    lay_state(el, states);
     // Значок без своего размера — размером с буквы.
     if let Kind::Icon(_) = el.kind {
         for len in [&mut el.placement.width, &mut el.placement.height] {
@@ -1955,7 +2066,15 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
             }
             n if matches!(
                 n,
-                "var" | "tone" | "class" | "id" | "drag" | "drop" | "follow" | "role"
+                "var"
+                    | "tone"
+                    | "state_layer"
+                    | "class"
+                    | "id"
+                    | "drag"
+                    | "drop"
+                    | "follow"
+                    | "role"
             ) || BEHAVIOURS.contains(&n) =>
             {
                 return Err(meaning(
@@ -2822,6 +2941,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
         dynamic: 0,
+        layer: None,
         actions: Vec::new(),
         bind,
         drag: None,
@@ -2859,6 +2979,9 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         ctx,
         &from_styles.iter().chain(own.iter()).collect::<Vec<_>>(),
     )?;
+    if el.interactive {
+        el.layer = state_layer(&from_styles, &own, &vars)?;
+    }
     // Лестница: стили, потом значения в скобках у Column/Row, потом свои модификаторы.
     for (m, from) in &from_styles {
         el.script
@@ -2998,6 +3121,7 @@ pub fn screen(
         checked: false,
         id: None,
         dynamic: 0,
+        layer: None,
         actions: Vec::new(),
         bind: None,
         drag: None,

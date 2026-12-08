@@ -190,9 +190,13 @@ impl StyleSet {
                 all.vars.push(d.clone());
             }
         }
-        // Ниже темы — цвета (МЭ.3): палитра Material всегда, роли — если у темы есть seed.
-        let mut system: HashMap<String, Value> =
-            crate::colors::palette_vars().iter().cloned().collect();
+        // Ниже темы — цвета (МЭ.3): палитра Material и шкалы (МЭ.4) всегда, роли — если
+        // у темы есть seed.
+        let mut system: HashMap<String, Value> = crate::colors::palette_vars()
+            .iter()
+            .chain(crate::scales::scale_vars())
+            .cloned()
+            .collect();
         let mut done: HashMap<String, Value> = HashMap::new();
         if all.vars.iter().any(|(n, ..)| n == "seed") {
             for key in ["seed", "scheme", "variant", "contrast"] {

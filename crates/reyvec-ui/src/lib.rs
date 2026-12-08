@@ -36,6 +36,7 @@ pub mod lang;
 pub mod model;
 pub mod piece;
 pub mod repeat;
+pub mod scales;
 pub mod style;
 pub mod syntax;
 
@@ -2128,10 +2129,13 @@ impl UiScreen {
                 .filter(|c| c.moving)
                 .map(|c| c.path.clone())
         });
+        // Фокус виден только у клавиш и геймпада (МЭ.2, как `:focus-visible`): мышь
+        // запоминает, откуда продолжат стрелками, но рамку фокуса не рисует.
+        let shown = self.focus.clone().filter(|_| self.env.input != "mouse");
         for (path, bit) in [
             (&self.hover, model::HOVER),
             (&self.pressed, model::PRESSED),
-            (&self.focus, model::FOCUS),
+            (&shown, model::FOCUS),
             (&typing, model::FOCUS),
             (&dragged, model::DRAGGED),
         ] {
@@ -4807,18 +4811,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ui.theme(), Some("Forge"));
-        assert_eq!(bg(el(&ui, &[0, 0])), [0x26, 0x2B, 0x36]);
-        assert_eq!(el(&ui, &[0, 1]).look.radius, 10.0);
+        // Цвета forge — роли Material 3 из оранжевого seed (МЭ.4).
+        let roles = colors::scheme_vars(colors::SchemeOf {
+            seed: [0xF5, 0xA5, 0x4A, 255],
+            dark: true,
+            variant: material_colors::dynamic_color::Variant::Fidelity,
+            contrast: 0.0,
+        });
+        let role = |n: &str| match roles.iter().find(|(k, _)| k == n) {
+            Some((_, syntax::Value::Color([r, g, b, _]))) => [*r, *g, *b],
+            other => panic!("{n}: {other:?}"),
+        };
+        assert_eq!(bg(el(&ui, &[0, 0])), role("surface_container_high"));
+        assert_eq!(el(&ui, &[0, 1]).look.radius, 12.0, "radius_s");
         let Kind::Text(t) = &el(&ui, &[0, 2]).kind else {
             panic!("ждали текст")
         };
         assert_eq!(t.size, 24.0);
+        let [r, g, b] = role("on_surface");
         assert!(
-            (t.color.r - Color::from_srgb8(0xE8, 0xEC, 0xF2).r).abs() < 1e-4,
+            (t.color.r - Color::from_srgb8(r, g, b).r).abs() < 1e-4,
             "{:?} {:?}",
             t.color,
-            Color::from_srgb8(0xE8, 0xEC, 0xF2)
+            Color::from_srgb8(r, g, b)
         );
+        assert!(ui.weak_colors().is_empty(), "{:?}", ui.weak_colors());
+        let light = with_files(r#"head { theme("system:light") } screen S { }"#, &[]).unwrap();
+        assert!(light.weak_colors().is_empty(), "{:?}", light.weak_colors());
         // Файл стилей поверх: даже стиль вида сильнее класса из темы; модификатор у
         // блока — сильнее всех.
         let theme = r##"
@@ -4852,6 +4871,47 @@ mod tests {
             panic!("ждали текст")
         };
         assert_eq!(t.size, model::DEFAULT_FONT);
+    }
+
+    /// Слой состояния (МЭ.4): у блока с поведением наведение и нажатие сами подсвечивают
+    /// фон цветом содержимого (8 % и 10 %, смешение в sRGB); тема меняет силы,
+    /// `.state_layer(off)` выключает.
+    #[test]
+    fn state_layer_lights_up_anything_interactive() {
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Column(spacing: 10) {
+                    Rect().size(40, 40).press().background(#000000).color(#FFFFFF)
+                    Rect().size(40, 40).press().background(#000000).color(#FFFFFF)
+                        .var(state_hover: 0.5)
+                    Rect().size(40, 40).press().background(#000000).color(#FFFFFF)
+                        .state_layer(off)
+                    Rect().size(40, 40).background(#000000).color(#FFFFFF)
+                }.align(top_left).padding(0)
+            }"#,
+        )
+        .unwrap();
+        let targets = ui.draw([1920.0, 1080.0]).targets.clone();
+        assert_eq!(targets.len(), 3);
+        let mid = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        let at = |ui: &mut UiScreen, i: usize| {
+            ui.pointer_move(mid(targets[i].rect));
+            ui.draw([1920.0, 1080.0]);
+            bg(el(ui, &[0, i]))
+        };
+        assert_eq!(at(&mut ui, 0), [20, 20, 20], "наведение 8 %");
+        ui.pointer_down();
+        ui.draw([1920.0, 1080.0]);
+        assert_eq!(bg(el(&ui, &[0, 0])), [26, 26, 26], "нажатие 10 %");
+        ui.pointer_up();
+        assert_eq!(at(&mut ui, 1), [127, 127, 127], "сила из переменной");
+        assert_eq!(bg(el(&ui, &[0, 0])), [0, 0, 0], "мышь ушла");
+        assert_eq!(at(&mut ui, 2), [0, 0, 0], ".state_layer(off)");
+        let e = UiScreen::parse("screen S { Rect().press().state_layer(maybe) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains(".state_layer(off)"), "{e}");
     }
 
     /// Цвета темы (МЭ.3): палитра Material видна всегда; тема с `seed` получает роли
@@ -5398,7 +5458,7 @@ mod tests {
 
     const MENU: &str = r##"
         style Button {
-            .background(#101010).padding(10)
+            .background(#101010).padding(10).state_layer(off)
             .hover { .background(#202020).color(#FF0000) }
             .pressed { .background(#303030) }
             .focus { .border(#FFFFFF, 2) }
@@ -5446,8 +5506,8 @@ mod tests {
         ui.draw([1920.0, 1080.0]);
         assert_eq!(bg(el(&ui, &[0, 0])), [32, 32, 32]);
         assert_eq!(text_color(el(&ui, &[0, 0, 0])), [true, false, false]);
-        // Наведённая кнопка ещё и выбрана: рамка из .focus.
-        assert!(el(&ui, &[0, 0]).look.border.is_some());
+        // Наведённая кнопка запомнена для стрелок, но рамку фокуса мышь не рисует (МЭ.2).
+        assert!(el(&ui, &[0, 0]).look.border.is_none());
         assert_eq!(bg(el(&ui, &[0, 1])), [16, 16, 16]);
         // Нажатие: свой вид, а отпускание над той же кнопкой — событие.
         assert!(ui.pointer_down());
@@ -5841,7 +5901,7 @@ mod tests {
     fn transitions_and_enter_move_smoothly() {
         let mut ui = UiScreen::parse(
             r#"screen S {
-                Button("Да").size(200, 100).background(#000000).transition(background, 0.2)
+                Button("Да").size(200, 100).background(#000000).transition(background, 0.2).state_layer(off)
                     .hover { .background(#FFFFFF) }
                     .enter(right, 0.5)
                     .align(top_left)
@@ -6170,9 +6230,9 @@ mod tests {
                 Column(spacing: 20) {
                     Check($settings.music)
                     Stack { Bar(settings.v) }.slide($settings.v, from: 0, to: 10)
-                        .size(400, 40).background(#101010)
+                        .size(400, 40).background(#101010).state_layer(off)
                         .dragged { .background(#0000FF) }
-                    Rect().size(40, 40).press().background(#101010)
+                    Rect().size(40, 40).press().background(#101010).state_layer(off)
                         .when(hover, input: mouse) { .background(#FF0000) }
                 }.align(top_left).padding(0)
             }"#,
@@ -6212,13 +6272,13 @@ mod tests {
         let mut ui = UiScreen::parse(
             r#"piece Choice(label, $value, is) {
                 Row { Text(label) }.choose($value, is).padding(8).background(#101010)
-                    .selected { .background(#FF0000) }
+                    .state_layer(off).selected { .background(#FF0000) }
             }
             piece Press(label) { Row { Text(label) }.press() }
             screen S {
                 Column(spacing: 20) {
                     Row { Text("Музыка") }.toggle($settings.music).background(#101010)
-                        .checked { .background(#00FF00) }
+                        .state_layer(off).checked { .background(#00FF00) }
                     Choice("Легко", $settings.level, "easy")
                     Choice("Трудно", $settings.level, "hard")
                     Press("Играть") { new_game() }

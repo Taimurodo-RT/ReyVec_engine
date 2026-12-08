@@ -545,6 +545,22 @@ Stack { Bar(settings.volume) }.slide($settings.volume, from: 0, to: 1, step: 0.0
 - `UiScreen::weak_colors()` — пары «текст на фоне» включённой темы с контрастом ниже 4.5 (WCAG AA); в редакторе появится в МЭ.7.
 - Системные темы forge и light переходят на роли в МЭ.4.
 
+### Шкалы и слой состояния (МЭ.4, 2026-12-07)
+
+Шкалы Material 3 — переменные, видны всегда (`crates/reyvec-ui/src/scales.rs`). Экран 1920×1080 с буквами 24 px, это Material «body large» 16 dp, поэтому 1 dp = 1.5 px:
+
+- скругления `radius_none`, `radius_xs` (6), `radius_s` (12), `radius_m` (18), `radius_l` (24), `radius_xl` (42), `radius_full`;
+- буквы `font_display_l/m/s`, `font_headline_l/m/s`, `font_title_l/m/s`, `font_body_l/m/s` (`font_body_l` = 24), `font_label_l/m/s`;
+- высота `elevation_0` … `elevation_5` — размытие тени: `.shadow(var(shadow), var(elevation_2), y: 3)`;
+- движение `motion_short_1` (0.05 с) … `motion_extra_long_4` (1 с): `.transition(var(motion_short_3))`;
+- силы `state_hover` 0.08, `state_focus` 0.1, `state_pressed` 0.1, `state_dragged` 0.16, `disabled_content` 0.38, `disabled_container` 0.12.
+
+**Слой состояния.** У всего, что нажимается или выбирается (`Button`, `.press`, `.toggle`, `.choose`, `.slide`, `.focusable`, `Toggle`, `Slider`, поле), движок сам кладёт поверх фона цвет надписи блока: наведение 8 %, фокус и нажатие 10 %, перетаскивание 16 % (берётся самое сильное). Смешение — в sRGB, как у Material и в вебе. Стилю не нужен `.hover { .background(…) }` ради подсветки. Силы — переменные темы, у блока — `.var(state_hover: 0.2)`; `.state_layer(off)` у блока или в стиле выключает слой. У выключенного блока и у блока с картинкой вместо фона слоя нет.
+
+**Фокус виден только от клавиш и геймпада** (как `:focus-visible`): мышь запоминает кнопку, с которой продолжат стрелками, но рамку `.focus` не рисует.
+
+**Системные темы** forge и light теперь из одного цвета: `seed` (оранжевый и синий), `scheme`, `variant = fidelity`; кнопки и дорожки — `surface_container_high`, надписи — `on_surface`, главный цвет — `primary`, рамки — `outline_variant`. Прежние имена (`accent`, `button`, `button_hover`, `button_down`, `text`, `muted`, `danger`) остались псевдонимами ролей; полупрозрачные `panel`, `shadow`, `glow`, `line` тема задаёт сама. Обе темы проходят проверку контраста.
+
 ### Элементы библиотеки `piece` (Б.1, 2026-12-07)
 
 Системная библиотека интерфейса (документ https://claude.ai/artifact/9ZqYjxazbTszqJmZiUZHga, утверждён Романом 2026-12-07) строится из элементов `.rui` с параметрами:

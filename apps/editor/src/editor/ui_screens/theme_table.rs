@@ -869,11 +869,12 @@ mod tests {
         bot.click("Визуальный");
         assert!(bot.ui.ui_screens().theme_table());
         bot.find("ТЕМА");
-        bot.find("Цвет темы accent");
-        let radius = bot.numbers_right_of("radius", 0);
-        bot.set_number(&radius[0], 12.0);
+        // Цвета темы — из одного seed (МЭ.3), он и правится цветом.
+        bot.find("Цвет темы seed");
+        let gap = bot.numbers_right_of("gap", 0);
+        bot.set_number(&gap[0], 12.0);
         let t = std::fs::read_to_string(&theme).unwrap();
-        assert!(t.contains("radius       = 12"), "{t}");
+        assert!(t.contains("gap          = 12"), "{t}");
         // Блоки таблицы мышью не добавляются: файл темы не тронут.
         let before = std::fs::read_to_string(&theme).unwrap();
         bot.click("Добавить текст");

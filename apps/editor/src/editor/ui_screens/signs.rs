@@ -137,6 +137,10 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("class", ".class(имя, …)"),
     ("var", ".var(имя: значение)"),
     (
+        "state_layer",
+        ".state_layer(off)   без подсветки наведения и нажатия (слой состояния)",
+    ),
+    (
         "tone",
         ".tone(error)   внутри блока primary берётся у роли или своего цвета темы",
     ),
