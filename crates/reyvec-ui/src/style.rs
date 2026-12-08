@@ -177,9 +177,6 @@ impl StyleSet {
     /// чего у темы нет — из `vars { }` файлов.
     pub fn theme_vars(&self, theme: Option<usize>) -> Result<Vars, UiError> {
         let t = theme.and_then(|i| self.themes.get(i));
-        if t.is_none() && self.defaults.is_empty() {
-            return Ok(Vars::default());
-        }
         // Одна тема из своих переменных и недостающих из vars { }: переменные
         // по умолчанию могут ссылаться на переменные темы и наоборот.
         let mut all = ThemeDecl {
@@ -193,13 +190,96 @@ impl StyleSet {
                 all.vars.push(d.clone());
             }
         }
+        // Ниже темы — цвета (МЭ.3): палитра Material всегда, роли — если у темы есть seed.
+        let mut system: HashMap<String, Value> =
+            crate::colors::palette_vars().iter().cloned().collect();
         let mut done: HashMap<String, Value> = HashMap::new();
+        if all.vars.iter().any(|(n, ..)| n == "seed") {
+            for key in ["seed", "scheme", "variant", "contrast"] {
+                theme_var(&all, key, &mut done, &mut Vec::new(), &system)?;
+            }
+            system.extend(
+                scheme_of(&all, &done)?
+                    .map(crate::colors::scheme_vars)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
         for (name, ..) in &all.vars {
             let mut stack = Vec::new();
-            theme_var(&all, name, &mut done, &mut stack)?;
+            theme_var(&all, name, &mut done, &mut stack, &system)?;
+        }
+        for (k, v) in system {
+            done.entry(k).or_insert(v);
         }
         Ok(Vars(Rc::new(done)))
     }
+}
+
+/// Настройки схемы цветов темы: `seed`, `scheme`, `variant`, `contrast` (МЭ.3).
+fn scheme_of(
+    t: &ThemeDecl,
+    done: &HashMap<String, Value>,
+) -> Result<Option<crate::colors::SchemeOf>, UiError> {
+    let pos = |n: &str| {
+        t.vars
+            .iter()
+            .find(|(k, ..)| k == n)
+            .map_or(t.pos, |(_, _, p)| *p)
+    };
+    let bad = |n: &str, message: String| UiError::Meaning {
+        pos: pos(n),
+        message,
+    };
+    let seed = match done.get("seed") {
+        Some(Value::Color(c)) => *c,
+        Some(_) => {
+            return Err(bad(
+                "seed",
+                "seed: один цвет, из которого считаются роли темы, seed = #F5A54A".into(),
+            ));
+        }
+        None => return Ok(None),
+    };
+    let dark = match done.get("scheme") {
+        None => true,
+        Some(Value::Name(n)) if n == "dark" => true,
+        Some(Value::Name(n)) if n == "light" => false,
+        Some(_) => return Err(bad("scheme", "scheme: dark или light".into())),
+    };
+    let variant = match done.get("variant") {
+        None => material_colors::dynamic_color::Variant::TonalSpot,
+        Some(Value::Name(n)) => crate::colors::variant_of(n).ok_or_else(|| {
+            bad(
+                "variant",
+                format!(
+                    "variant: {}",
+                    crate::colors::VARIANTS
+                        .iter()
+                        .map(|(n, _)| *n)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?,
+        Some(_) => return Err(bad("variant", "variant: слово, variant = vibrant".into())),
+    };
+    let contrast = match done.get("contrast") {
+        None => 0.0,
+        Some(Value::Number(k)) if (-1.0..=1.0).contains(k) => *k,
+        Some(_) => {
+            return Err(bad(
+                "contrast",
+                "contrast: число от -1 (мягче) до 1 (резче), 0 — как в Material".into(),
+            ));
+        }
+    };
+    Ok(Some(crate::colors::SchemeOf {
+        seed,
+        dark,
+        variant,
+        contrast: f64::from(contrast),
+    }))
 }
 
 /// Считает переменную темы, следя, чтобы переменные не ссылались друг на друга по кругу.
@@ -208,12 +288,13 @@ fn theme_var(
     name: &str,
     done: &mut HashMap<String, Value>,
     stack: &mut Vec<String>,
+    system: &HashMap<String, Value>,
 ) -> Result<Option<Value>, UiError> {
     if let Some(v) = done.get(name) {
         return Ok(Some(v.clone()));
     }
     let Some((_, raw, pos)) = t.vars.iter().find(|(n, ..)| n == name) else {
-        return Ok(None);
+        return Ok(system.get(name).cloned());
     };
     if stack.iter().any(|s| s == name) {
         stack.push(name.to_owned());
@@ -228,7 +309,7 @@ fn theme_var(
     }
     stack.push(name.to_owned());
     let mut lookup = |n: &str, at: Pos| -> Result<Value, UiError> {
-        match theme_var(t, n, done, stack)? {
+        match theme_var(t, n, done, stack, system)? {
             Some(v) => Ok(v),
             None => Err(missing(n, at, t.vars.iter().map(|(n, ..)| n.as_str()))),
         }
@@ -244,6 +325,8 @@ fn missing<'a>(name: &str, pos: Pos, known: impl Iterator<Item = &'a str>) -> Ui
     let hint = match crate::model::suggest(name, &known) {
         Some(s) => format!(" Может, var({s})?"),
         None if known.is_empty() => " В теме нет переменных: подключите тему в head.".into(),
+        // Палитра и роли (МЭ.3) — сотни имён: списком не помогут.
+        None if known.len() > 40 => String::new(),
         None => format!(" Есть: {}.", known.join(", ")),
     };
     UiError::Meaning {
