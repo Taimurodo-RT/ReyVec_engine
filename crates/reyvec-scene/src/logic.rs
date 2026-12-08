@@ -413,6 +413,9 @@ fn run(
     let mut input = InputReader::default();
     // Запись игры (Дт.2): с открытия сцены, шаг за шагом.
     let mut recorder = crate::replay::Recorder::new(start);
+    if world.is_part() {
+        recorder.break_off(crate::replay::PART_OF_WORLD);
+    }
     // Последний шаг, сигналы которого уже в журнале (отладочный показ).
     let mut logged = 0u64;
     while !shared.stop.load(Ordering::Relaxed) {
@@ -447,6 +450,9 @@ fn run(
                         Keep::Nothing => {
                             recorder =
                                 crate::replay::Recorder::new(start + step_index as f64 * step);
+                            if world.is_part() {
+                                recorder.break_off(crate::replay::PART_OF_WORLD);
+                            }
                         }
                     }
                 }
