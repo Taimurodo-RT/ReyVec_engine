@@ -137,7 +137,15 @@ fn value(name: &str, ty: Ty, optional: bool) -> Pin {
 /// Таблицы каталога, функции которых становятся узлами (скриптам предметов).
 const TABLES: [&str; 6] = ["scene", "input", "story", "quest", "npc", ""];
 /// Функции, которые узлами не бывают: они объявляют, а не делают.
-const NOT_NODES: [&str; 2] = ["params", "emits"];
+/// Не узлы: общие `params {}`/`emits {}` и помощники объявлений (`seconds(…)`…) —
+/// у графа для этого свои списки `params` и `emits`.
+const NOT_NODES: [&str; 8] = [
+    "params", "emits", "seconds", "number", "flag", "text", "thing", "sound",
+];
+
+fn not_node(table: &str, name: &str) -> bool {
+    table.is_empty() && NOT_NODES.contains(&name)
+}
 /// Сравнения и логика для `value.compare`.
 pub const OPS: [&str; 8] = ["==", "~=", "<", "<=", ">", ">=", "and", "or"];
 
@@ -154,7 +162,7 @@ fn handler_args(cap: &Cap) -> Vec<&'static str> {
 
 fn function_cap(kind: &str) -> Option<&'static Cap> {
     let (table, name) = kind.rsplit_once('.').unwrap_or(("", kind));
-    if !TABLES.contains(&table) || NOT_NODES.contains(&name) {
+    if !TABLES.contains(&table) || not_node(table, name) {
         return None;
     }
     catalog::section(table)?
@@ -336,6 +344,7 @@ fn literal(v: &ArgValue) -> String {
                     '"' => s.push_str("\\\""),
                     '\\' => s.push_str("\\\\"),
                     '\n' => s.push_str("\\n"),
+                    c if c.is_control() => s.push_str(&format!("\\u{{{:x}}}", c as u32)),
                     _ => s.push(c),
                 }
             }
@@ -377,9 +386,25 @@ struct Ctx<'a> {
     errors: Vec<GraphError>,
     /// Имена аргументов обработчика, который сейчас пишется (`name`, `from`).
     handler: Option<u32>,
+    /// Есть ли у текущего обработчика аргумент `hero`.
+    handler_hero: bool,
+}
+
+/// Число, которое Luau умеет записать: NaN и бесконечность — ошибка графа.
+fn finite(v: &ArgValue) -> bool {
+    !matches!(v, ArgValue::Number(n) if !n.is_finite())
 }
 
 impl Ctx<'_> {
+    /// Значение из файла в текст Luau; плохое число — ошибка на узле.
+    fn lit(&mut self, node: Option<u32>, v: &ArgValue) -> String {
+        if !finite(v) {
+            self.err(node, "число должно быть обычным: не NaN и не бесконечность");
+            return "nil".to_owned();
+        }
+        literal(v)
+    }
+
     fn err(&mut self, node: Option<u32>, text: impl Into<String>) {
         self.errors.push(GraphError {
             node,
@@ -394,7 +419,7 @@ impl Ctx<'_> {
             .and_then(|(n, _)| n.args.get(key).cloned());
         match v {
             Some(ArgValue::Text(t)) => Some(t),
-            Some(other) => Some(literal(&other)),
+            Some(other) => Some(self.lit(Some(id), &other)),
             None => {
                 self.err(Some(id), format!("не задано «{key}»"));
                 None
@@ -412,7 +437,7 @@ impl Ctx<'_> {
             .get(&id)
             .and_then(|(n, _)| n.args.get(&pin.name).cloned());
         match given {
-            Some(v) => Some(literal(&v)),
+            Some(v) => Some(self.lit(Some(id), &v)),
             None if pin.optional => None,
             None => {
                 self.err(Some(id), format!("нет значения «{}»", pin.name));
@@ -452,6 +477,9 @@ impl Ctx<'_> {
                     if !is_ident(&name) {
                         self.err(Some(id), format!("имя «{name}»: только латиница и _"));
                     }
+                    if node.kind == "value.hero" && !self.handler_hero {
+                        self.err(Some(id), "у этого события нет героя");
+                    }
                     let base = match node.kind.as_str() {
                         "value.me" => "me",
                         "value.hero" => "hero",
@@ -462,7 +490,7 @@ impl Ctx<'_> {
                 "value.const" => {
                     let v = node.args.get("value").cloned();
                     match v {
-                        Some(v) => Some(literal(&v)),
+                        Some(v) => Some(self.lit(Some(id), &v)),
                         None => {
                             self.err(Some(id), "не задано значение");
                             Some("nil".to_owned())
@@ -575,6 +603,7 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         next: BTreeMap::new(),
         errors: Vec::new(),
         handler: None,
+        handler_hero: false,
     };
     for n in &g.nodes {
         match spec(&n.kind) {
@@ -584,6 +613,18 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
                 }
             }
             None => ctx.err(Some(n.id), format!("неизвестный узел «{}»", n.kind)),
+        }
+    }
+    for n in &g.nodes {
+        let Some(s) = spec(&n.kind) else { continue };
+        for key in n.args.keys() {
+            let known = s.settings.contains(&key.as_str())
+                || s.ins
+                    .iter()
+                    .any(|p| p.name == *key && p.kind != PinKind::Flow);
+            if !known {
+                ctx.err(Some(n.id), format!("у узла нет точки «{key}»"));
+            }
         }
     }
     let mut wires: Vec<&Wire> = g.wires.iter().collect();
@@ -649,6 +690,21 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
             if !is_ident(&p.name) {
                 ctx.err(None, format!("настройка «{}»: только латиница и _", p.name));
             }
+            if crate::params::ParamKind::of_word(&p.kind).is_none() {
+                ctx.err(
+                    None,
+                    format!(
+                        "настройка «{}»: вид «{}» не знаю (seconds, number, flag, text, thing, sound)",
+                        p.name, p.kind
+                    ),
+                );
+            }
+            if !finite(&p.default) {
+                ctx.err(
+                    None,
+                    format!("настройка «{}»: число не NaN и не бесконечность", p.name),
+                );
+            }
             out.line(1, &param_line(p), None);
         }
         out.line(0, "}", None);
@@ -687,6 +743,10 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         out.line(0, "", None);
         out.line(0, &format!("function {name}{args}"), Some(id));
         ctx.handler = Some(id);
+        ctx.handler_hero = args
+            .trim_matches(['(', ')'])
+            .split(',')
+            .any(|a| a.trim() == "hero");
         let first = ctx.next.get(&(id, "next")).copied();
         ctx.chain(first, 1, &mut out, &mut BTreeSet::new());
         ctx.handler = None;
@@ -867,7 +927,7 @@ end
     fn every_catalog_function_has_a_node() {
         for table in TABLES {
             for c in catalog::section(table).unwrap().caps {
-                if c.kind == Kind::Function && !NOT_NODES.contains(&c.name) {
+                if c.kind == Kind::Function && !not_node(table, c.name) {
                     let kind = if table.is_empty() {
                         c.name.to_owned()
                     } else {
@@ -913,5 +973,88 @@ end
             "{}",
             l.text
         );
+    }
+
+    /// Имена точек узлов-функций и событий — часть формата `.rlogic`: переименуете
+    /// в каталоге — сломаются чужие файлы. Если поменяли нарочно, поднимите `version` и
+    /// добавьте переименование в `parse`, потом обновите `graph_pins.txt` (текст из
+    /// сообщения теста).
+    #[test]
+    fn pin_names_are_frozen() {
+        let mut lines = Vec::new();
+        let mut kinds: Vec<String> = catalog::HANDLERS
+            .iter()
+            .map(|h| format!("handlers.{}", h.name))
+            .collect();
+        for table in TABLES {
+            for c in catalog::section(table).unwrap().caps {
+                if c.kind == Kind::Function && !not_node(table, c.name) {
+                    kinds.push(if table.is_empty() {
+                        c.name.to_owned()
+                    } else {
+                        format!("{table}.{}", c.name)
+                    });
+                }
+            }
+        }
+        kinds.sort();
+        for kind in kinds {
+            let s = spec(&kind).unwrap();
+            let pins = |list: &[Pin]| {
+                list.iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            lines.push(format!("{kind}: ({}) -> ({})", pins(&s.ins), pins(&s.outs)));
+        }
+        let now = lines.join("\n") + "\n";
+        let frozen = include_str!("graph_pins.txt");
+        // Добавлять новые узлы можно; старые строки должны остаться как были.
+        for old in frozen.lines() {
+            assert!(
+                now.lines().any(|l| l == old),
+                "точки узла поменялись: «{old}». Сейчас:\n{now}"
+            );
+        }
+    }
+
+    fn errors_of(text: &str) -> Vec<String> {
+        let g = parse(text).unwrap();
+        match to_luau(&g) {
+            Ok(l) => panic!("ждали ошибку, вышло:\n{}", l.text),
+            Err(e) => e.into_iter().map(|e| e.text).collect(),
+        }
+    }
+
+    #[test]
+    fn hero_param_kind_numbers_and_stray_args_are_errors() {
+        let e = errors_of(
+            r#"(format: "reyvec-logic", version: 1,
+    params: [(name: "d", kind: "secunds", default: 1.0, title: "Д")],
+    nodes: [
+        (id: 1, kind: "handlers.on_signal"),
+        (id: 2, kind: "set.me", args: {"name": "x"}),
+        (id: 3, kind: "value.hero", args: {"name": "hp"}),
+        (id: 4, kind: "wait", args: {"секунды": inf, "сукунды": 1.0}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (3, "value"), to: (2, "value")),
+        (from: (2, "next"), to: (4, "in")),
+    ],
+)"#,
+        );
+        let has = |part: &str| e.iter().any(|t| t.contains(part));
+        assert!(has("нет героя"), "{e:?}");
+        assert!(has("«secunds» не знаю"), "{e:?}");
+        assert!(has("не NaN"), "{e:?}");
+        assert!(has("нет точки «сукунды»"), "{e:?}");
+    }
+
+    #[test]
+    fn control_chars_are_escaped() {
+        let t = literal(&ArgValue::Text("a\rb\u{1}\"".into()));
+        assert_eq!(t, "\"a\\u{d}b\\u{1}\\\"\"");
     }
 }
