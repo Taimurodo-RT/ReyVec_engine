@@ -157,6 +157,34 @@ pub(crate) fn behaviours_card(
                         );
                         return;
                     };
+                    // Ошибки скрипта (проверка типов) — прямо у предмета (ЛК.4).
+                    let remarks = super::problems::script_remarks(&full).unwrap_or_default();
+                    for (line, text) in remarks.iter().take(3) {
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(format!("строка {line}: {text}"))
+                                        .small()
+                                        .color(BAD),
+                                )
+                                .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text("Открыть код")
+                            .clicked()
+                        {
+                            actions.push(Action::OpenScript(full.clone()));
+                        }
+                    }
+                    if remarks.len() > 3 {
+                        ui.label(
+                            RichText::new(format!(
+                                "и ещё {} — во вкладке «Проблемы»",
+                                remarks.len() - 3
+                            ))
+                            .small()
+                            .color(BAD),
+                        );
+                    }
                     if declared.params.is_empty() && b.params.is_empty() {
                         ui.label(
                             RichText::new("Настроек нет: их объявляют в скрипте, params { }.")

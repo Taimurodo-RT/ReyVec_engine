@@ -1961,6 +1961,17 @@ impl EditorUi {
                     | Tab::UiLogic
                     | Tab::UiDebug
                     | Tab::UiScreens => {}
+                    Tab::Problems => {
+                        match super::logic_ui::problems::problems_tab(ui, info.scene) {
+                            Some(super::logic_ui::problems::Pick::Node(path)) => {
+                                self.select(Some(path))
+                            }
+                            Some(super::logic_ui::problems::Pick::Script(path)) => {
+                                self.actions.push(Action::OpenScript(path))
+                            }
+                            None => {}
+                        }
+                    }
                     Tab::Controls => super::logic_ui::controls::controls_tab(
                         ui,
                         info.scene,
