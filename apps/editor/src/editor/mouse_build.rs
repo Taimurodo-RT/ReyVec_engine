@@ -1131,6 +1131,88 @@ mod tests {
     /// Л.8: вся логика комнаты-головоломки (точка появления, счётчик-замок, провода плит
     /// и рычага, урон шипов, пути плота и лифта) собрана щелчками и цифрами в «Логике». Сцена
     /// совпадает с написанной руками и проходится.
+    /// ЛВ.2: поведение узлами собирается мышью. Провод из события, брошенный в пустоту,
+    /// открывает поиск подходящих узлов; выбранный узел встаёт и сразу подключается;
+    /// предмет пишется в карточке; сохранённый граф переводится в Luau.
+    #[test]
+    fn nodes_are_built_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-lv2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("lovushka.rlogic");
+        std::fs::write(&file, crate::editor::logic_nodes::STARTER).unwrap();
+        let scenes = root().join("scenes");
+        let scene = scenes.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        bot.settle();
+        fn nodes(bot: &Bot) -> &crate::editor::logic_nodes::NodeGraph {
+            bot.ui.code.as_ref().unwrap().nodes().unwrap()
+        }
+        let from = nodes(&bot)
+            .pin_at(1, true, 0)
+            .expect("выход события на экране");
+        bot.drag(from, from + egui::vec2(220.0, 60.0));
+        bot.type_only("Показать");
+        let item = bot
+            .widgets
+            .iter()
+            .filter(|w| w.label.trim() == "Показать")
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .expect("в меню провода есть «Показать»")
+            .clone();
+        bot.click_at(item.rect.center());
+        let g = nodes(&bot).graph();
+        let show = g
+            .nodes
+            .iter()
+            .find(|n| n.kind == "scene.show")
+            .expect("узел встал")
+            .id;
+        assert!(
+            g.wires
+                .iter()
+                .any(|w| w.from == (1, "next".into()) && w.to == (show, "in".into())),
+            "{:?}",
+            g.wires
+        );
+        // Имя предмета — в поле карточки (подсказка «…»).
+        bot.settle();
+
+        let field = bot
+            .widgets
+            .iter()
+            .filter(|w| w.role == Role::TextInput && w.value.is_empty())
+            // Поле поиска поведений — слева; поле карточки — правее всех.
+            .max_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+            .expect("поле «предмет»")
+            .clone();
+        // Поля холста доступность egui сообщает в координатах холста: на экран — через
+        // `View`. Правый край поля: левый может лежать под проводом, а провод берёт
+        // щелчок себе.
+        let at = nodes(&bot)
+            .view
+            .to_screen(egui::pos2(field.rect.right() - 8.0, field.rect.center().y))
+            .unwrap();
+        bot.click_at(at);
+        bot.type_only("шипы ловушки");
+        bot.click("Сохранить");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        let luau = reyvec_script::graph::to_luau(&reyvec_script::graph::parse(&saved).unwrap())
+            .unwrap_or_else(|e| panic!("{e:?}\n{saved}"));
+        assert!(
+            luau.text
+                .contains("function on_touch(me, hero)\n    scene.show(\"шипы ловушки\")"),
+            "{}",
+            luau.text
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn puzzle_room_logic_is_built_with_the_mouse() {
         let dir = root().join("scenes");

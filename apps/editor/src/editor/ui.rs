@@ -3203,6 +3203,31 @@ mod tests {
         assert_eq!(ui.logic_page, Page::Level);
     }
 
+    /// ЛВ.2: поведение узлами открывается холстом; «Как код» показывает Luau.
+    #[test]
+    fn nodes_behaviour_opens_as_canvas() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        let ctx = new_ctx();
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        ui.show_script(&root.join("scenes/scripts/trap-nodes.rlogic"));
+        for brief in [false, true, false] {
+            ui.code.as_mut().unwrap().brief = brief;
+            for _ in 0..3 {
+                frame(
+                    &ctx,
+                    &mut ui,
+                    &info(Some(&file), PlayState::Edit),
+                    Vec::new(),
+                );
+            }
+        }
+        assert!(ui.script_shown());
+        let c = ui.code.as_ref().unwrap();
+        assert!(c.has_nodes(), "холст, а не текст");
+        assert!(!c.dirty(), "показ не правит файл");
+    }
+
     /// ЛК.5: файлы поведений открываются вкладками; правки другой вкладки не теряются, а
     /// закрытая вкладка уступает место соседней.
     #[test]

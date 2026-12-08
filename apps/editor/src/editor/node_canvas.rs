@@ -66,6 +66,8 @@ pub(crate) enum PinKind {
     Thing,
     /// Текст. Розовый кружок.
     Text,
+    /// Что угодно (да/нет, число или текст). Серый кружок.
+    Any,
 }
 
 impl PinKind {
@@ -76,6 +78,7 @@ impl PinKind {
             PinKind::Number => GOOD,
             PinKind::Thing => SELECT,
             PinKind::Text => FILE_IMAGE,
+            PinKind::Any => MUTED,
         }
     }
 
@@ -83,7 +86,7 @@ impl PinKind {
         match self {
             PinKind::Flow => PinShape::Triangle,
             PinKind::Thing => PinShape::Square,
-            PinKind::Bool | PinKind::Number | PinKind::Text => PinShape::Circle,
+            PinKind::Bool | PinKind::Number | PinKind::Text | PinKind::Any => PinShape::Circle,
         }
     }
 }

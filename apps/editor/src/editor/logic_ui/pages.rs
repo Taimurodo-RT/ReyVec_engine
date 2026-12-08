@@ -104,10 +104,17 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    /// Имя без папки и `.luau`.
+    /// Имя без папки и `.luau` / `.rlogic`.
     pub(crate) fn name(&self) -> &str {
         let file = self.rel.rsplit('/').next().unwrap_or(&self.rel);
-        file.strip_suffix(".luau").unwrap_or(file)
+        file.strip_suffix(".luau")
+            .or_else(|| file.strip_suffix(".rlogic"))
+            .unwrap_or(file)
+    }
+
+    /// Поведение собрано узлами (`.rlogic`).
+    pub(crate) fn is_nodes(&self) -> bool {
+        self.rel.ends_with(".rlogic")
     }
 }
 
@@ -118,7 +125,9 @@ fn skipped(name: &str) -> bool {
 
 /// Группа файла по месту и тексту.
 fn group_of(rel: &str, text: &str) -> Group {
-    if rel.starts_with("ui/") || rel.contains("/ui/") {
+    if rel.ends_with(".rlogic") {
+        Group::Objects
+    } else if rel.starts_with("ui/") || rel.contains("/ui/") {
         Group::Screens
     } else if luau_tree::outline(text).iter().any(|f| f.engine) || text.contains("params") {
         Group::Objects
@@ -127,7 +136,8 @@ fn group_of(rel: &str, text: &str) -> Group {
     }
 }
 
-/// Все поведения проекта (`.luau` до 5 уровней вглубь), по группам и имени.
+/// Все поведения проекта (`.luau` и узлы `.rlogic` до 5 уровней вглубь), по группам и
+/// имени.
 pub(crate) fn find(project: &Path) -> Vec<Entry> {
     fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Entry>) {
         let Ok(list) = std::fs::read_dir(dir) else {
@@ -140,7 +150,7 @@ pub(crate) fn find(project: &Path) -> Vec<Entry> {
                 if depth < 5 && !skipped(&name) {
                     walk(root, &p, depth + 1, out);
                 }
-            } else if p.extension().is_some_and(|x| x == "luau")
+            } else if p.extension().is_some_and(|x| x == "luau" || x == "rlogic")
                 && let Ok(rel) = p.strip_prefix(root)
             {
                 let rel = rel.to_string_lossy().replace('\\', "/");
@@ -221,9 +231,34 @@ fn new_behaviour(ui: &mut Ui, project: &Path, actions: &mut Vec<Action>) {
                 ui.close();
             }
         }
+        ui.separator();
+        let nodes_rel = rel.replace(".luau", ".rlogic");
+        if ui
+            .button("Узлами")
+            .on_hover_text(format!(
+                "Пустой граф узлов с событием «Когда коснулся» → {nodes_rel}"
+            ))
+            .clicked()
+        {
+            if !ui.ctx().will_discard() {
+                let t = super::scripts::Template {
+                    title: "Узлами",
+                    hint: "",
+                    text: crate::editor::logic_nodes::STARTER,
+                };
+                match super::scripts::create_script(&dir, &nodes_rel, &t) {
+                    Ok(p) => {
+                        forget(ui);
+                        actions.push(Action::OpenScript(p));
+                    }
+                    Err(e) => actions.push(Action::Log(e)),
+                }
+            }
+            ui.close();
+        }
     })
     .response
-    .on_hover_text("Новое поведение из образца");
+    .on_hover_text("Новое поведение из образца или узлами");
 }
 
 /// Левая колонка страницы «Поведения»: поиск и поведения проекта по группам. Щелчок
@@ -290,6 +325,9 @@ pub(crate) fn library(
                                 on,
                                 RichText::new(e.name()).color(if on { ACCENT } else { TEXT }),
                             );
+                            if e.is_nodes() {
+                                ui.label(RichText::new("узлы").small().color(MUTED));
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| ui.label(RichText::new(uses).small().color(MUTED)),
