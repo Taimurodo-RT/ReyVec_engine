@@ -33,6 +33,7 @@ use reyvec_story::Value;
 pub mod catalog;
 pub use catalog::{Field, Func};
 mod data;
+pub mod graph;
 mod params;
 pub use params::{Declared, ParamDecl, ParamKind, ParamProblem, resolve as resolve_params};
 mod scene;

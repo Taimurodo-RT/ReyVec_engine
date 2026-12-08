@@ -1,0 +1,917 @@
+//! Узлы «Логики» (ЛВ.1, `docs/logic-modes.md`): граф поведения в файле `.rlogic` и его
+//! перевод в Luau. Узлы — видимая форма Luau: игра исполняет тот же Luau, что вышел из
+//! графа, а ошибка Luau по карте строк возвращается к узлу.
+//!
+//! Виды узлов берутся из каталога возможностей ([`crate::catalog`]): обработчики событий
+//! (`handlers.on_touch`), функции движка (`scene.show`, `wait`), плюс свои узлы графа —
+//! ветвление `flow.if`, запись `set.me`, значения `value.*`. Перевод зависит только от
+//! графа: обработчики по номеру узла, провода — по именам точек, поэтому пересохранение
+//! файла в редакторе не меняет текст Luau (повторы и сохранения не плывут).
+//!
+//! Имена в `value.me` и `set.me` — те же ключи `me`, что в Luau: замена `trap.luau` на
+//! `trap.rlogic` с теми же именами не ломает старые сохранения (9.12б).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::{self, Cap, Kind, Ty};
+
+/// Заголовок файла.
+pub const FORMAT: &str = "reyvec-logic";
+pub const VERSION: u32 = 1;
+
+/// Граф поведения: что лежит в `.rlogic`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Graph {
+    pub format: String,
+    pub version: u32,
+    /// Настройки поведения, как `params { }` в Luau.
+    #[serde(default)]
+    pub params: Vec<GraphParam>,
+    /// Сигналы поведения, как `emits { }`.
+    #[serde(default)]
+    pub emits: Vec<String>,
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub wires: Vec<Wire>,
+    /// Рамки — только для вида в редакторе, перевод их не читает.
+    #[serde(default)]
+    pub frames: Vec<FrameBox>,
+}
+
+/// Настройка поведения: имя (ключ `me.params`), вид, значение по умолчанию, название.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GraphParam {
+    pub name: String,
+    /// `seconds`, `number`, `flag`, `text`, `thing`, `sound`.
+    pub kind: String,
+    pub default: ArgValue,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// Значение в файле: число, да/нет или текст.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ArgValue {
+    Flag(bool),
+    Number(f64),
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: u32,
+    /// Вид узла: `handlers.on_touch`, `scene.show`, `wait`, `flow.if`, `value.me`…
+    pub kind: String,
+    /// Место на холсте.
+    #[serde(default)]
+    pub at: (f32, f32),
+    /// Значения точек без провода и настройки узла (`name` у `value.me`).
+    #[serde(default)]
+    pub args: BTreeMap<String, ArgValue>,
+}
+
+/// Провод: из точки `(узел, имя)` в точку `(узел, имя)`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wire {
+    pub from: (u32, String),
+    pub to: (u32, String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameBox {
+    #[serde(default)]
+    pub title: String,
+    pub at: (f32, f32),
+    pub size: (f32, f32),
+}
+
+/// Точка узла: выполнение («потом») или значение.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinKind {
+    Flow,
+    Value(Ty),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub name: String,
+    pub kind: PinKind,
+    /// Можно не подключать (необязательный аргумент функции).
+    pub optional: bool,
+}
+
+/// Что за узел и какие у него точки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeSpec {
+    pub title: String,
+    pub ins: Vec<Pin>,
+    pub outs: Vec<Pin>,
+    /// Узел-событие: с него начинается функция Luau.
+    pub event: bool,
+    /// Чистое значение: встраивается в выражение, точек выполнения нет.
+    pub pure: bool,
+    /// Настройки узла в `args`, без точки (`name` у `value.me`, `op` у сравнения).
+    pub settings: Vec<&'static str>,
+}
+
+fn flow(name: &str) -> Pin {
+    Pin {
+        name: name.to_owned(),
+        kind: PinKind::Flow,
+        optional: true,
+    }
+}
+
+fn value(name: &str, ty: Ty, optional: bool) -> Pin {
+    Pin {
+        name: name.to_owned(),
+        kind: PinKind::Value(ty),
+        optional,
+    }
+}
+
+/// Таблицы каталога, функции которых становятся узлами (скриптам предметов).
+const TABLES: [&str; 6] = ["scene", "input", "story", "quest", "npc", ""];
+/// Функции, которые узлами не бывают: они объявляют, а не делают.
+const NOT_NODES: [&str; 2] = ["params", "emits"];
+/// Сравнения и логика для `value.compare`.
+pub const OPS: [&str; 8] = ["==", "~=", "<", "<=", ">", ">=", "and", "or"];
+
+/// Аргументы обработчика из каталога: `(me, name, from)` → `name`, `from` (кроме `me`,
+/// `hero`).
+fn handler_args(cap: &Cap) -> Vec<&'static str> {
+    cap.args
+        .trim_matches(['(', ')'])
+        .split(',')
+        .map(str::trim)
+        .filter(|a| !a.is_empty() && *a != "me" && *a != "hero")
+        .collect()
+}
+
+fn function_cap(kind: &str) -> Option<&'static Cap> {
+    let (table, name) = kind.rsplit_once('.').unwrap_or(("", kind));
+    if !TABLES.contains(&table) || NOT_NODES.contains(&name) {
+        return None;
+    }
+    catalog::section(table)?
+        .caps
+        .iter()
+        .find(|c| c.name == name && c.kind == Kind::Function)
+}
+
+/// Точки и смысл узла вида `kind`. `None` — такого вида нет.
+pub fn spec(kind: &str) -> Option<NodeSpec> {
+    let simple = |title: &str, ins, outs, pure, settings| NodeSpec {
+        title: title.to_owned(),
+        ins,
+        outs,
+        event: false,
+        pure,
+        settings,
+    };
+    match kind {
+        "flow.if" => {
+            return Some(simple(
+                "Если",
+                vec![flow("in"), value("condition", Ty::Bool, false)],
+                vec![flow("then"), flow("else")],
+                false,
+                vec![],
+            ));
+        }
+        "set.me" => {
+            return Some(simple(
+                "Запомнить в me",
+                vec![flow("in"), value("value", Ty::Value, false)],
+                vec![flow("next")],
+                false,
+                vec!["name"],
+            ));
+        }
+        "value.me" | "value.hero" | "value.param" => {
+            let title = match kind {
+                "value.me" => "Поле me",
+                "value.hero" => "Поле героя",
+                _ => "Настройка",
+            };
+            return Some(simple(
+                title,
+                vec![],
+                vec![value("value", Ty::Value, false)],
+                true,
+                vec!["name"],
+            ));
+        }
+        "value.const" => {
+            return Some(simple(
+                "Значение",
+                vec![],
+                vec![value("value", Ty::Value, false)],
+                true,
+                vec!["value"],
+            ));
+        }
+        "value.compare" => {
+            return Some(simple(
+                "Сравнить",
+                vec![value("a", Ty::Value, false), value("b", Ty::Value, false)],
+                vec![value("value", Ty::Bool, false)],
+                true,
+                vec!["op"],
+            ));
+        }
+        "value.not" => {
+            return Some(simple(
+                "Не",
+                vec![value("a", Ty::Bool, false)],
+                vec![value("value", Ty::Bool, false)],
+                true,
+                vec![],
+            ));
+        }
+        _ => {}
+    }
+    if let Some(name) = kind.strip_prefix("handlers.") {
+        let cap = catalog::HANDLERS.iter().find(|c| c.name == name)?;
+        let mut outs = vec![flow("next")];
+        outs.extend(
+            handler_args(cap)
+                .into_iter()
+                .map(|a| value(a, Ty::Value, false)),
+        );
+        return Some(NodeSpec {
+            title: cap.title.to_owned(),
+            ins: vec![],
+            outs,
+            event: true,
+            pure: false,
+            settings: vec![],
+        });
+    }
+    let cap = function_cap(kind)?;
+    let args: Vec<Pin> = cap
+        .params
+        .iter()
+        .map(|a| value(a.name, a.ty, a.optional))
+        .collect();
+    if cap.returns == Ty::Nothing {
+        let mut ins = vec![flow("in")];
+        ins.extend(args);
+        Some(simple(cap.title, ins, vec![flow("next")], false, vec![]))
+    } else {
+        Some(simple(
+            cap.title,
+            args,
+            vec![value("value", cap.returns, false)],
+            true,
+            vec![],
+        ))
+    }
+}
+
+/// Ошибка графа: на каком узле (если на узле) и что не так.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphError {
+    pub node: Option<u32>,
+    pub text: String,
+}
+
+/// Перевод в Luau: текст и для каждой строки (с 0; Luau сообщает строки с 1, то есть
+/// `lines[n - 1]`) — узел, из которого она вышла, или `None` (шапка, `end`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Luau {
+    pub text: String,
+    pub lines: Vec<Option<u32>>,
+}
+
+impl Luau {
+    /// Узел строки Luau `line` (с 1, как в ошибках Luau).
+    pub fn node_of(&self, line: usize) -> Option<u32> {
+        self.lines.get(line.checked_sub(1)?).copied().flatten()
+    }
+}
+
+/// Прочитать граф из текста `.rlogic`.
+pub fn parse(text: &str) -> Result<Graph, String> {
+    let g: Graph = ron::from_str(text).map_err(|e| format!("файл узлов: {e}"))?;
+    if g.format != FORMAT {
+        return Err(format!(
+            "файл узлов: формат «{}», нужен «{FORMAT}»",
+            g.format
+        ));
+    }
+    if g.version > VERSION {
+        return Err(format!(
+            "файл узлов версии {}, движок знает до {VERSION}: обновите движок",
+            g.version
+        ));
+    }
+    Ok(g)
+}
+
+/// Текст `.rlogic` (для записи редактором).
+pub fn to_text(g: &Graph) -> String {
+    let cfg = ron::ser::PrettyConfig::new().struct_names(false);
+    ron::ser::to_string_pretty(g, cfg).unwrap_or_default()
+}
+
+fn literal(v: &ArgValue) -> String {
+    match v {
+        ArgValue::Flag(b) => b.to_string(),
+        ArgValue::Number(n) => {
+            if n.fract() == 0.0 && n.abs() < 1e15 {
+                format!("{n:.1}")
+            } else {
+                format!("{n}")
+            }
+        }
+        ArgValue::Text(t) => {
+            let mut s = String::from("\"");
+            for c in t.chars() {
+                match c {
+                    '"' => s.push_str("\\\""),
+                    '\\' => s.push_str("\\\\"),
+                    '\n' => s.push_str("\\n"),
+                    _ => s.push(c),
+                }
+            }
+            s.push('"');
+            s
+        }
+    }
+}
+
+/// Имя Luau: буквы латиницей, цифры, `_`, не с цифры.
+fn is_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+}
+
+struct Out {
+    text: String,
+    lines: Vec<Option<u32>>,
+}
+
+impl Out {
+    fn line(&mut self, depth: usize, text: &str, node: Option<u32>) {
+        for _ in 0..depth {
+            self.text.push_str("    ");
+        }
+        self.text.push_str(text);
+        self.text.push('\n');
+        self.lines.push(node);
+    }
+}
+
+struct Ctx<'a> {
+    nodes: BTreeMap<u32, (&'a Node, NodeSpec)>,
+    /// Вход `(узел, точка)` → откуда провод.
+    into: BTreeMap<(u32, &'a str), (u32, &'a str)>,
+    /// Выход выполнения `(узел, точка)` → куда.
+    next: BTreeMap<(u32, &'a str), u32>,
+    errors: Vec<GraphError>,
+    /// Имена аргументов обработчика, который сейчас пишется (`name`, `from`).
+    handler: Option<u32>,
+}
+
+impl Ctx<'_> {
+    fn err(&mut self, node: Option<u32>, text: impl Into<String>) {
+        self.errors.push(GraphError {
+            node,
+            text: text.into(),
+        });
+    }
+
+    fn setting(&mut self, id: u32, key: &str) -> Option<String> {
+        let v = self
+            .nodes
+            .get(&id)
+            .and_then(|(n, _)| n.args.get(key).cloned());
+        match v {
+            Some(ArgValue::Text(t)) => Some(t),
+            Some(other) => Some(literal(&other)),
+            None => {
+                self.err(Some(id), format!("не задано «{key}»"));
+                None
+            }
+        }
+    }
+
+    /// Выражение Luau для входа `pin` узла `id`: провод или значение в `args`.
+    fn input(&mut self, id: u32, pin: &Pin, seen: &mut BTreeSet<u32>) -> Option<String> {
+        if let Some(&(from, out)) = self.into.get(&(id, pin.name.as_str())) {
+            return self.expr(from, out, seen);
+        }
+        let given = self
+            .nodes
+            .get(&id)
+            .and_then(|(n, _)| n.args.get(&pin.name).cloned());
+        match given {
+            Some(v) => Some(literal(&v)),
+            None if pin.optional => None,
+            None => {
+                self.err(Some(id), format!("нет значения «{}»", pin.name));
+                Some("nil".to_owned())
+            }
+        }
+    }
+
+    /// Выражение выхода `out` узла-значения `id`.
+    fn expr(&mut self, id: u32, out: &str, seen: &mut BTreeSet<u32>) -> Option<String> {
+        if !seen.insert(id) {
+            self.err(Some(id), "значения замкнуты в круг");
+            return Some("nil".to_owned());
+        }
+        let Some((node, spec)) = self.nodes.get(&id).map(|(n, s)| ((*n).clone(), s.clone())) else {
+            return Some("nil".to_owned());
+        };
+        let text = if spec.event {
+            // Аргумент обработчика: только внутри своего обработчика.
+            if self.handler != Some(id) {
+                self.err(
+                    Some(id),
+                    format!("«{out}» этого события нельзя брать в другом событии"),
+                );
+            }
+            Some(out.to_owned())
+        } else if !spec.pure {
+            self.err(
+                Some(id),
+                "у узла с выполнением нет значения: соедините его точки «потом»",
+            );
+            Some("nil".to_owned())
+        } else {
+            match node.kind.as_str() {
+                "value.me" | "value.hero" | "value.param" => {
+                    let name = self.setting(id, "name").unwrap_or_default();
+                    if !is_ident(&name) {
+                        self.err(Some(id), format!("имя «{name}»: только латиница и _"));
+                    }
+                    let base = match node.kind.as_str() {
+                        "value.me" => "me",
+                        "value.hero" => "hero",
+                        _ => "me.params",
+                    };
+                    Some(format!("{base}.{name}"))
+                }
+                "value.const" => {
+                    let v = node.args.get("value").cloned();
+                    match v {
+                        Some(v) => Some(literal(&v)),
+                        None => {
+                            self.err(Some(id), "не задано значение");
+                            Some("nil".to_owned())
+                        }
+                    }
+                }
+                "value.compare" => {
+                    let op = self.setting(id, "op").unwrap_or_default();
+                    if !OPS.contains(&op.as_str()) {
+                        self.err(Some(id), format!("сравнение «{op}» не знаю"));
+                    }
+                    let a = self.input(id, &spec.ins[0], seen).unwrap_or_default();
+                    let b = self.input(id, &spec.ins[1], seen).unwrap_or_default();
+                    Some(format!("({a} {op} {b})"))
+                }
+                "value.not" => {
+                    let a = self.input(id, &spec.ins[0], seen).unwrap_or_default();
+                    Some(format!("(not {a})"))
+                }
+                kind => Some(self.call(id, kind, &spec, seen)),
+            }
+        };
+        seen.remove(&id);
+        text
+    }
+
+    /// Вызов функции движка: `scene.show("шипы")`. Необязательные в конце без значения
+    /// не пишутся.
+    fn call(&mut self, id: u32, kind: &str, spec: &NodeSpec, seen: &mut BTreeSet<u32>) -> String {
+        let args: Vec<Option<String>> = spec
+            .ins
+            .iter()
+            .filter(|p| p.kind != PinKind::Flow)
+            .map(|p| self.input(id, p, seen))
+            .collect();
+        let last = args.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+        let list: Vec<String> = args[..last]
+            .iter()
+            .map(|a| a.clone().unwrap_or_else(|| "nil".to_owned()))
+            .collect();
+        let name = kind.strip_prefix('.').unwrap_or(kind);
+        format!("{name}({})", list.join(", "))
+    }
+
+    /// Цепочка выполнения с узла `id`.
+    fn chain(
+        &mut self,
+        mut id: Option<u32>,
+        depth: usize,
+        out: &mut Out,
+        path: &mut BTreeSet<u32>,
+    ) {
+        while let Some(cur) = id {
+            if !path.insert(cur) {
+                self.err(Some(cur), "провода выполнения замкнуты в круг");
+                return;
+            }
+            let Some((node, spec)) = self.nodes.get(&cur).map(|(n, s)| ((*n).clone(), s.clone()))
+            else {
+                return;
+            };
+            if spec.event || spec.pure {
+                self.err(Some(cur), "сюда нельзя прийти по проводу выполнения");
+                return;
+            }
+            let mut seen = BTreeSet::new();
+            match node.kind.as_str() {
+                "flow.if" => {
+                    let cond = self.input(cur, &spec.ins[1], &mut seen).unwrap_or_default();
+                    out.line(depth, &format!("if {cond} then"), Some(cur));
+                    let then = self.next.get(&(cur, "then")).copied();
+                    self.chain(then, depth + 1, out, &mut path.clone());
+                    if let Some(other) = self.next.get(&(cur, "else")).copied() {
+                        out.line(depth, "else", Some(cur));
+                        self.chain(Some(other), depth + 1, out, &mut path.clone());
+                    }
+                    out.line(depth, "end", Some(cur));
+                    return;
+                }
+                "set.me" => {
+                    let name = self.setting(cur, "name").unwrap_or_default();
+                    if !is_ident(&name) {
+                        self.err(Some(cur), format!("имя «{name}»: только латиница и _"));
+                    }
+                    let v = self
+                        .input(cur, &spec.ins[1], &mut seen)
+                        .unwrap_or_else(|| "nil".to_owned());
+                    out.line(depth, &format!("me.{name} = {v}"), Some(cur));
+                }
+                kind => {
+                    let call = self.call(cur, kind, &spec, &mut seen);
+                    out.line(depth, &call, Some(cur));
+                }
+            }
+            id = self.next.get(&(cur, "next")).copied();
+        }
+    }
+}
+
+fn param_line(p: &GraphParam) -> String {
+    let title = literal(&ArgValue::Text(p.title.clone()));
+    format!("{} = {}({}, {title}),", p.name, p.kind, literal(&p.default))
+}
+
+/// Перевести граф в Luau. Ошибки — все сразу списком.
+pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
+    let mut ctx = Ctx {
+        nodes: BTreeMap::new(),
+        into: BTreeMap::new(),
+        next: BTreeMap::new(),
+        errors: Vec::new(),
+        handler: None,
+    };
+    for n in &g.nodes {
+        match spec(&n.kind) {
+            Some(s) => {
+                if ctx.nodes.insert(n.id, (n, s)).is_some() {
+                    ctx.err(Some(n.id), format!("номер узла {} повторяется", n.id));
+                }
+            }
+            None => ctx.err(Some(n.id), format!("неизвестный узел «{}»", n.kind)),
+        }
+    }
+    let mut wires: Vec<&Wire> = g.wires.iter().collect();
+    wires.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    for w in wires {
+        let pin_of = |id: u32, name: &str, outs: bool| {
+            ctx.nodes.get(&id).and_then(|(_, s)| {
+                let list = if outs { &s.outs } else { &s.ins };
+                list.iter().find(|p| p.name == name).map(|p| p.kind)
+            })
+        };
+        let (Some(a), Some(b)) = (
+            pin_of(w.from.0, &w.from.1, true),
+            pin_of(w.to.0, &w.to.1, false),
+        ) else {
+            let node = Some(w.from.0);
+            ctx.err(
+                node,
+                format!(
+                    "провод {}.{} → {}.{}: нет такой точки",
+                    w.from.0, w.from.1, w.to.0, w.to.1
+                ),
+            );
+            continue;
+        };
+        match (a, b) {
+            (PinKind::Flow, PinKind::Flow) => {
+                if ctx
+                    .next
+                    .insert((w.from.0, w.from.1.as_str()), w.to.0)
+                    .is_some()
+                {
+                    ctx.err(Some(w.from.0), format!("из «{}» два провода", w.from.1));
+                }
+            }
+            (PinKind::Value(_), PinKind::Value(_)) => {
+                if ctx
+                    .into
+                    .insert((w.to.0, w.to.1.as_str()), (w.from.0, w.from.1.as_str()))
+                    .is_some()
+                {
+                    ctx.err(Some(w.to.0), format!("в «{}» два провода", w.to.1));
+                }
+            }
+            _ => ctx.err(
+                Some(w.to.0),
+                "провод выполнения и провод значения нельзя соединять",
+            ),
+        }
+    }
+    let mut out = Out {
+        text: String::new(),
+        lines: Vec::new(),
+    };
+    out.line(
+        0,
+        "-- Собрано из узлов (.rlogic): правьте граф, а не этот текст.",
+        None,
+    );
+    if !g.params.is_empty() {
+        out.line(0, "params {", None);
+        for p in &g.params {
+            if !is_ident(&p.name) {
+                ctx.err(None, format!("настройка «{}»: только латиница и _", p.name));
+            }
+            out.line(1, &param_line(p), None);
+        }
+        out.line(0, "}", None);
+    }
+    if !g.emits.is_empty() {
+        let list: Vec<String> = g
+            .emits
+            .iter()
+            .map(|e| literal(&ArgValue::Text(e.clone())))
+            .collect();
+        out.line(0, &format!("emits {{ {} }}", list.join(", ")), None);
+    }
+    let events: Vec<(u32, String)> = ctx
+        .nodes
+        .iter()
+        .filter(|(_, (_, s))| s.event)
+        .map(|(id, (n, _))| (*id, n.kind.clone()))
+        .collect();
+    let mut names = BTreeSet::new();
+    for (id, kind) in &events {
+        if !names.insert(kind.clone()) {
+            ctx.err(Some(*id), "такое событие в графе уже есть");
+        }
+    }
+    // Движок требует update: без узла «Каждый шаг» — пустой.
+    if !names.contains("handlers.update") {
+        out.line(0, "function update(me, hero, dt)", None);
+        out.line(0, "end", None);
+    }
+    for (id, kind) in events {
+        let name = kind.trim_start_matches("handlers.");
+        let args = catalog::HANDLERS
+            .iter()
+            .find(|c| c.name == name)
+            .map_or("(me)", |c| c.args);
+        out.line(0, "", None);
+        out.line(0, &format!("function {name}{args}"), Some(id));
+        ctx.handler = Some(id);
+        let first = ctx.next.get(&(id, "next")).copied();
+        ctx.chain(first, 1, &mut out, &mut BTreeSet::new());
+        ctx.handler = None;
+        out.line(0, "end", Some(id));
+    }
+    if ctx.errors.is_empty() {
+        Ok(Luau {
+            text: out.text,
+            lines: out.lines,
+        })
+    } else {
+        Err(ctx.errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ловушка узлами — то же, что `scenes/scripts/trap.luau` без звуков.
+    pub(crate) const TRAP: &str = r#"(
+    format: "reyvec-logic",
+    version: 1,
+    params: [
+        (name: "delay", kind: "seconds", default: 0.5, title: "Задержка"),
+        (name: "hold", kind: "seconds", default: 1.0, title: "Держать"),
+    ],
+    nodes: [
+        (id: 1, kind: "handlers.on_touch", at: (0, 0)),
+        (id: 2, kind: "flow.if", at: (200, 0)),
+        (id: 3, kind: "value.me", args: {"name": "busy"}),
+        (id: 4, kind: "set.me", args: {"name": "busy", "value": true}),
+        (id: 5, kind: "wait"),
+        (id: 6, kind: "value.param", args: {"name": "delay"}),
+        (id: 7, kind: "scene.show", args: {"предмет": "шипы ловушки"}),
+        (id: 8, kind: "wait"),
+        (id: 9, kind: "value.param", args: {"name": "hold"}),
+        (id: 10, kind: "scene.hide", args: {"предмет": "шипы ловушки"}),
+        (id: 11, kind: "set.me", args: {"name": "busy", "value": false}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (3, "value"), to: (2, "condition")),
+        (from: (2, "else"), to: (4, "in")),
+        (from: (4, "next"), to: (5, "in")),
+        (from: (6, "value"), to: (5, "секунды")),
+        (from: (5, "next"), to: (7, "in")),
+        (from: (7, "next"), to: (8, "in")),
+        (from: (9, "value"), to: (8, "секунды")),
+        (from: (8, "next"), to: (10, "in")),
+        (from: (10, "next"), to: (11, "in")),
+    ],
+)"#;
+
+    #[test]
+    fn trap_graph_becomes_luau() {
+        let g = parse(TRAP).unwrap();
+        let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+        let want = "\
+-- Собрано из узлов (.rlogic): правьте граф, а не этот текст.
+params {
+    delay = seconds(0.5, \"Задержка\"),
+    hold = seconds(1.0, \"Держать\"),
+}
+function update(me, hero, dt)
+end
+
+function on_touch(me, hero)
+    if me.busy then
+    else
+        me.busy = true
+        wait(me.params.delay)
+        scene.show(\"шипы ловушки\")
+        wait(me.params.hold)
+        scene.hide(\"шипы ловушки\")
+        me.busy = false
+    end
+end
+";
+        assert_eq!(l.text, want);
+        assert_eq!(l.lines.len(), l.text.lines().count());
+        // Строка `scene.show` (с 1) — узел 7.
+        let n = l
+            .text
+            .lines()
+            .position(|s| s.contains("scene.show"))
+            .unwrap()
+            + 1;
+        assert_eq!(l.node_of(n), Some(7));
+        assert_eq!(l.node_of(1), None);
+    }
+
+    /// Граф ловушки в Luau ведёт себя как `trap.luau`: коснулся — через «Задержку» шипы
+    /// показались, через «Держать» спрятались.
+    #[test]
+    fn trap_graph_runs_like_the_script() {
+        use crate::{ActorIn, HeroIn, SceneCommand, ScriptEvent, Scripts, ViewItem, scene};
+        let l = to_luau(&parse(TRAP).unwrap()).unwrap();
+        let mut s = Scripts::new();
+        scene::lock(s.view()).set_items(vec![ViewItem {
+            id: 5,
+            name: "шипы ловушки".into(),
+            ..ViewItem::default()
+        }]);
+        let id = s.load_text("trap.rlogic", &l.text);
+        let a = s.actor(id).unwrap();
+        let input = |time| ActorIn {
+            time,
+            alive: true,
+            ..ActorIn::default()
+        };
+        let hero = HeroIn::default();
+        s.run(&a, &input(0.0), &hero, 0.0);
+        s.event(&a, &ScriptEvent::Touch, &hero, 0.0);
+        let mut shown = Vec::new();
+        for step in 1..=120 {
+            let t = f64::from(step) / 60.0;
+            s.run(&a, &input(t), &hero, 1.0 / 60.0);
+            for c in scene::lock(s.view()).take_commands() {
+                if let SceneCommand::Show { id: 5, shown: v } = c {
+                    shown.push((step, v));
+                }
+            }
+        }
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].1 && !shown[1].1);
+        // Показались через 0.5 с, спрятались ещё через 1 с.
+        assert!((29..=31).contains(&shown[0].0), "{shown:?}");
+        assert!((89..=91).contains(&shown[1].0), "{shown:?}");
+    }
+
+    #[test]
+    fn order_in_file_does_not_change_text() {
+        let mut g = parse(TRAP).unwrap();
+        let a = to_luau(&g).unwrap().text;
+        g.nodes.reverse();
+        g.wires.reverse();
+        assert_eq!(to_luau(&g).unwrap().text, a);
+        // Запись и чтение без потерь.
+        assert_eq!(parse(&to_text(&g)).unwrap(), g);
+    }
+
+    #[test]
+    fn errors_are_listed_together() {
+        let text = r#"(
+    format: "reyvec-logic", version: 1,
+    nodes: [
+        (id: 1, kind: "handlers.on_touch"),
+        (id: 2, kind: "scene.show"),
+        (id: 3, kind: "scene.nope"),
+        (id: 4, kind: "wait", args: {"секунды": 1.0}),
+        (id: 5, kind: "value.const", args: {"value": 1.0}),
+        (id: 6, kind: "value.const", args: {"value": 2.0}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (2, "next"), to: (4, "in")),
+        (from: (4, "next"), to: (2, "in")),
+        (from: (5, "value"), to: (4, "секунды")),
+        (from: (6, "value"), to: (4, "секунды")),
+        (from: (1, "next"), to: (4, "секунды")),
+    ],
+)"#;
+        let errs = to_luau(&parse(text).unwrap()).unwrap_err();
+        let has = |node: u32, part: &str| {
+            errs.iter()
+                .any(|e| e.node == Some(node) && e.text.contains(part))
+        };
+        assert!(has(3, "неизвестный узел"), "{errs:?}");
+        assert!(has(2, "нет значения «предмет»"), "{errs:?}");
+        assert!(has(4, "два провода"), "{errs:?}");
+        assert!(has(4, "нельзя соединять"), "{errs:?}");
+        assert!(errs.iter().any(|e| e.text.contains("в круг")), "{errs:?}");
+    }
+
+    #[test]
+    fn every_catalog_function_has_a_node() {
+        for table in TABLES {
+            for c in catalog::section(table).unwrap().caps {
+                if c.kind == Kind::Function && !NOT_NODES.contains(&c.name) {
+                    let kind = if table.is_empty() {
+                        c.name.to_owned()
+                    } else {
+                        format!("{table}.{}", c.name)
+                    };
+                    let s = spec(&kind).unwrap_or_else(|| panic!("нет узла {kind}"));
+                    assert_eq!(s.pure, c.returns != Ty::Nothing, "{kind}");
+                }
+            }
+        }
+        for h in catalog::HANDLERS {
+            assert!(spec(&format!("handlers.{}", h.name)).unwrap().event);
+        }
+        assert!(spec("ui.show").is_none(), "экраны — не для предметов");
+    }
+
+    #[test]
+    fn signal_args_and_compare() {
+        let text = r#"(
+    format: "reyvec-logic", version: 1,
+    emits: ["сработала"],
+    nodes: [
+        (id: 1, kind: "handlers.on_signal"),
+        (id: 2, kind: "flow.if"),
+        (id: 3, kind: "value.compare", args: {"op": "=="}),
+        (id: 4, kind: "value.const", args: {"value": "Pressed"}),
+        (id: 5, kind: "scene.signal", args: {"предмет": "дверь", "имя": "сработала"}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (1, "name"), to: (3, "a")),
+        (from: (4, "value"), to: (3, "b")),
+        (from: (3, "value"), to: (2, "condition")),
+        (from: (2, "then"), to: (5, "in")),
+    ],
+)"#;
+        let g = parse(text).unwrap();
+        let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(l.text.contains("emits { \"сработала\" }"), "{}", l.text);
+        assert!(l.text.contains("function on_signal(me, name, from)"));
+        assert!(
+            l.text.contains("if (name == \"Pressed\") then"),
+            "{}",
+            l.text
+        );
+    }
+}
