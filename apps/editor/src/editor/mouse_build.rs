@@ -1264,4 +1264,37 @@ mod tests {
         assert!(ok, "файл поведения создан");
         assert!(text.contains("function update"), "{text}");
     }
+
+    /// Выход на уровень (Пр.2): деталь «Выход на уровень» ставится мышью, уровень и
+    /// точка выбираются списками, провод к выходу сам становится «перейти».
+    #[test]
+    fn exit_to_another_level_is_set_with_the_mouse() {
+        let dir = root().join("scenes");
+        let scene = dir.join("level-yard.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.new_empty("люк");
+        bot.click("+ Деталь");
+        bot.pick("Выход на уровень");
+        let exit = |bot: &Bot| {
+            bot.file().nodes[index(bot.file(), "люк")]
+                .exit
+                .clone()
+                .expect("у люка выход")
+        };
+        let to = exit(&bot).to;
+        assert!(to.ends_with(".rscene") && to.contains('/'), "{to}");
+        bot.choose(&to, "scenes/level-cellar.rscene");
+        assert_eq!(exit(&bot).to, "scenes/level-cellar.rscene");
+        bot.choose("начало уровня", "дверь во двор");
+        assert_eq!(exit(&bot).point, "дверь во двор");
+        // Провод от другого предмета к люку — действие «перейти».
+        bot.new_empty("кнопка люка");
+        bot.click("+ Деталь");
+        bot.pick("Кнопка");
+        bot.wire("люк");
+        let w = &bot.file().nodes[index(bot.file(), "кнопка люка")].wires;
+        assert_eq!(w[0].action, reyvec_scene::WireAction::Travel, "{w:?}");
+    }
 }
