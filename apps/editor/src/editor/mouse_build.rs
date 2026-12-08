@@ -60,6 +60,8 @@ pub(super) struct Bot {
     pub chosen: Option<bool>,
     /// Сколько раз попросили «Сохранить всё».
     pub saved_all: usize,
+    /// Просьбы «Играть» отдельным окном (Пр.6): `true` — с открытой сцены.
+    pub games: Vec<bool>,
 }
 
 impl Bot {
@@ -86,6 +88,7 @@ impl Bot {
             conflict: None,
             chosen: None,
             saved_all: 0,
+            games: Vec::new(),
         };
         bot.frame(Vec::new());
         bot.frame(Vec::new());
@@ -164,6 +167,10 @@ impl Bot {
             }
             if action == super::ui::Action::SaveAll {
                 self.saved_all += 1;
+                continue;
+            }
+            if let super::ui::Action::PlayGame(from_scene) = action {
+                self.games.push(from_scene);
                 continue;
             }
             let before = self.doc.file().map(super::shape);
@@ -533,6 +540,32 @@ mod tests {
 
     /// К.1в: Ctrl+Shift+S и «Файл → Сохранить всё» просят записать всё во всех вкладках —
     /// и в «Мире», и в «Данных», где у Ctrl+S свой смысл.
+    /// Пр.6: «Играть» — вся игра отдельным окном, с меню или с открытой сцены; рядом
+    /// «Симуляция» (в окне сцены, F5) и «Без героя». В «Интерфейсе» «Играть» тоже есть.
+    #[test]
+    fn play_game_offers_menu_or_open_scene() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-game-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.rscene");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.find("Симуляция");
+        bot.find("Без героя");
+        bot.click("Играть");
+        bot.click("С этой сцены");
+        bot.click("Играть");
+        bot.click("С начала (главное меню)");
+        assert_eq!(bot.games, [true, false]);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Играть");
+        bot.click("С начала (главное меню)");
+        assert_eq!(bot.games, [true, false, false]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn save_all_from_keys_in_any_tab() {
         let dir = std::env::temp_dir().join(format!("reyvec-mouse-saveall-{}", std::process::id()));

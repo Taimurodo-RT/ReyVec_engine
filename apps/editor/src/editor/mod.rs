@@ -39,6 +39,7 @@ mod history;
 mod icons;
 pub(crate) mod journal;
 mod labels;
+mod launch;
 mod layout;
 mod link;
 mod logic_ui;
@@ -667,6 +668,47 @@ impl Editor {
         failed
     }
 
+    /// «Играть» (Пр.6): сохранить всё и запустить игру проекта отдельным окном — с меню
+    /// или сразу с открытой сцены.
+    fn play_game(&mut self, from_scene: bool) {
+        let say = |ui: &mut ui::EditorUi, ok: bool, text: String| {
+            ui.push_log([(if ok { theme::GOOD } else { theme::BAD }, text)]);
+            ui.show_console();
+        };
+        let Some(project) = self.config.project.clone() else {
+            return say(
+                &mut self.ui,
+                false,
+                "Игра не запущена: проект не открыт".into(),
+            );
+        };
+        let failed = self.save_all();
+        if !failed.is_empty() {
+            let text = format!("Игра не запущена: не всё сохранено — {}", failed.join("; "));
+            return say(&mut self.ui, false, text);
+        }
+        let open = if !from_scene {
+            None
+        } else if let Some(level) = self.level_3d() {
+            Some(launch::Open::Volume(level.path.clone()))
+        } else if let Some(path) = self.config.scene_file.clone() {
+            Some(launch::Open::Sheet(path))
+        } else {
+            return say(
+                &mut self.ui,
+                false,
+                "Игра не запущена: сцена не открыта".into(),
+            );
+        };
+        match launch::start(&project, open.as_ref()) {
+            Ok(text) => {
+                tracing::info!("{text}");
+                say(&mut self.ui, true, text);
+            }
+            Err(text) => say(&mut self.ui, false, text),
+        }
+    }
+
     /// Сохранить уровень 3D «Мира» (Ctrl+S, Р.13). `false` — не записался.
     fn save_level(&mut self) -> bool {
         let level = if self.shapes_side {
@@ -1221,6 +1263,7 @@ impl Editor {
                     tracing::warn!("Не всё сохранено, окно остаётся");
                 }
             }
+            Action::PlayGame(from_scene) => self.play_game(from_scene),
             Action::SaveAll => {
                 let failed = self.save_all();
                 if failed.is_empty() {
