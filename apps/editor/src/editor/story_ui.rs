@@ -37,6 +37,7 @@ mod lens;
 mod machine;
 mod map;
 mod page;
+mod parts;
 mod place;
 mod places_map;
 pub(crate) mod portrait;
@@ -374,6 +375,8 @@ pub(crate) struct StoryUi {
     game_hole: Option<Rect>,
     /// Экран игры печатает по буквам (МС.6) и когда это смотрели.
     game_types: (bool, f64),
+    /// Набор блоков для новых персонажей проекта (Сю.34б).
+    preset: parts::Preset,
 }
 
 impl Default for StoryUi {
@@ -424,6 +427,7 @@ impl Default for StoryUi {
             game_rect: None,
             game_hole: None,
             game_types: (false, f64::NEG_INFINITY),
+            preset: parts::Preset::Empty,
             player: Player::default(),
             script: false,
             scripts: Vec::new(),
@@ -491,6 +495,7 @@ impl StoryUi {
         let (story, problems) = Story::load_dir(&dir);
         self.favorites = tree::load_favorites(&dir);
         self.board = board::BoardFile::load(&dir);
+        self.preset = parts::Preset::load(&dir);
         self.player.worlds = super::story_play::Worlds::load(&dir);
         self.places = places_map::PlacesFile::load(&dir);
         self.story = story;
@@ -1405,6 +1410,8 @@ impl StoryUi {
 
     /// Новая заметка с именем, которого ещё нет.
     fn create(&mut self, f: Folder) {
+        let kinds = character::kind_ids(&self.data);
+        let preset = self.preset;
         let s = &mut self.story;
         let free = |base: &str, taken: &dyn Fn(&str) -> bool| {
             (1..)
@@ -1435,8 +1442,12 @@ impl StoryUi {
                         day: Vec::new(),
                         chats: Vec::new(),
                         blocks: BTreeMap::new(),
+                        parts: Vec::new(),
                     },
                 );
+                if let Some(c) = s.characters.get_mut(&id) {
+                    parts::add_preset(c, false, preset, &kinds);
+                }
                 s.files.insert(
                     format!("c:{id}"),
                     format!("characters/{id}.{}", reyvec_story::ext::CHARACTER),
@@ -1772,6 +1783,12 @@ impl StoryUi {
                         }
                     });
             });
+    }
+
+    /// Для снимка окна: нижняя панель свёрнута, лист во весь рост.
+    #[cfg(test)]
+    pub(crate) fn preview_sheet(&mut self) {
+        self.bottom_open = false;
     }
 
     /// Для снимка вида: проигрыватель справа, разговор дошёл до вариантов.
@@ -3477,6 +3494,61 @@ mod tests {
         frame(&mut ui);
         assert!(ui.ui_layer_rect().is_none());
         assert!(ui.ui_layer([1280.0, 720.0]).is_none());
+    }
+
+    /// Сю.34: новый персонаж — пустая страница; лист кузнеца собирается из его блоков;
+    /// добавленный пустой блок и порядок переживают запись в файл.
+    #[test]
+    fn character_sheet_is_built_from_blocks() {
+        let mut ui = StoryUi::default();
+        ui.story = Story::from_texts(reyvec_story::EXAMPLE).0;
+        let ctx = egui::Context::default();
+        let frame = |ui: &mut StoryUi| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| {
+                ui.draw(u);
+            });
+            out.textures_delta.clear();
+        };
+        ui.open(Item::Character("kuznec".into()), false);
+        frame(&mut ui);
+        ui.create(Folder::Characters);
+        frame(&mut ui);
+        let id = match ui.current() {
+            Some(Item::Character(id)) => id,
+            other => panic!("{other:?}"),
+        };
+        let c = ui.story.characters.get_mut(&id).unwrap();
+        assert!(parts::order(c, false).is_empty(), "пустая страница");
+        parts::apply(
+            c,
+            false,
+            parts::Change::Add(parts::Part::Story(parts::Section::Memory)),
+        );
+        parts::apply(
+            c,
+            false,
+            parts::Change::Add(parts::Part::Story(parts::Section::About)),
+        );
+        parts::apply(c, false, parts::Change::Move { from: 1, to: 0 });
+        let text = format::write(&*c);
+        let back: reyvec_story::Character = ron::from_str(&text).unwrap();
+        assert_eq!(back.parts, ["harakter", "pamyat"]);
+        frame(&mut ui);
+        // Набор проекта (Сю.34б): новый персонаж начинается с его блоков.
+        ui.preset = parts::Preset::Novel;
+        ui.create(Folder::Characters);
+        let Some(Item::Character(id)) = ui.current() else {
+            panic!("открыт не персонаж");
+        };
+        assert_eq!(
+            ui.story.characters[&id].parts,
+            ["portrety", "harakter", "rech"]
+        );
+        frame(&mut ui);
     }
 
     #[test]

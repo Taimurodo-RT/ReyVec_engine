@@ -312,8 +312,55 @@ impl StoryUi {
         );
     }
 
+    /// Подсказки конструктора персонажа (Сю.34в): какому персонажу по сюжету не хватает
+    /// блока; «+ …» добавляет его на лист.
+    fn block_hints(&mut self, ui: &mut Ui) {
+        use super::parts;
+        let mut hints = Vec::new();
+        for (id, c) in &self.story.characters {
+            let have = parts::order(c, !self.portraits.moods(id).is_empty());
+            for (sec, why) in parts::wanted(&self.story, id, &have) {
+                hints.push((id.clone(), c.name.clone(), sec, why));
+            }
+        }
+        if hints.is_empty() {
+            return;
+        }
+        let mut add = None;
+        ui.spacing_mut().item_spacing.y = GAP_XS;
+        for (id, name, sec, why) in &hints {
+            ui.horizontal(|ui| {
+                super::mark(ui, "lightbulb", ACCENT);
+                ui.label(
+                    RichText::new(format!(
+                        "{name}: не хватает блока «{}» — {why}",
+                        sec.title()
+                    ))
+                    .color(TEXT),
+                );
+                if ui
+                    .small_button(RichText::new(format!("+ {}", sec.title())).color(ACCENT))
+                    .on_hover_text("Добавить блок на лист персонажа")
+                    .clicked()
+                {
+                    add = Some((id.clone(), *sec));
+                }
+            });
+        }
+        ui.add_space(GAP_M);
+        if let Some((id, sec)) = add {
+            let portraits = !self.portraits.moods(&id).is_empty();
+            if let Some(c) = self.story.characters.get_mut(&id) {
+                parts::apply(c, portraits, parts::Change::Add(parts::Part::Story(sec)));
+                let now = self.now;
+                self.edited(&Item::Character(id), now);
+            }
+        }
+    }
+
     /// Ошибки и предупреждения: сначала открытой заметки. Щелчок — открыть место.
     fn problems_list(&mut self, ui: &mut Ui) {
+        self.block_hints(ui);
         let mut sorted: Vec<&Problem> = self.lens_problems();
         if sorted.is_empty() {
             let text = if self.lens.is_some() && !self.problems.is_empty() {

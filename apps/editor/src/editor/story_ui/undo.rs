@@ -154,6 +154,7 @@ mod tests {
             day: Vec::new(),
             chats: Vec::new(),
             blocks: BTreeMap::new(),
+            parts: Vec::new(),
         }
     }
 

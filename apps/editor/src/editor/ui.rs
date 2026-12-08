@@ -4862,6 +4862,8 @@ mod tests {
                 ui.story.open(item, false);
                 if play == PlayState::Edit {
                     ui.story.preview_play("kuznec.privet");
+                } else {
+                    ui.story.preview_sheet();
                 }
             }
             if WORKSPACES[ws].name == "Сборка" {
