@@ -16,9 +16,10 @@ use egui::{
     Stroke, Ui, pos2, vec2,
 };
 
+use super::code_book::{self, Snippet};
 use super::luau_check;
 use super::luau_help;
-use super::luau_text::{self, FUNC_TABLES, Func, HERO, Hint, ME, Problem, Tok, Warning};
+use super::luau_text::{self, Problem, Tok, Warning};
 use super::luau_tree::{self, Outline};
 use super::project_files as pf;
 use super::theme::*;
@@ -126,6 +127,10 @@ pub(crate) struct CodeEditor {
     holders: Vec<(PathBuf, Vec<String>)>,
     /// Где курсор: строка и столбец (с 1).
     at: (usize, usize),
+    /// Поиск в справочнике под кодом (ЛК.5).
+    book_find: String,
+    /// Слово справочника, которое вставить у курсора (двойной щелчок).
+    book_insert: Option<Snippet>,
     out: Vec<CodeOut>,
     /// Файл поменяли не отсюда (другая вкладка, другая программа).
     disk: super::disk_watch::DiskWatch,
@@ -161,6 +166,8 @@ impl CodeEditor {
             used: None,
             holders: Vec::new(),
             at: (1, 1),
+            book_find: String::new(),
+            book_insert: None,
             out: Vec::new(),
             disk: Default::default(),
         })
@@ -249,7 +256,7 @@ impl CodeEditor {
     }
 
     /// Закрыть: с несохранёнными правками сначала спросить.
-    fn ask_close(&mut self) {
+    pub(crate) fn ask_close(&mut self) {
         if self.dirty() {
             self.asking_close = true;
         } else {
@@ -350,6 +357,16 @@ impl CodeEditor {
                     .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
             )
             .show(ui, |ui| self.status(ui));
+        egui::Panel::bottom("code-book")
+            .resizable(true)
+            .default_size(190.0)
+            .size_range(90.0..=480.0)
+            .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
+            .show(ui, |ui| {
+                if let Some(s) = code_book::book(ui, &mut self.book_find) {
+                    self.book_insert = Some(s);
+                }
+            });
         egui::Panel::right("code-hints")
             .resizable(true)
             .default_size(RIGHT_WIDTH)
@@ -474,25 +491,16 @@ impl CodeEditor {
             .small()
             .color(TEXT_DIM),
         );
+        ui.add_space(GAP_S);
+        ui.label(
+            RichText::new(
+                "Поля me и hero, функции движка — в справочнике снизу: их можно перетащить \
+                 в код. dt — шаг игры, секунды.",
+            )
+            .small()
+            .color(TEXT_DIM),
+        );
         ui.add_space(GAP_L);
-        hint_list(ui, "me — этот предмет", ME, true);
-        ui.add_space(GAP_L);
-        hint_list(ui, "hero — герой", HERO, false);
-        ui.add_space(GAP_L);
-        ui.label(RichText::new("dt — шаг игры, секунды").color(TEXT));
-        ui.add_space(GAP_L);
-        // Функции из каталога возможностей движка (ЛА.1).
-        for (i, table) in FUNC_TABLES.iter().enumerate() {
-            if i > 0 {
-                ui.add_space(GAP_L);
-            }
-            if let (Some(s), Some(funcs)) = (
-                reyvec_app::for_editor::catalog::section(table),
-                luau_text::funcs_of(table),
-            ) {
-                func_list(ui, s.title, table, funcs);
-            }
-        }
         if !self.story.dialogs.is_empty() {
             ui.label(
                 RichText::new("Имена диалогов и заданий подсказываются прямо в кавычках")
@@ -939,6 +947,7 @@ impl CodeEditor {
         let mut edited = false;
         let mut cursor_after = None;
         let mut popup_at = None;
+        let mut dropped: Option<(Snippet, usize)> = None;
         scroll.show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -961,6 +970,25 @@ impl CodeEditor {
                     .show(ui);
                 edited = output.response.changed();
                 cursor_after = output.cursor_range;
+                // Слово из справочника отпустили над кодом: вставить там, где мышь (ЛК.5).
+                if output.response.dnd_hover_payload::<Snippet>().is_some()
+                    && let Some(pos) = ui.ctx().pointer_interact_pos()
+                {
+                    let c = output.galley.cursor_from_pos(pos - output.galley_pos);
+                    let r = output.galley.pos_from_cursor(c);
+                    let x = output.galley_pos.x + r.min.x;
+                    ui.painter().vline(
+                        x,
+                        (output.galley_pos.y + r.min.y)..=(output.galley_pos.y + r.max.y),
+                        Stroke::new(2.0, ACCENT),
+                    );
+                }
+                if let Some(s) = output.response.dnd_release_payload::<Snippet>()
+                    && let Some(pos) = ui.ctx().pointer_interact_pos()
+                {
+                    let c = output.galley.cursor_from_pos(pos - output.galley_pos);
+                    dropped = Some(((*s).clone(), c.index.0));
+                }
                 let p = ui.painter();
                 // Подсветка мест: прямоугольник куска текста (в одну строку).
                 let galley = output.galley.clone();
@@ -1050,6 +1078,17 @@ impl CodeEditor {
             self.select(ui.ctx(), id, range);
             ui.memory_mut(|m| m.request_focus(id));
         }
+        // Двойной щелчок в справочнике: у курсора (по прошлому кадру), иначе в конец.
+        if let Some(s) = self.book_insert.take() {
+            let at = egui::TextEdit::load_state(ui.ctx(), id)
+                .and_then(|st| st.cursor.char_range())
+                .map_or(self.text.chars().count(), |r| r.primary.index.0);
+            dropped = Some((s, at));
+        }
+        if let Some((s, at)) = dropped {
+            self.insert_snippet(ui.ctx(), id, &s, at);
+            edited = true;
+        }
         if let Some(text) = hover_text {
             egui::Tooltip::always_open(
                 ui.ctx().clone(),
@@ -1089,6 +1128,16 @@ impl CodeEditor {
         } else if let (Some(call), Some(at)) = (call, popup_at) {
             call_card(ui, &call, at);
         }
+    }
+
+    /// Вставить слово справочника на место `at` (символы) и поставить курсор куда просит
+    /// слово (в скобки функции).
+    fn insert_snippet(&mut self, ctx: &egui::Context, id: egui::Id, s: &Snippet, at: usize) {
+        let b = byte_of(&self.text, at);
+        self.text.insert_str(b, &s.text);
+        let caret: usize = s.text.chars().take(s.caret).map(char::len_utf8).sum();
+        self.place_cursor(ctx, id, b + caret);
+        ctx.memory_mut(|m| m.request_focus(id));
     }
 
     /// Клавиши, которые редактор забирает у поля: подсказка (стрелки, Enter, Tab, Esc),
@@ -1358,52 +1407,6 @@ fn line_note(p: &Problem) -> String {
     }
 }
 
-fn hint_list(ui: &mut Ui, title: &str, hints: &[Hint], legend: bool) {
-    ui.label(RichText::new(title).color(TEXT).strong());
-    ui.add_space(GAP_XS);
-    for h in hints {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP_M;
-            let color = if h.by_script { ACCENT } else { SELECT };
-            let (r, _) = ui.allocate_exact_size(vec2(84.0, 16.0), Sense::hover());
-            ui.painter().text(
-                r.left_center(),
-                Align2::LEFT_CENTER,
-                h.name,
-                FontId::monospace(FONT_MONO),
-                color,
-            );
-            ui.add(egui::Label::new(RichText::new(h.about).small().color(TEXT_DIM)).wrap());
-        });
-    }
-    if legend {
-        ui.label(
-            RichText::new("Свои поля можно хранить тут же: me.home, me.dir")
-                .small()
-                .color(TEXT_DIM),
-        );
-        ui.label(
-            RichText::new("синие даёт движок, оранжевые пишет скрипт")
-                .small()
-                .color(MUTED),
-        );
-    }
-}
-
-fn func_list(ui: &mut Ui, title: &str, table: &str, funcs: &[Func]) {
-    ui.label(RichText::new(title).color(TEXT).strong());
-    ui.add_space(GAP_XS);
-    for f in funcs {
-        ui.label(
-            RichText::new(format!("{table}.{}{}", f.name, f.args))
-                .monospace()
-                .size(FONT_MONO)
-                .color(SELECT),
-        );
-        ui.add(egui::Label::new(RichText::new(f.about).small().color(TEXT_DIM)).wrap());
-    }
-}
-
 /// Карточка под курсором: `scene.open(name, fast?)`, набираемый аргумент выделен (ЛБ.4).
 fn call_card(ui: &Ui, call: &luau_help::Call, at: egui::Pos2) {
     egui::Area::new(egui::Id::unique("code-call"))
@@ -1569,6 +1572,64 @@ mod tests {
         ctx.set_fonts(reyvec_app::for_editor::fonts());
         super::super::theme::apply(&ctx);
         ctx
+    }
+
+    /// ЛК.5: слово справочника вставляется двойным щелчком у курсора и бросается мышью
+    /// туда, где её отпустили; у функции курсор встаёт в скобки.
+    #[test]
+    fn book_words_are_inserted_and_dropped() {
+        let dir = std::env::temp_dir().join(format!("reyvec-book-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("дверь.luau");
+        std::fs::write(&file, "function update(me, hero, dt)\nend\n").unwrap();
+        let ctx = ctx();
+        let mut ed = CodeEditor::open(&file, Some(&dir)).unwrap();
+        let mut t = 0.0;
+        frame(&ctx, &mut ed, &mut t, vec![]);
+        let end_line = ed.text.find("end").unwrap();
+        ed.place_cursor(&ctx, ed.text_id(), end_line);
+        let open = luau_text::funcs_of("scene")
+            .unwrap()
+            .iter()
+            .find(|f| f.name == "open")
+            .unwrap();
+        ed.book_insert = Some(Snippet::of("scene", open, true));
+        frame(&ctx, &mut ed, &mut t, vec![]);
+        assert!(ed.text.contains("scene.open()end"), "{}", ed.text);
+        let caret = egui::TextEdit::load_state(&ctx, ed.text_id())
+            .and_then(|s| s.cursor.char_range())
+            .unwrap()
+            .primary
+            .index
+            .0;
+        let before: String = ed.text.chars().take(caret).collect();
+        assert!(
+            before.ends_with("scene.open("),
+            "курсор в скобках: {before}"
+        );
+        // Бросить «me.x» мышью в начало первой строки.
+        let x = luau_text::ME.iter().find(|c| c.name == "x").unwrap();
+        egui::DragAndDrop::set_payload(&ctx, Snippet::of("me", x, false));
+        let first = ed.text.clone();
+        for p in [pos2(200.0, 100.0), pos2(60.0, 58.0)] {
+            frame(&ctx, &mut ed, &mut t, vec![Event::PointerMoved(p)]);
+            egui::DragAndDrop::set_payload(&ctx, Snippet::of("me", x, false));
+        }
+        frame(
+            &ctx,
+            &mut ed,
+            &mut t,
+            vec![Event::PointerButton {
+                pos: pos2(60.0, 58.0),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_ne!(ed.text, first, "слово брошено в код");
+        assert!(ed.text.contains("me.x"), "{}", ed.text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Скрипт поменяли в другом месте: без своих правок он подхватывается, со своими —

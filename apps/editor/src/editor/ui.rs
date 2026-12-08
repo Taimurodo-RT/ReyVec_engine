@@ -402,6 +402,11 @@ pub(crate) struct EditorUi {
     files_shown: bool,
     /// Открытый скрипт (С.1): на странице «Поведения» «Логики».
     pub(crate) code: Option<CodeEditor>,
+    /// Другие открытые файлы поведений — вкладки над кодом (ЛК.5). Несохранённые правки в
+    /// них живут, пока вкладку не закроют.
+    pub(crate) code_tabs: Vec<CodeEditor>,
+    /// Порядок вкладок файлов слева направо (текущий файл тоже здесь).
+    code_order: Vec<PathBuf>,
     /// Страница «Логики»: «Уровень», «Поведения», «Журнал игры» (ЛК.1).
     pub(crate) logic_page: Page,
     /// Где сцена в прошлом кадре (точки интерфейса).
@@ -480,6 +485,8 @@ impl EditorUi {
             explorer: Explorer::new(project),
             files_shown: false,
             code: None,
+            code_tabs: Vec::new(),
+            code_order: Vec::new(),
             logic_page: Page::Level,
             viewport: None,
             viewport_hovered: false,
@@ -952,7 +959,12 @@ impl EditorUi {
     /// Всё несохранённое во всех вкладках, строками для окна «Сохранить правки?» (К.1в).
     pub(crate) fn unsaved(&self, info: &Info) -> Vec<String> {
         let mut out = info.unsaved.to_vec();
-        if let Some(c) = self.code.as_ref().filter(|c| c.dirty()) {
+        for c in self
+            .code
+            .iter()
+            .chain(&self.code_tabs)
+            .filter(|c| c.dirty())
+        {
             out.push(format!("скрипт «{}»", pf_name(&c.path)));
         }
         for name in TOOLS {
@@ -1117,53 +1129,178 @@ impl EditorUi {
 
     /// В открытом скрипте несохранённые правки.
     pub(crate) fn code_dirty(&self) -> bool {
-        self.code.as_ref().is_some_and(CodeEditor::dirty)
+        self.code
+            .iter()
+            .chain(&self.code_tabs)
+            .any(CodeEditor::dirty)
     }
 
-    /// Сохранить открытый скрипт (перед закрытием окна).
+    /// Сохранить открытые скрипты (перед закрытием окна).
     pub(crate) fn save_code(&mut self) -> Result<(), String> {
-        match self.code.as_mut() {
-            Some(c) if c.dirty() => c.save(),
-            _ => Ok(()),
+        for c in self.code.iter_mut().chain(&mut self.code_tabs) {
+            if c.dirty() {
+                c.save()?;
+            }
         }
+        Ok(())
     }
 
     /// Открыть скрипт на странице «Поведения» «Логики» (Л.5, ЛК.1), из любой вкладки —
-    /// она переключается на «Логику». Несохранённый другой скрипт не закрывается: сначала его
-    /// сохраняют.
+    /// она переключается на «Логику». Уже открытый файл становится текущей вкладкой, новый
+    /// открывается рядом (ЛК.5): правки других вкладок остаются в них.
     pub(crate) fn show_script(&mut self, path: &Path) {
         self.open_workspace(LOGIC_WORKSPACE);
         if self.code.as_ref().is_some_and(|c| c.path == path) {
             // Уже открыт.
-        } else if self.code_dirty() {
-            self.push_log([(
-                BAD,
-                "Открытый скрипт не сохранён: Ctrl+S, потом откройте другой".to_owned(),
-            )]);
+        } else if let Some(i) = self.code_tabs.iter().position(|c| c.path == path) {
+            self.switch_code(i);
         } else {
             self.open_code(path);
         }
         self.logic_page = Page::Behaviours;
     }
 
-    /// Открыть скрипт в редакторе кода.
+    /// Сделать текущей вкладку `i` из `code_tabs`; прежняя текущая встаёт на её место.
+    fn switch_code(&mut self, i: usize) {
+        let picked = self.code_tabs.remove(i);
+        if let Some(old) = self.code.replace(picked) {
+            self.code_tabs.insert(i, old);
+        }
+    }
+
+    /// Открыть скрипт в редакторе кода новой вкладкой.
     fn open_code(&mut self, path: &Path) {
         let project = self.explorer.project().map(Path::to_path_buf);
         match CodeEditor::open(path, project.as_deref()) {
-            Ok(c) => self.code = Some(c),
+            Ok(c) => {
+                // Новая вкладка — справа от текущей.
+                let at = self
+                    .code
+                    .as_ref()
+                    .and_then(|o| self.code_order.iter().position(|p| *p == o.path))
+                    .map_or(self.code_order.len(), |i| i + 1);
+                self.code_order.retain(|p| *p != c.path);
+                self.code_order
+                    .insert(at.min(self.code_order.len()), c.path.clone());
+                if let Some(old) = self.code.replace(c) {
+                    self.code_tabs.push(old);
+                }
+            }
             Err(e) => self.push_log([(BAD, e)]),
+        }
+    }
+
+    /// Вкладки открытых файлов над кодом (ЛК.5): щелчок — перейти, «×» — закрыть (с
+    /// несохранёнными правками сначала спросят).
+    fn code_tab_bar(&mut self, ui: &mut Ui) {
+        if self.code_tabs.is_empty() {
+            return;
+        }
+        let Some(current) = self.code.as_ref().map(|c| c.path.clone()) else {
+            return;
+        };
+        let names: Vec<(PathBuf, String, bool, bool)> = self
+            .code_order
+            .iter()
+            .filter_map(|p| {
+                let c = self
+                    .code
+                    .iter()
+                    .chain(&self.code_tabs)
+                    .find(|c| c.path == *p)?;
+                Some((p.clone(), pf_name(p), c.dirty(), *p == current))
+            })
+            .collect();
+        let mut pick = None;
+        let mut close = None;
+        egui::Panel::top("code-tabs")
+            .exact_size(32.0)
+            .resizable(false)
+            .frame(
+                Frame::NONE
+                    .fill(BAR)
+                    .inner_margin(Margin::symmetric(GAP_L as i8, 0)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("code-tabs")
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = GAP_S;
+                            for (path, name, dirty, on) in &names {
+                                let on = *on;
+                                let text = if *dirty {
+                                    format!("● {name}")
+                                } else {
+                                    name.clone()
+                                };
+                                let col = if on { TEXT } else { TEXT_DIM };
+                                if ui
+                                    .add(egui::Button::selectable(
+                                        on,
+                                        RichText::new(text).color(col),
+                                    ))
+                                    .clicked()
+                                {
+                                    pick = Some(path.clone());
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("×").color(MUTED))
+                                            .frame(false),
+                                    )
+                                    .on_hover_text("Закрыть")
+                                    .clicked()
+                                {
+                                    close = Some(path.clone());
+                                }
+                                ui.add_space(GAP_M);
+                            }
+                        });
+                    });
+            });
+        if let Some(i) = pick
+            .or(close.clone())
+            .and_then(|p| self.code_tabs.iter().position(|c| c.path == p))
+        {
+            self.switch_code(i);
+        }
+        if close.is_some()
+            && let Some(c) = self.code.as_mut()
+        {
+            c.ask_close();
         }
     }
 
     /// Редактор кода вместо проводника.
     fn code_view(&mut self, ui: &mut Ui) -> bool {
+        if self.code.is_none() {
+            return false;
+        }
+        self.code_tab_bar(ui);
         let Some(code) = self.code.as_mut() else {
             return false;
         };
         for out in code.draw(ui) {
             match out {
                 CodeOut::Close => {
-                    self.code = None;
+                    // Следующей текущей становится соседняя вкладка.
+                    let gone = self.code.take().map(|c| c.path);
+                    let at = self
+                        .code_order
+                        .iter()
+                        .position(|p| Some(p) == gone.as_ref())
+                        .unwrap_or(0);
+                    self.code_order.retain(|p| Some(p) != gone.as_ref());
+                    let next = self
+                        .code_order
+                        .get(at.min(self.code_order.len().saturating_sub(1)))
+                        .cloned();
+                    if let Some(i) =
+                        next.and_then(|n| self.code_tabs.iter().position(|c| c.path == n))
+                    {
+                        self.code = Some(self.code_tabs.remove(i));
+                    }
                     self.explorer.refresh();
                 }
                 CodeOut::Saved => self.explorer.refresh(),
@@ -2990,6 +3127,45 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(ui.logic_page, Page::Level);
+    }
+
+    /// ЛК.5: файлы поведений открываются вкладками; правки другой вкладки не теряются, а
+    /// закрытая вкладка уступает место соседней.
+    #[test]
+    fn behaviour_files_open_as_tabs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        let coin = root.join("scenes/scripts/coin.luau");
+        let trap = root.join("scenes/scripts/trap.luau");
+        ui.show_script(&coin);
+        ui.code.as_mut().unwrap().text.push_str("\n-- правка");
+        ui.show_script(&trap);
+        assert_eq!(ui.code.as_ref().map(|c| c.path.clone()), Some(trap.clone()));
+        assert_eq!(ui.code_order, vec![coin.clone(), trap.clone()]);
+        assert!(ui.code_dirty(), "правка монеты жива в соседней вкладке");
+        ui.show_script(&coin);
+        assert!(ui.code.as_ref().unwrap().dirty());
+        assert_eq!(ui.code_tabs.len(), 1);
+        assert_eq!(
+            ui.code_order,
+            vec![coin.clone(), trap.clone()],
+            "порядок тот же"
+        );
+        // Закрыть монету (правку бросили): текущей становится ловушка.
+        let c = ui.code.as_mut().unwrap();
+        c.text = std::fs::read_to_string(&coin).unwrap();
+        c.ask_close();
+        let ctx = new_ctx();
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        frame(
+            &ctx,
+            &mut ui,
+            &info(Some(&file), PlayState::Edit),
+            Vec::new(),
+        );
+        assert_eq!(ui.code.as_ref().map(|c| c.path.clone()), Some(trap.clone()));
+        assert!(ui.code_tabs.is_empty());
+        assert_eq!(ui.code_order, vec![trap]);
     }
 
     /// Все пространства раскладываются без окна, сцена остаётся посередине.

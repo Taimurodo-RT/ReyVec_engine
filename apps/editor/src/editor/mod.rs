@@ -20,6 +20,7 @@ mod assets;
 mod backup;
 mod clay_edit;
 mod code;
+mod code_book;
 mod contour;
 mod convert;
 mod cost;
