@@ -49,7 +49,7 @@ impl ParamKind {
         }
     }
 
-    fn of_word(w: &str) -> Option<Self> {
+    pub(crate) fn of_word(w: &str) -> Option<Self> {
         Some(match w {
             "seconds" => Self::Seconds,
             "number" => Self::Number,
