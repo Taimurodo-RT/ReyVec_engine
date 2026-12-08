@@ -7,10 +7,10 @@
 //! ([`crate::repeat::world_fingerprint`]) с записанным. Совпал — ошибку из записи можно
 //! повторять сколько угодно.
 //!
-//! Чего запись пока не держит, и тогда она помечена прерванной: загрузку сохранения (F9)
-//! и смену мира с переносом героя (правка файла сцены, переход между уровнями). Почта
-//! фигур земли с потоком кадра на мир не влияет и не пишется. Лист в мире с объёмом
-//! (С.2) пишется, но объём шагает в своём потоке — его повтор ждёт шага Дт.4б.
+//! Чего запись пока не держит, и тогда она помечена прерванной: загрузку сохранения (F9),
+//! смену мира с переносом героя (правка файла сцены, переход между уровнями) и мир из
+//! листов и объёма (С.2): части шагают в своих потоках, их повтор — шаг Дт.4б. Почта
+//! фигур земли с потоком кадра на мир не влияет и не пишется.
 
 use crate::logic::STEP;
 use crate::{DebugCommand, Pointer, SceneFile, SceneWorld, ShapeCache, ShapeLibrary};
@@ -23,6 +23,10 @@ pub const REPLAY_FORMAT: &str = "reyvec-replay";
 pub const REPLAY_VERSION: u32 = 1;
 /// Окончание файла записи.
 pub const REPLAY_EXT: &str = "rreplay";
+/// Почему запись не годится в мире из листов и объёма (С.2): части шагают каждая в своём
+/// потоке и обмениваются письмами по часам; их повтор — шаг Дт.4б.
+pub const PART_OF_WORLD: &str = "мир из листов и объёма пока не повторяется (шаг Дт.4б)";
+
 /// Больше перемен запись не держит (около суток игры): дальше она прерывается.
 pub const MAX_CHANGES: usize = 2_000_000;
 
@@ -148,6 +152,9 @@ impl Recorder {
     /// Файл записи с отпечатком мира `world` сейчас. Прерванная запись — ошибка.
     pub fn finish(&self, scene: &str, world: &mut SceneWorld) -> Result<ReplayFile, String> {
         if let Some(why) = &self.broken {
+            if why == PART_OF_WORLD {
+                return Err(format!("запись не сделана: {why}"));
+            }
             return Err(format!(
                 "запись прервана ({why}): откройте сцену заново (N) и повторите"
             ));
@@ -315,6 +322,30 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(played.steps >= 75, "{played:?}");
         assert!(played.matches, "мир из записи разошёлся: {played:?}");
+    }
+
+    /// Лист мира из частей не пишется: честный отказ, а не запись, которая разойдётся.
+    #[test]
+    fn sheet_of_a_world_is_not_recorded() {
+        let scene = logic_room();
+        let mut world = SceneWorld::new(
+            &scene,
+            &mut ShapeLibrary::new(0.001),
+            &mut ShapeCache::new(),
+        )
+        .unwrap();
+        let post = std::sync::Arc::new(crate::bridge::Post::default());
+        world.set_mailbox(Some(crate::bridge::Mailbox::new("цех", post)));
+        assert!(world.is_part());
+        let logic = crate::SceneLogic::start(world, 0.0);
+        let path = std::env::temp_dir().join("reyvec-replay-part.rreplay");
+        let e = logic
+            .save_replay(&path, "logic-room.rscene")
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+            .unwrap_err();
+        assert!(e.contains("Дт.4б"), "{e}");
+        assert!(!path.exists());
     }
 
     #[test]
