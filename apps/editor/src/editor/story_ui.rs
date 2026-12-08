@@ -372,6 +372,8 @@ pub(crate) struct StoryUi {
     game_rect: Option<Rect>,
     /// Место экрана игры прошлого кадра: его фон не закрашивается.
     game_hole: Option<Rect>,
+    /// Экран игры печатает по буквам (МС.6) и когда это смотрели.
+    game_types: (bool, f64),
 }
 
 impl Default for StoryUi {
@@ -421,6 +423,7 @@ impl Default for StoryUi {
             game: None,
             game_rect: None,
             game_hole: None,
+            game_types: (false, f64::NEG_INFINITY),
             player: Player::default(),
             script: false,
             scripts: Vec::new(),
@@ -3435,8 +3438,21 @@ mod tests {
             })
         };
         assert!(has("story.talking", "true"), "{data:?}");
-        // Печать по буквам (МС.6): реплика ещё печатается, «Дальше» её допечатывает.
+        // Экран полки печать по буквам не показывает: реплика видна сразу вся.
+        assert!(has("story.say.typing", "false"), "{data:?}");
+        // Показывает (МС.6): реплика печатается, «Дальше» её допечатывает.
+        ui.game_types = (true, f64::INFINITY);
+        let line = ui.player.stage().line().unwrap().text.clone();
+        ui.player.start(&mut ui.story, "kuznec.privet");
+        frame(&mut ui);
+        let data = game_data(ui.player.stage());
+        let has = |k: &str, v: &str| {
+            data.iter().any(|(key, val)| {
+                key == k && matches!(val, reyvec_ui::syntax::Value::Text(t) | reyvec_ui::syntax::Value::Name(t) if t == v)
+            })
+        };
         assert!(has("story.say.typing", "true"), "{data:?}");
+        assert_eq!(ui.player.stage().line().unwrap().text, line);
         let line = ui.player.stage().line().unwrap().text.clone();
         ui.player.go_on(&mut ui.story);
         assert!(!ui.player.stage().typing());

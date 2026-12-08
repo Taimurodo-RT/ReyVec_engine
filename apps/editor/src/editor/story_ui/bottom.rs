@@ -101,9 +101,20 @@ impl StoryUi {
                     .vline(world.min.x, world.y_range(), Stroke::new(LINE, BORDER));
                 // «Как в игре» (МС.5): слева от ленты — настоящий экран игры, 16:9.
                 if self.as_game {
-                    // Печать по буквам, как в игре (МС.6): 40 букв в секунду.
+                    // Печать по буквам, как в игре (МС.6): 40 букв в секунду, если экран
+                    // показывает напечатанное (`story.say.shown`). Файл смотрится раз в секунду.
+                    let now = ui.input(|i| i.time);
+                    if now - self.game_types.1 > 1.0 {
+                        let types = self.game.as_ref().is_some_and(|g| g.types_letters());
+                        self.game_types = (types, now);
+                    }
+                    let speed = if self.game_types.0 {
+                        GAME_LETTERS_PER_S
+                    } else {
+                        0.0
+                    };
                     let stage = self.player.stage_mut();
-                    stage.set_speed(GAME_LETTERS_PER_S);
+                    stage.set_speed(speed);
                     stage.tick(ui.input(|i| i.stable_dt).min(0.1));
                     if stage.typing() {
                         ui.ctx().request_repaint();
