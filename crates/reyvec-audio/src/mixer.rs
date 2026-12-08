@@ -87,6 +87,11 @@ struct StreamVoice {
 /// Сколько отсчётов длится плавный выход при остановке (около 0,2 с при 48 кГц).
 const FADE: u32 = 9_600;
 
+/// Музыка под голосом (Зв.5): во сколько раз она тише, пока звучит голос реплики
+/// (около −9 дБ), и за сколько отсчётов уходит вниз и возвращается (0,3 с при 48 кГц).
+pub const DUCK: f32 = 0.35;
+const DUCK_SAMPLES: f32 = 14_400.0;
+
 pub struct Mixer {
     commands: Receiver<Command>,
     voices: Vec<Voice>,
@@ -94,6 +99,8 @@ pub struct Mixer {
     master: f32,
     /// Громкость шин по порядку [`Bus::ALL`].
     buses: [f32; 3],
+    /// Множитель музыки под голосом (Зв.5): 1 — голоса нет, [`DUCK`] — голос звучит.
+    duck: f32,
 }
 
 impl Mixer {
@@ -104,6 +111,7 @@ impl Mixer {
             streams: Vec::with_capacity(STREAMS),
             master: 1.0,
             buses: [1.0; 3],
+            duck: 1.0,
         }
     }
 
@@ -207,9 +215,19 @@ impl Mixer {
     pub fn fill(&mut self, out: &mut [f32], channels: usize) {
         self.take_commands();
         let channels = channels.max(1);
+        // Голос реплики звучит — музыка плавно уходит вниз, замолчал — возвращается.
+        let speaking = self
+            .voices
+            .iter()
+            .any(|v| v.bus == Bus::Voice && v.pos < v.samples.len());
+        let duck_to = if speaking { DUCK } else { 1.0 };
+        let duck_step = (1.0 - DUCK) / DUCK_SAMPLES;
         for frame in out.chunks_mut(channels) {
             let mut l = 0.0f32;
             let mut r = 0.0f32;
+            self.duck += (duck_to - self.duck).clamp(-duck_step, duck_step);
+            let mut buses = self.buses;
+            buses[Bus::Music as usize] *= self.duck;
             for v in &mut self.voices {
                 if v.pos >= v.samples.len() {
                     continue;
@@ -225,7 +243,7 @@ impl Mixer {
                         continue;
                     }
                 }
-                s *= self.buses[v.bus as usize];
+                s *= buses[v.bus as usize];
                 l += s * v.gain[0];
                 r += s * v.gain[1];
                 v.pos += 1;
@@ -234,7 +252,7 @@ impl Mixer {
                 }
             }
             for s in &mut self.streams {
-                let f = Self::stream_frame(s, self.buses[s.bus as usize]);
+                let f = Self::stream_frame(s, buses[s.bus as usize]);
                 l += f[0];
                 r += f[1];
             }
@@ -352,6 +370,38 @@ mod tests {
         tx.send(Command::BusVolume(Bus::Sfx, 0.0)).unwrap();
         m.fill(&mut out, 2);
         assert_eq!(out, [0.25, 0.0]);
+    }
+
+    /// Зв.5: пока звучит голос, музыка плавно становится тише и потом возвращается;
+    /// звуки игры не трогаются.
+    #[test]
+    fn music_ducks_under_a_voice_and_comes_back() {
+        let (tx, rx) = channel();
+        let mut m = Mixer::new(rx);
+        let play = |id, bus, gain, len: usize, looped| Command::Play {
+            id,
+            samples: vec![0.5; len].into(),
+            gain,
+            looped,
+            bus,
+        };
+        tx.send(play(1, Bus::Music, [1.0, 0.0], 8, true)).unwrap();
+        tx.send(play(2, Bus::Sfx, [0.0, 1.0], 8, true)).unwrap();
+        let mut out = vec![0.0f32; 2 * 100];
+        m.fill(&mut out, 2);
+        assert_eq!(out[198..], [0.5, 0.5], "без голоса музыка как есть");
+        // Голос на 0,6 с: к концу музыка на уровне DUCK, звук игры прежний.
+        tx.send(play(3, Bus::Voice, [0.0, 0.0], 28_800, false))
+            .unwrap();
+        let mut out = vec![0.0f32; 2 * 28_800];
+        m.fill(&mut out, 2);
+        assert!(out[2] > 0.49, "уходит плавно, не щелчком: {}", out[2]);
+        let (l, r) = (out[out.len() - 2], out[out.len() - 1]);
+        assert!((l - 0.5 * DUCK).abs() < 1e-3, "{l}");
+        assert_eq!(r, 0.5);
+        // Голос кончился: музыка возвращается.
+        m.fill(&mut out, 2);
+        assert!((out[out.len() - 2] - 0.5).abs() < 1e-3);
     }
 
     #[test]

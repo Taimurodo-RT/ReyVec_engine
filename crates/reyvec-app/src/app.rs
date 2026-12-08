@@ -148,6 +148,7 @@ pub fn run_with(
         replay_reply: None,
         own_actions: std::sync::Arc::default(),
         sound_events: reyvec_frame::EventCursor::default(),
+        voice_seen: 0,
         scene_watcher: None,
         travel: None,
         travel_done: None,
@@ -245,6 +246,8 @@ struct App {
     /// Докуда звук и интерфейс прочитали события игры (Д.6): берёт их из снимка мира
     /// сам, у частиц в графике свой счёт.
     sound_events: reyvec_frame::EventCursor,
+    /// Номер реплики, голос которой уже отправлен звуку (Зв.5).
+    voice_seen: u64,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     /// Идущий переход между уровнями (Пр.2): куда, с какого момента и открыт ли уже
@@ -915,6 +918,21 @@ impl App {
             .flatten();
         self.audio
             .set_music_file(music.as_deref().map(std::path::Path::new));
+        // Голос реплики (Зв.5): новая реплика — её файл от папки проекта, прошлый голос
+        // замолкает; музыку под голосом приглушает сам смеситель.
+        let (voice, file) = self.game_ui.story_voice();
+        if voice != self.voice_seen {
+            self.voice_seen = voice;
+            let file = (!file.is_empty()).then(|| file.to_owned());
+            let current = self
+                .scene_watcher
+                .as_ref()
+                .map(|w| w.path().to_path_buf())
+                .or_else(|| self.config.scene_file.clone());
+            let root = project_root(current.as_deref());
+            let path = file.map(|f| reyvec_files::path_of(root.as_deref(), &f));
+            self.audio.say_file(path.as_deref());
+        }
         let sound_files = renderer.file_sounds();
         // Слушатель (Зв.4): герой, а без героя — середина кадра. Дальние звуки тише.
         let listener = self
@@ -1812,6 +1830,14 @@ fn game_save_path() -> std::path::PathBuf {
     crate::controls::controls_path()
         .with_file_name("saves")
         .join("game.ron")
+}
+
+/// Папка проекта игры: где лежит `project.ron` над сценой `current`; без файла проекта —
+/// папка сцены. От неё считаются пути уровней и голосов реплик.
+fn project_root(current: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    current
+        .and_then(reyvec_files::project::root_of)
+        .or_else(|| current?.parent().map(std::path::Path::to_path_buf))
 }
 
 /// Имя уровня для сохранения (Пр.5): путь файла от папки проекта с прямыми чертами;

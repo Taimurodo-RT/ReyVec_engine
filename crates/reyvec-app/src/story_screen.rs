@@ -41,6 +41,9 @@ pub(crate) struct StoryScreen {
     problem: String,
     /// Кто говорит нынешнюю реплику (МС.4): над кем рисовать пузырь.
     speaker: Option<Speaker>,
+    /// Голос нынешней реплики (Зв.5): номер растёт с каждой новой репликой и с концом
+    /// разговора, файл — путь от папки проекта (пусто — реплика без голоса).
+    voice: (u64, String),
 }
 
 /// Говорящий нынешней реплики: по нему игра ищет предмет сцены для пузыря.
@@ -76,6 +79,12 @@ impl StoryScreen {
         self.speaker.as_ref()
     }
 
+    /// Голос реплики на экране (Зв.5): номер и файл от папки проекта. Номер сменился —
+    /// пора сыграть этот файл (или замолчать, если он пуст).
+    pub(crate) fn voice(&self) -> (u64, &str) {
+        (self.voice.0, &self.voice.1)
+    }
+
     /// Раз в кадр: что сюжет показывает сейчас.
     pub(crate) fn sync(&mut self, host: &SharedStory) {
         self.sync_at(host, Instant::now());
@@ -94,6 +103,9 @@ impl StoryScreen {
             if self.stage.talking() || self.pause {
                 self.stage.end();
             }
+            if !self.voice.1.is_empty() {
+                self.voice = (self.voice.0 + 1, String::new());
+            }
             self.speaker = None;
             self.last = None;
             self.answered = false;
@@ -111,6 +123,10 @@ impl StoryScreen {
                 Some(Screen::Line(shown)) => {
                     self.pause = false;
                     self.stage.show(shown);
+                    let file = shown.settings.voice.clone().unwrap_or_default();
+                    if !(file.is_empty() && self.voice.1.is_empty()) {
+                        self.voice = (self.voice.0 + 1, file);
+                    }
                     let dialog = h.talk.as_ref().map(|t| t.dialog.clone());
                     self.speaker = dialog.map(|dialog| Speaker {
                         owner: h
@@ -267,7 +283,10 @@ impl StoryScreen {
 
     /// Новая игра или загрузка: история разговоров забывается.
     pub(crate) fn clear(&mut self) {
+        // Номер голоса только растёт: игра по его смене замолкает (Зв.5).
+        let voice = self.voice.0 + 1;
         *self = Self::default();
+        self.voice.0 = voice;
     }
 }
 
@@ -334,6 +353,34 @@ mod tests {
             Some(Slot::Text(t)) => t,
             other => panic!("{path}: {other:?}"),
         }
+    }
+
+    /// Зв.5: реплика с голосом даёт новый номер и файл, реплика без голоса и конец
+    /// разговора — новый номер без файла (звук замолкает); без голосов номер стоит.
+    #[test]
+    fn a_voiced_line_asks_for_its_file_once() {
+        let h = host();
+        let mut s = StoryScreen::default();
+        s.sync(&h);
+        assert_eq!(s.voice(), (0, ""), "реплика без голоса ничего не просит");
+        if let Some(Screen::Line(shown)) = &mut lock_story(&h).screen {
+            shown.settings.voice = Some("assets/sounds/voice/kuznec/privet.ogg".into());
+        }
+        s.sync(&h);
+        assert_eq!(s.voice(), (1, "assets/sounds/voice/kuznec/privet.ogg"));
+        s.sync(&h);
+        assert_eq!(s.voice().0, 1, "та же реплика второй раз не играется");
+        // Следующая реплика без голоса: прошлый голос должен замолчать.
+        assert!(s.act(&h, Action::Next));
+        step(&h);
+        s.sync(&h);
+        assert_eq!(s.voice(), (2, ""));
+        s.clear();
+        assert_eq!(
+            s.voice(),
+            (3, ""),
+            "после сброса номер не возвращается назад"
+        );
     }
 
     #[test]

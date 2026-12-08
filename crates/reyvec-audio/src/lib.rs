@@ -73,6 +73,8 @@ pub struct AudioStats {
     pub file_error: Option<String>,
     /// Файл музыки, который игра просит играть (Зв.3); нет — музыка встроенная.
     pub music_file: Option<String>,
+    /// Файл голоса реплики, который сейчас просят (Зв.5).
+    pub voice_file: Option<String>,
 }
 
 /// Громкость музыки, дБ: тише звуков игры.
@@ -102,7 +104,13 @@ pub struct Audio {
     music_id: Option<u64>,
     music_errors: Sender<String>,
     music_failed: Receiver<String>,
+    /// Голос реплики (Зв.5): какой файл просят и номер звучащего голоса у смесителя.
+    voice_file: Option<PathBuf>,
+    voice_id: Option<u64>,
 }
+
+/// За сколько секунд замолкает голос прошлой реплики, когда пришла новая (Зв.5).
+const VOICE_OUT: f32 = 0.08;
 
 /// Прочитанный в фоне файл: путь и отсчёты или причина, почему их нет.
 type Loaded = (PathBuf, Result<Arc<[f32]>, String>);
@@ -110,7 +118,7 @@ type Loaded = (PathBuf, Result<Arc<[f32]>, String>);
 /// Звук из файла: читается, готов или не прочитался.
 enum FileSound {
     /// Читается в фоне; просьбы сыграть (громкость и положение) ждут его.
-    Loading(Vec<[f32; 2]>),
+    Loading(Vec<([f32; 2], Bus)>),
     Ready(Arc<[f32]>),
     /// Не прочитался: об этом сказано один раз, просьбы пропускаются.
     Failed,
@@ -147,6 +155,8 @@ impl Audio {
             music_id: None,
             music_errors,
             music_failed,
+            voice_file: None,
+            voice_id: None,
         };
         match open() {
             Ok((stream, commands, rate, name)) => {
@@ -236,18 +246,39 @@ impl Audio {
     /// В первый раз файл читается в фоне и звучит, как только прочитан; дальше — сразу.
     /// Не прочитался — причина в [`AudioStats::file_error`] и журнале, один раз.
     pub fn play_file(&mut self, path: &Path, decibels: f32, pan: f32) {
+        self.play_file_on(path, mixer::gain(decibels, pan), Bus::Sfx);
+    }
+
+    /// Голос реплики из файла WAV или OGG (Зв.5): звучит на шине «голос», посередине;
+    /// голос прошлой реплики замолкает. Пока голос звучит, смеситель сам делает музыку
+    /// тише. `None` — реплика без голоса или разговор кончился. Тот же файл подряд
+    /// играется заново: каждая просьба — новая реплика.
+    pub fn say_file(&mut self, file: Option<&Path>) {
+        if let (Some(id), Some(commands)) = (self.voice_id.take(), &self.commands) {
+            let _ = commands.send(Command::StopIn {
+                id,
+                samples: (VOICE_OUT * self.rate as f32) as u32,
+            });
+        }
+        self.voice_file = file.map(Path::to_path_buf);
+        self.stats.voice_file = file.map(|f| f.display().to_string());
+        if let Some(file) = file {
+            self.play_file_on(file, mixer::gain(0.0, 0.0), Bus::Voice);
+        }
+    }
+
+    fn play_file_on(&mut self, path: &Path, gain: [f32; 2], bus: Bus) {
         if self.commands.is_none() {
             return;
         }
-        let gain = mixer::gain(decibels, pan);
         match self.files.get_mut(path) {
             Some(FileSound::Ready(samples)) => {
                 let samples = Arc::clone(samples);
-                self.send_file(samples, gain);
+                self.send_file(samples, gain, bus);
             }
             Some(FileSound::Loading(waiting)) => {
                 if waiting.len() < WAITING_MAX {
-                    waiting.push(gain);
+                    waiting.push((gain, bus));
                 } else {
                     self.stats.skipped += 1;
                 }
@@ -262,7 +293,7 @@ impl Audio {
                         let _ = tx.send((file, got));
                     });
                 let state = match spawned {
-                    Ok(_) => FileSound::Loading(vec![gain]),
+                    Ok(_) => FileSound::Loading(vec![(gain, bus)]),
                     Err(e) => {
                         self.file_failed(path, format!("поток чтения звука: {e}"));
                         FileSound::Failed
@@ -280,7 +311,7 @@ impl Audio {
         self.stats.file_error = None;
     }
 
-    fn send_file(&mut self, samples: Arc<[f32]>, gain: [f32; 2]) {
+    fn send_file(&mut self, samples: Arc<[f32]>, gain: [f32; 2], bus: Bus) {
         let Some(commands) = &self.commands else {
             return;
         };
@@ -290,10 +321,13 @@ impl Audio {
             samples,
             gain,
             looped: false,
-            bus: Bus::Sfx,
+            bus,
         });
         if sent.is_ok() {
             self.stats.played += 1;
+            if bus == Bus::Voice {
+                self.voice_id = Some(self.next_id);
+            }
         }
     }
 
@@ -311,8 +345,14 @@ impl Audio {
             };
             match got {
                 Ok(samples) => {
-                    for gain in waiting {
-                        self.send_file(Arc::clone(&samples), gain);
+                    for (gain, bus) in waiting {
+                        // Голос, пока читался, мог стать не нужен: реплику пролистали.
+                        let stale = bus == Bus::Voice
+                            && (self.voice_file.as_deref() != Some(path.as_path())
+                                || self.voice_id.is_some());
+                        if !stale {
+                            self.send_file(Arc::clone(&samples), gain, bus);
+                        }
                     }
                     self.files.insert(path, FileSound::Ready(samples));
                     self.stats.files += 1;

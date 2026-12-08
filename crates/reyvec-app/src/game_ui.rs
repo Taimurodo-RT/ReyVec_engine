@@ -239,6 +239,11 @@ impl GameUi {
         self.talk.speaker()
     }
 
+    /// Голос реплики на экране (Зв.5): номер и файл от папки проекта.
+    pub(crate) fn story_voice(&self) -> (u64, &str) {
+        self.talk.voice()
+    }
+
     /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто, журнал.
     pub(crate) fn story_action(&mut self, action: StoryAction) {
         if action == StoryAction::Journal {
