@@ -17,6 +17,7 @@ use egui::{
 };
 
 use super::code_book::{self, Snippet};
+use super::code_stand;
 use super::luau_brief::{self, StepKind};
 use super::luau_check;
 use super::luau_help;
@@ -132,6 +133,10 @@ pub(crate) struct CodeEditor {
     book_find: String,
     /// Слово справочника, которое вставить у курсора (двойной щелчок).
     book_insert: Option<Snippet>,
+    /// Внизу стенд вместо справочника (ЛК.8).
+    stand_shown: bool,
+    /// Стенд поведения: собирается при первом показе и по «Заново».
+    stand: Option<code_stand::Stand>,
     /// Вид «Кратко» вместо кода (ЛК.6).
     pub(crate) brief: bool,
     /// Блоки «Кратко» и текст, по которому они собраны.
@@ -175,6 +180,8 @@ impl CodeEditor {
             book_insert: None,
             brief: false,
             brief_cache: None,
+            stand_shown: false,
+            stand: None,
             out: Vec::new(),
             disk: Default::default(),
         })
@@ -369,11 +376,7 @@ impl CodeEditor {
             .default_size(190.0)
             .size_range(90.0..=480.0)
             .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
-            .show(ui, |ui| {
-                if let Some(s) = code_book::book(ui, &mut self.book_find) {
-                    self.book_insert = Some(s);
-                }
-            });
+            .show(ui, |ui| self.bottom(ui));
         egui::Panel::right("code-hints")
             .resizable(true)
             .default_size(RIGHT_WIDTH)
@@ -623,6 +626,65 @@ impl CodeEditor {
                 ui.label(RichText::new(format!("    у: {h}")).small().color(TEXT_DIM));
             }
         }
+    }
+
+    /// Низ редактора: справочник (ЛК.5) или стенд (ЛК.8).
+    fn bottom(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            for (stand, text, hint) in [
+                (
+                    false,
+                    "Справочник",
+                    "Что движок даёт скрипту: перетащить в код",
+                ),
+                (
+                    true,
+                    "Стенд",
+                    "Проверить поведение без запуска уровня: время, касание, сигнал",
+                ),
+            ] {
+                if ui
+                    .add(egui::Button::selectable(self.stand_shown == stand, text))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.stand_shown = stand;
+                }
+            }
+            if self.stand_shown && self.dirty() {
+                ui.label(
+                    RichText::new("стенд берёт сохранённый файл: Ctrl+S, потом «Заново»")
+                        .small()
+                        .color(WARN),
+                );
+            }
+        });
+        ui.add_space(GAP_S);
+        if !self.stand_shown {
+            if let Some(s) = code_book::book(ui, &mut self.book_find) {
+                self.book_insert = Some(s);
+            }
+            return;
+        }
+        if self.stand.is_none() {
+            self.stand = Some(self.new_stand());
+        }
+        if let Some(stand) = self.stand.as_mut()
+            && stand.draw(ui)
+        {
+            self.stand = Some(self.new_stand());
+        }
+    }
+
+    /// Стенд для этого файла; предметы для `scene.*` — с первого уровня, где поведение
+    /// стоит.
+    fn new_stand(&self) -> code_stand::Stand {
+        let holder = self.holders.first().and_then(|(scene, names)| {
+            let name = names.first()?.clone();
+            let level = pf::file_name(scene);
+            Some((level, name, code_stand::items_of(scene)))
+        });
+        code_stand::Stand::new(&self.path, holder)
     }
 
     /// «Кратко» (ЛК.6): настройки, сигналы и обработчики карточками, шаги словами.
