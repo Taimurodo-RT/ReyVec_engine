@@ -120,6 +120,53 @@ impl SoundFile {
 /// десятки кадров подряд, файл пишется один раз в конце.
 const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// Как часто перечитывается записка настроек импорта звука (Зв.6): правка в редакторе
+/// слышна в запущенной игре через секунду.
+const NOTE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Настройки импорта звуков (Зв.6): записки `<файл>.rset` рядом с файлами. Хозяин читает
+/// их и называет звуковой службе — сама служба о записках не знает.
+#[derive(Default)]
+pub(crate) struct SoundNotes {
+    /// Когда записку файла смотрели в последний раз.
+    seen: std::collections::HashMap<std::path::PathBuf, std::time::Instant>,
+}
+
+impl SoundNotes {
+    /// Перед тем как играть `file`: его настройки импорта — звуковой службе. Записка
+    /// не читается — об этом в журнале, звук играет как без неё.
+    pub(crate) fn tell(&mut self, audio: &mut reyvec_audio::Audio, file: &std::path::Path) {
+        let now = std::time::Instant::now();
+        if self
+            .seen
+            .get(file)
+            .is_some_and(|t| now.duration_since(*t) < NOTE_EVERY)
+        {
+            return;
+        }
+        self.seen.insert(file.to_owned(), now);
+        audio.set_file_settings(file, file_settings(file));
+    }
+}
+
+/// Настройки импорта файла звука словами службы. Записки нет или она не читается —
+/// умолчания.
+fn file_settings(file: &std::path::Path) -> reyvec_audio::FileSettings {
+    use reyvec_files::import::{ImportSettings, settings_of};
+    match settings_of(file) {
+        Ok(Some(ImportSettings::Sound(s))) => reyvec_audio::FileSettings {
+            volume: s.volume,
+            looped: s.looped,
+            stream: s.stream,
+        },
+        Ok(_) => reyvec_audio::FileSettings::default(),
+        Err(e) => {
+            tracing::warn!("Настройки импорта звука: {e}");
+            reyvec_audio::FileSettings::default()
+        }
+    }
+}
+
 /// Следит за громкостями и пишет их в файл, когда они перестали меняться.
 pub(crate) struct SoundKeeper {
     path: std::path::PathBuf,
@@ -182,6 +229,32 @@ mod tests {
     use super::*;
 
     /// Скрипту разрешены ровно те файлы звука, которые умеет читать служба звука.
+    /// Зв.6: записка `.rset` рядом со звуком становится настройками службы.
+    #[test]
+    fn import_note_becomes_file_settings() {
+        let dir = std::env::temp_dir().join(format!("reyvec-sound-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("wind.ogg");
+        assert_eq!(file_settings(&file), reyvec_audio::FileSettings::default());
+        std::fs::write(
+            dir.join("wind.ogg.rset"),
+            "(format: \"reyvec-import\", version: 1, loop: false, volume: 0.5, stream: true)",
+        )
+        .unwrap();
+        assert_eq!(
+            file_settings(&file),
+            reyvec_audio::FileSettings {
+                volume: 0.5,
+                looped: Some(false),
+                stream: true,
+            }
+        );
+        // Битая записка не мешает играть.
+        std::fs::write(dir.join("wind.ogg.rset"), "(volume: -1)").unwrap();
+        assert_eq!(file_settings(&file), reyvec_audio::FileSettings::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn script_sound_files_are_the_ones_audio_reads() {
         assert_eq!(

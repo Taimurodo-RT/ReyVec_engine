@@ -150,6 +150,7 @@ pub fn run_with(
         own_actions: std::sync::Arc::default(),
         sound_events: reyvec_frame::EventCursor::default(),
         voice_seen: 0,
+        sound_notes: crate::sound::SoundNotes::default(),
         scene_watcher: None,
         travel: None,
         travel_done: None,
@@ -251,6 +252,8 @@ struct App {
     sound_events: reyvec_frame::EventCursor,
     /// Номер реплики, голос которой уже отправлен звуку (Зв.5).
     voice_seen: u64,
+    /// Настройки импорта звуков (Зв.6): записки `.rset` рядом с файлами.
+    sound_notes: crate::sound::SoundNotes,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     /// Идущий переход между уровнями (Пр.2): куда, с какого момента и открыт ли уже
@@ -922,6 +925,9 @@ impl App {
         let music = (renderer.scene() == DemoScene::File)
             .then(|| self.game.flat.scene().music.clone())
             .flatten();
+        if let Some(file) = music.as_deref().map(std::path::Path::new) {
+            self.sound_notes.tell(&mut self.audio, file);
+        }
         self.audio
             .set_music_file(music.as_deref().map(std::path::Path::new));
         // Голос реплики (Зв.5): новая реплика — её файл от папки проекта, прошлый голос
@@ -937,6 +943,9 @@ impl App {
                 .or_else(|| self.config.scene_file.clone());
             let root = project_root(current.as_deref());
             let path = file.map(|f| reyvec_files::path_of(root.as_deref(), &f));
+            if let Some(path) = &path {
+                self.sound_notes.tell(&mut self.audio, path);
+            }
             self.audio.say_file(path.as_deref());
         }
         self.game_ui.set_voice_playing(self.audio.voice_playing());
@@ -974,8 +983,9 @@ impl App {
                 ) {
                     let pan = crate::sound::pan_for(at[0], camera.center.x, camera.zoom, aspect);
                     let decibels = crate::sound::file_decibels(power) + far;
-                    self.audio
-                        .play_file(std::path::Path::new(path), decibels, pan);
+                    let path = std::path::Path::new(path);
+                    self.sound_notes.tell(&mut self.audio, path);
+                    self.audio.play_file(path, decibels, pan);
                 }
                 continue;
             }
