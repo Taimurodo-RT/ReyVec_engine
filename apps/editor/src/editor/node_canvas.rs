@@ -142,41 +142,165 @@ pub(crate) fn sandwich(default: NodeLayout) -> NodeLayout {
     }
 }
 
-/// Рамка карточки. `mark` — подсветка (узел выбран извне или в нём ошибка).
+/// Рамка карточки обычным стилем. `mark` — подсветка (узел выбран извне или в нём ошибка).
 pub(crate) fn node_frame(default: Frame, mark: Option<Color32>) -> Frame {
-    default
-        .fill(CARD)
-        .stroke(mark.map_or(Stroke::new(1.0, BORDER_STRONG), |c| Stroke::new(2.0, c)))
-        .corner_radius(CornerRadius::same(ROUND))
-        .inner_margin(Margin::symmetric(10, 8))
-        .shadow(Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
-        })
+    Look::default().node_frame(default, Base::Action, mark)
 }
 
-/// Шапка карточки цветом группы: заливает верх карточки до краёв.
+/// Шапка карточки цветом группы обычным стилем: заливает верх карточки до краёв.
 pub(crate) fn header_frame(default: Frame, color: Color32) -> Frame {
-    default
-        .fill(color.gamma_multiply(0.30))
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius {
-            nw: ROUND,
-            ne: ROUND,
-            sw: 0,
-            se: 0,
-        })
-        .inner_margin(Margin::symmetric(10, 7))
-        // Карточка с отступом 10×8: шапка выходит на него, чтобы лечь до краёв.
-        .outer_margin(Margin {
-            left: -10,
-            right: -10,
-            top: -8,
-            bottom: 2,
-        })
-        .shadow(Shadow::NONE)
+    Look::default().header_frame(default, Base::Action, color)
+}
+
+/// Основа узла (доска «Виды узлов» на листе дизайна): какие части у карточки есть.
+/// Конкретный узел («Открыть дверь», «Реплика») берёт одну основу и цвет своей группы,
+/// а стиль ([`Look`]) задаётся для основы — одна правка меняет все узлы этого вида.
+/// Группа-рамка и точка перегиба — не карточки, у них своей основы нет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Base {
+    /// Начало цепочки: только выходы.
+    Event,
+    /// Делает что-то в мире: вход и выход порядка, настройки.
+    Action,
+    /// Выбирает путь: один вход, несколько выходов.
+    Branch,
+    /// Значение без шапки и без порядка: переменная или вычисление, «пилюля».
+    Value,
+    /// Реплика: текст во всю ширину (раскладка [`sandwich`]).
+    Line,
+    /// Выбор игрока: у каждого варианта свой выход.
+    Choice,
+    /// Свёрнутая группа узлов или свой узел из скрипта.
+    Subgraph,
+}
+
+impl Base {
+    /// Есть ли у карточки цветная шапка со значком.
+    pub(crate) fn has_header(self) -> bool {
+        self != Base::Value
+    }
+
+    /// Раскладка карточки этой основы.
+    pub(crate) fn layout(self, default: NodeLayout) -> NodeLayout {
+        if self == Base::Line {
+            sandwich(default)
+        } else {
+            default
+        }
+    }
+}
+
+/// Как цвет группы показан в шапке.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum HeaderLook {
+    /// Шапка залита цветом группы (приглушённым).
+    #[default]
+    Fill,
+    /// Шапка цвета карточки, сверху полоса цвета группы ([`Look::paint_over`]).
+    Strip,
+    /// Цвет только у квадратика со значком.
+    Badge,
+}
+
+/// Стиль карточек: скругление, вид шапки, сила заливки. Пока один на весь холст;
+/// дальше — из файла темы, по основам ([`Base`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Look {
+    /// Скругление углов карточки.
+    pub(crate) radius: u8,
+    /// Как цвет группы показан в шапке.
+    pub(crate) header: HeaderLook,
+    /// Сила заливки шапки при [`HeaderLook::Fill`], 0…1.
+    pub(crate) tint: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            radius: ROUND,
+            header: HeaderLook::Fill,
+            tint: 0.30,
+        }
+    }
+}
+
+/// Толщина полосы сверху при [`HeaderLook::Strip`].
+const STRIP: f32 = 3.0;
+
+impl Look {
+    /// Рамка карточки основы `base`. `mark` — подсветка (узел выбран извне или в нём
+    /// ошибка). У значения — «пилюля»: углы скруглены до половины высоты.
+    pub(crate) fn node_frame(&self, default: Frame, base: Base, mark: Option<Color32>) -> Frame {
+        let radius = if base == Base::Value {
+            u8::MAX
+        } else {
+            self.radius
+        };
+        default
+            .fill(CARD)
+            .stroke(mark.map_or(Stroke::new(1.0, BORDER_STRONG), |c| Stroke::new(2.0, c)))
+            .corner_radius(CornerRadius::same(radius))
+            .inner_margin(Margin::symmetric(10, 8))
+            .shadow(Shadow {
+                offset: [0, 6],
+                blur: 18,
+                spread: 0,
+                color: Color32::from_black_alpha(110),
+            })
+    }
+
+    /// Шапка карточки цветом группы `color`; выходит на отступы карточки, чтобы лечь до
+    /// краёв. У основы без шапки — прозрачная полоска с названием.
+    pub(crate) fn header_frame(&self, default: Frame, base: Base, color: Color32) -> Frame {
+        let fill = match (base.has_header(), self.header) {
+            (true, HeaderLook::Fill) => color.gamma_multiply(self.tint),
+            _ => Color32::TRANSPARENT,
+        };
+        default
+            .fill(fill)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius {
+                nw: self.radius,
+                ne: self.radius,
+                sw: 0,
+                se: 0,
+            })
+            .inner_margin(Margin::symmetric(10, 7))
+            // Карточка с отступом 10×8: шапка выходит на него, чтобы лечь до краёв.
+            .outer_margin(Margin {
+                left: -10,
+                right: -10,
+                top: -8,
+                bottom: 2,
+            })
+            .shadow(Shadow::NONE)
+    }
+
+    /// Дорисовать поверх готовой карточки то, что рамкой egui не нарисовать: полосу
+    /// цвета группы сверху при [`HeaderLook::Strip`]. Вызывать из
+    /// `SnarlViewer::final_node_rect` с прямоугольником карточки.
+    pub(crate) fn paint_over(
+        &self,
+        painter: &egui::Painter,
+        base: Base,
+        node: Rect,
+        color: Color32,
+    ) {
+        if self.header != HeaderLook::Strip || !base.has_header() {
+            return;
+        }
+        let strip = Rect::from_min_max(node.min, egui::pos2(node.max.x, node.min.y + STRIP));
+        painter.rect_filled(
+            strip,
+            CornerRadius {
+                nw: self.radius,
+                ne: self.radius,
+                sw: 0,
+                se: 0,
+            },
+            color,
+        );
+    }
 }
 
 /// Содержимое шапки: значок Lucide `icon` на квадратике цвета группы и название.
@@ -233,6 +357,123 @@ pub(crate) fn menu_item(ui: &mut Ui, icon: &str, text: &str) -> egui::Response {
     let c = egui::pos2(resp.rect.left() + 10.0, resp.rect.center().y);
     icons::paint(ui.painter(), c, icon, TEXT_DIM);
     resp
+}
+
+/// Сколько настроек узла помещается прямо в карточку; больше — свёрнутая панель внизу.
+pub(crate) const INLINE_SETTINGS: usize = 2;
+
+/// Что показали в настройках узла.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SettingsShown {
+    /// Поля настроек нарисованы (в карточке или в раскрытой панели).
+    pub(crate) open: bool,
+    /// Полоса «Настройки · N», если настроек много.
+    pub(crate) bar: Option<Rect>,
+}
+
+/// Настройки узла внизу карточки (вызывать из `SnarlViewer::show_footer`). Одна-две
+/// настройки (`count` ≤ [`INLINE_SETTINGS`]) — поля прямо в карточке. Больше — полоса
+/// «Настройки · N», по умолчанию свёрнутая; в свёрнутой видны фишки `changed` (что
+/// изменено), щелчок раскрывает. `error` — в настройке ошибка: панель раскрыта сама.
+/// `body` рисует поля, обычно строками [`setting_row`]. `id` — свой у каждого узла.
+pub(crate) fn settings(
+    ui: &mut Ui,
+    id: egui::Id,
+    count: usize,
+    changed: &[&str],
+    error: bool,
+    body: impl FnOnce(&mut Ui),
+) -> SettingsShown {
+    if count == 0 {
+        return SettingsShown::default();
+    }
+    if count <= INLINE_SETTINGS {
+        body(ui);
+        return SettingsShown {
+            open: true,
+            bar: None,
+        };
+    }
+    let stored = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let open = stored || error;
+    let bar = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+            let icon = if open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            };
+            icons::paint_sized(ui.painter(), r.center(), 14.0, icon, MUTED);
+            ui.label(
+                RichText::new(format!("Настройки · {count}"))
+                    .size(12.5)
+                    .color(TEXT_DIM),
+            );
+            if !open {
+                const SHOWN: usize = 2;
+                for c in changed.iter().take(SHOWN) {
+                    small_chip(ui, c);
+                }
+                if changed.len() > SHOWN {
+                    small_chip(ui, &format!("+{}", changed.len() - SHOWN));
+                }
+            }
+        })
+        .response
+        .rect;
+    let click = ui.interact(bar, id.with("полоса"), egui::Sense::click());
+    if click.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if click.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !stored));
+    }
+    if open {
+        ui.add_space(4.0);
+        body(ui);
+    }
+    SettingsShown {
+        open,
+        bar: Some(bar),
+    }
+}
+
+/// Маленькая фишка значения на свёрнутой полосе настроек.
+fn small_chip(ui: &mut Ui, text: &str) {
+    Frame::new()
+        .fill(HOVER)
+        .corner_radius(5)
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(11.5).color(TEXT));
+        });
+}
+
+/// Строка настройки: подпись и поле. `changed` — значение отличается от обычного:
+/// поле обведено цветом акцента, как на листе дизайна.
+pub(crate) fn setting_row(
+    ui: &mut Ui,
+    label: &str,
+    changed: bool,
+    field: impl FnOnce(&mut Ui) -> egui::Response,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).size(12.5).color(MUTED));
+        ui.add_space(6.0);
+        let r = field(ui);
+        if changed {
+            ui.painter().rect_stroke(
+                r.rect.expand(1.0),
+                CornerRadius::same(6),
+                Stroke::new(1.0, ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        r
+    })
+    .inner
 }
 
 /// Шрифт заголовков редактора (`TextStyle::Heading`) нужного размера.
@@ -620,5 +861,117 @@ mod tests {
         }
         assert_ne!(pin(PinKind::Flow).shape, pin(PinKind::Bool).shape);
         assert_ne!(pin(PinKind::Thing).shape, pin(PinKind::Bool).shape);
+    }
+
+    /// Один проход настроек узла с событиями мыши; `ran` — нарисованы ли поля.
+    fn settings_pass(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        count: usize,
+        error: bool,
+        ran: &mut bool,
+    ) -> SettingsShown {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let mut shown = SettingsShown::default();
+        *ran = false;
+        let mut out = ctx.run_ui(input, |ui| {
+            let id = egui::Id::unique("узел проба");
+            shown = settings(
+                ui,
+                id,
+                count,
+                &["2 с", "скрип", "плавно"],
+                error,
+                |ui| {
+                    *ran = true;
+                    setting_row(ui, "за", true, |ui| ui.label("2 с"));
+                },
+            );
+        });
+        out.textures_delta.clear();
+        shown
+    }
+
+    /// Мало настроек — поля прямо в карточке; много — свёрнутая полоса, щелчок
+    /// раскрывает и снова сворачивает; ошибка раскрывает сама.
+    #[test]
+    fn settings_fold_when_many() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        let mut ran = false;
+
+        let few = settings_pass(&ctx, vec![], INLINE_SETTINGS, false, &mut ran);
+        assert!(ran && few.open && few.bar.is_none());
+
+        let many = settings_pass(&ctx, vec![], 6, false, &mut ran);
+        assert!(!ran && !many.open, "много настроек — свёрнуто");
+        let bar = many.bar.expect("полоса «Настройки»");
+
+        // Щелчок по середине полосы, какой она нарисована сейчас (у свёрнутой есть фишки,
+        // у раскрытой нет — ширина разная).
+        let click = |ctx: &egui::Context, bar: Rect, ran: &mut bool| {
+            let at = bar.center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            settings_pass(
+                ctx,
+                vec![egui::Event::PointerMoved(at), press(true)],
+                6,
+                false,
+                ran,
+            );
+            settings_pass(ctx, vec![press(false)], 6, false, ran);
+            settings_pass(ctx, vec![], 6, false, ran)
+        };
+        let opened = click(&ctx, bar, &mut ran);
+        assert!(ran && opened.open, "щелчок раскрывает");
+        let closed = click(&ctx, opened.bar.unwrap(), &mut ran);
+        assert!(!ran && !closed.open, "второй щелчок сворачивает");
+
+        let broken = settings_pass(&ctx, vec![], 6, true, &mut ran);
+        assert!(ran && broken.open, "ошибка раскрывает сама");
+        assert!(
+            settings_pass(&ctx, vec![], 0, false, &mut ran)
+                .bar
+                .is_none()
+                && !ran
+        );
+    }
+
+    /// Стиль: у значения — «пилюля» без заливки шапки, у полосы и значка шапка не залита.
+    #[test]
+    fn look_follows_the_base() {
+        let look = Look::default();
+        let pill = look.node_frame(Frame::new(), Base::Value, None);
+        assert_eq!(pill.corner_radius, CornerRadius::same(u8::MAX));
+        let red = Color32::from_rgb(200, 60, 60);
+        assert_ne!(
+            look.header_frame(Frame::new(), Base::Action, red).fill,
+            Color32::TRANSPARENT
+        );
+        assert_eq!(
+            look.header_frame(Frame::new(), Base::Value, red).fill,
+            Color32::TRANSPARENT
+        );
+        for header in [HeaderLook::Strip, HeaderLook::Badge] {
+            let l = Look { header, ..look };
+            assert_eq!(
+                l.header_frame(Frame::new(), Base::Action, red).fill,
+                Color32::TRANSPARENT
+            );
+        }
+        assert_eq!(
+            Base::Line.layout(style().node_layout.unwrap()).kind,
+            NodeLayoutKind::Sandwich
+        );
+        assert!(!Base::Value.has_header() && Base::Event.has_header());
     }
 }
