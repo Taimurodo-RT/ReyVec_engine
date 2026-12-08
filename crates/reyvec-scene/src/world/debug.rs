@@ -23,6 +23,23 @@ pub struct SceneDebug {
     pub lines: DebugLines<Line2>,
     /// Над деталью логики: где и что написать — имя и состояние.
     pub labels: Vec<([f32; 2], String)>,
+    /// Номер шага логики в момент показа: по нему считается «N с назад».
+    pub step: u64,
+    /// Журнал игры (ЛК.7): последние сигналы, от старых к новым (не больше 64).
+    pub signals: Vec<SignalNote>,
+}
+
+/// Строка журнала игры: кто, на каком шаге и какой сигнал подал, и какие провода этот
+/// сигнал слушают.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignalNote {
+    pub step: u64,
+    /// Имя предмета; пустое, если предмет без имени или его уже нет.
+    pub who: String,
+    pub signal: Signal,
+    /// Провода предмета на этот сигнал: имя цели и действие. Цель по метке пишется
+    /// как `#метка`. Собирается по проводам, какие у предмета есть сейчас.
+    pub wires: Vec<(String, crate::WireAction)>,
 }
 
 fn rect(out: &mut Vec<Line2>, a: Aabb, kind: DebugKind) {
@@ -185,6 +202,52 @@ impl SceneWorld {
                 }
             }
         }
-        SceneDebug { lines, labels }
+        let signals = self.signal_notes();
+        SceneDebug {
+            lines,
+            labels,
+            step,
+            signals,
+        }
+    }
+
+    /// Журнал игры (ЛК.7): последние сигналы с проводами, которые их слушают.
+    pub fn signal_notes(&mut self) -> Vec<SignalNote> {
+        let recent: Vec<(u64, Entity, Signal)> = self
+            .world
+            .resource::<Logic>()
+            .recent
+            .iter()
+            .copied()
+            .collect();
+        recent
+            .into_iter()
+            .map(|(step, e, signal)| {
+                let who = self
+                    .world
+                    .get::<Name>(e)
+                    .map_or(String::new(), |n| n.as_str().to_owned());
+                let wires = self.world.get::<Sender>(e).map_or(Vec::new(), |s| {
+                    s.wires
+                        .iter()
+                        .filter(|w| w.on == signal)
+                        .map(|w| {
+                            let to = match (&w.to, &w.tag) {
+                                (Some(to), _) => to.clone(),
+                                (None, Some(tag)) => format!("#{tag}"),
+                                (None, None) => String::new(),
+                            };
+                            (to, w.action)
+                        })
+                        .collect()
+                });
+                SignalNote {
+                    step,
+                    who,
+                    signal,
+                    wires,
+                }
+            })
+            .collect()
     }
 }

@@ -1865,6 +1865,18 @@ fn debug_view_shows_hero_plate_wires_and_states() {
     let v = w.debug_view();
     assert!(v.lines.count(DebugKind::WireLive) > 0);
     assert!(v.labels.iter().any(|(_, s)| s == "плита: нажата"));
+    // Журнал игры (ЛК.7): сигнал плиты и провод, который он дёрнул.
+    let note = v
+        .signals
+        .iter()
+        .find(|n| n.who == "плита")
+        .unwrap_or_else(|| panic!("{:?}", v.signals));
+    assert!(note.step <= v.step && v.step > 0);
+    assert!(
+        note.wires.iter().any(|(to, _)| to == "дверь"),
+        "{:?}",
+        note.wires
+    );
     assert!(
         v.labels.iter().any(|(_, s)| s == "дверь: открывается"),
         "{:?}",
