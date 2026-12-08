@@ -205,8 +205,8 @@ impl Solid {
 }
 
 /// Персонаж игрока (6.1): настройки, состояние и место появления; удар (6.5).
-/// Команда консоли разработчика для мира сцены (6.11).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Команда консоли разработчика для мира сцены (6.11). Попадает и в запись игры (Дт.2).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DebugCommand {
     /// Поставить героя в точку сцены.
     Teleport([f64; 2]),

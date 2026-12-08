@@ -82,12 +82,17 @@ pub fn fingerprint(file: &SceneFile, steps: u64) -> Result<u64, String> {
         world.set_pointer(pointer);
         world.update_at(step as f64 / 60.0);
     }
-    // Сюжет не входит: его формат меняют чаще всего, а повтор мира он не проверяет
-    // (сюжет идёт от тех же событий мира). Номер версии сохранения — тоже нет.
+    Ok(world_fingerprint(&mut world))
+}
+
+/// Отпечаток мира как есть: FNV-1a текста сохранения. Сюжет не входит: его формат меняют
+/// чаще всего, а повтор мира он не проверяет (сюжет идёт от тех же событий мира). Номер
+/// версии сохранения — тоже нет.
+pub fn world_fingerprint(world: &mut SceneWorld) -> u64 {
     let mut state = world.save();
     state.story = None;
     state.version = 0;
-    Ok(fnv1a(state.to_text().as_bytes()))
+    fnv1a(state.to_text().as_bytes())
 }
 
 /// Отпечаток сцены из файла `name` в папке `dir`.

@@ -49,6 +49,8 @@ pub(crate) enum Command {
     Physics(Option<bool>),
     /// События игры в журнал.
     Events(Option<bool>),
+    /// Записать игру с открытия сцены в файл (Дт.2).
+    Record,
 }
 
 /// Что выполнить окну: команда для логики сцены.
@@ -92,6 +94,10 @@ const HELP: &[(&str, &str)] = &[
     ),
     ("сигналы", "последние сигналы предметов (signals)"),
     ("события [вкл|выкл]", "события игры в журнал (events)"),
+    (
+        "запись",
+        "игра с открытия сцены — в файл settings/replays (record); проверка: run.bat --replay файл",
+    ),
     ("очистить", "очистить журнал (clear)"),
 ];
 
@@ -169,6 +175,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "события" | "events" => Ok(Command::Events(toggle(&args)?)),
         "физика" | "physics" => Ok(Command::Physics(toggle(&args)?)),
         "сигналы" | "signals" => none(&args, Command::World(DebugCommand::Signals)),
+        "запись" | "record" => none(&args, Command::Record),
         _ => Err(format!("нет команды «{name}». Список — «помощь»")),
     }
 }
@@ -280,6 +287,8 @@ pub(crate) struct Console {
     orders: Vec<Order>,
     /// «физика»: включить, выключить или переключить показ (забирает окно).
     physics: Option<Option<bool>>,
+    /// Набрана «запись»: окно пишет запись игры в файл.
+    record: bool,
 }
 
 /// Что консоли нужно в кадре: камера, герой и твёрдое для рамок.
@@ -303,6 +312,7 @@ impl Console {
             events: false,
             orders: Vec::new(),
             physics: None,
+            record: false,
         };
         c.print(
             Kind::Info,
@@ -330,6 +340,11 @@ impl Console {
     /// «физика» с прошлого вызова: `Some(None)` — переключить.
     pub(crate) fn take_physics(&mut self) -> Option<Option<bool>> {
         self.physics.take()
+    }
+
+    /// Набрана ли «запись» с прошлого вызова.
+    pub(crate) fn take_record(&mut self) -> bool {
+        std::mem::take(&mut self.record)
     }
 
     /// Команды для логики сцены, набранные с прошлого вызова.
@@ -411,6 +426,7 @@ impl Console {
                 self.say(text);
             }
             Command::Physics(on) => self.physics = Some(on),
+            Command::Record => self.record = true,
             Command::Events(on) => {
                 self.events = on.unwrap_or(!self.events);
                 let text = if self.events {
@@ -598,6 +614,8 @@ mod tests {
         assert_eq!(parse("медленно 1"), Ok(Command::Slow(1.0)));
         assert_eq!(parse("столкновения"), Ok(Command::Colliders(None)));
         assert_eq!(parse("физика вкл"), Ok(Command::Physics(Some(true))));
+        assert_eq!(parse("запись"), Ok(Command::Record));
+        assert!(parse("запись лишнее").is_err());
         assert_eq!(parse("сигналы"), Ok(Command::World(DebugCommand::Signals)));
         assert_eq!(parse("вначало"), Ok(Command::World(DebugCommand::Respawn)));
         assert_eq!(parse("где"), Ok(Command::World(DebugCommand::Where)));

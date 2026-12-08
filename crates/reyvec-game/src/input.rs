@@ -124,8 +124,10 @@ impl InputShared {
     }
 }
 
-/// Ввод одного шага логики.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Ввод одного шага логики. Пишется в файл записи игры (Дт.2) без [`Self::stamp`]:
+/// время нажатия по часам на мир не влияет.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct InputFrame {
     held: u32,
     pressed: u32,
@@ -135,6 +137,7 @@ pub struct InputFrame {
     aim: Option<[f64; 2]>,
     /// Когда было последнее нажатие, взятое в этот шаг (0 — нажатий не было): по нему
     /// кадр узнаёт, сколько прошло от нажатия до ответа на экране.
+    #[serde(skip)]
     stamp: u64,
     /// Свои действия игры (9.13в): зажатые и нажатые с прошлого шага, биты по номеру.
     game_held: u32,
@@ -142,6 +145,12 @@ pub struct InputFrame {
 }
 
 impl InputFrame {
+    /// Тот же ввод без отметки времени нажатия (для записи игры, Дт.2).
+    pub fn without_stamp(mut self) -> Self {
+        self.stamp = 0;
+        self
+    }
+
     /// Ввод, где зажаты `held`, а с прошлого шага нажаты `pressed` (для проверок).
     pub fn new(held: &[Action], pressed: &[Action]) -> Self {
         let bits = |a: &[Action]| a.iter().fold(0, |b, x| b | bit(*x));

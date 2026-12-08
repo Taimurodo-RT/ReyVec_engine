@@ -48,6 +48,8 @@ enum Command {
     /// Загрузить мир из файла (9.12): путь, имя файла сцены, которой он должен быть,
     /// куда ответить.
     Load(std::path::PathBuf, String, Sender<Result<String, String>>),
+    /// Записать игру с открытия сцены в файл (Дт.2): путь, имя файла сцены, куда ответить.
+    Replay(std::path::PathBuf, String, Sender<Result<String, String>>),
 }
 
 /// Самое медленное и самое быстрое время из консоли.
@@ -278,6 +280,23 @@ impl SceneLogic {
         rx
     }
 
+    /// Записать игру с открытия сцены в файл `path` (Дт.2, [`crate::replay`]). Ответ
+    /// придёт в возвращённый приёмник.
+    pub fn save_replay(
+        &self,
+        path: &std::path::Path,
+        scene: &str,
+    ) -> Receiver<Result<String, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = self
+            .commands
+            .send(Command::Replay(path.to_path_buf(), scene.to_owned(), tx));
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+        rx
+    }
+
     /// Ответы на команды консоли, пришедшие с прошлого вызова.
     pub fn take_replies(&self) -> Vec<Result<String, String>> {
         self.replies.try_iter().collect()
@@ -392,6 +411,8 @@ fn run(
     let mut next = Instant::now() + STEP;
     let mut average_us = 0.0f64;
     let mut input = InputReader::default();
+    // Запись игры (Дт.2): с открытия сцены, шаг за шагом.
+    let mut recorder = crate::replay::Recorder::new(start);
     // Последний шаг, сигналы которого уже в журнале (отладочный показ).
     let mut logged = 0u64;
     while !shared.stop.load(Ordering::Relaxed) {
@@ -415,12 +436,22 @@ fn run(
                     world = *new;
                     world.continue_from(start + step_index as f64 * step);
                     match keep {
-                        Keep::Bodies => world.set_heroes(&heroes),
-                        Keep::Carry => world.set_carry(&carry),
-                        Keep::Nothing => {}
+                        Keep::Bodies => {
+                            world.set_heroes(&heroes);
+                            recorder.break_off("файл сцены поменялся во время игры");
+                        }
+                        Keep::Carry => {
+                            world.set_carry(&carry);
+                            recorder.break_off("переход на другой уровень");
+                        }
+                        Keep::Nothing => {
+                            recorder =
+                                crate::replay::Recorder::new(start + step_index as f64 * step);
+                        }
                     }
                 }
                 Command::Debug(c) => {
+                    recorder.debug(c);
                     let _ = replies.send(world.debug(&c));
                     changed = true;
                 }
@@ -428,8 +459,15 @@ fn run(
                     let _ = reply.send(save_to(&mut world, &path, &scene));
                 }
                 Command::Load(path, scene, reply) => {
-                    let _ = reply.send(load_from(&mut world, &path, &scene));
+                    let loaded = load_from(&mut world, &path, &scene);
+                    if loaded.is_ok() {
+                        recorder.break_off("загрузка сохранения");
+                    }
+                    let _ = reply.send(loaded);
                     changed = true;
+                }
+                Command::Replay(path, scene, reply) => {
+                    let _ = reply.send(replay_to(&recorder, &mut world, &path, &scene));
                 }
             }
         }
@@ -477,11 +515,13 @@ fn run(
             continue;
         }
         let started = Instant::now();
-        world.set_input(input.read(&shared.input));
+        let frame = input.read(&shared.input);
+        world.set_input(frame);
         {
             // Взрыв срабатывает один раз: забираем его, место и кнопка остаются.
             let mut p = shared.pointer.lock().expect("мышь");
             world.set_pointer(*p);
+            recorder.step(frame, *p);
             p.blast = false;
         }
         if let Some(ms) = input.latency_ms() {
@@ -553,6 +593,27 @@ fn save_to(world: &mut SceneWorld, path: &std::path::Path, scene: &str) -> Resul
     std::fs::write(path, state.to_text())
         .map_err(|e| format!("не записать {}: {e}", path.display()))?;
     Ok(format!("сохранено: {}", path.display()))
+}
+
+/// Пишет запись игры в файл (Дт.2).
+fn replay_to(
+    recorder: &crate::replay::Recorder,
+    world: &mut SceneWorld,
+    path: &std::path::Path,
+    scene: &str,
+) -> Result<String, String> {
+    let file = recorder.finish(scene, world)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("не создать {}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, file.to_text())
+        .map_err(|e| format!("не записать {}: {e}", path.display()))?;
+    Ok(format!(
+        "запись: {} шагов ({:.0} с) — {}",
+        file.steps,
+        file.steps as f64 * STEP.as_secs_f64(),
+        path.display()
+    ))
 }
 
 /// Читает сохранение из файла и кладёт поверх мира.

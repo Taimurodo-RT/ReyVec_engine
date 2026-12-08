@@ -17,6 +17,7 @@ pub use reyvec_files::project::{Project, SceneKind};
 pub use reyvec_scene::WorldFile;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
+pub use reyvec_scene::replay;
 mod gamepad;
 mod lab;
 pub use lab::Lab;
