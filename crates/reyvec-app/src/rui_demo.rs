@@ -2502,6 +2502,7 @@ mod tests {
             text("story.say.name", "Кузнец"),
             text("story.say.color", "#E07A5F"),
             text("story.say.text", "Что тебе нужно?"),
+            text("story.say.shown", "Что тебе нужно?"),
             ("story.say.waiting".to_owned(), Slot::Flag(true)),
             ("story.skip".to_owned(), Slot::Flag(false)),
             ("story.auto".to_owned(), Slot::Flag(false)),
