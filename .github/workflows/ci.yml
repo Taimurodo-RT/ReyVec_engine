@@ -183,6 +183,8 @@ jobs:
         run: |
           cargo build -p reyvec-sandbox
           xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-sandbox --list-gpus
+          # Видео (Вд.1) без окна: сведения, скорость распаковки, кадр в PNG.
+          ./target/debug/reyvec-sandbox --video assets/video/proba-1080.webm
           xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-sandbox --validation --seconds 7
           # Сцена «слои»: проходы слоёв с прямоугольниками и вложенным слоем.
           xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/reyvec-sandbox --validation --scene layers --seconds 3

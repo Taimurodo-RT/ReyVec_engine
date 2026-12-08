@@ -18,6 +18,8 @@ pub use reyvec_scene::WorldFile;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;
+/// Ролики AV1 (Вд.1): открыть, распаковать, перемотать.
+pub use reyvec_video as video;
 mod gamepad;
 mod lab;
 pub use lab::Lab;

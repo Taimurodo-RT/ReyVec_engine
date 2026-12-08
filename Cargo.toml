@@ -34,6 +34,7 @@ reyvec-story = { path = "crates/reyvec-story" }
 reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }
 reyvec-terrain = { path = "crates/reyvec-terrain" }
+reyvec-video = { path = "crates/reyvec-video" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
 glam = "0.30"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.
@@ -98,6 +99,12 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package."*"]
 # Зависимости собираем с оптимизацией даже в отладке: так движок не тормозит при разработке.
 opt-level = 2
+
+[profile.dev.package.rav1d]
+# Распаковка видео (Вд.1): с проверками отладки rav1d на каждом обращении к памяти
+# сверяет, не пересекаются ли куски кадра, — и 1080p распаковывает минуту на кадр.
+debug-assertions = false
+overflow-checks = false
 
 [profile.release]
 debug = "line-tables-only"

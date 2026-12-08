@@ -24,6 +24,7 @@ reyvec-sdf.workspace = true
 reyvec-space.workspace = true
 reyvec-text.workspace = true
 reyvec-ui.workspace = true
+reyvec-video.workspace = true
 reyvec-vector.workspace = true
 glam.workspace = true
 ron.workspace = true
