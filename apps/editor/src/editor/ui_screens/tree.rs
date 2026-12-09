@@ -70,7 +70,8 @@ pub(super) fn tree(
     view: TreeView<'_>,
     s: &UiScreen,
 ) {
-    let depth = path.len() - 1;
+    // Блоки лежат на холсте: первый уровень сдвинут под строкой «Холст».
+    let depth = path.len();
     let has_children = !el.children.is_empty();
     let closed = view.closed.contains(path.as_slice());
     let selected =
@@ -309,6 +310,80 @@ pub(super) fn tree(
             );
             path.pop();
         }
+    }
+}
+
+/// Строка «Холст» над деревом: корень экрана (путь `[]`). Щелчок — свойства холста
+/// справа; брошенный сюда блок ложится в конец экрана.
+pub(super) fn canvas_row(
+    ui: &mut Ui,
+    root: &Element,
+    size: Option<[f32; 2]>,
+    selected: &mut Option<Vec<usize>>,
+    also: &mut Vec<Vec<usize>>,
+    ops: &mut Vec<Op>,
+) {
+    let name = format!("Холст «{}»", root.type_name);
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let on = selected.as_deref() == Some(&[][..]);
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, RADIUS_S, SELECT_BG);
+    } else if r.hovered() {
+        p.rect_filled(rect, RADIUS_S, HOVER);
+    }
+    // Значок: рамка пунктиром — граница окна игры.
+    let c = pos2(rect.left() + GAP_S + INDENT * 0.5, rect.center().y);
+    let icon = Rect::from_center_size(c, vec2(12.0, 9.0));
+    let color = if on { ACCENT } else { TEXT_DIM };
+    for (a, b) in [
+        (icon.left_top(), icon.right_top()),
+        (icon.right_top(), icon.right_bottom()),
+        (icon.right_bottom(), icon.left_bottom()),
+        (icon.left_bottom(), icon.left_top()),
+    ] {
+        p.extend(egui::Shape::dashed_line(
+            &[a, b],
+            Stroke::new(1.2, color),
+            2.5,
+            1.5,
+        ));
+    }
+    let size_text = size.map_or("по окну".to_owned(), |[w, h]| {
+        format!("{w:.0}×{h:.0}")
+    });
+    let right = p.text(
+        pos2(rect.right() - GAP_S, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        &size_text,
+        egui::FontId::proportional(FONT_SMALL),
+        MUTED,
+    );
+    p.with_clip_rect(Rect::from_min_max(
+        rect.min,
+        pos2(right.left() - GAP_S, rect.bottom()),
+    ))
+    .text(
+        pos2(c.x + INDENT * 0.5 + 6.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &name,
+        egui::FontId::proportional(FONT_BODY),
+        if on { Color32::WHITE } else { TEXT },
+    );
+    let r = r.on_hover_text(
+        "Корень экрана: прозрачный холст на всё окно игры. Щёлкните — его свойства справа \
+         (фон, отступы, шрифт для всех блоков)",
+    );
+    if r.clicked() {
+        *selected = Some(Vec::new());
+        also.clear();
+    }
+    if r.dnd_hover_payload::<Dragged>().is_some() {
+        mark(ui.painter(), r.rect, Zone::Inside);
+    }
+    if let Some(d) = r.dnd_release_payload::<Dragged>() {
+        ops.push(op_for(&d, Zone::Inside.place(root)));
     }
 }
 

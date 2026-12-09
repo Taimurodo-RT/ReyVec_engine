@@ -185,8 +185,14 @@ pub(crate) const READY: [(&str, &str, &str); 4] = [
     ),
 ];
 
-/// Новый файл экрана.
-const NEW_FILE: &str = "// Новый экран. Блоки добавляются мышкой: «Интерфейс» → «Добавить блок» (+) слева.\n\nscreen Main {\n}\n";
+/// Новый файл экрана: пустой `head` и экран-холст. Холст — корень экрана: прозрачный,
+/// на всё окно игры (размер берётся из окна; основное разрешение проекта — позже, см.
+/// `docs/roadmap/interfeys.md`), без отступов. Его свойства правятся строкой «Холст» в
+/// дереве.
+const NEW_FILE: &str = "// Новый экран. Холст прозрачный и занимает всё окно игры.\n// Блоки кладутся мышкой (значок «+» справа вверху) или пишутся внутри screen.\n\nhead {\n}\n\nscreen Main {\n}.background(#00000000).padding(0)\n";
+
+/// Свойства нового холста, как в [`NEW_FILE`]: то же у «Новый экран в открытом файле».
+const CANVAS_MODS: &str = ".background(#00000000).padding(0)";
 
 /// Что тащат мышью: блок экрана (путь в дереве) или новый блок из библиотеки.
 #[derive(Clone, Debug)]
@@ -948,14 +954,23 @@ mod tests {
 
     #[test]
     fn every_library_block_goes_into_an_empty_screen() {
-        let empty = "screen Main {\n}\n";
+        // Новый файл: пустой head и холст со своими свойствами после «}».
+        let empty = NEW_FILE;
+        let root = UiScreen::parse(NEW_FILE).unwrap().root().unwrap().pos;
         for (name, _, text) in LIBRARY.iter().chain(&READY) {
-            let p = reyvec_ui::edit::insert_block(empty, Place::Inside(1, 1), text).unwrap();
+            let p =
+                reyvec_ui::edit::insert_block(empty, Place::Inside(root.line, root.column), text)
+                    .unwrap();
             let s = UiScreen::parse(&p.text).unwrap_or_else(|e| panic!("{name}: {e}\n{}", p.text));
             let path = find_at(&s, p.line, p.column).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(path, [0], "{name}");
         }
         let s = UiScreen::parse(NEW_FILE).unwrap();
         assert!(s.root().unwrap().children.is_empty());
+        assert_eq!(s.root().unwrap().look.background.map(|c| c.a), Some(0.0));
+        // Свойства холста правятся, как у блока: строка экрана с «}.…» после детей.
+        let t = reyvec_ui::edit::set_modifier(NEW_FILE, root.line, root.column, "padding", "24")
+            .unwrap();
+        assert!(t.contains("}.background(#00000000).padding(24)"), "{t}");
     }
 }
