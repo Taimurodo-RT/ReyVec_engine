@@ -18,6 +18,11 @@ use crate::UiError;
 use crate::data::{UiData, compute, is_path, truth};
 use crate::syntax::{Arg, Modifier, Node, Pos, Value};
 
+/// Служебный модификатор строки повтора: `rename_node` ставит его каждому блоку строки
+/// с её номером, модель кладёт номер в [`crate::model::Element::row`] (ЛЭ.1). В файле его
+/// не пишут: имя с подчёркиванием занято движком.
+pub const ROW: &str = "_row";
+
 /// Больше элементов один повтор не раскрывает: опечатка в числе не повесит игру.
 pub const MAX_REPEAT: usize = 10_000;
 
@@ -146,7 +151,26 @@ fn paths_in(v: &Value, out: &mut Vec<String>) {
 }
 
 /// Блок с подставленным элементом: `name.поле` → `path.поле`, `name.index` → `index`.
+/// Блоку (с большой буквы) ещё ставится номер строки ([`ROW`]); у вложенного повтора
+/// его номер встаёт последним и побеждает.
 fn rename_node(n: &Node, name: &str, path: &str, index: usize) -> Node {
+    let mut modifiers: Vec<Modifier> = n
+        .modifiers
+        .iter()
+        .map(|m| rename_modifier(m, name, path, index))
+        .collect();
+    if n.kind.starts_with(|c: char| c.is_uppercase()) {
+        modifiers.push(Modifier {
+            name: ROW.into(),
+            args: vec![Arg {
+                name: None,
+                value: Value::Number(index as f32),
+                pos: n.pos,
+            }],
+            inner: None,
+            pos: n.pos,
+        });
+    }
     Node {
         kind: n.kind.clone(),
         args: rename_args(&n.args, name, path, index),
@@ -155,11 +179,7 @@ fn rename_node(n: &Node, name: &str, path: &str, index: usize) -> Node {
                 .map(|c| rename_node(c, name, path, index))
                 .collect()
         }),
-        modifiers: n
-            .modifiers
-            .iter()
-            .map(|m| rename_modifier(m, name, path, index))
-            .collect(),
+        modifiers,
         pos: n.pos,
     }
 }

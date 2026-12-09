@@ -11,7 +11,9 @@ use crate::UiError;
 use crate::syntax::{Arg, Pos, Value};
 
 /// С чего начинаются пути к данным игры.
-pub const ROOTS: &[&str] = &["game", "settings", "story"];
+/// `screen` — данные логики экрана (ЛЭ.1): пишет только скрипт экрана, в сохранения
+/// они не идут.
+pub const ROOTS: &[&str] = &["game", "settings", "story", "screen"];
 
 /// Значения игры по путям.
 #[derive(Clone, Debug, Default, PartialEq)]

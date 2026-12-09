@@ -352,6 +352,9 @@ pub struct Element {
     pub checked: bool,
     /// `.id(имя)`: как блок назван в событиях нажатия.
     pub id: Option<String>,
+    /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
+    /// строке товара сообщает, в какой строке её нажали.
+    pub row: Option<usize>,
     /// Сейчас: наведена мышь, нажат, выбран клавиатурой ([`HOVER`], [`PRESSED`], [`FOCUS`]).
     pub dynamic: u16,
     /// Слой состояния (МЭ.4): силы наведения, фокуса, нажатия и перетаскивания — доля
@@ -1033,6 +1036,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "follow"
                 | "role"
                 | crate::piece::MARK
+                | crate::repeat::ROW
         )
         || BEHAVIOURS.contains(&name)
     {
@@ -1572,6 +1576,8 @@ struct Ctx<'a> {
     /// Постоянные состояния предков (`.disabled()`, `.checked()`).
     states: u16,
     ancestors: Vec<Info>,
+    /// Номер строки ближайшего повтора вокруг ([`Element::row`]).
+    row: Option<usize>,
 }
 
 /// Классы из `.class(a, b)` у самого блока.
@@ -2028,6 +2034,10 @@ fn run(
         }
         return Ok(());
     }
+    // Номер строки повтора — служебный, в «откуда свойство» его не пишем.
+    if m.name == crate::repeat::ROW {
+        return Ok(());
+    }
     // Пути у `.follow`, `.drag` и `.drop` считаются не здесь: это имя точки и значения
     // на момент броска, а не вид блока.
     if matches!(
@@ -2290,6 +2300,15 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
         }
     }
     Ok(())
+}
+
+/// Номер строки повтора, который [`crate::repeat`] ставит строке (`ROW`).
+fn row_of(modifiers: &[Modifier]) -> Option<usize> {
+    let m = modifiers.iter().rfind(|m| m.name == crate::repeat::ROW)?;
+    match m.args.first()?.value {
+        Value::Number(n) if n >= 0.0 => Some(n as usize),
+        _ => None,
+    }
 }
 
 /// `.id(play)` или `.id("play")`.
@@ -3134,6 +3153,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         disabled: flag(&node.modifiers, "disabled")?,
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
+        row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
         layer: None,
         actions: Vec::new(),
@@ -3241,6 +3261,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         inner.font = el.font;
         inner.color = el.color;
         inner.states = states;
+        inner.row = el.row;
         inner.ancestors.push(me);
         let n = children.len();
         el.children = children
@@ -3295,6 +3316,7 @@ pub fn screen(
         color,
         states: 0,
         ancestors: Vec::new(),
+        row: None,
     };
     let me = Info {
         kind: decl.name.clone(),
@@ -3324,6 +3346,7 @@ pub fn screen(
         disabled: false,
         checked: false,
         id: None,
+        row: None,
         dynamic: 0,
         layer: None,
         actions: Vec::new(),

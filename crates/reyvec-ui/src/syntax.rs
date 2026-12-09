@@ -139,6 +139,15 @@ pub struct Include {
     pub pos: Pos,
 }
 
+/// `script("путь")` из `head` и где он написан.
+pub type Script = (String, Pos);
+
+/// Путь логики экранов: файл узлов `.rlogic` или код `.luau`.
+pub fn is_script_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    !path.trim().is_empty() && (lower.ends_with(".rlogic") || lower.ends_with(".luau"))
+}
+
 /// Звено селектора стиля: вид блока или экран (с большой буквы) и классы (с маленькой).
 /// `Button`, `danger`, `Button.big.red`.
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +239,9 @@ pub struct PieceDecl {
 pub struct Document {
     /// Подключения из блока `head` по порядку.
     pub head: Vec<Include>,
+    /// Логика экранов файла (ЛЭ.1): `script("scenes/scripts/ekrany/shop.rlogic")` в
+    /// `head`. Путь от папки проекта, файл узлов `.rlogic` или код `.luau`. Один на файл.
+    pub script: Option<(String, Pos)>,
     pub screens: Vec<ScreenDecl>,
     pub themes: Vec<ThemeDecl>,
     pub styles: Vec<StyleRule>,
@@ -692,6 +704,7 @@ impl Parser {
                 Tok::Ident(word) if word == "head" => {
                     let pos = self.next().1;
                     if !doc.head.is_empty()
+                        || doc.script.is_some()
                         || !doc.screens.is_empty()
                         || !doc.themes.is_empty()
                         || !doc.styles.is_empty()
@@ -702,7 +715,7 @@ impl Parser {
                             message: "head пишется один раз, в самом начале файла".into(),
                         });
                     }
-                    doc.head = self.head()?;
+                    (doc.head, doc.script) = self.head()?;
                 }
                 Tok::Ident(word) if word == "theme" => {
                     let pos = self.next().1;
@@ -780,12 +793,39 @@ impl Parser {
     }
 
     /// `{ theme("путь") styles("путь") }`
-    fn head(&mut self) -> Result<Vec<Include>, UiError> {
+    fn head(&mut self) -> Result<(Vec<Include>, Option<Script>), UiError> {
         self.expect(Tok::LBrace, "«{» после head")?;
         let mut out = Vec::new();
+        let mut script: Option<Script> = None;
         loop {
             match self.next() {
-                (Tok::RBrace, _) => return Ok(out),
+                (Tok::RBrace, _) => return Ok((out, script)),
+                (Tok::Ident(word), pos) if word == "script" => {
+                    let help = "script(\"scenes/scripts/ekrany/menu.rlogic\"): логика экранов этого файла, путь от папки проекта, файл .rlogic или .luau";
+                    let args = self.args()?;
+                    let path = match &args[..] {
+                        [
+                            Arg {
+                                name: None,
+                                value: Value::Text(t),
+                                ..
+                            },
+                        ] if is_script_path(t) => t.clone(),
+                        _ => {
+                            return Err(UiError::Syntax {
+                                pos,
+                                message: help.into(),
+                            });
+                        }
+                    };
+                    if script.is_some() {
+                        return Err(UiError::Syntax {
+                            pos,
+                            message: "script(…) в head пишется один раз: один файл логики на файл экранов (общее выносится в модуль и подключается require)".into(),
+                        });
+                    }
+                    script = Some((path, pos));
+                }
                 (Tok::Ident(word), pos) => {
                     let kind = match word.as_str() {
                         "theme" => IncludeKind::Theme,
@@ -800,7 +840,7 @@ impl Parser {
                             return Err(UiError::Syntax {
                                 pos,
                                 message: format!(
-                                    "в head бывают theme(\"путь\") и styles(\"путь\"), а здесь «{other}»"
+                                    "в head бывают theme(\"путь\"), styles(\"путь\") и script(\"путь\"), а здесь «{other}»"
                                 ),
                             });
                         }
@@ -835,7 +875,7 @@ impl Parser {
                     return Err(UiError::Syntax {
                         pos,
                         message: format!(
-                            "в head бывают theme(\"путь\") и styles(\"путь\"), а здесь {}",
+                            "в head бывают theme(\"путь\"), styles(\"путь\") и script(\"путь\"), а здесь {}",
                             t.describe()
                         ),
                     });
