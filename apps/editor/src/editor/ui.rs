@@ -1954,6 +1954,61 @@ impl EditorUi {
         if forward.clicked() {
             self.nav_forward();
         }
+        ui.add_space(GAP_M);
+        let file = super::icons::button(
+            ui,
+            "save",
+            NAV_ICON,
+            "Сохранить файл",
+            "Файл, который сейчас правишь, в любой вкладке: скрипт, сцену, уровень, \
+             таблицу, заметку",
+            true,
+        );
+        if file.clicked() {
+            self.save_file();
+        }
+        let all = super::icons::button(
+            ui,
+            "save-all",
+            NAV_ICON,
+            "Сохранить проект",
+            "Всё несохранённое во всех вкладках за эту сессию (Ctrl+Shift+S)",
+            true,
+        );
+        if all.clicked() {
+            self.actions.push(Action::SaveAll);
+        }
+    }
+
+    /// «Сохранить файл»: то, что правят в видимой вкладке. Скрипт «Логики» и вкладки со
+    /// своими файлами пишутся здесь; сцена и уровень «Мира» — просьбой `Action::Save`.
+    fn save_file(&mut self) {
+        let name = WORKSPACES[self.workspace].name;
+        if self.script_shown() {
+            let Some(code) = self.code.as_mut() else {
+                return;
+            };
+            let file = pf_name(&code.path);
+            let line = if !code.dirty() {
+                (MUTED, format!("Скрипт «{file}» уже сохранён"))
+            } else {
+                match code.save() {
+                    Ok(()) => (GOOD, format!("Сохранён скрипт «{file}»")),
+                    Err(e) => (BAD, format!("Скрипт «{file}» не сохранён: {e}")),
+                }
+            };
+            self.push_log([line]);
+        } else if let Some(tool) = self.tool_mut(name) {
+            tool.save_current();
+            let line = match tool.has_unsaved().then(|| tool.unsaved_note()) {
+                None => (GOOD, format!("«{name}»: сохранено")),
+                Some(Some(note)) => (BAD, format!("«{name}»: не записан {note}")),
+                Some(None) => (BAD, format!("«{name}»: правки не записаны")),
+            };
+            self.push_log([line]);
+        } else {
+            self.actions.push(Action::Save);
+        }
     }
 
     /// Вкладки пространств; возвращает их ширину.
