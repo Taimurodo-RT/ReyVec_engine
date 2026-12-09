@@ -53,6 +53,8 @@ use text::RuiText;
 
 pub(crate) mod actions;
 mod canvas;
+#[cfg(test)]
+mod coverage;
 pub(crate) mod debug;
 mod dialogs;
 mod edit;

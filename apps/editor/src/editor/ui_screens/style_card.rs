@@ -65,6 +65,16 @@ const ATTENTION: [(&str, &str); 4] = [
     ("swing", "Покачивание"),
 ];
 
+/// Виды кнопки из темы (МЭ.5, `.look(…)`): слово и подпись; первое — без своего вида.
+const BUTTON_LOOKS: [(&str, &str); 6] = [
+    ("", "Как в теме"),
+    ("filled", "Залитая"),
+    ("tonal", "Мягкая"),
+    ("outlined", "Контур"),
+    ("text", "Только текст"),
+    ("elevated", "Приподнятая"),
+];
+
 /// Режим ширины или высоты (СП.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SizeMode {
@@ -817,7 +827,49 @@ impl UiScreens {
         }
 
         // Заливка.
+        // Текст своего модификатора блока в скобках (последнего), если он есть.
+        let own_args = |name: &str| {
+            let b = block.as_ref()?;
+            let m = b.mods.iter().rev().find(|m| m.name == name && !m.inner)?;
+            Some(src[m.args.clone()?].trim().to_owned())
+        };
+        let look_now = own_args("look").unwrap_or_default();
+        let layer_off = own_args("state_layer").as_deref() == Some("off");
         Card::section(ui, "Заливка", |ui| {
+            // Вид кнопки из темы (СП.5): `.look(outlined)`.
+            if el.type_name == "Button" && !table {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Вид кнопки");
+                    let shown = BUTTON_LOOKS
+                        .iter()
+                        .find(|l| l.0 == look_now)
+                        .map_or(look_now.as_str(), |l| l.1);
+                    egui::ComboBox::from_id_salt("ui-style-look")
+                        .selected_text(shown)
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for (word, label) in BUTTON_LOOKS {
+                                if ui.selectable_label(word == look_now, label).clicked()
+                                    && word != look_now
+                                {
+                                    card.edits.push((
+                                        if word.is_empty() {
+                                            Edit::Remove("look")
+                                        } else {
+                                            Edit::Set("look", word.to_owned())
+                                        },
+                                        true,
+                                    ));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Готовый вид кнопки из темы (.look): стиль Button.outlined и т.п.",
+                        );
+                    card.chip(ui, "look");
+                });
+            }
             let fill = match (look.image, look.effect, look.gradient, look.background) {
                 (Some(i), ..) if i.vector => Fill::Vector,
                 (Some(i), ..) if i.slice > 0.0 => Fill::Frame,
@@ -1128,6 +1180,29 @@ impl UiScreens {
                     });
                 }
             }
+            // Подсветка наведения и нажатия (МЭ.4): `.state_layer(off)` выключает.
+            if el.interactive && !table {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "");
+                    let mut on = !layer_off;
+                    if ui
+                        .checkbox(&mut on, "подсветка при наведении")
+                        .on_hover_text(
+                            "Лёгкий слой поверх блока под мышью и при нажатии (.state_layer)",
+                        )
+                        .changed()
+                    {
+                        card.edits.push((
+                            if on {
+                                Edit::Remove("state_layer")
+                            } else {
+                                Edit::Set("state_layer", "off".into())
+                            },
+                            true,
+                        ));
+                    }
+                });
+            }
             // Внимание: готовая анимация по кругу.
             ui.horizontal(|ui| {
                 Card::label(ui, "Внимание");
@@ -1388,6 +1463,11 @@ mod tests {
         bot.click("вдавиться при нажатии");
         bot.settle();
         bot.find("▶ Показать");
+        // Вид кнопки из темы и подсветка наведения (СП.5).
+        bot.choose("Как в теме", "Контур");
+        bot.settle();
+        bot.click("подсветка при наведении");
+        bot.settle();
         let src = read();
         for want in [
             ".enter(bottom, 0.25)",
@@ -1395,6 +1475,8 @@ mod tests {
             ".pressed { .offset(0, 2) }",
             ".animation(pulse, 1.2, repeat)",
             ".transition(0.15)",
+            ".look(outlined)",
+            ".state_layer(off)",
         ] {
             assert!(src.contains(want), "нет «{want}» в файле:\n{src}");
         }
