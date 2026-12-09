@@ -31,6 +31,7 @@
 pub mod colors;
 pub mod data;
 pub mod edit;
+pub mod facts;
 pub mod image;
 pub mod lang;
 pub mod model;
@@ -39,6 +40,8 @@ pub mod repeat;
 pub mod scales;
 pub mod style;
 pub mod syntax;
+#[cfg(test)]
+mod tests_screen_logic;
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +50,7 @@ use reyvec_vector::{Color, TextId};
 use taffy::prelude::*;
 
 pub use data::UiData;
+pub use facts::{ElementFact, ScreenFacts};
 pub use lang::Texts;
 use model::{Edge, Element, Justify, Kind, Len};
 pub use syntax::Pos;
@@ -251,6 +255,10 @@ pub struct UiTarget {
     pub disabled: bool,
     /// `.id(…)` блока или, если его нет, первая надпись внутри.
     pub name: String,
+    /// Имя для логики экрана (ЛЭ.1): `.id(…)` блока; без него блок событий скрипту не шлёт.
+    pub id: Option<String>,
+    /// Номер строки `for`, в которой стоит блок (ЛЭ.1): скрипт узнаёт, какую строку нажали.
+    pub row: Option<usize>,
     /// Действия кнопки; значения ещё не посчитаны по данным игры.
     pub actions: Vec<model::Action>,
     /// У ползунка и переключателя: связь с данными.
@@ -278,6 +286,39 @@ pub enum UiEvent {
     Click {
         name: String,
         actions: Vec<UiAction>,
+    },
+}
+
+/// Событие для логики экрана (ЛЭ.1): что случилось с блоком, у которого есть `.id(…)`,
+/// или с экраном. Игра забирает их [`UiScreen::take_events`] и отдаёт скрипту экрана
+/// (`ui.on_click("buy", …)`). Одно нажатие может дать несколько событий подряд:
+/// `Click` кнопки, потом `Closed` прежнего экрана и `Opened` нового, — поэтому это
+/// очередь, а не ответ [`UiScreen::pointer_up`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScreenEvent {
+    /// Экран `screen` показан.
+    Opened { screen: String },
+    /// Экран `screen` убран (до `Opened` следующего в том же кадре).
+    Closed { screen: String },
+    /// Нажата кнопка (или блок с `.press`).
+    Click { id: String, row: Option<usize> },
+    /// Ползунок, переключатель или выбор поменял значение.
+    Change {
+        id: String,
+        row: Option<usize>,
+        value: syntax::Value,
+    },
+    /// В поле ввода нажали Enter: текст поля.
+    Submit {
+        id: String,
+        row: Option<usize>,
+        text: String,
+    },
+    /// На блок с `.drop(…)` бросили то, что несли (`what` — значение `.drag(…)`).
+    Drop {
+        id: String,
+        row: Option<usize>,
+        what: syntax::Value,
     },
 }
 
@@ -561,6 +602,10 @@ pub struct UiScreen {
     changes: Vec<UiChange>,
     /// Поле ввода, в которое пишут (И.10в).
     typing: Option<Typing>,
+    /// `script("…")` из `head` (ЛЭ.1): файл логики экранов, путь от корня проекта.
+    script: Option<(String, Pos)>,
+    /// События для логики экрана с прошлого [`Self::take_events`].
+    events: Vec<ScreenEvent>,
 }
 
 impl UiScreen {
@@ -1032,6 +1077,7 @@ impl UiScreen {
         read: &mut dyn FnMut(&str) -> Result<String, String>,
     ) -> Result<Self, UiError> {
         let mut doc = syntax::parse_file(src, 0)?;
+        let script = doc.script.take();
         if doc.screens.is_empty() {
             return Err(UiError::Empty);
         }
@@ -1241,6 +1287,8 @@ impl UiScreen {
             drag: None,
             changes: Vec::new(),
             typing: None,
+            script,
+            events: Vec::new(),
         };
         Ok(ui)
     }
@@ -1534,6 +1582,7 @@ impl UiScreen {
         let t = &self.draw.targets[self.drop_at(self.pointer)?];
         let drop = t.drop.clone()?;
         let name = t.name.clone();
+        let (id, row) = (t.id.clone(), t.row);
         let mut args = Vec::new();
         for a in std::iter::once(&carry).chain(&drop.args) {
             match data::compute(&a.value, a.pos, &self.env.data) {
@@ -1543,6 +1592,13 @@ impl UiScreen {
                     return None;
                 }
             }
+        }
+        if let Some(id) = id {
+            self.events.push(ScreenEvent::Drop {
+                id,
+                row,
+                what: args[0].clone(),
+            });
         }
         Some(UiEvent::Click {
             name,
@@ -1572,14 +1628,14 @@ impl UiScreen {
                 let path = b.path.clone();
                 let on =
                     matches!(self.env.data.get(&path), Some(syntax::Value::Name(n)) if n == "true");
-                self.set_bound(&path, syntax::Value::Name((!on).to_string()));
+                self.set_bound_by(&path, syntax::Value::Name((!on).to_string()), Some(i));
             }
             if b.control == model::Control::Choose
                 && let Some(v) = b.choice.clone()
             {
                 let path = b.path.clone();
                 match data::compute(&v, Pos::default(), &self.env.data) {
-                    Ok(v) => self.set_bound(&path, choice_value(v)),
+                    Ok(v) => self.set_bound_by(&path, choice_value(v), Some(i)),
                     Err(e) => self.problem = Some(e),
                 }
             }
@@ -1597,6 +1653,7 @@ impl UiScreen {
     fn actions_of(&mut self, i: usize) -> Option<UiEvent> {
         let t = self.draw.targets.get(i)?;
         let name = t.name.clone();
+        let (id, row) = (t.id.clone(), t.row);
         let mut actions = Vec::new();
         for a in &t.actions {
             let mut args = Vec::new();
@@ -1614,6 +1671,10 @@ impl UiScreen {
                 args,
                 pos: a.pos,
             });
+        }
+        // Скрипт узнаёт о нажатии раньше, чем `open`/`back` сменят экран.
+        if let Some(id) = id {
+            self.events.push(ScreenEvent::Click { id, row });
         }
         for a in &actions {
             match (a.name.as_str(), a.args.first()) {
@@ -1790,6 +1851,19 @@ impl UiScreen {
                     let path = self.typing.take()?.path;
                     self.restyle = true;
                     let i = self.draw.targets.iter().position(|t| t.path == path)?;
+                    let t = &self.draw.targets[i];
+                    if let Some(id) = t.id.clone() {
+                        let row = t.row;
+                        let text = t
+                            .bind
+                            .as_ref()
+                            .and_then(|b| match self.env.data.get(&b.path) {
+                                Some(syntax::Value::Text(s)) => Some(s.clone()),
+                                _ => None,
+                            })
+                            .unwrap_or_default();
+                        self.events.push(ScreenEvent::Submit { id, row, text });
+                    }
                     let t = &self.draw.targets[i];
                     if t.actions.is_empty() {
                         return None;
@@ -2264,6 +2338,12 @@ impl UiScreen {
 
     /// Записывает значение по связи в данные экрана и в список перемен для игры.
     fn set_bound(&mut self, path: &str, value: syntax::Value) {
+        self.set_bound_by(path, value, None);
+    }
+
+    /// Как [`Self::set_bound`]; `by` — нажатый блок из `draw.targets`: у выбора
+    /// (`.choose`) один путь на всю группу, и событие логике — от нажатого варианта.
+    fn set_bound_by(&mut self, path: &str, value: syntax::Value, by: Option<usize>) {
         let changed = match &value {
             syntax::Value::Number(n) => self.env.data.set_number(path, f64::from(*n)),
             syntax::Value::Name(n) => self.env.data.set_flag(path, n == "true"),
@@ -2272,6 +2352,24 @@ impl UiScreen {
         };
         if changed {
             self.changed(path);
+            // Имя для логики — у блока, связанного с этим путём (у поля событие — Enter).
+            let named = |t: &&UiTarget| {
+                t.id.is_some()
+                    && t.bind
+                        .as_ref()
+                        .is_some_and(|b| b.path == path && b.control != model::Control::Field)
+            };
+            let source = match by {
+                Some(i) => self.draw.targets.get(i).filter(named),
+                None => self.draw.targets.iter().find(named),
+            };
+            if let Some(t) = source {
+                self.events.push(ScreenEvent::Change {
+                    id: t.id.clone().unwrap_or_default(),
+                    row: t.row,
+                    value: value.clone(),
+                });
+            }
             self.changes.push(UiChange {
                 path: path.to_owned(),
                 value,
@@ -2284,6 +2382,37 @@ impl UiScreen {
     /// игра сама поменяет значение, она пишет его, как любые данные: `set_number`.
     pub fn take_changes(&mut self) -> Vec<UiChange> {
         std::mem::take(&mut self.changes)
+    }
+
+    /// События для логики экрана (ЛЭ.1) с прошлого раза, по порядку: нажатия, перемены,
+    /// Enter в полях, броски, смена экранов. Игра отдаёт их скрипту из `script("…")`.
+    pub fn take_events(&mut self) -> Vec<ScreenEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Экран показан игрой впервые (или снова после `close()`): событие `Opened` для
+    /// текущего экрана. Смену экранов внутри файла (`open`, `back`, `show`) экран
+    /// сообщает сам; сборка заново (правка файла) событий не шлёт.
+    pub fn announce_opened(&mut self) {
+        let screen = self.current().to_owned();
+        self.events.push(ScreenEvent::Opened { screen });
+    }
+
+    /// Игра убрала экраны этого файла (`close()`): событие `Closed` текущего экрана.
+    pub fn announce_closed(&mut self) {
+        let screen = self.current().to_owned();
+        self.events.push(ScreenEvent::Closed { screen });
+    }
+
+    /// Файл логики экранов из `script("…")` в `head` (ЛЭ.1): путь от корня проекта.
+    pub fn script(&self) -> Option<&str> {
+        self.script.as_ref().map(|(p, _)| p.as_str())
+    }
+
+    /// Что видно логике экрана (ЛЭ.1): экраны файла, блоки с `.id(…)` и их события,
+    /// ключи `screen.*`, которые файл читает. Для вкладки «Логика» и проверок.
+    pub fn facts(&self) -> ScreenFacts {
+        facts::of(&self.decls)
     }
 
     /// Открывает экран `name` этого файла так, что `back()` вернёт на текущий.
@@ -2699,6 +2828,15 @@ impl UiScreen {
         // Прежний экран уезжает обратно, если ему есть чем; уход во время ухода —
         // сразу на новый.
         let from = self.current;
+        let name = |k: usize| {
+            self.screens
+                .get(k)
+                .map_or("", |s| s.name.as_str())
+                .to_owned()
+        };
+        let (closed, opened) = (name(from), name(i));
+        self.events.push(ScreenEvent::Closed { screen: closed });
+        self.events.push(ScreenEvent::Opened { screen: opened });
         self.leaving = match self.leaving {
             None if model::has_enter(&self.screens[from].root) => Some(from),
             _ => None,
@@ -3256,6 +3394,8 @@ impl UiScreen {
                 rect: grab,
                 disabled: el.disabled,
                 name: el.id.clone().or_else(|| first_text(el)).unwrap_or_default(),
+                id: el.id.clone(),
+                row: el.row,
                 actions: el.actions.clone(),
                 bind: el.bind.clone(),
                 drag: el.drag.clone(),
