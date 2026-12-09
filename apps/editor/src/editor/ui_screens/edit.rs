@@ -103,6 +103,8 @@ pub(super) fn edit_label(edit: &Edit) -> String {
         Edit::Text(_) => "текст".into(),
         Edit::Size(..) => "размер".into(),
         Edit::Actions(_) => "действия кнопки".into(),
+        Edit::StateSet(state, name, _) => format!("«{name}» в .{state}"),
+        Edit::StateRemove(state, name) => format!("без «{name}» в .{state}"),
     }
 }
 

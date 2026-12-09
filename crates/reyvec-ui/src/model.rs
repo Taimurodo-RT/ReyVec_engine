@@ -2000,7 +2000,7 @@ fn state_on(m: &Modifier, el: &Element, states: u16, env: &Env) -> Result<bool, 
 }
 
 /// Бит состояния взаимодействия по имени: для `.when(hover, …)`.
-fn state_bit(name: &str) -> Option<u16> {
+pub(crate) fn state_bit(name: &str) -> Option<u16> {
     Some(match name {
         "hover" => HOVER,
         "pressed" => PRESSED,

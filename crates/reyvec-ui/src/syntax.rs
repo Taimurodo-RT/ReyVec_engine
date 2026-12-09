@@ -605,7 +605,7 @@ fn lex(src: &str, file: u16) -> Result<Vec<(Tok, Pos)>, UiError> {
 }
 
 /// Цвет из текста данных игры: `#E07A5F` или `#E07A5F80` (решётка обязательна).
-pub(crate) fn color_from_text(text: &str) -> Option<[u8; 4]> {
+pub fn color_from_text(text: &str) -> Option<[u8; 4]> {
     parse_hex(text.trim().strip_prefix('#')?)
 }
 
