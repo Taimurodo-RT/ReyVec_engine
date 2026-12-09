@@ -1139,9 +1139,11 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                     _ => return Err(meaning(a.pos, help)),
                 }
             } else if let Value::Call(f, args) = &a.value
-                && (f == "image" || f == "frame" || f == "shape")
+                && (f == "image" || f == "frame" || f == "shape" || f == "video")
             {
-                let help = if f == "image" {
+                let help = if f == "video" {
+                    "video(\"videos/intro.webm\", loop: true): путь к ролику от папки ui/"
+                } else if f == "image" {
                     "image(\"images/icon.png\"): путь к картинке PNG от папки ui/"
                 } else if f == "shape" {
                     "shape(\"images/shield.svg\"): путь к рисунку SVG от папки ui/"
@@ -1161,14 +1163,35 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 };
                 let slice = match (f.as_str(), rest) {
                     ("image" | "shape", []) => 0.0,
+                    ("video", [])
+                    | (
+                        "video",
+                        [
+                            Arg {
+                                value: Value::Name(_),
+                                ..
+                            },
+                        ],
+                    ) if rest.iter().all(crate::image::is_loop_arg) => 0.0,
                     ("frame", [n]) if matches!(n.name.as_deref(), None | Some("slice")) => {
                         number(n, help)?.max(0.0)
                     }
                     _ => return Err(meaning(a.pos, help)),
                 };
                 let vector = f == "shape";
+                let video = f == "video";
                 let ext = if vector { ".svg" } else { ".png" };
-                if !path.to_ascii_lowercase().ends_with(ext) {
+                if video {
+                    if !crate::image::is_video(path) {
+                        return Err(meaning(
+                            a.pos,
+                            format!(
+                                "{help}; ролик — файл {}",
+                                crate::image::VIDEO_EXTENSIONS.join(", ")
+                            ),
+                        ));
+                    }
+                } else if !path.to_ascii_lowercase().ends_with(ext) {
                     return Err(meaning(
                         a.pos,
                         if vector {
@@ -1184,6 +1207,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                     id: crate::image::intern(path),
                     slice,
                     vector,
+                    video,
                 });
                 el.look.background = None;
                 el.look.gradient = None;
