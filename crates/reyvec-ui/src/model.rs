@@ -2391,23 +2391,39 @@ fn drag_drop(
                 let bad = || {
                     meaning(
                         m.pos,
-                        ".drop: функция и значение — .drop(move_item, item.index); брошенное зовёт move_item(что несли, значение)",
+                        ".drop: функция и значение — .drop(move_item, item.index); брошенное зовёт move_item(что несли, значение). Со скриптом экрана — .drop() и .id(…)",
                     )
                 };
-                let [f, v] = &args[..] else {
-                    return Err(bad());
-                };
-                let Value::Name(name) = &f.value else {
-                    return Err(bad());
-                };
-                if crate::data::is_path(name) || COMMANDS.iter().any(|(c, ..)| c == name) {
-                    return Err(bad());
+                // `.drop()` (ЛЭ.3): только место, куда бросают; что делать, решает скрипт
+                // экрана в `ui.on_drop(id, …)`, поэтому нужен `.id`.
+                if args.is_empty() {
+                    if !modifiers.iter().any(|m| m.name == "id") {
+                        return Err(meaning(
+                            m.pos,
+                            ".drop() без функции — для скрипта экрана: дай блоку .id(…), брошенное придёт в ui.on_drop(\"id\", function(what, row) … end)",
+                        ));
+                    }
+                    drop = Some(Action {
+                        name: String::new(),
+                        args: Vec::new(),
+                        pos: m.pos,
+                    });
+                } else {
+                    let [f, v] = &args[..] else {
+                        return Err(bad());
+                    };
+                    let Value::Name(name) = &f.value else {
+                        return Err(bad());
+                    };
+                    if crate::data::is_path(name) || COMMANDS.iter().any(|(c, ..)| c == name) {
+                        return Err(bad());
+                    }
+                    drop = Some(Action {
+                        name: name.clone(),
+                        args: vec![v.clone()],
+                        pos: m.pos,
+                    });
                 }
-                drop = Some(Action {
-                    name: name.clone(),
-                    args: vec![v.clone()],
-                    pos: m.pos,
-                });
             }
             _ => {}
         }
