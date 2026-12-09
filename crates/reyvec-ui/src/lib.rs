@@ -1600,6 +1600,10 @@ impl UiScreen {
                 what: args[0].clone(),
             });
         }
+        // `.drop()` без функции: брошенное — только скрипту экрана.
+        if drop.name.is_empty() {
+            return None;
+        }
         Some(UiEvent::Click {
             name,
             actions: vec![UiAction {

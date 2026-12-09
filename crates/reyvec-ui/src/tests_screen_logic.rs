@@ -222,3 +222,37 @@ fn a_choice_reports_the_option_that_was_pressed() {
         }]
     );
 }
+
+#[test]
+fn an_empty_drop_needs_an_id_and_only_tells_the_script() {
+    let e = UiScreen::parse("screen M { Row { }.drop().size(100, 100) }")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains(".id"), "{e}");
+    let mut ui = UiScreen::parse(
+        r#"screen M {
+            Column {
+                Row { Text("меч") }.drag("sword").size(200, 40)
+                Row { }.drop().id(cell).size(200, 200)
+            }.align(top_left)
+        }"#,
+    )
+    .unwrap();
+    ui.draw([1920.0, 1080.0]);
+    let from = ui.draw.targets[0].rect;
+    let to = ui.draw.targets[target(&ui, "cell", None)].rect;
+    ui.pointer_move([(from[0] + from[2]) / 2.0, (from[1] + from[3]) / 2.0]);
+    ui.pointer_down();
+    ui.pointer_move([(to[0] + to[2]) / 2.0, (to[1] + to[3]) / 2.0]);
+    ui.draw([1920.0, 1080.0]);
+    assert_eq!(ui.pointer_up(), None, "игре нечего звать");
+    assert_eq!(
+        ui.take_events(),
+        [ScreenEvent::Drop {
+            id: "cell".into(),
+            row: None,
+            what: syntax::Value::Text("sword".into()),
+        }]
+    );
+}
