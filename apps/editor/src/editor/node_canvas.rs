@@ -27,7 +27,7 @@ use egui::{
 };
 use egui_snarl::ui::{
     BackgroundPattern, Grid, NodeLayout, NodeLayoutKind, PinInfo, PinPlacement, PinShape,
-    SnarlStyle, WireStyle,
+    PinWireInfo, SnarlPin, SnarlStyle, WireStyle,
 };
 
 use super::icons;
@@ -92,14 +92,70 @@ impl PinKind {
 }
 
 /// Точка подключения нужного вида; провод от неё того же цвета.
-pub(crate) fn pin(kind: PinKind) -> PinInfo {
+pub(crate) fn pin(kind: PinKind) -> Pin {
     let c = kind.color();
-    PinInfo::default()
-        .with_shape(kind.shape())
-        .with_fill(c)
-        .with_stroke(Stroke::new(1.5, BG))
-        .with_wire_color(c)
-        .with_wire_style(WireStyle::Bezier5)
+    Pin {
+        info: PinInfo::default()
+            .with_shape(kind.shape())
+            .with_fill(c)
+            .with_stroke(Stroke::new(1.5, BG))
+            .with_wire_color(c)
+            .with_wire_style(WireStyle::Bezier5),
+        flow: kind == PinKind::Flow,
+    }
+}
+
+/// Точка узла. Как `PinInfo` из `egui-snarl`, только треугольник «дальше» смотрит
+/// вправо, по ходу провода (у библиотеки он смотрит вверх).
+pub(crate) struct Pin {
+    pub(crate) info: PinInfo,
+    flow: bool,
+}
+
+impl Pin {
+    /// Другой цвет точки.
+    pub(crate) fn with_fill(mut self, fill: Color32) -> Self {
+        self.info = self.info.with_fill(fill);
+        self
+    }
+
+    /// Другой цвет провода.
+    pub(crate) fn with_wire_color(mut self, color: Color32) -> Self {
+        self.info = self.info.with_wire_color(color);
+        self
+    }
+}
+
+impl SnarlPin for Pin {
+    fn draw(
+        self,
+        snarl_style: &SnarlStyle,
+        style: &egui::Style,
+        rect: Rect,
+        painter: &egui::Painter,
+    ) -> PinWireInfo {
+        if !self.flow {
+            return self.info.draw(snarl_style, style, rect, painter);
+        }
+        let fill = self.info.fill.unwrap_or(TEXT);
+        let stroke = self.info.stroke.unwrap_or(Stroke::NONE);
+        painter.add(egui::Shape::convex_polygon(arrow(rect), fill, stroke));
+        PinWireInfo {
+            color: self.info.wire_color.unwrap_or(fill),
+            style: self.info.wire_style.unwrap_or(WireStyle::Bezier5),
+        }
+    }
+}
+
+/// Треугольник вправо, вписанный в `rect`: острие справа посередине.
+fn arrow(rect: Rect) -> Vec<Pos2> {
+    let c = rect.center();
+    let h = rect.width().min(rect.height()) * 0.55;
+    vec![
+        egui::pos2(c.x - h * 0.8, c.y - h),
+        egui::pos2(c.x + h, c.y),
+        egui::pos2(c.x - h * 0.8, c.y + h),
+    ]
 }
 
 /// Подпись точки (входа или выхода).
@@ -121,6 +177,9 @@ pub(crate) fn style() -> SnarlStyle {
     s.bg_pattern_stroke = Some(Stroke::new(1.0, Color32::from_rgb(26, 29, 36)));
     s.bg_frame = Some(Frame::new().fill(BG));
     s.collapsible = Some(false);
+    // Без пустого места слева в шапке (библиотека оставляет его «чтобы тянуть»): тянется
+    // вся карточка, а значок и название встают от края.
+    s.header_drag_space = Some(Vec2::ZERO);
     // Приближение как у прежней схемы диалогов; без «чётких букв при увеличении»: тогда
     // масштаб 1 холста — это ровно точки экрана, и `View` считает сдвиг без поправок.
     s.min_scale = Some(0.25);
@@ -256,7 +315,9 @@ impl Look {
     /// краёв. У основы без шапки — прозрачная полоска с названием.
     pub(crate) fn header_frame(&self, default: Frame, base: Base, color: Color32) -> Frame {
         let fill = match (base.has_header(), self.header) {
-            (true, HeaderLook::Fill) => color.gamma_multiply(self.tint),
+            // Непрозрачная смесь с цветом карточки: полупрозрачная шапка просвечивала
+            // рамку карточки пунктиром по краям.
+            (true, HeaderLook::Fill) => CARD.lerp_to_gamma(color, self.tint),
             _ => Color32::TRANSPARENT,
         };
         default
@@ -308,6 +369,19 @@ impl Look {
 
 /// Содержимое шапки: значок Lucide `icon` на квадратике цвета группы и название.
 pub(crate) fn header(ui: &mut Ui, icon: &str, title: &str, color: Color32) {
+    header_parts(ui, icon, title, color, false);
+}
+
+/// Шапка с крестиком справа: «удалить узел одним щелчком». Возвращает `true`, когда
+/// крестик нажат; что удалять, решает вызывающий.
+pub(crate) fn header_closable(ui: &mut Ui, icon: &str, title: &str, color: Color32) -> bool {
+    header_parts(ui, icon, title, color, true)
+}
+
+/// Сторона крестика в шапке.
+const CLOSE: f32 = 18.0;
+
+fn header_parts(ui: &mut Ui, icon: &str, title: &str, color: Color32, close: bool) -> bool {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let (r, _) = ui.allocate_exact_size(vec2(BADGE, BADGE), egui::Sense::hover());
@@ -315,7 +389,25 @@ pub(crate) fn header(ui: &mut Ui, icon: &str, title: &str, color: Color32) {
         icons::paint_sized(ui.painter(), r.center(), BADGE - 8.0, icon, Color32::WHITE);
         ui.label(RichText::new(title).font(heading(ui, 14.0)).color(TEXT));
         ui.add_space(8.0);
-    });
+        if !close {
+            return false;
+        }
+        // Крестик прижат к правому краю шапки: место до него — пустое.
+        let rest = ui.available_width() - CLOSE - ui.spacing().item_spacing.x;
+        if rest > 0.0 {
+            ui.add_space(rest);
+        }
+        let (r, resp) = ui.allocate_exact_size(vec2(CLOSE, BADGE), egui::Sense::click());
+        let resp = resp.on_hover_text("Удалить узел");
+        let c = if resp.hovered() { BAD } else { TEXT_DIM };
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(r.shrink2(vec2(0.0, 2.0)), CornerRadius::same(5), HOVER);
+        }
+        icons::paint_sized(ui.painter(), r.center(), 14.0, "x", c);
+        resp.clicked()
+    })
+    .inner
 }
 
 /// Поле карточки: подпись и значение в рамке («фишка»).
@@ -850,7 +942,7 @@ mod tests {
         assert_eq!(v.shown.len(), 4, "{:?}", v.shown);
         for (title, r) in &v.shown {
             assert!(screen.contains_rect(*r), "{title} вне экрана: {r:?}");
-            assert!(r.width() > 120.0, "{title} узкая: {r:?}");
+            assert!(r.width() > 100.0, "{title} узкая: {r:?}");
         }
         let at = |t: &str| v.shown.iter().find(|(n, _)| n == t).unwrap().1;
         // Масштаб 1 без сдвига: карточка стоит там, куда её поставили.
@@ -888,12 +980,23 @@ mod tests {
             PinKind::Text,
         ];
         for k in kinds {
-            let p = pin(k);
+            let p = pin(k).info;
             assert_eq!(p.fill, Some(k.color()));
             assert_eq!(p.wire_color, p.fill);
         }
-        assert_ne!(pin(PinKind::Flow).shape, pin(PinKind::Bool).shape);
-        assert_ne!(pin(PinKind::Thing).shape, pin(PinKind::Bool).shape);
+        assert_ne!(pin(PinKind::Flow).info.shape, pin(PinKind::Bool).info.shape);
+        assert_ne!(
+            pin(PinKind::Thing).info.shape,
+            pin(PinKind::Bool).info.shape
+        );
+        // «Дальше» смотрит вправо: острие правее остальных вершин, посередине по высоте.
+        let r = Rect::from_center_size(Pos2::ZERO, vec2(12.0, 12.0));
+        let a = arrow(r);
+        let tip = a
+            .iter()
+            .copied()
+            .fold(a[0], |m, p| if p.x > m.x { p } else { m });
+        assert!(tip.y.abs() < 1e-4 && a.iter().filter(|p| p.x < 0.0).count() == 2);
     }
 
     /// Один проход настроек узла с событиями мыши; `ran` — нарисованы ли поля.
@@ -1006,5 +1109,11 @@ mod tests {
             NodeLayoutKind::Sandwich
         );
         assert!(!Base::Value.has_header() && Base::Event.has_header());
+        // Шапка непрозрачная, а значок встаёт от левого края (без места «чтобы тянуть»).
+        assert_eq!(
+            look.header_frame(Frame::new(), Base::Action, red).fill.a(),
+            255
+        );
+        assert_eq!(style().header_drag_space, Some(Vec2::ZERO));
     }
 }
