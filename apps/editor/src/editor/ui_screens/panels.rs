@@ -123,7 +123,7 @@ impl UiScreens {
                     "file-plus",
                     SMALL_ICON + 4.0,
                     "Создать",
-                    "Новый файл экрана с пустым экраном Main",
+                    "Новый экран: пустой холст или готовый экран из библиотеки",
                     true,
                 )
                 .clicked()
@@ -131,6 +131,7 @@ impl UiScreens {
                     self.dialog = Some(Dialog::Create {
                         name: free_name(&project.join(UI_FOLDER)),
                         folder: String::new(),
+                        new_folder: false,
                         note: None,
                         template: None,
                     });

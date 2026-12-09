@@ -605,20 +605,28 @@ impl UiScreens {
                 .small()
                 .color(MUTED),
         );
-        // Списком, а не выпадающим списком: он внутри всплывающего окна шестерёнки.
         let mut list =
             |ui: &mut Ui, title: &str, kind: &'static str, now: Option<&String>, all: &[String]| {
-                ui.label(RichText::new(title).color(TEXT_DIM));
-                ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(now.is_none(), "—").clicked() && now.is_some() {
-                        pick = Some((kind, None));
-                    }
-                    for t in all {
-                        let on = now == Some(t);
-                        if ui.selectable_label(on, t.as_str()).clicked() && !on {
-                            pick = Some((kind, Some(t.clone())));
-                        }
-                    }
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [90.0, 20.0],
+                        egui::Label::new(RichText::new(title).color(TEXT_DIM)),
+                    );
+                    egui::ComboBox::from_id_salt(("ui-head", kind))
+                        .width(200.0)
+                        .selected_text(now.map_or("—", String::as_str))
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(now.is_none(), "—").clicked() && now.is_some()
+                            {
+                                pick = Some((kind, None));
+                            }
+                            for t in all {
+                                let on = now == Some(t);
+                                if ui.selectable_label(on, t.as_str()).clicked() && !on {
+                                    pick = Some((kind, Some(t.clone())));
+                                }
+                            }
+                        });
                 });
             };
         list(ui, "Файл темы", "theme", theme.as_ref(), &themes);
@@ -835,9 +843,11 @@ mod tests {
         // Шестерёнка: тема и стили экрана пишутся в head.
         bot.click("Настройки просмотра");
         // Выбор в шестерёнке не закрывает её (раньше выпадающий список закрывал).
-        bot.click("4:3 — 1024×768");
+        bot.choose("По окну редактора", "4:3 — 1024×768");
         assert_eq!(bot.ui.ui_screens().frame, 3);
-        bot.click("system:forge");
+        assert_eq!(bot.ui.ui_screens().frame_size(), Some([1024.0, 768.0]));
+        bot.find("Окно игры");
+        bot.choose("themes/my", "system:forge");
         let src = std::fs::read_to_string(&menu).unwrap();
         assert!(src.starts_with("head { theme(\"system:forge\") }"), "{src}");
         assert_eq!(
@@ -852,7 +862,7 @@ mod tests {
                 .theme(),
             Some("Forge")
         );
-        bot.click("styles/extra");
+        bot.choose("—", "styles/extra");
         let src = std::fs::read_to_string(&menu).unwrap();
         assert!(
             src.contains("theme(\"system:forge\") styles(\"styles/extra\")"),

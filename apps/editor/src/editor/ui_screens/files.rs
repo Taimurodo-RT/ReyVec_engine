@@ -200,6 +200,39 @@ pub(super) fn ui_path(folder: &str, file: &str) -> String {
     }
 }
 
+/// Папки экранов внутри `ui/` (без служебных), пути через `/`, до трёх уровней.
+pub(super) fn ui_folders(ui_dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut subs: Vec<(String, PathBuf)> = read
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .filter(|(n, _)| !n.starts_with('.'))
+            .collect();
+        subs.sort();
+        for (n, p) in subs {
+            if depth == 0 && SERVICE_DIRS.contains(&n.as_str()) {
+                continue;
+            }
+            let r = if rel.is_empty() {
+                n
+            } else {
+                format!("{rel}/{n}")
+            };
+            out.push(r.clone());
+            if depth < 2 {
+                walk(&p, &r, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(ui_dir, "", 0, &mut out);
+    out
+}
+
 /// Новый файл экрана с пустым экраном Main в папке `folder` внутри `ui/` проекта (пусто —
 /// сама `ui/`): папка и имя файла. Служебные папки (`styles`, `themes`…) не для экранов.
 pub(super) fn new_file(

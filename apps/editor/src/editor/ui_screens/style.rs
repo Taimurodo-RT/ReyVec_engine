@@ -115,15 +115,15 @@ impl UiScreens {
     /// «Настройки»: в каком окне, теме и языке смотреть экран и что позади.
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         heading(ui, "НАСТРОЙКИ ПРОСМОТРА");
-        let (frame, level, sizes_open) = (
+        let now_size = self.frame_size();
+        let (frame, custom, level, sizes_open) = (
             &mut self.frame,
+            &mut self.custom_frame,
             &mut self.level_behind,
             &mut self.sizes_open,
         );
         let screen = self.open.as_mut().and_then(|o| o.screen.as_mut());
-        // Выбор — списками, а не выпадающими списками: открытый выпадающий список
-        // закрыл бы само окно шестерёнки (в egui открыто одно всплывающее окно).
-        let pick = |ui: &mut Ui, on: bool, name: &str| ui.selectable_label(on, name).clicked();
+        const FIELD: f32 = 200.0;
         egui::Grid::new("ui-settings")
             .num_columns(2)
             .spacing([GAP_L, GAP_M])
@@ -131,13 +131,60 @@ impl UiScreens {
                 ui.label("Окно игры").on_hover_text(
                     "Как экран выглядит в окне такого размера. Раскладка та же, что в игре",
                 );
-                ui.vertical(|ui| {
-                    for (i, (name, _)) in FRAMES.iter().enumerate() {
-                        if pick(ui, *frame == i, name) {
-                            *frame = i;
+                // Первая строка — свой размер числами, вторая — готовые размеры.
+                ui.horizontal(|ui| {
+                    let [mut w, mut h] = now_size.unwrap_or([1920.0, 1080.0]);
+                    let auto = now_size.is_none();
+                    let field = |ui: &mut Ui, v: &mut f32, hint: &str| {
+                        ui.add(
+                            egui::DragValue::new(v)
+                                .range(320.0..=7680.0)
+                                .speed(4.0)
+                                .max_decimals(0)
+                                .custom_formatter(move |n, _| {
+                                    if auto {
+                                        "авто".into()
+                                    } else {
+                                        format!("{n:.0}")
+                                    }
+                                }),
+                        )
+                        .on_hover_text(hint)
+                    };
+                    let a = field(ui, &mut w, "Ширина окна игры, пиксели");
+                    ui.label(RichText::new("×").color(MUTED));
+                    let b = field(ui, &mut h, "Высота окна игры, пиксели");
+                    if (a.changed() || b.changed()) && w >= 320.0 && h >= 320.0 {
+                        let size = [w.round(), h.round()];
+                        match FRAMES.iter().position(|(_, s)| *s == Some(size)) {
+                            Some(i) => {
+                                *frame = i;
+                                *custom = None;
+                            }
+                            None => *custom = Some(size),
                         }
                     }
                 });
+                ui.end_row();
+                ui.label("");
+                let shown = match custom {
+                    Some([w, h]) => format!("Своё — {w:.0}×{h:.0}"),
+                    None => FRAMES[*frame].0.to_owned(),
+                };
+                egui::ComboBox::from_id_salt("ui-settings-frame")
+                    .width(FIELD)
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (i, (name, _)) in FRAMES.iter().enumerate() {
+                            if ui
+                                .selectable_label(custom.is_none() && *frame == i, *name)
+                                .clicked()
+                            {
+                                *frame = i;
+                                *custom = None;
+                            }
+                        }
+                    });
                 ui.end_row();
                 ui.label("");
                 ui.toggle_value(sizes_open, "Все размеры…")
@@ -150,13 +197,20 @@ impl UiScreens {
                     if themes.len() > 1 {
                         let now = screen.theme().unwrap_or("—").to_owned();
                         ui.label("Тема");
-                        ui.horizontal_wrapped(|ui| {
-                            for t in &themes {
-                                if pick(ui, *t == now, t) {
-                                    let _ = screen.set_theme(t);
+                        let mut pick = None;
+                        egui::ComboBox::from_id_salt("ui-settings-theme")
+                            .width(FIELD)
+                            .selected_text(now.as_str())
+                            .show_ui(ui, |ui| {
+                                for t in &themes {
+                                    if ui.selectable_label(*t == now, t.as_str()).clicked() {
+                                        pick = Some(t.clone());
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        if let Some(t) = pick {
+                            let _ = screen.set_theme(&t);
+                        }
                         ui.end_row();
                     }
                     let langs: Vec<(String, String)> = screen
@@ -165,14 +219,25 @@ impl UiScreens {
                         .collect();
                     if langs.len() > 1 {
                         let now = screen.lang().to_owned();
+                        let now_name = langs
+                            .iter()
+                            .find(|(c, _)| *c == now)
+                            .map_or(now.clone(), |(_, n)| n.clone());
                         ui.label("Язык");
-                        ui.horizontal_wrapped(|ui| {
-                            for (code, name) in &langs {
-                                if pick(ui, *code == now, name) {
-                                    let _ = screen.set_lang(code);
+                        let mut pick = None;
+                        egui::ComboBox::from_id_salt("ui-settings-lang")
+                            .width(FIELD)
+                            .selected_text(now_name)
+                            .show_ui(ui, |ui| {
+                                for (code, name) in &langs {
+                                    if ui.selectable_label(*code == now, name.as_str()).clicked() {
+                                        pick = Some(code.clone());
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        if let Some(code) = pick {
+                            let _ = screen.set_lang(&code);
+                        }
                         ui.end_row();
                     }
                 }
@@ -191,6 +256,11 @@ impl UiScreens {
                 ui.end_row();
             });
         self.screen_head_settings(ui);
+    }
+
+    /// Размер окна игры для просмотра: свой или из списка; `None` — по окну редактора.
+    pub(super) fn frame_size(&self) -> Option<[f32; 2]> {
+        self.custom_frame.or(FRAMES[self.frame].1)
     }
 
     /// Что за блок: имя, файл, место, классы. `false` — блок не выбран.

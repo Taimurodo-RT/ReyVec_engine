@@ -10,14 +10,15 @@ impl UiScreens {
         };
         let mut keep = true;
         let modal = egui::Modal::new(egui::Id::unique("ui-dialog")).show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(540.0);
             keep = match &mut dialog {
                 Dialog::Create {
                     name,
                     folder,
+                    new_folder,
                     note,
                     template,
-                } => self.create_dialog(ui, &project, name, folder, note, template),
+                } => self.create_dialog(ui, &project, name, folder, new_folder, note, template),
                 Dialog::Import {
                     at,
                     typed,
@@ -235,85 +236,165 @@ impl UiScreens {
         open.renaming = None;
     }
 
-    /// «Создать»: имя и папка нового файла (стандартная — `ui/`).
+    /// «Новый экран»: название, папка внутри `ui/` и источник — с чего начать (пустой
+    /// холст или готовый экран из библиотеки движка).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn create_dialog(
         &mut self,
         ui: &mut Ui,
         project: &Path,
         name: &mut String,
         folder: &mut String,
+        new_folder: &mut bool,
         note: &mut Option<String>,
         template: &mut Option<usize>,
     ) -> bool {
         ui.label(
-            RichText::new("Новый файл экрана")
-                .size(FONT_TITLE)
-                .color(TEXT),
+            RichText::new("Новый экран")
+                .size(FONT_HEADING)
+                .color(Color32::WHITE),
         );
-        let mut go = false;
-        egui::Grid::new("ui-create")
-            .num_columns(2)
-            .spacing([GAP_L, GAP_M])
-            .show(ui, |ui| {
-                ui.label("Имя");
-                let r = ui.add(
-                    egui::TextEdit::singleline(name)
-                        .id(egui::Id::unique("ui-create-name"))
-                        .hint_text("menu")
-                        .desired_width(300.0),
-                );
-                go |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.end_row();
-                ui.label("Папка");
-                // Экраны живут только в ui/ (И.11п): вписывают лишь папку внутри неё.
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("ui/").color(TEXT_DIM));
-                    ui.add(
-                        egui::TextEdit::singleline(folder)
-                            .id(egui::Id::unique("ui-create-folder"))
-                            .hint_text("пусто — сама ui/, или menu, hud…")
-                            .desired_width(260.0),
-                    )
-                    .on_hover_text("Своя папка внутри ui/ — группа экранов. Пусто — сама ui/");
-                });
-                ui.end_row();
-            });
-        Self::template_picker(ui, template);
-        ui.add_space(GAP_S);
         ui.label(
-            RichText::new(format!("Будет файл {}", ui_path(folder, &rui_name(name))))
-                .small()
+            RichText::new("Файл экрана .rui в папке ui/ проекта")
+                .size(FONT_SMALL)
                 .color(MUTED),
         );
+        ui.add_space(GAP_XL);
+        let mut go = false;
+        let folders = ui_folders(&project.join(UI_FOLDER));
+        const LABEL: f32 = 90.0;
+        const FIELD: f32 = 400.0;
+        let row = |ui: &mut Ui, label: &str, body: &mut dyn FnMut(&mut Ui)| {
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [LABEL, 24.0],
+                    egui::Label::new(RichText::new(label).color(TEXT_DIM)),
+                );
+                body(ui);
+            });
+            ui.add_space(GAP_M);
+        };
+        row(ui, "Название", &mut |ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(name)
+                    .id(egui::Id::unique("ui-create-name"))
+                    .hint_text("menu")
+                    .desired_width(FIELD),
+            );
+            go |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        });
+        row(ui, "Папка", &mut |ui| {
+            ui.vertical(|ui| {
+                let shown = if *new_folder {
+                    "Новая папка…".to_owned()
+                } else if folder.trim().is_empty() {
+                    "ui/".to_owned()
+                } else {
+                    format!("ui/{}/", folder.trim().trim_matches(['/', '\\']))
+                };
+                egui::ComboBox::from_id_salt("ui-create-folder-list")
+                    .width(FIELD)
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(!*new_folder && folder.trim().is_empty(), "ui/")
+                            .on_hover_text("Сама папка ui/")
+                            .clicked()
+                        {
+                            folder.clear();
+                            *new_folder = false;
+                        }
+                        for f in &folders {
+                            let on = !*new_folder && folder.trim() == f;
+                            if ui.selectable_label(on, format!("ui/{f}/")).clicked() {
+                                *folder = f.clone();
+                                *new_folder = false;
+                            }
+                        }
+                        ui.separator();
+                        if ui
+                            .selectable_label(*new_folder, "Новая папка…")
+                            .on_hover_text("Своя папка внутри ui/ — группа экранов")
+                            .clicked()
+                        {
+                            folder.clear();
+                            *new_folder = true;
+                        }
+                    });
+                if *new_folder {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("ui/").color(TEXT_DIM));
+                        ui.add(
+                            egui::TextEdit::singleline(folder)
+                                .id(egui::Id::unique("ui-create-folder"))
+                                .hint_text("menu, hud, menu/settings…")
+                                .desired_width(FIELD - 30.0),
+                        );
+                    });
+                }
+            });
+        });
+        row(ui, "Источник", &mut |ui| {
+            ui.vertical(|ui| {
+                Self::template_picker(ui, template, FIELD);
+                let about = match template {
+                    Some(i) => templates::SCREENS[*i].1,
+                    None => "Пустой прозрачный холст размером с окно игры: блоки ставятся мышкой",
+                };
+                ui.add_space(GAP_S);
+                ui.add_sized(
+                    [FIELD, 0.0],
+                    egui::Label::new(RichText::new(about).size(FONT_SMALL).color(MUTED)).wrap(),
+                );
+            });
+        });
+        ui.add_space(GAP_S);
         if let Some(n) = note {
             ui.label(RichText::new(n.as_str()).color(BAD));
+            ui.add_space(GAP_S);
         }
         let mut keep = true;
         ui.horizontal(|ui| {
-            go |= ui.button("Создать файл").clicked();
-            if ui.button("Отмена").clicked() {
-                keep = false;
-            }
+            ui.label(
+                RichText::new(format!("Будет файл {}", ui_path(folder, &rui_name(name))))
+                    .size(FONT_SMALL)
+                    .color(MUTED),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                go |= ui
+                    .add(
+                        egui::Button::new(RichText::new("Создать экран").color(ON_ACCENT))
+                            .fill(ACCENT),
+                    )
+                    .clicked();
+                if ui.button("Отмена").clicked() {
+                    keep = false;
+                }
+            });
         });
         // Не новый файл, а ещё один экран в открытом (раньше — плитка в «Открыть»).
         if let Some(o) = self.open.as_ref() {
+            ui.add_space(GAP_M);
             ui.separator();
             let file = o.file.clone();
             let label = match template {
                 Some(i) => format!("Экран «{}» в открытом файле", templates::SCREENS[*i].0),
                 None => "Новый экран в открытом файле".to_owned(),
             };
-            if ui
-                .button(label)
-                .on_hover_text(format!("Экраны дописываются в конец {file}"))
-                .clicked()
-            {
-                match *template {
-                    Some(i) => self.add_template_screens(i),
-                    None => self.run(vec![Op::NewScreen]),
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Или").color(MUTED));
+                if ui
+                    .button(label)
+                    .on_hover_text(format!("Экраны дописываются в конец {file}"))
+                    .clicked()
+                {
+                    match *template {
+                        Some(i) => self.add_template_screens(i),
+                        None => self.run(vec![Op::NewScreen]),
+                    }
+                    keep = false;
                 }
-                keep = false;
-            }
+            });
         }
         if go {
             let text = template.map_or(NEW_FILE, |i| templates::SCREENS[i].3);

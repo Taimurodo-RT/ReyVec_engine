@@ -266,6 +266,8 @@ enum Dialog {
     Create {
         name: String,
         folder: String,
+        /// В списке папок выбрано «Новая папка…»: имя вписывают в поле.
+        new_folder: bool,
         note: Option<String>,
         /// Готовый экран, с которого начать (И.13ж); `None` — пустой.
         template: Option<usize>,
@@ -402,6 +404,10 @@ pub(crate) struct UiScreens {
     checked: Option<Instant>,
     /// Выбранный размер окна игры (номер в [`FRAMES`]).
     frame: usize,
+    /// Свой размер окна игры, вписанный числами; `None` — по [`Self::frame`].
+    custom_frame: Option<[f32; 2]>,
+    /// Окно «Настройки просмотра» под шестерёнкой открыто.
+    settings_open: bool,
     /// Рисовать уровень позади экрана (как в игре), а не ровный фон.
     level_behind: bool,
     /// «Логика»: имя новой функции, пока его набирают, и что не вышло.
