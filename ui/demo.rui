@@ -19,6 +19,11 @@ screen Demo {
     // в ui/fx/sparks.slang, её правка видна сразу.
     Rect().size(100%, 100%).background(shader("fx/sparks.slang"))
 
+    // Ролик в углу (Вд.2): кадры AV1 из ui/videos, по кругу. Распаковывает свой поток
+    // движка, на экран кадр попадает без новой раскладки.
+    Rect().size(384, 216).background(video("videos/proba.webm", loop: true)).radius(8)
+        .anchor(top_right, margin: 32)
+
     // Меню в середине экрана.
     Column(align: stretch) {
         // Значок — картинка из ui/images (И.6б).

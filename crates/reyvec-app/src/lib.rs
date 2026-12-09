@@ -30,6 +30,7 @@ pub mod snapshot;
 mod sound;
 mod story_screen;
 mod story_window;
+mod ui_video;
 
 pub use app::{AppConfig, AppError, RunSummary, run, run_with};
 pub use logging::{LogGuard, init_logging, init_logging_to};
