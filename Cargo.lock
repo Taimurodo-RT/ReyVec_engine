@@ -3900,6 +3900,7 @@ dependencies = [
  "reyvec-frame",
  "reyvec-gpu",
  "reyvec-scene",
+ "reyvec-screen",
  "reyvec-script",
  "reyvec-sdf",
  "reyvec-space",

@@ -18,6 +18,7 @@ reyvec-files.workspace = true
 reyvec-frame.workspace = true
 reyvec-gpu.workspace = true
 reyvec-scene.workspace = true
+reyvec-screen.workspace = true
 reyvec-script.workspace = true
 reyvec-story.workspace = true
 reyvec-sdf.workspace = true

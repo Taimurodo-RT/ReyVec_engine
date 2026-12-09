@@ -23,7 +23,19 @@ use reyvec_script::catalog::{self, Cap, Kind, Ty};
 use super::luau_text::{Warning, distance};
 
 /// Глобальные имена, которые движок кладёт скрипту помимо каталога.
-const EXTRA: &str = "declare data: any\n";
+const EXTRA: &str = "declare data: any\ndeclare screen: { [string]: any }\n";
+
+/// Что у `ui` есть в скрипте экрана сверх каталога (ЛЭ.2, `reyvec-script/src/screen.rs`):
+/// обработчики событий экрана и чтение данных игры. В справочник их добавит ЛЭ.5.
+const SCREEN_UI: &[(&str, &str)] = &[
+    ("on_open", "(string, any) -> ()"),
+    ("on_close", "(string, any) -> ()"),
+    ("on_click", "(string, any) -> ()"),
+    ("on_change", "(string, any) -> ()"),
+    ("on_submit", "(string, any) -> ()"),
+    ("on_drop", "(string, any) -> ()"),
+    ("get", "(string) -> any"),
+];
 
 /// Стандартные имена Luau: для подсказки «может, …?» у неизвестного имени.
 const LUAU_GLOBALS: &[&str] = &[
@@ -146,7 +158,10 @@ fn member(c: &Cap) -> Option<String> {
 pub(crate) fn definitions() -> String {
     let mut s = String::from(EXTRA);
     for sec in catalog::SECTIONS {
-        let members: Vec<String> = sec.caps.iter().filter_map(member).collect();
+        let mut members: Vec<String> = sec.caps.iter().filter_map(member).collect();
+        if sec.table == "ui" {
+            members.extend(SCREEN_UI.iter().map(|(name, ty)| format!("{name}: {ty}")));
+        }
         if sec.table.is_empty() {
             for m in members {
                 s += &format!("declare {m}\n");
@@ -283,7 +298,12 @@ fn names_of(table: &str) -> Vec<&'static str> {
     if let Some((_, names)) = LUAU_TABLES.iter().find(|(t, _)| *t == table) {
         return names.to_vec();
     }
-    catalog::section(table).map_or(Vec::new(), |s| s.caps.iter().map(|c| c.name).collect())
+    let mut names: Vec<&'static str> =
+        catalog::section(table).map_or(Vec::new(), |s| s.caps.iter().map(|c| c.name).collect());
+    if table == "ui" {
+        names.extend(SCREEN_UI.iter().map(|(name, _)| *name));
+    }
+    names
 }
 
 /// Простые виды Luau по-русски; сложные (`unknown`, объединения) — `None`.

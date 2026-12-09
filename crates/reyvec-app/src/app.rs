@@ -1263,6 +1263,10 @@ impl App {
                     None => tracing::warn!("интерфейс: команды игры работают в сцене с героем (N)"),
                 },
                 crate::rui_demo::Request::Quit => return self.close(event_loop),
+                crate::rui_demo::Request::Spend(n) => match self.game_ui.coins().checked_sub(n) {
+                    Some(left) => self.game_ui.set_coins(left),
+                    None => tracing::warn!("интерфейс: game.spend({n}) — монет не хватает"),
+                },
                 crate::rui_demo::Request::Volume(v) => self.audio.set_volume(v),
                 crate::rui_demo::Request::BusVolume(bus, v) => self.audio.set_bus_volume(bus, v),
                 crate::rui_demo::Request::Music(on) => {

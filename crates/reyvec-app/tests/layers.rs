@@ -114,6 +114,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-frame",
             "reyvec-gpu",
             "reyvec-scene",
+            // Хозяин экрана (ЛЭ.3): экраны игры идут со своими скриптами логики.
+            "reyvec-screen",
             "reyvec-script",
             "reyvec-story",
             "reyvec-sdf",

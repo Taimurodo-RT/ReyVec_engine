@@ -5,13 +5,15 @@
 //   open(Settings) — открыть экран этого файла, back() — вернуться,
 //   close() — спрятать интерфейс, quit() — выйти из игры, log("…") — в консоль,
 //   next_lang() и next_theme() — следующий язык и тема,
-//   другое имя — функция из ui/demo.luau, например new_game().
+// Что сложнее одной команды, делает скрипт экрана ui/demo.luau (строка script в head):
+//   блоку дают имя .id(new_game), а скрипт слушает его: ui.on_click("new_game", …).
 // Тексты пишутся ключами: tr("menu.save"), а слова — в ui/lang/ru.ron и en.ron.
 // Размеры — в пикселях экрана 1920×1080, на другом окне всё растягивается.
 
 head {
     theme("themes/base")      // переменные: цвета, размеры
     styles("styles/demo")     // как выглядят окна, кнопки, тексты
+    script("ui/demo.luau")    // логика экрана: что делают блоки с .id (путь от папки проекта)
 }
 
 screen Demo {
@@ -58,7 +60,7 @@ screen Demo {
         // Мышь подсвечивает кнопку, Tab и стрелки выбирают, Enter нажимает.
         // Что нажато — видно в консоли (~).
         Button(tr("menu.continue")) { close() }
-        Button(tr("menu.new_game")) { new_game() }     // функция из ui/demo.luau
+        Button(tr("menu.new_game")).id(new_game)       // ui.on_click("new_game", …) в ui/demo.luau
         Button(tr("menu.save")).disabled()
         Button(tr("menu.settings")) { open(Settings) }
         Button(tr("menu.inventory")) { open(Inventory) }
@@ -146,9 +148,9 @@ screen Settings {
 // Сумка (И.8а): ячейки сеткой по 6 в ряд, по одной на каждый предмет. Предметы даёт
 // песочница: game.inventory.items.count — сколько их, game.inventory.items.0.name,
 // game.inventory.items.0.count — имя и число первого, дальше .1, .2… Кнопки «Взять»
-// и «Выбросить» (take_item(), drop_item()) — пример песочницы, в игре это делает игра;
-// «+100» (fill_bag()) кладёт сто предметов, чтобы было что прокручивать. Ячейки
-// перетаскиваются мышью (И.8в); у края окна сетка сама едет за предметом.
+// и «Выбросить» и «+100» слушает скрипт ui/demo.luau по именам блоков (.id): он
+// решает, что положить, и просит игру командами game.give, game.take, game.move.
+// Ячейки перетаскиваются мышью (И.8в); у края окна сетка сама едет за предметом.
 // Сетка — в прокрутке (И.8б): что не влезло в 420 пикселей, крутится колесом мыши, а
 // кнопка, выбранная Tab, сама въезжает в окно. Рисуются только видимые ячейки.
 screen Inventory {
@@ -166,10 +168,12 @@ screen Inventory {
                     .radius(var(radius))
                     .border(var(line), 1)
                     // Ячейку можно тащить мышью (И.8в). Брошенная на другую ячейку зовёт
-                    // move_item(откуда, куда): такие же предметы складываются, разные
-                    // меняются местами. Ячейка, над которой держат предмет, подсвечена.
+                    // скрипту приходит ui.on_drop("cell", …): что несли (номер ячейки)
+                    // и строка, куда бросили; ячейки меняются местами. Ячейка, над
+                    // которой держат предмет, подсвечена.
                     .drag(item.index)
                     .drop(move_item, item.index)
+                    .id(cell)
                     .hover { .border(var(accent), 2) }
                 }
             }
@@ -180,10 +184,10 @@ screen Inventory {
         }
         .height(420)
         Row(spacing: 12, align: center) {
-            Button(tr("inventory.take")) { take_item() }
-            // Сюда можно бросить ячейку: throw_item(номер, 0) выбрасывает её.
-            Button(tr("inventory.drop")) { drop_item() }.drop(throw_item, 0)
-            Button("+100") { fill_bag() }
+            Button(tr("inventory.take")).id(take_item)
+            // Сюда можно бросить ячейку: ui.on_drop("drop_item", …) выбрасывает её.
+            Button(tr("inventory.drop")).id(drop_item).drop(throw_item, 0)
+            Button("+100").id(fill_bag)
             Spacer()
             Button(tr("settings.back")) { back() }
         }

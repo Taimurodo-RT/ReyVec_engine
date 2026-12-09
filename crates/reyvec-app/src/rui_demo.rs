@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use reyvec_scene::DebugCommand;
 use reyvec_scene::game::Action;
-use reyvec_script::{CommandSink, Scripts, catalog};
+use reyvec_screen::ScreenHost;
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::model::Layer as UiLayer;
@@ -125,6 +125,25 @@ fn add_built_in_images(screen: &mut UiScreen) {
 }
 
 const BUILT_IN_SCRIPT: &str = include_str!("../../../ui/demo.luau");
+
+/// Папка, от которой считается путь `script("ui/demo.luau")` экрана (ЛЭ.3): та, где
+/// лежит `ui/`. Папки `ui/` нет (программу унесли от проекта) — скрипт встроенного
+/// примера кладётся во временную папку, чтобы меню F3 работало и там.
+fn script_root(dir: &Path) -> PathBuf {
+    if dir.exists() {
+        return dir.parent().unwrap_or(dir).to_path_buf();
+    }
+    let root = std::env::temp_dir().join("reyvec-built-in");
+    let file = root.join("ui/demo.luau");
+    let same = std::fs::read_to_string(&file).is_ok_and(|t| t == BUILT_IN_SCRIPT);
+    if !same {
+        let _ = std::fs::create_dir_all(root.join("ui"));
+        if let Err(e) = std::fs::write(&file, BUILT_IN_SCRIPT) {
+            tracing::warn!("интерфейс: скрипт встроенного примера: {e}");
+        }
+    }
+    root
+}
 const BUILT_IN_LANGS: &[(&str, &str)] = &[
     ("ru", include_str!("../../../ui/lang/ru.ron")),
     ("en", include_str!("../../../ui/lang/en.ron")),
@@ -233,7 +252,16 @@ struct Page {
     file: String,
     /// Номер экрана для ключа атласа: у каждого экрана свой атлас.
     slot: u64,
-    screen: Option<UiScreen>,
+    /// Экран вместе со своим скриптом логики (ЛЭ.3): `script("…")` в `head` файла.
+    host: Option<ScreenHost>,
+    /// Экран был виден в прошлом кадре: по перемене скрипт узнаёт `on_open`/`on_close`.
+    visible: bool,
+    /// Когда скрипт экрана шагал в прошлый раз: его часы (`wait()`) идут по кадрам.
+    stepped: Option<Instant>,
+    /// Когда файл скрипта проверяли на правку.
+    script_checked: Instant,
+    /// Ошибка скрипта экрана, уже показанная плашкой.
+    script_error: Option<String>,
     /// Плашка с ошибкой разбора файла (свой маленький экран).
     error: Option<UiScreen>,
     /// Меняется при каждом новом разборе: по нему (вместе с номером сборки экрана)
@@ -255,7 +283,11 @@ impl Page {
         Self {
             file: file.to_owned(),
             slot,
-            screen: None,
+            host: None,
+            visible: false,
+            stepped: None,
+            script_checked: Instant::now(),
+            script_error: None,
             error: None,
             key: 0,
             watched: Vec::new(),
@@ -331,7 +363,12 @@ impl Page {
                     return self.show_error(&e);
                 }
                 tracing::info!("интерфейс: прочитан ui/{}", self.file);
-                self.screen = Some(screen);
+                // Тот же файл перечитан: `screen.*` и скрипт остаются (правка на лету).
+                match self.host.as_mut() {
+                    Some(host) => host.replace_ui(screen),
+                    None => self.host = Some(ScreenHost::new(screen, &script_root(dir))),
+                }
+                self.script_error = None;
                 self.videos.screen_replaced();
                 self.error = None;
                 self.problem = None;
@@ -375,9 +412,61 @@ impl Page {
         self.error = UiScreen::parse(&error_screen(message)).ok();
     }
 
+    /// Шаг скрипта экрана (ЛЭ.3): `visible` — рисуется ли экран в этом кадре. Перемену
+    /// скрипт узнаёт как `on_open`/`on_close`; спрятанный экран не шагает. Возвращает
+    /// команды скрипта игре по порядку (`ui.close`, `game.*`).
+    fn logic(&mut self, visible: bool) -> Vec<reyvec_screen::Command> {
+        let Some(host) = self.host.as_mut() else {
+            return Vec::new();
+        };
+        if !host.has_logic() {
+            self.visible = visible;
+            host.ui_mut().take_events();
+            return Vec::new();
+        }
+        if visible != self.visible {
+            self.visible = visible;
+            if visible {
+                host.ui_mut().announce_opened();
+            } else {
+                host.ui_mut().announce_closed();
+            }
+        } else if !visible {
+            return Vec::new();
+        }
+        if self.script_checked.elapsed() >= POLL {
+            self.script_checked = Instant::now();
+            host.reload_changed();
+        }
+        let now = Instant::now();
+        let dt = self
+            .stepped
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(0.1));
+        self.stepped = visible.then_some(now);
+        let commands = host.step(dt);
+        let error = host.errors().into_iter().next();
+        if error != self.script_error {
+            match &error {
+                Some(e) => {
+                    let text = format!("{}: {e}", self.file);
+                    self.show_text(&text);
+                }
+                None if self.problem.is_none() => self.error = None,
+                None => {}
+            }
+            self.script_error = error;
+        }
+        commands
+    }
+
+    /// Есть ли у экрана скрипт логики.
+    fn has_logic(&self) -> bool {
+        self.host.as_ref().is_some_and(ScreenHost::has_logic)
+    }
+
     /// Экран прочитан без ошибок.
     fn ready(&self) -> bool {
-        self.screen.is_some() && self.error.is_none()
+        self.host.is_some() && self.error.is_none()
     }
 
     /// Список рисования, атлас и ключ атласа. Ошибку пересчёта по данным игры
@@ -390,7 +479,7 @@ impl Page {
             .drawn
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
         self.drawn = Some(now);
-        if let Some(s) = self.screen.as_mut() {
+        if let Some(s) = self.host.as_mut().map(ScreenHost::ui_mut) {
             s.advance(dt);
             self.videos.sync(s, dir, f64::from(dt));
             s.draw(viewport);
@@ -406,7 +495,10 @@ impl Page {
                 self.problem = now;
             }
         }
-        let screen = match (self.error.as_mut(), self.screen.as_mut()) {
+        let screen = match (
+            self.error.as_mut(),
+            self.host.as_mut().map(ScreenHost::ui_mut),
+        ) {
             (Some(e), _) => e,
             (None, Some(s)) => s,
             (None, None) => return None,
@@ -453,6 +545,8 @@ pub(crate) enum Request {
     NewGame,
     /// «Продолжить» главного меню с сохранения (Пр.5).
     LoadGame,
+    /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
+    Spend(u32),
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
@@ -505,10 +599,6 @@ pub(crate) struct RuiDemo {
     curtain: bool,
     talk_open: bool,
     choice: Choice,
-    /// Функции кнопок из `ui/demo.luau` (И.3б) и куда они складывают команды.
-    scripts: Scripts,
-    sink: CommandSink,
-    scripts_checked: Instant,
     requests: Vec<Request>,
     /// Экраны интерфейса в мире (И.7): имя (`ui` у `Screen` сцены), размер картинки и
     /// экран `ui/<имя>.rui`.
@@ -519,9 +609,10 @@ pub(crate) struct RuiDemo {
     world_hover: Option<String>,
     world_pressed: Option<String>,
     world_focus: Option<String>,
-    /// Сумка экрана «Инвентарь» (И.8а): предметы и их число. Пример песочницы, в игре
-    /// предметы даёт игра.
-    bag: Vec<(&'static str, u32)>,
+    /// Сумка экрана «Инвентарь» (И.8а): предметы и их число. Данные держит игра (здесь —
+    /// песочница), а что с ними делают кнопки, решает скрипт экрана (ЛЭ.3): он шлёт
+    /// команды `game.give`, `game.take`, `game.move`.
+    bag: Vec<(String, u32)>,
     /// Плашки над целями сцены с героем (И.9) для этого кадра.
     plates: Vec<Plate>,
     /// Значки над станками в сцене «3D» (И.9б): `None` — сцена не «3D», экрана нет.
@@ -545,20 +636,6 @@ enum InputPage {
     Story,
 }
 
-/// Что кладёт в сумку кнопка «Взять» (по кругу).
-const LOOT: &[&str] = &[
-    "Меч",
-    "Щит",
-    "Зелье",
-    "Кирка",
-    "Факел",
-    "Ключ",
-    "Хлеб",
-    "Руда",
-    "Свиток",
-    "Лук",
-];
-
 impl RuiDemo {
     pub(crate) fn new() -> Self {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
@@ -581,16 +658,13 @@ impl RuiDemo {
                 theme: None,
                 lang: MAIN_LANG.to_owned(),
             },
-            scripts: Scripts::new(),
-            sink: CommandSink::default(),
-            scripts_checked: Instant::now(),
             requests: Vec::new(),
             world: Vec::new(),
             cursor: None,
             world_hover: None,
             world_pressed: None,
             world_focus: None,
-            bag: vec![("Меч", 1), ("Зелье", 3), ("Руда", 12)],
+            bag: vec![("Меч".into(), 1), ("Зелье".into(), 3), ("Руда".into(), 12)],
             plates: Vec::new(),
             space: Page::new("space.rui", 4),
             machines: None,
@@ -598,19 +672,6 @@ impl RuiDemo {
             ui_scale: 1.0,
             player_name: String::new(),
         };
-        demo.scripts
-            .add_commands("ui", &catalog::names(catalog::UI), &demo.sink);
-        demo.scripts
-            .add_commands("game", &catalog::names(catalog::GAME), &demo.sink);
-        let script = demo.dir.join("demo.luau");
-        if script.exists() {
-            demo.scripts.load_module(&script);
-        } else {
-            demo.scripts.load_module_text("demo.luau", BUILT_IN_SCRIPT);
-        }
-        for e in demo.scripts.errors() {
-            tracing::warn!("интерфейс: {e}");
-        }
         demo.demo.load(&demo.dir, &demo.choice);
         demo.hud.load(&demo.dir, &demo.choice);
         demo.pause.load(&demo.dir, &demo.choice);
@@ -675,7 +736,7 @@ impl RuiDemo {
     /// Что интерфейс попросил у игры с прошлого кадра.
     pub(crate) fn take_requests(&mut self) -> Vec<Request> {
         // Что ползунки и переключатели поменяли по связи `$settings.…`.
-        if let Some(s) = self.demo.screen.as_mut() {
+        if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
             for c in s.take_changes() {
                 match (c.path.as_str(), &c.value) {
                     ("settings.audio.volume", Value::Number(v)) => {
@@ -710,9 +771,11 @@ impl RuiDemo {
         std::mem::take(&mut self.requests)
     }
 
-    /// Действия нажатой кнопки по порядку: команды движка — здесь, остальное — функции
-    /// Luau. `open` и `back` экран уже сделал сам. `world` — кнопка на экране в мире с
-    /// этим номером (И.7б), `None` — в меню F3.
+    /// Действия нажатой кнопки по порядку: команды движка (`close()`, `quit()`…) — здесь;
+    /// `open` и `back` экран уже сделал сам. Любое другое имя — дело скрипта экрана
+    /// (ЛЭ.3): он слушает блок по `.id` (`ui.on_click`, `ui.on_drop`), а имя в скобках
+    /// ничего не зовёт. У экрана без скрипта такое имя — ошибка. `world` — кнопка на
+    /// экране в мире с этим номером (И.7б), `None` — в меню F3.
     fn run(&mut self, actions: &[UiAction], world: Option<usize>) {
         for a in actions {
             if a.is_command() {
@@ -721,74 +784,61 @@ impl RuiDemo {
                 }
                 continue;
             }
-            if self.bag_action(&a.name, &a.args) || self.menu_action(&a.name) {
+            if self.menu_action(&a.name) {
                 continue;
             }
-            let args: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
-            if let Err(e) = self.scripts.call(&a.name, &args) {
-                let known = self.scripts.functions();
-                let hint = if known.is_empty() {
-                    String::new()
-                } else {
-                    format!(" Есть: {}.", known.join(", "))
-                };
-                let page = self.page_mut(world);
-                let text = format!("{}, {}: {e}.{hint}", page.file, a.pos);
+            let page = self.page_mut(world);
+            if !page.has_logic() {
+                let text = format!(
+                    "{}, {}: {}() — не команда, а у экрана нет скрипта. Добавьте в head \
+                     script(\"…\"), блоку .id(имя) и в скрипте ui.on_click(\"имя\", …)",
+                    page.file, a.pos, a.name
+                );
                 page.show_text(&text);
             }
-            self.drain(world);
         }
     }
 
-    /// Кнопки сумки (И.8а): `take_item()` кладёт следующий предмет (такой уже есть —
-    /// одним больше), `drop_item()` выбрасывает последний, `fill_bag()` кладёт сто;
-    /// перетаскивание (И.8в) зовёт `move_item(откуда, куда)` и `throw_item(номер, 0)`.
-    /// `false` — не они.
-    fn bag_action(&mut self, name: &str, args: &[Value]) -> bool {
-        let index = |i: usize| match args.get(i) {
-            Some(Value::Number(n)) if *n >= 0.0 => Some(*n as usize),
+    /// Команды сумки (ЛЭ.3): `give(имя, сколько)` кладёт (такой уже есть — к нему),
+    /// `take(имя, сколько)` забирает (кончился — ячейки нет), `move(откуда, куда)`
+    /// меняет ячейки местами (номера с 1, как строки в Luau). `false` — не они.
+    fn bag_command(&mut self, name: &str, args: &[ScriptValue]) -> bool {
+        let number = |i: usize| match args.get(i) {
+            Some(ScriptValue::Int(n)) => Some(*n),
+            Some(ScriptValue::Float(f)) => Some(*f as i64),
             _ => None,
         };
-        match name {
-            // Перетащили ячейку `from` на ячейку `to` (И.8в): такие же предметы
-            // складываются в одну, разные меняются местами.
-            "move_item" => {
-                if let (Some(from), Some(to)) = (index(0), index(1))
-                    && from != to
-                    && from < self.bag.len()
-                    && to < self.bag.len()
-                {
-                    if self.bag[from].0 == self.bag[to].0 {
-                        self.bag[to].1 += self.bag[from].1;
-                        self.bag.remove(from);
-                    } else {
-                        self.bag.swap(from, to);
+        let item = match args.first() {
+            Some(ScriptValue::Text(t)) => Some(t.as_str()),
+            _ => None,
+        };
+        let count = number(1).unwrap_or(1).clamp(0, 1_000_000) as u32;
+        match (name, item) {
+            ("give", Some(what)) => match self.bag.iter_mut().find(|(n, _)| n == what) {
+                Some((_, n)) => *n = n.saturating_add(count),
+                None if count > 0 => self.bag.push((what.to_owned(), count)),
+                None => {}
+            },
+            ("take", Some(what)) => {
+                if let Some(i) = self.bag.iter().position(|(n, _)| n == what) {
+                    self.bag[i].1 = self.bag[i].1.saturating_sub(count);
+                    if self.bag[i].1 == 0 {
+                        self.bag.remove(i);
                     }
                 }
             }
-            // Ячейку бросили на «Выбросить».
-            "throw_item" => {
-                if let Some(i) = index(0).filter(|i| *i < self.bag.len()) {
-                    self.bag.remove(i);
+            ("move", None) => {
+                let cell = |i: usize| {
+                    number(i)
+                        .and_then(|n| usize::try_from(n - 1).ok())
+                        .filter(|n| *n < self.bag.len())
+                };
+                if let (Some(from), Some(to)) = (cell(0), cell(1)) {
+                    self.bag.swap(from, to);
                 }
             }
-            "take_item" => {
-                let taken: u32 = self.bag.iter().map(|(_, n)| n).sum();
-                let what = LOOT[taken as usize % LOOT.len()];
-                match self.bag.iter_mut().find(|(n, _)| *n == what) {
-                    Some((_, n)) => *n += 1,
-                    None => self.bag.push((what, 1)),
-                }
-            }
-            "drop_item" => {
-                self.bag.pop();
-            }
-            // Сто предметов отдельными ячейками: проверить прокрутку и длинный список.
-            "fill_bag" => {
-                let from = self.bag.len();
-                self.bag.extend(
-                    (from..from + 100).map(|i| (LOOT[i % LOOT.len()], (i * 7 % 30 + 1) as u32)),
-                );
+            ("give" | "take" | "move", _) => {
+                tracing::warn!("интерфейс: game.{name}: не те значения");
             }
             _ => return false,
         }
@@ -803,40 +853,12 @@ impl RuiDemo {
         }
     }
 
-    /// Команды, которые функции Luau сложили в `sink`. `ui.open` и `ui.back` листают
-    /// экран, чья кнопка нажата (`world`, как у [`Self::run`]).
-    fn drain(&mut self, world: Option<usize>) {
-        let got = match self.sink.lock() {
-            Ok(mut q) => std::mem::take(&mut *q),
-            Err(_) => return,
-        };
-        for (name, args) in got {
-            match name.split_once('.') {
-                Some(("ui", n)) => {
-                    let n = n.to_owned();
-                    if let ("open" | "back", Some(screen)) =
-                        (n.as_str(), self.page_mut(world).screen.as_mut())
-                    {
-                        let ok = if n == "open" {
-                            match args.first() {
-                                Some(ScriptValue::Text(to)) => screen.open(to),
-                                _ => false,
-                            }
-                        } else {
-                            screen.back()
-                        };
-                        if !ok {
-                            tracing::warn!("интерфейс: ui.{n}: такого экрана нет или назад некуда");
-                        }
-                    } else {
-                        self.command(&n, &args);
-                    }
-                }
-                Some(("game", n)) => {
-                    self.command(n, &args);
-                }
-                _ => {}
-            }
+    /// Команды скрипта экрана (ЛЭ.3): `ui.close()`, `game.respawn()`… `ui.open` и
+    /// `ui.back` хозяин экрана уже сделал сам.
+    fn host_commands(&mut self, commands: Vec<reyvec_screen::Command>) {
+        for (name, args) in commands {
+            let short = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            self.command(short, &args);
         }
     }
 
@@ -852,6 +874,9 @@ impl RuiDemo {
             }
             "next_lang" => self.next_lang(),
             "next_theme" => self.cycle_theme(),
+            "give" | "take" | "move" => {
+                self.bag_command(name, args);
+            }
             "respawn" => self.requests.push(Request::World(DebugCommand::Respawn)),
             "heal" => {
                 let n = match args.first() {
@@ -862,6 +887,15 @@ impl RuiDemo {
                 self.requests.push(Request::World(
                     DebugCommand::Health(n.clamp(1, 1000) as u32),
                 ));
+            }
+            "spend" => {
+                let n = match args.first() {
+                    Some(ScriptValue::Int(i)) => *i,
+                    Some(ScriptValue::Float(f)) => *f as i64,
+                    _ => 0,
+                };
+                self.requests
+                    .push(Request::Spend(n.clamp(0, i64::from(u32::MAX)) as u32));
             }
             other => {
                 tracing::warn!("интерфейс: неизвестная команда {other}");
@@ -878,7 +912,7 @@ impl RuiDemo {
         }
         self.shown = !self.shown;
         if !self.shown
-            && let Some(s) = self.demo.screen.as_mut()
+            && let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut)
         {
             s.stop_typing();
         }
@@ -886,7 +920,7 @@ impl RuiDemo {
             // Файлы могли поменять, пока экран был спрятан.
             self.demo.poll(&self.dir, true, &self.choice);
             // Меню открылось: окна въезжают заново (`.enter` в разметке).
-            if let Some(s) = self.demo.screen.as_mut() {
+            if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
                 s.restart_enter();
             }
         }
@@ -914,7 +948,7 @@ impl RuiDemo {
 
     /// Мышь для экрана разговора: как у меню паузы.
     fn story_event(&mut self, event: &WindowEvent, offset: [f32; 2]) -> bool {
-        let Some(screen) = self.story.screen.as_mut() else {
+        let Some(screen) = self.story.host.as_mut().map(ScreenHost::ui_mut) else {
             return false;
         };
         let event = match event {
@@ -960,7 +994,7 @@ impl RuiDemo {
             };
             match StoryAction::parse(&a.name, arg) {
                 Some(StoryAction::History) => {
-                    if let Some(s) = self.story.screen.as_mut()
+                    if let Some(s) = self.story.host.as_mut().map(ScreenHost::ui_mut)
                         && !s.back()
                     {
                         // Экран истории — по роли (МС.4); старые файлы — по имени.
@@ -991,7 +1025,7 @@ impl RuiDemo {
         if !self.pause_open || !self.pause.ready() {
             return;
         }
-        let Some(screen) = self.pause.screen.as_mut() else {
+        let Some(screen) = self.pause.host.as_mut().map(ScreenHost::ui_mut) else {
             return;
         };
         let k = match key {
@@ -1016,7 +1050,7 @@ impl RuiDemo {
         if !self.shown || self.demo.error.is_some() {
             return;
         }
-        let Some(screen) = self.demo.screen.as_mut() else {
+        let Some(screen) = self.demo.host.as_mut().map(ScreenHost::ui_mut) else {
             return;
         };
         let event = match key {
@@ -1049,7 +1083,7 @@ impl RuiDemo {
         if !self.pause_open || !self.pause.ready() {
             return;
         }
-        let Some(screen) = self.pause.screen.as_mut() else {
+        let Some(screen) = self.pause.host.as_mut().map(ScreenHost::ui_mut) else {
             return;
         };
         if matches!(key, PadMenu::Back | PadMenu::Start) {
@@ -1062,7 +1096,7 @@ impl RuiDemo {
 
     /// Мышь для меню паузы. `true` — событие забрал интерфейс.
     fn pause_event(&mut self, event: &WindowEvent, offset: [f32; 2]) -> bool {
-        let Some(screen) = self.pause.screen.as_mut() else {
+        let Some(screen) = self.pause.host.as_mut().map(ScreenHost::ui_mut) else {
             return false;
         };
         let event = match event {
@@ -1161,7 +1195,7 @@ impl RuiDemo {
                     if !self.shown {
                         self.toggle();
                     }
-                    if let Some(s) = self.demo.screen.as_mut() {
+                    if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
                         while s.back() {}
                     }
                     continue;
@@ -1179,7 +1213,7 @@ impl RuiDemo {
             };
             self.requests.push(Request::Pause(cmd));
         }
-        if let Some(s) = self.pause.screen.as_ref()
+        if let Some(s) = self.pause.host.as_ref().map(ScreenHost::ui)
             && let Some(name) = PAUSE_SCREENS.iter().find(|n| **n == s.current())
         {
             self.requests.push(Request::PauseScreen(name));
@@ -1194,7 +1228,7 @@ impl RuiDemo {
     }
 
     fn cycle_theme(&mut self) {
-        let Some(screen) = self.demo.screen.as_mut() else {
+        let Some(screen) = self.demo.host.as_mut().map(ScreenHost::ui_mut) else {
             return;
         };
         let themes: Vec<String> = screen.themes().iter().map(|t| (*t).to_owned()).collect();
@@ -1209,7 +1243,7 @@ impl RuiDemo {
             Ok(_) => {
                 tracing::info!("интерфейс: тема {next}");
                 for page in [&mut self.hud, &mut self.pause, &mut self.space] {
-                    if let Some(s) = page.screen.as_mut()
+                    if let Some(s) = page.host.as_mut().map(ScreenHost::ui_mut)
                         && let Err(e) = s.set_theme(&next)
                     {
                         page.show_error(&e);
@@ -1223,7 +1257,7 @@ impl RuiDemo {
 
     /// `next_lang()`: следующий язык из `ui/lang`, для всех экранов.
     fn next_lang(&mut self) {
-        let Some(screen) = self.demo.screen.as_ref() else {
+        let Some(screen) = self.demo.host.as_ref().map(ScreenHost::ui) else {
             return;
         };
         let langs: Vec<String> = screen.languages().map(|(c, _)| c.to_owned()).collect();
@@ -1238,7 +1272,7 @@ impl RuiDemo {
             &mut self.space,
             &mut self.story,
         ] {
-            if let Some(s) = page.screen.as_mut()
+            if let Some(s) = page.host.as_mut().map(ScreenHost::ui_mut)
                 && let Err(e) = s.set_lang(&next)
             {
                 page.show_error(&e);
@@ -1275,7 +1309,11 @@ impl RuiDemo {
             let (took, modal) = match page {
                 InputPage::Demo => (
                     self.demo_event(event, offset, shift),
-                    self.demo.screen.as_ref().is_some_and(UiScreen::modal),
+                    self.demo
+                        .host
+                        .as_ref()
+                        .map(ScreenHost::ui)
+                        .is_some_and(UiScreen::modal),
                 ),
                 InputPage::World => (self.world_event(event, shift), false),
                 InputPage::Pause => (self.pause_event(event, offset), true),
@@ -1296,9 +1334,14 @@ impl RuiDemo {
     /// Какие экраны сейчас получают ввод, сверху вниз по слоям (МЭ.6). При равных слоях
     /// порядок прежний: меню F3, экраны в мире, пауза, разговор.
     fn input_order(&self, pause: bool) -> Vec<InputPage> {
-        let layer = |page: &Page| page.screen.as_ref().map_or(UiLayer::Hud, UiScreen::layer);
+        let layer = |page: &Page| {
+            page.host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .map_or(UiLayer::Hud, UiScreen::layer)
+        };
         let mut order = Vec::with_capacity(4);
-        if self.shown && self.demo.error.is_none() && self.demo.screen.is_some() {
+        if self.shown && self.demo.error.is_none() && self.demo.host.is_some() {
             // Главное меню — меню, даже если в его файле слой не написан.
             let top = if self.main_menu_shown() {
                 UiLayer::Menu
@@ -1323,14 +1366,19 @@ impl RuiDemo {
     pub(crate) fn modal_open(&self) -> bool {
         self.shown
             && self.demo.error.is_none()
-            && self.demo.screen.as_ref().is_some_and(UiScreen::modal)
+            && self
+                .demo
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .is_some_and(UiScreen::modal)
     }
 
     fn demo_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
         if !self.shown || self.demo.error.is_some() {
             return false;
         }
-        let Some(screen) = self.demo.screen.as_mut() else {
+        let Some(screen) = self.demo.host.as_mut().map(ScreenHost::ui_mut) else {
             return false;
         };
         let event = match event {
@@ -1471,7 +1519,7 @@ impl RuiDemo {
     /// Shift+F3: откуда взялось каждое свойство экрана (стиль с файлом и строкой или сам
     /// блок) — в лог и в консоль разработчика.
     pub(crate) fn log_origins(&self) {
-        match &self.demo.screen {
+        match self.demo.host.as_ref().map(ScreenHost::ui) {
             Some(s) => {
                 for line in s.explain().lines() {
                     tracing::info!("интерфейс: {line}");
@@ -1514,16 +1562,8 @@ impl RuiDemo {
         sound: SoundSettings,
         pause: Option<&PauseData>,
     ) -> Vec<Layer<'_>> {
-        if self.scripts_checked.elapsed() >= POLL {
-            self.scripts_checked = Instant::now();
-            if self.scripts.reload_changed() > 0 {
-                for e in self.scripts.errors() {
-                    self.demo.show_text(&e);
-                }
-            }
-        }
         if self.shown
-            && let Some(s) = self.demo.screen.as_mut()
+            && let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut)
         {
             // Имена языка и темы для экрана «Настройки»: settings.lang, settings.theme.
             let lang = s
@@ -1557,56 +1597,65 @@ impl RuiDemo {
             &mut self.space,
             &mut self.story,
         ] {
-            if let Some(s) = page.screen.as_mut() {
+            if let Some(s) = page.host.as_mut().map(ScreenHost::ui_mut) {
                 s.set_ui_scale(self.ui_scale);
             }
         }
-        // Стопка слоёв (И.4а): снизу значки над станками и полоска здоровья, над ними
-        // меню F3.
-        let mut layers = Vec::new();
-        if let Some(machines) = &self.machines {
-            if let Some(s) = self.space.screen.as_mut() {
-                let time = self.started.elapsed().as_secs_f32();
-                show_machines(s, machines, time);
-            }
-            layers.extend(self.space.frame(&self.dir, viewport, &self.choice));
+        // Сначала данные игры в экраны, потом шаг их скриптов (ЛЭ.3), потом рисование:
+        // команда скрипта (`ui.close()`) действует в этом же кадре.
+        let space_on = self.machines.is_some();
+        if let Some(machines) = &self.machines
+            && let Some(s) = self.space.host.as_mut().map(ScreenHost::ui_mut)
+        {
+            let time = self.started.elapsed().as_secs_f32();
+            show_machines(s, machines, time);
         }
-        if let Some(hero) = hero {
-            if let Some(s) = self.hud.screen.as_mut() {
-                s.set_number("game.hero.hp", f64::from(hero.hp));
-                s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
-                s.set_number("game.hero.coins", f64::from(hero.coins));
-                s.set_flag("game.hero.hurt", hero.hurt);
-                s.set_flag("game.travel", self.curtain);
-                show_plates(s, &self.plates);
-            }
-            layers.extend(self.hud.frame(&self.dir, viewport, &self.choice));
+        if let Some(hero) = hero
+            && let Some(s) = self.hud.host.as_mut().map(ScreenHost::ui_mut)
+        {
+            s.set_number("game.hero.hp", f64::from(hero.hp));
+            s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
+            s.set_number("game.hero.coins", f64::from(hero.coins));
+            s.set_flag("game.hero.hurt", hero.hurt);
+            s.set_flag("game.travel", self.curtain);
+            show_plates(s, &self.plates);
         }
-        // Разговор (МС.2): над полоской здоровья, под меню.
-        match self.talk.take() {
+        let story_on = match self.talk.take() {
             Some(slots) => {
-                if let Some(s) = self.story.screen.as_mut() {
+                if let Some(s) = self.story.host.as_mut().map(ScreenHost::ui_mut) {
                     show_story(s, &slots, self.speaker, !self.talk_open);
                 }
-                self.talk_open = true;
-                layers.extend(self.story.frame(&self.dir, viewport, &self.choice));
+                true
             }
-            None => self.talk_open = false,
+            None => false,
+        };
+        self.talk_open = story_on;
+        if let Some(p) = pause
+            && let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut)
+        {
+            show_pause(s, p, !self.pause_open);
+            s.set_flag("game.menu", self.main_menu.is_some());
         }
-        if self.shown {
-            layers.extend(self.demo.frame(&self.dir, viewport, &self.choice));
-        }
-        // Меню паузы — выше всех: пока оно открыто, мир стоит.
-        match pause {
-            Some(p) => {
-                if let Some(s) = self.pause.screen.as_mut() {
-                    show_pause(s, p, !self.pause_open);
-                    s.set_flag("game.menu", self.main_menu.is_some());
-                }
-                self.pause_open = true;
-                layers.extend(self.pause.frame(&self.dir, viewport, &self.choice));
+        self.pause_open = pause.is_some();
+        let mut commands = self.space.logic(space_on);
+        commands.extend(self.hud.logic(hero.is_some()));
+        commands.extend(self.story.logic(story_on));
+        commands.extend(self.demo.logic(self.shown));
+        commands.extend(self.pause.logic(pause.is_some()));
+        self.host_commands(commands);
+        // Стопка слоёв (И.4а): снизу значки над станками и полоска здоровья, над ними
+        // разговор (МС.2) и меню F3; меню паузы — выше всех: пока оно открыто, мир стоит.
+        let mut layers = Vec::new();
+        for (on, page) in [
+            (space_on, &mut self.space),
+            (hero.is_some(), &mut self.hud),
+            (story_on, &mut self.story),
+            (self.shown, &mut self.demo),
+            (pause.is_some(), &mut self.pause),
+        ] {
+            if on {
+                layers.extend(page.frame(&self.dir, viewport, &self.choice));
             }
-            None => self.pause_open = false,
         }
         layers
     }
@@ -1628,6 +1677,12 @@ impl RuiDemo {
                 self.world.push((name.clone(), *pixels, page));
             }
         }
+        // Скрипты экранов в мире (ЛЭ.3): экран виден, пока сцена его просит.
+        let mut commands = Vec::new();
+        for (_, _, page) in &mut self.world {
+            commands.extend(page.logic(true));
+        }
+        self.host_commands(commands);
         let (dir, choice) = (&self.dir, &self.choice);
         self.world
             .iter_mut()
@@ -1644,7 +1699,7 @@ impl RuiDemo {
     /// Пишут ли в поле ввода меню F3 и где его курсор, пиксели картинки (И.10в): игра
     /// включает IME и ставит окно подсказок IME рядом с курсором.
     pub(crate) fn ime(&self) -> (bool, Option<[f32; 4]>) {
-        match self.demo.screen.as_ref() {
+        match self.demo.host.as_ref().map(ScreenHost::ui) {
             Some(s) if self.shown && s.typing() => (true, s.caret_rect()),
             _ => (false, None),
         }
@@ -1657,9 +1712,9 @@ impl RuiDemo {
         let over_menu = self.shown
             && self
                 .demo
-                .screen
+                .host
                 .as_ref()
-                .is_some_and(UiScreen::pointer_over);
+                .is_some_and(|h| h.ui().pointer_over());
         if over_menu { None } else { self.cursor }
     }
 
@@ -1668,7 +1723,7 @@ impl RuiDemo {
     pub(crate) fn world_pointer(&mut self, hit: Option<(String, [f32; 2])>) {
         let name = hit.as_ref().map(|(n, _)| n.as_str());
         for (n, _, page) in &mut self.world {
-            let Some(screen) = page.screen.as_mut() else {
+            let Some(screen) = page.host.as_mut().map(ScreenHost::ui_mut) else {
                 continue;
             };
             match &hit {
@@ -1775,7 +1830,7 @@ impl RuiDemo {
         self.world
             .iter_mut()
             .find(|(n, _, page)| n == name && page.ready())
-            .and_then(|(_, _, page)| page.screen.as_mut())
+            .and_then(|(_, _, page)| page.host.as_mut().map(ScreenHost::ui_mut))
     }
 }
 
@@ -1938,7 +1993,7 @@ fn story_screen_for(s: &UiScreen, slots: &[(String, Slot)], speaker: bool) -> Op
     own.or_else(|| s.screen_with_role("say")).map(str::to_owned)
 }
 
-fn show_bag(s: &mut UiScreen, bag: &[(&str, u32)]) {
+fn show_bag(s: &mut UiScreen, bag: &[(String, u32)]) {
     s.set_count("game.inventory.items", bag.len());
     for (i, (name, n)) in bag.iter().enumerate() {
         s.set_text(&format!("game.inventory.items.{i}.name"), name);
@@ -2237,7 +2292,13 @@ mod tests {
         let button = |demo: &mut RuiDemo, label: &str| {
             for _ in 0..3 {
                 demo.world_frame(&wanted);
-                demo.world[0].2.screen.as_mut().unwrap().advance(1.0);
+                demo.world[0]
+                    .2
+                    .host
+                    .as_mut()
+                    .map(ScreenHost::ui_mut)
+                    .unwrap()
+                    .advance(1.0);
             }
             let world = demo.world_frame(&wanted);
             let (_, _, (draw, _, _)) = &world[0];
@@ -2247,8 +2308,9 @@ mod tests {
         let current = |demo: &RuiDemo| {
             demo.world[0]
                 .2
-                .screen
+                .host
                 .as_ref()
+                .map(ScreenHost::ui)
                 .unwrap()
                 .current()
                 .to_owned()
@@ -2285,14 +2347,53 @@ mod tests {
         assert!(!demo.world_key(UiKey::Next));
     }
 
-    /// Сумка (И.8а): ячейка на каждый предмет, «Взять» и «Выбросить» меняют их число.
+    fn sound_now() -> SoundSettings {
+        SoundSettings {
+            volume: 1.0,
+            buses: [1.0; 3],
+            music: true,
+        }
+    }
+
+    /// Щелчок по блоку меню F3 с именем `id` (строка списка `row`, с нуля) и кадр: шаг
+    /// скрипта экрана и его команды игре.
+    fn tap(demo: &mut RuiDemo, id: &str, row: Option<usize>) {
+        demo.frame([1920.0, 1080.0], None, sound_now(), None);
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        for _ in 0..3 {
+            s.advance(1.0);
+        }
+        let t = s
+            .draw([1920.0, 1080.0])
+            .targets
+            .iter()
+            .find(|t| t.id.as_deref() == Some(id) && t.row == row)
+            .unwrap_or_else(|| panic!("нет блока {id} {row:?}"))
+            .rect;
+        s.pointer_move([(t[0] + t[2]) * 0.5, (t[1] + t[3]) * 0.5]);
+        assert!(s.pointer_down());
+        let actions = match s.pointer_up() {
+            Some(UiEvent::Click { actions, .. }) => actions,
+            None => Vec::new(),
+        };
+        demo.run(&actions, None);
+        demo.frame([1920.0, 1080.0], None, sound_now(), None);
+        assert_eq!(demo.demo.script_error, None);
+    }
+
+    /// Сумка (И.8а, ЛЭ.3): ячейка на каждый предмет; «Взять», «Выбросить» и «+100»
+    /// решает скрипт экрана `ui/demo.luau`, игра только держит предметы.
     #[test]
     fn built_in_inventory_has_a_cell_per_item() {
-        let mut s = built_in("demo.rui");
-        assert!(s.open("Inventory"));
         let mut demo = RuiDemo::new();
-        let cells = |s: &mut UiScreen, bag: &[(&str, u32)]| {
-            show_bag(s, bag);
+        assert!(demo.demo.has_logic(), "{:?}", demo.demo.problem);
+        demo.toggle();
+        demo.frame([1920.0, 1080.0], None, sound_now(), None);
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(s.open("Inventory"));
+        let cells = |demo: &mut RuiDemo| {
+            demo.frame([1920.0, 1080.0], None, sound_now(), None);
+            let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
             for _ in 0..3 {
                 s.advance(1.0);
             }
@@ -2305,35 +2406,86 @@ mod tests {
             assert_eq!(s.problem(), None);
             n
         };
-        let three = cells(&mut s, &demo.bag);
-        assert!(demo.bag_action("take_item", &[]));
+        let three = cells(&mut demo);
+        assert_eq!(demo.bag.len(), 3);
+        tap(&mut demo, "take_item", None);
         assert_eq!(demo.bag.len(), 4);
-        assert_eq!(cells(&mut s, &demo.bag), three + 1);
+        assert_eq!(cells(&mut demo), three + 1);
         for _ in 0..4 {
-            demo.bag_action("drop_item", &[]);
+            tap(&mut demo, "drop_item", None);
         }
         // Пустая сумка: ячеек нет, есть подсказка.
-        assert!(cells(&mut s, &demo.bag) < three);
-        assert!(!demo.bag_action("new_game", &[]));
+        assert!(demo.bag.is_empty());
+        assert!(cells(&mut demo) < three);
         // Сто предметов: прокрутка, рисуются не все ячейки.
-        demo.bag_action("fill_bag", &[]);
+        tap(&mut demo, "fill_bag", None);
         assert_eq!(demo.bag.len(), 100);
-        let many = cells(&mut s, &demo.bag);
+        let many = cells(&mut demo);
         assert!(many > 6 && many < 60, "ячеек нарисовано {many}");
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
         assert_eq!(s.draw([1920.0, 1080.0]).scrolls.len(), 1);
-        // Перетаскивание (И.8в): разные — местами, одинаковые — в одну ячейку, на
-        // «Выбросить» — прочь.
-        let n = |i: usize| Value::Number(i as f32);
-        let (a, b) = (demo.bag[0], demo.bag[1]);
-        demo.bag_action("move_item", &[n(0), n(1)]);
-        assert_eq!((demo.bag[0], demo.bag[1]), (b, a));
-        let same = demo.bag.iter().skip(1).position(|x| x.0 == b.0).unwrap() + 1;
-        let total = b.1 + demo.bag[same].1;
-        demo.bag_action("move_item", &[n(0), n(same)]);
+        // Команды сумки (их зовёт скрипт): местами, забрать часть, забрать всё.
+        let (a, b) = (demo.bag[0].clone(), demo.bag[1].clone());
+        let n = ScriptValue::Int;
+        let t = |s: &str| ScriptValue::Text(s.to_owned());
+        assert!(demo.command("move", &[n(1), n(2)]));
+        assert_eq!((&demo.bag[0], &demo.bag[1]), (&b, &a));
+        demo.command("move", &[n(1), n(500)]);
+        assert_eq!(demo.bag.len(), 100, "ячейки с таким номером нет");
+        demo.command("give", &[t(&b.0), n(2)]);
+        assert_eq!(demo.bag[0].1, b.1 + 2);
+        demo.command("take", &[t(&b.0), n(1)]);
+        assert_eq!(demo.bag[0].1, b.1 + 1);
+        demo.command("take", &[t(&b.0), n(1000)]);
         assert_eq!(demo.bag.len(), 99);
-        assert_eq!(demo.bag[same - 1].1, total);
-        demo.bag_action("throw_item", &[n(0), n(0)]);
-        assert_eq!(demo.bag.len(), 98);
+        assert_eq!(demo.bag[0], a);
+    }
+
+    /// Перетаскивание (И.8в, ЛЭ.3): ячейку бросили на другую — скрипт просит поменять
+    /// их местами; на «Выбросить» — забрать предмет.
+    #[test]
+    fn dragging_a_cell_goes_through_the_screen_script() {
+        let mut demo = RuiDemo::new();
+        demo.toggle();
+        demo.frame([1920.0, 1080.0], None, sound_now(), None);
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(s.open("Inventory"));
+        let drag = |demo: &mut RuiDemo, from: (&str, Option<usize>), to: (&str, Option<usize>)| {
+            demo.frame([1920.0, 1080.0], None, sound_now(), None);
+            let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            for _ in 0..3 {
+                s.advance(1.0);
+            }
+            let draw = s.draw([1920.0, 1080.0]);
+            let mid = |(id, row): (&str, Option<usize>)| {
+                let t = draw
+                    .targets
+                    .iter()
+                    .find(|t| t.id.as_deref() == Some(id) && t.row == row)
+                    .unwrap_or_else(|| panic!("нет блока {id} {row:?}"))
+                    .rect;
+                [(t[0] + t[2]) * 0.5, (t[1] + t[3]) * 0.5]
+            };
+            let (a, b) = (mid(from), mid(to));
+            s.pointer_move(a);
+            s.pointer_down();
+            s.pointer_move([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]);
+            s.pointer_move(b);
+            let actions = match s.pointer_up() {
+                Some(UiEvent::Click { actions, .. }) => actions,
+                None => Vec::new(),
+            };
+            demo.run(&actions, None);
+            demo.frame([1920.0, 1080.0], None, sound_now(), None);
+            assert_eq!(demo.demo.script_error, None);
+            assert!(demo.demo.error.is_none(), "{:?}", demo.demo.problem);
+        };
+        let (a, b) = (demo.bag[0].clone(), demo.bag[1].clone());
+        drag(&mut demo, ("cell", Some(0)), ("cell", Some(1)));
+        assert_eq!((&demo.bag[0], &demo.bag[1]), (&b, &a));
+        drag(&mut demo, ("cell", Some(0)), ("drop_item", None));
+        assert_eq!(demo.bag.len(), 2);
+        assert_eq!(demo.bag[0], a);
     }
 
     #[test]
@@ -2403,15 +2555,19 @@ mod tests {
     #[test]
     fn catalog_ui_and_game_commands_are_handled() {
         let mut demo = RuiDemo::new();
-        for c in catalog::UI.iter().chain(catalog::GAME) {
+        for c in reyvec_script::catalog::UI
+            .iter()
+            .chain(reyvec_script::catalog::GAME)
+        {
             // `open` и `back` листают экран (drain), остальные — команды.
             if matches!(c.name, "open" | "back") {
                 continue;
             }
-            let args = if c.params.is_empty() {
-                Vec::new()
-            } else {
-                vec![ScriptValue::Int(3)]
+            let args = match c.name {
+                _ if c.params.is_empty() => Vec::new(),
+                "give" | "take" => vec![ScriptValue::Text("Меч".into()), ScriptValue::Int(1)],
+                "move" => vec![ScriptValue::Int(1), ScriptValue::Int(2)],
+                _ => vec![ScriptValue::Int(3)],
             };
             assert!(demo.command(c.name, &args), "{}", c.name);
         }
@@ -2494,11 +2650,19 @@ mod tests {
         menu.pad(PadMenu::Back);
         assert!(menu.main_menu_shown());
         // Из «Настроек» B возвращает на первый экран.
-        let screen = menu.demo.screen.as_mut().unwrap();
+        let screen = menu.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
         assert!(screen.open("Settings"));
         assert_eq!(screen.current(), "Settings");
         menu.pad(PadMenu::Back);
-        assert_eq!(menu.demo.screen.as_ref().unwrap().current(), "Main");
+        assert_eq!(
+            menu.demo
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current(),
+            "Main"
+        );
         assert!(menu.main_menu_shown());
 
         // Пауза — меню: она выше разговора.
@@ -2520,38 +2684,26 @@ mod tests {
         }
     }
 
+    /// ЛЭ.3: «Новая игра» в меню F3 — блок с именем `new_game`, его слушает скрипт
+    /// экрана: герой в начало уровня, меню закрыто.
     #[test]
     fn new_game_button_respawns_the_hero_and_closes_the_menu() {
         let mut demo = RuiDemo::new();
-        assert!(
-            demo.scripts.errors().is_empty(),
-            "{:?}",
-            demo.scripts.errors()
-        );
-        assert!(demo.scripts.has_function("new_game"));
-        // Встроенная копия тоже знает new_game.
-        let mut copy = Scripts::new();
-        copy.add_commands("ui", &catalog::names(catalog::UI), &CommandSink::default());
-        copy.add_commands(
-            "game",
-            &catalog::names(catalog::GAME),
-            &CommandSink::default(),
-        );
-        copy.load_module_text("demo.luau", BUILT_IN_SCRIPT);
-        assert!(copy.has_function("new_game"), "{:?}", copy.errors());
-
-        demo.shown = true;
-        let action = |name: &str, args: Vec<Value>| UiAction {
-            name: name.into(),
-            args,
-            pos: Default::default(),
-        };
-        demo.run(&[action("new_game", Vec::new())], None);
+        assert!(demo.demo.has_logic(), "{:?}", demo.demo.problem);
+        // Встроенная копия скрипта — тот же файл, что лежит в ui/.
+        assert!(BUILT_IN_SCRIPT.contains("ui.on_click(\"new_game\""));
+        demo.toggle();
+        tap(&mut demo, "new_game", None);
         assert_eq!(
             demo.take_requests(),
             vec![Request::World(DebugCommand::Respawn)]
         );
         assert!(!demo.shown, "меню закрылось");
+        let action = |name: &str, args: Vec<Value>| UiAction {
+            name: name.into(),
+            args,
+            pos: Default::default(),
+        };
         demo.run(&[action("quit", Vec::new())], None);
         assert_eq!(demo.take_requests(), vec![Request::Quit]);
     }
@@ -2618,7 +2770,7 @@ mod tests {
 
     /// Имена кнопок меню паузы в кадре.
     fn pause_buttons(demo: &mut RuiDemo) -> Vec<(String, [f32; 4])> {
-        let s = demo.pause.screen.as_mut().unwrap();
+        let s = demo.pause.host.as_mut().map(ScreenHost::ui_mut).unwrap();
         // Прежний экран успевает уйти, новый — въехать (И.6д).
         for _ in 0..3 {
             s.advance(1.0);
@@ -2660,7 +2812,7 @@ mod tests {
     }
 
     fn story_buttons(demo: &mut RuiDemo) -> Vec<(String, [f32; 4])> {
-        let s = demo.story.screen.as_mut().unwrap();
+        let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
         for _ in 0..3 {
             s.advance(1.0);
         }
@@ -2680,7 +2832,7 @@ mod tests {
             .find(|(n, _)| n == name)
             .unwrap_or_else(|| panic!("нет кнопки «{name}»: {buttons:?}"))
             .1;
-        let s = demo.story.screen.as_mut().unwrap();
+        let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
         s.pointer_move([(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
         assert!(s.pointer_down());
         let UiEvent::Click { actions, .. } = s.pointer_up().expect("щелчок по кнопке");
@@ -2737,11 +2889,27 @@ mod tests {
         );
         // История открывается и закрывается самим экраном, сюжету не уходит.
         story_click(&mut demo, "История");
-        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "History");
+        assert_eq!(
+            demo.story
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current(),
+            "History"
+        );
         demo.set_story(Some(talk(&[])));
         demo.frame([1920.0, 1080.0], None, sound(), None);
         story_click(&mut demo, "Закрыть");
-        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "Say");
+        assert_eq!(
+            demo.story
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current(),
+            "Say"
+        );
         assert!(demo.take_requests().is_empty());
         // Разговор кончился и начался снова: опять с реплики, а не с истории.
         story_click(&mut demo, "История");
@@ -2749,7 +2917,15 @@ mod tests {
         demo.frame([1920.0, 1080.0], None, sound(), None);
         demo.set_story(Some(talk(&[])));
         demo.frame([1920.0, 1080.0], None, sound(), None);
-        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "Say");
+        assert_eq!(
+            demo.story
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current(),
+            "Say"
+        );
     }
 
     /// Реплику берёт экран её роли (МС.4); с вариантами ответа и без своего экрана —
@@ -2765,7 +2941,13 @@ mod tests {
         let shown = |demo: &mut RuiDemo, t: Vec<(String, Slot)>| {
             demo.set_story(Some(t));
             demo.frame([1920.0, 1080.0], None, sound(), None);
-            demo.story.screen.as_ref().unwrap().current().to_owned()
+            demo.story
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current()
+                .to_owned()
         };
         assert_eq!(shown(&mut demo, with_role("say", &[])), "Say");
         // Говорящего в сцене нет — пузырю негде встать, реплика в окне.
@@ -2780,10 +2962,23 @@ mod tests {
         assert_eq!(shown(&mut demo, with_role("phone", &[])), "Say");
         // История, открытая с пузыря, не закрывается следующим кадром.
         assert_eq!(shown(&mut demo, with_role("bubble", &[])), "Bubble");
-        demo.story.screen.as_mut().unwrap().open("History");
+        demo.story
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .open("History");
         demo.set_story(Some(with_role("bubble", &[])));
         demo.frame([1920.0, 1080.0], None, sound(), None);
-        assert_eq!(demo.story.screen.as_ref().unwrap().current(), "History");
+        assert_eq!(
+            demo.story
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current(),
+            "History"
+        );
     }
 
     /// Журнал заданий и подслушанные реплики — на том же экране, и без разговора.
@@ -2831,7 +3026,13 @@ mod tests {
         }
         let mut words = Vec::new();
         texts(
-            demo.story.screen.as_ref().unwrap().root().unwrap(),
+            demo.story
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .root()
+                .unwrap(),
             &mut words,
         );
         let words = words.join("|");
@@ -2890,7 +3091,7 @@ mod tests {
         assert_eq!(demo.take_requests(), [Request::PauseScreen("Controls")]);
         p.screen = "Controls";
         demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
-        let s = demo.pause.screen.as_ref().unwrap();
+        let s = demo.pause.host.as_ref().map(ScreenHost::ui).unwrap();
         assert_eq!(s.current(), "Controls");
         assert!(s.problem().is_none(), "{:?}", s.problem());
         let buttons = pause_buttons(&mut demo);
@@ -2915,15 +3116,28 @@ mod tests {
         // Esc в игре вернул меню на первый экран: экран файла идёт следом.
         p.screen = "Pause";
         demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
-        assert_eq!(demo.pause.screen.as_ref().unwrap().current(), "Pause");
+        assert_eq!(
+            demo.pause
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current(),
+            "Pause"
+        );
         // Меню закрыли и открыли из «Управления»: снова с первого экрана.
         p.screen = "Controls";
         demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
         demo.frame([1920.0, 1080.0], None, sound(), None);
-        demo.pause.screen.as_mut().unwrap().open("Controls");
+        demo.pause
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .open("Controls");
         p.screen = "Pause";
         demo.frame([1920.0, 1080.0], None, sound(), Some(&p));
-        let s = demo.pause.screen.as_ref().unwrap();
+        let s = demo.pause.host.as_ref().map(ScreenHost::ui).unwrap();
         assert_eq!(s.current(), "Pause");
         assert!(!s.can_go_back());
     }
