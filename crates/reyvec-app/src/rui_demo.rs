@@ -246,6 +246,8 @@ struct Page {
     problem: Option<String>,
     /// Когда экран рисовался в прошлый раз: от этого идёт время переходов (И.4б).
     drawn: Option<Instant>,
+    /// Ролики экрана (Вд.2б): их проигрыватели.
+    videos: crate::ui_video::UiVideos,
 }
 
 impl Page {
@@ -260,6 +262,7 @@ impl Page {
             checked: Instant::now(),
             problem: None,
             drawn: None,
+            videos: Default::default(),
         }
     }
 
@@ -329,6 +332,7 @@ impl Page {
                 }
                 tracing::info!("интерфейс: прочитан ui/{}", self.file);
                 self.screen = Some(screen);
+                self.videos.screen_replaced();
                 self.error = None;
                 self.problem = None;
             }
@@ -388,6 +392,7 @@ impl Page {
         self.drawn = Some(now);
         if let Some(s) = self.screen.as_mut() {
             s.advance(dt);
+            self.videos.sync(s, dir, f64::from(dt));
             s.draw(viewport);
             let now = s.problem().map(|e| format!("{}: {e}", self.file));
             if now != self.problem {

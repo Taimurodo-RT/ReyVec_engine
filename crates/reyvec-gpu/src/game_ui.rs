@@ -15,7 +15,7 @@ use crate::bindless::Bindless;
 use crate::context::GpuContext;
 use crate::graph::{Access, ImageHandle, ImageState, RenderGraph};
 use crate::pipeline::{Blend, graphics_pipeline, image_barrier};
-use crate::resources::{BufferId, BufferMemory, GpuResources, TextureId};
+use crate::resources::{BufferId, BufferMemory, GpuResources, TextureId, record_texture_upload};
 use crate::shaders::ShaderLibrary;
 
 /// Байт на прямоугольник: пять `float4`, как `Quad` в `game_ui.slang`.
@@ -30,6 +30,27 @@ pub(crate) struct GameUiData {
     layers: Vec<LayerData>,
     /// Экраны в мире, которые перерисовать (И.7).
     world: Vec<WorldData>,
+    /// Новые кадры роликов (Вд.2): залить в их текстуры до всех проходов кадра.
+    uploads: Vec<Upload>,
+}
+
+/// Загрузка кадра ролика в его текстуру командами кадра.
+struct Upload {
+    image: vk::Image,
+    staging: vk::Buffer,
+    extent: vk::Extent2D,
+    /// Текстура ещё пустая (раскладка UNDEFINED).
+    first: bool,
+}
+
+/// Текстура потока кадров ролика (Вд.2): одна на ролик, новые кадры того же размера
+/// заливаются в неё же.
+struct Stream {
+    id: TextureId,
+    size: [u32; 2],
+    /// Ключ кадра, который уже залит (или ждёт заливки в этом кадре).
+    key: u64,
+    filled: bool,
 }
 
 /// Экран интерфейса в мире (И.7) для [`GameUiRenderer::set_world`]: имя (как `ui` у
@@ -51,6 +72,8 @@ struct World {
     atlas: Option<Atlas>,
     /// Ключи картинок интерфейса, которые экран использует.
     images: Vec<u64>,
+    /// Ролики на экране (Вд.2): пока они есть, картинка перерисовывается каждый кадр.
+    streams: Vec<u64>,
     bytes: Vec<u8>,
     runs: Vec<Run>,
     /// На экране живой фон: картинка перерисовывается каждый кадр.
@@ -131,6 +154,10 @@ pub(crate) struct GameUiRenderer {
     effects: std::collections::HashMap<u64, Effect>,
     /// Экраны в мире (И.7).
     world: Vec<World>,
+    /// Текстуры роликов по [`reyvec_ui::image::UiImage::stream`] (Вд.2).
+    streams: std::collections::HashMap<u64, Stream>,
+    /// Кадры роликов, которые ждут заливки ближайшим кадром.
+    pending: Vec<Upload>,
 }
 
 impl GameUiRenderer {
@@ -151,6 +178,8 @@ impl GameUiRenderer {
             images: std::collections::HashMap::new(),
             effects: std::collections::HashMap::new(),
             world: Vec::new(),
+            streams: std::collections::HashMap::new(),
+            pending: Vec::new(),
         })
     }
 
@@ -220,8 +249,9 @@ impl GameUiRenderer {
             self.atlases.resize_with(layers.len(), || None);
         }
         let mut used = std::collections::HashSet::new();
+        let mut streams = std::collections::HashSet::new();
         for (i, (draw, atlas, key)) in layers.iter().enumerate() {
-            let (textures, programs) = self.layer_parts(ctx, res, draw, &mut used)?;
+            let (textures, programs) = self.layer_parts(ctx, res, draw, &mut used, &mut streams)?;
             let size = sync_atlas(ctx, res, &mut self.atlases[i], atlas, *key)?;
             let bytes = quad_bytes(draw, size, &textures);
             if bytes.is_empty() {
@@ -247,7 +277,82 @@ impl GameUiRenderer {
             }
             keep
         });
+        // Ролики, которых больше нет на экранах (кадры экранов в мире тоже считаются).
+        for w in &self.world {
+            streams.extend(w.streams.iter().copied());
+        }
+        self.streams.retain(|key, st| {
+            let keep = streams.contains(key);
+            if !keep {
+                res.destroy_texture(st.id);
+            }
+            keep
+        });
         Ok(())
+    }
+
+    /// Текстура кадра ролика: прежняя, если размер тот же, иначе новая. Новый кадр
+    /// (другой `key`) встаёт в очередь заливки командами ближайшего кадра.
+    fn stream_texture(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        stream: u64,
+        img: &reyvec_ui::image::UiImage,
+    ) -> Result<TextureId, GpuError> {
+        let [w, h] = img.size;
+        let fits = self
+            .streams
+            .get(&stream)
+            .is_some_and(|st| st.size == img.size);
+        if !fits {
+            if let Some(old) = self.streams.remove(&stream) {
+                if let Some(image) = res.texture_image(old.id) {
+                    self.pending.retain(|u| u.image != image);
+                }
+                // Удаление отложенное: кадр в работе ещё может её читать.
+                res.destroy_texture(old.id);
+            }
+            let id = res.create_texture_empty(ctx, w, h, true, "кадр ролика")?;
+            self.streams.insert(
+                stream,
+                Stream {
+                    id,
+                    size: img.size,
+                    key: 0,
+                    filled: false,
+                },
+            );
+        }
+        let st = self.streams.get_mut(&stream).expect("только что положена");
+        if st.key != img.key {
+            st.key = img.key;
+            // Временный буфер с точками удаляется, когда видеокарта закончит этот кадр.
+            let staging = res.create_buffer(
+                ctx,
+                img.pixels.len() as u64,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                BufferMemory::CpuToGpu,
+                "кадр ролика",
+            )?;
+            res.write_buffer(staging, 0, &img.pixels);
+            let raw = res.buffer_raw(staging).expect("буфер только что создан");
+            res.destroy_buffer(staging);
+            let image = res.texture_image(st.id).expect("текстура жива");
+            // Кадр, который не успели залить, заменяется новым того же ролика.
+            self.pending.retain(|u| u.image != image);
+            self.pending.push(Upload {
+                image,
+                staging: raw,
+                extent: vk::Extent2D {
+                    width: w,
+                    height: h,
+                },
+                first: !st.filled,
+            });
+            st.filled = true;
+        }
+        Ok(st.id)
     }
 
     /// Картинки и живые фоны списка `draw`: новые загружаются и собираются, прежние
@@ -259,9 +364,15 @@ impl GameUiRenderer {
         res: &mut GpuResources,
         draw: &UiDraw,
         used: &mut std::collections::HashSet<u64>,
+        streams: &mut std::collections::HashSet<u64>,
     ) -> Result<(Vec<u32>, Vec<Option<vk::Pipeline>>), GpuError> {
         let mut textures = Vec::with_capacity(draw.images.len());
         for img in &draw.images {
+            if let Some(stream) = img.stream {
+                streams.insert(stream);
+                textures.push(self.stream_texture(ctx, res, stream, img)?.0);
+                continue;
+            }
             used.insert(img.key);
             let id = match self.images.get(&img.key) {
                 Some(id) => *id,
@@ -389,6 +500,7 @@ impl GameUiRenderer {
                         texture,
                         atlas: None,
                         images: Vec::new(),
+                        streams: Vec::new(),
                         bytes: Vec::new(),
                         runs: Vec::new(),
                         live: false,
@@ -400,12 +512,15 @@ impl GameUiRenderer {
                 }
             };
             let mut used = std::collections::HashSet::new();
-            let (textures, programs) = self.layer_parts(ctx, res, s.draw, &mut used)?;
+            let mut streams = std::collections::HashSet::new();
+            let (textures, programs) =
+                self.layer_parts(ctx, res, s.draw, &mut used, &mut streams)?;
             let w = &mut self.world[at];
             let size = sync_atlas(ctx, res, &mut w.atlas, s.atlas, s.key)?;
             let bytes = quad_bytes(s.draw, size, &textures);
             w.images = used.into_iter().collect();
-            w.live = !s.draw.effects.is_empty();
+            w.live = !s.draw.effects.is_empty() || !streams.is_empty();
+            w.streams = streams.into_iter().collect();
             if bytes != w.bytes || w.live {
                 w.bytes = bytes;
                 w.runs = runs(s.draw, &programs);
@@ -443,6 +558,7 @@ impl GameUiRenderer {
             })
             .collect();
         if self.quads.is_empty() && redraw.is_empty() {
+            // Кадры роликов ждут кадра, в котором интерфейс рисуется.
             return Ok(None);
         }
         let world_bytes: usize = redraw.iter().map(|&i| self.world[i].bytes.len()).sum();
@@ -530,6 +646,7 @@ impl GameUiRenderer {
             time,
             layers,
             world,
+            uploads: std::mem::take(&mut self.pending),
         }))
     }
 
@@ -541,6 +658,28 @@ impl GameUiRenderer {
         bindless: &'a Bindless,
         data: &mut GameUiData,
     ) {
+        // Кадры роликов — раньше всех проходов, которые их читают (экраны в мире, сцена,
+        // интерфейс поверх кадра).
+        let uploads = std::mem::take(&mut data.uploads);
+        if !uploads.is_empty() {
+            graph.add_pass("кадры роликов", &[], move |p| {
+                for u in &uploads {
+                    // SAFETY: картинка жива (удаление текстур отложено до конца кадров в
+                    // работе), временный буфер удаляется после окончания этого кадра.
+                    unsafe {
+                        record_texture_upload(
+                            p.device,
+                            p.cmd,
+                            u.image,
+                            u.staging,
+                            [0, 0],
+                            u.extent,
+                            u.first,
+                        );
+                    }
+                }
+            });
+        }
         let mut handles = Vec::new();
         for w in std::mem::take(&mut data.world) {
             let target = graph.import(

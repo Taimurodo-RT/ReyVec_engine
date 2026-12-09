@@ -593,6 +593,11 @@ fn render(
                     .concat(),
                 ),
             );
+            // Кадр ролика для проверок (Вд.2б): весь пурпурный, идёт потоком.
+            screen.set_video_frame(
+                "test.webm",
+                reyvec_ui::image::UiImage::new(2, 2, [255, 0, 255, 255].repeat(4)),
+            );
             // Второй слой поверх (И.4а): зелёный блок в правом верхнем углу.
             let mut top = reyvec_ui::UiScreen::parse(
                 "screen Top { Rect().size(160, 120).background(#00FF00).anchor(top_right, margin: 40) }",
@@ -4967,6 +4972,8 @@ pub(crate) mod tests {
                     .anchor(bottom_right, margin: 40)
                 Rect().size(200, 120).background(shader("bad.slang"))
                     .anchor(bottom_left, margin: 40)
+                Rect().size(100, 60).background(video("test.webm"))
+                    .anchor(top, margin: 40)
             }
         "#;
         let options = GpuOptions {
@@ -4991,6 +4998,9 @@ pub(crate) mod tests {
         assert!(warm[0] > warm[2] + 20, "жар внизу {warm:?}");
         // Сломанная программа: блок пустой, кадр как без интерфейса.
         assert_eq!(img.pixel(35, 245), plain.pixel(35, 245), "сломанный фон");
+        // Ролик (Вд.2б): кадр залит в текстуру потока командами кадра — окно 227..253 × 10..25.
+        let v = img.pixel(240, 17);
+        assert!(v[0] > 230 && v[1] < 30 && v[2] > 230, "кадр ролика {v:?}");
     }
 
     /// Экран интерфейса в мире (И.7): экран .rui рисуется в свою картинку, и сцена «3D»
