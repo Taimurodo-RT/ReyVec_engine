@@ -1164,6 +1164,88 @@ mod tests {
     /// ЛВ.2: поведение узлами собирается мышью. Провод из события, брошенный в пустоту,
     /// открывает поиск подходящих узлов; выбранный узел встаёт и сразу подключается;
     /// предмет пишется в карточке; сохранённый граф переводится в Luau.
+    /// Роман 2026-12-09: левая кнопка выделяет (щелчок по узлу — только его, рамка по
+    /// пустому месту — все внутри), Delete убирает выделенные.
+    #[test]
+    fn nodes_are_picked_with_the_left_button_and_deleted() {
+        let dir = std::env::temp_dir().join(format!("reyvec-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("vybor.rlogic");
+        std::fs::write(&file, crate::editor::logic_nodes::STARTER).unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        bot.settle();
+        fn nodes(bot: &Bot) -> &crate::editor::logic_nodes::NodeGraph {
+            bot.ui.code.as_ref().unwrap().nodes().unwrap()
+        }
+        let group = |bot: &Bot, title: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.label.starts_with(&format!("{title}  ·")))
+                .unwrap()
+                .rect
+                .center()
+        };
+        bot.click_at(group(&bot, "Ход"));
+        bot.double_click(bot.find("Ждать").rect.center());
+        let picked = |bot: &Bot| nodes(bot).picked(&bot.ctx).len();
+        let head = |bot: &Bot, id: u32| {
+            let g = nodes(bot);
+            let r = g.rects[&id];
+            g.view
+                .to_screen(egui::pos2(r.center().x, r.top() + 14.0))
+                .unwrap()
+        };
+        // Щелчок по шапке узла — выделен только он.
+        let wait = nodes(&bot)
+            .graph()
+            .nodes
+            .iter()
+            .find(|n| n.kind == "wait")
+            .unwrap()
+            .id;
+        for _ in 0..20 {
+            bot.frame(Vec::new());
+        }
+        bot.click_at(head(&bot, wait));
+        assert_eq!(picked(&bot), 1, "щелчок выделил узел");
+        // Щелчок по пустому месту — выделение снято.
+        let empty = nodes(&bot).view.to_screen(egui::pos2(60.0, 520.0)).unwrap();
+        for _ in 0..20 {
+            bot.frame(Vec::new());
+        }
+        bot.click_at(empty);
+        assert_eq!(picked(&bot), 0, "щелчок мимо снял выделение");
+        // Рамка левой кнопкой по пустому месту — выделены оба узла.
+        let from = nodes(&bot).view.to_screen(egui::pos2(8.0, 8.0)).unwrap();
+        let to = nodes(&bot)
+            .view
+            .to_screen(egui::pos2(900.0, 400.0))
+            .unwrap();
+        bot.drag(from, to);
+        assert_eq!(picked(&bot), 2, "рамка выделила оба");
+        // Delete — оба ушли.
+        bot.frame(vec![Event::Key {
+            key: Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        bot.settle();
+        assert!(
+            nodes(&bot).graph().nodes.is_empty(),
+            "Delete убрал выделенные"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ЛН.2: узлы берут из библиотеки справа. Двойной щелчок ставит узел следом за
     /// прошлым и сразу с проводом; узел тянут на холст мышью.
     #[test]

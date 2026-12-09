@@ -477,6 +477,11 @@ pub(crate) struct NodeGraph {
     /// Последний поставленный из библиотеки узел: следующий двойной щелчок ставит узел
     /// за ним, если ничего не выделено — так цепочку собирают щелчками подряд.
     last_added: Option<NodeId>,
+    /// Где нажали левую кнопку на холсте и было ли это над узлом: щелчок по узлу
+    /// выделяет его, протяжка по пустому месту — рамка выделения (Роман 2026-12-09).
+    press: Option<(Pos2, Option<NodeId>)>,
+    /// Выделенные узлы. Своё, а не холста snarl: тот выделяет только с Shift.
+    chosen: Vec<NodeId>,
 }
 
 /// Узел и текст из ошибки движка `…имя_файла, узел N «Название»: текст`.
@@ -581,6 +586,8 @@ impl NodeGraph {
             things: Vec::new(),
             area: Rect::NOTHING,
             last_added: None,
+            press: None,
+            chosen: Vec::new(),
         };
         me.retranslate();
         Ok(me)
@@ -700,6 +707,53 @@ impl NodeGraph {
                 .collect(),
             Ok(_) => Vec::new(),
         }
+    }
+
+    /// Ошибки графа для консоли: узел (если есть) и текст с названием узла.
+    pub(crate) fn remarks(&self) -> Vec<(Option<u32>, String)> {
+        let Err(list) = &self.luau else {
+            return Vec::new();
+        };
+        list.iter()
+            .map(|e| {
+                let title = e.node.and_then(|id| self.title_of(id));
+                let text = match title {
+                    Some(t) => format!("Узел «{t}»: {}", e.text),
+                    None => e.text.clone(),
+                };
+                (e.node, text)
+            })
+            .collect()
+    }
+
+    /// Карточка, на которой стоит узел `id` (сам он или свёрнутое в её поле значение).
+    fn card_of(&self, id: u32) -> Option<NodeId> {
+        self.snarl
+            .node_ids()
+            .find(|(_, n)| n.id == id || n.folded.values().any(|f| f.id == id))
+            .map(|(i, _)| i)
+    }
+
+    fn title_of(&self, id: u32) -> Option<String> {
+        let n = &self.snarl[self.card_of(id)?];
+        Some(kind_look(&n.kind).map_or_else(|| n.kind.clone(), |l| l.0))
+    }
+
+    /// Показать узел `id` посреди холста и выделить его (щелчок в консоли).
+    pub(crate) fn show_node(&mut self, id: u32) -> bool {
+        let Some(card) = self.card_of(id) else {
+            return false;
+        };
+        let at = match self.rects.get(&self.snarl[card].id) {
+            Some(r) => r.center(),
+            None => match self.snarl.get_node_info(card) {
+                Some(info) => info.pos + egui::vec2(120.0, 40.0),
+                None => return false,
+            },
+        };
+        self.view.focus(at);
+        self.chosen = vec![card];
+        true
     }
 
     /// Сколько всего ошибок графа.
@@ -953,7 +1007,7 @@ impl NodeGraph {
     /// Нарисовать холст. `true` — граф поменяли (текст файла другой).
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> bool {
         let before = self.text();
-        let picked = Self::picked(ui);
+        let picked = self.picked(ui.ctx());
         Frame::new()
             .fill(PANEL)
             .inner_margin(egui::Margin::symmetric(10, 5))
@@ -964,6 +1018,10 @@ impl NodeGraph {
         let viewport = ui.available_rect_before_wrap();
         let pass = ui.ctx().cumulative_pass_nr();
         let me_names = self.me_names();
+        // Мышь как просил Роман: левая — выделять (щелчок по узлу, рамка по пустому),
+        // средняя — двигать холст (это холст snarl умеет сам).
+        let real = ui.input(|i| i.modifiers);
+        let empty_click = self.mouse_press(ui, viewport, real);
         let mut snarl = std::mem::take(&mut self.snarl);
         let mut v = Viewer {
             g: self,
@@ -973,14 +1031,26 @@ impl NodeGraph {
             me_names,
         };
         let size = viewport.size();
+        if empty_click {
+            // Снять и выделение самого холста (оно бывает с Shift).
+            ui.ctx()
+                .input_mut(|i| i.modifiers = egui::Modifiers::COMMAND);
+        }
+        let places: Vec<(NodeId, Pos2)> = snarl.nodes_pos_ids().map(|(id, p, _)| (id, p)).collect();
         SnarlWidget::new()
             .id(egui::Id::unique("logic-nodes"))
             .style(node_canvas::style())
             .min_size(size)
             .max_size(size)
             .show(&mut snarl, &mut v, ui);
+        if empty_click {
+            ui.ctx().input_mut(|i| i.modifiers = real);
+        }
         let mut dirty = v.dirty;
         self.snarl = snarl;
+        dirty |= self.mouse_after(ui, real, &places);
+        dirty |= self.delete_key(ui);
+        self.minimap(ui, viewport);
         self.area = viewport;
         dirty |= self.take_drop(ui);
         self.frames_ui(ui);
@@ -1042,7 +1112,7 @@ impl NodeGraph {
     /// Ничего нет — в середину видимой части. Событие всегда встаёт отдельно, ниже всех.
     pub(crate) fn add_next(&mut self, ctx: &egui::Context, kind: &str) -> Option<NodeId> {
         let spec = graph::spec(kind)?;
-        let picked = egui_snarl::ui::get_selected_nodes(egui::Id::unique("logic-nodes"), ctx);
+        let picked = self.picked(ctx);
         let after = match picked[..] {
             [one] => Some(one),
             [] => self
@@ -1118,6 +1188,222 @@ impl NodeGraph {
     }
 }
 
+impl NodeGraph {
+    /// Узел под точкой экрана `at` (по карточкам прошлого кадра).
+    fn node_at(&self, at: Pos2) -> Option<NodeId> {
+        self.snarl.node_ids().find_map(|(id, n)| {
+            let r = self.rects.get(&n.id)?;
+            let a = self.view.to_screen(r.min)?;
+            let b = self.view.to_screen(r.max)?;
+            Rect::from_min_max(a, b).contains(at).then_some(id)
+        })
+    }
+
+    /// До показа холста: где нажали левую кнопку; пока её тянут с пустого места, вид
+    /// держится (тянется рамка, а не холст). `true` — щелчок по пустому месту.
+    fn mouse_press(&mut self, ui: &Ui, viewport: Rect, real: egui::Modifiers) -> bool {
+        let (pressed, down, released, at) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.pointer.interact_pos(),
+            )
+        });
+        let Some(at) = at else {
+            self.view.hold = false;
+            return false;
+        };
+        if pressed {
+            self.press = (viewport.contains(at) && !real.shift).then(|| (at, self.node_at(at)));
+        }
+        let Some((from, on)) = self.press else {
+            self.view.hold = false;
+            return false;
+        };
+        self.view.hold = on.is_none() && (down || released);
+        released && on.is_none() && from.distance(at) < 6.0
+    }
+
+    /// После показа холста: щелчок по узлу выделяет его (Ctrl — добавить или убрать),
+    /// щелчок мимо снимает выделение, рамка выделяет всё, что задела; узел из выделенных
+    /// тянет за собой остальные. `true` — узлы сдвинулись.
+    fn mouse_after(&mut self, ui: &Ui, real: egui::Modifiers, before: &[(NodeId, Pos2)]) -> bool {
+        self.chosen.retain(|n| self.snarl.get_node(*n).is_some());
+        let mut moved = false;
+        // Утащили выделенный узел — остальные выделенные едут с ним.
+        if let Some((dragged, by)) = before.iter().find_map(|(id, was)| {
+            let now = self.snarl.get_node_info(*id)?.pos;
+            (now != *was).then_some((*id, now - *was))
+        }) && self.chosen.contains(&dragged)
+        {
+            for n in self.chosen.clone() {
+                if n != dragged
+                    && let Some(info) = self.snarl.get_node_info_mut(n)
+                {
+                    info.pos += by;
+                    moved = true;
+                }
+            }
+        }
+        let (released, at) = ui.input(|i| (i.pointer.primary_released(), i.pointer.interact_pos()));
+        let (Some((from, on)), Some(at)) = (self.press, at) else {
+            return moved;
+        };
+        let click = from.distance(at) < 6.0;
+        if !released {
+            if on.is_none() && !click {
+                // Рамка выделения поверх холста.
+                let r = Rect::from_two_pos(from, at);
+                let p = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::unique("logic-nodes-select"),
+                ));
+                p.rect(
+                    r,
+                    2.0,
+                    SELECT.gamma_multiply(0.12),
+                    egui::Stroke::new(1.0, SELECT),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            return moved;
+        }
+        self.press = None;
+        self.view.hold = false;
+        let add = real.command;
+        match (on, click) {
+            (Some(n), true) => {
+                if add {
+                    if let Some(i) = self.chosen.iter().position(|c| *c == n) {
+                        self.chosen.remove(i);
+                    } else {
+                        self.chosen.push(n);
+                    }
+                } else {
+                    self.chosen = vec![n];
+                }
+            }
+            (Some(_), false) => {}
+            (None, true) => {
+                if !add {
+                    self.chosen.clear();
+                }
+            }
+            (None, false) => {
+                let r = Rect::from_two_pos(from, at);
+                let hit: Vec<NodeId> = self
+                    .snarl
+                    .node_ids()
+                    .filter_map(|(id, n)| {
+                        let c = self.rects.get(&n.id)?;
+                        let a = self.view.to_screen(c.min)?;
+                        let b = self.view.to_screen(c.max)?;
+                        r.intersects(Rect::from_min_max(a, b)).then_some(id)
+                    })
+                    .collect();
+                if !add {
+                    self.chosen.clear();
+                }
+                for n in hit {
+                    if !self.chosen.contains(&n) {
+                        self.chosen.push(n);
+                    }
+                }
+            }
+        }
+        moved
+    }
+
+    /// Delete — убрать выделенные узлы (если не пишут в поле). `true` — убрали.
+    fn delete_key(&mut self, ui: &Ui) -> bool {
+        let pressed = ui.input(|i| i.key_pressed(egui::Key::Delete));
+        if !pressed || ui.ctx().egui_wants_keyboard_input() {
+            return false;
+        }
+        let picked = self.picked(ui.ctx());
+        let mut any = false;
+        for n in picked {
+            if self.snarl.get_node(n).is_some() {
+                self.snarl.remove_node(n);
+                any = true;
+            }
+        }
+        if any {
+            self.last_added = None;
+        }
+        any
+    }
+
+    /// Мини-карта в правом нижнем углу холста, как у «Сюжета»: все узлы цветами групп и
+    /// рамка видимой части; щелчок или протяжка — показать это место.
+    fn minimap(&mut self, ui: &Ui, viewport: Rect) {
+        const MINI_W: f32 = 200.0;
+        const MINI_H: f32 = 130.0;
+        let Some(t) = self.view.transform else {
+            return;
+        };
+        if self.rects.is_empty() || viewport.height() < 260.0 || viewport.width() < 420.0 {
+            return;
+        }
+        let shown = t.inverse() * viewport;
+        let world = self
+            .snarl
+            .node_ids()
+            .filter_map(|(_, n)| self.rects.get(&n.id))
+            .fold(shown, |a, r| a.union(*r))
+            .expand(40.0);
+        let frame = Rect::from_min_max(
+            viewport.max - egui::vec2(MINI_W + GAP_L, MINI_H + GAP_L),
+            viewport.max - egui::vec2(GAP_L, GAP_L),
+        );
+        let inner = frame.shrink(6.0);
+        let scale = (inner.width() / world.width()).min(inner.height() / world.height());
+        let to_map = |p: Pos2| inner.center() + (p - world.center()) * scale;
+        // Своим слоем поверх: холст рисуется в своём слое и закрыл бы карту.
+        let area = egui::Area::new(egui::Id::unique("logic-nodes-minimap"))
+            .order(egui::Order::Middle)
+            .fixed_pos(frame.min)
+            .constrain(false)
+            .fade_in(false)
+            .show(ui.ctx(), |m| {
+                let (_, r) = m.allocate_exact_size(frame.size(), egui::Sense::click_and_drag());
+                r
+            });
+        let p = egui::Painter::new(ui.ctx().clone(), area.response.layer_id, frame);
+        p.rect(
+            frame,
+            RADIUS_M,
+            BAR,
+            egui::Stroke::new(LINE, BORDER_STRONG),
+            egui::StrokeKind::Inside,
+        );
+        for (_, n) in self.snarl.node_ids() {
+            if let Some(r) = self.rects.get(&n.id) {
+                let r = Rect::from_min_max(to_map(r.min), to_map(r.max));
+                p.rect_filled(r, 2, color(n.base()).gamma_multiply(0.85));
+            }
+        }
+        let v = Rect::from_min_max(to_map(shown.min), to_map(shown.max)).intersect(inner);
+        p.rect(
+            v,
+            2,
+            Color32::from_white_alpha(10),
+            egui::Stroke::new(1.5, TEXT_DIM),
+            egui::StrokeKind::Inside,
+        );
+        let r = area
+            .inner
+            .on_hover_text("Мини-карта: щелчок или протяжка — показать это место");
+        if (r.clicked() || r.dragged())
+            && let Some(at) = r.interact_pointer_pos()
+        {
+            self.view
+                .focus(world.center() + (at - inner.center()) / scale);
+        }
+    }
+}
+
 /// Как выровнять выделенные узлы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Align {
@@ -1133,8 +1419,15 @@ const FRAME_HEAD: f32 = 26.0;
 
 impl NodeGraph {
     /// Выделенные узлы холста.
-    fn picked(ui: &Ui) -> Vec<NodeId> {
-        egui_snarl::ui::get_selected_nodes(egui::Id::unique("logic-nodes"), ui.ctx())
+    pub(crate) fn picked(&self, ctx: &egui::Context) -> Vec<NodeId> {
+        let mut out = self.chosen.clone();
+        for n in egui_snarl::ui::get_selected_nodes(egui::Id::unique("logic-nodes"), ctx) {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+        out.retain(|n| self.snarl.get_node(*n).is_some());
+        out
     }
 
     /// Полоса над холстом: «Разложить», выровнять и рамка для выделенных.
@@ -1150,7 +1443,7 @@ impl NodeGraph {
                             let some = picked.len() > 1;
                             if ui
                                 .add_enabled(some, egui::Button::new("Столбцом"))
-                                .on_hover_text("Выделенные узлы — по левому краю (выделить: Shift + рамка мышью)")
+                                .on_hover_text("Выделенные узлы — по левому краю (выделить: рамка левой кнопкой по пустому месту)")
                                 .clicked()
                             {
                                 self.align(picked, Align::Left);
@@ -1592,6 +1885,14 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         self.g
             .look
             .paint_over(ui.painter(), base, rect, color(base));
+        if self.g.chosen.contains(&node) {
+            ui.painter().rect_stroke(
+                rect.expand(3.0),
+                10.0,
+                egui::Stroke::new(2.0, SELECT),
+                egui::StrokeKind::Outside,
+            );
+        }
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<LNode>) {
@@ -2087,6 +2388,20 @@ mod tests {
         let e = luau_text(p, &bad).unwrap_err();
         assert!(e[0].starts_with("узел 4 «Показать»: "), "{e:?}");
         assert_eq!(luau_text(std::path::Path::new("a.luau"), "x").unwrap(), "x");
+    }
+
+    #[test]
+    fn console_names_the_node_and_shows_it() {
+        let bad = TRAP.replace(r#"args: {"предмет": "шипы"}"#, "");
+        let mut g = NodeGraph::parse(&bad).unwrap();
+        let remarks = g.remarks();
+        assert_eq!(remarks.len(), 1, "{remarks:?}");
+        assert_eq!(remarks[0].0, Some(4));
+        assert!(remarks[0].1.starts_with("Узел «Показать»: "), "{remarks:?}");
+        assert!(g.show_node(4));
+        let card = g.chosen[0];
+        assert_eq!(g.snarl[card].id, 4);
+        assert!(!g.show_node(99), "нет такого узла");
     }
 
     #[test]

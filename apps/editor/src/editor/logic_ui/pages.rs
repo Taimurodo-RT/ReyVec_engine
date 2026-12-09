@@ -320,6 +320,7 @@ pub(crate) fn library(
     ui: &mut Ui,
     project: Option<&Path>,
     open: Option<&Path>,
+    dirty: &[PathBuf],
     actions: &mut Vec<Action>,
 ) {
     let Some(project) = project else {
@@ -355,13 +356,19 @@ pub(crate) fn library(
     }
     list.sort_by(|a, b| a.rel.cmp(&b.rel));
     let root = scripts_root(project);
+    let mut cx = Cx {
+        project,
+        open,
+        dirty,
+        actions,
+    };
     egui::ScrollArea::vertical()
         .id_salt("logic-library")
         .auto_shrink(false)
         .show(ui, |ui| {
             if !needle.is_empty() {
                 for e in &list {
-                    file_row(ui, e, open, actions, true);
+                    file_row(ui, e, &mut cx, true);
                 }
                 return;
             }
@@ -374,7 +381,7 @@ pub(crate) fn library(
             }))
             .id_salt(("logic-tree", root.as_str()))
             .default_open(true)
-            .show(ui, |ui| folder_ui(ui, &top, &root, open, actions))
+            .show(ui, |ui| folder_ui(ui, &top, &root, &mut cx))
             .header_response
             .on_hover_text(format!(
                 "Папка скриптов проекта: {root}. В «Ассетах» это та же папка"
@@ -385,36 +392,73 @@ pub(crate) fn library(
                     .default_open(true)
                     .show(ui, |ui| {
                         for e in outside {
-                            file_row(ui, e, open, actions, true);
+                            file_row(ui, e, &mut cx, true);
                         }
                     });
             }
         });
+    delete_dialog(ui, &mut cx);
+}
+
+/// Что нужно строкам дерева: проект, открытый файл, файлы с несохранёнными правками и
+/// куда класть просьбы.
+struct Cx<'a> {
+    project: &'a Path,
+    open: Option<&'a Path>,
+    dirty: &'a [PathBuf],
+    actions: &'a mut Vec<Action>,
+}
+
+/// Что спросили у файла из меню: переименовать (путь, новое имя без расширения) или
+/// удалить (ждёт подтверждения).
+#[derive(Clone, Debug)]
+enum Ask {
+    Rename(PathBuf, String),
+    Delete(PathBuf),
+}
+
+fn ask_id() -> Id {
+    Id::unique("logic-tree-ask")
+}
+
+fn asked(ui: &Ui) -> Option<Ask> {
+    ui.data(|d| d.get_temp::<Ask>(ask_id()))
+}
+
+fn set_ask(ui: &Ui, ask: Option<Ask>) {
+    ui.data_mut(|d| match ask {
+        Some(a) => {
+            d.insert_temp(ask_id(), a);
+        }
+        None => d.remove::<Ask>(ask_id()),
+    });
 }
 
 /// Папка дерева: сначала вложенные папки, потом файлы.
-fn folder_ui(
-    ui: &mut Ui,
-    f: &Folder<'_>,
-    path: &str,
-    open: Option<&Path>,
-    actions: &mut Vec<Action>,
-) {
+fn folder_ui(ui: &mut Ui, f: &Folder<'_>, path: &str, cx: &mut Cx<'_>) {
     for (name, sub) in &f.dirs {
         let path = format!("{path}/{name}");
         egui::CollapsingHeader::new(RichText::new(name).color(TEXT))
             .id_salt(("logic-tree", path.as_str()))
             .default_open(true)
-            .show(ui, |ui| folder_ui(ui, sub, &path, open, actions));
+            .show(ui, |ui| folder_ui(ui, sub, &path, cx));
     }
     for e in &f.files {
-        file_row(ui, e, open, actions, false);
+        file_row(ui, e, cx, false);
     }
 }
 
 /// Строка файла: значок (узлы или код), имя, «экран»/«модуль», сколько раз используют.
-fn file_row(ui: &mut Ui, e: &Entry, open: Option<&Path>, actions: &mut Vec<Action>, full: bool) {
-    let on = open == Some(e.path.as_path());
+/// Щелчок — открыть на месте текущей вкладки (если в ней нет правок), правый щелчок —
+/// меню: в новой вкладке, переименовать, показать в проводнике, удалить.
+fn file_row(ui: &mut Ui, e: &Entry, cx: &mut Cx<'_>, full: bool) {
+    if let Some(Ask::Rename(p, name)) = asked(ui)
+        && p == e.path
+    {
+        rename_row(ui, e, name, cx);
+        return;
+    }
+    let on = cx.open == Some(e.path.as_path());
     let uses = match e.uses {
         Some(0) => "нигде".to_owned(),
         Some(n) => format!("×{n}"),
@@ -450,9 +494,200 @@ fn file_row(ui: &mut Ui, e: &Entry, open: Option<&Path>, actions: &mut Vec<Actio
             r
         })
         .inner;
-    let hint = format!("{}\n{}", e.rel, e.group.title());
-    if r.on_hover_text(hint).clicked() {
-        actions.push(Action::OpenScript(e.path.clone()));
+    let hint = format!("{}\n{}\nПравый щелчок — меню файла", e.rel, e.group.title());
+    let r = r.on_hover_text(hint);
+    if r.clicked() {
+        cx.actions.push(Action::OpenScriptHere(e.path.clone()));
+    }
+    r.context_menu(|ui| {
+        if ui.button("Открыть в новой вкладке").clicked() {
+            cx.actions.push(Action::OpenScript(e.path.clone()));
+            ui.close();
+        }
+        if ui.button("Переименовать…").clicked() {
+            set_ask(ui, Some(Ask::Rename(e.path.clone(), e.name().to_owned())));
+            ui.close();
+        }
+        if ui.button("Показать в проводнике").clicked() {
+            cx.actions.push(Action::ShowInFolder(e.path.clone()));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button(RichText::new("Удалить…").color(BAD)).clicked() {
+            set_ask(ui, Some(Ask::Delete(e.path.clone())));
+            ui.close();
+        }
+    });
+}
+
+/// Строка в режиме переименования: поле с именем без расширения. Enter — переименовать,
+/// Esc — отмена.
+fn rename_row(ui: &mut Ui, e: &Entry, mut name: String, cx: &mut Cx<'_>) {
+    let r = ui
+        .horizontal(|ui| {
+            ui.add_space(16.0 + GAP_S);
+            ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .id(Id::unique("logic-tree-rename"))
+                    .desired_width(f32::INFINITY),
+            )
+        })
+        .inner;
+    if !r.has_focus() && !r.lost_focus() {
+        r.request_focus();
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        set_ask(ui, None);
+        return;
+    }
+    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        set_ask(ui, None);
+        match rename_script(cx.project, &e.path, &name, cx.dirty) {
+            Ok((to, note)) => {
+                forget(ui);
+                cx.actions.push(Action::ScriptMoved {
+                    from: e.path.clone(),
+                    to: Some(to),
+                    note,
+                });
+            }
+            Err(why) => cx.actions.push(Action::Log(why)),
+        }
+        return;
+    }
+    if r.lost_focus() {
+        // Щёлкнули мимо — передумали.
+        set_ask(ui, None);
+        return;
+    }
+    set_ask(ui, Some(Ask::Rename(e.path.clone(), name)));
+}
+
+/// Переименовать скрипт: новое имя без расширения, расширение остаётся. Ссылки в сценах
+/// исправляются (как в «Ассетах»); места в скриптах и экранах, которые сами не правятся,
+/// называются в ответе. Ответ — новый путь и строка для консоли.
+pub(crate) fn rename_script(
+    project: &Path,
+    path: &Path,
+    stem: &str,
+    dirty: &[PathBuf],
+) -> Result<(PathBuf, String), String> {
+    let stem = stem.trim();
+    let ext = path
+        .extension()
+        .map(|x| x.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = if ext.is_empty() {
+        stem.to_owned()
+    } else {
+        format!("{stem}.{ext}")
+    };
+    if path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy() == name)
+    {
+        return Err("Имя то же".into());
+    }
+    super::super::project_files::check_name(&name)?;
+    if dirty.iter().any(|d| d == path) {
+        return Err(format!(
+            "В «{}» есть несохранённые правки: сохраните (Ctrl+S), потом переименуйте",
+            super::super::project_files::file_name(path)
+        ));
+    }
+    let to = path.with_file_name(&name);
+    if to.exists() {
+        return Err(format!("«{name}» уже есть в этой папке"));
+    }
+    let moves = vec![(path.to_path_buf(), to.clone())];
+    let unfixed = super::super::project_files::unfixed_refs(project, &moves);
+    super::super::project_files::move_all(project, moves)?;
+    let mut note = format!("Переименовано в «{name}»");
+    if !unfixed.is_empty() {
+        let places: Vec<String> = unfixed
+            .iter()
+            .map(|(f, line)| {
+                let rel = f
+                    .strip_prefix(project)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| super::super::project_files::file_name(f));
+                format!("{rel}:{line}")
+            })
+            .collect();
+        note.push_str(&format!(
+            ". Пути в скриптах и экранах не правятся сами, поправьте руками: {}",
+            places.join(", ")
+        ));
+    }
+    super::super::refs::invalidate();
+    Ok((to, note))
+}
+
+/// Подтверждение удаления: файл уходит в корзину проекта (`.trash`), его можно вернуть
+/// в «Ассетах».
+fn delete_dialog(ui: &mut Ui, cx: &mut Cx<'_>) {
+    let Some(Ask::Delete(path)) = asked(ui) else {
+        return;
+    };
+    let name = super::super::project_files::file_name(&path);
+    let uses = super::super::refs::users_of(cx.project, &path)
+        .map(|u| super::super::refs::by_file(&u).len())
+        .unwrap_or(0);
+    let mut answer = None;
+    let modal = egui::Modal::new(Id::unique("logic-tree-delete")).show(ui.ctx(), |ui| {
+        ui.set_width(380.0);
+        ui.label(
+            RichText::new(format!("Удалить «{name}»?"))
+                .size(FONT_HEADING)
+                .color(TEXT),
+        );
+        ui.add_space(GAP_S);
+        ui.label(
+            RichText::new("Файл уйдёт в корзину проекта, вернуть его можно в «Ассетах».")
+                .color(TEXT_DIM),
+        );
+        if uses > 0 {
+            ui.label(
+                RichText::new(format!(
+                    "Его используют файлов: {uses} — там он станет «нет файла»."
+                ))
+                .color(WARN),
+            );
+        }
+        if cx.dirty.contains(&path) {
+            ui.label(RichText::new("Несохранённые правки пропадут.").color(WARN));
+        }
+        ui.add_space(GAP_L);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Удалить").color(BAD)).clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Отмена").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    if modal.should_close() && answer.is_none() {
+        answer = Some(false);
+    }
+    let Some(yes) = answer else {
+        return;
+    };
+    set_ask(ui, None);
+    if !yes {
+        return;
+    }
+    match super::super::project_files::trash(cx.project, std::slice::from_ref(&path)) {
+        Ok(_) => {
+            forget(ui);
+            super::super::refs::invalidate();
+            cx.actions.push(Action::ScriptMoved {
+                from: path,
+                to: None,
+                note: format!("«{name}» удалён в корзину проекта"),
+            });
+        }
+        Err(e) => cx.actions.push(Action::Log(e)),
     }
 }
 
@@ -521,5 +756,38 @@ mod tests {
         assert_eq!(outside[0].rel, "ui/demo.luau");
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         assert_eq!(scripts_root(&root), "scenes/scripts");
+    }
+
+    #[test]
+    fn renaming_a_script_keeps_extension_and_fixes_the_scene() {
+        let dir = std::env::temp_dir().join(format!("reyvec-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let scripts = dir.join("scenes/scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let old = scripts.join("lovushka.luau");
+        std::fs::write(&old, "function update(me, hero, dt) end\n").unwrap();
+        let scene = dir.join("scenes/room.rscene");
+        std::fs::write(
+            &scene,
+            "(objects: [(name: \"a\", behaviours: [(file: \"scripts/lovushka.luau\")])])\n",
+        )
+        .unwrap();
+        // С несохранёнными правками — не трогаем.
+        let refused = rename_script(&dir, &old, "trap", std::slice::from_ref(&old));
+        assert!(refused.unwrap_err().contains("несохранённые"));
+        assert!(
+            rename_script(&dir, &old, "lovushka", &[]).is_err(),
+            "то же имя"
+        );
+        let (to, note) = rename_script(&dir, &old, "trap", &[]).unwrap();
+        assert_eq!(to, scripts.join("trap.luau"));
+        assert!(to.exists() && !old.exists());
+        assert!(note.contains("trap.luau"), "{note}");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        assert!(
+            text.contains("scripts/trap.luau"),
+            "ссылка в сцене исправлена: {text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
