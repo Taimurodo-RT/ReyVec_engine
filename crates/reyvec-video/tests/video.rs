@@ -22,9 +22,8 @@ fn data(name: &str) -> PathBuf {
 }
 
 /// Цвет точки в середине кадра.
-fn centre(p: &Picture) -> [u8; 3] {
-    let rgba = p.to_rgba();
-    let i = ((p.height / 2 * p.width + p.width / 2) * 4) as usize;
+fn centre(rgba: &[u8], width: u32, height: u32) -> [u8; 3] {
+    let i = ((height / 2 * width + width / 2) * 4) as usize;
     [rgba[i], rgba[i + 1], rgba[i + 2]]
 }
 
@@ -36,7 +35,11 @@ enum Colour {
 }
 
 fn colour(p: &Picture) -> Colour {
-    let [r, g, b] = centre(p);
+    colour_of(&p.to_rgba(), p.width, p.height, p.time)
+}
+
+fn colour_of(rgba: &[u8], width: u32, height: u32, time: f64) -> Colour {
+    let [r, g, b] = centre(rgba, width, height);
     let near = |v: u8, want: u8| v.abs_diff(want) <= 12;
     if near(r, 255) && near(g, 0) && near(b, 0) {
         Colour::Red
@@ -45,7 +48,7 @@ fn colour(p: &Picture) -> Colour {
     } else if near(r, 0) && near(g, 0) && near(b, 255) {
         Colour::Blue
     } else {
-        panic!("кадр {:.2} с — непонятный цвет {:?}", p.time, [r, g, b]);
+        panic!("кадр {time:.2} с — непонятный цвет {:?}", [r, g, b]);
     }
 }
 
@@ -201,4 +204,116 @@ fn seek_into_later_cluster_of_big_example() {
             p.time
         );
     }
+}
+
+// ---- Проигрыватель (Вд.2) ----
+
+use reyvec_video::{Player, PlayerOptions};
+
+/// Цвет середины кадра проигрывателя.
+fn frame_colour(f: &reyvec_video::Frame) -> Colour {
+    colour_of(&f.rgba, f.width, f.height, f.time)
+}
+
+/// Двигает часы шагами по 1/60 с, пока не пройдёт `seconds`, каждый раз давая потоку
+/// время положить кадры (в игре между кадрами проходит 16 мс).
+fn run(player: &mut Player, seconds: f64) {
+    let steps = (seconds * 60.0).round() as usize;
+    for _ in 0..steps {
+        player.wait_ready();
+        player.advance(1.0 / 60.0);
+    }
+    player.wait_ready();
+}
+
+#[test]
+fn player_shows_frame_for_clock() {
+    let mut player = Player::open(data("kraski.webm"), PlayerOptions::default()).unwrap();
+    player.wait_ready();
+    let first = player.frame().expect("первый кадр сразу").clone();
+    assert_eq!(first.time, 0.0);
+    assert_eq!(frame_colour(&first), Colour::Red);
+    run(&mut player, 1.5);
+    let f = player.frame().unwrap();
+    assert!((f.time - 1.5).abs() < 0.11, "часы 1.5 с, кадр {}", f.time);
+    assert_eq!(frame_colour(f), Colour::Green);
+    assert!(player.playing());
+    // До конца: встаёт на последнем кадре.
+    run(&mut player, 2.0);
+    assert!(player.ended());
+    assert!((player.frame().unwrap().time - 2.9).abs() < 0.001);
+    assert_eq!(player.time(), 3.0);
+    // «Играть» после конца — с начала.
+    player.play();
+    run(&mut player, 0.2);
+    assert!(
+        player.frame().unwrap().time < 0.25,
+        "{}",
+        player.frame().unwrap().time
+    );
+}
+
+#[test]
+fn player_loops_without_gap() {
+    let options = PlayerOptions {
+        looping: true,
+        autoplay: true,
+    };
+    let mut player = Player::open(data("kraski.mp4"), options).unwrap();
+    let mut times = Vec::new();
+    let mut last = 0;
+    for _ in 0..(7 * 60) {
+        player.wait_ready();
+        player.advance(1.0 / 60.0);
+        if player.serial() != last {
+            last = player.serial();
+            times.push(player.frame().unwrap().at);
+        }
+    }
+    assert!(!player.ended());
+    // Кадры идут подряд через 0,1 с и на стыке кругов (3,0 → 3,0 → …).
+    for w in times.windows(2) {
+        assert!(
+            (w[1] - w[0] - 0.1).abs() < 0.002,
+            "скачок {:.3} → {:.3}",
+            w[0],
+            w[1]
+        );
+    }
+    assert!(times.len() >= 69, "за 7 с {} кадров", times.len());
+    assert!(
+        (player.time() - 1.0).abs() < 0.02,
+        "по кругу 7 с = 1 с, а {}",
+        player.time()
+    );
+}
+
+#[test]
+fn player_pause_and_seek() {
+    let options = PlayerOptions {
+        looping: false,
+        autoplay: false,
+    };
+    let mut player = Player::open(data("kraski.webm"), options).unwrap();
+    run(&mut player, 1.0);
+    // Без autoplay часы стоят на первом кадре.
+    assert_eq!(player.frame().unwrap().time, 0.0);
+    assert!(!player.playing());
+    player.seek(2.5);
+    player.wait_ready();
+    let f = player.frame().unwrap();
+    assert!((f.time - 2.5).abs() < 0.001, "{}", f.time);
+    assert_eq!(frame_colour(f), Colour::Blue);
+    player.play();
+    run(&mut player, 0.3);
+    assert!((player.frame().unwrap().time - 2.8).abs() < 0.11);
+    player.pause();
+    let t = player.time();
+    run(&mut player, 0.5);
+    assert_eq!(player.time(), t);
+}
+
+#[test]
+fn player_reports_bad_file_at_once() {
+    assert!(Player::open(data("h264.mp4"), PlayerOptions::default()).is_err());
 }

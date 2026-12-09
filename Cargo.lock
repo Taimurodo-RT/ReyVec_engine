@@ -4209,6 +4209,7 @@ dependencies = [
  "matroska-demuxer",
  "rav1d",
  "re_mp4",
+ "tracing",
 ]
 
 [[package]]
