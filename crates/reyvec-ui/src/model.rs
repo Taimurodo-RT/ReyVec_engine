@@ -2915,7 +2915,16 @@ fn motions(script: &[Step], styles: &StyleSet, vars: &Vars) -> Result<Vec<Motion
                     ),
                 ));
             }
-            return Err(unknown(m.pos, "анимации", name, &known, ""));
+            let UiError::Meaning { pos, message } = unknown(m.pos, "анимации", name, &known, "")
+            else {
+                unreachable!("unknown даёт Meaning")
+            };
+            return Err(meaning(
+                pos,
+                format!(
+                    "{message} Свою пишут отдельно: animation {name} {{ 50% {{ .opacity(0) }} }}"
+                ),
+            ));
         };
         if out.len() >= usize::from(u8::MAX) {
             return Err(meaning(m.pos, "у одного блока слишком много анимаций"));

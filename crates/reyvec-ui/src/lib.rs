@@ -1179,6 +1179,19 @@ impl UiScreen {
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
         styles.add_defaults(&doc.vars);
+        // Готовые движения движка (АН.1): `.animation(pulse, 1.2, repeat)` без своего
+        // `animation`; анимации проекта и файла с тем же именем сильнее.
+        {
+            let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
+            names.push("system:motions".to_owned());
+            let part = syntax::parse_file(SYSTEM_MOTIONS, id)?;
+            let fresh: Vec<_> = part
+                .animations
+                .into_iter()
+                .filter(|a| !styles.animations.iter().any(|o| o.name == a.name))
+                .collect();
+            styles.add_animations(&fresh);
+        }
         // Элементы библиотеки (Б.1): системные, поверх — свои проекта, поверх — файла
         // экрана. Вызовы раскрываются здесь, один раз на чтение файла.
         let mut pieces = piece::Pieces::default();
@@ -4136,6 +4149,10 @@ pub const SYSTEM: &str = "system:";
 /// Системная библиотека элементов (Б.1): `piece Имя(…) { … }` для всех игр. Свой
 /// элемент проекта с тем же именем (`ui/library/*.rui`) главнее.
 pub const SYSTEM_LIBRARY: &str = include_str!("../../../engine-content/ui/library.rui");
+/// Готовые движения движка (АН.1): `animation pulse`, `shake`, `float`, `swing`.
+pub const SYSTEM_MOTIONS: &str = include_str!("../../../engine-content/ui/motions.rui");
+/// Имена готовых движений: для панели «Движение» редактора.
+pub const MOTION_PRESETS: [&str; 4] = ["pulse", "shake", "float", "swing"];
 
 /// Элемент системной библиотеки для редактора: имя, подсказка (первая строка
 /// комментария над ним), вставка (строка `// вставка: …` или вызов с параметрами по
@@ -4618,6 +4635,28 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
             .collect()
+    }
+
+    /// Готовые движения движка (АН.1) есть в любом экране; своя анимация с тем же
+    /// именем сильнее.
+    #[test]
+    fn built_in_motions_play_everywhere() {
+        for name in MOTION_PRESETS {
+            let src = format!("screen S {{ Text(\"a\").animation({name}, 1, repeat) }}");
+            UiScreen::parse(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let own = r#"animation pulse { 50% { .opacity(0.1) } }
+            screen S { Text("a").animation(pulse, 1, repeat) }"#;
+        let mut ui = UiScreen::parse(own).unwrap();
+        // Половина круга: своя пульсация гасит до 0.1, а не до 0.55.
+        ui.advance(0.5);
+        let d = ui.draw([1920.0, 1080.0]);
+        let q = d
+            .quads
+            .iter()
+            .find(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .unwrap();
+        assert!(q.color[3] < 0.3, "{:?}", q.color);
     }
 
     /// Редактор показывает блок в состоянии (СП.3) без мыши над ним.

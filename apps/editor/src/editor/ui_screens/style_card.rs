@@ -5,7 +5,7 @@
 //! снова видно значение из стиля. Правка ползунком ждёт [`SETTLE`], остальные пишутся
 //! сразу.
 
-use reyvec_ui::model::{Edge, Len, TextAlign};
+use reyvec_ui::model::{Edge, Enter, Len, TextAlign};
 use reyvec_vector::Color;
 
 use super::*;
@@ -45,6 +45,24 @@ const TEXT_ALIGNS: [(&str, &str, TextAlign, &str); 4] = [
         TextAlign::Justify,
         "Строки по ширине",
     ),
+];
+
+/// Появление блока (АН.1): `.enter(слово)` и подпись; первое — без появления.
+const ENTERS: [(Option<Enter>, &str, &str); 6] = [
+    (None, "", "Нет"),
+    (Some(Enter::Fade), "fade", "Проявление"),
+    (Some(Enter::Bottom), "bottom", "Выезд снизу"),
+    (Some(Enter::Top), "top", "Выезд сверху"),
+    (Some(Enter::Left), "left", "Выезд слева"),
+    (Some(Enter::Right), "right", "Выезд справа"),
+];
+
+/// Готовые движения «Внимание» (АН.1): имя анимации движка и подпись.
+const ATTENTION: [(&str, &str); 4] = [
+    ("pulse", "Пульс"),
+    ("shake", "Тряска"),
+    ("float", "Парение"),
+    ("swing", "Покачивание"),
 ];
 
 /// Режим ширины или высоты (СП.2).
@@ -1034,7 +1052,144 @@ impl UiScreens {
         });
 
         // Движение.
+        let mut replay = false;
         Card::section(ui, "Движение", |ui| {
+            // Готовые движения (АН.1): появление, отклик, внимание.
+            ui.horizontal(|ui| {
+                Card::label(ui, "Появление");
+                let (now, secs) = look.enter.map_or((None, 0.25), |(e, s)| (Some(e), s));
+                let shown = ENTERS.iter().find(|e| e.0 == now).map_or("Нет", |e| e.2);
+                egui::ComboBox::from_id_salt("ui-style-enter")
+                    .selected_text(shown)
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        for (kind, word, label) in ENTERS {
+                            if ui.selectable_label(kind == now, label).clicked() && kind != now {
+                                card.edits.push((
+                                    if kind.is_none() {
+                                        Edit::Remove("enter")
+                                    } else {
+                                        Edit::Set("enter", format!("{word}, {}", num(secs)))
+                                    },
+                                    true,
+                                ));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Как блок появляется, когда экран открылся (.enter)");
+                if let Some(e) = now
+                    && let Some((v, done)) = Card::number(ui, secs, 0.05..=5.0, " с")
+                {
+                    let word = ENTERS
+                        .iter()
+                        .find(|x| x.0 == Some(e))
+                        .map_or("fade", |x| x.1);
+                    card.edits
+                        .push((Edit::Set("enter", format!("{word}, {}", num(v))), done));
+                }
+                card.chip(ui, "enter");
+            });
+            // Отклик: подпрыгнуть при наведении, вдавиться при нажатии.
+            if !table {
+                for (state, label, args, hint) in [
+                    (
+                        "hover",
+                        "подпрыгнуть при наведении",
+                        "0, -4",
+                        "Под мышью блок чуть поднимается (.hover { .offset(0, -4) })",
+                    ),
+                    (
+                        "pressed",
+                        "вдавиться при нажатии",
+                        "0, 2",
+                        "Нажатый блок чуть опускается (.pressed { .offset(0, 2) })",
+                    ),
+                ] {
+                    let on =
+                        reyvec_ui::edit::state_modifiers(&src, el.pos.line, el.pos.column, state)
+                            .iter()
+                            .any(|(n, _)| n == "offset");
+                    ui.horizontal(|ui| {
+                        Card::label(ui, if state == "hover" { "Отклик" } else { "" });
+                        let mut v = on;
+                        if ui.checkbox(&mut v, label).on_hover_text(hint).changed() {
+                            if v {
+                                card.edits
+                                    .push((Edit::StateSet(state, "offset", args.into()), true));
+                                if look.transition <= 0.0 && !own.contains("transition") {
+                                    card.edits
+                                        .push((Edit::Set("transition", "0.15".into()), true));
+                                }
+                            } else {
+                                card.edits.push((Edit::StateRemove(state, "offset"), true));
+                            }
+                        }
+                    });
+                }
+            }
+            // Внимание: готовая анимация по кругу.
+            ui.horizontal(|ui| {
+                Card::label(ui, "Внимание");
+                let using = look.motion.and_then(|m| {
+                    let name = el.motions.get(usize::from(m.index))?.name.clone();
+                    Some((name, m.secs, m.repeat))
+                });
+                let now = using.as_ref().map(|u| u.0.as_str());
+                let shown = match now {
+                    None => "Нет".to_owned(),
+                    Some(n) => ATTENTION
+                        .iter()
+                        .find(|a| a.0 == n)
+                        .map_or_else(|| n.to_owned(), |a| a.1.to_owned()),
+                };
+                let secs = using.as_ref().map_or(1.2, |u| u.1);
+                egui::ComboBox::from_id_salt("ui-style-attention")
+                    .selected_text(shown)
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(now.is_none(), "Нет").clicked() && now.is_some() {
+                            card.edits.push((Edit::Remove("animation"), true));
+                        }
+                        for (name, label) in ATTENTION {
+                            if ui.selectable_label(now == Some(name), label).clicked()
+                                && now != Some(name)
+                            {
+                                card.edits.push((
+                                    Edit::Set(
+                                        "animation",
+                                        format!("{name}, {}, repeat", num(secs)),
+                                    ),
+                                    true,
+                                ));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Движение по кругу, чтобы привлечь взгляд (.animation)");
+                if let Some((name, secs, repeat)) = &using
+                    && let Some((v, done)) = Card::number(ui, *secs, 0.1..=10.0, " с")
+                {
+                    let tail = if *repeat { ", repeat" } else { "" };
+                    card.edits.push((
+                        Edit::Set("animation", format!("{name}, {}{tail}", num(v))),
+                        done,
+                    ));
+                }
+                card.chip(ui, "animation");
+            });
+            if look.enter.is_some() || look.motion.is_some() {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "");
+                    if ui
+                        .button("▶ Показать")
+                        .on_hover_text("Проиграть появление и анимации экрана сначала")
+                        .clicked()
+                    {
+                        replay = true;
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 Card::label(ui, "Плавность");
                 if let Some((v, done)) = Card::number(ui, look.transition, 0.0..=5.0, " с") {
@@ -1084,6 +1239,9 @@ impl UiScreens {
         ui.add_space(GAP_L);
         let pos = el.pos;
         let edits = card.edits;
+        if replay && let Some(screen) = self.open.as_mut().and_then(|o| o.screen.as_mut()) {
+            screen.restart_enter();
+        }
         for (edit, now) in edits {
             if now {
                 if let Some(o) = self.open.as_mut() {
@@ -1198,6 +1356,53 @@ mod tests {
             !src.contains(".weight(") && !src.contains(".visible("),
             "{src}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// АН.1: готовые движения ставятся мышью — появление, отклик на наведение и
+    /// нажатие, «Пульс»; экран читает их без ошибок, «▶ Показать» есть.
+    #[test]
+    fn ready_motions_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-an1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить кнопку");
+        bot.settle();
+        // Из двух списков «Нет» нижний — «Внимание», он первым.
+        bot.choose("Нет", "Пульс");
+        bot.settle();
+        bot.choose("Нет", "Выезд снизу");
+        bot.settle();
+        bot.click("подпрыгнуть при наведении");
+        bot.settle();
+        bot.click("вдавиться при нажатии");
+        bot.settle();
+        bot.find("▶ Показать");
+        let src = read();
+        for want in [
+            ".enter(bottom, 0.25)",
+            ".hover { .offset(0, -4) }",
+            ".pressed { .offset(0, 2) }",
+            ".animation(pulse, 1.2, repeat)",
+            ".transition(0.15)",
+        ] {
+            assert!(src.contains(want), "нет «{want}» в файле:\n{src}");
+        }
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        assert!(s.element(&[0]).unwrap().look.motion.is_some());
+        bot.click("подпрыгнуть при наведении");
+        bot.settle();
+        assert!(!read().contains(".hover"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
