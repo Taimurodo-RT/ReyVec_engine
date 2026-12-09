@@ -1232,9 +1232,6 @@ impl EditorUi {
     /// Вкладки открытых файлов над кодом (ЛК.5): щелчок — перейти, «×» — закрыть (с
     /// несохранёнными правками сначала спросят).
     fn code_tab_bar(&mut self, ui: &mut Ui) {
-        if self.code_tabs.is_empty() {
-            return;
-        }
         let Some(current) = self.code.as_ref().map(|c| c.path.clone()) else {
             return;
         };
@@ -1252,8 +1249,9 @@ impl EditorUi {
             .collect();
         let mut pick = None;
         let mut close = None;
+        let code = &mut self.code;
         egui::Panel::top("code-tabs")
-            .exact_size(32.0)
+            .exact_size(36.0)
             .resizable(false)
             .frame(
                 Frame::NONE
@@ -1261,42 +1259,58 @@ impl EditorUi {
                     .inner_margin(Margin::symmetric(GAP_L as i8, 0)),
             )
             .show(ui, |ui| {
-                egui::ScrollArea::horizontal()
-                    .id_salt("code-tabs")
-                    .show(ui, |ui| {
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = GAP_S;
-                            for (path, name, dirty, on) in &names {
-                                let on = *on;
-                                let text = if *dirty {
-                                    format!("● {name}")
-                                } else {
-                                    name.clone()
-                                };
-                                let col = if on { TEXT } else { TEXT_DIM };
-                                if ui
-                                    .add(egui::Button::selectable(
-                                        on,
-                                        RichText::new(text).color(col),
-                                    ))
-                                    .clicked()
-                                {
-                                    pick = Some(path.clone());
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("×").color(MUTED))
-                                            .frame(false),
-                                    )
-                                    .on_hover_text("Закрыть")
-                                    .clicked()
-                                {
-                                    close = Some(path.clone());
-                                }
-                                ui.add_space(GAP_M);
-                            }
-                        });
-                    });
+                // Слева вкладки открытых файлов, справа кнопки текущего (бывшая строка
+                // «← Файлы», убрана по просьбе Романа 2026-12-09).
+                egui::Sides::new().shrink_left().show(
+                    ui,
+                    |ui| {
+                        egui::ScrollArea::horizontal()
+                            .id_salt("code-tabs")
+                            .show(ui, |ui| {
+                                ui.horizontal_centered(|ui| {
+                                    ui.spacing_mut().item_spacing.x = GAP_S;
+                                    for (path, name, dirty, on) in &names {
+                                        let on = *on;
+                                        let text = if *dirty {
+                                            format!("● {name}")
+                                        } else {
+                                            name.clone()
+                                        };
+                                        let col = if on { TEXT } else { TEXT_DIM };
+                                        let r = ui
+                                            .add(egui::Button::selectable(
+                                                on,
+                                                RichText::new(text).color(col),
+                                            ))
+                                            .on_hover_text(if *dirty {
+                                                "Не сохранён: Ctrl+S"
+                                            } else {
+                                                "Открытый файл"
+                                            });
+                                        if r.clicked() {
+                                            pick = Some(path.clone());
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new("×").color(MUTED))
+                                                    .frame(false),
+                                            )
+                                            .on_hover_text("Закрыть (Esc)")
+                                            .clicked()
+                                        {
+                                            close = Some(path.clone());
+                                        }
+                                        ui.add_space(GAP_M);
+                                    }
+                                });
+                            });
+                    },
+                    |ui| {
+                        if let Some(c) = code.as_mut() {
+                            c.tools(ui);
+                        }
+                    },
+                );
             });
         if let Some(i) = pick
             .or(close.clone())
@@ -1636,6 +1650,15 @@ impl EditorUi {
                 }
                 pages::library(ui, project.as_deref(), open.as_deref(), &mut self.actions);
             });
+        // Библиотека справа на всю высоту, как дерево слева (Роман 2026-12-09).
+        if let Some(code) = self.code.as_mut() {
+            egui::Panel::right("code-library")
+                .resizable(true)
+                .default_size(RIGHT_WIDTH)
+                .size_range(SIDE_RANGE)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
+                .show(ui, |ui| code.library(ui));
+        }
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {

@@ -243,6 +243,18 @@ impl Bot {
         self.settle();
     }
 
+    /// Ctrl+S: сохранить открытый файл (кнопки «Сохранить» у кода больше нет).
+    pub fn save_key(&mut self) {
+        self.frame(vec![Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        self.settle();
+    }
+
     /// Двойной щелчок левой кнопкой в точке `at`.
     pub fn double_click(&mut self, at: Pos2) {
         // Пауза дольше 0,3 с: иначе прошлый щелчок сделает из двойного тройной.
@@ -1290,7 +1302,7 @@ mod tests {
             .unwrap();
         bot.click_at(at);
         bot.type_only("шипы ловушки");
-        bot.click("Сохранить");
+        bot.save_key();
         let saved = std::fs::read_to_string(&file).unwrap();
         let luau = reyvec_script::graph::to_luau(&reyvec_script::graph::parse(&saved).unwrap())
             .unwrap_or_else(|e| panic!("{e:?}\n{saved}"));
@@ -1355,7 +1367,7 @@ mod tests {
             !g.snarl.nodes().any(|n| n.kind == "value.hero"),
             "отдельного узла на холсте нет"
         );
-        bot.click("Сохранить");
+        bot.save_key();
         let saved = std::fs::read_to_string(&file).unwrap();
         let luau = reyvec_script::graph::to_luau(&reyvec_script::graph::parse(&saved).unwrap())
             .unwrap_or_else(|e| panic!("{e:?}\n{saved}"));

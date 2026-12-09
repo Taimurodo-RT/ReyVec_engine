@@ -439,15 +439,6 @@ impl CodeEditor {
                 }
             }
         }
-        egui::Panel::top("code-bar")
-            .exact_size(44.0)
-            .resizable(false)
-            .frame(
-                Frame::NONE
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
-            )
-            .show(ui, |ui| self.bar(ui));
         egui::Panel::bottom("code-status")
             .exact_size(28.0)
             .resizable(false)
@@ -465,30 +456,6 @@ impl CodeEditor {
                 .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
                 .show(ui, |ui| self.bottom(ui));
         }
-        // Библиотека справа на всю высоту (ЛН.2): узлы или слова каталога.
-        egui::Panel::right("code-library")
-            .resizable(true)
-            .default_size(RIGHT_WIDTH)
-            .size_range(SIDE_RANGE)
-            .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
-            .show(ui, |ui| {
-                let nodes = self.nodes.is_some();
-                match logic_library::panel(ui, nodes, &mut self.book_find) {
-                    Some(Picked::Code(s)) => self.book_insert = Some(s),
-                    Some(Picked::Node(kind)) => {
-                        let ctx = ui.ctx().clone();
-                        if let Some(g) = self.nodes.as_mut()
-                            && g.add_next(&ctx, &kind).is_some()
-                        {
-                            self.brief = false;
-                            self.text = g.text();
-                            self.edited_at = ui.input(|i| i.time);
-                            self.checked = None;
-                        }
-                    }
-                    None => {}
-                }
-            });
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {
@@ -504,101 +471,89 @@ impl CodeEditor {
         std::mem::take(&mut self.out)
     }
 
-    fn bar(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP_L;
+    /// Библиотека справа (ЛН.2): узлы или слова каталога. Рисует страница «Поведения»
+    /// на всю высоту, как дерево слева.
+    pub(crate) fn library(&mut self, ui: &mut Ui) {
+        let nodes = self.nodes.is_some();
+        match logic_library::panel(ui, nodes, &mut self.book_find) {
+            Some(Picked::Code(s)) => self.book_insert = Some(s),
+            Some(Picked::Node(kind)) => {
+                let ctx = ui.ctx().clone();
+                if let Some(g) = self.nodes.as_mut()
+                    && g.add_next(&ctx, &kind).is_some()
+                {
+                    self.brief = false;
+                    self.text = g.text();
+                    self.edited_at = ui.input(|i| i.time);
+                    self.checked = None;
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Кнопки файла справа в полосе вкладок (строки «← Файлы» больше нет): «Узлы / Как
+    /// код» или «Код / Кратко», «Стенд», «?», «В проводнике». Полоса раскладывает их
+    /// справа налево — поэтому порядок обратный. Сохранение — Ctrl+S (и общие кнопки
+    /// редактора).
+    pub(crate) fn tools(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.x = GAP_M;
+        let nodes = is_nodes(&self.path);
+        if ui
+            .button("В проводнике")
+            .on_hover_text("Показать файл в проводнике Windows")
+            .clicked()
+        {
+            self.out.push(CodeOut::Reveal(self.path.clone()));
+        }
+        ui.menu_button(RichText::new(" ? ").color(TEXT_DIM), |ui| {
+            ui.set_max_width(380.0);
+            self.help(ui);
+        })
+        .response
+        .on_hover_text(if nodes {
+            "Как собирать узлами"
+        } else {
+            "Как устроен скрипт"
+        });
+        if !nodes
+            && ui
+                .add(egui::Button::selectable(self.stand_shown, "Стенд"))
+                .on_hover_text("Проверить поведение без запуска уровня: время, касание, сигнал")
+                .clicked()
+        {
+            self.stand_shown = !self.stand_shown;
+        }
+        // Код или «Кратко» (ЛК.6): то же поведение словами, только читать.
+        let modes = if nodes {
+            [
+                (false, "Узлы", "Собирать поведение узлами"),
+                (
+                    true,
+                    "Как код",
+                    "Тот же граф текстом Luau — так его исполняет движок. Только чтение",
+                ),
+            ]
+        } else {
+            [
+                (false, "Код", "Править текст скрипта"),
+                (
+                    true,
+                    "Кратко",
+                    "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — \
+                     к его строке в коде",
+                ),
+            ]
+        };
+        for (brief, text, hint) in modes.into_iter().rev() {
             if ui
-                .button("←  Файлы")
-                .on_hover_text("Вернуться к проводнику (Esc)")
+                .add(egui::Button::selectable(self.brief == brief, text))
+                .on_hover_text(hint)
                 .clicked()
             {
-                self.ask_close();
+                self.brief = brief;
             }
-            ui.add_space(GAP_L);
-            ui.label(
-                RichText::new(self.name())
-                    .size(FONT_HEADING)
-                    .color(Color32::WHITE),
-            );
-            let nodes = is_nodes(&self.path);
-            let kind = if nodes {
-                "узлы"
-            } else {
-                "скрипт Luau"
-            };
-            ui.label(RichText::new(kind).color(KIND_SCRIPT));
-            if self.dirty() {
-                ui.label(RichText::new("●  не сохранён").small().color(ACCENT));
-            }
-            ui.add_space(GAP_L);
-            // Код или «Кратко» (ЛК.6): то же поведение словами, только читать.
-            let modes = if nodes {
-                [
-                    (false, "Узлы", "Собирать поведение узлами"),
-                    (
-                        true,
-                        "Как код",
-                        "Тот же граф текстом Luau — так его исполняет движок. Только чтение",
-                    ),
-                ]
-            } else {
-                [
-                    (false, "Код", "Править текст скрипта"),
-                    (
-                        true,
-                        "Кратко",
-                        "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — \
-                         к его строке в коде",
-                    ),
-                ]
-            };
-            for (brief, text, hint) in modes {
-                if ui
-                    .add(egui::Button::selectable(self.brief == brief, text))
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.brief = brief;
-                }
-            }
-            if !nodes
-                && ui
-                    .add(egui::Button::selectable(self.stand_shown, "Стенд"))
-                    .on_hover_text("Проверить поведение без запуска уровня: время, касание, сигнал")
-                    .clicked()
-            {
-                self.stand_shown = !self.stand_shown;
-            }
-            ui.menu_button(RichText::new(" ? ").color(TEXT_DIM), |ui| {
-                ui.set_max_width(380.0);
-                self.help(ui);
-            })
-            .response
-            .on_hover_text(if nodes {
-                "Как собирать узлами"
-            } else {
-                "Как устроен скрипт"
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = GAP_M;
-                if ui
-                    .button("В проводнике")
-                    .on_hover_text("Показать файл в проводнике Windows")
-                    .clicked()
-                {
-                    self.out.push(CodeOut::Reveal(self.path.clone()));
-                }
-                let save =
-                    egui::Button::new(RichText::new("Сохранить").color(ON_ACCENT)).fill(ACCENT);
-                if ui
-                    .add_enabled(self.dirty(), save)
-                    .on_hover_text("Ctrl+S. Запущенная игра подхватит скрипт сразу")
-                    .clicked()
-                {
-                    self.save_or_say();
-                }
-            });
-        });
+        }
     }
 
     fn status(&mut self, ui: &mut Ui) {
