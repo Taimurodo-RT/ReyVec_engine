@@ -32,6 +32,20 @@ impl UiScreens {
             ui.label(RichText::new("Файл экрана не открыт").color(MUTED));
             return;
         };
+        // Заготовка «упрощения для сборки» (2026-12-09): что можно запечь в картинку.
+        if let Some(s) = open.screen.as_ref() {
+            ui.label(
+                RichText::new(bake_line(&s.bake_plan()))
+                    .small()
+                    .color(TEXT_DIM),
+            )
+            .on_hover_text(
+                "Для финальной сборки неподвижные ветки экрана можно нарисовать один раз в \
+                 картинку. Нельзя: данные игры, кнопки и состояния, движение, живой фон, \
+                 ролик, прокрутка. Само запекание — позже, во вкладке «Сборка».",
+            );
+            ui.add_space(GAP_S);
+        }
         if found.is_empty() {
             ui.label(RichText::new("Проблем не нашлось").color(GOOD));
             ui.label(
@@ -303,4 +317,16 @@ impl UiScreens {
         }
         self.run(ops);
     }
+}
+
+/// Строка «Для сборки» отладчика: сколько блоков запекается и в сколько картинок.
+pub(super) fn bake_line(plan: &reyvec_ui::bake::BakePlan) -> String {
+    let (baked, all) = plan.counts();
+    let pictures = plan.roots().len();
+    let word = match (pictures % 10, pictures % 100) {
+        (1, n) if n != 11 => "картинка",
+        (2..=4, n) if !(12..=14).contains(&n) => "картинки",
+        _ => "картинок",
+    };
+    format!("Для сборки: запечь можно {baked} из {all} блоков — {pictures} {word}")
 }
