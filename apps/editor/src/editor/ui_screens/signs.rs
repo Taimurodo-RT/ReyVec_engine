@@ -115,7 +115,11 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("opacity", ".opacity(0…1)"),
     ("color", ".color(#цвет)"),
     ("font", ".font(размер)"),
-    ("weight", ".weight(thin | light | regular | bold | число)"),
+    (
+        "weight",
+        ".weight(regular | medium | semibold | bold | 100…900; у значка — 0.5…4)",
+    ),
+    ("text_align", ".text_align(left | center | right | justify)"),
     ("shadow", ".shadow(#цвет, размытие, x: 0, y: 6)"),
     ("glow", ".glow(#цвет, размытие)"),
     (

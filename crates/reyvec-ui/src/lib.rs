@@ -2524,8 +2524,7 @@ impl UiScreen {
         // Модификаторы проверены при сборке; ошибка бывает только от данных игры.
         let done = model::restyle(
             &mut screen.root,
-            screen.base_font,
-            screen.base_color,
+            model::Ink::base(screen.base_font, screen.base_color),
             0,
             &self.env,
         );
@@ -3640,12 +3639,22 @@ impl UiScreen {
                 },
             });
         }
-        if let Kind::Text(_) = &el.kind {
+        if let Kind::Text(spec) = &el.kind {
             let id = self.text_ids[*next_text];
             *next_text += 1;
             if let Some(laid) = self.text.get(id) {
                 let mut color = faded(text_color, opacity);
                 let mut left = x + layout.padding.left;
+                // Блок шире своих строк (`.width(fill)`): строки по `.text_align`.
+                if el.field.is_none() {
+                    let room = w - layout.padding.left - layout.padding.right - laid.size().0;
+                    left += room.max(0.0)
+                        * match spec.align {
+                            model::TextAlign::Center => 0.5,
+                            model::TextAlign::Right => 1.0,
+                            _ => 0.0,
+                        };
+                }
                 let top = y + layout.padding.top;
                 let mut clip = NO_CLIP;
                 if let Some(f) = &el.field {
@@ -4325,9 +4334,9 @@ fn sync_text(
 ) {
     if let Kind::Text(spec) = &el.kind {
         if let Some(id) = ids.get(*next) {
-            let same = text
-                .block(*id)
-                .is_some_and(|b| b.text == spec.text && b.size == spec.size);
+            let same = text.block(*id).is_some_and(|b| {
+                b.text == spec.text && b.size == spec.size && b.weight == spec.weight
+            });
             // Перенос (И.10б) остаётся, пока текст тот же; новый текст — снова в одну
             // строку, раскладка перенесёт его заново, если не влезет.
             let block = text_block(el, spec);
@@ -4349,7 +4358,9 @@ fn sync_text(
 
 /// Блок текста для библиотеки: у поля ввода — с местами курсора.
 fn text_block(el: &Element, spec: &model::TextSpec) -> TextBlock {
-    let block = TextBlock::new(spec.text.clone(), spec.size);
+    let block = TextBlock::new(spec.text.clone(), spec.size)
+        .weight(spec.weight)
+        .align(spec.align);
     if el.field.is_some() {
         block.with_carets()
     } else {
@@ -4584,6 +4595,68 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
             .collect()
+    }
+
+    /// Толщина и выравнивание букв (СП.2): `.weight` у текста и по наследству от
+    /// контейнера, `.text_align` ставит строки в широком блоке; в состоянии — ошибка.
+    #[test]
+    fn text_weight_and_alignment() {
+        let src = r#"screen S {
+            Column {
+                Text("Слово").width(600)
+                Text("Слово").width(600).weight(bold)
+                Text("Слово").width(600).text_align(center)
+                Text("Слово").width(600).text_align(right)
+                Text("Слово").weight(300)
+            }.weight(semibold)
+            Text("Слово")
+            Icon("sword").weight(bold)
+        }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let spec = |ui: &UiScreen, p: &[usize]| match &el(ui, p).kind {
+            Kind::Text(t) => (t.weight, t.align),
+            k => panic!("{k:?}"),
+        };
+        use model::TextAlign as A;
+        assert_eq!(spec(&ui, &[0, 0]), (600, A::Left), "от столбца");
+        assert_eq!(spec(&ui, &[0, 1]), (700, A::Left));
+        assert_eq!(spec(&ui, &[0, 2]), (600, A::Center));
+        assert_eq!(spec(&ui, &[0, 4]), (300, A::Left));
+        assert_eq!(spec(&ui, &[1]), (400, A::Left), "вне столбца обычный");
+        assert_eq!(
+            el(&ui, &[2]).look.weight,
+            2.5,
+            "у значка .weight — толщина линий"
+        );
+        let draw = ui.draw([1920.0, 1080.0]).clone();
+        // Первая буква каждой строки: по центру и справа она дальше, чем слева.
+        let firsts: Vec<f32> = {
+            let mut rows: Vec<(f32, f32)> = Vec::new();
+            for q in draw
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            {
+                match rows.iter_mut().find(|r| (r.0 - q.rect[1]).abs() < 8.0) {
+                    Some(r) => r.1 = r.1.min(q.rect[0]),
+                    None => rows.push((q.rect[1], q.rect[0])),
+                }
+            }
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rows.into_iter().map(|r| r.1).collect()
+        };
+        assert!(firsts.len() >= 4, "{firsts:?}");
+        let (left, center, right) = (firsts[0], firsts[2], firsts[3]);
+        assert!(center > left + 100.0, "{firsts:?}");
+        assert!(right > center + 100.0, "{firsts:?}");
+        for bad in [
+            r#"screen S { Text("a").hover { .weight(bold) } }"#,
+            r#"screen S { Text("a").hover { .text_align(center) } }"#,
+            r#"screen S { Text("a").weight(heavy) }"#,
+            r#"screen S { Text("a").text_align(middle) }"#,
+        ] {
+            assert!(UiScreen::parse(bad).is_err(), "{bad}");
+        }
     }
 
     /// `.free(x, y)` (круг 6): блок вне раскладки на x, y от угла родителя; соседи
@@ -7324,7 +7397,8 @@ mod tests {
         assert!(e(r#"screen A { Icon(sword) }"#).contains("имя значка в кавычках"));
         assert!(e(r#"screen A { Icon("ph:") }"#).contains("имя значка"));
         assert!(e(r#"screen A { Icon("sword").weight(9) }"#).contains("thin, light"));
-        assert!(e(r#"screen A { Rect().weight(1) }"#).contains("только у значка"));
+        // У других блоков .weight — толщина букв внутри (СП.2), число 100–900.
+        assert!(e(r#"screen A { Rect().weight(1) }"#).contains("от 100 до 900"));
 
         // Тема задаёт толщину всем значкам; свой файл игры важнее Lucide.
         let dir = std::env::temp_dir().join(format!("reyvec-ui-icons-{}", std::process::id()));
