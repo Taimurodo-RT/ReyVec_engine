@@ -83,6 +83,7 @@
 | Тема = переменные + базовые стили, файл стилей поверх, системные темы, расширения `.ruit`/`.ruis` (движок `reyvec-ui`) | `theme_base_styles_sit_under_everything`, `system_themes_cover_every_block_kind`, `theme_and_styles_files_have_own_extensions` |
 | Таблица темы при открытии её файла, переменные темы справа, блоки в таблицу не добавляются; щелчок по блоку — его базовый стиль справа, правка в `style Вид { }` темы, Ctrl+Z; тема и стили экрана в шестерёнке пишутся в head, Ctrl+Z | `head_lines_change_one_by_one`, `base_styles_of_a_theme_are_edited_in_place`, `theme_files_and_table_screen`, `theme_table_and_screen_head_with_the_mouse` |
 | Схема диалога на общем холсте узлов (`egui-snarl`): все карточки, перенос, стрелки мышью, меню «новая карточка» и меню карточки | `canvas_shows_every_card_and_keeps_the_dialog`, `canvas_wire_sets_the_target`, `add_remove_undo_redo` |
+| Карточки диалога на общих основах холста; настройки реплики — свёрнутой полосой внизу с фишками заданного | `cards_use_canvas_bases_and_line_settings_marks` |
 | Схема, карта сюжета, дорожки задания | `edges_of_example`, `reads_whole_names_only`, `map_has_every_note_and_search_keeps_neighbours`, `lanes_of_example_quest` |
 | Проигрыватель разговора | `first_meeting_takes_the_sword_quest`, `start_values_change_the_path`, `highlight_follows_the_talk`, `live_line_without_a_model_says_the_fallback` |
 | Заметку поменяли снаружи: перечитать молча или плашка | `note_changed_elsewhere_is_reloaded_or_held_back` |

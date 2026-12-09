@@ -23,7 +23,7 @@ use reyvec_story::format::{Change, Choice, Value};
 use reyvec_story::{Dialog, LineSettings, Node, View};
 
 use super::history::Steps;
-use super::node_canvas::{self, PinKind, View as CanvasView};
+use super::node_canvas::{self, Base, Look, PinKind, View as CanvasView};
 use super::theme::*;
 
 /// Ширина карточки реплики и остальных.
@@ -56,6 +56,8 @@ const LINE_W: f32 = 300.0;
 const NODE_W: f32 = 230.0;
 /// Портрет говорящего на карточке реплики.
 const FACE: f32 = 40.0;
+/// Маленький портрет рядом с именем говорящего на карточке реплики.
+const FACE_SMALL: f32 = 24.0;
 /// Размер мини-карты схемы.
 const MINI_W: f32 = 220.0;
 const MINI_H: f32 = 140.0;
@@ -208,6 +210,22 @@ impl Kind {
             Kind::Set => BLUE,
             Kind::Event | Kind::Scene => PURPLE,
             Kind::End | Kind::Ending => GRAY,
+        }
+    }
+
+    /// Основа карточки на общем холсте узлов: от неё раскладка и стиль (как в «Логике»).
+    pub(crate) fn base(self) -> Base {
+        match self {
+            Kind::Line | Kind::Generate => Base::Line,
+            Kind::Check | Kind::Random | Kind::Chance => Base::Branch,
+            Kind::Jump => Base::Subgraph,
+            Kind::Run
+            | Kind::Wait
+            | Kind::Set
+            | Kind::Event
+            | Kind::Scene
+            | Kind::End
+            | Kind::Ending => Base::Action,
         }
     }
 
@@ -1059,7 +1077,8 @@ impl SnarlViewer<usize> for Canvas<'_> {
         } else {
             None
         };
-        node_canvas::node_frame(f, mark)
+        let base = Kind::of(&self.d.nodes[snarl[node]]).base();
+        Look::default().node_frame(f, base, mark)
     }
 
     fn header_frame(
@@ -1070,18 +1089,25 @@ impl SnarlViewer<usize> for Canvas<'_> {
         _: &[OutPin],
         snarl: &Snarl<usize>,
     ) -> Frame {
-        node_canvas::header_frame(f, Kind::of(&self.d.nodes[snarl[node]]).color())
+        let kind = Kind::of(&self.d.nodes[snarl[node]]);
+        Look::default().header_frame(f, kind.base(), kind.color())
     }
 
     fn node_layout(
         &mut self,
         l: NodeLayout,
-        _: NodeId,
+        node: NodeId,
         _: &[InPin],
         _: &[OutPin],
-        _: &Snarl<usize>,
+        snarl: &Snarl<usize>,
     ) -> NodeLayout {
-        node_canvas::sandwich(l)
+        // Реплика — «бутерброд»: текст во всю ширину, варианты ответа под ним. У
+        // остальных основа даёт обычную раскладку; держим «бутерброд» и у них, чтобы
+        // поля карточки шли во всю ширину, как раньше.
+        match Kind::of(&self.d.nodes[snarl[node]]).base() {
+            Base::Line => Base::Line.layout(l),
+            _ => node_canvas::sandwich(l),
+        }
     }
 
     fn show_header(
@@ -1215,9 +1241,63 @@ impl SnarlViewer<usize> for Canvas<'_> {
         });
     }
 
-    fn final_node_rect(&mut self, node: NodeId, rect: Rect, _: &mut Ui, snarl: &mut Snarl<usize>) {
+    fn has_footer(&mut self, i: &usize) -> bool {
+        self.d
+            .nodes
+            .get(*i)
+            .is_some_and(|n| matches!(n, Node::Line { .. } | Node::Generate { .. }))
+    }
+
+    fn show_footer(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<usize>,
+    ) {
+        let i = snarl[node];
+        let n = &mut self.d.nodes[i];
+        let w = if matches!(Kind::of(n), Kind::Line | Kind::Generate) {
+            LINE_W
+        } else {
+            NODE_W
+        };
+        let id = n.id().to_string();
+        let around = self.around;
+        let mut changed = false;
+        // Настройки карточки — внизу, общей панелью холста: одна-две прямо в карточке,
+        // больше — свёрнутая полоса «Настройки · N» с фишками того, что изменено.
+        ui.push_id(("footer", &id), |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(w - 20.0);
+                let open = ui.make_persistent_id(("settings", &id));
+                match n {
+                    Node::Line { who, settings, .. } => {
+                        let marks = line_marks(settings);
+                        let marks: Vec<&str> = marks.iter().map(String::as_str).collect();
+                        let bad = mood_unknown(who, settings.mood.as_deref(), around);
+                        node_canvas::settings(ui, open, LINE_SETTINGS, &marks, bad, |ui| {
+                            changed |= line_card_settings(ui, who, settings, around);
+                        });
+                    }
+                    Node::Generate { words, allowed, .. } => {
+                        node_canvas::settings(ui, open, 2, &[], false, |ui| {
+                            changed |= generate_settings(ui, words, allowed);
+                        });
+                    }
+                    _ => {}
+                }
+            });
+        });
+        self.changed |= changed;
+    }
+
+    fn final_node_rect(&mut self, node: NodeId, rect: Rect, ui: &mut Ui, snarl: &mut Snarl<usize>) {
         if let Some(n) = self.d.nodes.get(snarl[node]) {
             self.rects.insert(n.id().to_string(), rect);
+            let kind = Kind::of(n);
+            Look::default().paint_over(ui.painter(), kind.base(), rect, kind.color());
         }
     }
 
@@ -1341,6 +1421,201 @@ impl SnarlViewer<usize> for Canvas<'_> {
         }
         snarl.drop_inputs(pin.id);
     }
+}
+
+/// Сколько настроек у реплики на карточке: вид, настроение, камера, пауза, голос,
+/// свой экран. Больше [`node_canvas::INLINE_SETTINGS`] — свёрнутая полоса внизу.
+const LINE_SETTINGS: usize = 6;
+
+/// Портрет говорящего рядом с его именем: какое лицо будет у реплики.
+fn face(ui: &mut Ui, who: &str, mood: Option<&str>, around: &Around) {
+    let Some(s) = around.speakers.iter().find(|s| s.id == who) else {
+        return;
+    };
+    if s.moods.is_empty() {
+        return;
+    }
+    let picked = reyvec_story::portraits::pick(&s.moods, mood);
+    let face = picked
+        .and_then(|p| s.moods.iter().position(|m| m == p))
+        .and_then(|i| s.faces.get(i).copied().flatten());
+    let (rect, _) = ui.allocate_exact_size(vec2(FACE_SMALL, FACE_SMALL), Sense::hover());
+    super::story_ui::portrait::medallion(ui, rect, face, &s.name, s.color);
+}
+
+/// Настроение указано, а такой картинки у персонажа нет — панель настроек раскрыта.
+fn mood_unknown(who: &str, mood: Option<&str>, around: &Around) -> bool {
+    let (Some(m), Some(s)) = (mood, around.speakers.iter().find(|s| s.id == who)) else {
+        return false;
+    };
+    !s.moods.is_empty() && !s.moods.iter().any(|x| x.name.eq_ignore_ascii_case(m))
+}
+
+fn view_name(v: Option<View>) -> &'static str {
+    match v {
+        None => "как у диалога",
+        Some(View::Window) => "окно",
+        Some(View::Bubble) => "над головой",
+        Some(View::Voiceover) => "за кадром",
+    }
+}
+
+/// Фишки на свёрнутой полосе настроек реплики: что у неё задано своё.
+fn line_marks(s: &LineSettings) -> Vec<String> {
+    let mut out = Vec::new();
+    if s.view.is_some() {
+        out.push(view_name(s.view).to_string());
+    }
+    if let Some(m) = &s.mood {
+        out.push(m.clone());
+    }
+    match s.camera {
+        Some(true) => out.push("камера".into()),
+        Some(false) => out.push("без камеры".into()),
+        None => {}
+    }
+    if let Some(p) = s.pause {
+        out.push(format!("пауза {p:.1} с"));
+    }
+    if s.voice.is_some() {
+        out.push("голос".into());
+    }
+    if let Some(r) = &s.screen {
+        out.push(format!("экран {r}"));
+    }
+    out
+}
+
+/// Поля настроек реплики в панели внизу карточки. Пусто — как у диалога или персонажа.
+fn line_card_settings(ui: &mut Ui, who: &str, s: &mut LineSettings, around: &Around) -> bool {
+    let mut changed = false;
+    node_canvas::setting_row(ui, "вид", s.view.is_some(), |ui| {
+        egui::ComboBox::from_id_salt("view")
+            .width(130.0)
+            .selected_text(view_name(s.view))
+            .show_ui(ui, |ui| {
+                for v in [
+                    None,
+                    Some(View::Window),
+                    Some(View::Bubble),
+                    Some(View::Voiceover),
+                ] {
+                    changed |= ui.selectable_value(&mut s.view, v, view_name(v)).changed();
+                }
+            })
+            .response
+    });
+    let speaker = around.speakers.iter().find(|x| x.id == who);
+    let moods = speaker.map(|x| x.moods.as_slice()).unwrap_or_default();
+    let bad = mood_unknown(who, s.mood.as_deref(), around);
+    node_canvas::setting_row(ui, "настроение", s.mood.is_some(), |ui| {
+        let text = match s.mood.as_deref() {
+            None => RichText::new("как у персонажа").color(MUTED),
+            Some(m) if bad => RichText::new(format!("{m} (нет картинки)")).color(BAD),
+            Some(m) => RichText::new(m).color(TEXT),
+        };
+        egui::ComboBox::from_id_salt("mood")
+            .width(130.0)
+            .selected_text(text)
+            .show_ui(ui, |ui| {
+                changed |= ui
+                    .selectable_value(&mut s.mood, None, "— как у персонажа")
+                    .changed();
+                for m in moods {
+                    changed |= ui
+                        .selectable_value(&mut s.mood, Some(m.name.clone()), &m.name)
+                        .changed();
+                }
+            })
+            .response
+    });
+    node_canvas::setting_row(ui, "камера", s.camera.is_some(), |ui| {
+        let name = |v: Option<bool>| match v {
+            None => "как у диалога",
+            Some(true) => "к говорящему",
+            Some(false) => "стоит",
+        };
+        egui::ComboBox::from_id_salt("camera")
+            .width(130.0)
+            .selected_text(name(s.camera))
+            .show_ui(ui, |ui| {
+                for v in [None, Some(true), Some(false)] {
+                    changed |= ui.selectable_value(&mut s.camera, v, name(v)).changed();
+                }
+            })
+            .response
+    });
+    node_canvas::setting_row(ui, "пауза после", s.pause.is_some(), |ui| {
+        ui.horizontal(|ui| {
+            let mut on = s.pause.is_some();
+            if ui.checkbox(&mut on, "").changed() {
+                s.pause = on.then_some(0.5);
+                changed = true;
+            }
+            if let Some(p) = s.pause.as_mut() {
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(p)
+                            .speed(0.05)
+                            .range(0.0..=30.0)
+                            .suffix(" с"),
+                    )
+                    .changed();
+            }
+        })
+        .response
+    });
+    for (label, field, hint) in [
+        ("голос", &mut s.voice, "файл звука"),
+        // Мост «диалог → интерфейс» (МС.5): роль своего экрана игры, например phone.
+        ("свой экран", &mut s.screen, "по виду реплики"),
+    ] {
+        node_canvas::setting_row(ui, label, field.is_some(), |ui| {
+            let mut t = field.clone().unwrap_or_default();
+            let r = ui.add(
+                TextEdit::singleline(&mut t)
+                    .id_salt(label)
+                    .hint_text(hint)
+                    .desired_width(130.0)
+                    .margin(PAD_FIELD),
+            );
+            if r.changed() {
+                *field = (!t.trim().is_empty()).then_some(t);
+                changed = true;
+            }
+            r
+        });
+    }
+    changed
+}
+
+/// Настройки «Сгенерировать»: длина и какие события модели можно вызывать.
+fn generate_settings(ui: &mut Ui, words: &mut u32, allowed: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    node_canvas::setting_row(ui, "слов не больше", false, |ui| {
+        let r = ui.add(egui::DragValue::new(words).range(1..=200).speed(1.0));
+        changed |= r.changed();
+        r
+    });
+    ui.label(RichText::new("модель может:").size(12.5).color(MUTED));
+    ui.horizontal_wrapped(|ui| {
+        for (e, _, about) in EVENTS {
+            let mut on = allowed.iter().any(|a| a == e);
+            if ui
+                .checkbox(&mut on, RichText::new(*e).size(FONT_SMALL))
+                .on_hover_text(*about)
+                .changed()
+            {
+                if on {
+                    allowed.push((*e).to_string());
+                } else {
+                    allowed.retain(|a| a != e);
+                }
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 /// Портрет говорящего и его настроение (Сю.17). Строки нет, если у персонажа нет картинок.
@@ -1505,29 +1780,8 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
         } => {
             ui.horizontal(|ui| {
                 changed |= who_combo(ui, who, around);
-                let names = |v: Option<View>| match v {
-                    None => "вид —",
-                    Some(View::Window) => "окно",
-                    Some(View::Bubble) => "над головой",
-                    Some(View::Voiceover) => "за кадром",
-                };
-                egui::ComboBox::from_id_salt("view")
-                    .width(90.0)
-                    .selected_text(names(settings.view))
-                    .show_ui(ui, |ui| {
-                        for v in [
-                            None,
-                            Some(View::Window),
-                            Some(View::Bubble),
-                            Some(View::Voiceover),
-                        ] {
-                            changed |= ui
-                                .selectable_value(&mut settings.view, v, names(v))
-                                .changed();
-                        }
-                    });
+                face(ui, who, settings.mood.as_deref(), around);
             });
-            changed |= mood_row(ui, who, &mut settings.mood, around);
             changed |= ui
                 .add(
                     TextEdit::multiline(text)
@@ -1553,15 +1807,6 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
                     });
                     changed = true;
                 }
-                let mut cam = settings.camera == Some(true);
-                if ui
-                    .checkbox(&mut cam, RichText::new("камера").color(TEXT_DIM))
-                    .on_hover_text("Камера плавно едет к говорящему")
-                    .changed()
-                {
-                    settings.camera = cam.then_some(true);
-                    changed = true;
-                }
             });
             if !choices.is_empty() && !next.is_empty() {
                 // Были варианты и «дальше» сразу: «дальше» не действует, убираем.
@@ -1573,17 +1818,9 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
             who,
             task,
             fallback,
-            words,
-            allowed,
             ..
         } => {
-            ui.horizontal(|ui| {
-                changed |= who_combo(ui, who, around);
-                ui.label(RichText::new("слов ≤").color(TEXT_DIM));
-                changed |= ui
-                    .add(egui::DragValue::new(words).range(1..=200).speed(1.0))
-                    .changed();
-            });
+            changed |= who_combo(ui, who, around);
             changed |= ui
                 .add(
                     TextEdit::multiline(task)
@@ -1602,24 +1839,6 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
                         .margin(PAD_FIELD),
                 )
                 .changed();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("модель может:").color(TEXT_DIM));
-                for (e, _, about) in EVENTS {
-                    let mut on = allowed.iter().any(|a| a == e);
-                    if ui
-                        .checkbox(&mut on, RichText::new(*e).size(FONT_SMALL))
-                        .on_hover_text(*about)
-                        .changed()
-                    {
-                        if on {
-                            allowed.push((*e).to_string());
-                        } else {
-                            allowed.retain(|a| a != e);
-                        }
-                        changed = true;
-                    }
-                }
-            });
         }
         Node::Check { when, .. } => {
             changed |= cond_field(ui, when, "kuznec.znakom and hero.money >= 10");
@@ -2261,6 +2480,30 @@ mod tests {
     fn privet() -> Dialog {
         let (s, _) = Story::from_texts(reyvec_story::EXAMPLE);
         s.dialogs["kuznec.privet"].clone()
+    }
+
+    #[test]
+    fn cards_use_canvas_bases_and_line_settings_marks() {
+        assert_eq!(Kind::Line.base(), Base::Line);
+        assert_eq!(Kind::Check.base(), Base::Branch);
+        assert_eq!(Kind::Jump.base(), Base::Subgraph);
+        assert_eq!(Kind::Set.base(), Base::Action);
+        // У каждого вида карточки есть шапка: «пилюль» в диалоге нет.
+        assert!(KINDS.iter().all(|k| k.base().has_header()));
+        // Своих настроек больше двух — полоса свёрнута, фишки говорят, что задано.
+        const { assert!(LINE_SETTINGS > node_canvas::INLINE_SETTINGS) };
+        let s = LineSettings {
+            view: Some(View::Bubble),
+            mood: Some("zloy".into()),
+            camera: Some(true),
+            pause: Some(0.5),
+            ..Default::default()
+        };
+        assert_eq!(
+            line_marks(&s),
+            ["над головой", "zloy", "камера", "пауза 0.5 с"]
+        );
+        assert!(line_marks(&LineSettings::default()).is_empty());
     }
 
     #[test]
