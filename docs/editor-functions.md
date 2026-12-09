@@ -197,6 +197,7 @@
 | «Стенд» под кодом: поведение без уровня (ЛК.8) | `trap_runs_on_the_stand`, `unknown_thing_is_an_error_line` |
 | Поведение узлами (`.rlogic`): холст, провод в пустоту → подходящие узлы, значения в карточке, «Как код» (ЛВ.2) | `nodes_are_built_with_the_mouse`, `nodes_behaviour_opens_as_canvas`, `wires_only_join_fitting_pins`, `dropped_wire_lists_fitting_nodes` |
 | Ошибки узлов: перевод и игра — на узле, «Проблемы» и карточка предмета называют узел (ЛВ.3) | `game_errors_land_on_their_node`, `behaviour_text_of_nodes_is_luau`, `wires_scripts_and_params_are_listed` |
+| Порядок на холсте: «Разложить», «Столбцом» / «Строкой», рамки (ЛВ.4) | `nodes_are_arranged_with_one_click`, `arrange_follows_the_flow`, `frame_moves_with_its_nodes` |
 | Деталь «Выход на уровень»: уровень и точка списками, провод «перейти» (Пр.2) | `exit_to_another_level_is_set_with_the_mouse`, `fresh_pieces_parse_in_scene_file` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |

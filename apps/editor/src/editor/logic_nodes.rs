@@ -22,6 +22,128 @@ use reyvec_script::graph::{
 use super::node_canvas::{self, Base, Look, PinKind, View};
 use super::theme::*;
 
+/// Шаг столбцов и строк «Разложить».
+const COL: f32 = 270.0;
+const ROW: f32 = 300.0;
+/// Сдвиг значения под узлом, который его берёт.
+const VALUE_DROP: f32 = 175.0;
+
+/// «Разложить» (ЛВ.4): места узлов по ходу. Каждое событие начинает свою полосу; узел
+/// встаёт в столбец на шаг правее предыдущего по проводу порядка, вторая ветвь «Если» —
+/// строкой ниже. Значение — под узлом, который его берёт, чуть левее. Остальное —
+/// последней строкой.
+pub(crate) fn arranged(g: &Graph) -> BTreeMap<u32, (f32, f32)> {
+    let mut next: BTreeMap<(u32, &str), u32> = BTreeMap::new();
+    let mut takes: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for w in &g.wires {
+        let flow = graph::spec(
+            g.nodes
+                .iter()
+                .find(|n| n.id == w.from.0)
+                .map_or("", |n| n.kind.as_str()),
+        )
+        .and_then(|s| s.outs.iter().find(|p| p.name == w.from.1).map(|p| p.kind))
+            == Some(GPin::Flow);
+        if flow {
+            next.insert((w.from.0, w.from.1.as_str()), w.to.0);
+        } else {
+            takes.entry(w.to.0).or_default().push(w.from.0);
+        }
+    }
+    let spec_of = |id: u32| {
+        g.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .and_then(|n| graph::spec(&n.kind))
+    };
+    let mut at: BTreeMap<u32, (f32, f32)> = BTreeMap::new();
+    let mut row = 0usize;
+    let mut events: Vec<u32> = g
+        .nodes
+        .iter()
+        .filter(|n| spec_of(n.id).is_some_and(|s| s.event))
+        .map(|n| n.id)
+        .collect();
+    events.sort();
+    // Узлы порядка: (узел, столбец, строка) по веткам.
+    fn walk(
+        id: u32,
+        col: usize,
+        row: &mut usize,
+        here: usize,
+        next: &BTreeMap<(u32, &str), u32>,
+        spec_of: &dyn Fn(u32) -> Option<NodeSpec>,
+        at: &mut BTreeMap<u32, (f32, f32)>,
+    ) {
+        if at.contains_key(&id) {
+            return;
+        }
+        at.insert(id, (col as f32 * COL, here as f32 * ROW));
+        let Some(spec) = spec_of(id) else { return };
+        let mut first = true;
+        for out in spec.outs.iter().filter(|p| p.kind == GPin::Flow) {
+            let Some(&to) = next.get(&(id, out.name.as_str())) else {
+                continue;
+            };
+            let line = if first {
+                here
+            } else {
+                *row += 1;
+                *row
+            };
+            first = false;
+            walk(to, col + 1, row, line, next, spec_of, at);
+        }
+    }
+    for e in events {
+        if at.contains_key(&e) {
+            continue;
+        }
+        let here = row;
+        walk(e, 0, &mut row, here, &next, &spec_of, &mut at);
+        // Полоса события: строка узлов и строка значений под ними.
+        row += 2;
+    }
+    // Значения — под тем, кто берёт; цепочки значений — ещё левее и ниже.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (&user, from) in &takes {
+            let Some(&(x, y)) = at.get(&user) else {
+                continue;
+            };
+            for (k, &v) in from.iter().enumerate() {
+                if at.contains_key(&v) {
+                    continue;
+                }
+                let place = (
+                    x - COL * 0.6 + k as f32 * 40.0,
+                    y + VALUE_DROP + k as f32 * 70.0,
+                );
+                at.insert(v, place);
+                changed = true;
+            }
+        }
+    }
+    let mut free = 0.0;
+    let mut ids: Vec<u32> = g.nodes.iter().map(|n| n.id).collect();
+    ids.sort();
+    for id in ids {
+        if let std::collections::btree_map::Entry::Vacant(e) = at.entry(id) {
+            e.insert((free, row as f32 * ROW));
+            free += COL;
+        }
+    }
+    // Не уходить влево за начало.
+    let left = at.values().map(|p| p.0).fold(0.0_f32, f32::min);
+    for p in at.values_mut() {
+        // Целые точки: так места пишутся в файл.
+        p.0 = (p.0 - left + 40.0).round();
+        p.1 = (p.1 + 70.0).round();
+    }
+    at
+}
+
 /// Текст Luau поведения из файла `path` с текстом `text`: у `.luau` — сам текст, у
 /// узлов (`.rlogic`) — перевод графа, как его соберёт движок. Ошибки графа — строками
 /// «узел N «Название»: …», как их пишет движок.
@@ -461,10 +583,96 @@ impl NodeGraph {
             .to_screen(pos2(if out { r.right() } else { r.left() }, y))
     }
 
+    /// «Разложить»: все узлы по ходу (ЛВ.4).
+    pub(crate) fn arrange(&mut self) {
+        let places = arranged(&self.graph());
+        let ids: Vec<(NodeId, u32)> = self.snarl.node_ids().map(|(i, n)| (i, n.id)).collect();
+        for (i, id) in ids {
+            if let (Some(info), Some(&(x, y))) = (self.snarl.get_node_info_mut(i), places.get(&id))
+            {
+                info.pos = pos2(x, y);
+            }
+        }
+    }
+
+    /// Выровнять узлы `picked`: по левому краю (`Align::Left`) или в строку по верху.
+    pub(crate) fn align(&mut self, picked: &[NodeId], how: Align) {
+        let pos: Vec<Pos2> = picked
+            .iter()
+            .filter_map(|&i| self.snarl.get_node_info(i).map(|n| n.pos))
+            .collect();
+        let (Some(min_x), Some(min_y)) = (
+            pos.iter().map(|p| p.x).reduce(f32::min),
+            pos.iter().map(|p| p.y).reduce(f32::min),
+        ) else {
+            return;
+        };
+        for &i in picked {
+            if let Some(n) = self.snarl.get_node_info_mut(i) {
+                match how {
+                    Align::Left => n.pos.x = min_x,
+                    Align::Top => n.pos.y = min_y,
+                }
+            }
+        }
+    }
+
+    /// Рамка вокруг узлов `picked` (по прямоугольникам прошлого кадра).
+    pub(crate) fn frame_around(&mut self, picked: &[NodeId], title: &str) -> bool {
+        let rect = picked
+            .iter()
+            .filter_map(|&i| self.rects.get(&self.snarl.get_node(i)?.id))
+            .copied()
+            .reduce(|a, b| a.union(b));
+        let Some(r) = rect else { return false };
+        let r = r
+            .expand2(egui::vec2(FRAME_PAD, FRAME_PAD))
+            .with_min_y(r.min.y - FRAME_HEAD - FRAME_PAD);
+        self.frames.push(graph::FrameBox {
+            title: title.to_owned(),
+            at: (r.min.x.round(), r.min.y.round()),
+            size: (r.width().round(), r.height().round()),
+        });
+        true
+    }
+
+    /// Прямоугольник рамки `i` на холсте.
+    fn frame_rect(&self, i: usize) -> Rect {
+        let f = &self.frames[i];
+        Rect::from_min_size(pos2(f.at.0, f.at.1), egui::vec2(f.size.0, f.size.1))
+    }
+
+    /// Сдвинуть рамку `i` вместе с узлами внутри неё.
+    pub(crate) fn move_frame(&mut self, i: usize, by: egui::Vec2) {
+        let r = self.frame_rect(i);
+        let inside: Vec<NodeId> = self
+            .snarl
+            .nodes_pos_ids()
+            .filter(|(_, p, _)| r.contains(*p))
+            .map(|(id, _, _)| id)
+            .collect();
+        for id in inside {
+            if let Some(n) = self.snarl.get_node_info_mut(id) {
+                n.pos += by;
+            }
+        }
+        let f = &mut self.frames[i];
+        f.at.0 += by.x;
+        f.at.1 += by.y;
+    }
+
     /// Нарисовать холст. `true` — граф поменяли (текст файла другой).
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> bool {
         let before = self.text();
-        let viewport = ui.max_rect();
+        let picked = Self::picked(ui);
+        Frame::new()
+            .fill(PANEL)
+            .inner_margin(egui::Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.toolbar(ui, &picked);
+            });
+        let viewport = ui.available_rect_before_wrap();
         let pass = ui.ctx().cumulative_pass_nr();
         let mut snarl = std::mem::take(&mut self.snarl);
         let mut v = Viewer {
@@ -482,11 +690,113 @@ impl NodeGraph {
             .show(&mut snarl, &mut v, ui);
         let dirty = v.dirty;
         self.snarl = snarl;
+        self.frames_ui(ui);
         let changed = dirty || self.text() != before;
         if changed {
             self.retranslate();
         }
         changed
+    }
+}
+
+/// Как выровнять выделенные узлы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Align {
+    /// По левому краю (столбцом).
+    Left,
+    /// По верху (строкой).
+    Top,
+}
+
+/// Отступ рамки от узлов и высота её шапки.
+const FRAME_PAD: f32 = 16.0;
+const FRAME_HEAD: f32 = 26.0;
+
+impl NodeGraph {
+    /// Выделенные узлы холста.
+    fn picked(ui: &Ui) -> Vec<NodeId> {
+        egui_snarl::ui::get_selected_nodes(egui::Id::unique("logic-nodes"), ui.ctx())
+    }
+
+    /// Полоса над холстом: «Разложить», выровнять и рамка для выделенных.
+    fn toolbar(&mut self, ui: &mut Ui, picked: &[NodeId]) {
+        ui.horizontal(|ui| {
+                            if ui
+                                .button("Разложить")
+                                .on_hover_text("Расставить все узлы по ходу: слева направо, у каждого события своя полоса")
+                                .clicked()
+                            {
+                                self.arrange();
+                            }
+                            let some = picked.len() > 1;
+                            if ui
+                                .add_enabled(some, egui::Button::new("Столбцом"))
+                                .on_hover_text("Выделенные узлы — по левому краю (выделить: Shift + рамка мышью)")
+                                .clicked()
+                            {
+                                self.align(picked, Align::Left);
+                            }
+                            if ui
+                                .add_enabled(some, egui::Button::new("Строкой"))
+                                .on_hover_text("Выделенные узлы — по верху")
+                                .clicked()
+                            {
+                                self.align(picked, Align::Top);
+                            }
+                            if ui
+                                .add_enabled(!picked.is_empty(), egui::Button::new("Рамка"))
+                                .on_hover_text("Рамка с названием вокруг выделенных узлов; её шапку можно тянуть вместе с узлами")
+                                .clicked()
+                            {
+                                self.frame_around(picked, "Группа");
+                            }
+        });
+    }
+
+    /// Шапки рамок поверх холста: тянуть (вместе с узлами внутри), двойной щелчок —
+    /// переименовать, правый щелчок — убрать рамку.
+    fn frames_ui(&mut self, ui: &mut Ui) {
+        let Some(t) = self.view.transform else { return };
+        let mut remove = None;
+        for i in 0..self.frames.len() {
+            let r = self.frame_rect(i);
+            let head = Rect::from_min_size(r.min, egui::vec2(r.width(), FRAME_HEAD));
+            let screen = Rect::from_min_max(t * head.min, t * head.max);
+            let id = egui::Id::unique(("logic-frame", i));
+            let resp = ui.interact(screen, id, egui::Sense::click_and_drag());
+            if resp.dragged() {
+                self.move_frame(i, resp.drag_delta() / t.scaling);
+            }
+            let edit_id = id.with("edit");
+            let editing = ui.data(|d| d.get_temp::<bool>(edit_id)).unwrap_or(false);
+            if resp.double_clicked() {
+                ui.data_mut(|d| d.insert_temp(edit_id, true));
+            }
+            if editing {
+                let mut title = self.frames[i].title.clone();
+                let r = ui.put(
+                    screen.shrink2(egui::vec2(6.0, 2.0)),
+                    egui::TextEdit::singleline(&mut title),
+                );
+                r.request_focus();
+                self.frames[i].title = title;
+                if r.lost_focus() {
+                    ui.data_mut(|d| d.remove::<bool>(edit_id));
+                }
+            }
+            resp.context_menu(|ui| {
+                if node_canvas::menu_item(ui, "trash-2", "Убрать рамку").clicked() {
+                    remove = Some(i);
+                    ui.close();
+                }
+            })
+            .map(|r| r.response)
+            .unwrap_or(resp)
+            .on_hover_text("Тянуть — вместе с узлами; двойной щелчок — название");
+        }
+        if let Some(i) = remove {
+            self.frames.remove(i);
+        }
     }
 }
 
@@ -727,6 +1037,49 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 
     fn drop_inputs(&mut self, pin: &InPin, snarl: &mut Snarl<LNode>) {
         self.dirty |= snarl.drop_inputs(pin.id) > 0;
+    }
+
+    fn draw_background(
+        &mut self,
+        background: Option<&egui_snarl::ui::BackgroundPattern>,
+        viewport: &Rect,
+        snarl_style: &egui_snarl::ui::SnarlStyle,
+        style: &egui::Style,
+        painter: &egui::Painter,
+        _: &Snarl<LNode>,
+    ) {
+        if let Some(b) = background {
+            b.draw(viewport, snarl_style, style, painter);
+        }
+        // Рамки — под узлами: полупрозрачная заливка и шапка с названием.
+        for i in 0..self.g.frames.len() {
+            let r = self.g.frame_rect(i);
+            painter.rect(
+                r,
+                10,
+                Color32::from_white_alpha(8),
+                egui::Stroke::new(1.0, BORDER_STRONG),
+                egui::StrokeKind::Inside,
+            );
+            let head = Rect::from_min_size(r.min, egui::vec2(r.width(), FRAME_HEAD));
+            painter.rect_filled(
+                head,
+                egui::CornerRadius {
+                    nw: 10,
+                    ne: 10,
+                    sw: 0,
+                    se: 0,
+                },
+                Color32::from_white_alpha(14),
+            );
+            painter.text(
+                head.left_center() + egui::vec2(10.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                &self.g.frames[i].title,
+                egui::FontId::proportional(13.0),
+                TEXT_DIM,
+            );
+        }
     }
 
     fn has_graph_menu(&mut self, _: Pos2, _: &mut Snarl<LNode>) -> bool {
@@ -1124,6 +1477,70 @@ mod tests {
             vec!["в игре: attempt to compare nil < number".to_owned()]
         );
         assert!(g.errors_of(4).is_empty());
+    }
+
+    #[test]
+    fn arrange_follows_the_flow() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join("scenes/scripts/trap-nodes.rlogic")).unwrap();
+        let g = graph::parse(&text).unwrap();
+        let at = arranged(&g);
+        assert_eq!(at.len(), g.nodes.len());
+        // Событие — левее всех; «Если» правее события; у «Если» подключена одна ветка
+        // («нет») — она идёт той же строкой.
+        assert!(at[&1].0 < at[&2].0);
+        assert_eq!(at[&4].1, at[&2].1, "{at:?}");
+        // Цепочка порядка идёт вправо.
+        assert!(at[&4].0 < at[&5].0 && at[&5].0 < at[&7].0);
+        // Значение — под узлом, который его берёт.
+        assert!(at[&6].1 > at[&5].1);
+        // Никто не стоит на чужом месте.
+        // Две ветки «Если»: «нет» — строкой ниже «да».
+        let two = graph::parse(
+            r#"(format: "reyvec-logic", version: 1,
+    nodes: [(id: 1, kind: "handlers.on_touch"), (id: 2, kind: "flow.if"),
+        (id: 3, kind: "wait"), (id: 4, kind: "wait")],
+    wires: [(from: (1, "next"), to: (2, "in")), (from: (2, "then"), to: (3, "in")),
+        (from: (2, "else"), to: (4, "in"))])"#,
+        )
+        .unwrap();
+        let b = arranged(&two);
+        assert_eq!(b[&3].0, b[&4].0);
+        assert!(b[&4].1 > b[&3].1, "{b:?}");
+        let mut seen: Vec<(i32, i32)> = at.values().map(|p| (p.0 as i32, p.1 as i32)).collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), at.len());
+    }
+
+    #[test]
+    fn frame_moves_with_its_nodes() {
+        let mut g = NodeGraph::parse(TRAP).unwrap();
+        let ids: Vec<NodeId> = g.snarl.node_ids().map(|(i, _)| i).collect();
+        for (i, n) in g.snarl.node_ids() {
+            let p = g.snarl.get_node_info(i).unwrap().pos;
+            g.rects
+                .insert(n.id, Rect::from_min_size(p, egui::vec2(180.0, 80.0)));
+        }
+        assert!(g.frame_around(&ids[..2], "Начало"));
+        let before: Vec<Pos2> = ids
+            .iter()
+            .map(|&i| g.snarl.get_node_info(i).unwrap().pos)
+            .collect();
+        g.move_frame(0, egui::vec2(50.0, 20.0));
+        let after: Vec<Pos2> = ids
+            .iter()
+            .map(|&i| g.snarl.get_node_info(i).unwrap().pos)
+            .collect();
+        assert_eq!(after[0], before[0] + egui::vec2(50.0, 20.0));
+        assert_eq!(after[1], before[1] + egui::vec2(50.0, 20.0));
+        assert_eq!(g.graph().frames[0].title, "Начало");
+        g.align(&ids, Align::Left);
+        let xs: Vec<f32> = ids
+            .iter()
+            .map(|&i| g.snarl.get_node_info(i).unwrap().pos.x)
+            .collect();
+        assert!(xs.iter().all(|&x| x == xs[0]));
     }
 
     #[test]
