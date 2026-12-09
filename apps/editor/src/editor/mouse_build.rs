@@ -243,6 +243,24 @@ impl Bot {
         self.settle();
     }
 
+    /// Двойной щелчок левой кнопкой в точке `at`.
+    pub fn double_click(&mut self, at: Pos2) {
+        // Пауза дольше 0,3 с: иначе прошлый щелчок сделает из двойного тройной.
+        for _ in 0..20 {
+            self.frame(Vec::new());
+        }
+        self.frame(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false, true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        self.settle();
+    }
+
     /// Щелчок правой кнопкой по виджету с надписью `text` (открывает его меню).
     pub fn right_click(&mut self, text: &str) {
         let at = self.find(text).rect.center();
@@ -1134,6 +1152,76 @@ mod tests {
     /// ЛВ.2: поведение узлами собирается мышью. Провод из события, брошенный в пустоту,
     /// открывает поиск подходящих узлов; выбранный узел встаёт и сразу подключается;
     /// предмет пишется в карточке; сохранённый граф переводится в Luau.
+    /// ЛН.2: узлы берут из библиотеки справа. Двойной щелчок ставит узел следом за
+    /// прошлым и сразу с проводом; узел тянут на холст мышью.
+    #[test]
+    fn library_nodes_are_added_with_double_clicks_and_drag() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ln2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cep.rlogic");
+        std::fs::write(&file, crate::editor::logic_nodes::STARTER).unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        bot.settle();
+        fn nodes(bot: &Bot) -> &crate::editor::logic_nodes::NodeGraph {
+            bot.ui.code.as_ref().unwrap().nodes().unwrap()
+        }
+        // Группы свёрнуты: узлов не видно, пока группу не раскрыли.
+        assert!(bot.all("Ждать").is_empty(), "группа «Ход» свёрнута");
+        let group = |bot: &Bot, title: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.label.starts_with(&format!("{title}  ·")))
+                .unwrap_or_else(|| panic!("нет группы «{title}»"))
+                .rect
+                .center()
+        };
+        bot.click_at(group(&bot, "Ход"));
+        bot.double_click(bot.find("Ждать").rect.center());
+        bot.click_at(group(&bot, "Предметы уровня"));
+        bot.double_click(bot.find("Показать").rect.center());
+        let g = nodes(&bot).graph();
+        let id = |kind: &str| g.nodes.iter().find(|n| n.kind == kind).expect(kind).id;
+        let (wait, show) = (id("wait"), id("scene.show"));
+        for (from, to) in [(1, wait), (wait, show)] {
+            assert!(
+                g.wires
+                    .iter()
+                    .any(|w| w.from == (from, "next".into()) && w.to == (to, "in".into())),
+                "{from} → {to}: {:?}",
+                g.wires
+            );
+        }
+        // Узел тянут из библиотеки на холст: встаёт под мышью, без провода.
+        // Раскрытые группы сворачиваются обратно — список снова короткий.
+        bot.click_at(group(&bot, "Предметы уровня"));
+        bot.click_at(group(&bot, "Ход"));
+        bot.click_at(group(&bot, "Звук и эффекты"));
+        for _ in 0..20 {
+            bot.frame(Vec::new());
+        }
+        let from = bot.find("Тряска").rect.center();
+        let to = nodes(&bot)
+            .view
+            .to_screen(egui::pos2(300.0, 420.0))
+            .unwrap();
+        bot.drag(from, to);
+        let g = nodes(&bot).graph();
+        let shake = g
+            .nodes
+            .iter()
+            .find(|n| n.kind == "scene.shake")
+            .expect("узел встал там, куда бросили");
+        assert!((shake.at.0 - 300.0).abs() < 2.0 && (shake.at.1 - 420.0).abs() < 2.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn nodes_are_built_with_the_mouse() {
         let dir = std::env::temp_dir().join(format!("reyvec-lv2-{}", std::process::id()));
@@ -1183,10 +1271,12 @@ mod tests {
         // Имя предмета — в поле карточки (подсказка «…»).
         bot.settle();
 
+        // Библиотека узлов справа (ЛН.2): её поле поиска — не поле карточки.
+        let library = bot.find("Узлы").rect.left();
         let field = bot
             .widgets
             .iter()
-            .filter(|w| w.role == Role::TextInput && w.value.is_empty())
+            .filter(|w| w.role == Role::TextInput && w.value.is_empty() && w.rect.left() < library)
             // Поле поиска поведений — слева; поле карточки — правее всех.
             .max_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
             .expect("поле «предмет»")

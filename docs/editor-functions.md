@@ -192,13 +192,14 @@
 | Иерархия «Логики»: деталь и число проводов у предмета, фильтр «Только с логикой» (ЛК.3) | `badges_name_piece_and_wires`, `logic_filter_keeps_only_objects_with_logic` |
 | Вкладка «Проблемы»: провода, поведения без файла, ошибки скриптов, лишние настройки (ЛК.4) | `wires_scripts_and_params_are_listed` |
 | «Поведения»: «+» создаёт поведение из образца, «Где используется» называет предметы (ЛК.5а) | `new_behaviour_from_the_library`, `holders_are_named_by_scene` |
-| «Поведения»: файлы вкладками, справочник под кодом — перетащить или дважды щёлкнуть (ЛК.5б) | `behaviour_files_open_as_tabs`, `book_words_are_inserted_and_dropped`, `snippets_put_caret_inside_brackets` |
+| «Поведения»: файлы вкладками, слова каталога (с ЛН.2 — в библиотеке справа) — перетащить или дважды щёлкнуть (ЛК.5б) | `behaviour_files_open_as_tabs`, `book_words_are_inserted_and_dropped`, `snippets_put_caret_inside_brackets` |
 | «Поведения»: вид «Кратко» — обработчики и шаги словами (ЛК.6) | `trap_reads_as_steps`, `else_and_loops_and_own_functions`, `brief_view_follows_text` |
 | «Журнал игры»: сигналы за игру, поиск, переход к предмету (ЛК.7) | `feed_keeps_new_and_restarts`, `line_reads_as_sentence` |
 | «Стенд» под кодом: поведение без уровня (ЛК.8) | `trap_runs_on_the_stand`, `unknown_thing_is_an_error_line` |
 | Поведение узлами (`.rlogic`): холст, провод в пустоту → подходящие узлы, значения в карточке, «Как код» (ЛВ.2) | `nodes_are_built_with_the_mouse`, `nodes_behaviour_opens_as_canvas`, `wires_only_join_fitting_pins`, `dropped_wire_lists_fitting_nodes` |
 | Ошибки узлов: перевод и игра — на узле, «Проблемы» и карточка предмета называют узел (ЛВ.3) | `game_errors_land_on_their_node`, `behaviour_text_of_nodes_is_luau`, `wires_scripts_and_params_are_listed` |
 | Значения в полях узлов: «▾» — настройка, своё поле, поле героя; значение с одним проводом сворачивается в поле; «предмет» — списком уровня (ЛН.1) | `field_value_is_picked_from_the_menu`, `values_fold_into_fields`, `value_wired_alone_folds_and_comes_back` |
+| Библиотека узлов справа: группы свёрнуты, двойной щелчок ставит узел следом с проводом, узел тянут на холст; у кода — те же группы со словами каталога; слева дерево папки скриптов и карточка файла (ЛН.2) | `library_nodes_are_added_with_double_clicks_and_drag`, `every_node_has_a_group_and_a_title`, `code_has_the_same_words_as_the_old_book`, `scripts_tree_has_folders_and_outside` |
 | Порядок на холсте: «Разложить», «Столбцом» / «Строкой», рамки (ЛВ.4) | `nodes_are_arranged_with_one_click`, `arrange_follows_the_flow`, `frame_moves_with_its_nodes` |
 | Деталь «Выход на уровень»: уровень и точка списками, провод «перейти» (Пр.2) | `exit_to_another_level_is_set_with_the_mouse`, `fresh_pieces_parse_in_scene_file` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |

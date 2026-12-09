@@ -16,8 +16,9 @@ use egui::{
     Stroke, Ui, pos2, vec2,
 };
 
-use super::code_book::{self, Snippet};
+use super::code_book::Snippet;
 use super::code_stand;
+use super::logic_library::{self, Picked};
 use super::logic_nodes::NodeGraph;
 use super::luau_brief::{self, StepKind};
 use super::luau_check;
@@ -456,24 +457,37 @@ impl CodeEditor {
                     .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
             )
             .show(ui, |ui| self.status(ui));
-        if self.nodes.is_none() {
-            egui::Panel::bottom("code-book")
+        if self.nodes.is_none() && self.stand_shown {
+            egui::Panel::bottom("code-stand")
                 .resizable(true)
-                .default_size(190.0)
-                .size_range(90.0..=480.0)
+                .default_size(220.0)
+                .size_range(120.0..=480.0)
                 .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
                 .show(ui, |ui| self.bottom(ui));
         }
-        egui::Panel::right("code-hints")
+        // Библиотека справа на всю высоту (ЛН.2): узлы или слова каталога.
+        egui::Panel::right("code-library")
             .resizable(true)
             .default_size(RIGHT_WIDTH)
             .size_range(SIDE_RANGE)
             .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("code-hints")
-                    .auto_shrink(false)
-                    .show(ui, |ui| self.hints(ui));
+                let nodes = self.nodes.is_some();
+                match logic_library::panel(ui, nodes, &mut self.book_find) {
+                    Some(Picked::Code(s)) => self.book_insert = Some(s),
+                    Some(Picked::Node(kind)) => {
+                        let ctx = ui.ctx().clone();
+                        if let Some(g) = self.nodes.as_mut()
+                            && g.add_next(&ctx, &kind).is_some()
+                        {
+                            self.brief = false;
+                            self.text = g.text();
+                            self.edited_at = ui.input(|i| i.time);
+                            self.checked = None;
+                        }
+                    }
+                    None => {}
+                }
             });
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
@@ -547,6 +561,24 @@ impl CodeEditor {
                     self.brief = brief;
                 }
             }
+            if !nodes
+                && ui
+                    .add(egui::Button::selectable(self.stand_shown, "Стенд"))
+                    .on_hover_text("Проверить поведение без запуска уровня: время, касание, сигнал")
+                    .clicked()
+            {
+                self.stand_shown = !self.stand_shown;
+            }
+            ui.menu_button(RichText::new(" ? ").color(TEXT_DIM), |ui| {
+                ui.set_max_width(380.0);
+                self.help(ui);
+            })
+            .response
+            .on_hover_text(if nodes {
+                "Как собирать узлами"
+            } else {
+                "Как устроен скрипт"
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP_M;
                 if ui
@@ -644,10 +676,16 @@ impl CodeEditor {
         });
     }
 
-    /// Подсказка справа: что даёт движок и где скрипт используется.
-    fn hints(&mut self, ui: &mut Ui) {
+    /// Карточка открытого файла под деревом скриптов (ЛН.2): функции файла, настройки
+    /// поведения, где используется.
+    pub(crate) fn card(&mut self, ui: &mut Ui) {
         self.outline_list(ui);
         self.declared_list(ui);
+        self.used_list(ui);
+    }
+
+    /// Справка по кнопке «?» над холстом или кодом (ЛН.2: раньше — правая панель).
+    fn help(&mut self, ui: &mut Ui) {
         if self.nodes.is_some() {
             ui.label(
                 RichText::new("Как собирать узлами")
@@ -663,13 +701,14 @@ impl CodeEditor {
                 "Значение без провода пишется прямо в карточке. «▾» рядом с полем берёт \
                  настройку поведения, своё поле или поле героя — они встают прямо в поле. \
                  Синие «пилюли» на холсте нужны только для расчёта.",
+                "Справа — все узлы по группам: тяните узел на холст или щёлкните дважды — \
+                 встанет следом за выделенным и сразу с проводом. Щелчки подряд собирают \
+                 цепочку.",
                 "«Как код» — тот же граф текстом Luau: так его исполняет движок.",
             ] {
                 ui.label(RichText::new(line).small().color(TEXT_DIM));
                 ui.add_space(GAP_S);
             }
-            ui.add_space(GAP_L);
-            self.used_list(ui);
             return;
         }
         ui.label(
@@ -689,7 +728,7 @@ impl CodeEditor {
         ui.add_space(GAP_S);
         ui.label(
             RichText::new(
-                "Поля me и hero, функции движка — в справочнике снизу: их можно перетащить \
+                "Поля me и hero, функции движка — в справочнике справа: их можно перетащить \
                  в код. dt — шаг игры, секунды.",
             )
             .small()
@@ -722,8 +761,6 @@ impl CodeEditor {
                 );
             }
         }
-        ui.add_space(GAP_XL);
-        self.used_list(ui);
     }
 
     /// «Где используется»: уровни, где поведение стоит у предметов.
@@ -799,30 +836,12 @@ impl CodeEditor {
         }
     }
 
-    /// Низ редактора: справочник (ЛК.5) или стенд (ЛК.8).
+    /// Низ редактора кода: стенд (ЛК.8), открывается кнопкой «Стенд» над кодом.
+    /// Справочник переехал в библиотеку справа (ЛН.2).
     fn bottom(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (stand, text, hint) in [
-                (
-                    false,
-                    "Справочник",
-                    "Что движок даёт скрипту: перетащить в код",
-                ),
-                (
-                    true,
-                    "Стенд",
-                    "Проверить поведение без запуска уровня: время, касание, сигнал",
-                ),
-            ] {
-                if ui
-                    .add(egui::Button::selectable(self.stand_shown == stand, text))
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.stand_shown = stand;
-                }
-            }
-            if self.stand_shown && self.dirty() {
+            ui.label(RichText::new("Стенд").color(TEXT).strong());
+            if self.dirty() {
                 ui.label(
                     RichText::new("стенд берёт сохранённый файл: Ctrl+S, потом «Заново»")
                         .small()
@@ -831,12 +850,6 @@ impl CodeEditor {
             }
         });
         ui.add_space(GAP_S);
-        if !self.stand_shown {
-            if let Some(s) = code_book::book(ui, &mut self.book_find) {
-                self.book_insert = Some(s);
-            }
-            return;
-        }
         if self.stand.is_none() {
             self.stand = Some(self.new_stand());
         }
