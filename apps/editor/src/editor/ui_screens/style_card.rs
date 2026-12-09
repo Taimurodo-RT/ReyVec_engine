@@ -5,25 +5,87 @@
 //! снова видно значение из стиля. Правка ползунком ждёт [`SETTLE`], остальные пишутся
 //! сразу.
 
-use reyvec_ui::model::{Edge, Len};
+use reyvec_ui::model::{Edge, Len, TextAlign};
 use reyvec_vector::Color;
 
 use super::*;
 
-/// Места у родителя для `.align(…)`: слово в файле и подпись.
-const ALIGNS: [(&str, &str); 11] = [
-    ("center", "посередине"),
-    ("top", "сверху"),
-    ("bottom", "снизу"),
-    ("left", "слева"),
-    ("right", "справа"),
-    ("top_left", "сверху слева"),
-    ("top_right", "сверху справа"),
-    ("bottom_left", "снизу слева"),
-    ("bottom_right", "снизу справа"),
-    ("stretch", "во всю ширину и высоту"),
-    ("", "как решит родитель"),
+/// Сетка места у родителя (СП.2): клетки 3×3 по строкам — слово `.align(…)` и подпись.
+const PLACE_GRID: [[(&str, &str); 3]; 3] = [
+    [
+        ("top_left", "сверху слева"),
+        ("top", "сверху"),
+        ("top_right", "сверху справа"),
+    ],
+    [
+        ("left", "слева"),
+        ("center", "посередине"),
+        ("right", "справа"),
+    ],
+    [
+        ("bottom_left", "снизу слева"),
+        ("bottom", "снизу"),
+        ("bottom_right", "снизу справа"),
+    ],
 ];
+
+/// Выравнивание строк (СП.2): значок Lucide, слово `.text_align(…)`, подпись.
+const TEXT_ALIGNS: [(&str, &str, TextAlign, &str); 4] = [
+    ("text-align-start", "left", TextAlign::Left, "Строки слева"),
+    (
+        "text-align-center",
+        "center",
+        TextAlign::Center,
+        "Строки по центру",
+    ),
+    ("text-align-end", "right", TextAlign::Right, "Строки справа"),
+    (
+        "text-align-justify",
+        "justify",
+        TextAlign::Justify,
+        "Строки по ширине",
+    ),
+];
+
+/// Режим ширины или высоты (СП.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeMode {
+    Own,
+    Content,
+    Fill,
+    Percent,
+}
+
+impl SizeMode {
+    const ALL: [Self; 4] = [Self::Own, Self::Content, Self::Fill, Self::Percent];
+
+    fn of(len: Len) -> Self {
+        match len {
+            Len::Auto => Self::Content,
+            Len::Px(_) => Self::Own,
+            Len::Percent(p) if (p - 100.0).abs() < 1e-3 => Self::Fill,
+            Len::Percent(_) => Self::Percent,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Own => "Своя",
+            Self::Content => "Авто",
+            Self::Fill => "Во всё",
+            Self::Percent => "Доля %",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Own => "Число пикселей экрана 1920×1080",
+            Self::Content => "По содержимому: сколько нужно тому, что внутри",
+            Self::Fill => "Во всё место родителя (fill)",
+            Self::Percent => "Доля места родителя (50%)",
+        }
+    }
+}
 
 /// Вид заливки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +304,143 @@ impl Card<'_> {
         ui.spacing_mut().item_spacing.y = 6.0;
         body(ui);
     }
+
+    /// Кнопка выбора из нескольких (СП.2): выбранная — с оранжевой рамкой.
+    fn pick(ui: &mut Ui, on: bool, text: &str, hint: &str) -> bool {
+        let r = ui
+            .add(egui::Button::selectable(on, text).min_size(vec2(0.0, 22.0)))
+            .on_hover_text(hint);
+        r.clicked() && !on
+    }
+
+    /// Значок выбора из нескольких (СП.2): выбранный — с оранжевой рамкой.
+    fn pick_icon(ui: &mut Ui, on: bool, icon: &str, label: &str) -> bool {
+        let r = named_icon(ui, icon, 22.0, label, label, true);
+        if on {
+            ui.painter().rect_stroke(
+                r.rect,
+                RADIUS_S,
+                Stroke::new(1.0, ACCENT),
+                StrokeKind::Inside,
+            );
+        }
+        r.on_hover_text(label).clicked() && !on
+    }
+
+    /// Ширина или высота с режимом (СП.2): «Своя» и «%» — с числом, «По содержимому»
+    /// — сколько вышло сейчас.
+    fn size_row(&mut self, ui: &mut Ui, label: &str, name: &'static str, len: Len, now: f32) {
+        ui.horizontal(|ui| {
+            Self::label(ui, label);
+            let mode = SizeMode::of(len);
+            egui::ComboBox::from_id_salt(("ui-style-size", name))
+                .selected_text(mode.label())
+                .width(86.0)
+                .show_ui(ui, |ui| {
+                    for m in SizeMode::ALL {
+                        if ui
+                            .selectable_label(m == mode, m.label())
+                            .on_hover_text(m.hint())
+                            .clicked()
+                            && m != mode
+                        {
+                            self.edits.push((
+                                match m {
+                                    SizeMode::Content => Edit::Remove(name),
+                                    SizeMode::Fill => Edit::Set(name, "fill".into()),
+                                    SizeMode::Own => Edit::Set(name, num(now.round())),
+                                    SizeMode::Percent => Edit::Set(name, "50%".into()),
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                });
+            match (mode, len) {
+                (SizeMode::Own, Len::Px(v)) => {
+                    if let Some((v, done)) = Self::number(ui, v, 0.0..=4000.0, "") {
+                        self.edits.push((Edit::Set(name, num(v)), done));
+                    }
+                }
+                (SizeMode::Percent, Len::Percent(p)) => {
+                    if let Some((v, done)) = Self::number(ui, p, 1.0..=100.0, "%") {
+                        self.edits
+                            .push((Edit::Set(name, format!("{}%", num(v))), done));
+                    }
+                }
+                _ => {
+                    ui.add_sized(
+                        [FIELD_W, 22.0],
+                        egui::Label::new(RichText::new(num(now.round())).color(MUTED)),
+                    )
+                    .on_hover_text("Сколько вышло сейчас");
+                }
+            }
+            self.chip(ui, name);
+        });
+    }
+
+    /// Место у родителя сеткой 3×3 и «Растянуть» (СП.2). Щелчок по выбранной клетке
+    /// возвращает «как решит родитель».
+    fn place_grid(&mut self, ui: &mut Ui, now: &str) {
+        ui.horizontal(|ui| {
+            Self::label(ui, "Место");
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                for row in PLACE_GRID {
+                    ui.horizontal(|ui| {
+                        for (word, hint) in row {
+                            let on = word == now;
+                            let (rect, r) =
+                                ui.allocate_exact_size(vec2(20.0, 14.0), Sense::click());
+                            r.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    true,
+                                    format!("Место: {hint}"),
+                                )
+                            });
+                            let fill = if on {
+                                ACCENT
+                            } else if r.hovered() {
+                                Color32::WHITE
+                            } else {
+                                MUTED.gamma_multiply(0.5)
+                            };
+                            ui.painter().rect_filled(rect, RADIUS_S, RAISED);
+                            ui.painter().circle_filled(rect.center(), 2.5, fill);
+                            if r.on_hover_text(hint).clicked() {
+                                self.edits.push((
+                                    if on {
+                                        Edit::Remove("align")
+                                    } else {
+                                        Edit::Set("align", word.to_owned())
+                                    },
+                                    true,
+                                ));
+                            }
+                        }
+                    });
+                }
+            });
+            let stretch = now == "stretch";
+            if ui
+                .add(egui::Button::selectable(stretch, "Растянуть"))
+                .on_hover_text("Во всю ширину и высоту родителя (.align(stretch))")
+                .clicked()
+            {
+                self.edits.push((
+                    if stretch {
+                        Edit::Remove("align")
+                    } else {
+                        Edit::Set("align", "stretch".into())
+                    },
+                    true,
+                ));
+            }
+            self.chip(ui, "align");
+        });
+    }
 }
 
 impl UiScreens {
@@ -332,6 +531,47 @@ impl UiScreens {
             }
             card.color_row(ui, "Цвет", "color", Some(el.color));
             card.number_row(ui, "Размер", "font", el.font, 4.0..=200.0, "");
+            // Толщина и выравнивание букв (СП.2): у текста и для текстов внутри
+            // контейнера. У значка `.weight` — толщина линий, она в файле.
+            if !matches!(el.kind, Kind::Icon(_)) {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Толщина");
+                    let bold = el.weight >= 550;
+                    if Card::pick(ui, !bold, "Обычный", "Обычные буквы") {
+                        card.edits.push((
+                            if own.contains("weight") {
+                                Edit::Remove("weight")
+                            } else {
+                                Edit::Set("weight", "regular".into())
+                            },
+                            true,
+                        ));
+                    }
+                    if Card::pick(ui, bold, "Жирный", "Жирные буквы (.weight(bold))")
+                    {
+                        card.edits.push((Edit::Set("weight", "bold".into()), true));
+                    }
+                    card.chip(ui, "weight");
+                });
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Строки");
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (icon, word, align, label) in TEXT_ALIGNS {
+                        if Card::pick_icon(ui, el.text_align == align, icon, label) {
+                            card.edits.push((
+                                if align == TextAlign::Left && own.contains("text_align") {
+                                    Edit::Remove("text_align")
+                                } else {
+                                    Edit::Set("text_align", word.to_owned())
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                    ui.add_space(GAP_S);
+                    card.chip(ui, "text_align");
+                });
+            }
         });
 
         // Раскладка.
@@ -371,7 +611,7 @@ impl UiScreens {
                     ("Высота", "height", el.placement.height, 1),
                 ] {
                     let now = px(len).or(size.map(|s| s[i])).unwrap_or(0.0);
-                    card.number_row(ui, label, name, now, 0.0..=4000.0, "");
+                    card.size_row(ui, label, name, len, now);
                 }
                 card.number_row(
                     ui,
@@ -402,35 +642,7 @@ impl UiScreens {
                         "",
                     );
                 }
-                ui.horizontal(|ui| {
-                    Card::label(ui, "Место");
-                    let now = align_word(el.placement.align);
-                    let shown = ALIGNS
-                        .iter()
-                        .find(|(w, _)| *w == now)
-                        .map_or("как решит родитель", |(_, l)| l);
-                    egui::ComboBox::from_id_salt("ui-style-align")
-                        .selected_text(shown)
-                        .width(150.0)
-                        .show_ui(ui, |ui| {
-                            for (word, label) in ALIGNS {
-                                if ui.selectable_label(word == now, label).clicked() && word != now
-                                {
-                                    card.edits.push((
-                                        if word.is_empty() {
-                                            Edit::Remove("align")
-                                        } else {
-                                            Edit::Set("align", word.to_owned())
-                                        },
-                                        true,
-                                    ));
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text("Где блок стоит внутри родителя (.align)");
-                    card.chip(ui, "align");
-                });
+                card.place_grid(ui, align_word(el.placement.align));
                 // Положение (круг 6): по раскладке, свободно (`.free` — x, y от угла
                 // родителя) или сдвиг от места в раскладке (`.offset`).
                 if !path.is_empty() && !table {
@@ -522,8 +734,68 @@ impl UiScreens {
                         });
                     }
                 }
-                card.number_row(ui, "Растянуть", "grow", el.placement.grow, 0.0..=20.0, "")
+                card.number_row(ui, "Доля", "grow", el.placement.grow, 0.0..=20.0, "");
+                // Виден ли в игре (СП.2): `.visible(false)`; по данным — правится в файле.
+                let by_data = block.as_ref().and_then(|b| {
+                    let m = b
+                        .mods
+                        .iter()
+                        .rev()
+                        .find(|m| m.name == "visible" && !m.inner)?;
+                    let t = src[m.args.clone()?].trim().to_owned();
+                    (t != "true" && t != "false").then_some(t)
+                });
+                ui.horizontal(|ui| {
+                    Card::label(ui, "В игре");
+                    if let Some(t) = &by_data {
+                        ui.label(RichText::new(format!("виден, когда {t}")).color(MUTED))
+                            .on_hover_text("Видимость по данным игры — правится в файле");
+                    } else {
+                        let mut shown = el.placement.visible;
+                        if ui
+                            .checkbox(&mut shown, "виден")
+                            .on_hover_text(
+                                "Снять — блока нет в игре и места он не занимает (.visible(false)). \
+                                 Глаз в дереве прячет только в редакторе",
+                            )
+                            .changed()
+                        {
+                            card.edits.push((
+                                if shown && own.contains("visible") {
+                                    Edit::Remove("visible")
+                                } else {
+                                    Edit::Set("visible", shown.to_string())
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                    card.chip(ui, "visible");
+                });
             });
+        }
+
+        // Полоска и ползунок (СП.2): значение и цвет заполнения, ручка.
+        let bar = matches!(el.kind, Kind::Bar);
+        let knob = el.bind.is_some() && matches!(el.type_name.as_str(), "Slider" | "Toggle");
+        if bar || knob {
+            Card::section(
+                ui,
+                if bar {
+                    "Полоска"
+                } else {
+                    "Ползунок"
+                },
+                |ui| {
+                    if bar {
+                        card.number_row(ui, "Значение", "value", look.value, 0.0..=1.0, "");
+                        card.color_row(ui, "Заполнение", "fill", look.fill);
+                    }
+                    if knob {
+                        card.color_row(ui, "Ручка", "knob", look.knob);
+                    }
+                },
+            );
         }
 
         // Заливка.
@@ -854,7 +1126,7 @@ mod tests {
         }
         bot.choose("цвет", "градиент");
         bot.settle();
-        bot.choose("как решит родитель", "посередине");
+        bot.click("Место: посередине");
         bot.settle();
         let src = read();
         for want in [
@@ -870,6 +1142,62 @@ mod tests {
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         let el = s.element(&[0]).expect("прямоугольник");
         assert!(el.look.shadow.is_some() && el.look.gradient.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// СП.2: толщина и строки текста, режим ширины, место сеткой 3×3 и «виден в игре»
+    /// ставятся мышью, в файл — по модификатору, экран читает без ошибок.
+    #[test]
+    fn text_and_layout_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-sp2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить текст");
+        bot.settle();
+        for b in ["Жирный", "Строки по центру", "Место: сверху слева"]
+        {
+            bot.click(b);
+            bot.settle();
+        }
+        // Нижний из двух списков «Авто» — высота.
+        bot.choose("Авто", "Во всё");
+        bot.settle();
+        bot.click("виден");
+        bot.settle();
+        let src = read();
+        for want in [
+            ".weight(bold)",
+            ".text_align(center)",
+            ".align(top_left)",
+            ".height(fill)",
+            ".visible(false)",
+        ] {
+            assert!(src.contains(want), "нет «{want}» в файле:\n{src}");
+        }
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        let el = s.element(&[0]).expect("текст");
+        assert_eq!(el.weight, 700);
+        assert!(!el.placement.visible);
+        // Снова «Обычный» и «виден» убирают свои модификаторы, а не пишут новые.
+        bot.click("Обычный");
+        bot.settle();
+        bot.click("виден");
+        bot.settle();
+        let src = read();
+        assert!(
+            !src.contains(".weight(") && !src.contains(".visible("),
+            "{src}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
