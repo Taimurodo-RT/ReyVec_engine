@@ -220,6 +220,7 @@
 | Дерево сцены: поиск, раскрытие, пути | `search_keeps_parents`, `rows_follow_open_nodes`, `node_paths_point_to_nodes`, `example_has_hero_with_parts` |
 | Карточки деталей у каждого предмета, шаблоны деталей | `parts_card_for_every_node`, `templates_are_valid_scene_text` |
 | F5 — «Симуляция» и стоп; анимация стоит при правке; спрятанное не уходит в движок | `f5_plays_and_stops`, `scene_animation_stands_still_while_editing`, `hidden_nodes_leave_engine_text` |
+| Кнопки «Сохранить файл» (то, что правят в видимой вкладке: скрипт, сцену, уровень, файлы вкладки) и «Сохранить проект» (всё несохранённое) в полосе окна | `save_file_and_project_buttons` |
 | «Играть» — вся игра отдельным окном: «С начала (главное меню)» или «С этой сцены», есть и в «Интерфейсе»; рядом «Симуляция» и «Без героя»; флаги запуска игры | `play_game_offers_menu_or_open_scene`, `game_flags_for_menu_and_open_scene` |
 | «Симуляция» дошла до выхода на другой уровень — надпись «Здесь переход на уровень X» над сценой | `simulation_shows_travel_note` |
 | Камера окна: туда и обратно, фокус, шаги ручек | `view_round_trip`, `focus_centers_bounds_in_viewport`, `move_along_axis_snaps_only_that_axis`, `rotate_and_scale_snap` |
