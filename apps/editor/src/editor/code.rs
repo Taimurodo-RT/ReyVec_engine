@@ -600,7 +600,7 @@ impl CodeEditor {
             {
                 let errors = g.error_count();
                 if errors == 0 {
-                    ui.label(RichText::new("Ошибок нет").small().color(GOOD));
+                    ui.label(RichText::new("Ошибок в узлах нет").small().color(GOOD));
                 } else {
                     let first = match &g.luau {
                         Err(list) => list.first().map(|e| e.text.clone()).unwrap_or_default(),
