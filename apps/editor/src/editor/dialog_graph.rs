@@ -1122,22 +1122,16 @@ impl SnarlViewer<usize> for Canvas<'_> {
         let kind = Kind::of(n);
         let id = n.id().to_string();
         let start = self.start == id;
-        ui.horizontal(|ui| {
-            node_canvas::header(ui, kind.icon(), kind.title(), kind.color());
-            if start {
-                // Начало диалога — значок «играть» перед именем.
-                super::story_ui::mark(ui, "play", Color32::from_white_alpha(190));
-            }
-            ui.label(
-                RichText::new(&id)
-                    .monospace()
-                    .size(FONT_SMALL)
-                    .color(Color32::from_white_alpha(190)),
-            );
-            if super::story_ui::icon_only(ui, "x", "Удалить карточку").clicked() {
-                self.act = Some(Act::Remove(id.clone()));
-            }
-        });
+        // Имя карточки — рядом с видом; у начала диалога пометка. Крестик справа —
+        // общий для всех холстов («Удалить узел»).
+        let title = if start {
+            format!("{} · {id} · начало", kind.title())
+        } else {
+            format!("{} · {id}", kind.title())
+        };
+        if node_canvas::header_closable(ui, kind.icon(), &title, kind.color()) {
+            self.act = Some(Act::Remove(id));
+        }
     }
 
     fn inputs(&mut self, _: &usize) -> usize {
