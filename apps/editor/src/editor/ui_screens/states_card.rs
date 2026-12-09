@@ -2,7 +2,7 @@
 //! фокусе и других состояниях. Выбрали состояние — поля пишут внутрь его фигурных
 //! скобок (`.hover { .color(#FFFFFF) }`), а холст показывает блок в этом состоянии.
 //! В состояниях только то, что не двигает раскладку: цвета, видимость, обводка,
-//! поворот и сдвиг (размер букв и места раскладываются заранее).
+//! поворот, масштаб и сдвиг (размер букв и места раскладываются заранее).
 
 use reyvec_ui::UiScreen;
 use reyvec_ui::model::Kind;
@@ -267,6 +267,7 @@ impl UiScreens {
         });
         Card::section(ui, "Движение", |ui| {
             rows.number(ui, "Поворот", "rotate", look.rotate, -360.0..=360.0, "°");
+            rows.number(ui, "Масштаб", "scale", look.scale, 0.1..=10.0, "×");
             ui.horizontal(|ui| {
                 Card::label(ui, "Сдвиг");
                 let now = rows
@@ -304,7 +305,7 @@ impl UiScreens {
             .filter(|(n, _)| {
                 !matches!(
                     n.as_str(),
-                    "color" | "background" | "opacity" | "border" | "rotate" | "offset"
+                    "color" | "background" | "opacity" | "border" | "rotate" | "scale" | "offset"
                 )
             })
             .map(|(n, a)| format!(".{n}({a})"))

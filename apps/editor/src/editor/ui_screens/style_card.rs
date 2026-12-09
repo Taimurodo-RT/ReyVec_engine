@@ -48,13 +48,14 @@ const TEXT_ALIGNS: [(&str, &str, TextAlign, &str); 4] = [
 ];
 
 /// Появление блока (АН.1): `.enter(слово)` и подпись; первое — без появления.
-const ENTERS: [(Option<Enter>, &str, &str); 6] = [
+const ENTERS: [(Option<Enter>, &str, &str); 7] = [
     (None, "", "Нет"),
     (Some(Enter::Fade), "fade", "Проявление"),
     (Some(Enter::Bottom), "bottom", "Выезд снизу"),
     (Some(Enter::Top), "top", "Выезд сверху"),
     (Some(Enter::Left), "left", "Выезд слева"),
     (Some(Enter::Right), "right", "Выезд справа"),
+    (Some(Enter::Zoom), "zoom", "Увеличение"),
 ];
 
 /// Готовые движения «Внимание» (АН.1): имя анимации движка и подпись.
@@ -1142,7 +1143,7 @@ impl UiScreens {
                 }
                 card.chip(ui, "enter");
             });
-            // Отклик: подпрыгнуть при наведении, вдавиться при нажатии.
+            // Отклик: подпрыгнуть при наведении, сжаться при нажатии.
             if !table {
                 for (state, label, args, hint) in [
                     (
@@ -1153,28 +1154,29 @@ impl UiScreens {
                     ),
                     (
                         "pressed",
-                        "вдавиться при нажатии",
-                        "0, 2",
-                        "Нажатый блок чуть опускается (.pressed { .offset(0, 2) })",
+                        "сжаться при нажатии",
+                        "0.96",
+                        "Нажатый блок чуть меньше (.pressed { .scale(0.96) })",
                     ),
                 ] {
+                    let what = if state == "hover" { "offset" } else { "scale" };
                     let on =
                         reyvec_ui::edit::state_modifiers(&src, el.pos.line, el.pos.column, state)
                             .iter()
-                            .any(|(n, _)| n == "offset");
+                            .any(|(n, _)| n == what);
                     ui.horizontal(|ui| {
                         Card::label(ui, if state == "hover" { "Отклик" } else { "" });
                         let mut v = on;
                         if ui.checkbox(&mut v, label).on_hover_text(hint).changed() {
                             if v {
                                 card.edits
-                                    .push((Edit::StateSet(state, "offset", args.into()), true));
+                                    .push((Edit::StateSet(state, what, args.into()), true));
                                 if look.transition <= 0.0 && !own.contains("transition") {
                                     card.edits
                                         .push((Edit::Set("transition", "0.15".into()), true));
                                 }
                             } else {
-                                card.edits.push((Edit::StateRemove(state, "offset"), true));
+                                card.edits.push((Edit::StateRemove(state, what), true));
                             }
                         }
                     });
@@ -1282,6 +1284,22 @@ impl UiScreens {
             .response
             .on_hover_text("За сколько секунд вид блока перетекает в новый: наведение, нажатие");
             card.number_row(ui, "Поворот", "rotate", look.rotate, -360.0..=360.0, "°");
+            ui.horizontal(|ui| {
+                Card::label(ui, "Масштаб");
+                if let Some((v, done)) = Card::number(ui, look.scale, 0.1..=10.0, "×") {
+                    card.edits.push((
+                        if (v - 1.0).abs() < 1e-3 {
+                            Edit::Remove("scale")
+                        } else {
+                            Edit::Set("scale", num(v))
+                        },
+                        done,
+                    ));
+                }
+                card.chip(ui, "scale");
+            })
+            .response
+            .on_hover_text("Во сколько раз больше, вокруг середины; соседи не сдвигаются");
             ui.horizontal(|ui| {
                 Card::label(ui, "Сдвиг");
                 let x = Card::number(ui, look.offset[0], -2000.0..=2000.0, " x");
@@ -1460,7 +1478,7 @@ mod tests {
         bot.settle();
         bot.click("подпрыгнуть при наведении");
         bot.settle();
-        bot.click("вдавиться при нажатии");
+        bot.click("сжаться при нажатии");
         bot.settle();
         bot.find("▶ Показать");
         // Вид кнопки из темы и подсветка наведения (СП.5).
@@ -1472,7 +1490,7 @@ mod tests {
         for want in [
             ".enter(bottom, 0.25)",
             ".hover { .offset(0, -4) }",
-            ".pressed { .offset(0, 2) }",
+            ".pressed { .scale(0.96) }",
             ".animation(pulse, 1.2, repeat)",
             ".transition(0.15)",
             ".look(outlined)",

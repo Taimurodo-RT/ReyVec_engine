@@ -126,6 +126,9 @@ pub struct Look {
     /// `.rotate(15)` (И.11ж): поворот блока и всего внутри вокруг его середины, градусы
     /// по часовой стрелке. Раскладку соседей не меняет, как `.offset`.
     pub rotate: f32,
+    /// `.scale(1.1)` (АН.1): увеличение блока и всего внутри вокруг его середины.
+    /// Раскладку соседей не меняет, как `.rotate`.
+    pub scale: f32,
     /// `.animation(Pulse, 1.5, repeat)` (И.6д): какая анимация блока играет.
     pub motion: Option<MotionUse>,
     /// `.weight(1.5)` у значка `Icon` (И.14в2): толщина линий в клетках 24×24; 0 — как
@@ -164,6 +167,7 @@ const KEYFRAMED: &[(&str, usize)] = &[
     ("glow", 7),
     ("offset", 8),
     ("rotate", 9),
+    ("scale", 10),
 ];
 
 /// Тень блока: цвет, размытие в пикселях экрана 1920×1080 и сдвиг.
@@ -186,6 +190,7 @@ pub const ANIMATED: &[&str] = &[
     "shadow",
     "offset",
     "rotate",
+    "scale",
 ];
 
 /// Откуда блок въезжает, когда открылся экран; `Fade` — только проявляется.
@@ -196,6 +201,8 @@ pub enum Enter {
     Right,
     Top,
     Bottom,
+    /// Вырастает из чуть меньшего (АН.1) и проявляется.
+    Zoom,
 }
 
 /// Что видно сейчас, пока вид плавно перетекает (И.4б): `look`/`color` у элемента —
@@ -257,6 +264,7 @@ impl Default for Look {
             effect: None,
             offset: [0.0, 0.0],
             rotate: 0.0,
+            scale: 1.0,
             motion: None,
             weight: 0.0,
         }
@@ -882,6 +890,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "free",
     "role",
     "rotate",
+    "scale",
     "animation",
     "font",
     "color",
@@ -1381,7 +1390,8 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         }
         "enter" => {
             count(1..=2)?;
-            let help = ".enter(fade | left | right | top | bottom, секунды): как блок появляется";
+            let help =
+                ".enter(fade | left | right | top | bottom | zoom, секунды): как блок появляется";
             let kind = match &m.args[0].value {
                 Value::Name(n) => match n.as_str() {
                     "fade" => Enter::Fade,
@@ -1389,6 +1399,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                     "right" => Enter::Right,
                     "top" => Enter::Top,
                     "bottom" => Enter::Bottom,
+                    "zoom" => Enter::Zoom,
                     _ => return Err(meaning(m.args[0].pos, help)),
                 },
                 _ => return Err(meaning(m.args[0].pos, help)),
@@ -1438,6 +1449,18 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 return Err(meaning(m.pos, help));
             }
             el.look.offset = off;
+        }
+        "scale" => {
+            let help = ".scale(1.1): во сколько раз больше, вокруг середины блока (0.1…10)";
+            match &m.args[..] {
+                [a] if a.name.is_none() => {
+                    el.look.scale = number(a, help)?;
+                    if !(0.1..=10.0).contains(&el.look.scale) {
+                        return Err(meaning(a.pos, help));
+                    }
+                }
+                _ => return Err(meaning(m.pos, help)),
+            }
         }
         "rotate" => {
             let help = ".rotate(15): поворот в градусах по часовой стрелке, вокруг середины блока";
@@ -3666,6 +3689,9 @@ fn mix_look(
     }
     if on(9) {
         now.rotate = mix(a.rotate, b.rotate, k);
+    }
+    if on(10) {
+        now.scale = mix(a.scale, b.scale, k);
     }
     let color = if on(6) {
         mix_color(a_color, b_color, k)
