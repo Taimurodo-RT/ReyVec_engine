@@ -229,6 +229,26 @@ pub(crate) struct LNode {
     pub(crate) kind: String,
     pub(crate) args: BTreeMap<String, ArgValue>,
     spec: NodeSpec,
+    /// Значения, свёрнутые в поля (ЛН.1): имя входа → узел-«пилюля», который в файле
+    /// стоит отдельно с одним проводом сюда, а на холсте показан прямо в поле.
+    pub(crate) folded: BTreeMap<String, Folded>,
+}
+
+/// Узел-значение, свёрнутый в поле входа: в файле он остаётся своим узлом и проводом.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Folded {
+    pub(crate) id: u32,
+    pub(crate) kind: String,
+    pub(crate) args: BTreeMap<String, ArgValue>,
+    pub(crate) at: (f32, f32),
+}
+
+/// Какие узлы сворачиваются в поле, когда их провод идёт в один вход.
+const FOLDABLE: [&str; 4] = ["value.param", "value.me", "value.hero", "value.const"];
+
+/// Узел этого вида сворачивается в поле.
+fn foldable(kind: &str) -> bool {
+    FOLDABLE.contains(&kind)
 }
 
 impl LNode {
@@ -238,6 +258,7 @@ impl LNode {
             kind: kind.to_owned(),
             args: BTreeMap::new(),
             spec: graph::spec(kind)?,
+            folded: BTreeMap::new(),
         })
     }
 
@@ -300,7 +321,50 @@ fn pin_title(name: &str) -> &str {
 
 /// Название узла: из каталога или своё.
 fn title(n: &LNode) -> String {
-    n.spec.title.clone()
+    match n.kind.as_str() {
+        // В каталоге движка — слово из кода «me»; на холсте — по-русски.
+        "set.me" => "Запомнить своё".to_owned(),
+        "value.me" => "Своё поле".to_owned(),
+        _ => n.spec.title.clone(),
+    }
+}
+
+/// Название поля или настройки по-русски: заголовок настройки, поле из каталога
+/// (`x` → «место X») или само имя.
+fn field_title(kind: &str, name: &str, params: &[GraphParam]) -> String {
+    let caps = match kind {
+        "value.param" => {
+            return params
+                .iter()
+                .find(|p| p.name == name && !p.title.is_empty())
+                .map_or_else(|| name.to_owned(), |p| p.title.clone());
+        }
+        "value.me" | "set.me" => reyvec_script::catalog::ME,
+        "value.hero" => reyvec_script::catalog::HERO,
+        _ => return name.to_owned(),
+    };
+    caps.iter()
+        .find(|c| c.name == name)
+        .map_or_else(|| name.to_owned(), |c| c.title.to_owned())
+}
+
+/// Подпись свёрнутого значения в поле: «Задержка», «место X», «да».
+fn folded_label(f: &Folded, params: &[GraphParam]) -> String {
+    if f.kind == "value.const" {
+        return f.args.get("value").map(shown).unwrap_or_default();
+    }
+    let name = f.args.get("name").map(shown).unwrap_or_default();
+    field_title(&f.kind, &name, params)
+}
+
+/// Цвет свёрнутого значения: настройка, своё поле, поле героя, число.
+fn folded_color(kind: &str) -> Color32 {
+    match kind {
+        "value.param" => node_canvas::GREEN,
+        "value.me" => node_canvas::BLUE,
+        "value.hero" => node_canvas::ORANGE,
+        _ => TEXT,
+    }
 }
 
 /// Вид точки на холсте по виду значения.
@@ -379,6 +443,9 @@ pub(crate) struct NodeGraph {
     rows: BTreeMap<(u32, bool, usize), f32>,
     /// Ошибки из идущей игры по узлам (ЛВ.3): движок пишет «файл, узел N «…»: текст».
     game: BTreeMap<u32, String>,
+    /// Предметы уровня для полей «предмет» (имена и «#метки»): с уровня, где поведение
+    /// стоит. Пусто — поле пишется рукой.
+    things: Vec<String>,
 }
 
 /// Узел и текст из ошибки движка `…имя_файла, узел N «Название»: текст`.
@@ -405,10 +472,46 @@ impl NodeGraph {
         let mut snarl = Snarl::new();
         let mut ids = BTreeMap::new();
         let mut unknown = Vec::new();
+        // Значения с одним проводом — в поле того, кто их берёт.
+        let mut outs: BTreeMap<u32, usize> = BTreeMap::new();
+        for w in &g.wires {
+            *outs.entry(w.from.0).or_default() += 1;
+        }
+        let mut into: BTreeMap<u32, Vec<(String, Folded)>> = BTreeMap::new();
+        let mut gone = std::collections::BTreeSet::new();
         for n in &g.nodes {
+            if !foldable(&n.kind) || outs.get(&n.id) != Some(&1) {
+                continue;
+            }
+            let Some(w) = g.wires.iter().find(|w| w.from.0 == n.id) else {
+                continue;
+            };
+            let target = g.nodes.iter().find(|t| t.id == w.to.0);
+            let fits_in = target
+                .and_then(|t| graph::spec(&t.kind))
+                .is_some_and(|s| s.ins.iter().any(|p| p.name == w.to.1));
+            if !fits_in || w.from.1 != "value" {
+                continue;
+            }
+            gone.insert(n.id);
+            into.entry(w.to.0).or_default().push((
+                w.to.1.clone(),
+                Folded {
+                    id: n.id,
+                    kind: n.kind.clone(),
+                    args: n.args.clone(),
+                    at: n.at,
+                },
+            ));
+        }
+        for n in &g.nodes {
+            if gone.contains(&n.id) {
+                continue;
+            }
             match LNode::new(n.id, &n.kind) {
                 Some(mut node) => {
                     node.args = n.args.clone();
+                    node.folded = into.remove(&n.id).unwrap_or_default().into_iter().collect();
                     let id = snarl.insert_node(pos2(n.at.0, n.at.1), node);
                     ids.insert(n.id, id);
                 }
@@ -444,6 +547,7 @@ impl NodeGraph {
             rects: BTreeMap::new(),
             rows: BTreeMap::new(),
             game: BTreeMap::new(),
+            things: Vec::new(),
         };
         me.retranslate();
         Ok(me)
@@ -451,6 +555,15 @@ impl NodeGraph {
 
     /// Граф в виде файла: узлы по номеру, провода по именам точек.
     pub(crate) fn graph(&self) -> Graph {
+        self.graph_with(true)
+    }
+
+    /// Граф, каким его видно на холсте: без значений, свёрнутых в поля.
+    pub(crate) fn visible_graph(&self) -> Graph {
+        self.graph_with(false)
+    }
+
+    fn graph_with(&self, folded: bool) -> Graph {
         let mut nodes: Vec<graph::Node> = self
             .snarl
             .nodes_pos_ids()
@@ -461,19 +574,30 @@ impl NodeGraph {
                 args: n.args.clone(),
             })
             .collect();
+        let mut wires: Vec<graph::Wire> = Vec::new();
+        for n in self.snarl.nodes().filter(|_| folded) {
+            for (pin, f) in &n.folded {
+                nodes.push(graph::Node {
+                    id: f.id,
+                    kind: f.kind.clone(),
+                    at: (f.at.0.round(), f.at.1.round()),
+                    args: f.args.clone(),
+                });
+                wires.push(graph::Wire {
+                    from: (f.id, "value".to_owned()),
+                    to: (n.id, pin.clone()),
+                });
+            }
+        }
         nodes.sort_by_key(|n| n.id);
-        let mut wires: Vec<graph::Wire> = self
-            .snarl
-            .wires()
-            .filter_map(|(o, i)| {
-                let a = self.snarl.get_node(o.node)?;
-                let b = self.snarl.get_node(i.node)?;
-                Some(graph::Wire {
-                    from: (a.id, a.spec.outs.get(o.output)?.name.clone()),
-                    to: (b.id, b.spec.ins.get(i.input)?.name.clone()),
-                })
+        wires.extend(self.snarl.wires().filter_map(|(o, i)| {
+            let a = self.snarl.get_node(o.node)?;
+            let b = self.snarl.get_node(i.node)?;
+            Some(graph::Wire {
+                from: (a.id, a.spec.outs.get(o.output)?.name.clone()),
+                to: (b.id, b.spec.ins.get(i.input)?.name.clone()),
             })
-            .collect();
+        }));
         wires.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
         Graph {
             format: graph::FORMAT.to_owned(),
@@ -496,17 +620,31 @@ impl NodeGraph {
     }
 
     /// Ошибки у узла с номером `id`: перевода графа и из идущей игры.
+    #[cfg(test)]
     fn errors_of(&self, id: u32) -> Vec<String> {
+        self.errors_in(&[id])
+    }
+
+    /// Ошибки узла вместе со свёрнутыми в его поля значениями.
+    fn errors_of_node(&self, n: &LNode) -> Vec<String> {
+        let mut ids = vec![n.id];
+        ids.extend(n.folded.values().map(|f| f.id));
+        self.errors_in(&ids)
+    }
+
+    fn errors_in(&self, ids: &[u32]) -> Vec<String> {
         let mut out: Vec<String> = match &self.luau {
             Err(list) => list
                 .iter()
-                .filter(|e| e.node == Some(id))
+                .filter(|e| e.node.is_some_and(|n| ids.contains(&n)))
                 .map(|e| e.text.clone())
                 .collect(),
             Ok(_) => Vec::new(),
         };
-        if let Some(e) = self.game.get(&id) {
-            out.push(format!("в игре: {e}"));
+        for id in ids {
+            if let Some(e) = self.game.get(id) {
+                out.push(format!("в игре: {e}"));
+            }
         }
         out
     }
@@ -536,9 +674,31 @@ impl NodeGraph {
         self.luau.as_ref().err().map_or(0, Vec::len)
     }
 
-    /// Имена настроек поведения (для узла «Настройка»).
-    pub(crate) fn param_names(&self) -> Vec<String> {
-        self.params.iter().map(|p| p.name.clone()).collect()
+    /// Предметы уровня для полей «предмет».
+    pub(crate) fn set_things(&mut self, things: Vec<String>) {
+        self.things = things;
+    }
+
+    /// Имена своих полей, которые граф уже пишет или читает, и поля из каталога.
+    fn me_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |kind: &str, args: &BTreeMap<String, ArgValue>| {
+            if matches!(kind, "set.me" | "value.me")
+                && let Some(ArgValue::Text(t)) = args.get("name")
+                && !t.is_empty()
+                && !out.contains(t)
+            {
+                out.push(t.clone());
+            }
+        };
+        for n in self.snarl.nodes() {
+            add(&n.kind, &n.args);
+            for f in n.folded.values() {
+                add(&f.kind, &f.args);
+            }
+        }
+        out.sort();
+        out
     }
 
     /// Добавить узел `kind` в точку холста `at`; вернуть его.
@@ -565,12 +725,104 @@ impl NodeGraph {
         if from.node == to.node || !fits(a.kind, b.kind) {
             return false;
         }
+        let pin = b.name.clone();
         if a.kind == GPin::Flow {
             self.snarl.drop_outputs(from);
         } else {
             self.snarl.drop_inputs(to);
         }
-        self.snarl.connect(from, to)
+        if !self.snarl.connect(from, to) {
+            return false;
+        }
+        self.snarl[to.node].folded.remove(&pin);
+        self.fold(from.node);
+        true
+    }
+
+    /// Свернуть узел-значение в поле, если его единственный провод идёт в один вход.
+    fn fold(&mut self, node: NodeId) {
+        let Some(n) = self.snarl.get_node(node) else {
+            return;
+        };
+        if !foldable(&n.kind) {
+            return;
+        }
+        let wires: Vec<_> = self
+            .snarl
+            .wires()
+            .filter(|(o, _)| o.node == node)
+            .map(|(_, i)| i)
+            .collect();
+        let [to] = wires[..] else {
+            return;
+        };
+        let Some(pin) = self.snarl[to.node]
+            .spec
+            .ins
+            .get(to.input)
+            .map(|p| p.name.clone())
+        else {
+            return;
+        };
+        let Some(info) = self.snarl.get_node_info(node) else {
+            return;
+        };
+        let f = Folded {
+            id: n.id,
+            kind: n.kind.clone(),
+            args: n.args.clone(),
+            at: (info.pos.x, info.pos.y),
+        };
+        self.snarl.remove_node(node);
+        self.snarl[to.node].folded.insert(pin, f);
+    }
+
+    /// Вернуть свёрнутое значение входа `pin` узла `node` отдельным узлом с проводом.
+    pub(crate) fn unfold(&mut self, node: NodeId, pin: &str) -> Option<NodeId> {
+        let f = self.snarl.get_node_mut(node)?.folded.remove(pin)?;
+        let input = self.snarl[node]
+            .spec
+            .ins
+            .iter()
+            .position(|p| p.name == pin)?;
+        let mut v = LNode::new(f.id, &f.kind)?;
+        v.args = f.args;
+        let id = self.snarl.insert_node(pos2(f.at.0, f.at.1), v);
+        self.snarl.connect(
+            OutPinId {
+                node: id,
+                output: 0,
+            },
+            InPinId { node, input },
+        );
+        Some(id)
+    }
+
+    /// Свернуть в вход `pin` узла `node` новое значение вида `kind` с настройками `args`.
+    pub(crate) fn fold_new(
+        &mut self,
+        node: NodeId,
+        pin: &str,
+        kind: &str,
+        args: BTreeMap<String, ArgValue>,
+    ) {
+        let Some(info) = self.snarl.get_node_info(node) else {
+            return;
+        };
+        let at = (info.pos.x - COL * 0.6, info.pos.y + VALUE_DROP);
+        let f = Folded {
+            id: self.next_id,
+            kind: kind.to_owned(),
+            args,
+            at,
+        };
+        self.next_id += 1;
+        if let Some(input) = self.snarl[node].spec.ins.iter().position(|p| p.name == pin) {
+            self.snarl.drop_inputs(InPinId { node, input });
+        }
+        let n = &mut self.snarl[node];
+        n.args.remove(pin);
+        n.folded.insert(pin.to_owned(), f);
     }
 
     #[cfg(test)]
@@ -585,12 +837,16 @@ impl NodeGraph {
 
     /// «Разложить»: все узлы по ходу (ЛВ.4).
     pub(crate) fn arrange(&mut self) {
-        let places = arranged(&self.graph());
+        // Свёрнутые значения места на холсте не занимают; в файле они встают под узлом.
+        let places = arranged(&self.visible_graph());
         let ids: Vec<(NodeId, u32)> = self.snarl.node_ids().map(|(i, n)| (i, n.id)).collect();
         for (i, id) in ids {
             if let (Some(info), Some(&(x, y))) = (self.snarl.get_node_info_mut(i), places.get(&id))
             {
                 info.pos = pos2(x, y);
+                for f in info.value.folded.values_mut() {
+                    f.at = ((x - COL * 0.6).round(), (y + VALUE_DROP).round());
+                }
             }
         }
     }
@@ -674,12 +930,14 @@ impl NodeGraph {
             });
         let viewport = ui.available_rect_before_wrap();
         let pass = ui.ctx().cumulative_pass_nr();
+        let me_names = self.me_names();
         let mut snarl = std::mem::take(&mut self.snarl);
         let mut v = Viewer {
             g: self,
             viewport,
             pass,
             dirty: false,
+            me_names,
         };
         let size = viewport.size();
         SnarlWidget::new()
@@ -806,13 +1064,53 @@ struct Viewer<'a> {
     viewport: Rect,
     pass: u64,
     dirty: bool,
+    /// Свои поля, которые граф уже пишет или читает: для выбора в поле.
+    me_names: Vec<String>,
+}
+
+/// Что выбрали в меню поля значения.
+enum FieldPick {
+    /// Свернуть в поле значение вида `kind` с именем `name`.
+    Fold(&'static str, String),
+    /// Убрать свёрнутое значение: поле снова пустое.
+    Clear,
+    /// Показать свёрнутое значение отдельным узлом с проводом.
+    Unfold,
 }
 
 impl Viewer<'_> {
     /// Поле значения точки без провода.
     fn arg_field(ui: &mut Ui, node: &mut LNode, name: &str, ty: Ty) -> bool {
+        Self::arg_field_with(ui, node, name, ty, &[])
+    }
+
+    /// Поле значения; у «предмета» — список предметов уровня `things`, если он есть.
+    fn arg_field_with(
+        ui: &mut Ui,
+        node: &mut LNode,
+        name: &str,
+        ty: Ty,
+        things: &[String],
+    ) -> bool {
         let id = ui.scope_id().with(("arg", node.id, name));
         let now = node.args.get(name).map(shown).unwrap_or_default();
+        if ty == Ty::Thing && !things.is_empty() {
+            let mut pick = now.clone();
+            egui::ComboBox::from_id_salt(("thing", node.id, name))
+                .width(130.0)
+                .height(320.0)
+                .selected_text(if pick.is_empty() {
+                    "выбрать…"
+                } else {
+                    &pick
+                })
+                .show_ui(ui, |ui| {
+                    for t in things {
+                        ui.selectable_value(&mut pick, t.clone(), t);
+                    }
+                });
+            return set_text(node, name, &pick, &now);
+        }
         let mut text = ui
             .data(|d| d.get_temp::<String>(id))
             .unwrap_or_else(|| now.clone());
@@ -844,6 +1142,93 @@ impl Viewer<'_> {
     }
 }
 
+impl Viewer<'_> {
+    /// Свёрнутое значение в поле: цветная плашка «Задержка»; щелчок — меню.
+    fn folded_chip(
+        ui: &mut Ui,
+        node: u32,
+        pin: &str,
+        f: &Folded,
+        params: &[GraphParam],
+    ) -> Option<FieldPick> {
+        let text = folded_label(f, params);
+        let hint = match f.kind.as_str() {
+            "value.param" => "настройка поведения",
+            "value.me" => "своё поле",
+            "value.hero" => "поле героя",
+            _ => "значение",
+        };
+        let mut pick = None;
+        let r = ui
+            .menu_button(
+                RichText::new(format!("{text} ▾")).color(folded_color(&f.kind)),
+                |ui| {
+                    if ui.button("Убрать").clicked() {
+                        pick = Some(FieldPick::Clear);
+                    }
+                    if ui.button("Отдельным узлом").clicked() {
+                        pick = Some(FieldPick::Unfold);
+                    }
+                },
+            )
+            .response;
+        r.on_hover_text(hint).widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{pin}: {text} ({node})"))
+        });
+        pick
+    }
+
+    /// Меню «▾» у пустого поля: взять настройку поведения, своё поле или поле героя.
+    fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str) -> Option<FieldPick> {
+        let mut pick = None;
+        let r = ui
+            .menu_button(RichText::new("▾").color(TEXT_DIM), |ui| {
+                ui.menu_button("Настройка поведения", |ui| {
+                    if self.g.params.is_empty() {
+                        ui.label(RichText::new("у поведения нет настроек").color(TEXT_DIM));
+                    }
+                    for p in &self.g.params {
+                        let t = field_title("value.param", &p.name, &self.g.params);
+                        if ui.button(t).clicked() {
+                            pick = Some(FieldPick::Fold("value.param", p.name.clone()));
+                        }
+                    }
+                });
+                ui.menu_button("Своё поле", |ui| {
+                    let mut names: Vec<String> = self.me_names.clone();
+                    for c in reyvec_script::catalog::ME {
+                        if !names.iter().any(|n| n == c.name) {
+                            names.push(c.name.to_owned());
+                        }
+                    }
+                    for n in names {
+                        let t = field_title("value.me", &n, &[]);
+                        if ui.button(t).clicked() {
+                            pick = Some(FieldPick::Fold("value.me", n));
+                        }
+                    }
+                });
+                ui.menu_button("Поле героя", |ui| {
+                    for c in reyvec_script::catalog::HERO {
+                        if ui.button(c.title).clicked() {
+                            pick = Some(FieldPick::Fold("value.hero", c.name.to_owned()));
+                        }
+                    }
+                });
+            })
+            .response;
+        r.on_hover_text("взять настройку, своё поле или поле героя")
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    format!("{pin}: откуда ({node})"),
+                )
+            });
+        pick
+    }
+}
+
 impl SnarlViewer<LNode> for Viewer<'_> {
     fn title(&mut self, n: &LNode) -> String {
         title(n)
@@ -862,7 +1247,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         snarl: &Snarl<LNode>,
     ) -> Frame {
         let n = &snarl[node];
-        let mark = (!self.g.errors_of(n.id).is_empty()).then_some(BAD);
+        let mark = (!self.g.errors_of_node(n).is_empty()).then_some(BAD);
         self.g.look.node_frame(f, n.base(), mark)
     }
 
@@ -904,7 +1289,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             return;
         }
         // Значение — «пилюля» в одну строку: название и его настройка рядом.
-        let params = self.g.param_names();
+        let params = self.g.params.clone();
         let n = &mut snarl[node];
         let mut dirty = false;
         ui.horizontal(|ui| {
@@ -935,6 +1320,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             .rows
             .insert((node.id, false, pin.id.input), ui.max_rect().center().y);
         let p = node.spec.ins[pin.id.input].clone();
+        let mut pick = None;
         match p.kind {
             GPin::Flow => {}
             GPin::Value(ty) => {
@@ -945,11 +1331,37 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                         pin_title(&p.name).to_owned()
                     };
                     node_canvas::pin_label(ui, &label);
-                    if pin.remotes.is_empty() && Self::arg_field(ui, node, &p.name, ty) {
-                        self.dirty = true;
+                    if !pin.remotes.is_empty() {
+                        return;
+                    }
+                    if let Some(f) = node.folded.get(&p.name) {
+                        pick = Self::folded_chip(ui, node.id, &p.name, f, &self.g.params);
+                    } else {
+                        if Self::arg_field_with(ui, node, &p.name, ty, &self.g.things) {
+                            self.dirty = true;
+                        }
+                        pick = self.source_menu(ui, node.id, &p.name);
                     }
                 });
             }
+        }
+        if let Some(pick) = pick {
+            let at = pin.id.node;
+            std::mem::swap(&mut self.g.snarl, snarl);
+            match pick {
+                FieldPick::Fold(kind, name) => {
+                    let args = BTreeMap::from([("name".to_owned(), ArgValue::Text(name))]);
+                    self.g.fold_new(at, &p.name, kind, args);
+                }
+                FieldPick::Clear => {
+                    self.g.snarl[at].folded.remove(&p.name);
+                }
+                FieldPick::Unfold => {
+                    self.g.unfold(at, &p.name);
+                }
+            }
+            std::mem::swap(&mut self.g.snarl, snarl);
+            self.dirty = true;
         }
         node_canvas::pin(pin_kind(p.kind))
     }
@@ -979,7 +1391,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 
     fn has_footer(&mut self, n: &LNode) -> bool {
         let settings = n.base().has_header() && !n.spec.settings.is_empty();
-        settings || !self.g.errors_of(n.id).is_empty()
+        settings || !self.g.errors_of_node(n).is_empty()
     }
 
     fn show_footer(
@@ -990,8 +1402,8 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<LNode>,
     ) {
-        let params = self.g.param_names();
-        let errors = self.g.errors_of(snarl[node].id);
+        let params = self.g.params.clone();
+        let errors = self.g.errors_of_node(&snarl[node]);
         let n = &mut snarl[node];
         let mut dirty = false;
         ui.vertical(|ui| {
@@ -1197,7 +1609,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 }
 
 /// Настройка узла: имя поля, сравнение, значение.
-fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[String], labeled: bool) -> bool {
+fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled: bool) -> bool {
     let now = n.args.get(key).map(shown).unwrap_or_default();
     let row = |ui: &mut Ui, label: &str, field: &mut dyn FnMut(&mut Ui) -> egui::Response| {
         if labeled {
@@ -1227,10 +1639,15 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[String], labeled: bo
             row(ui, "настройка", &mut |ui| {
                 egui::ComboBox::from_id_salt(("param", n.id))
                     .width(110.0)
-                    .selected_text(if pick.is_empty() { "…" } else { &pick })
+                    .selected_text(if pick.is_empty() {
+                        "…".to_owned()
+                    } else {
+                        field_title("value.param", &pick, params)
+                    })
                     .show_ui(ui, |ui| {
                         for p in params {
-                            ui.selectable_value(&mut pick, p.clone(), p);
+                            let t = field_title("value.param", &p.name, params);
+                            ui.selectable_value(&mut pick, p.name.clone(), t);
                         }
                     })
                     .response
@@ -1249,7 +1666,11 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[String], labeled: bo
         }
         _ => {
             let mut text = now.clone();
-            let label = if key == "name" { "имя" } else { key };
+            let label = match (n.kind.as_str(), key) {
+                ("set.me" | "value.me" | "value.hero", "name") => "поле",
+                (_, "name") => "имя",
+                _ => key,
+            };
             row(ui, label, &mut |ui| {
                 ui.add_sized(
                     [90.0, 20.0],
@@ -1388,6 +1809,61 @@ mod tests {
             .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
         assert_eq!(again, was);
         assert!(g.luau.is_ok(), "{:?}", g.luau.err());
+    }
+
+    #[test]
+    fn values_fold_into_fields() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join("scenes/scripts/trap-nodes.rlogic")).unwrap();
+        let g = NodeGraph::parse(&text).unwrap();
+        // 11 узлов в файле: «Поле me busy» и две настройки ушли в поля, на холсте 8.
+        assert_eq!(g.snarl.nodes().count(), 8);
+        let wait: Vec<&LNode> = g.snarl.nodes().filter(|n| n.kind == "wait").collect();
+        assert!(wait.iter().all(|n| n.folded.contains_key("секунды")));
+        let params = graph::parse(&text).unwrap().params;
+        let shown: Vec<String> = wait
+            .iter()
+            .map(|n| folded_label(&n.folded["секунды"], &params))
+            .collect();
+        assert!(shown.contains(&"Задержка".to_owned()), "{shown:?}");
+        // В файле всё как было.
+        let mut was = graph::parse(&text).unwrap();
+        was.wires
+            .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+        assert_eq!(graph::parse(&g.text()).unwrap(), was);
+    }
+
+    #[test]
+    fn value_wired_alone_folds_and_comes_back() {
+        let mut g = NodeGraph::parse(STARTER).unwrap();
+        let wait = g.add("wait", pos2(300.0, 40.0)).unwrap();
+        let v = g.add("value.me", pos2(100.0, 200.0)).unwrap();
+        g.snarl[v]
+            .args
+            .insert("name".into(), ArgValue::Text("x".into()));
+        assert!(g.connect(
+            OutPinId { node: v, output: 0 },
+            InPinId {
+                node: wait,
+                input: 1
+            },
+        ));
+        assert!(g.snarl.get_node(v).is_none(), "значение свернулось");
+        let f = &g.snarl[wait].folded["секунды"];
+        assert_eq!(folded_label(f, &[]), "место X");
+        assert!(g.text().contains("value.me"));
+        // «Отдельным узлом» — снова узел с проводом.
+        let back = g.unfold(wait, "секунды").unwrap();
+        assert_eq!(g.snarl[back].kind, "value.me");
+        assert_eq!(g.snarl.wires().filter(|(o, _)| o.node == back).count(), 1);
+        // Выбор в меню поля: настройка — без узла на холсте.
+        g.fold_new(
+            wait,
+            "секунды",
+            "value.param",
+            BTreeMap::from([("name".to_owned(), ArgValue::Text("delay".into()))]),
+        );
+        assert!(g.text().contains("value.param"));
     }
 
     #[test]

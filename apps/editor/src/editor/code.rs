@@ -46,6 +46,20 @@ pub(crate) enum CodeOut {
     OpenScene(PathBuf),
 }
 
+/// Предметы уровня `scene` для полей «предмет» узлов: имена по порядку, потом «#метки».
+fn things_of(scene: &Path) -> Vec<String> {
+    let items = code_stand::items_of(scene);
+    let mut out: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+    let mut tags: Vec<String> = items
+        .iter()
+        .flat_map(|i| i.tags.iter().map(|t| format!("#{t}")))
+        .collect();
+    tags.sort();
+    tags.dedup();
+    out.extend(tags);
+    out
+}
+
 /// Имена предметов сцены `scene`, у которых скрипт `script` стоит поведением.
 fn holders_in(scene: &Path, script: &Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(scene) else {
@@ -128,6 +142,8 @@ pub(crate) struct CodeEditor {
     used: Option<Vec<(PathBuf, usize)>>,
     /// Предметы сцен, у которых этот скрипт стоит поведением (ЛК.5): сцена → имена.
     holders: Vec<(PathBuf, Vec<String>)>,
+    /// Предметы уровня, где поведение стоит (имена и «#метки»): выбор в полях узлов.
+    things: Vec<String>,
     /// Где курсор: строка и столбец (с 1).
     at: (usize, usize),
     /// Поиск в справочнике под кодом (ЛК.5).
@@ -188,6 +204,7 @@ impl CodeEditor {
             popup: None,
             used: None,
             holders: Vec::new(),
+            things: Vec::new(),
             at: (1, 1),
             book_find: String::new(),
             book_insert: None,
@@ -643,8 +660,9 @@ impl CodeEditor {
                  слева направо.",
                 "Правый щелчок по пустому месту — найти и поставить узел. Провод, брошенный в \
                  пустоту, предложит только подходящие узлы и сразу подключится.",
-                "Значение без провода пишется прямо в карточке. Синие «пилюли» — значения: \
-                 они считаются там, где их берут.",
+                "Значение без провода пишется прямо в карточке. «▾» рядом с полем берёт \
+                 настройку поведения, своё поле или поле героя — они встают прямо в поле. \
+                 Синие «пилюли» на холсте нужны только для расчёта.",
                 "«Как код» — тот же граф текстом Luau: так его исполняет движок.",
             ] {
                 ui.label(RichText::new(line).small().color(TEXT_DIM));
@@ -725,6 +743,12 @@ impl CodeEditor {
                     (!names.is_empty()).then(|| (scene.clone(), names))
                 })
                 .collect();
+            let level = self
+                .holders
+                .first()
+                .map(|(scene, _)| scene.clone())
+                .or_else(|| used.first().map(|(scene, _)| scene.clone()));
+            self.things = level.map(|l| things_of(&l)).unwrap_or_default();
             self.used = Some(used);
         }
         let used = self.used.clone().unwrap_or_default();
@@ -839,6 +863,7 @@ impl CodeEditor {
         let Some(g) = self.nodes.as_mut() else {
             return;
         };
+        g.set_things(self.things.clone());
         if !self.brief {
             if g.draw(ui) {
                 self.text = g.text();
