@@ -43,6 +43,32 @@ pub struct ImageUse {
     /// Векторный рисунок SVG (`shape("…")`, И.6в): рисуется под размер блока на экране,
     /// вписанным с сохранением пропорций.
     pub vector: bool,
+    /// Ролик (`video("videos/intro.webm")`, Вд.2): кадры кладёт игра через
+    /// [`crate::UiScreen::set_video_frame`], сам экран файл не читает.
+    pub video: bool,
+}
+
+/// Расширения роликов — как `reyvec_video::VIDEO_EXTENSIONS` (интерфейс от службы видео
+/// не зависит, поэтому список повторён здесь).
+pub const VIDEO_EXTENSIONS: &[&str] = &["webm", "mkv", "mp4", "m4v", "mov"];
+
+/// Файл ролика по расширению.
+pub fn is_video(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, e)| VIDEO_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// `loop: true` или `loop: false` у `video(…)`.
+pub fn is_loop_arg(a: &crate::syntax::Arg) -> bool {
+    a.name.as_deref() == Some("loop")
+        && matches!(&a.value, crate::syntax::Value::Name(v) if v == "true" || v == "false")
+}
+
+/// Как показывать ролик (`video("…", loop: true)`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoUse {
+    /// С конца — снова с начала.
+    pub looped: bool,
 }
 
 /// Прочитанная картинка: RGBA по 8 бит, цвета sRGB, прозрачность не умножена.
@@ -50,6 +76,10 @@ pub struct ImageUse {
 pub struct UiImage {
     /// Растёт с каждым чтением: видеокарта по нему понимает, что картинка новая.
     pub key: u64,
+    /// Постоянный номер потока кадров (Вд.2): у всех кадров одного ролика один и тот же,
+    /// `None` у обычных картинок. По нему видеокарта заливает новый кадр в ту же текстуру,
+    /// а `key` по-прежнему растёт с каждым кадром.
+    pub stream: Option<u64>,
     pub size: [u32; 2],
     pub pixels: Vec<u8>,
     /// Рисовать без сглаживания: пиксельная графика остаётся чёткой (настройка
@@ -62,6 +92,7 @@ impl UiImage {
     pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Arc<Self> {
         Arc::new(Self {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            stream: None,
             size: [width, height],
             pixels,
             pixel: false,
@@ -84,6 +115,7 @@ impl UiImage {
         };
         Arc::new(Self {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            stream: None,
             size,
             pixels,
             pixel,

@@ -711,6 +711,47 @@ impl UiScreen {
         self.fresh = false;
     }
 
+    /// Ролики экранов файла (`video("…")`, Вд.2): путь и как показывать, каждый путь
+    /// один раз. Кадры им кладёт игра через [`Self::set_video_frame`].
+    pub fn videos(&self) -> Vec<(String, image::VideoUse)> {
+        let mut out = Vec::new();
+        for s in &self.screens {
+            video_uses(&s.root, &mut out);
+        }
+        out.into_iter().map(|(p, v, _)| (p, v)).collect()
+    }
+
+    /// Новый кадр ролика `path` (Вд.2). Кадр того же размера встаёт на место прежнего
+    /// и в готовом рисунке: экран не перекладывается, так что ролик не тормозит
+    /// интерфейс. Первый кадр и кадр другого размера раскладывают экран заново. У кадра
+    /// всегда есть [`image::UiImage::stream`]: если его нет, ставится номер пути.
+    pub fn set_video_frame(&mut self, path: &str, img: std::sync::Arc<image::UiImage>) {
+        let id = image::intern(path);
+        let img = if img.stream.is_some() {
+            img
+        } else {
+            let mut own = std::sync::Arc::try_unwrap(img).unwrap_or_else(|a| image::UiImage {
+                key: a.key,
+                stream: None,
+                size: a.size,
+                pixels: a.pixels.clone(),
+                pixel: a.pixel,
+            });
+            own.stream = Some(u64::from(id.0));
+            std::sync::Arc::new(own)
+        };
+        match self.images.insert(id, img.clone()) {
+            Some(old) if old.size == img.size => {
+                for slot in &mut self.draw.images {
+                    if slot.key == old.key {
+                        *slot = img.clone();
+                    }
+                }
+            }
+            _ => self.fresh = false,
+        }
+    }
+
     /// То же для живого фона (`shader("…")`): текст программы.
     pub fn set_effect(&mut self, path: &str, source: &str) {
         self.effects.insert(
@@ -742,6 +783,16 @@ impl UiScreen {
             icon_names(&s.root, &mut icons);
         }
         self.forget_changed_reads(&found, &icons);
+        // Ролики читает игра (Вд.2); здесь только проверка, что файл на месте.
+        let mut videos = Vec::new();
+        for s in &self.screens {
+            video_uses(&s.root, &mut videos);
+        }
+        for (path, _, pos) in videos {
+            if !reyvec_files::path_of(Some(&dir), &path).is_file() {
+                return Err(self.at_file(pos, format!("ролика ui/{path} нет")));
+            }
+        }
         for (name, pos) in icons {
             if self.icon_files.contains_key(&name) {
                 continue;
@@ -3264,6 +3315,7 @@ impl UiScreen {
                 id: i.id,
                 slice: 0.0,
                 vector: true,
+                video: false,
             })
             .or(look.image);
         let picture = shown_image.and_then(|use_| {
@@ -3764,6 +3816,62 @@ fn icon_names(el: &Element, out: &mut Vec<(String, Pos)>) {
     }
     for c in &el.children {
         icon_names(c, out);
+    }
+}
+
+/// Ролики из модификаторов блока и всего внутри (с состояниями): путь и `loop`.
+type VideoAt = (String, image::VideoUse, Pos);
+
+fn video_uses(el: &Element, out: &mut Vec<VideoAt>) {
+    fn value(v: &syntax::Value, pos: Pos, out: &mut Vec<VideoAt>) {
+        match v {
+            syntax::Value::Call(f, list) => {
+                if let (
+                    "video",
+                    Some(syntax::Arg {
+                        value: syntax::Value::Text(p),
+                        ..
+                    }),
+                ) = (f.as_str(), list.first())
+                    && !out.iter().any(|(q, ..)| q == p)
+                {
+                    let looped = list[1..].iter().any(|a| {
+                        a.name.as_deref() == Some("loop")
+                            && matches!(&a.value, syntax::Value::Name(v) if v == "true")
+                    });
+                    out.push((p.clone(), image::VideoUse { looped }, pos));
+                }
+                for a in list {
+                    value(&a.value, a.pos, out);
+                }
+            }
+            syntax::Value::If(_, a, b) => {
+                value(a, pos, out);
+                value(b, pos, out);
+            }
+            _ => {}
+        }
+    }
+    fn modifier(m: &syntax::Modifier, out: &mut Vec<VideoAt>) {
+        for a in &m.args {
+            value(&a.value, a.pos, out);
+        }
+        for i in m.inner.iter().flatten() {
+            modifier(i, out);
+        }
+    }
+    for step in &el.script {
+        match step {
+            model::Step::Mod(m, _) => modifier(m, out),
+            model::Step::Args(a, _) => {
+                for x in a {
+                    value(&x.value, x.pos, out);
+                }
+            }
+        }
+    }
+    for c in &el.children {
+        video_uses(c, out);
     }
 }
 
@@ -5626,6 +5734,68 @@ mod tests {
         assert_eq!(again.draw([400.0, 300.0]).images[0].size, [8, 8]);
         assert_eq!(fx, first.1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вд.2: ролик в экране. Файл проверяется, пути отдаются игре, кадр того же размера
+    /// встаёт на место без раскладки, кадр без номера потока его получает.
+    #[test]
+    fn video_frames_replace_in_place() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-video-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("videos")).unwrap();
+        let src = r#"screen S {
+            Rect().size(64, 64).background(video("videos/intro.webm", loop: true))
+            Rect().size(32, 32).background(video("videos/b.mp4"))
+        }"#;
+        std::fs::write(dir.join("s.rui"), src).unwrap();
+        let err = UiScreen::load(&dir, "s.rui").err().expect("ролика нет");
+        assert!(err.to_string().contains("ролика"), "{err}");
+        std::fs::write(dir.join("videos/intro.webm"), b"").unwrap();
+        std::fs::write(dir.join("videos/b.mp4"), b"").unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        assert_eq!(
+            ui.videos(),
+            vec![
+                (
+                    "videos/intro.webm".to_owned(),
+                    image::VideoUse { looped: true }
+                ),
+                ("videos/b.mp4".to_owned(), image::VideoUse { looped: false }),
+            ]
+        );
+        // Кадра ещё нет: блок пустой.
+        assert!(ui.draw([400.0, 300.0]).images.is_empty());
+        ui.set_video_frame("videos/intro.webm", image::UiImage::new(2, 2, vec![9; 16]));
+        let first = ui.draw([400.0, 300.0]).images[0].clone();
+        let stream = first.stream.expect("номер потока");
+        assert!(ui.fresh);
+        ui.set_video_frame("videos/intro.webm", image::UiImage::new(2, 2, vec![7; 16]));
+        assert!(ui.fresh, "кадр того же размера — без раскладки");
+        let next = ui.draw([400.0, 300.0]).images[0].clone();
+        assert_ne!(next.key, first.key);
+        assert_eq!(next.stream, Some(stream));
+        assert_eq!(next.pixels[0], 7);
+        ui.set_video_frame("videos/intro.webm", image::UiImage::new(4, 4, vec![1; 64]));
+        assert!(!ui.fresh, "другой размер — раскладка заново");
+        assert_eq!(ui.draw([400.0, 300.0]).images[0].size, [4, 4]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn video_needs_a_video_file_and_only_loop() {
+        for bad in [
+            r#"video("a.png")"#,
+            r#"video("a.webm", 3)"#,
+            r#"video("a.webm", loop: 1)"#,
+            r#"video("a.webm", speed: true)"#,
+        ] {
+            let src = format!("screen S {{ Rect().background({bad}) }}");
+            assert!(UiScreen::parse(&src).is_err(), "{bad}");
+        }
+        assert!(
+            UiScreen::parse(r#"screen S { Rect().background(video("a.MKV", loop: false)) }"#)
+                .is_ok()
+        );
     }
 
     #[test]
