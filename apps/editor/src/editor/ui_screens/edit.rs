@@ -51,7 +51,10 @@ pub(super) fn default_place(s: &UiScreen, selected: Option<&[usize]>) -> Option<
         .and_then(|p| s.element(p))
     {
         Some(el) if el.pos.file != 0 => None,
-        Some(el) if is_container(el) => Some(Zone::Inside.place(el)),
+        // Холст (корень экрана) — тоже контейнер: блок ложится в конец экрана.
+        Some(el) if is_container(el) || selected.is_some_and(<[usize]>::is_empty) => {
+            Some(Zone::Inside.place(el))
+        }
         Some(el) => Some(Zone::After.place(el)),
         None => s.root().map(|r| Zone::Inside.place(r)),
     }
@@ -174,7 +177,10 @@ impl UiScreens {
                         .unwrap_or_default();
                     self.with_src(|src| {
                         let sep = if src.ends_with('\n') { "" } else { "\n" };
-                        Ok((format!("{src}{sep}\nscreen {name} {{\n}}\n"), None))
+                        Ok((
+                            format!("{src}{sep}\nscreen {name} {{\n}}{CANVAS_MODS}\n"),
+                            None,
+                        ))
                     })
                 }
             };

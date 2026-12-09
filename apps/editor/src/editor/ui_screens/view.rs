@@ -876,7 +876,12 @@ impl UiScreens {
                     toggle(&mut open.selected, &mut open.also, p);
                 }
             } else {
-                open.selected = hit;
+                // Пустое место холста — сам холст (корень экрана): его свойства справа.
+                let on_canvas = response
+                    .interact_pointer_pos()
+                    .zip(screen.block_rect(&[]))
+                    .is_some_and(|(p, r)| to_rect(r).contains(p));
+                open.selected = hit.or_else(|| on_canvas.then(Vec::new));
                 open.also.clear();
             }
             // В текстовом режиме выбранный блок виден и в тексте (И.11о).
@@ -992,6 +997,42 @@ impl UiScreens {
         {
             outline(corners(r, t), Stroke::new(1.0, SELECT.gamma_multiply(0.6)));
         }
+        // Край холста пунктиром: холст прозрачный, а граница окна игры видна всегда.
+        // Пустой холст подсказывает, как положить первый блок.
+        if let Some(r) = screen.block_rect(&[]).map(to_rect) {
+            let edge = Stroke::new(1.0, MUTED.gamma_multiply(0.7));
+            let c = [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+            ];
+            for i in 0..4 {
+                painter.extend(egui::Shape::dashed_line(
+                    &[c[i], c[(i + 1) % 4]],
+                    edge,
+                    6.0,
+                    4.0,
+                ));
+            }
+            if screen.root().is_some_and(|e| e.children.is_empty()) {
+                let font = egui::FontId::proportional(FONT_BODY);
+                painter.text(
+                    r.center() - vec2(0.0, 11.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Пустой холст",
+                    egui::FontId::proportional(FONT_HEADING),
+                    TEXT_DIM,
+                );
+                painter.text(
+                    r.center() + vec2(0.0, 12.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Перетащите блок из «+» (Добавить блок) сюда или щёлкните его там",
+                    font,
+                    MUTED,
+                );
+            }
+        }
         for p in &open.also {
             if let Some((r, t)) = screen.block_frame(p) {
                 outline(corners(r, t), Stroke::new(2.0, ACCENT));
@@ -1024,6 +1065,7 @@ impl UiScreens {
             // кнопки и не у закреплённого.
             let el = screen.element(&path);
             let can = el.is_some_and(|e| e.pos.file == 0)
+                && !path.is_empty()
                 && !inside_button(screen, &path)
                 && !(1..=path.len()).any(|n| open.locked.contains(&path[..n]));
             if can && let Some(el) = el {

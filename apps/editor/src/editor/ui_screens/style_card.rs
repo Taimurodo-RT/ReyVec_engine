@@ -261,6 +261,8 @@ impl UiScreens {
                 .small()
                 .color(MUTED),
             );
+        } else if path.is_empty() {
+            heading(ui, "СВОЁ У ХОЛСТА");
         } else {
             heading(ui, "СВОЁ У БЛОКА");
         }
@@ -308,179 +310,203 @@ impl UiScreens {
         });
 
         // Раскладка.
-        Card::section(ui, "Раскладка", |ui| {
-            let px = |l: Len| match l {
-                Len::Px(v) => Some(v),
-                _ => None,
-            };
-            let size = screen.block_rect(&path).map(|r| {
-                let scale = 1080.0 / screen_height(screen);
-                [(r[2] - r[0]) * scale, (r[3] - r[1]) * scale]
-            });
-            for (label, name, len, i) in [
-                ("Ширина", "width", el.placement.width, 0),
-                ("Высота", "height", el.placement.height, 1),
-            ] {
-                let now = px(len).or(size.map(|s| s[i])).unwrap_or(0.0);
-                card.number_row(ui, label, name, now, 0.0..=4000.0, "");
-            }
-            card.number_row(
-                ui,
-                "Отступ внутри",
-                "padding",
-                el.placement.padding[0],
-                0.0..=400.0,
-                "",
-            );
-            card.number_row(
-                ui,
-                "Отступ снаружи",
-                "margin",
-                el.placement.margin[0],
-                0.0..=400.0,
-                "",
-            );
-            if matches!(
-                el.kind,
-                Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
-            ) {
+        // Холст (корень экрана): размер — всё окно игры, своё — только отступ внутри.
+        let canvas = path.is_empty() && !table;
+        if canvas {
+            Card::section(ui, "Холст", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Холст занимает всё окно игры: размера и места у него нет. \
+                         Блоки внутри раскладываются от его краёв.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
                 card.number_row(
                     ui,
-                    "Промежуток",
-                    "spacing",
-                    el.placement.spacing,
+                    "Отступ внутри",
+                    "padding",
+                    el.placement.padding[0],
                     0.0..=400.0,
                     "",
                 );
-            }
-            ui.horizontal(|ui| {
-                Card::label(ui, "Место");
-                let now = align_word(el.placement.align);
-                let shown = ALIGNS
-                    .iter()
-                    .find(|(w, _)| *w == now)
-                    .map_or("как решит родитель", |(_, l)| l);
-                egui::ComboBox::from_id_salt("ui-style-align")
-                    .selected_text(shown)
-                    .width(150.0)
-                    .show_ui(ui, |ui| {
-                        for (word, label) in ALIGNS {
-                            if ui.selectable_label(word == now, label).clicked() && word != now {
-                                card.edits.push((
-                                    if word.is_empty() {
-                                        Edit::Remove("align")
-                                    } else {
-                                        Edit::Set("align", word.to_owned())
-                                    },
-                                    true,
-                                ));
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Где блок стоит внутри родителя (.align)");
-                card.chip(ui, "align");
             });
-            // Положение (круг 6): по раскладке, свободно (`.free` — x, y от угла
-            // родителя) или сдвиг от места в раскладке (`.offset`).
-            if !path.is_empty() && !table {
-                let k = 1080.0 / screen_height(screen);
-                let free = el.placement.free;
-                let shifted = free.is_none() && own.contains("offset");
-                let mode = if free.is_some() {
-                    1
-                } else if shifted {
-                    2
-                } else {
-                    0
+        } else {
+            Card::section(ui, "Раскладка", |ui| {
+                let px = |l: Len| match l {
+                    Len::Px(v) => Some(v),
+                    _ => None,
                 };
-                const MODES: [(&str, &str); 3] = [
-                    (
-                        "По раскладке",
-                        "Место даёт родитель: столбец, строка, сетка",
-                    ),
-                    ("Свободно", "x, y от левого верхнего угла родителя (.free)"),
-                    ("Сдвиг", "Место в раскладке, сдвинутое на x, y (.offset)"),
-                ];
+                let size = screen.block_rect(&path).map(|r| {
+                    let scale = 1080.0 / screen_height(screen);
+                    [(r[2] - r[0]) * scale, (r[3] - r[1]) * scale]
+                });
+                for (label, name, len, i) in [
+                    ("Ширина", "width", el.placement.width, 0),
+                    ("Высота", "height", el.placement.height, 1),
+                ] {
+                    let now = px(len).or(size.map(|s| s[i])).unwrap_or(0.0);
+                    card.number_row(ui, label, name, now, 0.0..=4000.0, "");
+                }
+                card.number_row(
+                    ui,
+                    "Отступ внутри",
+                    "padding",
+                    el.placement.padding[0],
+                    0.0..=400.0,
+                    "",
+                );
+                card.number_row(
+                    ui,
+                    "Отступ снаружи",
+                    "margin",
+                    el.placement.margin[0],
+                    0.0..=400.0,
+                    "",
+                );
+                if matches!(
+                    el.kind,
+                    Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
+                ) {
+                    card.number_row(
+                        ui,
+                        "Промежуток",
+                        "spacing",
+                        el.placement.spacing,
+                        0.0..=400.0,
+                        "",
+                    );
+                }
                 ui.horizontal(|ui| {
-                    Card::label(ui, "Положение");
-                    egui::ComboBox::from_id_salt("ui-style-position")
-                        .selected_text(MODES[mode].0)
+                    Card::label(ui, "Место");
+                    let now = align_word(el.placement.align);
+                    let shown = ALIGNS
+                        .iter()
+                        .find(|(w, _)| *w == now)
+                        .map_or("как решит родитель", |(_, l)| l);
+                    egui::ComboBox::from_id_salt("ui-style-align")
+                        .selected_text(shown)
                         .width(150.0)
                         .show_ui(ui, |ui| {
-                            for (i, (label, hint)) in MODES.iter().enumerate() {
-                                if !ui
-                                    .selectable_label(i == mode, *label)
-                                    .on_hover_text(*hint)
-                                    .clicked()
-                                    || i == mode
+                            for (word, label) in ALIGNS {
+                                if ui.selectable_label(word == now, label).clicked() && word != now
                                 {
-                                    continue;
-                                }
-                                if mode == 1 {
-                                    card.edits.push((Edit::Remove("free"), true));
-                                }
-                                if mode == 2 {
-                                    card.edits.push((Edit::Remove("offset"), true));
-                                }
-                                match i {
-                                    // Свободный блок остаётся, где стоял.
-                                    1 => {
-                                        let parent = &path[..path.len() - 1];
-                                        let at = screen
-                                            .block_rect(&path)
-                                            .zip(screen.block_rect(parent))
-                                            .map_or([0.0, 0.0], |(b, p)| {
-                                                [(b[0] - p[0]) * k, (b[1] - p[1]) * k]
-                                            });
-                                        card.edits.push((
-                                            Edit::Set("free", free_args(at[0], at[1])),
-                                            true,
-                                        ));
-                                    }
-                                    2 => {
-                                        card.edits.push((Edit::Set("offset", "0, 0".into()), true))
-                                    }
-                                    _ => {}
+                                    card.edits.push((
+                                        if word.is_empty() {
+                                            Edit::Remove("align")
+                                        } else {
+                                            Edit::Set("align", word.to_owned())
+                                        },
+                                        true,
+                                    ));
                                 }
                             }
                         })
                         .response
-                        .on_hover_text(
-                            "Свободный блок тащится мышью куда угодно; с Ctrl — ложится в \
-                             контейнер под мышью",
-                        );
+                        .on_hover_text("Где блок стоит внутри родителя (.align)");
+                    card.chip(ui, "align");
                 });
-                let xy = match mode {
-                    1 => free.map(|f| ("free", f)),
-                    2 => Some(("offset", el.look.offset)),
-                    _ => None,
-                };
-                if let Some((name, [x, y])) = xy {
+                // Положение (круг 6): по раскладке, свободно (`.free` — x, y от угла
+                // родителя) или сдвиг от места в раскладке (`.offset`).
+                if !path.is_empty() && !table {
+                    let k = 1080.0 / screen_height(screen);
+                    let free = el.placement.free;
+                    let shifted = free.is_none() && own.contains("offset");
+                    let mode = if free.is_some() {
+                        1
+                    } else if shifted {
+                        2
+                    } else {
+                        0
+                    };
+                    const MODES: [(&str, &str); 3] = [
+                        (
+                            "По раскладке",
+                            "Место даёт родитель: столбец, строка, сетка",
+                        ),
+                        ("Свободно", "x, y от левого верхнего угла родителя (.free)"),
+                        ("Сдвиг", "Место в раскладке, сдвинутое на x, y (.offset)"),
+                    ];
                     ui.horizontal(|ui| {
-                        Card::label(ui, "x, y");
-                        let a = Card::number(ui, x, -4000.0..=4000.0, "");
-                        let b = Card::number(ui, y, -4000.0..=4000.0, "");
-                        if let Some((nx, ny, done)) = match (a, b) {
-                            (Some((v, d)), _) => Some((v, y, d)),
-                            (_, Some((v, d))) => Some((x, v, d)),
-                            _ => None,
-                        } {
-                            card.edits.push((Edit::Set(name, free_args(nx, ny)), done));
-                        }
-                        card.chip(ui, name);
+                        Card::label(ui, "Положение");
+                        egui::ComboBox::from_id_salt("ui-style-position")
+                            .selected_text(MODES[mode].0)
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                for (i, (label, hint)) in MODES.iter().enumerate() {
+                                    if !ui
+                                        .selectable_label(i == mode, *label)
+                                        .on_hover_text(*hint)
+                                        .clicked()
+                                        || i == mode
+                                    {
+                                        continue;
+                                    }
+                                    if mode == 1 {
+                                        card.edits.push((Edit::Remove("free"), true));
+                                    }
+                                    if mode == 2 {
+                                        card.edits.push((Edit::Remove("offset"), true));
+                                    }
+                                    match i {
+                                        // Свободный блок остаётся, где стоял.
+                                        1 => {
+                                            let parent = &path[..path.len() - 1];
+                                            let at = screen
+                                                .block_rect(&path)
+                                                .zip(screen.block_rect(parent))
+                                                .map_or([0.0, 0.0], |(b, p)| {
+                                                    [(b[0] - p[0]) * k, (b[1] - p[1]) * k]
+                                                });
+                                            card.edits.push((
+                                                Edit::Set("free", free_args(at[0], at[1])),
+                                                true,
+                                            ));
+                                        }
+                                        2 => card
+                                            .edits
+                                            .push((Edit::Set("offset", "0, 0".into()), true)),
+                                        _ => {}
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(
+                                "Свободный блок тащится мышью куда угодно; с Ctrl — ложится в \
+                             контейнер под мышью",
+                            );
                     });
+                    let xy = match mode {
+                        1 => free.map(|f| ("free", f)),
+                        2 => Some(("offset", el.look.offset)),
+                        _ => None,
+                    };
+                    if let Some((name, [x, y])) = xy {
+                        ui.horizontal(|ui| {
+                            Card::label(ui, "x, y");
+                            let a = Card::number(ui, x, -4000.0..=4000.0, "");
+                            let b = Card::number(ui, y, -4000.0..=4000.0, "");
+                            if let Some((nx, ny, done)) = match (a, b) {
+                                (Some((v, d)), _) => Some((v, y, d)),
+                                (_, Some((v, d))) => Some((x, v, d)),
+                                _ => None,
+                            } {
+                                card.edits.push((Edit::Set(name, free_args(nx, ny)), done));
+                            }
+                            card.chip(ui, name);
+                        });
+                    }
                 }
-            }
-            card.number_row(
-                ui,
-                "Растягиваться",
-                "grow",
-                el.placement.grow,
-                0.0..=20.0,
-                "",
-            )
-        });
+                card.number_row(
+                    ui,
+                    "Растягиваться",
+                    "grow",
+                    el.placement.grow,
+                    0.0..=20.0,
+                    "",
+                )
+            });
+        }
 
         // Заливка.
         Card::section(ui, "Заливка", |ui| {
@@ -826,6 +852,53 @@ mod tests {
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         let el = s.element(&[0]).expect("прямоугольник");
         assert!(el.look.shadow.is_some() && el.look.gradient.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Новый экран — прозрачный холст (Роман, 2026-12-09): строка «Холст» в дереве и
+    /// щелчок по пустому холсту выбирают корень, справа — его свойства, отступ пишется
+    /// в строку экрана; блок кладётся внутрь холста.
+    #[test]
+    fn new_screen_is_a_canvas_with_its_own_settings() {
+        let dir = std::env::temp_dir().join(format!("reyvec-canvas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        bot.settle();
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        assert!(read().contains("head {\n}"), "{}", read());
+        bot.click("Холст «Main»");
+        bot.settle();
+        bot.find("СВОЁ У ХОЛСТА");
+        assert!(bot.all("Копия").is_empty(), "у холста нет копии");
+        let field = bot.numbers_right_of("Отступ внутри", 0)[0].clone();
+        bot.set_number(&field, 32.0);
+        bot.settle();
+        assert!(
+            read().contains("}.background(#00000000).padding(32)"),
+            "{}",
+            read()
+        );
+        // С выбранным холстом новый блок ложится в него.
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        assert_eq!(s.root().unwrap().children.len(), 1);
+        // Строка «Холст» снова выбирает корень, после блока тоже.
+        bot.click("Холст «Main»");
+        bot.settle();
+        assert_eq!(
+            bot.ui.ui_screens().open.as_ref().unwrap().selected,
+            Some(Vec::new())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
