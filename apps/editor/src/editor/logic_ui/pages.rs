@@ -80,8 +80,6 @@ pub(crate) enum Group {
 }
 
 impl Group {
-    const ALL: [Group; 3] = [Group::Objects, Group::Modules, Group::Screens];
-
     fn title(self) -> &'static str {
         match self {
             Group::Objects => "Поведения предметов",
@@ -155,10 +153,19 @@ pub(crate) fn find(project: &Path) -> Vec<Entry> {
             {
                 let rel = rel.to_string_lossy().replace('\\', "/");
                 let text = std::fs::read_to_string(&p).unwrap_or_default();
-                let uses = super::super::refs::users_of(root, &p)
-                    .map(|u| super::super::refs::by_file(&u).len());
+                let users = super::super::refs::users_of(root, &p);
+                let uses = users.as_ref().map(|u| super::super::refs::by_file(u).len());
+                // Скрипт экрана — тот, что назван строкой `script(…)` в файле экрана.
+                let screen = users
+                    .iter()
+                    .flatten()
+                    .any(|u| u.file.extension().is_some_and(|x| x == "rui"));
                 out.push(Entry {
-                    group: group_of(&rel, &text),
+                    group: if screen {
+                        Group::Screens
+                    } else {
+                        group_of(&rel, &text)
+                    },
                     path: p,
                     rel,
                     uses,
@@ -261,8 +268,54 @@ fn new_behaviour(ui: &mut Ui, project: &Path, actions: &mut Vec<Action>) {
     .on_hover_text("Новое поведение из образца или узлами");
 }
 
-/// Левая колонка страницы «Поведения»: поиск и поведения проекта по группам. Щелчок
-/// открывает файл в коде справа.
+/// Папка скриптов проекта от его корня через `/`: `scenes/scripts`, если она есть (там
+/// их создаёт «+»), иначе папка сцен или корень. Корень дерева слева (ЛН.2).
+pub(crate) fn scripts_root(project: &Path) -> String {
+    let home = scripts_home(project);
+    let dir = if home.join("scripts").is_dir() {
+        home.join("scripts")
+    } else {
+        home
+    };
+    dir.strip_prefix(project)
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+/// Папка дерева: вложенные папки и файлы.
+#[derive(Default, Debug)]
+pub(crate) struct Folder<'a> {
+    pub(crate) dirs: std::collections::BTreeMap<String, Folder<'a>>,
+    pub(crate) files: Vec<&'a Entry>,
+}
+
+/// Дерево файлов под папкой `root` (путь от корня проекта); остальные файлы — второй
+/// ответ (лежат вне папки скриптов: так их видно, пока не переехали).
+pub(crate) fn tree<'a>(list: &'a [Entry], root: &str) -> (Folder<'a>, Vec<&'a Entry>) {
+    let mut top = Folder::default();
+    let mut outside = Vec::new();
+    let prefix = if root.is_empty() {
+        String::new()
+    } else {
+        format!("{root}/")
+    };
+    for e in list {
+        let Some(rest) = e.rel.strip_prefix(&prefix) else {
+            outside.push(e);
+            continue;
+        };
+        let mut at = &mut top;
+        let parts: Vec<&str> = rest.split('/').collect();
+        for dir in &parts[..parts.len() - 1] {
+            at = at.dirs.entry((*dir).to_owned()).or_default();
+        }
+        at.files.push(e);
+    }
+    (top, outside)
+}
+
+/// Левая колонка страницы «Поведения» (ЛН.2): дерево папки скриптов, как в «Ассетах»,
+/// только скрипты. Щелчок открывает файл в середине. Поиск — плоский список.
 pub(crate) fn library(
     ui: &mut Ui,
     project: Option<&Path>,
@@ -279,20 +332,20 @@ pub(crate) fn library(
         new_behaviour(ui, project, actions);
         ui.add(
             egui::TextEdit::singleline(&mut search)
-                .hint_text("Поиск поведения")
+                .hint_text("Найти скрипт")
                 .desired_width(f32::INFINITY),
         );
     });
     ui.data_mut(|d| d.insert_temp(id, search.clone()));
     let needle = search.trim().to_lowercase();
-    let list: Vec<Entry> = cached(ui, project)
+    let mut list: Vec<Entry> = cached(ui, project)
         .into_iter()
         .filter(|e| needle.is_empty() || e.rel.to_lowercase().contains(&needle))
         .collect();
     if list.is_empty() {
         ui.add_space(GAP_L);
         let text = if needle.is_empty() {
-            "В проекте нет поведений. Новое — кнопкой «+» выше или «+ Поведение» в карточке \
+            "В проекте нет скриптов. Новый — кнопкой «+» выше или «+ Поведение» в карточке \
              предмета на странице «Уровень»."
         } else {
             "Ничего не нашлось."
@@ -300,47 +353,107 @@ pub(crate) fn library(
         ui.label(RichText::new(text).color(MUTED));
         return;
     }
+    list.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let root = scripts_root(project);
     egui::ScrollArea::vertical()
         .id_salt("logic-library")
         .auto_shrink(false)
         .show(ui, |ui| {
-            for g in Group::ALL {
-                let items: Vec<&Entry> = list.iter().filter(|e| e.group == g).collect();
-                if items.is_empty() {
-                    continue;
+            if !needle.is_empty() {
+                for e in &list {
+                    file_row(ui, e, open, actions, true);
                 }
-                ui.add_space(GAP_L);
-                ui.label(RichText::new(g.title()).small().color(MUTED));
-                for e in items {
-                    let on = open == Some(e.path.as_path());
-                    let uses = match e.uses {
-                        Some(0) => "нигде".to_owned(),
-                        Some(n) if n % 10 == 1 && n % 100 != 11 => format!("в {n} файле"),
-                        Some(n) => format!("в {n} файлах"),
-                        None => String::new(),
-                    };
-                    let r = ui
-                        .horizontal(|ui| {
-                            let r = ui.selectable_label(
-                                on,
-                                RichText::new(e.name()).color(if on { ACCENT } else { TEXT }),
-                            );
-                            if e.is_nodes() {
-                                ui.label(RichText::new("узлы").small().color(MUTED));
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| ui.label(RichText::new(uses).small().color(MUTED)),
-                            );
-                            r
-                        })
-                        .inner;
-                    if r.on_hover_text(&e.rel).clicked() {
-                        actions.push(Action::OpenScript(e.path.clone()));
-                    }
-                }
+                return;
+            }
+            let (top, outside) = tree(&list, &root);
+            let title = root.rsplit('/').next().unwrap_or("").to_owned();
+            egui::CollapsingHeader::new(RichText::new(if title.is_empty() {
+                "Проект".to_owned()
+            } else {
+                title
+            }))
+            .id_salt(("logic-tree", root.as_str()))
+            .default_open(true)
+            .show(ui, |ui| folder_ui(ui, &top, &root, open, actions))
+            .header_response
+            .on_hover_text(format!(
+                "Папка скриптов проекта: {root}. В «Ассетах» это та же папка"
+            ));
+            if !outside.is_empty() {
+                egui::CollapsingHeader::new(RichText::new("Вне папки скриптов").color(TEXT_DIM))
+                    .id_salt("logic-tree-outside")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for e in outside {
+                            file_row(ui, e, open, actions, true);
+                        }
+                    });
             }
         });
+}
+
+/// Папка дерева: сначала вложенные папки, потом файлы.
+fn folder_ui(
+    ui: &mut Ui,
+    f: &Folder<'_>,
+    path: &str,
+    open: Option<&Path>,
+    actions: &mut Vec<Action>,
+) {
+    for (name, sub) in &f.dirs {
+        let path = format!("{path}/{name}");
+        egui::CollapsingHeader::new(RichText::new(name).color(TEXT))
+            .id_salt(("logic-tree", path.as_str()))
+            .default_open(true)
+            .show(ui, |ui| folder_ui(ui, sub, &path, open, actions));
+    }
+    for e in &f.files {
+        file_row(ui, e, open, actions, false);
+    }
+}
+
+/// Строка файла: значок (узлы или код), имя, «экран»/«модуль», сколько раз используют.
+fn file_row(ui: &mut Ui, e: &Entry, open: Option<&Path>, actions: &mut Vec<Action>, full: bool) {
+    let on = open == Some(e.path.as_path());
+    let uses = match e.uses {
+        Some(0) => "нигде".to_owned(),
+        Some(n) => format!("×{n}"),
+        None => String::new(),
+    };
+    let r = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP_S;
+            let (icon_at, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            let (icon, color) = if e.is_nodes() {
+                ("workflow", KIND_SCRIPT)
+            } else {
+                ("file-code", SELECT)
+            };
+            super::super::icons::paint(ui.painter(), icon_at.center(), icon, color);
+            let name = if full { e.rel.as_str() } else { e.name() };
+            let r = ui.selectable_label(
+                on,
+                RichText::new(name).color(if on { ACCENT } else { TEXT }),
+            );
+            let tag = match e.group {
+                Group::Objects => "",
+                Group::Modules => "модуль",
+                Group::Screens => "экран",
+            };
+            if !tag.is_empty() {
+                ui.label(RichText::new(tag).small().color(MUTED));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(uses).small().color(MUTED))
+                    .on_hover_text("Сколько файлов (уровней, экранов, скриптов) его используют")
+            });
+            r
+        })
+        .inner;
+    let hint = format!("{}\n{}", e.rel, e.group.title());
+    if r.on_hover_text(hint).clicked() {
+        actions.push(Action::OpenScript(e.path.clone()));
+    }
 }
 
 #[cfg(test)]
@@ -385,5 +498,28 @@ mod tests {
         assert_eq!(coin.group, Group::Objects);
         // Группы идут по порядку: предметы, модули, экраны.
         assert!(list.windows(2).all(|w| w[0].group <= w[1].group));
+    }
+
+    #[test]
+    fn scripts_tree_has_folders_and_outside() {
+        let e = |rel: &str| Entry {
+            path: PathBuf::from(rel),
+            rel: rel.to_owned(),
+            group: Group::Objects,
+            uses: None,
+        };
+        let list = vec![
+            e("scenes/scripts/coin.luau"),
+            e("scenes/scripts/ekrany/shop.rlogic"),
+            e("ui/demo.luau"),
+        ];
+        let (top, outside) = tree(&list, "scenes/scripts");
+        assert_eq!(top.files.len(), 1);
+        assert_eq!(top.files[0].name(), "coin");
+        assert_eq!(top.dirs["ekrany"].files[0].name(), "shop");
+        assert_eq!(outside.len(), 1);
+        assert_eq!(outside[0].rel, "ui/demo.luau");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert_eq!(scripts_root(&root), "scenes/scripts");
     }
 }

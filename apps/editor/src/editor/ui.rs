@@ -1616,6 +1616,24 @@ impl EditorUi {
                     .inner_margin(Margin::same(GAP_XL as i8)),
             )
             .show(ui, |ui| {
+                // Карточка открытого файла под деревом (ЛН.2): функции, настройки, где
+                // используется.
+                if let Some(code) = self.code.as_mut() {
+                    egui::Panel::bottom("logic-file-card")
+                        .resizable(true)
+                        .default_size(240.0)
+                        .size_range(90.0..=560.0)
+                        .frame(Frame::NONE.fill(PANEL).inner_margin(Margin {
+                            top: GAP_L as i8,
+                            ..Margin::ZERO
+                        }))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("logic-file-card")
+                                .auto_shrink(false)
+                                .show(ui, |ui| code.card(ui));
+                        });
+                }
                 pages::library(ui, project.as_deref(), open.as_deref(), &mut self.actions);
             });
         egui::CentralPanel::default()

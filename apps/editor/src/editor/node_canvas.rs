@@ -532,6 +532,17 @@ impl View {
         self.transform.map(|t| t * at)
     }
 
+    /// Какая точка холста сейчас под точкой экрана `at` (куда бросили узел).
+    pub(crate) fn to_canvas(self, at: Pos2) -> Option<Pos2> {
+        self.transform.map(|t| t.inverse() * at)
+    }
+
+    /// Середина видимой части холста `viewport` в точках холста.
+    pub(crate) fn middle(self, viewport: Rect) -> Pos2 {
+        self.to_canvas(viewport.center())
+            .unwrap_or(viewport.center())
+    }
+
     /// Сдвинуть холст на `by` точек экрана (стрелками или колёсиком без приближения).
     pub(crate) fn pan(&mut self, by: Vec2) {
         if let Some(t) = &mut self.transform {

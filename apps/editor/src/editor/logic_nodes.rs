@@ -329,6 +329,32 @@ fn title(n: &LNode) -> String {
     }
 }
 
+/// Как вид узла выглядит в библиотеке: название, значок, цвет группы. `None` — такого
+/// вида нет.
+pub(crate) fn kind_look(kind: &str) -> Option<(String, &'static str, Color32)> {
+    let n = LNode::new(0, kind)?;
+    Some((title(&n), icon(kind), color(n.base())))
+}
+
+/// Пояснение к виду узла: из каталога или своё у узлов графа.
+pub(crate) fn about(kind: &str) -> String {
+    let own = match kind {
+        "flow.if" => "Если условие верно — дальше по «да», иначе по «нет»",
+        "set.me" => "Запомнить значение в своём поле предмета (например «занят»)",
+        "value.me" => "Прочитать своё поле предмета: место, скорость, что запомнили",
+        "value.hero" => "Поле героя: где он, его скорость, здоровье",
+        "value.param" => "Настройка поведения: её видно и меняют у предмета в уровне",
+        "value.const" => "Число, текст или «да/нет»",
+        "value.compare" => "Сравнить два значения: больше, равно, «и», «или»",
+        "value.not" => "Наоборот: «да» становится «нет»",
+        _ => "",
+    };
+    if !own.is_empty() {
+        return own.to_owned();
+    }
+    graph::cap_of(kind).map_or_else(String::new, |c| c.about.to_owned())
+}
+
 /// Название поля или настройки по-русски: заголовок настройки, поле из каталога
 /// (`x` → «место X») или само имя.
 fn field_title(kind: &str, name: &str, params: &[GraphParam]) -> String {
@@ -446,6 +472,11 @@ pub(crate) struct NodeGraph {
     /// Предметы уровня для полей «предмет» (имена и «#метки»): с уровня, где поведение
     /// стоит. Пусто — поле пишется рукой.
     things: Vec<String>,
+    /// Где на экране холст в прошлом кадре: середина — куда встаёт узел без выделения.
+    area: Rect,
+    /// Последний поставленный из библиотеки узел: следующий двойной щелчок ставит узел
+    /// за ним, если ничего не выделено — так цепочку собирают щелчками подряд.
+    last_added: Option<NodeId>,
 }
 
 /// Узел и текст из ошибки движка `…имя_файла, узел N «Название»: текст`.
@@ -548,6 +579,8 @@ impl NodeGraph {
             rows: BTreeMap::new(),
             game: BTreeMap::new(),
             things: Vec::new(),
+            area: Rect::NOTHING,
+            last_added: None,
         };
         me.retranslate();
         Ok(me)
@@ -946,14 +979,142 @@ impl NodeGraph {
             .min_size(size)
             .max_size(size)
             .show(&mut snarl, &mut v, ui);
-        let dirty = v.dirty;
+        let mut dirty = v.dirty;
         self.snarl = snarl;
+        self.area = viewport;
+        dirty |= self.take_drop(ui);
         self.frames_ui(ui);
         let changed = dirty || self.text() != before;
         if changed {
             self.retranslate();
         }
         changed
+    }
+}
+
+impl NodeGraph {
+    /// Узел, брошенный из библиотеки на холст, встаёт под мышью. `true` — поставили.
+    fn take_drop(&mut self, ui: &Ui) -> bool {
+        let Some(at) = ui.input(|i| {
+            i.pointer
+                .any_released()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        }) else {
+            return false;
+        };
+        if !self.area.contains(at) {
+            return false;
+        }
+        let Some(drag) =
+            egui::DragAndDrop::take_payload::<super::logic_library::NodeDrag>(ui.ctx())
+        else {
+            return false;
+        };
+        let Some(at) = self.view.to_canvas(at) else {
+            return false;
+        };
+        let id = self.add(&drag.0, at);
+        self.last_added = id;
+        id.is_some()
+    }
+
+    /// Единственное событие графа, если из него ещё не идёт ни одного провода: новый
+    /// файл начинается с него, первый узел из библиотеки встаёт следом.
+    fn lone_event(&self) -> Option<NodeId> {
+        let events: Vec<NodeId> = self
+            .snarl
+            .node_ids()
+            .filter(|(_, n)| n.spec.event)
+            .map(|(id, _)| id)
+            .collect();
+        let [one] = events[..] else {
+            return None;
+        };
+        let free = !self.snarl.wires().any(|(o, _)| o.node == one);
+        free.then_some(one)
+    }
+
+    /// Двойной щелчок в библиотеке: узел `kind` встаёт справа от выделенного (или от
+    /// поставленного прошлым щелчком, или от единственного события нового файла) и
+    /// подключается проводом хода. Если у того выход
+    /// уже занят, новый встаёт в середину: старый провод идёт дальше из нового.
+    /// Ничего нет — в середину видимой части. Событие всегда встаёт отдельно, ниже всех.
+    pub(crate) fn add_next(&mut self, ctx: &egui::Context, kind: &str) -> Option<NodeId> {
+        let spec = graph::spec(kind)?;
+        let picked = egui_snarl::ui::get_selected_nodes(egui::Id::unique("logic-nodes"), ctx);
+        let after = match picked[..] {
+            [one] => Some(one),
+            [] => self
+                .last_added
+                .filter(|n| self.snarl.get_node(*n).is_some())
+                .or_else(|| self.lone_event()),
+            _ => None,
+        };
+        let at = if spec.event {
+            let bottom = self
+                .snarl
+                .nodes_pos()
+                .map(|(p, _)| p.y)
+                .fold(f32::NAN, f32::max);
+            let left = self
+                .snarl
+                .nodes_pos()
+                .map(|(p, _)| p.x)
+                .fold(f32::NAN, f32::min);
+            if bottom.is_nan() {
+                self.view.middle(self.area)
+            } else {
+                Pos2::new(left, bottom + ROW)
+            }
+        } else if let Some(prev) = after.and_then(|n| self.snarl.get_node_info(n)) {
+            Pos2::new(prev.pos.x + COL, prev.pos.y)
+        } else {
+            self.view.middle(self.area)
+        };
+        let new = self.add(kind, at)?;
+        self.last_added = Some(new);
+        let (Some(prev), false) = (after, spec.event) else {
+            return Some(new);
+        };
+        let flow_in = spec.ins.iter().position(|p| p.kind == GPin::Flow);
+        let flow_out = self.snarl[prev]
+            .spec
+            .outs
+            .iter()
+            .position(|p| p.kind == GPin::Flow);
+        if let (Some(i), Some(o)) = (flow_in, flow_out) {
+            let from = OutPinId {
+                node: prev,
+                output: o,
+            };
+            let was: Vec<InPinId> = self
+                .snarl
+                .wires()
+                .filter(|(f, _)| *f == from)
+                .map(|(_, to)| to)
+                .collect();
+            self.connect(
+                from,
+                InPinId {
+                    node: new,
+                    input: i,
+                },
+            );
+            if let Some(o2) = spec.outs.iter().position(|p| p.kind == GPin::Flow) {
+                for to in was {
+                    self.connect(
+                        OutPinId {
+                            node: new,
+                            output: o2,
+                        },
+                        to,
+                    );
+                }
+            }
+        }
+        self.retranslate();
+        Some(new)
     }
 }
 
@@ -1734,7 +1895,8 @@ fn node_search(ui: &mut Ui, want: Option<Want>) -> Option<String> {
     );
     r.request_focus();
     ui.data_mut(|d| d.insert_temp(id, find.clone()));
-    let list = matching(&find, want);
+    let mut list = matching(&find, want);
+    list.sort_by_key(|(k, _)| super::logic_library::group_of(k));
     let mut picked = None;
     egui::ScrollArea::vertical()
         .max_height(320.0)
@@ -1764,19 +1926,9 @@ fn node_search(ui: &mut Ui, want: Option<Want>) -> Option<String> {
     None
 }
 
-/// Группа узла в списке поиска.
+/// Группа узла в списке поиска: те же, что в библиотеке справа.
 fn group_of(kind: &str) -> &'static str {
-    match kind.split_once('.').map_or("", |(t, _)| t) {
-        "handlers" => "События",
-        "flow" | "set" => "Ход",
-        "value" => "Значения",
-        "scene" => "Мир",
-        "input" => "Ввод",
-        "story" => "Сюжет",
-        "quest" => "Задания",
-        "npc" => "Персонажи",
-        _ => "Общее",
-    }
+    super::logic_library::GROUPS[super::logic_library::group_of(kind)].0
 }
 
 #[cfg(test)]
