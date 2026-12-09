@@ -229,6 +229,7 @@ impl UiScreens {
             return;
         }
         let mut ops: Vec<Op> = Vec::new();
+        let frame = self.frame_size();
         let Some(Open {
             screen,
             error,
@@ -259,12 +260,6 @@ impl UiScreens {
         let Some(screen) = screen.as_mut() else {
             return;
         };
-        if screen.root().is_some_and(|r| r.children.is_empty()) {
-            ui.label(
-                RichText::new("Экран пуст: блоки — значок «+» (Добавить блок) справа вверху")
-                    .color(MUTED),
-            );
-        }
         // F2 — переименовать выбранный блок (двойной щелчок в дереве теперь «Фокус»).
         if renaming.is_none()
             && !ui.ctx().egui_wants_keyboard_input()
@@ -276,6 +271,18 @@ impl UiScreens {
         }
         if let Some(root) = screen.root() {
             ui.spacing_mut().item_spacing.y = 0.0;
+            canvas_row(ui, root, frame, selected, also, &mut ops);
+            if root.children.is_empty() {
+                ui.add_space(GAP_S);
+                ui.label(
+                    RichText::new(
+                        "Холст пуст: блоки — значок «+» (Добавить блок) справа вверху или \
+                         перетащите их на холст",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            }
             let mut path = Vec::new();
             for (i, child) in root.children.iter().enumerate() {
                 path.push(i);

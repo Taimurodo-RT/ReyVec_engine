@@ -571,6 +571,35 @@ mod tests {
 
     /// К.1в: Ctrl+Shift+S и «Файл → Сохранить всё» просят записать всё во всех вкладках —
     /// и в «Мире», и в «Данных», где у Ctrl+S свой смысл.
+    /// Кнопки «Сохранить файл» и «Сохранить проект» в полосе окна: файл — тот, что
+    /// правят в видимой вкладке (здесь скрипт «Логики»), проект — всё несохранённое.
+    #[test]
+    fn save_file_and_project_buttons() {
+        let dir =
+            std::env::temp_dir().join(format!("reyvec-mouse-savefile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        let scene = dir.join("scenes/empty.rscene");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let script = dir.join("scripts/door.luau");
+        std::fs::write(&script, "-- дверь\n").unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Сохранить проект");
+        assert_eq!(bot.saved_all, 1);
+        bot.ui.show_script(&script);
+        bot.settle();
+        bot.ui.code.as_mut().unwrap().text = "-- дверь открыта\n".into();
+        bot.click("Сохранить файл");
+        assert_eq!(
+            std::fs::read_to_string(&script).unwrap(),
+            "-- дверь открыта\n"
+        );
+        assert!(!bot.ui.code.as_ref().unwrap().dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Пр.6: «Играть» — вся игра отдельным окном, с меню или с открытой сцены; рядом
     /// «Симуляция» (в окне сцены, F5) и «Без героя». В «Интерфейсе» «Играть» тоже есть.
     #[test]

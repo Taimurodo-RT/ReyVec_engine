@@ -101,7 +101,17 @@ impl UiScreens {
             }
             ui.add_space(GAP_M);
         }
-        if self.about(ui) {
+        let canvas = self
+            .open
+            .as_ref()
+            .is_some_and(|o| o.selected.as_deref() == Some(&[][..]));
+        if canvas {
+            // Холст: только его свойства — копии, переноса, стиля и детали у корня нет.
+            if self.about(ui) {
+                self.edit_card(ui);
+                self.origins(ui);
+            }
+        } else if self.about(ui) {
             self.block_buttons(ui);
             self.edit_card(ui);
             self.translations(ui);
@@ -279,11 +289,12 @@ impl UiScreens {
         let Some(el) = screen.element(path) else {
             return false;
         };
-        ui.label(
-            RichText::new(title(el, screen, path))
-                .size(FONT_HEADING)
-                .color(Color32::WHITE),
-        );
+        let name = if path.is_empty() {
+            format!("Холст «{}»", el.type_name)
+        } else {
+            title(el, screen, path)
+        };
+        ui.label(RichText::new(name).size(FONT_HEADING).color(Color32::WHITE));
         let file = screen.file_name(usize::from(el.pos.file)).unwrap_or("?");
         ui.label(
             RichText::new(format!("{file}, строка {}", el.pos.line))
