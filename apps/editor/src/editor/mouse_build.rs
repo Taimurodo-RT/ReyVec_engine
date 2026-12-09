@@ -1213,6 +1213,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ЛН.1: значение берётся прямо в поле узла через «▾» — без отдельного узла на холсте.
+    #[test]
+    fn field_value_is_picked_from_the_menu() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ln1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("zhdat.rlogic");
+        std::fs::write(&file, crate::editor::logic_nodes::STARTER).unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        bot.settle();
+        fn nodes(bot: &Bot) -> &crate::editor::logic_nodes::NodeGraph {
+            bot.ui.code.as_ref().unwrap().nodes().unwrap()
+        }
+        let from = nodes(&bot).pin_at(1, true, 0).expect("выход события");
+        bot.drag(from, from + egui::vec2(220.0, 60.0));
+        bot.type_only("Ждать");
+        let item = bot
+            .widgets
+            .iter()
+            .filter(|w| w.label.trim() == "Ждать")
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .expect("в меню провода есть «Ждать»")
+            .clone();
+        bot.click_at(item.rect.center());
+        bot.settle();
+        let menu = bot
+            .widgets
+            .iter()
+            .find(|w| w.label.starts_with("секунды: откуда"))
+            .expect("у поля «секунды» есть «▾»")
+            .clone();
+        let at = nodes(&bot).view.to_screen(menu.rect.center()).unwrap();
+        bot.click_at(at);
+        bot.click("Поле героя");
+        bot.click("герой X");
+        let g = nodes(&bot);
+        let wait = g
+            .snarl
+            .nodes()
+            .find(|n| n.kind == "wait")
+            .expect("узел «Ждать»");
+        assert!(wait.folded.contains_key("секунды"), "значение в поле");
+        assert!(
+            !g.snarl.nodes().any(|n| n.kind == "value.hero"),
+            "отдельного узла на холсте нет"
+        );
+        bot.click("Сохранить");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        let luau = reyvec_script::graph::to_luau(&reyvec_script::graph::parse(&saved).unwrap())
+            .unwrap_or_else(|e| panic!("{e:?}\n{saved}"));
+        assert!(luau.text.contains("wait(hero.x)"), "{}", luau.text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ЛВ.4: «Разложить» расставляет узлы по ходу; правка видна как несохранённая.
     #[test]
     fn nodes_are_arranged_with_one_click() {
@@ -1232,7 +1292,8 @@ mod tests {
         bot.click("Разложить");
         let code = bot.ui.code.as_ref().unwrap();
         assert!(code.dirty(), "новые места узлов — правка файла");
-        let g = code.nodes().unwrap().graph();
+        // Значения, свёрнутые в поля, места на холсте не занимают.
+        let g = code.nodes().unwrap().visible_graph();
         let want = crate::editor::logic_nodes::arranged(&g);
         for n in &g.nodes {
             assert_eq!(n.at, want[&n.id], "узел {}", n.id);
