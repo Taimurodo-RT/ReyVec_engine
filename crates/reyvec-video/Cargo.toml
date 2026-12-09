@@ -17,6 +17,7 @@ libc = "0.2"
 # Контейнеры: WebM/Matroska (Zlib/MIT/Apache) и MP4 (MIT, понимает дорожки av01).
 matroska-demuxer = "0.8"
 re_mp4 = "0.6"
+tracing.workspace = true
 
 [lints]
 workspace = true
