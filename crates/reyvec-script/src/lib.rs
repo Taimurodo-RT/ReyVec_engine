@@ -28,7 +28,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime};
 
 use mlua::{Function, Lua, RegistryKey, Table, VmState};
-use reyvec_story::Value;
+/// Значение для скриптов и из них: да/нет, целое, дробное, строка.
+pub use reyvec_story::Value;
 
 pub mod catalog;
 pub use catalog::{Field, Func};
@@ -37,9 +38,14 @@ pub mod graph;
 mod params;
 pub use params::{Declared, ParamDecl, ParamKind, ParamProblem, resolve as resolve_params};
 mod scene;
+mod screen;
 pub use scene::{
     InputView, Ray3Fn, Ray3Hit, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView, SharedView,
     ViewItem,
+};
+pub use screen::{
+    MAX_LIST, SCREEN_HANDLERS, ScreenCall, ScreenData, ScreenWrite, SharedScreen,
+    lock as lock_screen,
 };
 mod story;
 pub use story::{
@@ -207,6 +213,10 @@ struct ScriptFile {
     /// Файл узлов `.rlogic` (ЛВ.1): из какого узла вышла каждая строка Luau, чтобы
     /// ошибка Luau показала узел, а не строку текста, которого автор не видел.
     nodes: Option<Arc<NodeMap>>,
+    /// Скрипт экрана (ЛЭ.2): своё `ui` с `ui.on_*` и таблица `screen`.
+    screen: bool,
+    /// Обработчики `ui.on_*` скрипта экрана: вид → имя → функция.
+    handlers: Option<Table>,
 }
 
 /// Карта строк Luau, собранного из узлов: строка (с 1) → узел и его название.
@@ -302,6 +312,10 @@ pub struct Scripts {
     /// Значения уровня не того вида (ЛА.2): «предмет, файл: параметр…». Видны в
     /// [`Self::errors`] рядом с ошибками файлов.
     level_errors: Vec<String>,
+    /// Данные скрипта экрана (ЛЭ.2): записи `screen.*` хозяину и данные игры для `ui.get`.
+    screen: SharedScreen,
+    /// Что скрипт экрана записал в `screen` (для чтения); общая для правок файла.
+    screen_shadow: Option<Table>,
 }
 
 /// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
@@ -438,6 +452,8 @@ impl Scripts {
             keys,
             object: false,
             level_errors: Vec::new(),
+            screen: SharedScreen::default(),
+            screen_shadow: None,
         }
     }
 
@@ -598,17 +614,8 @@ impl Scripts {
             || path.display().to_string(),
             |n| n.to_string_lossy().into(),
         );
-        self.files.push(ScriptFile {
-            path: path.to_path_buf(),
-            name,
-            modified: None,
-            update: None,
-            env: None,
-            error: None,
-            module: false,
-            declared: Declared::default(),
-            nodes: None,
-        });
+        self.files
+            .push(ScriptFile::new(path.to_path_buf(), name, false, false));
         let i = self.files.len() - 1;
         self.compile(i);
         ScriptId(i)
@@ -624,17 +631,8 @@ impl Scripts {
             || path.display().to_string(),
             |n| n.to_string_lossy().into(),
         );
-        self.files.push(ScriptFile {
-            path: path.to_path_buf(),
-            name,
-            modified: None,
-            update: None,
-            env: None,
-            error: None,
-            module: true,
-            declared: Declared::default(),
-            nodes: None,
-        });
+        self.files
+            .push(ScriptFile::new(path.to_path_buf(), name, true, false));
         let i = self.files.len() - 1;
         self.compile(i);
         ScriptId(i)
@@ -642,17 +640,8 @@ impl Scripts {
 
     /// Набор функций из текста (встроенный пример, тесты).
     pub fn load_module_text(&mut self, name: &str, source: &str) -> ScriptId {
-        self.files.push(ScriptFile {
-            path: PathBuf::new(),
-            name: name.into(),
-            modified: None,
-            update: None,
-            env: None,
-            error: None,
-            module: true,
-            declared: Declared::default(),
-            nodes: None,
-        });
+        self.files
+            .push(ScriptFile::new(PathBuf::new(), name.into(), true, false));
         let i = self.files.len() - 1;
         self.compile_source(i, source);
         ScriptId(i)
@@ -704,23 +693,18 @@ impl Scripts {
     /// Загружает скрипт из текста (для тестов и встроенных скриптов): без файла, без
     /// правки на лету.
     pub fn load_text(&mut self, name: &str, source: &str) -> ScriptId {
-        self.files.push(ScriptFile {
-            path: PathBuf::new(),
-            name: name.into(),
-            modified: None,
-            update: None,
-            env: None,
-            error: None,
-            module: false,
-            declared: Declared::default(),
-            nodes: None,
-        });
+        self.files
+            .push(ScriptFile::new(PathBuf::new(), name.into(), false, false));
         let i = self.files.len() - 1;
         self.compile_source(i, source);
         ScriptId(i)
     }
 
     fn compile(&mut self, i: usize) {
+        // Уснувшие обработчики прежней версии экрана бросаются (ЛЭ.2).
+        if self.files[i].screen {
+            self.sleepers.retain(|s| s.file != i);
+        }
         let f = &mut self.files[i];
         f.modified = std::fs::metadata(&f.path).and_then(|m| m.modified()).ok();
         match std::fs::read_to_string(&f.path) {
@@ -778,8 +762,9 @@ impl Scripts {
     fn compile_source(&mut self, i: usize, source: &str) {
         let name = self.files[i].name.clone();
         let module = self.files[i].module;
+        let is_screen = self.files[i].screen;
         let declared = Arc::new(std::sync::Mutex::new(Declared::default()));
-        let result = (|| -> mlua::Result<(Option<Function>, Table)> {
+        let result = (|| -> mlua::Result<(Option<Function>, Table, Option<Table>)> {
             let env = self.lua.create_table()?;
             let meta = self.lua.create_table()?;
             meta.raw_set("__index", self.lua.globals())?;
@@ -787,6 +772,19 @@ impl Scripts {
             // `params`/`emits` (ЛА.2) — только на время верха файла: потом их в файле нет,
             // ни в списке функций, ни лишним шагом поиска имён каждый вызов.
             params::install_decl(&self.lua, &env, &declared)?;
+            let handlers = if is_screen {
+                let shadow = match &self.screen_shadow {
+                    Some(t) => t.clone(),
+                    None => {
+                        let t = self.lua.create_table()?;
+                        self.screen_shadow = Some(t.clone());
+                        t
+                    }
+                };
+                Some(screen::install(&self.lua, &env, &self.screen, &shadow)?)
+            } else {
+                None
+            };
             let ours: Vec<(&str, mlua::Value)> = catalog::PER_FILE
                 .iter()
                 .map(|n| (*n, env.raw_get(*n).unwrap_or(mlua::Value::Nil)))
@@ -810,12 +808,13 @@ impl Scripts {
             if update.is_none() && !module {
                 return Err(mlua::Error::runtime("нет функции update(me, hero, dt)"));
             }
-            Ok((update, env))
+            Ok((update, env, handlers))
         })();
         let f = &mut self.files[i];
         match result {
-            Ok((update, env)) => {
+            Ok((update, env, handlers)) => {
                 f.update = update;
+                f.handlers = handlers;
                 f.env = Some(env);
                 f.error = None;
                 f.declared = declared.lock().map(|d| d.clone()).unwrap_or_default();

@@ -1,0 +1,152 @@
+//! ЛЭ.2: хозяин экрана со скриптом.
+
+use super::*;
+
+const RUI: &str = r##"
+    head { script("scenes/scripts/ekrany/shop.luau") }
+    screen Shop {
+        Column {
+            Text("Монеты: \(game.hero.coins)")
+            for item in screen.items {
+                Button("Купить").id(buy).size(200, 40)
+            }
+            Button("Дальше").id(next).size(200, 40)
+        }.align(top_left)
+    }
+    screen Done {
+        Column {
+            Text("\(screen.note)")
+            Button("Назад").id(back_btn).size(200, 40)
+        }.align(top_left)
+    }
+"##;
+
+const SCRIPT: &str = r#"
+ui.on_open("Shop", function()
+    screen.items = { {name = "Меч", price = 3}, {name = "Щит", price = 2} }
+    screen.log = "открыт"
+end)
+ui.on_click("buy", function(row)
+    local item = screen.items[row]
+    if ui.get("game.hero.coins") >= item.price then
+        game.heal(item.price)
+    end
+end)
+ui.on_click("next", function() ui.open("Done") end)
+ui.on_close("Shop", function() game.heal(screen.log == "открыт" and 1 or 0) end)
+ui.on_open("Done", function()
+    screen.note = screen.log == nil and "чисто" or "осталось"
+end)
+ui.on_click("back_btn", function() ui.back() ui.close() end)
+"#;
+
+fn project() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "reyvec-screen-host-{}-{}",
+        std::process::id(),
+        std::thread::current()
+            .name()
+            .unwrap_or("t")
+            .replace("::", "-")
+    ));
+    let scripts = dir.join("scenes/scripts/ekrany");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("shop.luau"), SCRIPT).unwrap();
+    dir
+}
+
+fn host() -> ScreenHost {
+    let mut ui = UiScreen::parse(RUI).unwrap();
+    ui.set_number("game.hero.coins", 5.0);
+    ui.set_text("screen.note", "");
+    let mut h = ScreenHost::new(ui, &project());
+    assert!(h.has_logic());
+    h.ui_mut().announce_opened();
+    h
+}
+
+fn tap(h: &mut ScreenHost, id: &str, row: Option<usize>) {
+    let ui = h.ui_mut();
+    ui.draw([1920.0, 1080.0]);
+    let t = ui
+        .draw([1920.0, 1080.0])
+        .targets
+        .iter()
+        .find(|t| t.id.as_deref() == Some(id) && t.row == row)
+        .unwrap_or_else(|| panic!("нет {id} {row:?}"))
+        .rect;
+    ui.pointer_move([(t[0] + t[2]) / 2.0, (t[1] + t[3]) / 2.0]);
+    ui.pointer_down();
+    ui.pointer_up();
+}
+
+#[test]
+fn open_fills_the_list_and_a_row_click_sends_a_command() {
+    let mut h = host();
+    assert!(h.step(0.016).is_empty(), "{:?}", h.errors());
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    assert!(matches!(
+        h.ui().data().get("screen.items.count"),
+        Some(syntax::Value::Number(n)) if *n == 2.0
+    ));
+    tap(&mut h, "buy", Some(1));
+    let cmds = h.step(0.016);
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    assert_eq!(cmds, [("game.heal".to_string(), vec![Value::Int(2)])]);
+}
+
+#[test]
+fn switching_screens_closes_first_then_clears_then_opens() {
+    let mut h = host();
+    h.step(0.016);
+    tap(&mut h, "next", None);
+    let cmds = h.step(0.016);
+    assert_eq!(h.ui().current(), "Done");
+    // on_close видел screen.log своего экрана.
+    assert_eq!(cmds.len(), 1, "{cmds:?} {:?}", h.errors());
+    assert_eq!(cmds[0].1, [Value::Int(1)]);
+    // on_open нового — уже без данных прежнего.
+    assert_eq!(
+        h.ui().data().get("screen.note"),
+        Some(&syntax::Value::Text("чисто".into()))
+    );
+    assert!(h.ui().data().get("screen.items.count").is_none());
+    // ui.back() листает сам, ui.close() уходит игре.
+    tap(&mut h, "back_btn", None);
+    let cmds = h.step(0.016);
+    assert_eq!(h.ui().current(), "Shop");
+    assert_eq!(cmds.last().unwrap().0, "ui.close");
+}
+
+#[test]
+fn a_screen_without_script_has_no_lua() {
+    let mut h = ScreenHost::new(
+        UiScreen::parse("screen A { Button(\"а\").id(a) }").unwrap(),
+        Path::new("."),
+    );
+    assert!(!h.has_logic());
+    h.ui_mut().announce_opened();
+    assert!(h.step(0.016).is_empty());
+    assert!(h.ui_mut().take_events().is_empty(), "очередь не копится");
+}
+
+#[test]
+fn a_missing_script_file_is_an_error_not_a_crash() {
+    let ui = UiScreen::parse("head { script(\"scenes/scripts/net.luau\") } screen A { }").unwrap();
+    let h = ScreenHost::new(ui, Path::new("/nowhere"));
+    assert!(h.errors()[0].contains("не прочитать"), "{:?}", h.errors());
+}
+
+#[test]
+fn a_rebuilt_screen_keeps_screen_values() {
+    let mut h = host();
+    h.step(0.016);
+    let mut fresh = UiScreen::parse(RUI).unwrap();
+    fresh.set_number("game.hero.coins", 5.0);
+    h.replace_ui(fresh);
+    assert!(matches!(
+        h.ui().data().get("screen.items.count"),
+        Some(syntax::Value::Number(n)) if *n == 2.0
+    ));
+    assert!(h.has_logic());
+}

@@ -1,0 +1,16 @@
+[package]
+name = "reyvec-screen"
+description = "ReyVec: хозяин экрана — экран .rui вместе со своим скриптом логики (ЛЭ.2). Общий для игры и «Симуляции» редактора."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+reyvec-script.workspace = true
+reyvec-ui.workspace = true
+
+[lints]
+workspace = true

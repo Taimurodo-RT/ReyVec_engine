@@ -49,6 +49,24 @@ impl UiData {
         true
     }
 
+    /// Стирает путь `prefix` и всё под ним (`screen` → `screen.*`). Возвращает
+    /// стёртые пути.
+    pub fn remove_under(&mut self, prefix: &str) -> Vec<String> {
+        let gone: Vec<String> = self
+            .values
+            .keys()
+            .filter(|k| {
+                k.strip_prefix(prefix)
+                    .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+            })
+            .cloned()
+            .collect();
+        for k in &gone {
+            self.values.remove(k);
+        }
+        gone
+    }
+
     /// Значение по пути.
     pub fn get(&self, path: &str) -> Option<&Value> {
         self.values.get(path)

@@ -2618,6 +2618,14 @@ impl UiScreen {
         }
     }
 
+    /// Стирает данные по пути `prefix` и под ним (ЛЭ.2: `screen` при открытии нового
+    /// экрана, `screen.items` перед новым списком).
+    pub fn clear_data(&mut self, prefix: &str) {
+        for path in self.env.data.remove_under(prefix) {
+            self.changed(&path);
+        }
+    }
+
     /// Данные по пути `path` поменялись: пересчитать вид, а если от пути зависит набор
     /// блоков (`for`, `if`), — собрать экраны заново.
     fn changed(&mut self, path: &str) {

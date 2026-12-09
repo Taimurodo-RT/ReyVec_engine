@@ -4096,6 +4096,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-screen"
+version = "0.1.0"
+dependencies = [
+ "reyvec-script",
+ "reyvec-ui",
+]
+
+[[package]]
 name = "reyvec-script"
 version = "0.1.0"
 dependencies = [
