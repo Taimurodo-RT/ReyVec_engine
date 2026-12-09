@@ -111,6 +111,11 @@ fn images(ui_dir: Option<&Path>, ext: &str) -> Vec<String> {
     out
 }
 
+/// Ширина подписи слева от поля.
+const LABEL_W: f32 = 84.0;
+/// Ширина поля числа.
+const FIELD_W: f32 = 64.0;
+
 /// Строки карточки: подпись слева, поле, справа крестик (своё значение) или «из стиля».
 struct Card<'a> {
     own: &'a HashSet<String>,
@@ -118,30 +123,47 @@ struct Card<'a> {
 }
 
 impl Card<'_> {
-    /// крестик или «из стиля» для модификатора `name`.
+    /// Точка у поля (СП.1): оранжевая — значение своё у блока (щелчок возвращает
+    /// значение стиля), серая — пришло из стиля или темы.
     fn chip(&mut self, ui: &mut Ui, name: &'static str) {
-        if self.own.contains(name) {
-            if named_icon(
-                ui,
-                "x",
-                SMALL_ICON,
-                "Убрать своё значение",
-                "Будет как в стиле",
-                true,
-            )
+        let own = self.own.contains(name);
+        let (rect, r) = ui.allocate_exact_size(
+            vec2(12.0, 18.0),
+            if own { Sense::click() } else { Sense::hover() },
+        );
+        let color = if !own {
+            MUTED.gamma_multiply(0.45)
+        } else if r.hovered() {
+            Color32::WHITE
+        } else {
+            ACCENT
+        };
+        ui.painter().circle_filled(rect.center(), 3.0, color);
+        if own {
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Убрать своё значение")
+            });
+            if r.on_hover_text(format!(
+                ".{name} своё у блока. Щёлкните — будет как в стиле"
+            ))
             .clicked()
             {
                 self.edits.push((Edit::Remove(name), true));
             }
         } else {
-            ui.label(RichText::new("из стиля").small().color(MUTED));
+            r.on_hover_text(format!(".{name} — как в стиле или теме"));
         }
     }
 
+    /// Подпись слева от поля: прижата влево, одна ширина у всех (СП.1).
     fn label(ui: &mut Ui, text: &str) {
-        ui.add_sized(
-            [92.0, 18.0],
-            egui::Label::new(RichText::new(text).color(MUTED)).truncate(),
+        ui.allocate_ui_with_layout(
+            vec2(LABEL_W, 22.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(LABEL_W);
+                ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate());
+            },
         );
     }
 
@@ -167,7 +189,8 @@ impl Card<'_> {
     ) -> Option<(f32, bool)> {
         let mut v = now;
         let speed = if *range.end() <= 1.0 { 0.01 } else { 0.5 };
-        let r = ui.add(
+        let r = ui.add_sized(
+            [FIELD_W, 22.0],
             egui::DragValue::new(&mut v)
                 .range(range)
                 .speed(speed)
@@ -206,12 +229,18 @@ impl Card<'_> {
         });
     }
 
-    /// Раздел карточки, раскрыт по умолчанию.
+    /// Раздел карточки (СП.1): черта, заголовок, поля — без сворачивания, как в Figma.
     fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-        egui::CollapsingHeader::new(RichText::new(title).strong())
-            .id_salt(("ui-style-section", title))
-            .default_open(true)
-            .show(ui, body);
+        ui.add_space(GAP_M);
+        let w = ui.available_width();
+        let (line, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
+        ui.painter()
+            .hline(line.x_range(), line.center().y, Stroke::new(1.0, BORDER));
+        ui.add_space(GAP_M);
+        ui.label(RichText::new(title).strong().color(Color32::WHITE));
+        ui.add_space(GAP_S);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        body(ui);
     }
 }
 
@@ -261,10 +290,6 @@ impl UiScreens {
                 .small()
                 .color(MUTED),
             );
-        } else if path.is_empty() {
-            heading(ui, "СВОЁ У ХОЛСТА");
-        } else {
-            heading(ui, "СВОЁ У БЛОКА");
         }
         let look = el.look;
 
@@ -305,8 +330,8 @@ impl UiScreens {
                     }
                 });
             }
-            card.color_row(ui, "Цвет текста", "color", Some(el.color));
-            card.number_row(ui, "Шрифт", "font", el.font, 4.0..=200.0, "");
+            card.color_row(ui, "Цвет", "color", Some(el.color));
+            card.number_row(ui, "Размер", "font", el.font, 4.0..=200.0, "");
         });
 
         // Раскладка.
@@ -324,7 +349,7 @@ impl UiScreens {
                 );
                 card.number_row(
                     ui,
-                    "Отступ внутри",
+                    "Отступ",
                     "padding",
                     el.placement.padding[0],
                     0.0..=400.0,
@@ -350,7 +375,7 @@ impl UiScreens {
                 }
                 card.number_row(
                     ui,
-                    "Отступ внутри",
+                    "Отступ",
                     "padding",
                     el.placement.padding[0],
                     0.0..=400.0,
@@ -358,7 +383,7 @@ impl UiScreens {
                 );
                 card.number_row(
                     ui,
-                    "Отступ снаружи",
+                    "Снаружи",
                     "margin",
                     el.placement.margin[0],
                     0.0..=400.0,
@@ -497,14 +522,7 @@ impl UiScreens {
                         });
                     }
                 }
-                card.number_row(
-                    ui,
-                    "Растягиваться",
-                    "grow",
-                    el.placement.grow,
-                    0.0..=20.0,
-                    "",
-                )
+                card.number_row(ui, "Растянуть", "grow", el.placement.grow, 0.0..=20.0, "")
             });
         }
 
@@ -653,15 +671,15 @@ impl UiScreens {
                 }
                 Fill::None => {}
             }
-            card.number_row(ui, "Скругление", "radius", look.radius, 0.0..=400.0, "");
-            card.number_row(ui, "Прозрачность", "opacity", look.opacity, 0.0..=1.0, "");
+            card.number_row(ui, "Углы", "radius", look.radius, 0.0..=400.0, "");
+            card.number_row(ui, "Видимость", "opacity", look.opacity, 0.0..=1.0, "");
         });
 
         // Обводка.
         Card::section(ui, "Обводка", |ui| match look.border {
             Some((c, w)) => {
                 ui.horizontal(|ui| {
-                    Card::label(ui, "Цвет и толщина");
+                    Card::label(ui, "Цвет, толщина");
                     let a = Card::color_button(ui, Some(c));
                     let n = Card::number(ui, w, 0.0..=100.0, "");
                     if a.is_some() || n.is_some() {
@@ -877,9 +895,9 @@ mod tests {
         assert!(read().contains("head {\n}"), "{}", read());
         bot.click("Холст «Main»");
         bot.settle();
-        bot.find("СВОЁ У ХОЛСТА");
+        bot.find("Холст");
         assert!(bot.all("Копия").is_empty(), "у холста нет копии");
-        let field = bot.numbers_right_of("Отступ внутри", 0)[0].clone();
+        let field = bot.numbers_right_of("Отступ", 0)[0].clone();
         bot.set_number(&field, 32.0);
         bot.settle();
         assert!(
