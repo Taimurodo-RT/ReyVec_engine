@@ -857,6 +857,11 @@ const STATES: &[&str] = &[
     "hover", "pressed", "focus", "disabled", "checked", "selected", "dragged", "open", "first",
     "last", "odd", "even", "nth", "when",
 ];
+/// Модификатор состояния или места среди соседей (`.hover`, `.when`, `.first`…).
+pub(crate) fn is_state(name: &str) -> bool {
+    STATES.contains(&name)
+}
+
 /// Размер текста без `.font`.
 pub const DEFAULT_FONT: f32 = 24.0;
 
