@@ -172,7 +172,7 @@ screen Inventory {
                     // и строка, куда бросили; ячейки меняются местами. Ячейка, над
                     // которой держат предмет, подсвечена.
                     .drag(item.index)
-                    .drop(move_item, item.index)
+                    .drop()
                     .id(cell)
                     .hover { .border(var(accent), 2) }
                 }
@@ -186,7 +186,7 @@ screen Inventory {
         Row(spacing: 12, align: center) {
             Button(tr("inventory.take")).id(take_item)
             // Сюда можно бросить ячейку: ui.on_drop("drop_item", …) выбрасывает её.
-            Button(tr("inventory.drop")).id(drop_item).drop(throw_item, 0)
+            Button(tr("inventory.drop")).id(drop_item).drop()
             Button("+100").id(fill_bag)
             Spacer()
             Button(tr("settings.back")) { back() }
