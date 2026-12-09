@@ -1213,6 +1213,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ЛВ.4: «Разложить» расставляет узлы по ходу; правка видна как несохранённая.
+    #[test]
+    fn nodes_are_arranged_with_one_click() {
+        let dir = std::env::temp_dir().join(format!("reyvec-lv4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("lovushka.rlogic");
+        let sample = root().join("scenes/scripts/trap-nodes.rlogic");
+        std::fs::copy(&sample, &file).unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        bot.click("Разложить");
+        let code = bot.ui.code.as_ref().unwrap();
+        assert!(code.dirty(), "новые места узлов — правка файла");
+        let g = code.nodes().unwrap().graph();
+        let want = crate::editor::logic_nodes::arranged(&g);
+        for n in &g.nodes {
+            assert_eq!(n.at, want[&n.id], "узел {}", n.id);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn puzzle_room_logic_is_built_with_the_mouse() {
         let dir = root().join("scenes");
