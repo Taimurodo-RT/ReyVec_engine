@@ -799,7 +799,7 @@ mod tests {
         let mut bot = Bot::new(&dir, scene, text);
         bot.click("Интерфейс");
         bot.click("Создать");
-        bot.click("Создать файл");
+        bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.click("Добавить прямоугольник");

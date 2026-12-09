@@ -533,13 +533,34 @@ impl UiScreens {
                 true,
             )
         });
-        egui::Popup::from_toggle_button_response(&gear)
+        if gear.clicked() {
+            self.settings_open = !self.settings_open;
+        }
+        // Своё «открыто», а не общее всплывающее окно egui: выпадающие списки внутри
+        // (размер окна, язык) открывают своё и закрыли бы шестерёнку. Закрывает щелчок
+        // по самому редактору, а не по окну шестерёнки или её спискам.
+        let mut open = self.settings_open;
+        let shown = egui::Popup::from_response(&gear)
+            .open_bool(&mut open)
             .align(egui::RectAlign::BOTTOM_END)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
             .show(|ui| {
-                ui.set_min_width(300.0);
+                ui.set_min_width(320.0);
                 self.settings(ui);
             });
+        if let Some(r) = shown
+            && !gear.clicked()
+            && ui.input(|i| i.pointer.any_click())
+            && let Some(at) = ui.input(|i| i.pointer.interact_pos())
+            && !r.response.rect.contains(at)
+            && ui
+                .ctx()
+                .layer_id_at(at)
+                .is_none_or(|l| l.order != egui::Order::Foreground)
+        {
+            open = false;
+        }
+        self.settings_open = open;
         if let Some(id) = shut {
             self.close(id);
         } else if let Some(id) = pick {

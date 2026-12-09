@@ -349,7 +349,7 @@ impl UiScreens {
         if self.mode == Mode::Text {
             area = self.text_panes(ui, area);
         }
-        let rect = fit(area.shrink(GAP_L), FRAMES[self.frame].1).unwrap_or(area);
+        let rect = fit(area.shrink(GAP_L), self.frame_size()).unwrap_or(area);
         let painter = ui.painter();
         painter.rect_filled(bar, 0, PANEL);
         painter.hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(LINE, BORDER));

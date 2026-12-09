@@ -166,26 +166,35 @@ pub(crate) fn screens_for(text: &str, taken: &[String]) -> String {
 }
 
 impl UiScreens {
-    /// Строка «Готовые экраны» в окне «Создать»: выбор, с чего начать файл.
-    pub(super) fn template_picker(ui: &mut Ui, chosen: &mut Option<usize>) {
-        ui.label(RichText::new("Начать с").color(TEXT));
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(chosen.is_none(), "Пустой экран")
-                .clicked()
-            {
-                *chosen = None;
-            }
-            for (i, (title, hint, ..)) in SCREENS.iter().enumerate() {
+    /// «Источник» в окне «Новый экран»: с чего начать — новый пустой холст или готовый
+    /// экран из библиотеки движка.
+    pub(super) fn template_picker(ui: &mut Ui, chosen: &mut Option<usize>, width: f32) {
+        let shown = match chosen {
+            Some(i) => SCREENS[*i].0,
+            None => "Новый",
+        };
+        egui::ComboBox::from_id_salt("ui-create-source")
+            .width(width)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
                 if ui
-                    .selectable_label(*chosen == Some(i), *title)
-                    .on_hover_text(*hint)
+                    .selectable_label(chosen.is_none(), "Новый")
+                    .on_hover_text("Пустой холст размером с окно игры")
                     .clicked()
                 {
-                    *chosen = Some(i);
+                    *chosen = None;
                 }
-            }
-        });
+                ui.separator();
+                for (i, (title, hint, ..)) in SCREENS.iter().enumerate() {
+                    if ui
+                        .selectable_label(*chosen == Some(i), *title)
+                        .on_hover_text(*hint)
+                        .clicked()
+                    {
+                        *chosen = Some(i);
+                    }
+                }
+            });
     }
 
     /// Дописать экраны готового файла `i` в открытый файл.
@@ -442,14 +451,14 @@ mod tests {
         let mut bot = Bot::new(&dir, scene, text);
         bot.click("Интерфейс");
         bot.click("Создать");
-        bot.click("Главное меню");
-        bot.click("Создать файл");
+        bot.choose("Новый", "Главное меню");
+        bot.click("Создать экран");
         bot.settle();
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         assert!(read().contains("screen MainMenu {"), "{}", read());
         bot.click("Создать");
-        bot.click("Сумка");
+        bot.choose("Новый", "Сумка");
         bot.click("Экран «Сумка» в открытом файле");
         bot.settle();
         assert!(read().contains("screen Inventory {"), "{}", read());
@@ -473,6 +482,46 @@ mod tests {
             "{}",
             list[0].text
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Окно «Новый экран»: папка — из списка или новая, источник — из списка.
+    #[test]
+    fn new_screen_window_picks_folder_and_source_from_lists() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-new-screen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/hud")).unwrap();
+        std::fs::create_dir_all(dir.join("ui/styles")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.find("Новый экран");
+        // Служебной папки styles в списке нет, своя hud есть.
+        bot.choose("ui/", "ui/hud/");
+        bot.choose("Новый", "Пауза");
+        bot.click("Создать экран");
+        bot.settle();
+        let made = std::fs::read_to_string(dir.join("ui/hud/new_screen.rui")).unwrap();
+        assert!(made.contains("screen Pause"), "{made}");
+        // Новая папка: имя вписывают под списком.
+        bot.click("Создать");
+        bot.choose("ui/", "Новая папка…");
+        let field = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == egui::accesskit::Role::TextInput && w.value.is_empty())
+            .expect("поле новой папки")
+            .clone();
+        bot.click_at(field.rect.center());
+        bot.type_text("menu");
+        bot.click("Создать экран");
+        bot.settle();
+        assert!(dir.join("ui/menu/new_screen.rui").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
