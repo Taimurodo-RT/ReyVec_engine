@@ -1272,6 +1272,23 @@ mod tests {
             nodes(&bot).graph().nodes.is_empty(),
             "Delete убрал выделенные"
         );
+        // Крестик в шапке убирает узел сразу.
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        bot.double_click(bot.find("Ждать").rect.center());
+        for _ in 0..5 {
+            bot.frame(Vec::new());
+        }
+        let id = nodes(&bot).graph().nodes[0].id;
+        let close = {
+            let g = nodes(&bot);
+            let r = g.rects[&id];
+            g.view
+                .to_screen(egui::pos2(r.right() - 18.0, r.top() + 16.0))
+                .unwrap()
+        };
+        bot.click_at(close);
+        bot.settle();
+        assert!(nodes(&bot).graph().nodes.is_empty(), "крестик убрал узел");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

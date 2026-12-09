@@ -1029,6 +1029,7 @@ impl NodeGraph {
             pass,
             dirty: false,
             me_names,
+            gone: Vec::new(),
         };
         let size = viewport.size();
         if empty_click {
@@ -1047,7 +1048,9 @@ impl NodeGraph {
             ui.ctx().input_mut(|i| i.modifiers = real);
         }
         let mut dirty = v.dirty;
+        let gone = std::mem::take(&mut v.gone);
         self.snarl = snarl;
+        dirty |= self.remove_nodes(&gone);
         dirty |= self.mouse_after(ui, real, &places);
         dirty |= self.delete_key(ui);
         self.minimap(ui, viewport);
@@ -1322,10 +1325,16 @@ impl NodeGraph {
             return false;
         }
         let picked = self.picked(ui.ctx());
+        self.remove_nodes(&picked)
+    }
+
+    /// Убрать узлы `list` (Delete или крестик в шапке). `true` — что-то убрали.
+    fn remove_nodes(&mut self, list: &[NodeId]) -> bool {
         let mut any = false;
-        for n in picked {
+        for &n in list {
             if self.snarl.get_node(n).is_some() {
                 self.snarl.remove_node(n);
+                self.chosen.retain(|c| *c != n);
                 any = true;
             }
         }
@@ -1520,6 +1529,8 @@ struct Viewer<'a> {
     dirty: bool,
     /// Свои поля, которые граф уже пишет или читает: для выбора в поле.
     me_names: Vec<String>,
+    /// Узлы, убранные крестиком в шапке: удаляются после показа холста.
+    gone: Vec<NodeId>,
 }
 
 /// Что выбрали в меню поля значения.
@@ -1739,7 +1750,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         let base = snarl[node].base();
         if base.has_header() {
             let n = &snarl[node];
-            node_canvas::header(ui, icon(&n.kind), &title(n), color(base));
+            if node_canvas::header_closable(ui, icon(&n.kind), &title(n), color(base)) {
+                self.gone.push(node);
+            }
             return;
         }
         // Значение — «пилюля» в одну строку: название и его настройка рядом.
