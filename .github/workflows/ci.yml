@@ -6,9 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Ветки PR: новый пуш отменяет прошлую проверку той же ветки. Main: каждое слияние
+# проверяется до конца (своя группа на каждый коммит), иначе не видно, какое слияние
+# сломало main (6–10 декабря большинство проверок main было отменено).
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
