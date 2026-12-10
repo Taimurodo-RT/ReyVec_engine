@@ -105,6 +105,9 @@ pub struct ActorIn {
     /// Обрыв у ног (Дм.2): -1 слева, 1 справа, 0 нет. Обрыв с обеих сторон — в ту
     /// сторону, куда предмет идёт. В воздухе 0.
     pub edge: f64,
+    /// Путь к `go_x`, `go_y` (Дм.2): пришёл; пути нет.
+    pub arrived: bool,
+    pub no_path: bool,
     pub hp: u32,
     pub alive: bool,
     /// Касается героя.
@@ -135,6 +138,8 @@ pub struct ActorOut {
     pub hidden: bool,
     /// Подобран (предмет): движок один раз даёт событие «подобрал».
     pub collected: bool,
+    /// Куда идти по платформам (Дм.2, `me.go_x`, `me.go_y`): движок сам бежит и прыгает.
+    pub go: Option<[f64; 2]>,
     /// Место после вызова (скрипт предмета может его поменять).
     pub x: Option<f64>,
     pub y: Option<f64>,
@@ -333,6 +338,10 @@ struct Keys {
     on_ground: mlua::LuaString,
     wall: mlua::LuaString,
     edge: mlua::LuaString,
+    arrived: mlua::LuaString,
+    no_path: mlua::LuaString,
+    go_x: mlua::LuaString,
+    go_y: mlua::LuaString,
     hp: mlua::LuaString,
     alive: mlua::LuaString,
     touching: mlua::LuaString,
@@ -356,6 +365,10 @@ impl Keys {
             on_ground: k("on_ground")?,
             wall: k("wall")?,
             edge: k("edge")?,
+            arrived: k("arrived")?,
+            no_path: k("no_path")?,
+            go_x: k("go_x")?,
+            go_y: k("go_y")?,
             hp: k("hp")?,
             alive: k("alive")?,
             touching: k("touching")?,
@@ -1066,6 +1079,8 @@ impl Scripts {
             me.raw_set(&k.on_ground, input.on_ground)?;
             me.raw_set(&k.wall, input.wall)?;
             me.raw_set(&k.edge, input.edge)?;
+            me.raw_set(&k.arrived, input.arrived)?;
+            me.raw_set(&k.no_path, input.no_path)?;
             me.raw_set(&k.hp, input.hp)?;
             me.raw_set(&k.alive, input.alive)?;
             me.raw_set(&k.touching, input.touching)?;
@@ -1103,6 +1118,13 @@ impl Scripts {
                 jump: flag(&k.jump)?,
                 hidden: flag(&k.hidden)?,
                 collected: flag(&k.collected)?,
+                go: match (
+                    me.raw_get::<Option<f64>>(&k.go_x)?,
+                    me.raw_get::<Option<f64>>(&k.go_y)?,
+                ) {
+                    (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some([x, y]),
+                    _ => None,
+                },
                 x: me.raw_get(&k.x)?,
                 y: me.raw_get(&k.y)?,
                 z: me.raw_get(&k.z)?,
@@ -1153,6 +1175,9 @@ impl Scripts {
             out.jump |= got.jump;
             out.hidden |= got.hidden;
             out.collected |= got.collected;
+            if got.go.is_some() {
+                out.go = got.go;
+            }
             let moved = |v: Option<f64>, was: f64| v.filter(|v| *v != was);
             if let Some(x) = moved(got.x, input.x) {
                 input.x = x;

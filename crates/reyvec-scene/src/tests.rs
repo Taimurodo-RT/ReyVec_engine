@@ -2826,3 +2826,50 @@ fn enemy_turns_at_the_edge_of_a_platform() {
     assert!(lo < -0.3 && hi > 0.3, "ходил от {lo} до {hi}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Дм.2б: `me.go_x`, `me.go_y` — враг сам запрыгивает на ящик, спрыгивает и доходит до
+/// места; до места на высокой полке пути нет — стоит.
+#[test]
+fn enemy_walks_over_a_box_to_the_place() {
+    let dir = std::env::temp_dir().join(format!("reyvec-goto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/go.luau"),
+        "function update(me)\n  me.go_x = me.props.x\n  me.go_y = me.props.y\n  me.seen_arrived = me.arrived\nend\n",
+    )
+    .unwrap();
+    let level = |x: f64, y: f64| {
+        minimal(&format!(
+            r##"nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "ящик", solids: [(at: (1.0, -0.675), size: (1.0, 0.25))]),
+        (name: "полка", solids: [(at: (-2.0, 1.0), size: (1.0, 0.1))]),
+        (name: "жук", at: (-1.0, -0.7), dummy: (size: (0.2, 0.12), hp: 3), script: "scripts/go.luau",
+            props: {{"x": {x}, "y": {y}}},
+            shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.12), color: "#3d6b3a")]),
+    ]"##
+        ))
+    };
+    let run = |text: &str, n: usize| {
+        let file = SceneFile::parse_in(text, Some(&dir)).unwrap();
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let mut top = f32::MIN;
+        let mut t = 0;
+        for _ in 0..n {
+            t = steps(&mut w, t, 1);
+            let snap = w.snapshot();
+            assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+            top = top.max(snap.targets[0].at[1]);
+        }
+        (w.snapshot().targets[0].at, top)
+    };
+    let (at, top) = run(&level(2.5, -0.8), 600);
+    assert!((at[0] - 2.5).abs() < 0.06, "дошёл до {at:?}");
+    assert!(top > -0.55, "был на ящике: выше {top}");
+    // Полка на высоте 1 — не допрыгнуть: стоит на месте.
+    let (at, _) = run(&level(-2.0, 1.05), 120);
+    assert!((at[0] - -1.0).abs() < 0.05, "не пошёл: {at:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

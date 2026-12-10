@@ -562,6 +562,7 @@ impl Spawner<'_> {
                         collected: false,
                         touching: false,
                         inside: false,
+                        walker: Default::default(),
                     },
                     Dynamic,
                 ));

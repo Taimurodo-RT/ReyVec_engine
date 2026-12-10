@@ -264,6 +264,8 @@ pub struct Scripted {
     /// `on_enter`, `on_leave`, 9.10).
     pub(super) touching: bool,
     pub(super) inside: bool,
+    /// Путь врага к месту `go_x`, `go_y` (Дм.2).
+    pub(super) walker: reyvec_game::nav::Walker,
 }
 
 /// Прямоугольник касания предмета в его координатах (середина и половины сторон): по

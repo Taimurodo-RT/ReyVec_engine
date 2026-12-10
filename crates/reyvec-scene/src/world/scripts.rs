@@ -108,6 +108,14 @@ pub(super) fn run_scripts(
     }
     // Твёрдое уровня для обрывов (Дм.2): собирается, только если есть враги.
     let mut level: Option<Space> = None;
+    // Неподвижные опоры для пути по платформам (Дм.2).
+    let still: Vec<reyvec_game::Collider> = solids
+        .0
+        .iter()
+        .zip(&solids.1)
+        .filter(|(_, moving)| !**moving)
+        .map(|(c, _)| *c)
+        .collect();
     for (entity, mut s, mut place, target, zone) in &mut actors {
         let s = &mut *s;
         let (pos, vel, on_ground, wall, hp, alive) = match &target {
@@ -161,6 +169,8 @@ pub(super) fn run_scripts(
             on_ground,
             wall,
             edge,
+            arrived: s.walker.going == reyvec_game::nav::Going::Arrived,
+            no_path: s.walker.going == reyvec_game::nav::Going::NoPath,
             hp,
             alive,
             touching,
@@ -178,6 +188,18 @@ pub(super) fn run_scripts(
             Some(mut t) => {
                 t.dummy.intent.x = out.move_x;
                 t.dummy.intent.jump_pressed |= out.jump;
+                // Путь по платформам (Дм.2): бег и прыжки решает ходок.
+                match out.go {
+                    Some(goal) => {
+                        let agent = reyvec_game::nav::Agent::of(&t.dummy.tuning);
+                        let map = reyvec_game::nav::NavMap::build(&still, &agent);
+                        let b = &t.dummy.body;
+                        let steer = s.walker.steer(&map, &agent, b.pos, b.on_ground, goal);
+                        t.dummy.intent.x = steer.move_x;
+                        t.dummy.intent.jump_pressed |= steer.jump;
+                    }
+                    None => s.walker = Default::default(),
+                }
                 // Прыжок врага всегда в полную высоту.
                 t.dummy.intent.jump_held = true;
             }
