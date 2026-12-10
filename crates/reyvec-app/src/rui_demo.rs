@@ -3084,6 +3084,17 @@ mod tests {
             done: true,
         });
         assert_eq!(press(&mut demo, hero, "next"), vec![Request::NextLevel]);
+        // С клавиатуры, как в hud_event: Enter без выбранной кнопки жмёт первую.
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        screen.pointer_leave();
+        if screen.focused().is_none() {
+            screen.take_key(UiKey::Next);
+        }
+        let (_, Some(UiEvent::Click { actions, .. })) = screen.take_key(UiKey::Activate) else {
+            panic!("Enter не нажал «Дальше»");
+        };
+        demo.run_hud(&actions);
+        assert_eq!(demo.take_requests(), vec![Request::NextLevel]);
         // Игра идёт — HUD снова не берёт мышь.
         demo.set_level(LevelData::default());
         demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
