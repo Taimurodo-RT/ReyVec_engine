@@ -201,6 +201,9 @@
 | Значения в полях узлов: «▾» — настройка, своё поле, поле героя; значение с одним проводом сворачивается в поле; «предмет» — списком уровня (ЛН.1) | `field_value_is_picked_from_the_menu`, `values_fold_into_fields`, `value_wired_alone_folds_and_comes_back` |
 | Библиотека узлов справа: группы свёрнуты, двойной щелчок ставит узел следом с проводом, узел тянут на холст; у кода — те же группы со словами каталога; слева дерево папки скриптов и карточка файла (ЛН.2) | `library_nodes_are_added_with_double_clicks_and_drag`, `every_node_has_a_group_and_a_title`, `code_has_the_same_words_as_the_old_book`, `scripts_tree_has_folders_and_outside` |
 | Порядок на холсте: «Разложить», «Столбцом» / «Строкой», рамки (ЛВ.4) | `nodes_are_arranged_with_one_click`, `arrange_follows_the_flow`, `frame_moves_with_its_nodes` |
+| Холст узлов: щелчок выделяет узел, рамка левой кнопкой, Delete убирает выделенные, крестик в шапке — узел (Роман 2026-12-09) | `nodes_are_picked_with_the_left_button_and_deleted` |
+| Дерево скриптов: правый щелчок — новая вкладка, «Переименовать…» (ссылки в сценах правятся), «Удалить…» с подтверждением | `renaming_a_script_keeps_extension_and_fixes_the_scene` |
+| Консоль под кодом: проблемы файла (щелчок — к узлу), ошибки из игры по одной, стенд | `console_names_the_node_and_shows_it`, `console_keeps_each_game_error_once` |
 | Деталь «Выход на уровень»: уровень и точка списками, провод «перейти» (Пр.2) | `exit_to_another_level_is_set_with_the_mouse`, `fresh_pieces_parse_in_scene_file` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
 | «Управление»: действия игры в файл и обратно, имена и клавиши проверяются как в движке | `actions_round_trip_through_the_scene_file`, `names_and_keys_are_checked_like_the_engine` |

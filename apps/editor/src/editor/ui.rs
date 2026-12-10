@@ -167,8 +167,17 @@ pub(crate) enum Action {
     DiscardAndOpen(PathBuf),
     /// Закрыть без сохранения.
     ForceClose,
-    /// Открыть скрипт на странице «Поведения» «Логики» (Л.5, ЛК.1).
+    /// Открыть скрипт на странице «Поведения» «Логики» (Л.5, ЛК.1) новой вкладкой.
     OpenScript(PathBuf),
+    /// Открыть скрипт на месте текущей вкладки, если в ней нет правок (щелчок в дереве).
+    OpenScriptHere(PathBuf),
+    /// Скрипт переименовали (`to`) или удалили (`None`) из дерева «Поведений»: вкладку
+    /// открыть заново или закрыть, `note` — в консоль.
+    ScriptMoved {
+        from: PathBuf,
+        to: Option<PathBuf>,
+        note: String,
+    },
     /// Строка в консоль (ошибка из карточки).
     Log(String),
     /// Во время игры: камера перестаёт следить за героем, сцену можно двигать (F8).
@@ -1199,6 +1208,62 @@ impl EditorUi {
         self.logic_page = Page::Behaviours;
     }
 
+    /// Щелчок в дереве «Поведений»: файл встаёт на место текущей вкладки, если в ней нет
+    /// правок (как предпросмотр); иначе — новой вкладкой.
+    pub(crate) fn show_script_here(&mut self, path: &Path) {
+        let open = self
+            .code
+            .iter()
+            .chain(&self.code_tabs)
+            .any(|c| c.path == path);
+        if !open && let Some(c) = self.code.as_ref().filter(|c| !c.dirty()) {
+            let old = c.path.clone();
+            self.code = None;
+            if let Some(i) = self.code_order.iter().position(|p| *p == old) {
+                self.code_order.remove(i);
+                // Новая встанет справа от прежней соседки — то есть на это же место.
+                let left = i
+                    .checked_sub(1)
+                    .and_then(|j| self.code_order.get(j).cloned());
+                if let Some(j) = left.and_then(|l| self.code_tabs.iter().position(|c| c.path == l))
+                {
+                    self.switch_code(j);
+                }
+            }
+        }
+        self.show_script(path);
+    }
+
+    /// Файл скрипта переименовали или удалили: его вкладка закрывается, при
+    /// переименовании файл открывается заново под новым именем.
+    pub(crate) fn script_moved(&mut self, from: &Path, to: Option<&Path>, note: String) {
+        let was_current = self.code.as_ref().is_some_and(|c| c.path == from);
+        if was_current {
+            self.code = None;
+        }
+        self.code_tabs.retain(|c| c.path != from);
+        let at = self.code_order.iter().position(|p| p == from);
+        self.code_order.retain(|p| p != from);
+        if self.code.is_none()
+            && let Some(next) = at
+                .and_then(|i| {
+                    self.code_order
+                        .get(i.min(self.code_order.len().saturating_sub(1)))
+                })
+                .cloned()
+            && let Some(i) = self.code_tabs.iter().position(|c| c.path == next)
+        {
+            self.code = Some(self.code_tabs.remove(i));
+        }
+        if let Some(to) = to
+            && (was_current || at.is_some())
+        {
+            self.show_script(to);
+        }
+        self.explorer.refresh();
+        self.push_log([(GOOD, note)]);
+    }
+
     /// Сделать текущей вкладку `i` из `code_tabs`; прежняя текущая встаёт на её место.
     fn switch_code(&mut self, i: usize) {
         let picked = self.code_tabs.remove(i);
@@ -1232,9 +1297,6 @@ impl EditorUi {
     /// Вкладки открытых файлов над кодом (ЛК.5): щелчок — перейти, «×» — закрыть (с
     /// несохранёнными правками сначала спросят).
     fn code_tab_bar(&mut self, ui: &mut Ui) {
-        if self.code_tabs.is_empty() {
-            return;
-        }
         let Some(current) = self.code.as_ref().map(|c| c.path.clone()) else {
             return;
         };
@@ -1252,8 +1314,9 @@ impl EditorUi {
             .collect();
         let mut pick = None;
         let mut close = None;
+        let code = &mut self.code;
         egui::Panel::top("code-tabs")
-            .exact_size(32.0)
+            .exact_size(36.0)
             .resizable(false)
             .frame(
                 Frame::NONE
@@ -1261,42 +1324,58 @@ impl EditorUi {
                     .inner_margin(Margin::symmetric(GAP_L as i8, 0)),
             )
             .show(ui, |ui| {
-                egui::ScrollArea::horizontal()
-                    .id_salt("code-tabs")
-                    .show(ui, |ui| {
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = GAP_S;
-                            for (path, name, dirty, on) in &names {
-                                let on = *on;
-                                let text = if *dirty {
-                                    format!("● {name}")
-                                } else {
-                                    name.clone()
-                                };
-                                let col = if on { TEXT } else { TEXT_DIM };
-                                if ui
-                                    .add(egui::Button::selectable(
-                                        on,
-                                        RichText::new(text).color(col),
-                                    ))
-                                    .clicked()
-                                {
-                                    pick = Some(path.clone());
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("×").color(MUTED))
-                                            .frame(false),
-                                    )
-                                    .on_hover_text("Закрыть")
-                                    .clicked()
-                                {
-                                    close = Some(path.clone());
-                                }
-                                ui.add_space(GAP_M);
-                            }
-                        });
-                    });
+                // Слева вкладки открытых файлов, справа кнопки текущего (бывшая строка
+                // «← Файлы», убрана по просьбе Романа 2026-12-09).
+                egui::Sides::new().shrink_left().show(
+                    ui,
+                    |ui| {
+                        egui::ScrollArea::horizontal()
+                            .id_salt("code-tabs")
+                            .show(ui, |ui| {
+                                ui.horizontal_centered(|ui| {
+                                    ui.spacing_mut().item_spacing.x = GAP_S;
+                                    for (path, name, dirty, on) in &names {
+                                        let on = *on;
+                                        let text = if *dirty {
+                                            format!("● {name}")
+                                        } else {
+                                            name.clone()
+                                        };
+                                        let col = if on { TEXT } else { TEXT_DIM };
+                                        let r = ui
+                                            .add(egui::Button::selectable(
+                                                on,
+                                                RichText::new(text).color(col),
+                                            ))
+                                            .on_hover_text(if *dirty {
+                                                "Не сохранён: Ctrl+S"
+                                            } else {
+                                                "Открытый файл"
+                                            });
+                                        if r.clicked() {
+                                            pick = Some(path.clone());
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new("×").color(MUTED))
+                                                    .frame(false),
+                                            )
+                                            .on_hover_text("Закрыть (Esc)")
+                                            .clicked()
+                                        {
+                                            close = Some(path.clone());
+                                        }
+                                        ui.add_space(GAP_M);
+                                    }
+                                });
+                            });
+                    },
+                    |ui| {
+                        if let Some(c) = code.as_mut() {
+                            c.tools(ui);
+                        }
+                    },
+                );
             });
         if let Some(i) = pick
             .or(close.clone())
@@ -1529,6 +1608,11 @@ impl EditorUi {
         if TOOLS.contains(&name) {
             return;
         }
+        // На страницах «Логики» без сцены (Поведения, Журнал) Delete и Ctrl+Z — про узлы и
+        // код, а не про невидимую сцену.
+        if self.in_logic() && self.logic_page != Page::Level {
+            return;
+        }
         // Пока печатают в поле, буквы и Ctrl+Z принадлежат полю.
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -1607,6 +1691,13 @@ impl EditorUi {
         }
         let project = self.explorer.project().map(Path::to_path_buf);
         let open = self.code.as_ref().map(|c| c.path.clone());
+        let dirty: Vec<PathBuf> = self
+            .code
+            .iter()
+            .chain(&self.code_tabs)
+            .filter(|c| c.dirty())
+            .map(|c| c.path.clone())
+            .collect();
         egui::Panel::left("logic-library")
             .default_size(280.0)
             .resizable(true)
@@ -1634,8 +1725,23 @@ impl EditorUi {
                                 .show(ui, |ui| code.card(ui));
                         });
                 }
-                pages::library(ui, project.as_deref(), open.as_deref(), &mut self.actions);
+                pages::library(
+                    ui,
+                    project.as_deref(),
+                    open.as_deref(),
+                    &dirty,
+                    &mut self.actions,
+                );
             });
+        // Библиотека справа на всю высоту, как дерево слева (Роман 2026-12-09).
+        if let Some(code) = self.code.as_mut() {
+            egui::Panel::right("code-library")
+                .resizable(true)
+                .default_size(RIGHT_WIDTH)
+                .size_range(SIDE_RANGE)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
+                .show(ui, |ui| code.library(ui));
+        }
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {
