@@ -16,6 +16,12 @@ pub(super) fn edit_text(src: &str, edits: &[Edit], pos: reyvec_ui::Pos) -> Resul
             }
             Edit::Text(t) => reyvec_ui::edit::set_text(&text, pos.line, pos.column, t),
             Edit::Size(w, h) => set_size(&text, pos, *w, *h),
+            Edit::StateSet(state, name, args) => {
+                reyvec_ui::edit::set_state_modifier(&text, pos.line, pos.column, state, name, args)
+            }
+            Edit::StateRemove(state, name) => {
+                reyvec_ui::edit::remove_state_modifier(&text, pos.line, pos.column, state, name)
+            }
             Edit::Actions(list) => {
                 crate::editor::ui_screens::actions::set_actions(&text, pos.line, pos.column, list)
             }
@@ -117,8 +123,16 @@ impl UiScreens {
         if shown {
             ui.add_space(GAP_M);
             // Вкладки «Вид» и «Откуда» (СП.1) вместо одного длинного списка.
-            let tabs = [(StyleTab::Look, "Вид"), (StyleTab::Origins, "Откуда")];
-            segmented(ui, &mut self.style_tab, &tabs);
+            let tabs: &[(StyleTab, &str)] = if canvas {
+                &[(StyleTab::Look, "Вид"), (StyleTab::Origins, "Откуда")]
+            } else {
+                &[
+                    (StyleTab::Look, "Вид"),
+                    (StyleTab::States, "Состояния"),
+                    (StyleTab::Origins, "Откуда"),
+                ]
+            };
+            segmented(ui, &mut self.style_tab, tabs);
             match self.style_tab {
                 StyleTab::Look => {
                     self.edit_card(ui);
@@ -137,9 +151,13 @@ impl UiScreens {
                         }
                     }
                 }
+                StyleTab::States if !canvas => self.states_card(ui),
+                StyleTab::States => self.edit_card(ui),
                 StyleTab::Origins => self.origins(ui),
             }
         }
+        // Холст показывает блок в правимом состоянии (СП.3), только пока вкладка открыта.
+        self.sync_shown_state();
         self.theme_and_styles(ui);
     }
 

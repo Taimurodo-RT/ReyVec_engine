@@ -114,7 +114,7 @@ impl Fill {
 }
 
 /// Цвет как в файле: `#RRGGBBAA`.
-fn hex_of(c: Color) -> String {
+pub(super) fn hex_of(c: Color) -> String {
     reyvec_ui::edit::hex(rgba_of(c))
 }
 
@@ -123,7 +123,7 @@ fn rgba_of(c: Color) -> [u8; 4] {
         .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-fn num(v: f32) -> String {
+pub(super) fn num(v: f32) -> String {
     reyvec_ui::edit::number(v)
 }
 
@@ -179,7 +179,7 @@ const LABEL_W: f32 = 84.0;
 const FIELD_W: f32 = 64.0;
 
 /// Строки карточки: подпись слева, поле, справа крестик (своё значение) или «из стиля».
-struct Card<'a> {
+pub(super) struct Card<'a> {
     own: &'a HashSet<String>,
     edits: Edits,
 }
@@ -218,7 +218,7 @@ impl Card<'_> {
     }
 
     /// Подпись слева от поля: прижата влево, одна ширина у всех (СП.1).
-    fn label(ui: &mut Ui, text: &str) {
+    pub(super) fn label(ui: &mut Ui, text: &str) {
         ui.allocate_ui_with_layout(
             vec2(LABEL_W, 22.0),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -230,7 +230,7 @@ impl Card<'_> {
     }
 
     /// Кнопка цвета; `Some` — новый цвет.
-    fn color_button(ui: &mut Ui, now: Option<Color>) -> Option<String> {
+    pub(super) fn color_button(ui: &mut Ui, now: Option<Color>) -> Option<String> {
         let rgba = now.map_or([0, 0, 0, 0], rgba_of);
         let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
         egui::color_picker::color_edit_button_srgba(
@@ -243,7 +243,7 @@ impl Card<'_> {
     }
 
     /// Поле числа; `Some((число, записать сразу))` — поменяли.
-    fn number(
+    pub(super) fn number(
         ui: &mut Ui,
         now: f32,
         range: std::ops::RangeInclusive<f32>,
@@ -292,7 +292,7 @@ impl Card<'_> {
     }
 
     /// Раздел карточки (СП.1): черта, заголовок, поля — без сворачивания, как в Figma.
-    fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    pub(super) fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         ui.add_space(GAP_M);
         let w = ui.available_width();
         let (line, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
@@ -306,7 +306,7 @@ impl Card<'_> {
     }
 
     /// Кнопка выбора из нескольких (СП.2): выбранная — с оранжевой рамкой.
-    fn pick(ui: &mut Ui, on: bool, text: &str, hint: &str) -> bool {
+    pub(super) fn pick(ui: &mut Ui, on: bool, text: &str, hint: &str) -> bool {
         let r = ui
             .add(egui::Button::selectable(on, text).min_size(vec2(0.0, 22.0)))
             .on_hover_text(hint);

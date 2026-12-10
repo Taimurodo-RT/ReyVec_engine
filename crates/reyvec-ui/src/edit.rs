@@ -197,6 +197,165 @@ pub fn remove_modifier(src: &str, line: u32, column: u32, name: &str) -> Result<
     Ok(out)
 }
 
+/// Состояние блока `.hover { … }` (без своих скобок) и что у него внутри.
+struct StateSource {
+    /// Весь модификатор состояния.
+    span: Range<usize>,
+    /// Между фигурными скобками.
+    inner: Range<usize>,
+    mods: Vec<ModSource>,
+}
+
+/// Модификаторы подряд от `at` до `limit`: `.a(1) .b { … }`.
+fn chain(src: &str, mut at: usize, limit: usize) -> Vec<ModSource> {
+    let s = Scan { src: &src[..limit] };
+    let mut out = Vec::new();
+    loop {
+        let p = s.skip_space(at);
+        if s.at(p) != Some('.') {
+            break;
+        }
+        let Some(name_end) = s.ident(p + 1) else {
+            break;
+        };
+        let mut end = name_end;
+        let mut args = None;
+        let q = s.skip_space(end);
+        if s.at(q) == Some('(') {
+            let Some(close) = s.matching(q, '(', ')') else {
+                break;
+            };
+            args = Some(q + 1..close);
+            end = close + 1;
+        }
+        let q = s.skip_space(end);
+        let mut inner = false;
+        if s.at(q) == Some('{') {
+            let Some(close) = s.matching(q, '{', '}') else {
+                break;
+            };
+            end = close + 1;
+            inner = true;
+        }
+        out.push(ModSource {
+            name: src[p + 1..name_end].to_owned(),
+            span: p..end,
+            args,
+            inner,
+            line: line_of(src, p),
+        });
+        at = end;
+    }
+    out
+}
+
+/// Последнее состояние `state` блока без своих скобок (`.hover { … }`, не `.nth(2) { … }`).
+fn state_of(src: &str, b: &BlockSource, state: &str) -> Option<StateSource> {
+    let m = b
+        .mods
+        .iter()
+        .rev()
+        .find(|m| m.name == state && m.inner && m.args.is_none())?;
+    let open = m.span.start + src[m.span.clone()].find('{')?;
+    let inner = open + 1..m.span.end - 1;
+    Some(StateSource {
+        span: m.span.clone(),
+        mods: chain(src, inner.start, inner.end),
+        inner,
+    })
+}
+
+/// Свои модификаторы блока в состоянии `state` (`.hover { .color(#FFF) }`): имя и текст в
+/// скобках, по порядку. Пусто — состояния у блока нет.
+pub fn state_modifiers(src: &str, line: u32, column: u32, state: &str) -> Vec<(String, String)> {
+    block_at(src, line, column)
+        .and_then(|b| state_of(src, &b, state))
+        .map(|st| {
+            st.mods
+                .iter()
+                .filter(|m| !m.inner)
+                .map(|m| {
+                    let args = m.args.clone().map_or(String::new(), |r| src[r].to_owned());
+                    (m.name.clone(), args)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Ставит модификатор `.name(args)` в состояние `state` блока (СП.3): меняет значения
+/// прежнего, дописывает новый внутрь фигурных скобок, а нет состояния — дописывает
+/// `.state { .name(args) }` после модификаторов блока.
+pub fn set_state_modifier(
+    src: &str,
+    line: u32,
+    column: u32,
+    state: &str,
+    name: &str,
+    args: &str,
+) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let text = format!(".{name}({args})");
+    let mut out = src.to_owned();
+    let Some(st) = state_of(src, &b, state) else {
+        out.insert_str(end_of(&b), &format!(".{state} {{ {text} }}"));
+        return Ok(out);
+    };
+    if let Some(m) = st.mods.iter().rev().find(|m| m.name == name && !m.inner) {
+        match &m.args {
+            Some(r) => out.replace_range(r.clone(), args),
+            None => out.insert_str(m.span.end, &format!("({args})")),
+        }
+    } else if let Some(last) = st.mods.last() {
+        out.insert_str(last.span.end, &format!(" {text}"));
+    } else {
+        out.replace_range(st.inner, &format!(" {text} "));
+    }
+    Ok(out)
+}
+
+/// Убирает `.name(…)` из состояния `state` блока; опустевшее состояние уходит целиком.
+pub fn remove_state_modifier(
+    src: &str,
+    line: u32,
+    column: u32,
+    state: &str,
+    name: &str,
+) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let Some(st) = state_of(src, &b, state) else {
+        return Ok(src.to_owned());
+    };
+    let left: Vec<&ModSource> = st
+        .mods
+        .iter()
+        .filter(|m| m.inner || m.name != name)
+        .collect();
+    let mut out = src.to_owned();
+    if left.is_empty() && src[st.inner.clone()].trim_start().starts_with('.') {
+        // Внутри были только эти модификаторы (без комментариев): состояние не нужно.
+        let ls = line_start(src, st.span.start);
+        let le = line_end(src, st.span.end);
+        let alone =
+            src[ls..st.span.start].trim().is_empty() && src[st.span.end..le].trim().is_empty();
+        if alone && ls > 0 {
+            out.replace_range(ls - 1..le, "");
+        } else {
+            out.replace_range(st.span, "");
+        }
+        return Ok(out);
+    }
+    for m in st.mods.iter().rev().filter(|m| m.name == name && !m.inner) {
+        // Вместе с пробелом перед ним, чтобы не копились пустые места.
+        let mut start = m.span.start;
+        while start > st.inner.start && src[..start].ends_with(' ') {
+            start -= 1;
+        }
+        out.replace_range(start..m.span.end, "");
+    }
+    Ok(out)
+}
+
 /// Меняет первую строку в кавычках в скобках блока: `Text("Привет")`. Ключ языка
 /// (`tr("menu.play")`) и вставки данных так не меняются — их правят в файле.
 pub fn set_text(src: &str, line: u32, column: u32, text: &str) -> Result<String, String> {
@@ -552,6 +711,39 @@ impl Scan<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// Состояния мышью (СП.3): правка внутри `.hover { }`, новое состояние, удаление.
+    #[test]
+    fn state_modifiers_are_edited() {
+        let src = "screen S {\n    Text(\"Да\").color(#FFFFFF).hover { .color(#FF0000) }\n}\n";
+        let (l, c) = (2, 5);
+        assert_eq!(
+            state_modifiers(src, l, c, "hover"),
+            [("color".to_owned(), "#FF0000".to_owned())]
+        );
+        let a = set_state_modifier(src, l, c, "hover", "color", "#00FF00").unwrap();
+        assert!(a.contains(".hover { .color(#00FF00) }"), "{a}");
+        let b = set_state_modifier(&a, l, c, "hover", "opacity", "0.5").unwrap();
+        assert!(
+            b.contains(".hover { .color(#00FF00) .opacity(0.5) }"),
+            "{b}"
+        );
+        let p = set_state_modifier(&b, l, c, "pressed", "rotate", "5").unwrap();
+        assert!(p.contains(".opacity(0.5) }.pressed { .rotate(5) }"), "{p}");
+        crate::UiScreen::parse(&p).expect("читается");
+        let r = remove_state_modifier(&p, l, c, "hover", "color").unwrap();
+        assert!(r.contains(".hover { .opacity(0.5) }"), "{r}");
+        let r = remove_state_modifier(&r, l, c, "hover", "opacity").unwrap();
+        assert!(!r.contains(".hover"), "{r}");
+        assert!(
+            r.contains("\").color(#FFFFFF).pressed { .rotate(5) }"),
+            "{r}"
+        );
+        crate::UiScreen::parse(&r).expect("читается");
+        // Своё значение вне состояния ставится перед состояниями, как раньше.
+        let o = set_modifier(&r, l, c, "opacity", "1").unwrap();
+        assert!(o.contains(".opacity(1).pressed {"), "{o}");
+    }
+
     use super::*;
 
     const SRC: &str = "screen Main {

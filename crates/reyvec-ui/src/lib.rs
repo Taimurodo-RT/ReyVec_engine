@@ -525,6 +525,8 @@ pub struct UiScreen {
     /// Над какой кнопкой мышь, какая нажата и какая выбрана клавиатурой (пути в дереве).
     hover: Option<Vec<usize>>,
     pressed: Option<Vec<usize>>,
+    /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
+    shown_state: Option<(Vec<usize>, u16)>,
     focus: Option<Vec<usize>>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
@@ -1255,6 +1257,7 @@ impl UiScreen {
             generation: 0,
             hover: None,
             pressed: None,
+            shown_state: None,
             focus: None,
             restyle: false,
             reshape: false,
@@ -2475,6 +2478,22 @@ impl UiScreen {
             .map(|t| t.name.clone())
     }
 
+    /// Показать блок `path` в состояниях `states` (биты [`model::HOVER`]…), как будто мышь
+    /// над ним или он нажат: редактор так показывает правку состояния (СП.3). `None` —
+    /// как обычно.
+    pub fn show_state(&mut self, at: Option<(Vec<usize>, u16)>) {
+        if self.shown_state != at {
+            self.shown_state = at;
+            self.restyle = true;
+        }
+    }
+
+    /// Бит состояния по имени модификатора (`hover` → [`model::HOVER`]); у места среди
+    /// соседей (`first`, `odd`) и условий бита нет.
+    pub fn state_bit(name: &str) -> Option<u16> {
+        model::state_bit(name)
+    }
+
     /// Ставит блокам их состояния и пересчитывает вид.
     fn apply_states(&mut self) {
         let Some(screen) = self.screens.get_mut(self.current) else {
@@ -2497,28 +2516,32 @@ impl UiScreen {
         // Фокус виден только у клавиш и геймпада (МЭ.2, как `:focus-visible`): мышь
         // запоминает, откуда продолжат стрелками, но рамку фокуса не рисует.
         let shown = self.focus.clone().filter(|_| self.env.input != "mouse");
-        for (path, bit) in [
-            (&self.hover, model::HOVER),
-            (&self.pressed, model::PRESSED),
-            (&shown, model::FOCUS),
-            (&typing, model::FOCUS),
-            (&dragged, model::DRAGGED),
-        ] {
-            if let Some(path) = path {
-                let mut el = &mut screen.root;
-                let mut ok = true;
-                for i in path {
-                    match el.children.get_mut(*i) {
-                        Some(c) => el = c,
-                        None => {
-                            ok = false;
-                            break;
-                        }
+        let forced = self.shown_state.as_ref().map(|(p, bits)| (p, *bits));
+        let marks = [
+            (self.hover.as_ref(), model::HOVER),
+            (self.pressed.as_ref(), model::PRESSED),
+            (shown.as_ref(), model::FOCUS),
+            (typing.as_ref(), model::FOCUS),
+            (dragged.as_ref(), model::DRAGGED),
+        ];
+        for (path, bit) in marks
+            .into_iter()
+            .flat_map(|(p, b)| p.map(|p| (p, b)))
+            .chain(forced)
+        {
+            let mut el = &mut screen.root;
+            let mut ok = true;
+            for i in path {
+                match el.children.get_mut(*i) {
+                    Some(c) => el = c,
+                    None => {
+                        ok = false;
+                        break;
                     }
                 }
-                if ok {
-                    el.dynamic |= bit;
-                }
+            }
+            if ok {
+                el.dynamic |= bit;
             }
         }
         // Модификаторы проверены при сборке; ошибка бывает только от данных игры.
@@ -4595,6 +4618,29 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
             .collect()
+    }
+
+    /// Редактор показывает блок в состоянии (СП.3) без мыши над ним.
+    #[test]
+    fn editor_shows_a_block_in_a_state() {
+        let src = r#"screen S { Text("a").color(#FFFFFF).hover { .color(#FF0000) } }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let red = |ui: &mut UiScreen| {
+            let d = ui.draw([1920.0, 1080.0]);
+            let q = d
+                .quads
+                .iter()
+                .find(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .unwrap();
+            q.color[1] < 0.5
+        };
+        assert!(!red(&mut ui));
+        let bit = UiScreen::state_bit("hover").unwrap();
+        ui.show_state(Some((vec![0], bit)));
+        assert!(red(&mut ui));
+        ui.show_state(None);
+        assert!(!red(&mut ui));
+        assert_eq!(UiScreen::state_bit("odd"), None);
     }
 
     /// Толщина и выравнивание букв (СП.2): `.weight` у текста и по наследству от
