@@ -444,6 +444,10 @@ pub(crate) fn find(src: &str) -> Found {
             }
             continue;
         }
+        // Окно (`window.*`, Ад.2) экран знает сам — в примере его нет.
+        if text.starts_with("window.") {
+            continue;
+        }
         if reyvec_ui::data::is_path(text) {
             // Сам список и его элементы задаёт список.
             if lists

@@ -593,6 +593,8 @@ pub struct UiScreen {
     ui_scale: f32,
     /// Основной размер холста (Ад.1, [`Self::set_design_size`]).
     design: [f32; 2],
+    /// Окно, для которого записаны `window.*` (Ад.2).
+    window_seen: [f32; 2],
     /// Экраны, с которых ушли через `open(…)`: `back()` возвращает на последний.
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
@@ -1312,6 +1314,7 @@ impl UiScreen {
             built_problem: None,
             ui_scale: 1.0,
             design: DESIGN_SIZE,
+            window_seen: [0.0, 0.0],
             history: Vec::new(),
             animating: false,
             leaving: None,
@@ -2746,6 +2749,7 @@ impl UiScreen {
             self.ui_scale = scale;
             self.fresh = false;
             self.rehit = true;
+            self.window_seen = [0.0, 0.0];
         }
     }
 
@@ -2771,7 +2775,29 @@ impl UiScreen {
             self.design = size;
             self.fresh = false;
             self.rehit = true;
+            self.window_seen = [0.0, 0.0];
         }
+    }
+
+    /// Окно для экрана (Ад.2): `window.width` и `window.height` — холст в точках,
+    /// `window.aspect` — ширина к высоте, флаги `window.narrow`, `window.wide`,
+    /// `window.portrait`. По ним `if window.narrow { … } else { … }` перестраивает экран.
+    fn set_window(&mut self, viewport: [f32; 2]) {
+        if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
+            return;
+        }
+        let [w, h] = self.canvas_size(viewport);
+        let aspect = viewport[0] / viewport[1];
+        for (path, v) in [
+            ("window.width", w.round()),
+            ("window.height", h.round()),
+            ("window.aspect", (aspect * 100.0).round() / 100.0),
+        ] {
+            self.set_number(path, f64::from(v));
+        }
+        self.set_flag("window.narrow", aspect < data::NARROW_ASPECT);
+        self.set_flag("window.wide", aspect > data::WIDE_ASPECT);
+        self.set_flag("window.portrait", aspect < 1.0);
     }
 
     /// Основной размер холста из [`Self::set_design_size`].
@@ -2984,6 +3010,10 @@ impl UiScreen {
             self.env.width = viewport[0];
             self.env.height = viewport[1];
             self.restyle = true;
+        }
+        if self.window_seen != viewport {
+            self.window_seen = viewport;
+            self.set_window(viewport);
         }
         if self.reshape {
             self.reshape = false;
@@ -6811,6 +6841,53 @@ mod tests {
         assert_eq!(ui.scale_for([1920.0, 1080.0]), 1.5);
         ui.set_design_size([f32::NAN, 1.0]);
         assert_eq!(ui.design_size(), [1920.0, 320.0]);
+    }
+
+    /// Ад.2: экран знает форму окна — `.when(narrow)` и `if window.narrow` перестраивают
+    /// его, как на сайтах; пути игры без данных по-прежнему считаются нулём.
+    #[test]
+    fn window_shape_rebuilds_the_screen() {
+        let mut ui = UiScreen::parse(
+            "screen S {\n\
+               if window.narrow { Column { Rect().size(100) Rect().size(100) } }\n\
+               else { Row { Rect().size(100) Rect().size(100) } }\n\
+               Rect().size(50).background(#FFFFFF).when(wide) { .size(80) }\n\
+               Text(\"\\(game.hero.hp)\")\n\
+             }",
+        )
+        .unwrap();
+        let kind = |ui: &mut UiScreen, view: [f32; 2]| {
+            ui.draw(view);
+            ui.root().unwrap().children[0].kind.clone()
+        };
+        assert!(matches!(kind(&mut ui, [1920.0, 1080.0]), Kind::Row));
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert_eq!(
+            ui.data().get("window.aspect"),
+            Some(&syntax::Value::Number(1.78))
+        );
+        assert!(matches!(kind(&mut ui, [1024.0, 768.0]), Kind::Column));
+        assert_eq!(
+            ui.data().get("window.height"),
+            Some(&syntax::Value::Number(1440.0))
+        );
+        assert_eq!(
+            ui.data().get("window.portrait"),
+            Some(&syntax::Value::Name("false".into()))
+        );
+        // Широкое окно: свой размер по .when(wide).
+        ui.draw([2560.0, 1080.0]);
+        let last = blocks(ui.draw([2560.0, 1080.0]))
+            .iter()
+            .map(|b| b.rect)
+            .find(|r| (r[2] - r[0] - 80.0).abs() < 0.5);
+        assert!(last.is_some(), "в широком окне 80 точек");
+        // Стоя — узкое и portrait.
+        assert!(matches!(kind(&mut ui, [1080.0, 2340.0]), Kind::Column));
+        assert_eq!(
+            ui.data().get("window.portrait"),
+            Some(&syntax::Value::Name("true".into()))
+        );
     }
 
     #[test]

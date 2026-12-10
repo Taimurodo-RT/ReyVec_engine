@@ -2068,7 +2068,7 @@ fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
     let bad = |pos| {
         meaning(
             pos,
-            ".when: hover, checked, width < 1280, height >= 900, lang: en, input: gamepad, game.hero.hp < 2 — через запятую",
+            ".when: hover, checked, narrow, wide, portrait, width < 1280, aspect < 1.5, lang: en, input: gamepad, game.hero.hp < 2 — через запятую",
         )
     };
     if m.args.is_empty() {
@@ -2079,6 +2079,15 @@ fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
         let ok = match (&a.name, &a.value) {
             (None, Value::Name(n)) if state_bit(n).is_some() => {
                 states & state_bit(n).unwrap_or(0) != 0
+            }
+            // Форма окна (Ад.2): `.when(narrow) { … }`.
+            (None, Value::Name(n)) if matches!(n.as_str(), "narrow" | "wide" | "portrait") => {
+                let aspect = env.width / env.height.max(1.0);
+                match n.as_str() {
+                    "narrow" => aspect < crate::data::NARROW_ASPECT,
+                    "wide" => aspect > crate::data::WIDE_ASPECT,
+                    _ => aspect < 1.0,
+                }
             }
             (None, v) if is_live(v) => truth(&compute(v, a.pos, &env.data)?, a.pos)?,
             (Some(k), Value::Name(v)) if k == "lang" => env.lang == *v,
@@ -2092,6 +2101,7 @@ fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
                 let side = match l.as_ref() {
                     Value::Name(n) if n == "width" => env.width,
                     Value::Name(n) if n == "height" => env.height,
+                    Value::Name(n) if n == "aspect" => env.width / env.height.max(1.0),
                     _ => return Err(bad(a.pos)),
                 };
                 let Value::Number(v) = r.as_ref() else {
