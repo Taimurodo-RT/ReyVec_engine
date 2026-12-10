@@ -1251,6 +1251,8 @@ pub struct PlayerDesc {
     pub wall_jump: f64,
     /// Можно цепляться за край (6.4).
     pub ledge: bool,
+    /// Прыжков в воздухе (Дм.1б): `air_jumps: 1` — двойной прыжок. По умолчанию 0.
+    pub air_jumps: u32,
     /// Удар (6.5).
     pub attack: AttackDesc,
     /// Здоровье героя (6.10б).
@@ -1280,6 +1282,7 @@ impl Default for PlayerDesc {
             wall_slide: t.wall_slide,
             wall_jump: t.wall_jump,
             ledge: t.ledge,
+            air_jumps: t.air_jumps,
             attack: AttackDesc::default(),
             hp: 5,
             anim: None,
@@ -1306,12 +1309,16 @@ impl PlayerDesc {
             wall_slide: self.wall_slide,
             wall_jump: self.wall_jump,
             ledge: self.ledge,
+            air_jumps: self.air_jumps,
         }
     }
 
     fn check(&self) -> Result<(), String> {
         check_size("ширина size", self.size.0)?;
         check_size("высота size", self.size.1)?;
+        if self.air_jumps > 5 {
+            return Err(format!("air_jumps {} — нужно от 0 до 5", self.air_jumps));
+        }
         if !(1..=100).contains(&self.hp) {
             return Err(format!("hp {} — нужно от 1 до 100", self.hp));
         }
