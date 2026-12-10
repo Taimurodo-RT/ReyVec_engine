@@ -59,6 +59,11 @@ pub struct AppConfig {
     /// Главное меню (Пр.4): имя игры из проекта. Игра начинает с экрана `ui/menu.rui`, мир
     /// первой сцены стоит за ним до «Новой игры». `None` — сразу в сцену, как раньше.
     pub main_menu: Option<String>,
+    /// Папка проекта игры (Дм.1): её `ui` заменяет одноимённые экраны примера, а
+    /// сохранение игры лежит в своей папке `settings/saves/<имя игры>`.
+    pub project_dir: Option<std::path::PathBuf>,
+    /// Имя игры из проекта (с меню и без): по нему папка сохранений (Дм.1).
+    pub game_name: Option<String>,
     /// Закрыть окно после стольких нарисованных кадров (для автопроверок).
     pub max_frames: Option<u64>,
     /// Закрыть окно через столько секунд (для автопроверок).
@@ -118,6 +123,8 @@ pub fn run_with(
         game.set_world(world);
     }
     let main_menu = config.main_menu.clone();
+    let project_dir = config.project_dir.clone();
+    let save_path = game_save_path(config.game_name.as_deref());
     // Громкости из «Настроек» прошлого запуска (Пр.4).
     let mut audio = reyvec_audio::Audio::new(true);
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
@@ -173,9 +180,12 @@ pub fn run_with(
         game_ui: crate::game_ui::GameUi::new(),
         rui_demo: {
             let mut ui = crate::rui_demo::RuiDemo::new();
+            if let Some(dir) = &project_dir {
+                ui.set_project(dir);
+            }
             if let Some(name) = &main_menu {
                 ui.set_main_menu(name);
-                ui.set_saved(game_save_path().is_file());
+                ui.set_saved(save_path.is_file());
             }
             ui
         },
@@ -1013,7 +1023,10 @@ impl App {
             && self.config.main_menu.is_some()
             && let Some(logic) = self.game.logic()
         {
-            self.save_reply = Some(logic.save_game(&game_save_path(), self.game_ui.coins()));
+            self.save_reply = Some(logic.save_game(
+                &game_save_path(self.config.game_name.as_deref()),
+                self.game_ui.coins(),
+            ));
         }
         // Свои действия игры (9.13в): сменилась сцена — клавиши назначаются заново.
         let own = renderer.file_actions();
@@ -1787,14 +1800,17 @@ impl App {
     /// F5 в игре с проектом и контрольная точка (Пр.5): сохранить всю игру.
     fn save_game(&mut self) {
         if let Some(logic) = self.game.logic() {
-            self.save_reply = Some(logic.save_game(&game_save_path(), self.game_ui.coins()));
+            self.save_reply = Some(logic.save_game(
+                &game_save_path(self.config.game_name.as_deref()),
+                self.game_ui.coins(),
+            ));
         }
     }
 
     /// F9 в игре с проектом и «Продолжить» главного меню (Пр.5): загрузить всю игру —
     /// открыть уровень, на котором сохранились, и положить сохранение поверх.
     fn load_game(&mut self) {
-        let path = game_save_path();
+        let path = game_save_path(self.config.game_name.as_deref());
         let save = std::fs::read_to_string(&path)
             .map_err(|_| "Сохранения игры ещё нет".to_owned())
             .and_then(|text| {
@@ -1872,10 +1888,34 @@ enum Open<'a> {
 }
 
 /// Файл сохранения игры (Пр.5): `settings/saves/game.ron` рядом с программой. Слот один.
-fn game_save_path() -> std::path::PathBuf {
-    crate::controls::controls_path()
-        .with_file_name("saves")
-        .join("game.ron")
+/// Файл сохранения всей игры (Пр.5). У каждой игры своя папка по её имени (Дм.1),
+/// чтобы демо и пример движка не затирали сохранения друг друга.
+fn game_save_path(game: Option<&str>) -> std::path::PathBuf {
+    let saves = crate::controls::controls_path().with_file_name("saves");
+    match game.map(save_folder) {
+        Some(folder) => saves.join(folder).join("game.ron"),
+        None => saves.join("game.ron"),
+    }
+}
+
+/// Имя папки сохранений из имени игры: буквы, цифры, пробел, `-` и `_`, прочее — `_`.
+fn save_folder(game: &str) -> String {
+    let name: String = game
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.trim_matches(['_', ' ']).is_empty() {
+        "игра".into()
+    } else {
+        name
+    }
 }
 
 /// След героя для автопроверок: сколько нажатий дошло до окна и когда о нём писали.
@@ -2917,6 +2957,15 @@ mod tests {
 
     /// Кнопки сцен «3D» (8.21): все примеры папки `scenes/3d`, открытый — среди них,
     /// названия примеров по-русски.
+    #[test]
+    fn save_folders_are_safe_names() {
+        assert_eq!(super::save_folder("Лес и мастерская"), "Лес и мастерская");
+        assert_eq!(super::save_folder("a/b:c"), "a_b_c");
+        assert_eq!(super::save_folder("  "), "игра");
+        assert!(super::game_save_path(Some("Демо")).ends_with("saves/Демо/game.ron"));
+        assert!(super::game_save_path(None).ends_with("saves/game.ron"));
+    }
+
     #[test]
     fn space_files_list_the_folder() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");

@@ -1,0 +1,75 @@
+// Мастерская 1: механизмы (Дм.1, заготовка). Здесь будут шипы по таймеру, ездящие платформы, ключ и дверь.
+// Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
+// Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
+// Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
+(
+    format: "reyvec-scene",
+    version: 1,
+    background: Plain,
+    ambient: "#2a2c36",
+    music: "sounds/masterskaya.ogg",
+    lights: [
+        Point(at: (-2.0, 0.6), color: "#ffb060", power: 1.4, reach: 3.0, size: 0.05),
+        Point(at: (2.5, 0.6), color: "#ffb060", power: 1.2, reach: 3.0, size: 0.05),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (-4.3, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, hp: 5),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.12, 0.2), corner: 0.04, color: "#3b5f8a"),
+                Circle(at: (0.0, 0.09), r: 0.05, color: "#e8c9a0"),
+            ],
+        ),
+        (
+            name: "земля",
+            solids: [
+                (at: (0.0, -0.88), size: (10.2, 0.2)),
+                (at: (-5.0, 0.8), size: (0.2, 3.6)),
+                (at: (5.0, 0.8), size: (0.2, 3.6)),
+                (at: (-1.0, -0.4), size: (1.2, 0.1)),
+                (at: (1.5, -0.1), size: (1.0, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -0.88), size: (10.2, 0.2), color: "#4a4650"),
+                Rect(at: (-5.0, 0.8), size: (0.2, 3.6), color: "#4a4650"),
+                Rect(at: (5.0, 0.8), size: (0.2, 3.6), color: "#4a4650"),
+                Rect(at: (-1.0, -0.4), size: (1.2, 0.1), color: "#4a4650"),
+                Rect(at: (1.5, -0.1), size: (1.0, 0.1), color: "#4a4650"),
+            ],
+        ),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» вернёт сюда.
+        (
+            name: "флажок",
+            at: (0.3, -0.48),
+            checkpoint: (size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
+                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
+            ],
+        ),
+        (
+            name: "лестница из леса",
+            at: (-4.5, -0.48),
+            exit: (to: "scenes/les-2.rscene", point: "люк в мастерскую", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#5a5a60"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        (
+            name: "дверь в кузню",
+            at: (4.5, -0.48),
+            exit: (to: "scenes/masterskaya-2.rscene", point: "вход в кузню", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a6a40"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+    ],
+)
