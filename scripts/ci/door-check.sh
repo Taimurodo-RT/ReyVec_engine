@@ -63,6 +63,9 @@ if [ "$entered" -ne 1 ]; then
   sleep 3
   kill "$pid" 2>/dev/null || true
   tail -40 "$LOG"
+  # What the game said about the level, its parts and wires since the start.
+  echo "--- level, physics, signals, wires ---"
+  grep -a "Уровень\|Физика 3D\|Сигнал:\|Провод\|Файл сцены\|Сцена из файла\|WARN\|ERROR" "$LOG" | head -80 || true
   echo "--- hero trace ---"
   grep -a "След героя" "$LOG" || echo "no trace lines"
   echo "--- xdotool: focused window, expected $win ---"

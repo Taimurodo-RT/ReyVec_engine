@@ -91,6 +91,12 @@ impl SheetLink {
         s.still_place == s.place
     }
 
+    /// Сколько кусков в сечении: неподвижных и от тел объёма (для следа автопроверок).
+    pub fn pieces(&self) -> (usize, usize) {
+        let s = self.lock();
+        (s.still.len(), s.moving.len())
+    }
+
     /// Новое сечение неподвижного мира объёма для места листа номер `place`. Если связь
     /// уже ушла на другой лист, сечение опоздало и не берётся.
     pub fn set_still(&self, place: u64, pieces: Vec<SectionPiece>) {

@@ -800,6 +800,14 @@ fn post_far(world: &mut World, now: f64) {
     });
     due.sort_by(|a, b| a.0.total_cmp(&b.0));
     let Some(mail) = world.resource::<Mail>().0.clone() else {
+        for (_, f) in due {
+            tracing::warn!(
+                "Провод «{}» → «{}/{}» пропал: лист играет один, без уровня",
+                f.from,
+                f.part,
+                f.to
+            );
+        }
         return;
     };
     for (_, f) in due {
