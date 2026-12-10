@@ -588,6 +588,11 @@ pub(crate) struct View {
     focus: Option<Pos2>,
     /// Номер кадра прошлого показа.
     pass: Option<u64>,
+    /// Сдвиг экрана, который холст ещё не взял (`nudge`).
+    nudge: Vec2,
+    /// Держать вид как есть, даже если холст сам сдвинулся: левая кнопка тянет рамку
+    /// выделения, а не холст.
+    pub(crate) hold: bool,
 }
 
 impl View {
@@ -604,12 +609,20 @@ impl View {
     /// если холст не показывался в прошлом кадре (вкладку закрывали, редактор открыли
     /// заново), то прежний вид из `View`, а не тот, который холст придумал сам.
     pub(crate) fn apply(&mut self, t: &mut TSTransform, viewport: Rect, pass: u64) {
-        let fresh = self.pass.is_none_or(|p| p + 1 != pass);
+        let fresh = self.pass.is_none_or(|p| p + 1 != pass) || self.hold;
         let mut now = match (self.transform, fresh) {
             (None, _) => TSTransform::from_translation(viewport.min.to_vec2()),
             (Some(was), true) => was,
             (Some(_), false) => *t,
         };
+        let nudge = std::mem::take(&mut self.nudge);
+        // Холст сам не сдвинулся в этом кадре — сдвигаем мы (иначе сдвиг вышел бы двойным).
+        let still = self
+            .transform
+            .is_none_or(|was| (was.translation - now.translation).length() < 0.01);
+        if still {
+            now.translation += nudge;
+        }
         if let Some(at) = self.focus.take() {
             // Масштаб тот же; точка `at` — в середину видимой части.
             now.translation = viewport.center().to_vec2() - at.to_vec2() * now.scaling;
@@ -622,6 +635,12 @@ impl View {
     /// Где точка холста `at` сейчас на экране.
     pub(crate) fn to_screen(self, at: Pos2) -> Option<Pos2> {
         self.transform.map(|t| t * at)
+    }
+
+    /// Сдвинуть холст на `by` точек экрана при следующем показе (средняя кнопка мыши
+    /// тянет холст сама, мимо холста snarl).
+    pub(crate) fn nudge(&mut self, by: Vec2) {
+        self.nudge += by;
     }
 
     /// Какая точка холста сейчас под точкой экрана `at` (куда бросили узел).

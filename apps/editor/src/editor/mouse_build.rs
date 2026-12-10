@@ -243,6 +243,18 @@ impl Bot {
         self.settle();
     }
 
+    /// Ctrl+S: сохранить открытый файл (кнопки «Сохранить» у кода больше нет).
+    pub fn save_key(&mut self) {
+        self.frame(vec![Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        self.settle();
+    }
+
     /// Двойной щелчок левой кнопкой в точке `at`.
     pub fn double_click(&mut self, at: Pos2) {
         // Пауза дольше 0,3 с: иначе прошлый щелчок сделает из двойного тройной.
@@ -1181,6 +1193,105 @@ mod tests {
     /// ЛВ.2: поведение узлами собирается мышью. Провод из события, брошенный в пустоту,
     /// открывает поиск подходящих узлов; выбранный узел встаёт и сразу подключается;
     /// предмет пишется в карточке; сохранённый граф переводится в Luau.
+    /// Роман 2026-12-09: левая кнопка выделяет (щелчок по узлу — только его, рамка по
+    /// пустому месту — все внутри), Delete убирает выделенные.
+    #[test]
+    fn nodes_are_picked_with_the_left_button_and_deleted() {
+        let dir = std::env::temp_dir().join(format!("reyvec-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("vybor.rlogic");
+        std::fs::write(&file, crate::editor::logic_nodes::STARTER).unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        bot.settle();
+        fn nodes(bot: &Bot) -> &crate::editor::logic_nodes::NodeGraph {
+            bot.ui.code.as_ref().unwrap().nodes().unwrap()
+        }
+        let group = |bot: &Bot, title: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.label.starts_with(&format!("{title}  ·")))
+                .unwrap()
+                .rect
+                .center()
+        };
+        bot.click_at(group(&bot, "Ход"));
+        bot.double_click(bot.find("Ждать").rect.center());
+        let picked = |bot: &Bot| nodes(bot).picked(&bot.ctx).len();
+        let head = |bot: &Bot, id: u32| {
+            let g = nodes(bot);
+            let r = g.rects[&id];
+            g.view
+                .to_screen(egui::pos2(r.center().x, r.top() + 14.0))
+                .unwrap()
+        };
+        // Щелчок по шапке узла — выделен только он.
+        let wait = nodes(&bot)
+            .graph()
+            .nodes
+            .iter()
+            .find(|n| n.kind == "wait")
+            .unwrap()
+            .id;
+        for _ in 0..20 {
+            bot.frame(Vec::new());
+        }
+        bot.click_at(head(&bot, wait));
+        assert_eq!(picked(&bot), 1, "щелчок выделил узел");
+        // Щелчок по пустому месту — выделение снято.
+        let empty = nodes(&bot).view.to_screen(egui::pos2(60.0, 520.0)).unwrap();
+        for _ in 0..20 {
+            bot.frame(Vec::new());
+        }
+        bot.click_at(empty);
+        assert_eq!(picked(&bot), 0, "щелчок мимо снял выделение");
+        // Рамка левой кнопкой по пустому месту — выделены оба узла.
+        let from = nodes(&bot).view.to_screen(egui::pos2(8.0, 8.0)).unwrap();
+        let to = nodes(&bot)
+            .view
+            .to_screen(egui::pos2(900.0, 400.0))
+            .unwrap();
+        bot.drag(from, to);
+        assert_eq!(picked(&bot), 2, "рамка выделила оба");
+        // Delete — оба ушли.
+        bot.frame(vec![Event::Key {
+            key: Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        bot.settle();
+        assert!(
+            nodes(&bot).graph().nodes.is_empty(),
+            "Delete убрал выделенные"
+        );
+        // Крестик в шапке убирает узел сразу.
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        bot.double_click(bot.find("Ждать").rect.center());
+        for _ in 0..5 {
+            bot.frame(Vec::new());
+        }
+        let id = nodes(&bot).graph().nodes[0].id;
+        let close = {
+            let g = nodes(&bot);
+            let r = g.rects[&id];
+            g.view
+                .to_screen(egui::pos2(r.right() - 18.0, r.top() + 16.0))
+                .unwrap()
+        };
+        bot.click_at(close);
+        bot.settle();
+        assert!(nodes(&bot).graph().nodes.is_empty(), "крестик убрал узел");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ЛН.2: узлы берут из библиотеки справа. Двойной щелчок ставит узел следом за
     /// прошлым и сразу с проводом; узел тянут на холст мышью.
     #[test]
@@ -1319,7 +1430,7 @@ mod tests {
             .unwrap();
         bot.click_at(at);
         bot.type_only("шипы ловушки");
-        bot.click("Сохранить");
+        bot.save_key();
         let saved = std::fs::read_to_string(&file).unwrap();
         let luau = reyvec_script::graph::to_luau(&reyvec_script::graph::parse(&saved).unwrap())
             .unwrap_or_else(|e| panic!("{e:?}\n{saved}"));
@@ -1384,7 +1495,7 @@ mod tests {
             !g.snarl.nodes().any(|n| n.kind == "value.hero"),
             "отдельного узла на холсте нет"
         );
-        bot.click("Сохранить");
+        bot.save_key();
         let saved = std::fs::read_to_string(&file).unwrap();
         let luau = reyvec_script::graph::to_luau(&reyvec_script::graph::parse(&saved).unwrap())
             .unwrap_or_else(|e| panic!("{e:?}\n{saved}"));

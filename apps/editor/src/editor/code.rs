@@ -32,6 +32,21 @@ use super::theme::*;
 const CHECK_AFTER_S: f64 = 0.3;
 /// Размер шрифта кода.
 const CODE_FONT: f32 = 14.0;
+/// Высота свёрнутой консоли — строка состояния.
+const STATUS_H: f32 = 28.0;
+/// Сколько ошибок из игры держит консоль.
+const GAME_ERRORS_KEPT: usize = 100;
+
+/// Что показано в консоли под кодом.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ConsoleTab {
+    /// Ошибки и замечания этого файла.
+    Problems,
+    /// Ошибки скриптов из идущей игры.
+    Game,
+    /// Стенд поведения (только у кода).
+    Stand,
+}
 
 /// Что редактор кода просит у окна.
 #[derive(Debug)]
@@ -151,8 +166,13 @@ pub(crate) struct CodeEditor {
     book_find: String,
     /// Слово справочника, которое вставить у курсора (двойной щелчок).
     book_insert: Option<Snippet>,
-    /// Внизу стенд вместо справочника (ЛК.8).
-    stand_shown: bool,
+    /// Консоль под кодом развёрнута (Роман 2026-12-09, п. 11). Свёрнута — одна строка
+    /// состояния.
+    console_open: bool,
+    /// Что показано в развёрнутой консоли.
+    console_tab: ConsoleTab,
+    /// Ошибки скриптов из идущей игры (все файлы, старые сверху), пока не очистили.
+    game_errors: Vec<String>,
     /// Стенд поведения: собирается при первом показе и по «Заново».
     stand: Option<code_stand::Stand>,
     /// Вид «Кратко» вместо кода (ЛК.6).
@@ -165,6 +185,14 @@ pub(crate) struct CodeEditor {
     /// Поведение узлами (`.rlogic`, ЛВ.2): холст вместо текста. `None` у `.luau` и у
     /// файла узлов, который не прочитать (тогда правится как текст, ошибка внизу).
     nodes: Option<NodeGraph>,
+}
+
+/// Куда ведёт строка консоли.
+enum Goto {
+    Nowhere,
+    Line(usize),
+    Range(usize, std::ops::Range<usize>),
+    Node(u32),
 }
 
 /// Файл поведения узлами.
@@ -211,7 +239,9 @@ impl CodeEditor {
             book_insert: None,
             brief: false,
             brief_cache: None,
-            stand_shown: false,
+            console_open: false,
+            console_tab: ConsoleTab::Problems,
+            game_errors: Vec::new(),
             stand: None,
             out: Vec::new(),
             disk: Default::default(),
@@ -230,6 +260,14 @@ impl CodeEditor {
         if let Some(g) = self.nodes.as_mut() {
             g.set_game_errors(&name, errors);
         }
+        // В консоль — каждая новая ошибка один раз (подписи висят много кадров).
+        for e in errors {
+            if !self.game_errors.contains(e) {
+                self.game_errors.push(e.clone());
+            }
+        }
+        let extra = self.game_errors.len().saturating_sub(GAME_ERRORS_KEPT);
+        self.game_errors.drain(..extra);
     }
 
     /// Граф узлов, если открыт холст.
@@ -439,56 +477,23 @@ impl CodeEditor {
                 }
             }
         }
-        egui::Panel::top("code-bar")
-            .exact_size(44.0)
-            .resizable(false)
-            .frame(
-                Frame::NONE
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
-            )
-            .show(ui, |ui| self.bar(ui));
-        egui::Panel::bottom("code-status")
-            .exact_size(28.0)
-            .resizable(false)
-            .frame(
-                Frame::NONE
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
-            )
-            .show(ui, |ui| self.status(ui));
-        if self.nodes.is_none() && self.stand_shown {
-            egui::Panel::bottom("code-stand")
+        let frame = Frame::NONE
+            .fill(PANEL)
+            .inner_margin(Margin::symmetric(GAP_XL as i8, 0));
+        if self.console_open {
+            egui::Panel::bottom("code-console-open")
                 .resizable(true)
-                .default_size(220.0)
-                .size_range(120.0..=480.0)
-                .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
-                .show(ui, |ui| self.bottom(ui));
+                .default_size(240.0)
+                .size_range(120.0..=520.0)
+                .frame(frame)
+                .show(ui, |ui| self.console(ui));
+        } else {
+            egui::Panel::bottom("code-console")
+                .exact_size(STATUS_H)
+                .resizable(false)
+                .frame(frame)
+                .show(ui, |ui| self.console(ui));
         }
-        // Библиотека справа на всю высоту (ЛН.2): узлы или слова каталога.
-        egui::Panel::right("code-library")
-            .resizable(true)
-            .default_size(RIGHT_WIDTH)
-            .size_range(SIDE_RANGE)
-            .frame(Frame::NONE.fill(PANEL).inner_margin(PAD_CARD))
-            .show(ui, |ui| {
-                let nodes = self.nodes.is_some();
-                match logic_library::panel(ui, nodes, &mut self.book_find) {
-                    Some(Picked::Code(s)) => self.book_insert = Some(s),
-                    Some(Picked::Node(kind)) => {
-                        let ctx = ui.ctx().clone();
-                        if let Some(g) = self.nodes.as_mut()
-                            && g.add_next(&ctx, &kind).is_some()
-                        {
-                            self.brief = false;
-                            self.text = g.text();
-                            self.edited_at = ui.input(|i| i.time);
-                            self.checked = None;
-                        }
-                    }
-                    None => {}
-                }
-            });
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {
@@ -504,109 +509,98 @@ impl CodeEditor {
         std::mem::take(&mut self.out)
     }
 
-    fn bar(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP_L;
+    /// Библиотека справа (ЛН.2): узлы или слова каталога. Рисует страница «Поведения»
+    /// на всю высоту, как дерево слева.
+    pub(crate) fn library(&mut self, ui: &mut Ui) {
+        let nodes = self.nodes.is_some();
+        match logic_library::panel(ui, nodes, &mut self.book_find) {
+            Some(Picked::Code(s)) => self.book_insert = Some(s),
+            Some(Picked::Node(kind)) => {
+                let ctx = ui.ctx().clone();
+                if let Some(g) = self.nodes.as_mut()
+                    && g.add_next(&ctx, &kind).is_some()
+                {
+                    self.brief = false;
+                    self.text = g.text();
+                    self.edited_at = ui.input(|i| i.time);
+                    self.checked = None;
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Кнопки файла справа в полосе вкладок (строки «← Файлы» больше нет): «Узлы / Как
+    /// код» или «Код / Кратко», «Стенд», «?», «В проводнике». Полоса раскладывает их
+    /// справа налево — поэтому порядок обратный. Сохранение — Ctrl+S (и общие кнопки
+    /// редактора).
+    pub(crate) fn tools(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.x = GAP_M;
+        let nodes = is_nodes(&self.path);
+        if ui
+            .button("В проводнике")
+            .on_hover_text("Показать файл в проводнике Windows")
+            .clicked()
+        {
+            self.out.push(CodeOut::Reveal(self.path.clone()));
+        }
+        ui.menu_button(RichText::new(" ? ").color(TEXT_DIM), |ui| {
+            ui.set_max_width(380.0);
+            self.help(ui);
+        })
+        .response
+        .on_hover_text(if nodes {
+            "Как собирать узлами"
+        } else {
+            "Как устроен скрипт"
+        });
+        let stand = self.console_open && self.console_tab == ConsoleTab::Stand;
+        if !nodes
+            && ui
+                .add(egui::Button::selectable(stand, "Стенд"))
+                .on_hover_text("Проверить поведение без запуска уровня: время, касание, сигнал")
+                .clicked()
+        {
+            self.show_console(ConsoleTab::Stand, !stand);
+        }
+        // Код или «Кратко» (ЛК.6): то же поведение словами, только читать.
+        let modes = if nodes {
+            [
+                (false, "Узлы", "Собирать поведение узлами"),
+                (
+                    true,
+                    "Как код",
+                    "Тот же граф текстом Luau — так его исполняет движок. Только чтение",
+                ),
+            ]
+        } else {
+            [
+                (false, "Код", "Править текст скрипта"),
+                (
+                    true,
+                    "Кратко",
+                    "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — \
+                     к его строке в коде",
+                ),
+            ]
+        };
+        for (brief, text, hint) in modes.into_iter().rev() {
             if ui
-                .button("←  Файлы")
-                .on_hover_text("Вернуться к проводнику (Esc)")
+                .add(egui::Button::selectable(self.brief == brief, text))
+                .on_hover_text(hint)
                 .clicked()
             {
-                self.ask_close();
+                self.brief = brief;
             }
-            ui.add_space(GAP_L);
-            ui.label(
-                RichText::new(self.name())
-                    .size(FONT_HEADING)
-                    .color(Color32::WHITE),
-            );
-            let nodes = is_nodes(&self.path);
-            let kind = if nodes {
-                "узлы"
-            } else {
-                "скрипт Luau"
-            };
-            ui.label(RichText::new(kind).color(KIND_SCRIPT));
-            if self.dirty() {
-                ui.label(RichText::new("●  не сохранён").small().color(ACCENT));
-            }
-            ui.add_space(GAP_L);
-            // Код или «Кратко» (ЛК.6): то же поведение словами, только читать.
-            let modes = if nodes {
-                [
-                    (false, "Узлы", "Собирать поведение узлами"),
-                    (
-                        true,
-                        "Как код",
-                        "Тот же граф текстом Luau — так его исполняет движок. Только чтение",
-                    ),
-                ]
-            } else {
-                [
-                    (false, "Код", "Править текст скрипта"),
-                    (
-                        true,
-                        "Кратко",
-                        "Обработчики блоками, шаги словами. Только чтение: щелчок по шагу — \
-                         к его строке в коде",
-                    ),
-                ]
-            };
-            for (brief, text, hint) in modes {
-                if ui
-                    .add(egui::Button::selectable(self.brief == brief, text))
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.brief = brief;
-                }
-            }
-            if !nodes
-                && ui
-                    .add(egui::Button::selectable(self.stand_shown, "Стенд"))
-                    .on_hover_text("Проверить поведение без запуска уровня: время, касание, сигнал")
-                    .clicked()
-            {
-                self.stand_shown = !self.stand_shown;
-            }
-            ui.menu_button(RichText::new(" ? ").color(TEXT_DIM), |ui| {
-                ui.set_max_width(380.0);
-                self.help(ui);
-            })
-            .response
-            .on_hover_text(if nodes {
-                "Как собирать узлами"
-            } else {
-                "Как устроен скрипт"
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = GAP_M;
-                if ui
-                    .button("В проводнике")
-                    .on_hover_text("Показать файл в проводнике Windows")
-                    .clicked()
-                {
-                    self.out.push(CodeOut::Reveal(self.path.clone()));
-                }
-                let save =
-                    egui::Button::new(RichText::new("Сохранить").color(ON_ACCENT)).fill(ACCENT);
-                if ui
-                    .add_enabled(self.dirty(), save)
-                    .on_hover_text("Ctrl+S. Запущенная игра подхватит скрипт сразу")
-                    .clicked()
-                {
-                    self.save_or_say();
-                }
-            });
-        });
+        }
     }
 
     fn status(&mut self, ui: &mut Ui) {
         if let Some(g) = &self.nodes {
-            ui.horizontal_centered(|ui| {
+            {
                 let errors = g.error_count();
                 if errors == 0 {
-                    ui.label(RichText::new("Ошибок нет").small().color(GOOD));
+                    ui.label(RichText::new("Ошибок в узлах нет").small().color(GOOD));
                 } else {
                     let first = match &g.luau {
                         Err(list) => list.first().map(|e| e.text.clone()).unwrap_or_default(),
@@ -628,10 +622,10 @@ impl CodeEditor {
                             .color(MUTED),
                     );
                 });
-            });
+            }
             return;
         }
-        ui.horizontal_centered(|ui| {
+        {
             match self.problem.clone() {
                 Some(p) => {
                     let text = format!("Ошибка{}: {}", line_note(&p), p.text);
@@ -673,7 +667,7 @@ impl CodeEditor {
                         .color(MUTED),
                 );
             });
-        });
+        }
     }
 
     /// Карточка открытого файла под деревом скриптов (ЛН.2): функции файла, настройки
@@ -838,18 +832,198 @@ impl CodeEditor {
 
     /// Низ редактора кода: стенд (ЛК.8), открывается кнопкой «Стенд» над кодом.
     /// Справочник переехал в библиотеку справа (ЛН.2).
-    fn bottom(&mut self, ui: &mut Ui) {
+    /// Развернуть консоль на вкладке `tab` (`open = false` — свернуть).
+    pub(crate) fn show_console(&mut self, tab: ConsoleTab, open: bool) {
+        self.console_tab = tab;
+        self.console_open = open;
+    }
+
+    /// Консоль под кодом (Роман 2026-12-09, п. 11): свёрнута — строка состояния с
+    /// вкладками; развёрнута — список проблем файла, ошибки из игры или стенд.
+    fn console(&mut self, ui: &mut Ui) {
+        let nodes = self.nodes.is_some();
+        if nodes && self.console_tab == ConsoleTab::Stand {
+            self.console_tab = ConsoleTab::Problems;
+        }
+        let problems = self.problem_rows().len();
+        let game = self.game_errors.len();
+        let full = egui::vec2(ui.available_width(), STATUS_H);
+        ui.allocate_ui_with_layout(full, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_size(full);
+            let arrow = if self.console_open { "▾" } else { "▸" };
+            if ui
+                .add(egui::Button::new(RichText::new(arrow).color(TEXT_DIM)).frame(false))
+                .on_hover_text(if self.console_open {
+                    "Свернуть консоль"
+                } else {
+                    "Развернуть консоль: проблемы файла, ошибки из игры"
+                })
+                .clicked()
+            {
+                self.console_open = !self.console_open;
+            }
+            let count = |n: usize| {
+                if n == 0 {
+                    String::new()
+                } else {
+                    format!(" {n}")
+                }
+            };
+            let mut tabs = vec![
+                (ConsoleTab::Problems, format!("Проблемы{}", count(problems))),
+                (ConsoleTab::Game, format!("Из игры{}", count(game))),
+            ];
+            if !nodes {
+                tabs.push((ConsoleTab::Stand, "Стенд".to_owned()));
+            }
+            for (tab, text) in tabs {
+                let on = self.console_open && self.console_tab == tab;
+                let color = match tab {
+                    ConsoleTab::Game if game > 0 => BAD,
+                    _ => TEXT_DIM,
+                };
+                if ui
+                    .add(egui::Button::selectable(
+                        on,
+                        RichText::new(text).small().color(color),
+                    ))
+                    .clicked()
+                {
+                    self.show_console(tab, !on);
+                }
+            }
+            ui.separator();
+            self.status(ui);
+        });
+        if !self.console_open {
+            return;
+        }
+        ui.separator();
+        match self.console_tab {
+            ConsoleTab::Problems => {
+                egui::ScrollArea::vertical()
+                    .id_salt("console-problems")
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.problems_view(ui));
+            }
+            ConsoleTab::Game => self.game_view(ui),
+            ConsoleTab::Stand => {
+                egui::ScrollArea::vertical()
+                    .id_salt("console-stand")
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.stand_view(ui));
+            }
+        }
+    }
+
+    /// Строки «Проблем»: текст, цвет и куда вести по щелчку.
+    fn problem_rows(&self) -> Vec<(String, Color32, Goto)> {
+        let mut out = Vec::new();
+        if let Some(g) = &self.nodes {
+            for (node, text) in g.remarks() {
+                out.push((text, BAD, node.map_or(Goto::Nowhere, Goto::Node)));
+            }
+            return out;
+        }
+        if let Some(p) = &self.problem {
+            out.push((
+                format!("Ошибка{}: {}", line_note(p), p.text),
+                BAD,
+                if p.line > 0 {
+                    Goto::Line(p.line)
+                } else {
+                    Goto::Nowhere
+                },
+            ));
+        }
+        for w in &self.warnings {
+            out.push((
+                format!("Строка {}: {}", w.line, w.text),
+                WARN,
+                Goto::Range(w.line, w.range.clone()),
+            ));
+        }
+        out
+    }
+
+    fn problems_view(&mut self, ui: &mut Ui) {
+        let rows = self.problem_rows();
+        if rows.is_empty() {
+            ui.label(RichText::new("Ошибок и замечаний нет").small().color(GOOD));
+            return;
+        }
+        for (text, color, goto) in rows {
+            self.console_row(ui, &text, color, goto);
+        }
+    }
+
+    /// Ошибки скриптов из игры: свежие снизу; про этот файл — ярче, щелчок ведёт к узлу.
+    fn game_view(&mut self, ui: &mut Ui) {
+        let file = pf::file_name(&self.path);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Стенд").color(TEXT).strong());
-            if self.dirty() {
-                ui.label(
-                    RichText::new("стенд берёт сохранённый файл: Ctrl+S, потом «Заново»")
-                        .small()
-                        .color(WARN),
-                );
+            ui.label(
+                RichText::new("Ошибки скриптов, пока идёт уровень («Играть» или «Симуляция»)")
+                    .small()
+                    .color(MUTED),
+            );
+            if !self.game_errors.is_empty() && ui.small_button("Очистить").clicked() {
+                self.game_errors.clear();
             }
         });
-        ui.add_space(GAP_S);
+        egui::ScrollArea::vertical()
+            .id_salt("console-game")
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if self.game_errors.is_empty() {
+                    ui.label(RichText::new("Пока пусто").small().color(GOOD));
+                }
+                for e in self.game_errors.clone() {
+                    let goto = match crate::editor::logic_nodes::game_error_node(&file, &e) {
+                        Some((id, _)) if self.nodes.is_some() => Goto::Node(id),
+                        _ => Goto::Nowhere,
+                    };
+                    let ours = e.contains(file.as_str());
+                    self.console_row(ui, &e, if ours { BAD } else { TEXT_DIM }, goto);
+                }
+            });
+    }
+
+    /// Строка консоли; с местом — щелчок ведёт туда.
+    fn console_row(&mut self, ui: &mut Ui, text: &str, color: Color32, goto: Goto) {
+        let label = egui::Label::new(RichText::new(text).small().color(color)).wrap();
+        if matches!(goto, Goto::Nowhere) {
+            ui.add(label);
+            return;
+        }
+        let r = ui.add(label.sense(Sense::click()));
+        if r.on_hover_text("Показать это место").clicked() {
+            match goto {
+                Goto::Line(line) => self.go_line(line),
+                Goto::Range(line, range) => {
+                    self.brief = false;
+                    self.jump = Some((line, range));
+                }
+                Goto::Node(id) => {
+                    self.brief = false;
+                    if let Some(g) = self.nodes.as_mut() {
+                        g.show_node(id);
+                    }
+                }
+                Goto::Nowhere => {}
+            }
+        }
+    }
+
+    fn stand_view(&mut self, ui: &mut Ui) {
+        if self.dirty() {
+            ui.label(
+                RichText::new("Стенд берёт сохранённый файл: Ctrl+S, потом «Заново»")
+                    .small()
+                    .color(WARN),
+            );
+            ui.add_space(GAP_S);
+        }
         if self.stand.is_none() {
             self.stand = Some(self.new_stand());
         }
@@ -2084,6 +2258,33 @@ mod tests {
     }
 
     /// ЛК.6: «Кратко» собирается по тексту и пересобирается после правки.
+    #[test]
+    fn console_keeps_each_game_error_once() {
+        let dir = std::env::temp_dir().join(format!("reyvec-console-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.luau");
+        std::fs::write(&path, "function on_touch(me)\n    me.hide()\nend\n").unwrap();
+        let mut c = CodeEditor::open(&path, None).unwrap();
+        let e = vec!["a.luau:2: attempt to call nil".to_owned()];
+        c.set_game_errors(&e);
+        c.set_game_errors(&e);
+        assert_eq!(
+            c.game_errors.len(),
+            1,
+            "подпись висит много кадров — ошибка одна"
+        );
+        assert!(!c.console_open, "консоль свёрнута, пока не открыли");
+        c.show_console(ConsoleTab::Game, true);
+        let ctx = ctx();
+        let mut t = 0.0;
+        for _ in 0..3 {
+            frame(&ctx, &mut c, &mut t, vec![]);
+        }
+        assert!(c.console_open);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn brief_view_follows_text() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

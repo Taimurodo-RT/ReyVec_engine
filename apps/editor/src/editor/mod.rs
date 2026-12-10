@@ -1294,6 +1294,10 @@ impl Editor {
             Action::OpenShape(path) => self.open_shape(path),
             Action::OpenFile(path) => open_in_system(&path, false),
             Action::OpenScript(path) => self.ui.show_script(&path),
+            Action::OpenScriptHere(path) => self.ui.show_script_here(&path),
+            Action::ScriptMoved { from, to, note } => {
+                self.ui.script_moved(&from, to.as_deref(), note);
+            }
             Action::Log(text) => self.ui.push_log([(theme::BAD, text)]),
             Action::ShowInFolder(path) => open_in_system(&path, true),
             Action::CloseShape => {
