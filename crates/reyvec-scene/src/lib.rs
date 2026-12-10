@@ -1260,6 +1260,9 @@ pub struct PlayerDesc {
     /// Файл поз (9.13а) рядом со сценой: `"anims/hero.ranim"`. Без него — встроенные
     /// позы героя ([`reyvec_game::anim::HERO_ANIM`]).
     pub anim: Option<String>,
+    /// Персонаж из листов кадров (Дм.1в): файл `*.rsprite` от папки сцены. С ним герой
+    /// рисуется кадрами листов, а не фигурами (фигуры героя тогда лучше не писать).
+    pub sprite: Option<String>,
 }
 
 impl Default for PlayerDesc {
@@ -1286,6 +1289,7 @@ impl Default for PlayerDesc {
             attack: AttackDesc::default(),
             hp: 5,
             anim: None,
+            sprite: None,
         }
     }
 }
@@ -2026,6 +2030,8 @@ pub struct ShapeCache {
     /// Рисунки SVG и файлы Motif (5.5) по пути, размеру и времени изменения файла.
     svgs: HashMap<String, Arc<SvgDrawing>>,
     motifs: HashMap<String, Arc<MorphFile>>,
+    /// Персонажи из листов кадров (Дм.1в) по пути, размеру и времени изменения файла.
+    sprites: HashMap<String, Arc<sprite::SpriteSet>>,
     /// Ключи, которые спросил последний построенный мир ([`SceneWorld::new`]): всё
     /// остальное можно выбросить ([`Self::release_unused`], 5.5б).
     used: HashSet<String>,
@@ -2076,6 +2082,14 @@ impl ShapeCache {
     }
 
     /// Отметка: форма или файл с ключом `key` нужны строящемуся миру.
+    pub(crate) fn sprite(&self, key: &str) -> Option<Arc<sprite::SpriteSet>> {
+        self.sprites.get(key).cloned()
+    }
+
+    pub(crate) fn keep_sprite(&mut self, key: String, set: Arc<sprite::SpriteSet>) {
+        self.sprites.insert(key, set);
+    }
+
     pub(crate) fn mark_used(&mut self, key: &str) {
         if !self.used.contains(key) {
             self.used.insert(key.to_owned());
@@ -2109,6 +2123,13 @@ impl ShapeCache {
             if !keep {
                 released.files += 1;
                 released.shapes += file.shape_ids().map(|id| library.remove(id)).sum::<usize>();
+            }
+            keep
+        });
+        self.sprites.retain(|key, _| {
+            let keep = used.contains(key);
+            if !keep {
+                released.files += 1;
             }
             keep
         });
@@ -3201,6 +3222,7 @@ pub mod replay;
 pub mod space_flow;
 pub mod space_logic;
 pub mod space_physics;
+pub mod sprite;
 mod tiles;
 pub mod upgrade;
 mod world;

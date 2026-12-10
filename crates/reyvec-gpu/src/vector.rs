@@ -605,6 +605,8 @@ enum Op {
     },
     /// Блок текста: экземпляр и число букв (по шесть вершин на букву).
     Text { instance: u32, glyph_count: u32 },
+    /// Кусок картинки (кадр спрайта, Дм.1в): экземпляр, шесть вершин.
+    Image { instance: u32 },
     /// Наложить готовый слой `layer` (номер цели рисования) с прозрачностью, режимом и,
     /// если есть, маской.
     Composite {
@@ -680,6 +682,7 @@ struct Pipelines {
     count_even_odd: vk::Pipeline,
     cover: vk::Pipeline,
     text: vk::Pipeline,
+    image: vk::Pipeline,
     /// Наложение слоя по режимам: обычное, умножение, экран, сложение.
     composite: [vk::Pipeline; 4],
 }
@@ -691,6 +694,7 @@ impl Pipelines {
         count_even_odd: vk::Pipeline::null(),
         cover: vk::Pipeline::null(),
         text: vk::Pipeline::null(),
+        image: vk::Pipeline::null(),
         composite: [vk::Pipeline::null(); 4],
     };
 
@@ -701,6 +705,7 @@ impl Pipelines {
             self.count_even_odd,
             self.cover,
             self.text,
+            self.image,
         ]
         .into_iter()
         .chain(self.composite)
@@ -729,6 +734,8 @@ pub(crate) struct VectorRenderer {
     removed_seen: usize,
     compactions: u32,
     text: Option<TextMeshes>,
+    /// Картинки из пикселей на видеокарте (листы кадров, Дм.1в).
+    images: ImageCache,
     frames: Vec<FrameBuffers>,
     /// Предупреждение о переполнении уже было в логе.
     warned_overflow: bool,
@@ -862,12 +869,13 @@ impl Details {
 }
 
 /// Шейдеры векторного слоя: при их перезагрузке конвейеры пересобираются.
-const SHADERS: [&str; 5] = [
+const SHADERS: [&str; 6] = [
     "vector",
     "vector_stencil",
     "vector_cover",
     "vector_layer",
     "vector_text",
+    "vector_image",
 ];
 
 impl VectorRenderer {
@@ -915,6 +923,7 @@ impl VectorRenderer {
             removed_seen: 0,
             compactions: 0,
             text: None,
+            images: ImageCache::default(),
             frames,
             warned_overflow: false,
             drawn: 0,
@@ -1282,6 +1291,7 @@ impl VectorRenderer {
         pack_frame(
             &meshes.ranges,
             &[],
+            &[],
             items,
             self.fill,
             view,
@@ -1422,6 +1432,68 @@ impl VectorRenderer {
         Ok(())
     }
 
+    /// Картинки кадра (листы кадров сцены, Дм.1в) на видеокарте: новые загружаются (с
+    /// ожиданием, один раз на картинку), картинки, которых нет в списке уже
+    /// [`IMAGE_KEEP`] вызовов, удаляются. Номер картинки в `images` — [`ImageId`] в кадре.
+    ///
+    /// [`ImageId`]: reyvec_vector::ImageId
+    pub fn upload_images(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        images: &[std::sync::Arc<reyvec_vector::Bitmap>],
+    ) {
+        let cache = &mut self.images;
+        cache.calls += 1;
+        cache.slots.clear();
+        for b in images {
+            let slot = match cache.loaded.get_mut(&b.key) {
+                Some((texture, seen)) => {
+                    *seen = cache.calls;
+                    texture.map(|t| t.0)
+                }
+                None => {
+                    let levels = image_levels(b.width, b.height, &b.rgba);
+                    let made = res.create_texture_levels(
+                        ctx,
+                        b.width,
+                        b.height,
+                        &levels,
+                        true,
+                        &format!("картинка «{}»", b.name),
+                    );
+                    let texture = match made {
+                        Ok(t) => {
+                            tracing::info!(
+                                "Картинка «{}» {}×{} на видеокарте",
+                                b.name,
+                                b.width,
+                                b.height
+                            );
+                            Some(t)
+                        }
+                        Err(e) => {
+                            tracing::error!("картинка «{}» не загрузилась: {e}", b.name);
+                            None
+                        }
+                    };
+                    cache.loaded.insert(b.key, (texture, cache.calls));
+                    texture.map(|t| t.0)
+                }
+            };
+            cache.slots.push(slot);
+        }
+        let calls = cache.calls;
+        cache.loaded.retain(|_, (texture, seen)| {
+            let keep = calls - *seen < IMAGE_KEEP;
+            if !keep && let Some(t) = texture {
+                // Удаление отложено до конца кадров в работе.
+                res.destroy_texture(*t);
+            }
+            keep
+        });
+    }
+
     /// Пишет экземпляры и команды рисования кадра в буферы ячейки `slot`. Видеокарта не
     /// должна в этот момент читать буферы `slot`. `None`, если рисовать нечего.
     pub fn prepare(
@@ -1439,6 +1511,7 @@ impl VectorRenderer {
         let packed = pack_frame(
             &meshes.ranges,
             texts,
+            &self.images.slots,
             items,
             self.fill,
             view,
@@ -1632,6 +1705,18 @@ impl VectorRenderer {
                         device.cmd_draw(cmd, glyph_count * 6, 1, 0, instance);
                     }
                 }
+                Op::Image { instance } => {
+                    let mut push = [0u8; PUSH_SIZE];
+                    write_view(&mut push, data.view);
+                    push[8..16].copy_from_slice(&data.instances.to_ne_bytes());
+                    push[16..20].copy_from_slice(&data.aspect.to_ne_bytes());
+                    // SAFETY: условия функции; картинка экземпляра в общем списке текстур.
+                    unsafe {
+                        device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.image);
+                        device.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                        device.cmd_draw(cmd, 6, 1, 0, instance);
+                    }
+                }
                 Op::Composite {
                     layer,
                     opacity,
@@ -1695,6 +1780,57 @@ impl VectorRenderer {
     }
 }
 
+/// Номер текстуры картинки в общем списке (`None` — не загрузилась).
+type ImageSlot = Option<u32>;
+
+/// Сколько вызовов [`VectorRenderer::upload_images`] картинка живёт на видеокарте без
+/// просьб: переход между уровнями не перезагружает общие листы.
+const IMAGE_KEEP: u64 = 600;
+
+/// Картинки на видеокарте по ключу [`reyvec_vector::Bitmap::key`].
+#[derive(Default)]
+struct ImageCache {
+    loaded: std::collections::HashMap<u64, (Option<TextureId>, u64)>,
+    /// Текстура для каждой картинки последнего списка, по порядку.
+    slots: Vec<ImageSlot>,
+    calls: u64,
+}
+
+/// Уровни уменьшения картинки RGBA8: каждый следующий вдвое меньше, точка — среднее
+/// четырёх с весом по прозрачности (прозрачные точки не темнят края рисунка).
+fn image_levels(width: u32, height: u32, rgba: &[u8]) -> Vec<Vec<u8>> {
+    let mut levels = vec![rgba.to_vec()];
+    let (mut w, mut h) = (width, height);
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let src = levels.last().expect("первый уровень есть");
+        let mut dst = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut sum = [0u32; 4];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let sx = (x * 2 + dx).min(w - 1);
+                    let sy = (y * 2 + dy).min(h - 1);
+                    let i = ((sy * w + sx) * 4) as usize;
+                    let a = u32::from(src[i + 3]);
+                    for c in 0..3 {
+                        sum[c] += u32::from(src[i + c]) * a;
+                    }
+                    sum[3] += a;
+                }
+                let o = ((y * nw + x) * 4) as usize;
+                for c in 0..3 {
+                    dst[o + c] = sum[c].checked_div(sum[3]).unwrap_or(0) as u8;
+                }
+                dst[o + 3] = (sum[3] / 4) as u8;
+            }
+        }
+        levels.push(dst);
+        (w, h) = (nw, nh);
+    }
+    levels
+}
+
 /// Кадр, разложенный в байты для видеокарты.
 struct Packed {
     instances: Vec<u8>,
@@ -1733,6 +1869,7 @@ fn blend_index(blend: BlendMode) -> usize {
 fn pack(ranges: &[MeshRange], items: &[SceneItem], fill: FillMode) -> Packed {
     pack_frame(
         ranges,
+        &[],
         &[],
         items,
         fill,
@@ -2044,6 +2181,7 @@ fn write_view(push: &mut [u8; PUSH_SIZE], view: [f32; 6]) {
 fn pack_frame(
     ranges: &[MeshRange],
     texts: &[TextRange],
+    images: &[ImageSlot],
     items: &[SceneItem],
     fill: FillMode,
     view: reyvec_vector::Affine,
@@ -2165,7 +2303,54 @@ fn pack_frame(
                 continue;
             }
             SceneItem::BeginDynamic | SceneItem::EndDynamic => continue,
-            SceneItem::Shape(_) | SceneItem::Text(_) if skipping => continue,
+            SceneItem::Shape(_) | SceneItem::Text(_) | SceneItem::Image(_) if skipping => continue,
+            SceneItem::Image(img) => {
+                last = None;
+                let target = stack.last().map_or(0, Open::target);
+                let Some(slot) = images.get(img.image.0 as usize).copied().flatten() else {
+                    continue;
+                };
+                let on_screen = transform_bounds(&(view * img.transform), [0.0, 0.0, 1.0, 1.0]);
+                if !overlaps(on_screen, visible) {
+                    continue;
+                }
+                if written as usize >= MAX_INSTANCES {
+                    overflow = true;
+                    continue;
+                }
+                let [a, b, c, d, e, f] = img.transform.as_coeffs().map(|v| v as f32);
+                let [r, g, bl, al] = img.tint.to_array();
+                let [u0, v0, u1, v1] = img.uv;
+                let sampler = if img.smooth {
+                    crate::bindless::SamplerKind::Linear
+                } else {
+                    crate::bindless::SamplerKind::Nearest
+                } as u32;
+                out.extend_from_slice(&instance_bytes([
+                    a.to_bits(),
+                    b.to_bits(),
+                    c.to_bits(),
+                    d.to_bits(),
+                    e.to_bits(),
+                    f.to_bits(),
+                    slot,
+                    sampler,
+                    r.to_bits(),
+                    g.to_bits(),
+                    bl.to_bits(),
+                    al.to_bits(),
+                    u0.to_bits(),
+                    v0.to_bits(),
+                    u1.to_bits(),
+                    v1.to_bits(),
+                ]));
+                if target != 0 {
+                    bounds[target] = union(bounds[target], on_screen);
+                }
+                targets[target].push(Op::Image { instance: written });
+                written += 1;
+                continue;
+            }
             SceneItem::Text(t) => {
                 last = None;
                 let target = stack.last().map_or(0, Open::target);
@@ -2548,6 +2733,7 @@ fn build(
         made.count_even_odd = one("vector_stencil", Blend::Opaque, StencilUse::CountEvenOdd)?;
         made.cover = one("vector_cover", Blend::Alpha, StencilUse::Cover)?;
         made.text = one("vector_text", Blend::Alpha, StencilUse::Ignore)?;
+        made.image = one("vector_image", Blend::Alpha, StencilUse::Ignore)?;
         for (i, blend) in [
             Blend::Premultiplied,
             Blend::Multiply,
@@ -3238,6 +3424,73 @@ mod tests {
     }
 
     #[test]
+    fn images_are_one_instance_each_with_texture_sampler_and_piece() {
+        let ranges = [MeshRange {
+            index_count: 3,
+            ..PLAIN
+        }];
+        let shape = SceneItem::from(Instance::new(ShapeId(0), Affine::IDENTITY));
+        let image = |id, smooth| {
+            SceneItem::from(reyvec_vector::ImageInstance {
+                image: reyvec_vector::ImageId(id),
+                uv: [0.25, 0.0, 0.5, 1.0],
+                transform: Affine::new([0.2, 0.0, 0.0, 0.3, -0.1, 0.0]),
+                tint: Color::WHITE,
+                smooth,
+            })
+        };
+        // Картинка 1 не загрузилась, картинки 5 нет в списке: обе пропускаются.
+        let slots = [Some(42), None];
+        let items = [
+            shape,
+            image(0, false),
+            image(1, true),
+            image(5, true),
+            shape,
+        ];
+        let packed = pack_frame(
+            &ranges,
+            &[],
+            &slots,
+            &items,
+            FillMode::PerShape,
+            reyvec_vector::Affine::IDENTITY,
+            EVERYWHERE,
+            &mut StencilRun::default(),
+            &mut Details::default(),
+        );
+        assert_eq!(
+            packed.targets[0],
+            vec![
+                Op::Triangles { first: 0, count: 1 },
+                Op::Image { instance: 1 },
+                Op::Triangles { first: 1, count: 1 },
+            ]
+        );
+        let w = words(&packed.instances[INSTANCE_SIZE..2 * INSTANCE_SIZE]);
+        assert_eq!(f32::from_bits(w[0]), 0.2);
+        assert_eq!(f32::from_bits(w[3]), 0.3);
+        assert_eq!(w[6], 42, "номер текстуры");
+        assert_eq!(w[7], crate::bindless::SamplerKind::Nearest as u32);
+        assert_eq!(
+            w[12..16]
+                .iter()
+                .map(|b| f32::from_bits(*b))
+                .collect::<Vec<_>>(),
+            [0.25, 0.0, 0.5, 1.0]
+        );
+    }
+
+    #[test]
+    fn image_levels_halve_and_keep_colour_at_transparent_edges() {
+        // 2×1: красная непрозрачная точка и прозрачная чёрная.
+        let levels = image_levels(2, 1, &[255, 0, 0, 255, 0, 0, 0, 0]);
+        assert_eq!(levels.len(), 2);
+        assert_eq!(levels[1], vec![255, 0, 0, 127]);
+        assert_eq!(image_levels(5, 3, &[9; 60]).len(), 3);
+    }
+
+    #[test]
     fn text_blocks_are_one_instance_each_and_split_shape_runs() {
         let ranges = [MeshRange {
             index_count: 3,
@@ -3280,6 +3533,7 @@ mod tests {
         let packed = pack_frame(
             &ranges,
             &texts,
+            &[],
             &items,
             FillMode::PerShape,
             reyvec_vector::Affine::IDENTITY,
@@ -3369,6 +3623,7 @@ mod tests {
         let view = reyvec_vector::Camera2D::new((1.0, 0.0), 4.0).view();
         let packed = pack_frame(
             &ranges,
+            &[],
             &[],
             &items,
             FillMode::PerShape,
@@ -3463,6 +3718,7 @@ mod tests {
             details.begin(1000.0);
             pack_frame(
                 &ranges,
+                &[],
                 &[],
                 &[big(x)],
                 FillMode::PerShape,
@@ -3610,6 +3866,7 @@ mod tests {
                 ops = pack_frame(
                     &ranges,
                     &[],
+                    &[],
                     &items,
                     FillMode::PerShape,
                     Affine::IDENTITY,
@@ -3642,6 +3899,7 @@ mod tests {
         let packed = pack_frame(
             &ranges,
             &[],
+            &[],
             &items,
             FillMode::PerShape,
             Affine::IDENTITY,
@@ -3657,6 +3915,7 @@ mod tests {
         let view = reyvec_vector::Camera2D::new((5.05, 0.05), 8.0).view();
         let packed = pack_frame(
             &ranges,
+            &[],
             &[],
             &items,
             FillMode::PerShape,

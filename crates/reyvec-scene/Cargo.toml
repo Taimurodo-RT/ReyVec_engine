@@ -28,6 +28,8 @@ reyvec-space.workspace = true
 reyvec-water.workspace = true
 reyvec-terrain.workspace = true
 glam.workspace = true
+# Листы кадров персонажа (Дм.1в).
+png.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

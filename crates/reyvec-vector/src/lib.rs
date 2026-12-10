@@ -33,7 +33,9 @@ pub use curves::{CurveMesh, curve_mesh};
 /// Библиотека кривых целиком: прямоугольники, круги, эллипсы и прочее (`kurbo::Shape::to_path`).
 pub use kurbo;
 pub use kurbo::{Affine, BezPath, Circle, PathEl, Point, Rect, Vec2};
-pub use layer::{BlendMode, MaskMode, SceneItem, TextId, TextInstance};
+pub use layer::{
+    Bitmap, BlendMode, ImageId, ImageInstance, MaskMode, SceneItem, TextId, TextInstance,
+};
 pub use library::{
     DETAIL_COARSEST, DETAIL_FINEST, DETAIL_LEVELS, DetailError, DetailJob, Instance,
     PreparedDetail, PreparedShape, ShapeBatch, ShapeId, ShapeLibrary, ShapeSink, ShapeTrash,
