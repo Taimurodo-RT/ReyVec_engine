@@ -128,7 +128,7 @@ const MODIFIERS: &[(&str, &str)] = &[
     ),
     (
         "enter",
-        ".enter(fade | left | right | top | bottom, секунды)",
+        ".enter(fade | left | right | top | bottom | zoom, секунды)",
     ),
     ("offset", ".offset(x, y)"),
     ("free", ".free(x, y)"),
@@ -137,6 +137,7 @@ const MODIFIERS: &[(&str, &str)] = &[
         "screen Имя { … }.role(say | choice | bubble | voiceover | history | своё)",
     ),
     ("rotate", ".rotate(градусы)"),
+    ("scale", ".scale(во сколько раз, 0.1…10)"),
     ("animation", ".animation(Имя, секунды, repeat, delay: 0.2)"),
     ("class", ".class(имя, …)"),
     ("var", ".var(имя: значение)"),

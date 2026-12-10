@@ -161,6 +161,8 @@ pub struct UiQuad {
 
 /// Поворот со сдвигом в пикселях окна: `[cos, sin, x, y]`, точка `p` переходит в
 /// `(cos·px − sin·py + x, sin·px + cos·py + y)` (y вниз: положительный угол — по часовой).
+/// С увеличением `.scale(k)` (АН.1) первые два — `k·cos`, `k·sin`: видеокарта считает
+/// так же.
 pub type Turn = [f32; 4];
 
 /// Без поворота.
@@ -177,12 +179,26 @@ pub fn turn_point(t: Turn, p: [f32; 2]) -> [f32; 2] {
 /// Откуда поворот `t` перенёс точку `p` (обратный поворот).
 pub fn unturn_point(t: Turn, p: [f32; 2]) -> [f32; 2] {
     let (x, y) = (p[0] - t[2], p[1] - t[3]);
-    [t[0] * x + t[1] * y, -t[1] * x + t[0] * y]
+    // С увеличением (АН.1) обратное ещё делится на квадрат увеличения.
+    let k2 = (t[0] * t[0] + t[1] * t[1]).max(1e-12);
+    [(t[0] * x + t[1] * y) / k2, (-t[1] * x + t[0] * y) / k2]
 }
 
 /// Поворот на `degrees` по часовой стрелке вокруг точки `c`.
 pub fn turn_about(degrees: f32, c: [f32; 2]) -> Turn {
     let (s, k) = degrees.to_radians().sin_cos();
+    [
+        k,
+        s,
+        c[0] - (k * c[0] - s * c[1]),
+        c[1] - (s * c[0] + k * c[1]),
+    ]
+}
+
+/// Поворот на `degrees` и увеличение в `scale` раз вокруг точки `c` (АН.1).
+pub fn turn_scale_about(degrees: f32, scale: f32, c: [f32; 2]) -> Turn {
+    let (s, k) = degrees.to_radians().sin_cos();
+    let (s, k) = (s * scale, k * scale);
     [
         k,
         s,
@@ -1179,6 +1195,19 @@ impl UiScreen {
         styles.add_rules(&doc.styles, &names[0]);
         styles.add_animations(&doc.animations);
         styles.add_defaults(&doc.vars);
+        // Готовые движения движка (АН.1): `.animation(pulse, 1.2, repeat)` без своего
+        // `animation`; анимации проекта и файла с тем же именем сильнее.
+        {
+            let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
+            names.push("system:motions".to_owned());
+            let part = syntax::parse_file(SYSTEM_MOTIONS, id)?;
+            let fresh: Vec<_> = part
+                .animations
+                .into_iter()
+                .filter(|a| !styles.animations.iter().any(|o| o.name == a.name))
+                .collect();
+            styles.add_animations(&fresh);
+        }
         // Элементы библиотеки (Б.1): системные, поверх — свои проекта, поверх — файла
         // экрана. Вызовы раскрываются здесь, один раз на чтение файла.
         let mut pieces = piece::Pieces::default();
@@ -3391,6 +3420,8 @@ impl UiScreen {
                 model::Enter::Right => dx = away,
                 model::Enter::Top => dy = -away,
                 model::Enter::Bottom => dy = away,
+                // Растёт в `turn_since`, здесь только проявляется.
+                model::Enter::Zoom => {}
             }
             shown = k;
         }
@@ -3874,14 +3905,19 @@ fn turn_since(el: &Element, path: &[usize], out: &mut UiDraw, from: (usize, usiz
     let look = if el.anim.ready { el.anim.now } else { el.look };
     let (look, _) = model::with_motion(el, look, el.color);
     let degrees = look.rotate;
-    if degrees.abs() < 1e-4 {
+    // `.scale` и появление `.enter(zoom)` — увеличение вокруг середины (АН.1).
+    let mut grow = look.scale;
+    if let Some((model::Enter::Zoom, secs)) = look.enter {
+        grow *= ENTER_ZOOM + (1.0 - ENTER_ZOOM) * model::ease(el.anim.entered / secs);
+    }
+    if degrees.abs() < 1e-4 && (grow - 1.0).abs() < 1e-4 {
         return;
     }
     let Some(own) = out.blocks.get(b0).filter(|b| b.path == path) else {
         return;
     };
     let r = own.rect;
-    let turn = turn_about(degrees, [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
+    let turn = turn_scale_about(degrees, grow, [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
     for q in &mut out.quads[q0..] {
         q.turn = turn_then(q.turn, turn);
     }
@@ -4136,6 +4172,10 @@ pub const SYSTEM: &str = "system:";
 /// Системная библиотека элементов (Б.1): `piece Имя(…) { … }` для всех игр. Свой
 /// элемент проекта с тем же именем (`ui/library/*.rui`) главнее.
 pub const SYSTEM_LIBRARY: &str = include_str!("../../../engine-content/ui/library.rui");
+/// Готовые движения движка (АН.1): `animation pulse`, `shake`, `float`, `swing`.
+pub const SYSTEM_MOTIONS: &str = include_str!("../../../engine-content/ui/motions.rui");
+/// Имена готовых движений: для панели «Движение» редактора.
+pub const MOTION_PRESETS: [&str; 4] = ["pulse", "shake", "float", "swing"];
 
 /// Элемент системной библиотеки для редактора: имя, подсказка (первая строка
 /// комментария над ним), вставка (строка `// вставка: …` или вызов с параметрами по
@@ -4320,6 +4360,8 @@ fn explain(el: &Element, depth: usize, out: &mut String) {
 
 /// На сколько пикселей экрана 1920×1080 блок с `.enter(right)` отъезжает в начале.
 const ENTER_DISTANCE: f32 = 80.0;
+/// С какой доли размера вырастает блок с `.enter(zoom)` (АН.1).
+const ENTER_ZOOM: f32 = 0.85;
 
 /// Значение ползунка: в пределах и на шаге (`step` 0 — без шагов).
 fn snap(v: f32, from: f32, to: f32, step: f32) -> f32 {
@@ -4618,6 +4660,64 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
             .collect()
+    }
+
+    /// `.scale` (АН.1): блок и всё внутри больше вокруг середины, мышь ловит по
+    /// увеличенному; `.enter(zoom)` вырастает из меньшего; в кадрах и состояниях тоже.
+    #[test]
+    fn scale_grows_the_block_and_everything_inside() {
+        let src = r#"screen S {
+            Button("Ок") { log("ок") }.size(200, 100).align(center).scale(2)
+        }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let d = ui.draw([1920.0, 1080.0]).clone();
+        let t = d.targets[0].clone();
+        // Прямоугольник — как без увеличения, увеличение — в `turn`.
+        assert_eq!(t.rect, [860.0, 490.0, 1060.0, 590.0]);
+        let p = turn_point(t.turn, [860.0, 490.0]);
+        assert!(
+            (p[0] - 760.0).abs() < 0.01 && (p[1] - 440.0).abs() < 0.01,
+            "{p:?}"
+        );
+        // Мышь в увеличенной части (вне прежнего прямоугольника) попадает в кнопку.
+        assert!(inside_turned(t.turn, t.rect, [780.0, 460.0], false));
+        assert!(!inside_turned(t.turn, t.rect, [740.0, 460.0], false));
+        // Появление «вырастает»: в начале меньше, в конце — как есть.
+        let src = r#"screen S { Rect().size(100, 100).align(center).background(#FFFFFF).enter(zoom, 1) }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        ui.restart_enter();
+        let k = |ui: &mut UiScreen| ui.draw([1920.0, 1080.0]).quads[0].turn[0];
+        assert!(k(&mut ui) < 0.9, "{}", k(&mut ui));
+        ui.advance(2.0);
+        assert!((k(&mut ui) - 1.0).abs() < 1e-3);
+        // В состоянии и с плавностью — можно.
+        UiScreen::parse(
+            r#"screen S { Button("a") { log(1) }.transition(0.2).pressed { .scale(0.96) } }"#,
+        )
+        .unwrap();
+        assert!(UiScreen::parse(r#"screen S { Rect().scale(0) }"#).is_err());
+    }
+
+    /// Готовые движения движка (АН.1) есть в любом экране; своя анимация с тем же
+    /// именем сильнее.
+    #[test]
+    fn built_in_motions_play_everywhere() {
+        for name in MOTION_PRESETS {
+            let src = format!("screen S {{ Text(\"a\").animation({name}, 1, repeat) }}");
+            UiScreen::parse(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let own = r#"animation pulse { 50% { .opacity(0.1) } }
+            screen S { Text("a").animation(pulse, 1, repeat) }"#;
+        let mut ui = UiScreen::parse(own).unwrap();
+        // Половина круга: своя пульсация гасит до 0.1 (готовая только увеличивает).
+        ui.advance(0.5);
+        let d = ui.draw([1920.0, 1080.0]);
+        let q = d
+            .quads
+            .iter()
+            .find(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .unwrap();
+        assert!(q.color[3] < 0.3, "{:?}", q.color);
     }
 
     /// Редактор показывает блок в состоянии (СП.3) без мыши над ним.
