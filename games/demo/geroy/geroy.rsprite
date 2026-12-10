@@ -1,0 +1,24 @@
+// Герой демо из листов кадров (Дм.1в). Сейчас листы временные (risovat.py);
+// настоящие листы Романа кладутся сюда же, тогда правятся имена, frames и fps.
+//
+// height — высота кадра на сцене (герой ростом 0,28, рисунок занимает 43 из 48 пикселей
+// кадра); feet — где в кадре ноги (доли от левого нижнего угла); faces — куда смотрит
+// рисунок; smooth: false — пиксельный рисунок без сглаживания.
+// Движения: стоит, бежит, прыгает, падает, рывок, скользит по стене, висит, забирается,
+// бьёт, урон, повержен. Обязательно только «стоит»; остальных может не быть.
+(
+    height: 0.31,
+    feet: (0.5, 0.02),
+    faces: Right,
+    smooth: false,
+    moves: {
+        "стоит": (sheet: "stoit.png", frames: 4, fps: 4),
+        "бежит": (sheet: "bezhit.png", frames: 8, fps: 14),
+        "прыгает": (sheet: "pryzhok.png", frames: 2, fps: 8, looped: false),
+        "падает": (sheet: "padaet.png", frames: 2, fps: 6),
+        "рывок": (sheet: "ryvok.png", frames: 3, fps: 12),
+        "бьёт": (sheet: "byot.png", frames: 4, fps: 16, looped: false),
+        "урон": (sheet: "uron.png", frames: 3, fps: 10, looped: false),
+        "повержен": (sheet: "povergen.png", frames: 4, fps: 8, looped: false),
+    },
+)

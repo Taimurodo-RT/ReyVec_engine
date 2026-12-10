@@ -308,6 +308,13 @@ impl Demo {
                         self.vector2d.vector.uploaded_shapes()
                     );
                 }
+                // Листы кадров героев (Дм.1в): новые едут на видеокарту.
+                let images = if scene == DemoScene::File {
+                    &self.scene.images[..]
+                } else {
+                    &[]
+                };
+                self.vector2d.vector.upload_images(ctx, res, images);
                 let data = self.vector2d.vector.prepare(
                     res,
                     slot,

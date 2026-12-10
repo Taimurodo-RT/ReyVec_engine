@@ -18,11 +18,8 @@
             at: (-4.3, -0.64),
             depth: 3,
             shadow: true,
-            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5),
-            shapes: [
-                Rect(at: (0.0, -0.02), size: (0.12, 0.2), corner: 0.04, color: "#3b5f8a"),
-                Circle(at: (0.0, 0.09), r: 0.05, color: "#e8c9a0"),
-            ],
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5,
+                sprite: "../geroy/geroy.rsprite"),
         ),
         (
             name: "земля",

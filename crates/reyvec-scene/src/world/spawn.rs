@@ -63,6 +63,22 @@ impl Spawner<'_> {
             .map_err(|m| format!("позы «{file}», {m}"))
     }
 
+    /// Персонаж из листов кадров (Дм.1в): из кэша или прочитанный здесь же.
+    fn sprite(&mut self, file: &str) -> Result<Arc<crate::sprite::SpriteSet>, String> {
+        let found = assets::AssetFile::find(self.dir, file, "sprite", "")
+            .map_err(|m| format!("персонаж «{file}»: {m}"))?;
+        self.cache.mark_used(&found.key);
+        if let Some(s) = self.cache.sprite(&found.key) {
+            return Ok(s);
+        }
+        let set = Arc::new(
+            crate::sprite::SpriteSet::load(&found.path)
+                .map_err(|m| format!("персонаж «{file}»: {m}"))?,
+        );
+        self.cache.keep_sprite(found.key, set.clone());
+        Ok(set)
+    }
+
     /// Слой и маска строящегося предмета; без своего слоя — `default`.
     pub(super) fn layer_of(&self, default: u32) -> (u32, u32) {
         self.layers.of_node(self.layer.as_deref(), default)
@@ -452,6 +468,17 @@ impl Spawner<'_> {
                 },
                 Dynamic,
             ));
+            if let Some(file) = &p.sprite {
+                let set = self
+                    .sprite(file)
+                    .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
+                let mut images = self.world.resource_mut::<sprites::Images>();
+                let ids = set.moves.iter().map(|m| images.index(&m.sheet)).collect();
+                let half = p.size.1 * 0.5;
+                self.world
+                    .entity_mut(me)
+                    .insert(sprites::HeroSprite::new(set, ids, half));
+            }
         }
         if let Some(b) = &n.body {
             let (layer, mask) = self.layer_of(reyvec_game::layer::BODY);

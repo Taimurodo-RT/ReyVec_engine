@@ -4077,6 +4077,7 @@ dependencies = [
  "bevy_ecs",
  "glam 0.30.10",
  "notify",
+ "png",
  "reyvec-data",
  "reyvec-files",
  "reyvec-frame",

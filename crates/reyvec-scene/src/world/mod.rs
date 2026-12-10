@@ -54,6 +54,9 @@ mod scripts;
 mod sheet;
 mod signals;
 mod spawn;
+mod sprites;
+pub use sprites::HeroSprite;
+use sprites::{Images, sprite_frames};
 mod water;
 
 use crate::{
@@ -144,6 +147,7 @@ impl SceneWorld {
         world.init_resource::<Combat>();
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
+        world.init_resource::<Images>();
         world.insert_resource(SoundFiles {
             dir: file.dir.clone(),
             list: Arc::default(),
@@ -344,7 +348,7 @@ impl SceneWorld {
                 drive_story,
                 story_links,
                 combat_look,
-                pose_bones,
+                (pose_bones, sprite_frames).chain(),
                 propagate_again,
                 collect,
             )
@@ -797,6 +801,14 @@ impl SceneWorld {
     pub fn checkpoint(&mut self, name: &str) -> Option<bool> {
         let e = self.find(name)?;
         self.world.get::<Checkpoint>(e).map(|c| c.current)
+    }
+
+    /// Герой из листов кадров (Дм.1в): какое движение показывает управляемый и кадр.
+    pub fn hero_move(&mut self) -> Option<(String, u32)> {
+        let mut q = self.world.query::<(&Player, &HeroSprite)>();
+        q.iter(&self.world)
+            .max_by_key(|(p, _)| p.controlled)
+            .map(|(_, s)| (s.showing().to_owned(), s.frame()))
     }
 
     /// Где герой появится после гибели (9.11).

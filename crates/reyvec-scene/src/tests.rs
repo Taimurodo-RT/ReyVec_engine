@@ -651,6 +651,7 @@ fn marks(items: &[SceneItem]) -> String {
         .map(|i| match i {
             SceneItem::Shape(_) => "S",
             SceneItem::Text(_) => "T",
+            SceneItem::Image(_) => "I",
             SceneItem::BeginLayer { .. } => "L(",
             SceneItem::EndLayer => ")",
             SceneItem::BeginMask { .. } => "M[",
@@ -2711,4 +2712,79 @@ fn a_part_from_the_engine_shelf_is_looked_for_on_the_shelf() {
         .unwrap_err()
         .to_string();
     assert!(e.contains(reyvec_files::ENGINE_FOLDER), "{e}");
+}
+
+/// Герой демо из листов кадров (Дм.1в): движение по состоянию тела, кадр в снимке.
+#[test]
+fn sprite_hero_shows_the_move_of_his_body() {
+    use reyvec_game::Action::{Attack, Jump, Right};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("les-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut t = steps(&mut w, 0, 60);
+    let shown = |w: &mut SceneWorld| w.hero_move().expect("герой из листов").0;
+    assert_eq!(shown(&mut w), "стоит");
+    // Кадр героя — картинка в снимке, листы — в списке картинок.
+    let scene = w.snapshot();
+    let images: Vec<_> = scene
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            SceneItem::Image(img) => Some(*img),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1, "один герой — одна картинка");
+    assert_eq!(scene.images.len(), 8, "восемь листов у временного героя");
+    let img = images[0];
+    assert!((img.image.0 as usize) < scene.images.len());
+    assert!(!img.smooth, "пиксельный рисунок без сглаживания");
+    // Ноги кадра — у низа героя: середина героя минус половина роста.
+    let p = scene.player.unwrap();
+    let feet = img.transform * reyvec_vector::Point::new(0.5, 0.02);
+    assert!(
+        (feet.x - f64::from(p.at[0])).abs() < 1e-3,
+        "{feet:?} {:?}",
+        p.at
+    );
+    assert!(
+        (feet.y - (f64::from(p.at[1]) - 0.14)).abs() < 1e-3,
+        "{feet:?} {:?}",
+        p.at
+    );
+    // Бежит: кадры бега идут.
+    let mut frames = std::collections::BTreeSet::new();
+    w.set_input(reyvec_game::InputFrame::new(&[Right], &[]));
+    t = steps(&mut w, t, 20);
+    for _ in 0..30 {
+        t = steps(&mut w, t, 1);
+        let (m, f) = w.hero_move().unwrap();
+        assert_eq!(m, "бежит");
+        frames.insert(f);
+    }
+    assert!(frames.len() >= 4, "кадры бега меняются: {frames:?}");
+    // Смотрит вправо — кусок листа не отражён (левый край меньше правого).
+    let uv = |w: &mut SceneWorld| {
+        w.snapshot()
+            .items
+            .iter()
+            .find_map(|i| match i {
+                SceneItem::Image(img) => Some(img.transform),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(uv(&mut w).as_coeffs()[0] > 0.0);
+    // Прыгает.
+    hold_until(&mut w, &mut t, &[], &[Jump], 3, |_| false);
+    assert_eq!(shown(&mut w), "прыгает");
+    // Нет листа «скользит по стене» и т. п. — берётся похожее движение; удар — свой лист.
+    hold_until(&mut w, &mut t, &[], &[], 90, |p| p.on_ground);
+    hold_until(&mut w, &mut t, &[], &[Attack], 2, |_| false);
+    assert_eq!(shown(&mut w), "бьёт");
 }

@@ -507,6 +507,7 @@ mod tests {
             .map(|i| match i {
                 SceneItem::Shape(_) => "S",
                 SceneItem::Text(_) => "T",
+                SceneItem::Image(_) => "I",
                 SceneItem::BeginLayer { .. } => "L(",
                 SceneItem::EndLayer => ")",
                 SceneItem::BeginMask { .. } => "M[",
