@@ -19,7 +19,7 @@ struct Instance
 
 struct Push
 {
-    uint64_t unused_glyphs;
+    uint2 unused_glyphs; // не uint64_t: у видеокарт без shaderInt64 такой шейдер не собрать
     Instance* instances;
     float aspect;
     uint unused0;
