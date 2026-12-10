@@ -50,28 +50,35 @@ const WALKER: &str = r#"(
 )
 "#;
 
-/// Шипы по таймеру: видны «Держать» секунд, спрятаны «Пауза» секунд, и так по кругу.
+/// Шипы по таймеру: поведение стоит на плитке-таймере и прячет и показывает предмет
+/// «Шипы» (`scene.hide` — не виден, не твёрдый и не ранит; `me.hidden` только
+/// невидимость). Видны «Держать» секунд, спрятаны «Пауза» секунд, и так по кругу.
 const SPIKES: &str = r#"(
     format: "reyvec-logic",
     version: 1,
     params: [
+        (name: "spikes", kind: "thing", default: "шипы", title: "Шипы"),
         (name: "hold", kind: "seconds", default: 1.0, title: "Держать"),
         (name: "pause", kind: "seconds", default: 1.5, title: "Пауза"),
     ],
     nodes: [
         (id: 1, kind: "handlers.update"),
-        (id: 2, kind: "set.me", args: {"name": "hidden", "value": false}),
+        (id: 2, kind: "scene.show"),
         (id: 3, kind: "wait"),
         (id: 4, kind: "value.param", args: {"name": "hold"}),
-        (id: 5, kind: "set.me", args: {"name": "hidden", "value": true}),
+        (id: 5, kind: "scene.hide"),
         (id: 6, kind: "wait"),
         (id: 7, kind: "value.param", args: {"name": "pause"}),
+        (id: 8, kind: "value.param", args: {"name": "spikes"}),
+        (id: 9, kind: "value.param", args: {"name": "spikes"}),
     ],
     wires: [
         (from: (1, "next"), to: (2, "in")),
+        (from: (8, "value"), to: (2, "предмет")),
         (from: (2, "next"), to: (3, "in")),
         (from: (4, "value"), to: (3, "секунды")),
         (from: (3, "next"), to: (5, "in")),
+        (from: (9, "value"), to: (5, "предмет")),
         (from: (5, "next"), to: (6, "in")),
         (from: (7, "value"), to: (6, "секунды")),
     ],
@@ -148,7 +155,8 @@ pub(crate) const SAMPLES: [Sample; 3] = [
     },
     Sample {
         title: "Шипы по таймеру",
-        hint: "Предмет виден «Держать» секунд, потом спрятан «Пауза» секунд, и так по кругу",
+        hint: "Ставится на плитку: предмет «Шипы» виден «Держать» секунд, потом спрятан \
+               (не ранит) «Пауза» секунд, и так по кругу",
         stem: "shipy",
         text: SPIKES,
     },
@@ -196,6 +204,16 @@ mod tests {
         for s in &SAMPLES {
             let text = luau(s);
             let mut scripts = Scripts::new();
+            // Предмет, который прячут «Шипы по таймеру», в уровне есть.
+            scripts
+                .view()
+                .lock()
+                .unwrap()
+                .set_items(vec![reyvec_script::ViewItem {
+                    id: 5,
+                    name: "шипы".into(),
+                    ..reyvec_script::ViewItem::default()
+                }]);
             let id = scripts.load_text(&format!("{}.rlogic", s.stem), &text);
             let a = scripts.actor(id).unwrap();
             for step in 0..120 {
@@ -213,20 +231,32 @@ mod tests {
 
     #[test]
     fn spikes_show_and_hide_by_time() {
+        use reyvec_script::{SceneCommand, ViewItem};
         let text = luau(&SAMPLES[1]);
         let mut s = Scripts::new();
+        s.view().lock().unwrap().set_items(vec![ViewItem {
+            id: 5,
+            name: "шипы".into(),
+            ..ViewItem::default()
+        }]);
         let id = s.load_text("shipy.rlogic", &text);
         let a = s.actor(id).unwrap();
-        let mut hidden = Vec::new();
+        let mut shown = Vec::new();
         for step in 0..=300 {
             let t = f64::from(step) / 60.0;
-            let out = s.run(&a, &input(t, 0.0, 0.0), &HeroIn::default(), 1.0 / 60.0);
-            hidden.push(out.hidden);
+            s.run(&a, &input(t, 0.0, 0.0), &HeroIn::default(), 1.0 / 60.0);
+            let list = s.view().lock().unwrap().take_commands();
+            for c in list {
+                if let SceneCommand::Show { id: 5, shown: v } = c {
+                    shown.push((step, v));
+                }
+            }
         }
-        // Виден первую секунду, спрятан следующие полторы, потом снова виден.
-        assert!(!hidden[30], "в начале виден");
-        assert!(hidden[90], "через секунду спрятан");
-        assert!(!hidden[180], "через 2.5 с снова виден");
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        // Показаны сразу, спрятаны через секунду, снова показаны ещё через полторы.
+        assert_eq!(shown[0], (0, true), "{shown:?}");
+        assert!(matches!(shown[1], (59..=61, false)), "{shown:?}");
+        assert!(matches!(shown[2], (149..=151, true)), "{shown:?}");
     }
 
     #[test]
