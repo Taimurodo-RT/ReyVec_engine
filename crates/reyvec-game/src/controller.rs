@@ -68,7 +68,13 @@ pub struct Tuning {
     pub wall_jump: f64,
     /// Можно цепляться за край (6.4).
     pub ledge: bool,
+    /// Сколько раз можно прыгнуть ещё в воздухе (Дм.1б): 1 — двойной прыжок, 0 — нельзя.
+    /// Счёт снова полный после касания земли, стены или края.
+    pub air_jumps: u32,
 }
+
+/// Прыжок в воздухе слабее обычного: столько от его скорости.
+pub const AIR_JUMP: f64 = 0.85;
 
 impl Default for Tuning {
     fn default() -> Self {
@@ -89,6 +95,7 @@ impl Default for Tuning {
             wall_slide: 0.5,
             wall_jump: 1.1,
             ledge: true,
+            air_jumps: 0,
         }
     }
 }
@@ -185,6 +192,8 @@ pub struct Body {
     wall_lock: f64,
     /// Спрыгивает сквозь платформу: платформы не держат, пока не истечёт.
     drop_left: f64,
+    /// Сколько прыжков в воздухе ещё осталось (Дм.1б).
+    air_left: u32,
 }
 
 /// Что случилось за шаг (для звука, частиц и анимации в следующих задачах).
@@ -198,6 +207,8 @@ pub struct StepEvents {
     pub hit_ceiling: bool,
     /// Оттолкнулся от стены.
     pub wall_jumped: bool,
+    /// Прыгнул в воздухе (Дм.1б): `jumped` тоже стоит.
+    pub air_jumped: bool,
     /// Начал рывок.
     pub dashed: bool,
     /// Спрыгнул сквозь платформу.
@@ -287,6 +298,7 @@ impl Body {
             dash_ready: true,
             wall_lock: 0.0,
             drop_left: 0.0,
+            air_left: 0,
         }
     }
 
@@ -391,6 +403,7 @@ impl Body {
                 self.facing = side;
                 self.wall = side;
                 self.dash_ready = true;
+                self.air_left = tuning.air_jumps;
                 self.buffer_left = 0.0;
                 return ev;
             }
@@ -413,6 +426,7 @@ impl Body {
         }
         if self.on_ground || self.wall != 0.0 {
             self.dash_ready = true;
+            self.air_left = tuning.air_jumps;
         }
 
         // Рывок: короткий быстрый бросок по горизонтали без тяжести.
@@ -485,6 +499,15 @@ impl Body {
             self.buffer_left = 0.0;
             self.dash_left = 0.0;
             ev.wall_jumped = true;
+        } else if intent.jump_pressed && !self.on_ground && self.air_left > 0 {
+            // Прыжок в воздухе (Дм.1б): только на свежее нажатие, не по запомненному —
+            // иначе нажатие перед приземлением съело бы его зря.
+            self.air_left -= 1;
+            self.vel[1] = tuning.jump_speed() * AIR_JUMP;
+            self.buffer_left = 0.0;
+            self.dash_left = 0.0;
+            ev.jumped = true;
+            ev.air_jumped = true;
         }
 
         if !self.dashing {
@@ -1513,6 +1536,63 @@ mod tests {
         assert!((light.jump - 2.0 * t.jump).abs() < 1e-9);
         assert_eq!(t.in_gravity(1.0), t);
         assert!(t.in_gravity(-3.0).gravity() > 0.0);
+    }
+
+    /// Дм.1б: с `air_jumps: 1` второй прыжок в воздухе поднимает выше одного; третьего
+    /// нет, пока не коснулся земли. Без настройки второго прыжка нет вовсе.
+    #[test]
+    fn double_jump_once_until_landing() {
+        let top = |t: &Tuning, presses: usize| {
+            let mut b = standing(t);
+            let ground = b.pos[1];
+            b.step(t, jump_now(), &Space::of(&floor()), DT);
+            let mut best = b.pos[1];
+            let mut air = 0;
+            for i in 0..120 {
+                // Нажатия в воздухе через каждые 15 шагов, кнопка зажата между ними.
+                let intent = if i % 15 == 14 && air < presses {
+                    air += 1;
+                    jump_now()
+                } else {
+                    held_jump()
+                };
+                let ev = b.step(t, intent, &Space::of(&floor()), DT);
+                if intent.jump_pressed && air <= 1 {
+                    assert_eq!(ev.air_jumped, t.air_jumps > 0, "шаг {i}");
+                }
+                best = best.max(b.pos[1]);
+            }
+            assert!(b.on_ground);
+            best - ground
+        };
+        let single = Tuning::default();
+        let double = Tuning {
+            air_jumps: 1,
+            ..single
+        };
+        let one = top(&single, 1);
+        let two = top(&double, 1);
+        let three = top(&double, 2);
+        assert!(two > one + 0.2, "двойной {two} против одного {one}");
+        assert!(
+            (three - two).abs() < 1e-6,
+            "третьего прыжка нет: {three} против {two}"
+        );
+        // После приземления счёт полный снова.
+        let mut b = standing(&double);
+        run(&mut b, &double, &floor(), 1, jump_now());
+        run(&mut b, &double, &floor(), 10, held_jump());
+        assert!(
+            b.step(&double, jump_now(), &Space::of(&floor()), DT)
+                .air_jumped
+        );
+        run(&mut b, &double, &floor(), 120, Intent::default());
+        run(&mut b, &double, &floor(), 1, jump_now());
+        run(&mut b, &double, &floor(), 10, held_jump());
+        assert!(
+            b.step(&double, jump_now(), &Space::of(&floor()), DT)
+                .air_jumped
+        );
     }
 
     #[test]
