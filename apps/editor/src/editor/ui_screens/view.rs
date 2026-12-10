@@ -1168,6 +1168,7 @@ impl UiScreens {
             self.clipboard_keys(ui.ctx());
             self.toolbar(ui, view);
             self.lens_badge(ui, view);
+            self.shape_bar(ui, view);
         }
     }
 }
@@ -1244,7 +1245,51 @@ fn lens_input(ui: &Ui, response: &egui::Response, view: Rect, open: &mut Open) {
     }
 }
 
+/// Формы окна игры для кнопок над холстом (Ад.2): название, подсказка и номер в
+/// [`super::FRAMES`].
+const SHAPES: [(&str, &str, usize); 4] = [
+    (
+        "Широкое",
+        "Окно 21:9 — 2560×1080: window.wide, .when(wide)",
+        4,
+    ),
+    ("Обычное", "Окно 16:9 — 1920×1080", 1),
+    (
+        "Узкое",
+        "Окно 4:3 — 1024×768: window.narrow, .when(narrow)",
+        3,
+    ),
+    (
+        "Стоя",
+        "Телефон стоя — 1080×2340: window.portrait и narrow",
+        6,
+    ),
+];
+
 impl UiScreens {
+    /// Кнопки формы окна в левом верхнем углу холста (Ад.2): тот же выбор, что
+    /// «Окно игры» в настройках просмотра, — посмотреть, как экран перестраивается.
+    fn shape_bar(&mut self, ui: &mut Ui, view: Rect) {
+        let at = Rect::from_min_size(
+            pos2(view.left() + GAP_L, view.top() + GAP_L),
+            vec2(320.0, 24.0),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        child.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (name, hint, index) in SHAPES {
+                let on = self.custom_frame.is_none() && self.frame == index;
+                let r = ui
+                    .selectable_label(on, RichText::new(name).size(FONT_SMALL))
+                    .on_hover_text(hint);
+                if r.clicked() {
+                    self.custom_frame = None;
+                    self.frame = if on { 0 } else { index };
+                }
+            }
+        });
+    }
+
     /// Значок лупы в правом верхнем углу окна, пока экран не «как есть»: сколько
     /// процентов; щелчок — вернуть во всё окно.
     fn lens_badge(&mut self, ui: &mut Ui, view: Rect) {
@@ -1279,6 +1324,49 @@ impl UiScreens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ад.2: кнопки формы окна над холстом — экран перестраивается по `window.narrow`.
+    #[test]
+    fn shape_buttons_rebuild_the_screen() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-shape-bot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    if window.narrow { Text(\"Узко\") } else { Text(\"Просторно\") }\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Обычное");
+        bot.settle();
+        let shown = |bot: &Bot| {
+            bot.ui
+                .ui_screens()
+                .shown_value("window.narrow")
+                .map(|v| format!("{v:?}"))
+        };
+        assert_eq!(shown(&bot).as_deref(), Some("Name(\"false\")"));
+        bot.click("Узкое");
+        bot.settle();
+        assert_eq!(shown(&bot).as_deref(), Some("Name(\"true\")"));
+        bot.click("Широкое");
+        bot.settle();
+        assert_eq!(
+            bot.ui
+                .ui_screens()
+                .shown_value("window.wide")
+                .map(|v| format!("{v:?}"))
+                .as_deref(),
+            Some("Name(\"true\")")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Лупа мышью (круг 6): двойной щелчок в дереве — блок крупно посередине окна,
     /// щелчок по увеличенному экрану выбирает тот блок, что под мышью, видеокарта

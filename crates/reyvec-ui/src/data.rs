@@ -13,7 +13,12 @@ use crate::syntax::{Arg, Pos, Value};
 /// С чего начинаются пути к данным игры.
 /// `screen` — данные логики экрана (ЛЭ.1): пишет только скрипт экрана, в сохранения
 /// они не идут.
-pub const ROOTS: &[&str] = &["game", "settings", "story", "screen"];
+pub const ROOTS: &[&str] = &["game", "settings", "story", "screen", "window"];
+
+/// Форма окна (Ад.2): узкое — короче 3:2 (4:3, 5:4, стоя), широкое — шире 2:1 (21:9,
+/// телефон лёжа), стоя — выше, чем шире. Обычное — всё между (16:9, 16:10).
+pub const NARROW_ASPECT: f32 = 1.5;
+pub const WIDE_ASPECT: f32 = 2.0;
 
 /// Значения игры по путям.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,8 +82,10 @@ impl UiData {
         self.values.keys().map(String::as_str)
     }
 
+    /// Игра не дала ни одного значения. Окно (`window.*`, Ад.2) экран знает сам, оно
+    /// не в счёт.
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.values.keys().all(|k| k.starts_with("window."))
     }
 }
 
