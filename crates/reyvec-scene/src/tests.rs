@@ -2788,3 +2788,41 @@ fn sprite_hero_shows_the_move_of_his_body() {
     hold_until(&mut w, &mut t, &[], &[Attack], 2, |_| false);
     assert_eq!(shown(&mut w), "бьёт");
 }
+
+/// Дм.2: `me.edge` — враг на висячей платформе ходит от края до края и не падает.
+#[test]
+fn enemy_turns_at_the_edge_of_a_platform() {
+    let dir = std::env::temp_dir().join(format!("reyvec-edge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/patrol.luau"),
+        "local dir = 1\nfunction update(me)\n  if me.edge ~= 0 then dir = -me.edge end\n  me.move = dir * 0.6\nend\n",
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "полка", solids: [(at: (0.0, -0.05), size: (1.2, 0.1))]),
+        (name: "жук", at: (0.0, 0.1), dummy: (size: (0.2, 0.12), hp: 3), script: "scripts/patrol.luau",
+            shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.12), color: "#3d6b3a")]),
+    ]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    let mut t = 0;
+    for _ in 0..600 {
+        t = steps(&mut w, t, 1);
+        let snap = w.snapshot();
+        assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+        let at = snap.targets[0].at;
+        assert!(at[1] > 0.0, "жук упал с полки: {at:?} на шаге {t}");
+        lo = lo.min(at[0]);
+        hi = hi.max(at[0]);
+    }
+    // Дошёл почти до обоих краёв полки (её края ±0,6, половина жука 0,1).
+    assert!(lo < -0.3 && hi > 0.3, "ходил от {lo} до {hi}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

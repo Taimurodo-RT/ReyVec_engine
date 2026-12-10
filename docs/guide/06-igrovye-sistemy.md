@@ -119,7 +119,7 @@ flowchart TB
 
 | В `me` пишет движок | В `me` пишет скрипт |
 | --- | --- |
-| `x`, `y`, `vx`, `vy`, `on_ground`, `wall`, `hp`, `alive`, `touching`, `time`; один раз при сборке — `props` и `tags` (9.8), `name` и `id` (9.10) | `move` (−1…1), `jump`, `hidden`, `collected`, свои поля |
+| `x`, `y`, `vx`, `vy`, `on_ground`, `wall`, `edge` (обрыв у ног: −1 слева, 1 справа, 0 нет; Дм.2), `hp`, `alive`, `touching`, `time`; один раз при сборке — `props` и `tags` (9.8), `name` и `id` (9.10) | `move` (−1…1), `jump`, `hidden`, `collected`, свои поля |
 
 Свойства и метки предмета из файла сцены лежат в `me.props` и `me.tags` (`Scripts::set_props`). Русское имя в Luau — в скобках: `me.props["размах"]`, `if me.tags["прячется"] then … end`; латинское можно через точку (`me.props.damage`).
 

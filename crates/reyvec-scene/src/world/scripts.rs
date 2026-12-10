@@ -40,6 +40,7 @@ pub(super) fn run_scripts(
     mut actors: Actors,
     input: Res<GameInput>,
     settings: Res<Settings>,
+    solids: Res<Solids>,
 ) {
     if actors.is_empty() {
         return;
@@ -105,6 +106,8 @@ pub(super) fn run_scripts(
     for (e, name, from) in std::mem::take(&mut logic.to_scripts) {
         signals.entry(e).or_default().push((name, from));
     }
+    // Твёрдое уровня для обрывов (Дм.2): собирается, только если есть враги.
+    let mut level: Option<Space> = None;
     for (entity, mut s, mut place, target, zone) in &mut actors {
         let s = &mut *s;
         let (pos, vel, on_ground, wall, hp, alive) = match &target {
@@ -120,6 +123,13 @@ pub(super) fn run_scripts(
                 )
             }
             None => (place.at, [0.0, 0.0], false, 0.0, 0, true),
+        };
+        let edge = match &target {
+            Some(t) if t.dummy.body.on_ground => {
+                let level = level.get_or_insert_with(|| super::play::solid_space(&solids));
+                edge_at(level, &t.dummy.body, &t.dummy.tuning)
+            }
+            _ => 0.0,
         };
         let bounds = Aabb::around(pos, [s.touch[0] * 0.5, s.touch[1] * 0.5]);
         let touching = alive && hero_box.is_some_and(|h| h.overlaps(&bounds));
@@ -150,6 +160,7 @@ pub(super) fn run_scripts(
             vy: vel[1],
             on_ground,
             wall,
+            edge,
             hp,
             alive,
             touching,
@@ -194,4 +205,40 @@ pub(super) fn run_scripts(
     } else {
         res.step_ms * 0.95 + ms * 0.05
     };
+}
+
+/// Насколько вперёд от бока смотреть, нет ли обрыва, в долях ширины тела.
+const EDGE_LOOK: f64 = 0.5;
+
+/// Обрыв у ног стоящего тела (Дм.2, `me.edge`): под точкой чуть впереди бока нет опоры
+/// ближе роста тела вниз. -1 слева, 1 справа, 0 нет; с обеих сторон — куда идёт (или
+/// смотрит, если стоит).
+pub(super) fn edge_at(level: &Space, body: &Body, tuning: &Tuning) -> f64 {
+    let [hw, hh] = tuning.half();
+    let feet = body.pos[1] - hh;
+    let reach = hw * (1.0 + 2.0 * EDGE_LOOK);
+    let filter = reyvec_game::Filter {
+        platforms: true,
+        slopes: true,
+        ..Default::default()
+    };
+    // Луч от высоты чуть выше ног: ступенька вверх — не обрыв.
+    let from = feet + hh;
+    let drop = |dir: f64| {
+        level
+            .ray_down([body.pos[0] + dir * reach, from], hh + 2.0 * hh, &filter)
+            .is_none()
+    };
+    match (drop(-1.0), drop(1.0)) {
+        (true, false) => -1.0,
+        (false, true) => 1.0,
+        (true, true) => {
+            if body.vel[0].abs() > 1e-6 {
+                body.vel[0].signum()
+            } else {
+                body.facing.signum()
+            }
+        }
+        (false, false) => 0.0,
+    }
 }

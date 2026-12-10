@@ -102,6 +102,9 @@ pub struct ActorIn {
     pub on_ground: bool,
     /// Стена сбоку: -1 слева, 1 справа, 0 нет.
     pub wall: f64,
+    /// Обрыв у ног (Дм.2): -1 слева, 1 справа, 0 нет. Обрыв с обеих сторон — в ту
+    /// сторону, куда предмет идёт. В воздухе 0.
+    pub edge: f64,
     pub hp: u32,
     pub alive: bool,
     /// Касается героя.
@@ -329,6 +332,7 @@ struct Keys {
     vz: mlua::LuaString,
     on_ground: mlua::LuaString,
     wall: mlua::LuaString,
+    edge: mlua::LuaString,
     hp: mlua::LuaString,
     alive: mlua::LuaString,
     touching: mlua::LuaString,
@@ -351,6 +355,7 @@ impl Keys {
             vz: k("vz")?,
             on_ground: k("on_ground")?,
             wall: k("wall")?,
+            edge: k("edge")?,
             hp: k("hp")?,
             alive: k("alive")?,
             touching: k("touching")?,
@@ -1060,6 +1065,7 @@ impl Scripts {
             me.raw_set(&k.vz, input.vz)?;
             me.raw_set(&k.on_ground, input.on_ground)?;
             me.raw_set(&k.wall, input.wall)?;
+            me.raw_set(&k.edge, input.edge)?;
             me.raw_set(&k.hp, input.hp)?;
             me.raw_set(&k.alive, input.alive)?;
             me.raw_set(&k.touching, input.touching)?;
