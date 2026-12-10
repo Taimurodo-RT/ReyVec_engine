@@ -56,8 +56,13 @@ pub use lang::Texts;
 use model::{Edge, Element, Justify, Kind, Len};
 pub use syntax::Pos;
 
-/// Высота экрана, под которую пишутся размеры в `.rui`.
+/// Высота экрана, под которую пишутся размеры в `.rui` (основной размер по умолчанию).
 pub const DESIGN_HEIGHT: f32 = 1080.0;
+
+/// Основной размер холста по умолчанию (Ад.1): под него рисуют экраны проекта. Окно
+/// любой формы показывает холст не меньше этого — лишнее место добавляется сбоку или
+/// сверху и снизу, а не сжимает раскладку.
+pub const DESIGN_SIZE: [f32; 2] = [1920.0, DESIGN_HEIGHT];
 
 /// Ошибка файла `.rui`: место и что не так, по-русски.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -586,6 +591,8 @@ pub struct UiScreen {
     built_problem: Option<UiError>,
     /// Масштаб интерфейса из настроек игры (И.10а): 1 — как задумано для 1920×1080.
     ui_scale: f32,
+    /// Основной размер холста (Ад.1, [`Self::set_design_size`]).
+    design: [f32; 2],
     /// Экраны, с которых ушли через `open(…)`: `back()` возвращает на последний.
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
@@ -1304,6 +1311,7 @@ impl UiScreen {
             problem: None,
             built_problem: None,
             ui_scale: 1.0,
+            design: DESIGN_SIZE,
             history: Vec::new(),
             animating: false,
             leaving: None,
@@ -2746,9 +2754,42 @@ impl UiScreen {
         self.ui_scale
     }
 
-    /// Во сколько раз пиксели экрана 1920×1080 больше пикселей окна `viewport`.
-    fn scale_for(&self, viewport: [f32; 2]) -> f32 {
-        viewport[1] / DESIGN_HEIGHT * self.ui_scale
+    /// Основной размер холста проекта (Ад.1): под него рисуют экраны, размеры в `.rui` —
+    /// в его точках. По умолчанию 1920×1080. Окно масштабирует холст по меньшей стороне:
+    /// в окне 2560×1080 холст 2560×1080 точек, в окне 1440×1080 (4:3) — 1920×1440, в 4K
+    /// — 1920×1080, нарисованный вдвое крупнее. Каждая сторона от 320 до 7680.
+    pub fn set_design_size(&mut self, size: [f32; 2]) {
+        let fit = |v: f32, or: f32| {
+            if v.is_finite() {
+                v.clamp(320.0, 7680.0)
+            } else {
+                or
+            }
+        };
+        let size = [fit(size[0], DESIGN_SIZE[0]), fit(size[1], DESIGN_SIZE[1])];
+        if size != self.design {
+            self.design = size;
+            self.fresh = false;
+            self.rehit = true;
+        }
+    }
+
+    /// Основной размер холста из [`Self::set_design_size`].
+    pub fn design_size(&self) -> [f32; 2] {
+        self.design
+    }
+
+    /// Во сколько раз пиксели окна `viewport` больше точек холста: по меньшей стороне
+    /// (Ад.1), так что холст не меньше основного размера, и с масштабом интерфейса.
+    pub fn scale_for(&self, viewport: [f32; 2]) -> f32 {
+        (viewport[0] / self.design[0]).min(viewport[1] / self.design[1]) * self.ui_scale
+    }
+
+    /// Размер холста в точках для окна `viewport` (Ад.1): основной размер, вытянутый по
+    /// форме окна (и делённый на масштаб интерфейса).
+    pub fn canvas_size(&self, viewport: [f32; 2]) -> [f32; 2] {
+        let k = self.scale_for(viewport).max(1e-6);
+        [viewport[0] / k, viewport[1] / k]
     }
 
     /// Точка предмета мира на экране для блоков с `.follow(path)` (И.9): пиксели окна,
@@ -6742,6 +6783,34 @@ mod tests {
         assert_eq!(blocks(ui.draw(view))[0].rect, [0.0, 0.0, 300.0, 150.0]);
         ui.set_ui_scale(9.0);
         assert_eq!(ui.ui_scale(), 2.0);
+    }
+
+    /// Ад.1: холст масштабируется по меньшей стороне окна — раскладка под 1920×1080 не
+    /// сжимается в узком окне, лишнее место добавляется; основной размер задаёт проект.
+    #[test]
+    fn canvas_scales_by_the_shorter_side() {
+        let mut ui = UiScreen::parse(
+            "screen S { Rect().size(1800, 100).background(#FFFFFF).anchor(top_left) }",
+        )
+        .unwrap();
+        // 16:9 и 4K — как раньше: масштаб по высоте.
+        assert_eq!(ui.canvas_size([1920.0, 1080.0]), [1920.0, 1080.0]);
+        assert_eq!(ui.scale_for([3840.0, 2160.0]), 2.0);
+        // Широкое окно: холст шире, не крупнее.
+        assert_eq!(ui.canvas_size([2560.0, 1080.0]), [2560.0, 1080.0]);
+        // 4:3: холст 1920×1440 — полоса 1800 точек влезает (раньше холст был 1440 в
+        // ширину и полоса вылезала за край).
+        assert_eq!(ui.canvas_size([1440.0, 1080.0]), [1920.0, 1440.0]);
+        let r = blocks(ui.draw([1440.0, 1080.0]))[0].rect;
+        assert_eq!(r, [0.0, 0.0, 1350.0, 75.0]);
+        // Окно на боку (телефон стоя): ширина та же 1920 точек.
+        assert_eq!(ui.canvas_size([1080.0, 2340.0])[0], 1920.0);
+        // Свой основной размер проекта.
+        ui.set_design_size([1280.0, 720.0]);
+        assert_eq!(ui.design_size(), [1280.0, 720.0]);
+        assert_eq!(ui.scale_for([1920.0, 1080.0]), 1.5);
+        ui.set_design_size([f32::NAN, 1.0]);
+        assert_eq!(ui.design_size(), [1920.0, 320.0]);
     }
 
     #[test]

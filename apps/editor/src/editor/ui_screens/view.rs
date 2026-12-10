@@ -1069,7 +1069,7 @@ impl UiScreens {
                 && !inside_button(screen, &path)
                 && !(1..=path.len()).any(|n| open.locked.contains(&path[..n]));
             if can && let Some(el) = el {
-                let k = 1080.0 / screen_height(screen);
+                let k = points_per_px(screen);
                 let (done, now) = frame_handles(
                     ui,
                     &painter,
@@ -1093,7 +1093,7 @@ impl UiScreens {
             && let Some(el) = screen.element(&path)
             && let Some(block) = screen.block_rect(&path)
         {
-            let k = 1080.0 / screen_height(screen);
+            let k = points_per_px(screen);
             // В кадре, где отпустили, начала нажатия уже нет: тогда — прошлый сдвиг.
             let moved = ui
                 .input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos()))

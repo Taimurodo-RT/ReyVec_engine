@@ -340,7 +340,7 @@ impl UiScreens {
         let mut parts = vec![format!("{file}, строка {}", el.pos.line)];
         match screen.block_rect(path) {
             Some(r) => {
-                let k = 1080.0 / screen_height(screen);
+                let k = points_per_px(screen);
                 parts.push(format!(
                     "{:.0}, {:.0} · {:.0} × {:.0}",
                     r[0] * k,

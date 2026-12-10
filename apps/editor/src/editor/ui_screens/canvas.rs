@@ -356,7 +356,7 @@ impl UiScreens {
         let Some(b) = other else {
             return;
         };
-        let k = 1080.0 / screen_height(screen);
+        let k = points_per_px(screen);
         let to_ui = |p: [f32; 2]| pos2(rect.left() + p[0] / ppp, rect.top() + p[1] / ppp);
         let stroke = Stroke::new(1.0, GAP_COLOR);
         let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(to_ui);
@@ -711,7 +711,7 @@ mod tests {
         let start = free_of(&t);
         let k = {
             let open = bot.ui.ui_screens().open.as_ref().unwrap();
-            1080.0 / screen_height(open.screen.as_ref().unwrap()) * open.ppp
+            points_per_px(open.screen.as_ref().unwrap()) * open.ppp
         };
         bot.drag(now.center(), now.center() + vec2(50.0, 30.0));
         let t = read();
