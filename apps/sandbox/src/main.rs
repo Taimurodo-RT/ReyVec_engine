@@ -108,6 +108,9 @@ const HELP: &str = "\
   --validation           слои валидации Vulkan (нужен Vulkan SDK)
   --frames <N>           закрыть окно после N кадров
   --seconds <S>          закрыть окно через S секунд
+  --maximized            открыть окно развёрнутым на весь экран
+  --report <файл.txt>    при закрытии дописать в файл строку замера: сцена, видеокарта,
+                         средний FPS, обычный, 1 % худших и худший кадр (так работает zamer.bat)
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -133,6 +136,8 @@ struct Args {
     no_tracy: bool,
     no_menu: bool,
     validation: bool,
+    report: Option<String>,
+    maximized: bool,
     frames: Option<u64>,
     seconds: Option<f64>,
     snapshot: Option<String>,
@@ -172,6 +177,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--no-tracy" => out.no_tracy = true,
             "--no-menu" => out.no_menu = true,
             "--validation" => out.validation = true,
+            "--maximized" => out.maximized = true,
             "--editor-edges" => out.editor_edges = true,
             "--gpu" => {
                 out.gpu = Some(it.next().ok_or("после --gpu нужен номер или название")?);
@@ -226,6 +232,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--project" => {
                 out.project = Some(it.next().ok_or("после --project нужна папка проекта")?);
+            }
+            "--report" => {
+                out.report = Some(it.next().ok_or("после --report нужен путь к файлу")?);
             }
             "--scene-file" => {
                 out.scene_file = Some(
@@ -684,6 +693,14 @@ fn main() -> ExitCode {
     if let Some(path) = &args.snapshot {
         return snapshot_headless(path, &args, validation, files, world);
     }
+    // Для строки замера (Дм.0): что именно мерили.
+    let report = args.report.clone();
+    let report_name = match (&args.scene_file, &args.space_file, args.scene) {
+        (Some(file), _, Some(reyvec_app::DemoScene::File)) | (Some(file), _, None) => file.clone(),
+        (_, Some(file), Some(reyvec_app::DemoScene::Space)) => file.clone(),
+        (_, _, Some(scene)) => format!("{scene:?}"),
+        _ => "первая сцена".into(),
+    };
     let config = reyvec_app::AppConfig {
         title: match &project {
             Some(project) => format!("{} | {}", project.name, reyvec_app::engine_title()),
@@ -712,6 +729,7 @@ fn main() -> ExitCode {
             .map(|p| p.name.clone()),
         max_frames: args.frames,
         max_seconds: args.seconds,
+        maximized: args.maximized,
     };
 
     let result = reyvec_app::run_with(config, Some(Box::new(lab::SandboxLab::default())));
@@ -726,6 +744,15 @@ fn main() -> ExitCode {
             );
             if let Some(gpu) = &summary.gpu {
                 tracing::info!("Видеокарта на кадр в среднем: {}", gpu.describe());
+            }
+            if let Some(pace) = &summary.pace {
+                tracing::info!("Ровность: {}", pace.describe());
+            }
+            if let Some(path) = &report {
+                let line = report_line(&report_name, &summary);
+                if let Err(e) = append_line(std::path::Path::new(path), &line) {
+                    tracing::error!("Не удалось дописать замер в «{path}»: {e}");
+                }
             }
             if errors > 0 {
                 tracing::error!("Слои валидации нашли ошибок: {errors}. Пришлите reyvec.log");
@@ -743,6 +770,35 @@ fn main() -> ExitCode {
     }
 }
 
+/// Строка замера для `--report` (Дм.0): поля через « | », чтобы читать глазами и таблицей.
+fn report_line(name: &str, summary: &reyvec_app::RunSummary) -> String {
+    let gpu = summary
+        .gpu
+        .as_ref()
+        .map_or("нет".to_string(), |g| format!("{:.2} мс", g.total_ms));
+    let pace = summary
+        .pace
+        .as_ref()
+        .map_or("мало кадров".to_string(), reyvec_app::PaceSummary::describe);
+    format!(
+        "{name} | {} | {:.0} FPS | видеокарта на кадр {gpu} | {pace}",
+        summary.adapter, summary.average_fps
+    )
+}
+
+/// Дописать строку в конец файла (папку создать, если её нет).
+fn append_line(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{line}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,6 +810,31 @@ mod tests {
     #[test]
     fn empty_args() {
         assert_eq!(parse(""), Ok(Args::default()));
+    }
+
+    #[test]
+    fn report_flag_and_line() {
+        let a = parse("--report dist/zamer.txt --maximized").unwrap();
+        assert_eq!(a.report.as_deref(), Some("dist/zamer.txt"));
+        assert!(a.maximized);
+        let summary = reyvec_app::RunSummary {
+            frames: 600,
+            adapter: "AMD Radeon(TM) Graphics".into(),
+            average_fps: 61.4,
+            gpu: None,
+            pace: None,
+        };
+        let line = report_line("scenes/first-room.rscene", &summary);
+        assert_eq!(
+            line,
+            "scenes/first-room.rscene | AMD Radeon(TM) Graphics | 61 FPS | видеокарта на кадр нет | мало кадров"
+        );
+        let dir = std::env::temp_dir().join(format!("reyvec-report-{}", std::process::id()));
+        let file = dir.join("z").join("zamer.txt");
+        append_line(&file, "раз").unwrap();
+        append_line(&file, "два").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "раз\nдва\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -927,6 +1008,7 @@ mod tests {
     #[test]
     fn bad_args() {
         assert!(parse("--gpu").is_err());
+        assert!(parse("--report").is_err());
         assert!(parse("--frames ten").is_err());
         assert!(parse("--seconds -1").is_err());
         assert!(parse("--fullscreen").is_err());

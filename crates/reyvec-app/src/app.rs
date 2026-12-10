@@ -63,6 +63,8 @@ pub struct AppConfig {
     pub max_frames: Option<u64>,
     /// Закрыть окно через столько секунд (для автопроверок).
     pub max_seconds: Option<f64>,
+    /// Открыть окно развёрнутым на весь экран (замер Дм.0 — в размере, как у игрока).
+    pub maximized: bool,
 }
 
 /// Итог работы окна.
@@ -76,6 +78,8 @@ pub struct RunSummary {
     pub average_fps: f64,
     /// Сколько в среднем видеокарта тратила на кадр и каждый проход (если умеет замерять).
     pub gpu: Option<GpuFrameTimings>,
+    /// Ровность кадров (Дм.0): обычный, 1 % худших и худший кадр.
+    pub pace: Option<crate::PaceSummary>,
 }
 
 /// Ошибки запуска окна.
@@ -138,6 +142,7 @@ pub fn run_with(
         trace: std::env::var_os("REYVEC_TRACE_HERO").map(|_| HeroTrace::default()),
         stats: FrameStats::new(Instant::now()),
         gpu_total: GpuTimingAverage::default(),
+        pace: crate::frame_pace::FramePace::default(),
         minimized: false,
         closing: false,
         closed_at: None,
@@ -202,6 +207,7 @@ pub fn run_with(
             0.0
         },
         gpu: app.gpu_total.average(),
+        pace: app.pace.summary(),
     })
 }
 
@@ -227,6 +233,8 @@ struct App {
     stats: FrameStats,
     /// Замеры видеокарты за всё время работы окна.
     gpu_total: GpuTimingAverage,
+    /// Длительности показанных кадров для итога (Дм.0).
+    pace: crate::frame_pace::FramePace,
     minimized: bool,
     /// Окно уже попросили закрыть. На Windows цикл событий завершается не сразу (например,
     /// пока край окна держат мышкой), поэтому после этого кадры больше не рисуем.
@@ -320,7 +328,8 @@ impl App {
         let attributes = Window::default_attributes()
             .with_title(&self.config.title)
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
-            .with_min_inner_size(LogicalSize::new(160.0, 120.0));
+            .with_min_inner_size(LogicalSize::new(160.0, 120.0))
+            .with_maximized(self.config.maximized);
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -1406,6 +1415,7 @@ impl App {
         match renderer.render([size.width, size.height], time, world, ui) {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
+                self.pace.shown(Instant::now());
                 if let Some(image) = renderer.take_snapshot()
                     && let Some((name, handle)) = save_snapshot(image)
                 {

@@ -458,7 +458,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("ui/hud.luau"),
-            "function heal_hero()\n    game.heal(30)\n    ui.log(\"вылечил\")\nend\n\
+            "function heal_hero()\n    game.heal(2)\n    ui.log(\"вылечил\")\nend\n\
              function go()\n    ui.open(\"Second\")\nend\n\
              function broken()\n    error(\"ой\")\nend\n",
         )
@@ -470,7 +470,7 @@ mod tests {
         bot.click("Интерфейс");
         bot.settle();
         let num = |v: f32| Some(reyvec_ui::syntax::Value::Number(v));
-        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(75.0));
+        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(3.0));
         bot.click("Симуляция");
         let press = |bot: &mut Bot, label: &str| {
             let at = bot
@@ -480,7 +480,7 @@ mod tests {
             bot.click_at(at);
         };
         press(&mut bot, "Лечить");
-        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(30.0));
+        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(2.0));
         press(&mut bot, "Сломано");
         press(&mut bot, "Дальше");
         assert!(
@@ -490,7 +490,7 @@ mod tests {
         let log = bot.ui.log_lines().join("\n");
         for want in [
             "heal_hero(): функция из hud.luau",
-            "game.heal(30): здоровье героя 30",
+            "game.heal(2): здоровье героя 2",
             "консоль: вылечил",
             "broken(): ошибка:",
             "→ переход на экран «Second»",

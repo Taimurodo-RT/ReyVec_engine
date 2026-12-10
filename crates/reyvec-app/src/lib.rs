@@ -10,6 +10,7 @@ mod controls;
 mod debug_view;
 mod fly;
 pub mod for_editor;
+mod frame_pace;
 mod game_host;
 mod game_ui;
 pub use game_host::{GameHost, render_headless, render_headless_play, render_headless_world};
@@ -33,6 +34,7 @@ mod story_window;
 mod ui_video;
 
 pub use app::{AppConfig, AppError, RunSummary, run, run_with};
+pub use frame_pace::PaceSummary;
 pub use logging::{LogGuard, init_logging, init_logging_to};
 pub use reyvec_gpu::{
     AdapterInfo, CLEAR_COLOR, DemoScene, FillMode, FrameImage, GpuOptions, HeadlessImage,

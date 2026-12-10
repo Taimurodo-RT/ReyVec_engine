@@ -254,7 +254,8 @@ fn story_guess(path: &str) -> Option<Val> {
     }
 }
 
-/// Правдоподобное значение по имени: `hp_max` — 100, `hp` рядом с `hp_max` — 75, имя —
+/// Правдоподобное значение по имени: `hp_max` — 5 (здоровье сердцами), `hp` рядом с ним —
+/// 3, другое `…_max` — 100, значение рядом с ним — 75, имя —
 /// «Пример» (у элементов списка — «Пример #»).
 fn guess(path: &str, sort: Sort, near: &[(String, Sort)], item: bool) -> Val {
     let last = path.rsplit('.').next().unwrap_or(path);
@@ -274,7 +275,11 @@ fn guess(path: &str, sort: Sort, near: &[(String, Sort)], item: bool) -> Val {
         }
         Sort::Number => {
             let max = format!("{path}_max");
-            let v = if last.ends_with("max") {
+            let v = if last == "hp_max" {
+                5.0
+            } else if last == "hp" && near.iter().any(|(p, _)| *p == max) {
+                3.0
+            } else if last.ends_with("max") {
                 100.0
             } else if near.iter().any(|(p, _)| *p == max) {
                 75.0
@@ -455,9 +460,10 @@ pub(crate) fn find(src: &str) -> Found {
             continue;
         }
         // Поле элемента списка: `item.name`.
-        // `item.index` — номер элемента, его подставляет сам экран.
+        // `item.index` и `item.number` — номер элемента, его подставляет сам экран.
         if let Some((item, field)) = text.split_once('.')
             && field != "index"
+            && field != "number"
             && let Some(i) = lists.iter().position(|(n, _)| n == item)
         {
             let (list, fields) = &mut found.lists[i];
@@ -467,6 +473,17 @@ pub(crate) fn find(src: &str) -> Found {
                     story_sort(&format!("{list}.N.{field}")).unwrap_or_else(|| sort_of(w, last));
                 fields.push((field.to_owned(), sort));
             }
+        }
+    }
+    // Повтор без полей элемента — повтор по числу (`for heart in game.hero.hp_max`):
+    // в примере это число, а не список.
+    let (numbers, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut found.lists)
+        .into_iter()
+        .partition(|(_, fields)| fields.is_empty());
+    found.lists = kept;
+    for (path, _) in numbers {
+        if !found.values.iter().any(|(p, _)| *p == path) {
+            found.values.push((path, Sort::Number));
         }
     }
     found
@@ -719,9 +736,24 @@ screen Hud {
         let s = Sample::default();
         assert_eq!(
             s.value(&f, "game.hero.hp_max", Sort::Number),
+            Val::Number(5.0)
+        );
+        assert_eq!(s.value(&f, "game.hero.hp", Sort::Number), Val::Number(3.0));
+        let f = find("screen A { Bar(game.boss.mana / game.boss.mana_max) }");
+        assert_eq!(
+            s.value(&f, "game.boss.mana_max", Sort::Number),
             Val::Number(100.0)
         );
-        assert_eq!(s.value(&f, "game.hero.hp", Sort::Number), Val::Number(75.0));
+        assert_eq!(
+            s.value(&f, "game.boss.mana", Sort::Number),
+            Val::Number(75.0)
+        );
+        // Повтор по числу — число, а не список.
+        let f = find(
+            "screen A { for heart in game.hero.hp_max { Icon(\"ph:heart\").id(heart.number) } }",
+        );
+        assert!(f.lists.is_empty());
+        assert_eq!(f.values, [("game.hero.hp_max".to_owned(), Sort::Number)]);
     }
 
     /// Стандартный экран разговора с полки движка в редакторе — с живым примером
@@ -797,7 +829,7 @@ screen Hud {
         assert!(hud.problem().is_none(), "{:?}", hud.problem());
         assert_eq!(
             hud.data().get("game.hero.hp"),
-            Some(&reyvec_ui::syntax::Value::Number(75.0))
+            Some(&reyvec_ui::syntax::Value::Number(3.0))
         );
         // Поменяли в «Симуляции» — пример без «all» не затирает.
         hud.set_number("game.hero.hp", 10.0);
@@ -867,7 +899,7 @@ screen Hud {
         bot.click("Интерфейс");
         bot.settle();
         let num = |v: f32| Some(reyvec_ui::syntax::Value::Number(v));
-        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(75.0));
+        assert_eq!(bot.ui.ui_screens().shown_value("game.hero.hp"), num(3.0));
         assert_eq!(bot.ui.ui_screens().shown_value("game.bag.count"), num(6.0));
         assert_eq!(
             bot.ui.ui_screens().shown_value("game.bag.5.name"),

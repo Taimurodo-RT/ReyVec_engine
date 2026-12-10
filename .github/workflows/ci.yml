@@ -73,6 +73,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\scripts\run.ps1 --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # zamer.ps1 needs a GPU to run; here it must at least parse in PowerShell 5.1.
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\zamer.ps1).Path, [ref]$null, [ref]$errs)
+          if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
           # The engine shelf (engine:/...) is copied next to the program. Latin only here:
           # Windows PowerShell 5.1 reads this inline script without a BOM.
           foreach ($f in "fonts\Inter-Regular.otf", "scenes\empty.rscene", "ui\screen.rui", "ui\story.rui") {
