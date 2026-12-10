@@ -1,0 +1,120 @@
+// HUD демо «Лес и мастерская» (Дм.5): заменяет общий ui/hud.rui, когда игра идёт с
+// проектом games/demo. Сверху то же, что в общем: сердца, монеты, ключи, плашки над
+// врагами, затемнение перехода. Ниже — два окна, которых ждёт игра:
+//   «Уровень пройден» — пока game.level.done: имя уровня, монеты за уровень, «Дальше»;
+//   «Герой повержен» — пока game.hero.dead: «С флажка» и «В меню».
+// Пока окно открыто, мир стоит, а мышь и клавиши (стрелки, Enter) — его кнопкам.
+// Кнопки: next_level() — на следующий уровень, load_checkpoint() — с последнего
+// флажка, main_menu() — в главное меню.
+//
+// Было в общем файле (шаг И.3а, вид платформера): Видна в сценах с героем, пока меню
+// F3 закрыто. Данные игры пишутся путями, как есть:
+//   game.hero.hp       — сколько здоровья сейчас
+//   game.hero.hp_max   — сколько его всего
+//   game.hero.coins    — сколько монет подобрано
+//   game.hero.keys     — сколько ключей в кармане (нет или 0 — значка нет)
+//   game.hero.hurt     — герой только что ранен и пока неуязвим (true или false)
+//   game.hero.dead     — герой повержен (Дм.5)
+//   game.level.name, game.level.coins, game.level.done — уровень (Дм.5)
+//   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
+//   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
+//                        game.targets.0.hp и .hp_max — здоровье первой; где она на
+//                        экране, игра говорит сама: плашка с .follow(target) висит над ней
+// Поменялось значение — полоска и надписи меняются сами, ничего писать «каждый кадр»
+// не нужно. Правка этого файла сразу видна в окне.
+
+head {
+    theme("themes/base")
+    styles("styles/hud")
+}
+
+layer Hud {
+    // Платформер (демо, Дм.5): слева сверху сердца, монеты и ключи.
+    Column(spacing: 8) {
+        // По сердцу на каждую единицу здоровья: `for … in число` повторяет блок
+        // столько раз; heart.number — номер сердца с единицы. Полные — красные,
+        // потерянные — бледный контур. Только что ранен — сердца вздрагивают.
+        Row(spacing: 4) {
+            for heart in game.hero.hp_max {
+                if heart.number <= game.hero.hp {
+                    Icon("ph:heart").class(heart).weight(fill)
+                } else {
+                    Icon("ph:heart").class(heart_lost).weight(bold)
+                }
+            }
+        }
+        .when(game.hero.hurt) { .animation(shake, 0.4) }
+        Row(spacing: 8, align: center) {
+            Icon("ph:coin").class(coin_icon).weight(fill)
+            Text("\(game.hero.coins)").class(counter)
+            // Ключи — только когда они есть.
+            if game.hero.keys > 0 {
+                Icon("ph:key").class(key_icon).weight(fill)
+                Text("\(game.hero.keys)").class(counter)
+            }
+        }
+    }
+    .class(hud)
+    .anchor(top_left, margin: 20)
+
+    // Плашки над целями и врагами (И.9): по одной на каждую. .follow(target) вешает блок
+    // над целью — серединой нижнего края на её макушку; цель за краем экрана или
+    // разбита — плашки нет. Раскладываются плашки один раз, а за целями ездят каждый
+    // кадр и место среди соседей не занимают.
+    for target in game.targets {
+        Column(spacing: 2, align: center) {
+            Text("\(target.hp) / \(target.hp_max)").class(plate_text)
+            Bar(target.hp / target.hp_max).class(plate)
+                .when(target.hp <= 1) { .fill(var(danger)) }
+        }
+        .follow(target)
+        .offset(0, -8)
+    }
+
+    // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
+    // прямоугольник во весь экран плавно проявляется, потом так же уходит.
+    Rect().size(100%, 100%).background(#000000)
+        .opacity(0)
+        .transition(opacity, 0.25)
+        .when(game.travel) { .opacity(1) }
+
+    // «Уровень пройден» (Дм.5): мир стоит, пока не нажмут «Дальше».
+    if game.level.done {
+        Rect().size(100%, 100%).background(#000000A0).enter(fade, 0.3)
+        Column(align: center) {
+            Text("Уровень пройден").class(end_title)
+            Text("\(game.level.name)").class(end_name)
+            Row(spacing: 10, align: center) {
+                Icon("ph:coin").class(coin_icon).weight(fill)
+                Text("+\(game.level.coins)").class(counter)
+            }
+            Button("Дальше") { next_level() }.id(next)
+        }
+        .class(end_card)
+        .anchor(center)
+        .enter(zoom, 0.3)
+    }
+
+    // «Герой повержен» (Дм.5): с последнего флажка или в главное меню.
+    if game.hero.dead {
+        Rect().size(100%, 100%).background(#2A0608B0).enter(fade, 0.4)
+        Column(align: center) {
+            Icon("ph:heart-break").class(end_icon).weight(fill)
+            Text("Герой повержен").class(end_title)
+            if window.narrow {
+                Column(spacing: 12, align: center) {
+                    Button("С флажка") { load_checkpoint() }.id(retry)
+                    Button("В меню") { main_menu() }.id(menu).class(quiet)
+                }
+            } else {
+                Row(spacing: 16, align: center) {
+                    Button("С флажка") { load_checkpoint() }.id(retry)
+                    Button("В меню") { main_menu() }.id(menu).class(quiet)
+                }
+            }
+        }
+        .class(end_card)
+        .anchor(center)
+        .enter(bottom, 0.35)
+    }
+}
