@@ -2631,10 +2631,15 @@ mod tests {
     /// Дм.1: свой файл экрана у проекта заменяет общий, остальные экраны — общие.
     #[test]
     fn project_ui_file_replaces_the_shared_one() {
-        let project = std::env::temp_dir().join(format!("reyvec-project-ui-{}", std::process::id()));
+        let project =
+            std::env::temp_dir().join(format!("reyvec-project-ui-{}", std::process::id()));
         let ui = project.join("ui");
         std::fs::create_dir_all(&ui).unwrap();
-        std::fs::write(ui.join("menu.rui"), "screen Main {\n    text(\"Своё меню\")\n}\n").unwrap();
+        std::fs::write(
+            ui.join("menu.rui"),
+            "screen Main {\n    text(\"Своё меню\")\n}\n",
+        )
+        .unwrap();
         let mut demo = RuiDemo::new();
         demo.set_project(&project);
         demo.set_main_menu("Проба");
