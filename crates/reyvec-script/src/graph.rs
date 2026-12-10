@@ -178,6 +178,7 @@ pub fn kinds() -> Vec<String> {
     let mut out: Vec<String> = [
         "flow.if",
         "set.me",
+        "clear.me",
         "value.me",
         "value.hero",
         "value.param",
@@ -244,6 +245,15 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
             return Some(simple(
                 "Запомнить в me",
                 vec![flow("in"), value("value", Ty::Value, false)],
+                vec![flow("next")],
+                false,
+                vec!["name"],
+            ));
+        }
+        "clear.me" => {
+            return Some(simple(
+                "Забыть в me",
+                vec![flow("in")],
                 vec![flow("next")],
                 false,
                 vec!["name"],
@@ -670,6 +680,13 @@ impl Ctx<'_> {
                         .unwrap_or_else(|| "nil".to_owned());
                     out.line(depth, &format!("me.{name} = {v}"), Some(cur));
                 }
+                "clear.me" => {
+                    let name = self.setting(cur, "name").unwrap_or_default();
+                    if !is_ident(&name) {
+                        self.err(Some(cur), format!("имя «{name}»: только латиница и _"));
+                    }
+                    out.line(depth, &format!("me.{name} = nil"), Some(cur));
+                }
                 kind => {
                     let call = self.call(cur, kind, &spec, &mut seen);
                     out.line(depth, &call, Some(cur));
@@ -1041,6 +1058,21 @@ end
         assert!((step(&mut s, -1.0) - 0.3).abs() < 1e-9);
         assert!((step(&mut s, 0.0) - 0.3).abs() < 1e-9);
         assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    #[test]
+    fn clear_me_writes_nil() {
+        let text = r#"(
+    format: "reyvec-logic",
+    version: 1,
+    nodes: [
+        (id: 1, kind: "handlers.update"),
+        (id: 2, kind: "clear.me", args: {"name": "go_x"}),
+    ],
+    wires: [(from: (1, "next"), to: (2, "in"))],
+)"#;
+        let l = to_luau(&parse(text).unwrap()).unwrap();
+        assert!(l.text.contains("    me.go_x = nil\n"), "{}", l.text);
     }
 
     #[test]
