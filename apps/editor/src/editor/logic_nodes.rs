@@ -292,6 +292,8 @@ fn icon(kind: &str) -> &'static str {
         "set.me" => "save",
         "value.compare" => "equal",
         "value.not" => "circle-slash",
+        "value.math" => "calculator",
+        "value.pick" => "split",
         "value.param" => "sliders-horizontal",
         "wait" => "timer",
         k if k.starts_with("handlers.") => "zap",
@@ -315,6 +317,8 @@ fn pin_title(name: &str) -> &str {
         "name" => "имя",
         "from" => "от кого",
         "dt" => "шаг, с",
+        "yes" => "если да",
+        "no" => "если нет",
         other => other,
     }
 }
@@ -347,6 +351,10 @@ pub(crate) fn about(kind: &str) -> String {
         "value.const" => "Число, текст или «да/нет»",
         "value.compare" => "Сравнить два значения: больше, равно, «и», «или»",
         "value.not" => "Наоборот: «да» становится «нет»",
+        "value.math" => {
+            "Посчитать два числа: + − × ÷, меньшее или большее. Деление на 0 даёт бесконечность — делите на то, что не бывает нулём"
+        }
+        "value.pick" => "Одно из двух значений: если условие верно — первое, иначе второе",
         _ => "",
     };
     if !own.is_empty() {
@@ -2103,6 +2111,36 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
                     .show_ui(ui, |ui| {
                         for op in graph::OPS {
                             ui.selectable_value(&mut pick, op.to_owned(), op);
+                        }
+                    })
+                    .response
+            });
+            set_text(n, key, &pick, &now)
+        }
+        ("value.math", "op") => {
+            let mut pick = now.clone();
+            let word = |op: &str| {
+                match op {
+                    "*" => "×",
+                    "/" => "÷",
+                    "-" => "−",
+                    "min" => "меньшее",
+                    "max" => "большее",
+                    other => other,
+                }
+                .to_owned()
+            };
+            row(ui, "как", &mut |ui| {
+                egui::ComboBox::from_id_salt(("math", n.id))
+                    .width(70.0)
+                    .selected_text(if pick.is_empty() {
+                        "…".to_owned()
+                    } else {
+                        word(&pick)
+                    })
+                    .show_ui(ui, |ui| {
+                        for op in graph::MATH_OPS {
+                            ui.selectable_value(&mut pick, op.to_owned(), word(op));
                         }
                     })
                     .response

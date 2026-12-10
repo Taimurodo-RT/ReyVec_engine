@@ -1699,6 +1699,42 @@ mod tests {
         assert!(text.contains("function update"), "{text}");
     }
 
+    /// Образец узлами (демо-платформер): «+» → «Ходит туда-сюда» — файл `.rlogic`
+    /// создан, узлы разложены, холст открывается без ошибок.
+    #[test]
+    fn walker_sample_is_made_from_the_menu() {
+        let dir = root().join("scenes");
+        let made = dir.join("scripts/hodit.rlogic");
+        let _ = std::fs::remove_file(&made);
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.click("Поведения");
+        bot.click("+");
+        bot.pick("Ходит туда-сюда");
+        bot.settle();
+        // Открыть файл — дело каркаса (`Action::OpenScript`), бот его не исполняет.
+        bot.ui.show_script(&made);
+        for _ in 0..3 {
+            bot.settle();
+        }
+        let text = std::fs::read_to_string(&made).unwrap_or_default();
+        let _ = std::fs::remove_file(&made);
+        assert!(text.contains("value.math"), "{text}");
+        let code = bot.ui.code.as_ref().expect("файл открыт");
+        let g = code.nodes().expect("холстом");
+        assert_eq!(g.error_count(), 0);
+        // Разложены: не все узлы в одной точке.
+        let places: std::collections::BTreeSet<_> = g
+            .graph()
+            .nodes
+            .iter()
+            .map(|n| (n.at.0 as i32, n.at.1 as i32))
+            .collect();
+        assert!(places.len() > 3, "{places:?}");
+    }
+
     /// Выход на уровень (Пр.2): деталь «Выход на уровень» ставится мышью, уровень и
     /// точка выбираются списками, провод к выходу сам становится «перейти».
     #[test]

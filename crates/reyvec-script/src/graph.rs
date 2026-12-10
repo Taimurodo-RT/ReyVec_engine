@@ -148,6 +148,8 @@ fn not_node(table: &str, name: &str) -> bool {
 }
 /// Сравнения и логика для `value.compare`.
 pub const OPS: [&str; 8] = ["==", "~=", "<", "<=", ">", ">=", "and", "or"];
+/// Действия `value.math` («Посчитать»): знаки и меньшее / большее из двух.
+pub const MATH_OPS: [&str; 6] = ["+", "-", "*", "/", "min", "max"];
 
 /// Аргументы обработчика из каталога: `(me, name, from)` → `name`, `from` (кроме `me`,
 /// `hero`).
@@ -182,6 +184,8 @@ pub fn kinds() -> Vec<String> {
         "value.const",
         "value.compare",
         "value.not",
+        "value.math",
+        "value.pick",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -275,6 +279,28 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
                 vec![value("value", Ty::Bool, false)],
                 true,
                 vec!["op"],
+            ));
+        }
+        "value.math" => {
+            return Some(simple(
+                "Посчитать",
+                vec![value("a", Ty::Number, false), value("b", Ty::Number, false)],
+                vec![value("value", Ty::Number, false)],
+                true,
+                vec!["op"],
+            ));
+        }
+        "value.pick" => {
+            return Some(simple(
+                "Одно из",
+                vec![
+                    value("condition", Ty::Bool, false),
+                    value("yes", Ty::Value, false),
+                    value("no", Ty::Value, false),
+                ],
+                vec![value("value", Ty::Value, false)],
+                true,
+                vec![],
             ));
         }
         "value.not" => {
@@ -554,6 +580,25 @@ impl Ctx<'_> {
                 "value.not" => {
                     let a = self.input(id, &spec.ins[0], seen).unwrap_or_default();
                     Some(format!("(not {a})"))
+                }
+                "value.math" => {
+                    let op = self.setting(id, "op").unwrap_or_default();
+                    let a = self.input(id, &spec.ins[0], seen).unwrap_or_default();
+                    let b = self.input(id, &spec.ins[1], seen).unwrap_or_default();
+                    Some(match op.as_str() {
+                        "min" | "max" => format!("math.{op}({a}, {b})"),
+                        "+" | "-" | "*" | "/" => format!("({a} {op} {b})"),
+                        _ => {
+                            self.err(Some(id), format!("действие «{op}» не знаю"));
+                            "nil".to_owned()
+                        }
+                    })
+                }
+                "value.pick" => {
+                    let c = self.input(id, &spec.ins[0], seen).unwrap_or_default();
+                    let a = self.input(id, &spec.ins[1], seen).unwrap_or_default();
+                    let b = self.input(id, &spec.ins[2], seen).unwrap_or_default();
+                    Some(format!("(if {c} then {a} else {b})"))
                 }
                 kind => Some(self.call(id, kind, &spec, seen)),
             }
@@ -922,6 +967,98 @@ end
         // Показались через 0.5 с, спрятались ещё через 1 с.
         assert!((29..=31).contains(&shown[0].0), "{shown:?}");
         assert!((89..=91).contains(&shown[1].0), "{shown:?}");
+    }
+
+    /// Враг ходит туда-сюда: у стены разворачивается (`value.math`), бежит с
+    /// «Скоростью»; «Одно из» выбирает знак (пока направления нет — влево).
+    const WALKER: &str = r#"(
+    format: "reyvec-logic",
+    version: 1,
+    params: [(name: "speed", kind: "number", default: 0.3, title: "Скорость")],
+    nodes: [
+        (id: 1, kind: "handlers.update"),
+        (id: 2, kind: "flow.if"),
+        (id: 3, kind: "value.compare", args: {"op": "~=", "b": 0.0}),
+        (id: 4, kind: "value.me", args: {"name": "wall"}),
+        (id: 5, kind: "set.me", args: {"name": "dir"}),
+        (id: 6, kind: "value.math", args: {"op": "-", "a": 0.0}),
+        (id: 7, kind: "value.me", args: {"name": "wall"}),
+        (id: 8, kind: "set.me", args: {"name": "move"}),
+        (id: 9, kind: "value.math", args: {"op": "*"}),
+        (id: 10, kind: "value.pick"),
+        (id: 11, kind: "value.compare", args: {"op": "==", "b": 1.0}),
+        (id: 12, kind: "value.me", args: {"name": "dir"}),
+        (id: 13, kind: "value.const", args: {"value": 1.0}),
+        (id: 14, kind: "value.param", args: {"name": "speed"}),
+        (id: 15, kind: "value.const", args: {"value": -1.0}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (4, "value"), to: (3, "a")),
+        (from: (3, "value"), to: (2, "condition")),
+        (from: (2, "then"), to: (5, "in")),
+        (from: (7, "value"), to: (6, "b")),
+        (from: (6, "value"), to: (5, "value")),
+        (from: (5, "next"), to: (8, "in")),
+        (from: (2, "else"), to: (8, "in")),
+        (from: (12, "value"), to: (11, "a")),
+        (from: (11, "value"), to: (10, "condition")),
+        (from: (13, "value"), to: (10, "yes")),
+        (from: (15, "value"), to: (10, "no")),
+        (from: (10, "value"), to: (9, "a")),
+        (from: (14, "value"), to: (9, "b")),
+        (from: (9, "value"), to: (8, "value")),
+    ],
+)"#;
+
+    #[test]
+    fn math_and_pick_nodes_steer_a_walker() {
+        use crate::{ActorIn, HeroIn, Scripts};
+        let l = to_luau(&parse(WALKER).unwrap()).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(l.text.contains("me.dir = (0.0 - me.wall)"), "{}", l.text);
+        assert!(
+            l.text
+                .contains("me.move = ((if (me.dir == 1.0) then 1.0 else -1.0) * me.params.speed)"),
+            "{}",
+            l.text
+        );
+        let mut s = Scripts::new();
+        let id = s.load_text("walker.rlogic", &l.text);
+        let a = s.actor(id).unwrap();
+        let hero = HeroIn::default();
+        let step = |s: &mut Scripts, wall: f64| {
+            let input = ActorIn {
+                wall,
+                alive: true,
+                ..ActorIn::default()
+            };
+            s.run(&a, &input, &hero, 1.0 / 60.0).move_x
+        };
+        // Без стены и без направления — влево; стена справа — тоже влево; стена слева —
+        // вправо, и так дальше, пока не упрётся снова.
+        assert!((step(&mut s, 0.0) + 0.3).abs() < 1e-9);
+        assert!((step(&mut s, 1.0) + 0.3).abs() < 1e-9);
+        assert!((step(&mut s, -1.0) - 0.3).abs() < 1e-9);
+        assert!((step(&mut s, 0.0) - 0.3).abs() < 1e-9);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    #[test]
+    fn unknown_math_is_an_error() {
+        let text = r#"(
+    format: "reyvec-logic",
+    version: 1,
+    nodes: [
+        (id: 1, kind: "handlers.update"),
+        (id: 2, kind: "set.me", args: {"name": "x"}),
+        (id: 3, kind: "value.math", args: {"op": "%", "a": 1.0, "b": 2.0}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (3, "value"), to: (2, "value")),
+    ],
+)"#;
+        assert_eq!(errors_of(text), vec!["действие «%» не знаю".to_owned()]);
     }
 
     #[test]

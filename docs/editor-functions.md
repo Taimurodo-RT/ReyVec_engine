@@ -207,6 +207,7 @@
 | Порядок на холсте: «Разложить», «Столбцом» / «Строкой», рамки (ЛВ.4) | `nodes_are_arranged_with_one_click`, `arrange_follows_the_flow`, `frame_moves_with_its_nodes` |
 | Холст узлов: щелчок выделяет узел, рамка левой кнопкой, Delete убирает выделенные, крестик в шапке — узел (Роман 2026-12-09) | `nodes_are_picked_with_the_left_button_and_deleted` |
 | Дерево скриптов: правый щелчок — новая вкладка, «Переименовать…» (ссылки в сценах правятся), «Удалить…» с подтверждением | `renaming_a_script_keeps_extension_and_fixes_the_scene` |
+| Образцы узлами в «+»: «Ходит туда-сюда», «Шипы по таймеру», «Видит героя и бежит»; узлы «Посчитать» и «Одно из» | `walker_sample_is_made_from_the_menu`, `every_sample_becomes_luau_and_runs`, `spikes_show_and_hide_by_time`, `chaser_runs_to_the_hero_only_when_near` |
 | Консоль под кодом: проблемы файла (щелчок — к узлу), ошибки из игры по одной, стенд | `console_names_the_node_and_shows_it`, `console_keeps_each_game_error_once` |
 | Деталь «Выход на уровень»: уровень и точка списками, провод «перейти» (Пр.2) | `exit_to_another_level_is_set_with_the_mouse`, `fresh_pieces_parse_in_scene_file` |
 | Ссылка на скрипт открывает «Поведения» | `script_links_open_in_logic` |
