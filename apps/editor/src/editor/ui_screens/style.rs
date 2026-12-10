@@ -84,40 +84,61 @@ impl UiScreens {
 
     /// Свойства выбранного блока.
     pub(super) fn block_props(&mut self, ui: &mut Ui) {
-        // «Отменить» видно и без выбранного блока: после «Убрать» выбора уже нет.
-        if let Some(open) = self.open.as_ref() {
-            let can = open.steps.can_undo();
-            if named_icon(
-                ui,
-                "undo-2",
-                ICON,
-                "Отменить",
-                "Вернуть файл, каким он был до последней правки отсюда",
-                can,
-            )
-            .clicked()
-            {
-                self.undo();
-            }
-            ui.add_space(GAP_M);
-        }
         let canvas = self
             .open
             .as_ref()
             .is_some_and(|o| o.selected.as_deref() == Some(&[][..]));
-        if canvas {
-            // Холст: только его свойства — копии, переноса, стиля и детали у корня нет.
-            if self.about(ui) {
-                self.edit_card(ui);
-                self.origins(ui);
+        let shown = self.about(ui);
+        // Одна строка значков: правка блока слева, «Отменить» справа. «Отменить»
+        // видно и без выбранного блока: после «Убрать» выбора уже нет.
+        if self.open.is_some() {
+            ui.horizontal(|ui| {
+                // Холст: копии, переноса, стиля и детали у корня нет.
+                if shown && !canvas {
+                    self.block_buttons(ui);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let can = self.open.as_ref().is_some_and(|o| o.steps.can_undo());
+                    if named_icon(
+                        ui,
+                        "undo-2",
+                        ICON,
+                        "Отменить",
+                        "Вернуть файл, каким он был до последней правки отсюда",
+                        can,
+                    )
+                    .clicked()
+                    {
+                        self.undo();
+                    }
+                });
+            });
+        }
+        if shown {
+            ui.add_space(GAP_M);
+            // Вкладки «Вид» и «Откуда» (СП.1) вместо одного длинного списка.
+            let tabs = [(StyleTab::Look, "Вид"), (StyleTab::Origins, "Откуда")];
+            segmented(ui, &mut self.style_tab, &tabs);
+            match self.style_tab {
+                StyleTab::Look => {
+                    self.edit_card(ui);
+                    if !canvas {
+                        self.translations(ui);
+                        ui.add_space(GAP_M);
+                        // Обе кнопки в одну строку, пока ни одна не спрашивает имя.
+                        if self.style_name.is_none() && self.piece_name.is_none() {
+                            ui.horizontal_wrapped(|ui| {
+                                self.style_from_block(ui);
+                                self.piece_from_block(ui);
+                            });
+                        } else {
+                            self.style_from_block(ui);
+                            self.piece_from_block(ui);
+                        }
+                    }
+                }
+                StyleTab::Origins => self.origins(ui),
             }
-        } else if self.about(ui) {
-            self.block_buttons(ui);
-            self.edit_card(ui);
-            self.translations(ui);
-            self.style_from_block(ui);
-            self.piece_from_block(ui);
-            self.origins(ui);
         }
         self.theme_and_styles(ui);
     }
@@ -295,45 +316,22 @@ impl UiScreens {
             title(el, screen, path)
         };
         ui.label(RichText::new(name).size(FONT_HEADING).color(Color32::WHITE));
+        // Всё остальное о блоке — одной бледной строкой (СП.1): файл, место и размер,
+        // нажатие, связь. Имя, классы и текст уже в заголовке.
         let file = screen.file_name(usize::from(el.pos.file)).unwrap_or("?");
-        ui.label(
-            RichText::new(format!("{file}, строка {}", el.pos.line))
-                .small()
-                .color(MUTED),
-        );
-        ui.add_space(GAP_L);
-        let row = |ui: &mut Ui, name: &str, value: String| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(name).color(MUTED));
-                ui.label(RichText::new(value).color(TEXT));
-            });
-        };
-        if let Some(r) = screen.block_rect(path) {
-            let scale = 1080.0 / screen_height(screen);
-            row(
-                ui,
-                "Место и размер:",
-                format!(
-                    "{:.0}, {:.0} — {:.0} × {:.0}",
-                    r[0] * scale,
-                    r[1] * scale,
-                    (r[2] - r[0]) * scale,
-                    (r[3] - r[1]) * scale
-                ),
-            );
-        } else {
-            row(ui, "На экране:", "не виден".into());
-        }
-        if !el.classes.is_empty() {
-            row(ui, "Классы:", el.classes.join(", "));
-        }
-        if let Some(id) = &el.id {
-            row(ui, "Имя (.id):", id.clone());
-        }
-        if let Kind::Text(_) = &el.kind
-            && let Some(t) = screen.text_inside(path)
-        {
-            row(ui, "Текст:", format!("«{t}»"));
+        let mut parts = vec![format!("{file}, строка {}", el.pos.line)];
+        match screen.block_rect(path) {
+            Some(r) => {
+                let k = 1080.0 / screen_height(screen);
+                parts.push(format!(
+                    "{:.0}, {:.0} · {:.0} × {:.0}",
+                    r[0] * k,
+                    r[1] * k,
+                    (r[2] - r[0]) * k,
+                    (r[3] - r[1]) * k
+                ));
+            }
+            None => parts.push("не виден".into()),
         }
         if !el.actions.is_empty() {
             let acts: Vec<String> = el
@@ -341,11 +339,13 @@ impl UiScreens {
                 .iter()
                 .map(|a| format!("{}({})", a.name, a.args.len()))
                 .collect();
-            row(ui, "Нажатие:", acts.join(", "));
+            parts.push(format!("нажатие: {}", acts.join(", ")));
         }
         if let Some(b) = &el.bind {
-            row(ui, "Связь:", format!("${}", b.path));
+            parts.push(format!("связь: ${}", b.path));
         }
+        ui.label(RichText::new(parts.join(" · ")).small().color(MUTED));
+        ui.add_space(GAP_M);
         true
     }
 
@@ -455,4 +455,30 @@ impl UiScreens {
         ui.add_space(GAP_M);
         self.run(ops);
     }
+}
+
+/// Переключатель из нескольких кнопок в одной плашке (СП.1), как «Вид / Откуда».
+pub(super) fn segmented<T: Copy + PartialEq>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]) {
+    egui::Frame::new()
+        .fill(RAISED)
+        .corner_radius(RADIUS_M)
+        .inner_margin(3.0)
+        .show(ui, |ui| {
+            let w = (ui.available_width() - 4.0 * (items.len() as f32 - 1.0)) / items.len() as f32;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (value, label) in items {
+                    let on = *now == *value;
+                    let text = RichText::new(*label).color(if on { Color32::WHITE } else { MUTED });
+                    let b = egui::Button::new(text)
+                        .fill(if on { HOVER } else { Color32::TRANSPARENT })
+                        .stroke(Stroke::NONE)
+                        .corner_radius(RADIUS_S)
+                        .min_size(vec2(w, 24.0));
+                    if ui.add(b).clicked() {
+                        *now = *value;
+                    }
+                }
+            });
+        });
 }

@@ -273,6 +273,51 @@ pub struct TextSpec {
     /// Высота буквы (em) в пикселях экрана 1920×1080.
     pub size: f32,
     pub color: Color,
+    /// Толщина букв, 100–900 (`.weight(bold)`), и выравнивание строк (`.text_align`).
+    pub weight: u16,
+    pub align: TextAlign,
+}
+
+pub use reyvec_text::Align as TextAlign;
+
+/// Толщины букв по словам (`.weight(bold)`), как в CSS.
+pub const TEXT_WEIGHTS: &[(&str, u16)] = &[
+    ("thin", 100),
+    ("light", 300),
+    ("regular", 400),
+    ("medium", 500),
+    ("semibold", 600),
+    ("bold", 700),
+    ("black", 900),
+];
+
+/// Выравнивание строк по словам (`.text_align(center)`).
+pub const TEXT_ALIGNS: &[(&str, TextAlign)] = &[
+    ("left", TextAlign::Left),
+    ("center", TextAlign::Center),
+    ("right", TextAlign::Right),
+    ("justify", TextAlign::Justify),
+];
+
+/// Что тексты берут у предка, как в CSS: размер, цвет, толщина и выравнивание букв.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ink {
+    pub font: f32,
+    pub color: Color,
+    pub weight: u16,
+    pub align: TextAlign,
+}
+
+impl Ink {
+    /// Начало экрана: размер и цвет темы, обычные буквы по левому краю.
+    pub fn base(font: f32, color: Color) -> Self {
+        Self {
+            font,
+            color,
+            weight: reyvec_text::NORMAL_WEIGHT,
+            align: TextAlign::Left,
+        }
+    }
 }
 
 /// Вид элемента.
@@ -321,6 +366,18 @@ pub const WEIGHTS: &[(&str, f32)] = &[
     ("duotone", 11.0),
 ];
 
+impl Element {
+    /// Что тексты внутри берут у этого элемента.
+    pub fn ink(&self) -> Ink {
+        Ink {
+            font: self.font,
+            color: self.color,
+            weight: self.weight,
+            align: self.text_align,
+        }
+    }
+}
+
 /// Элемент экрана.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Element {
@@ -330,6 +387,9 @@ pub struct Element {
     /// Размер и цвет текста этого элемента и (по наследству) его детей.
     pub font: f32,
     pub color: Color,
+    /// Толщина и выравнивание букв этого элемента и (по наследству) его детей.
+    pub weight: u16,
+    pub text_align: TextAlign,
     pub children: Vec<Element>,
     pub pos: Pos,
     /// Вид блока, как написан в файле (`Rect`, `Button`), и классы.
@@ -826,6 +886,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "font",
     "color",
     "weight",
+    "text_align",
     "id",
     "drag",
     "drop",
@@ -1444,15 +1505,24 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         }
         "weight" => {
             count(1..=1)?;
-            let help = ".weight: толщина линий значка Icon — число от 0.5 до 4 (у Lucide 2) или thin, light, regular, bold";
-            if !matches!(el.kind, Kind::Icon(_)) {
-                return Err(meaning(
-                    m.pos,
-                    ".weight бывает только у значка: Icon(\"sword\").weight(1.5)",
-                ));
+            if matches!(el.kind, Kind::Icon(_)) {
+                let help = ".weight: толщина линий значка Icon — число от 0.5 до 4 (у Lucide 2) или thin, light, regular, bold";
+                el.look.weight =
+                    weight_of(&m.args[0].value).ok_or_else(|| meaning(m.args[0].pos, help))?;
+            } else {
+                // У текста и (по наследству) у текстов внутри контейнера (СП.2).
+                el.weight = text_weight(&m.args[0].value)
+                    .ok_or_else(|| meaning(m.args[0].pos, TEXT_WEIGHT_HELP))?;
             }
-            el.look.weight =
-                weight_of(&m.args[0].value).ok_or_else(|| meaning(m.args[0].pos, help))?;
+        }
+        "text_align" => {
+            count(1..=1)?;
+            let help = ".text_align: как ставить строки — left, center, right или justify";
+            el.text_align = match &m.args[0].value {
+                Value::Name(n) => TEXT_ALIGNS.iter().find(|(w, _)| w == n).map(|(_, a)| *a),
+                _ => None,
+            }
+            .ok_or_else(|| meaning(m.args[0].pos, help))?;
         }
         // У контейнера — для текстов внутри него (наследование, как в CSS).
         "font" | "color" => {
@@ -1470,6 +1540,18 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
 }
 
 /// Толщина линий значка: число от 0.5 до 4 или слово из [`WEIGHTS`].
+const TEXT_WEIGHT_HELP: &str = ".weight: толщина букв — regular, medium, semibold, bold (thin, light, black) или число от 100 до 900";
+
+/// Толщина букв из `.weight(…)` у текста: слово или число 100–900.
+fn text_weight(v: &Value) -> Option<u16> {
+    match v {
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Value::Number(n) if (100.0..=900.0).contains(n) => Some(n.round() as u16),
+        Value::Name(w) => TEXT_WEIGHTS.iter().find(|(n, _)| n == w).map(|(_, x)| *x),
+        _ => None,
+    }
+}
+
 fn weight_of(v: &Value) -> Option<f32> {
     match v {
         Value::Number(n) if (0.5..=4.0).contains(n) => Some(*n),
@@ -1576,8 +1658,7 @@ struct Ctx<'a> {
     texts: &'a Texts,
     lang: &'a str,
     vars: Vars,
-    font: f32,
-    color: Color,
+    ink: Ink,
     /// Постоянные состояния предков (`.disabled()`, `.checked()`).
     states: u16,
     ancestors: Vec<Info>,
@@ -2088,17 +2169,13 @@ fn run(
 }
 
 /// Вид блока заново по его модификаторам при состояниях `states` (без детей).
-fn replay(
-    el: &mut Element,
-    font: f32,
-    color: Color,
-    states: u16,
-    env: &Env,
-) -> Result<(), UiError> {
+fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiError> {
     el.placement = el.initial;
     el.look = Look::default();
-    el.font = font;
-    el.color = color;
+    el.font = ink.font;
+    el.color = ink.color;
+    el.weight = ink.weight;
+    el.text_align = ink.align;
     el.origins.clear();
     let script = std::mem::take(&mut el.script);
     let result = (|| {
@@ -2141,6 +2218,8 @@ fn replay(
     if let Kind::Text(spec) = &mut el.kind {
         spec.size = el.font;
         spec.color = el.color;
+        spec.weight = el.weight;
+        spec.align = el.text_align;
         if let Some(parts) = &spec.parts {
             spec.text = joined(parts, &env.data)?;
         }
@@ -2225,18 +2304,12 @@ fn states_of(el: &Element, inherited: u16) -> u16 {
 
 /// Вид блока и всего внутри него заново: после наведения, нажатия или смены фокуса.
 /// Размер текста при этом не меняется (его в состояниях менять нельзя).
-pub fn restyle(
-    el: &mut Element,
-    font: f32,
-    color: Color,
-    inherited: u16,
-    env: &Env,
-) -> Result<(), UiError> {
+pub fn restyle(el: &mut Element, ink: Ink, inherited: u16, env: &Env) -> Result<(), UiError> {
     let states = states_of(el, inherited);
-    replay(el, font, color, states, env)?;
-    let (font, color) = (el.font, el.color);
+    replay(el, ink, states, env)?;
+    let ink = el.ink();
     for c in &mut el.children {
-        restyle(c, font, color, states, env)?;
+        restyle(c, ink, states, env)?;
     }
     Ok(())
 }
@@ -2264,6 +2337,18 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                 return Err(meaning(
                     i.pos,
                     ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
+                ));
+            }
+            "text_align" => {
+                return Err(meaning(
+                    i.pos,
+                    ".text_align в состоянии нельзя: строки раскладываются заранее",
+                ));
+            }
+            "weight" if !matches!(el.kind, Kind::Icon(_)) => {
+                return Err(meaning(
+                    i.pos,
+                    ".weight у текста в состоянии нельзя: буквы раскладываются заранее. У значка — можно",
                 ));
             }
             n if matches!(
@@ -3012,8 +3097,10 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             Kind::Text(TextSpec {
                 text: joined(&text, &UiData::default())?,
                 parts: live.then_some(text),
-                size: ctx.font,
-                color: ctx.color,
+                size: ctx.ink.font,
+                color: ctx.ink.color,
+                weight: ctx.ink.weight,
+                align: ctx.ink.align,
             })
         }
         "Bar" => {
@@ -3124,8 +3211,10 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             Kind::Text(TextSpec {
                 text: " ".into(),
                 parts: None,
-                size: ctx.font,
-                color: ctx.color,
+                size: ctx.ink.font,
+                color: ctx.ink.color,
+                weight: ctx.ink.weight,
+                align: ctx.ink.align,
             })
         }
         _ => unreachable!("имя проверено выше"),
@@ -3152,8 +3241,10 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         kind,
         placement: initial,
         look: Look::default(),
-        font: ctx.font,
-        color: ctx.color,
+        font: ctx.ink.font,
+        color: ctx.ink.color,
+        weight: ctx.ink.weight,
+        text_align: ctx.ink.align,
         children: Vec::new(),
         pos: node.pos,
         type_name: me.kind.clone(),
@@ -3253,7 +3344,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         }
     }
     let states = states_of(&el, ctx.states);
-    replay(&mut el, ctx.font, ctx.color, states, &Env::default())?;
+    replay(&mut el, ctx.ink, states, &Env::default())?;
     el.actions = calls
         .iter()
         .map(|c| action(c, &vars, ctx.screens))
@@ -3279,8 +3370,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         }
         let mut inner = ctx.clone();
         inner.vars = vars;
-        inner.font = el.font;
-        inner.color = el.color;
+        inner.ink = el.ink();
         inner.states = states;
         inner.row = el.row;
         inner.ancestors.push(me);
@@ -3333,8 +3423,7 @@ pub fn screen(
         texts,
         lang,
         vars: vars.clone(),
-        font,
-        color,
+        ink: Ink::base(font, color),
         states: 0,
         ancestors: Vec::new(),
         row: None,
@@ -3352,8 +3441,10 @@ pub fn screen(
         kind: Kind::Stack,
         placement: initial,
         look: Look::default(),
-        font: root_ctx.font,
-        color: root_ctx.color,
+        font: root_ctx.ink.font,
+        color: root_ctx.ink.color,
+        weight: root_ctx.ink.weight,
+        text_align: root_ctx.ink.align,
         children: Vec::new(),
         pos: decl.pos,
         type_name: decl.name.clone(),
@@ -3430,12 +3521,11 @@ pub fn screen(
             check_states(m, &root)?;
         }
     }
-    let (base_font, base_color) = (root_ctx.font, root_ctx.color);
-    replay(&mut root, base_font, base_color, 0, &Env::default())?;
+    let (base_font, base_color) = (root_ctx.ink.font, root_ctx.ink.color);
+    replay(&mut root, root_ctx.ink, 0, &Env::default())?;
     let inner = Ctx {
         vars,
-        font: root.font,
-        color: root.color,
+        ink: root.ink(),
         ancestors: vec![me],
         ..root_ctx
     };

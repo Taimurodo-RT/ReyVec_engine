@@ -22,8 +22,8 @@ mod atlas;
 
 use parley::fontique::Blob;
 use parley::{
-    Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontFamilyName, Layout,
-    LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
+    Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontFamilyName,
+    FontWeight, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
 use reyvec_vector::{Color, TextId};
 use std::collections::HashMap;
@@ -33,6 +33,10 @@ pub use atlas::{ATLAS_WIDTH, AtlasGlyph, EM_PIXELS, GlyphAtlas, MAX_HEIGHT, RANG
 
 /// Встроенный шрифт Inter (OFL-1.1, файл лицензии рядом со шрифтом).
 const INTER: &[u8] = include_bytes!("../../../engine-content/fonts/Inter-Regular.otf");
+/// Он же полужирный (600): его берут блоки с [`TextBlock::weight`] больше 500.
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../engine-content/fonts/Inter-SemiBold.otf");
+/// Обычная толщина букв (как в CSS: 100 — тонкие, 400 — обычные, 700 — жирные).
+pub const NORMAL_WEIGHT: u16 = 400;
 /// Имя встроенного шрифта.
 pub const DEFAULT_FAMILY: &str = "Inter";
 /// Размер шрифта, в котором parley раскладывает строки. Потом всё масштабируется до
@@ -87,6 +91,9 @@ pub struct TextBlock {
     pub color: Color,
     /// Шрифт по имени семейства. `None` — Inter.
     pub family: Option<String>,
+    /// Толщина букв, 100–900 как в CSS. Берётся ближайшее начертание шрифта: у Inter
+    /// есть обычное (400) и полужирное (600).
+    pub weight: u16,
     /// Посчитать места курсора между буквами ([`LaidOutText::carets`]): для поля ввода.
     pub carets: bool,
 }
@@ -102,6 +109,7 @@ impl TextBlock {
             line_height: 1.25,
             color: Color::WHITE,
             family: None,
+            weight: NORMAL_WEIGHT,
             carets: false,
         }
     }
@@ -134,6 +142,13 @@ impl TextBlock {
     #[must_use]
     pub fn line_height(mut self, line_height: f32) -> Self {
         self.line_height = line_height;
+        self
+    }
+
+    /// Толщина букв, 100–900 ([`NORMAL_WEIGHT`] — обычные).
+    #[must_use]
+    pub fn weight(mut self, weight: u16) -> Self {
+        self.weight = weight.clamp(1, 1000);
         self
     }
 
@@ -243,8 +258,15 @@ impl TextLibrary {
             fallback_files: 0,
             kept: HashMap::new(),
         };
-        lib.add_font(INTER.to_vec())
+        // Байты встроенных шрифтов общие на все библиотеки: экран интерфейса делает
+        // новую библиотеку при каждой сборке.
+        static BUILT_IN: std::sync::OnceLock<[Arc<Vec<u8>>; 2]> = std::sync::OnceLock::new();
+        let [regular, semibold] =
+            BUILT_IN.get_or_init(|| [Arc::new(INTER.to_vec()), Arc::new(INTER_SEMIBOLD.to_vec())]);
+        lib.add_font_shared(regular.clone())
             .expect("встроенный шрифт Inter читается");
+        lib.add_font_shared(semibold.clone())
+            .expect("встроенный шрифт Inter SemiBold читается");
         lib
     }
 
@@ -410,6 +432,9 @@ impl TextLibrary {
             .map(FontFamilyName::named)
             .collect();
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(stack.into())));
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
+            block.weight,
+        ))));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             block.line_height,
         )));
@@ -529,6 +554,25 @@ mod tests {
 
     /// Буквы, готовые в одной библиотеке, во второй берутся из общего запаса: атлас тот
     /// же до пикселя.
+    /// Жирные буквы (СП.2) берутся из Inter SemiBold: шире обычных и другие картинки.
+    #[test]
+    fn bold_text_takes_the_semibold_face() {
+        let mut lib = TextLibrary::new();
+        let thin = lib.add(TextBlock::new("Жирный текст", 0.1));
+        let bold = lib.add(TextBlock::new("Жирный текст", 0.1).weight(700));
+        let (a, b) = (lib.get(thin).unwrap(), lib.get(bold).unwrap());
+        assert!(
+            b.size().0 > a.size().0 * 1.02,
+            "жирный не шире: {:?} / {:?}",
+            a.size(),
+            b.size()
+        );
+        assert_ne!(
+            a.glyphs[0].uv, b.glyphs[0].uv,
+            "буквы из того же начертания"
+        );
+    }
+
     #[test]
     fn second_library_reuses_ready_glyphs() {
         let text = "Запас букв: ЁЖЩ qwz 0123";
