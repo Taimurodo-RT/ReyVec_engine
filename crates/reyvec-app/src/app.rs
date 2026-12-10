@@ -965,10 +965,11 @@ impl App {
             // кадры, доходили ли клавиши и где герой.
             let scene = self.game.flat.scene();
             tracing::info!(
-                "След героя: кадр {}, клавиш получено {}, герой {:?}",
+                "След героя: кадр {}, клавиш получено {}, герой {:?}; {}",
                 self.frames,
                 trace.keys,
                 scene.player.as_ref().map(|p| p.at),
+                self.game.world.trace(),
             );
             trace.said = Some(std::time::Instant::now());
         }

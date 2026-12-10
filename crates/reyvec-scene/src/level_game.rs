@@ -108,6 +108,33 @@ impl Game {
         Some(path)
     }
 
+    /// Состояние связи листа с объёмом одной строкой — для следа автопроверок
+    /// (`REYVEC_TRACE_HERO`): по ней видно, есть ли под героем сечение объёма.
+    pub fn trace(&self) -> String {
+        let link = match &self.link {
+            Some(l) => {
+                let (still, moving) = l.pieces();
+                format!(
+                    "связь есть (готова: {}, кусков сечения {still} + {moving})",
+                    l.ready()
+                )
+            }
+            None => "связи с объёмом нет".to_owned(),
+        };
+        format!(
+            "лист {} «{}», {link}, физика объёма {}, шагов листа {}, ошибок проводов {}",
+            self.active,
+            self.sheet.name,
+            if self.space.running() {
+                "идёт"
+            } else {
+                "не идёт"
+            },
+            self.flat.logic().map_or(0, |l| l.steps()),
+            self.post.problems().len(),
+        )
+    }
+
     /// Какой по счёту лист уровня играет.
     pub fn active_sheet(&self) -> usize {
         self.active
