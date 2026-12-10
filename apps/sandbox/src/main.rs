@@ -727,6 +727,8 @@ fn main() -> ExitCode {
             .as_ref()
             .filter(|_| !args.no_menu && args.scene_file.is_some())
             .map(|p| p.name.clone()),
+        project_dir: project.as_ref().map(|p| p.dir.clone()),
+        game_name: project.as_ref().map(|p| p.name.clone()),
         max_frames: args.frames,
         max_seconds: args.seconds,
         maximized: args.maximized,

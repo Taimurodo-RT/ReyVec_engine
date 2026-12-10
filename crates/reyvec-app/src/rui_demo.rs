@@ -276,6 +276,9 @@ struct Page {
     drawn: Option<Instant>,
     /// Ролики экрана (Вд.2б): их проигрыватели.
     videos: crate::ui_video::UiVideos,
+    /// Папка `ui` проекта игры, если в ней есть свой файл этого экрана (Дм.1): тогда
+    /// экран читается оттуда, а не из папки примера движка.
+    own_dir: Option<PathBuf>,
 }
 
 impl Page {
@@ -295,7 +298,17 @@ impl Page {
             problem: None,
             drawn: None,
             videos: Default::default(),
+            own_dir: None,
         }
+    }
+
+    /// Свой файл экрана у проекта (Дм.1): если в папке `ui` проекта есть файл с тем же
+    /// именем, экран читается оттуда.
+    fn with_project(mut self, project_ui: Option<&Path>) -> Self {
+        self.own_dir = project_ui
+            .filter(|ui| ui.join(&self.file).is_file())
+            .map(Path::to_path_buf);
+        self
     }
 
     fn poll(&mut self, dir: &Path, now: bool, choice: &Choice) {
@@ -312,7 +325,15 @@ impl Page {
         }
     }
 
-    fn load(&mut self, dir: &Path, choice: &Choice) {
+    fn load(&mut self, engine: &Path, choice: &Choice) {
+        let own = self.own_dir.clone();
+        let dir = own.as_deref().unwrap_or(engine);
+        // Переводы: свои у проекта, если у него есть папка `lang`, иначе общие.
+        let lang_dir = if dir.join("lang").is_dir() {
+            dir
+        } else {
+            engine
+        };
         self.key = self.key.wrapping_add(1);
         let main = dir.join(&self.file);
         let loaded = if main.exists() {
@@ -342,10 +363,10 @@ impl Page {
                         tracing::warn!("интерфейс: {e}");
                     }
                 }
-                let texts = texts(dir);
+                let texts = texts(lang_dir);
                 let files: Vec<PathBuf> = match &texts {
                     Ok(t) => t.files().to_vec(),
-                    Err(_) => lang_files(dir),
+                    Err(_) => lang_files(lang_dir),
                 };
                 let applied = texts.and_then(|texts| {
                     for gap in texts.gaps() {
@@ -481,6 +502,7 @@ impl Page {
         self.drawn = Some(now);
         if let Some(s) = self.host.as_mut().map(ScreenHost::ui_mut) {
             s.advance(dt);
+            let dir = self.own_dir.as_deref().unwrap_or(dir);
             self.videos.sync(s, dir, f64::from(dt));
             s.draw(viewport);
             let now = s.problem().map(|e| format!("{}: {e}", self.file));
@@ -577,6 +599,8 @@ const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
+    /// Папка `ui` проекта игры (Дм.1): её файлы экранов заменяют одноимённые общие.
+    project_ui: Option<PathBuf>,
     shown: bool,
     /// Меню F3 из `ui/demo.rui`, а у игры с проектом — главное меню из `ui/menu.rui`.
     demo: Page,
@@ -641,6 +665,7 @@ impl RuiDemo {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
         let mut demo = Self {
             dir,
+            project_ui: None,
             shown: false,
             demo: Page::new("demo.rui", 1),
             main_menu: None,
@@ -680,10 +705,38 @@ impl RuiDemo {
         demo
     }
 
+    /// Папка проекта игры (Дм.1): экраны, для которых в `<проект>/ui` есть свой файл
+    /// (меню, HUD, пауза, разговор…), читаются оттуда; остальные — общие из примера.
+    /// Звать до [`Self::set_main_menu`].
+    pub(crate) fn set_project(&mut self, project: &Path) {
+        let ui = project.join("ui");
+        if !ui.is_dir() {
+            return;
+        }
+        self.project_ui = Some(ui);
+        let own = self.project_ui.as_deref();
+        for page in [
+            &mut self.demo,
+            &mut self.hud,
+            &mut self.pause,
+            &mut self.story,
+            &mut self.space,
+        ] {
+            let file = page.file.clone();
+            let slot = page.slot;
+            let fresh = Page::new(&file, slot).with_project(own);
+            if fresh.own_dir.is_some() {
+                tracing::info!("интерфейс: {file} — свой у проекта");
+                *page = fresh;
+                page.load(&self.dir, &self.choice);
+            }
+        }
+    }
+
     /// Игра с проектом (Пр.4): вместо примера F3 — главное меню из `ui/menu.rui`, и
     /// начинают с него. `name` — имя игры для заголовка меню.
     pub(crate) fn set_main_menu(&mut self, name: &str) {
-        self.demo = Page::new("menu.rui", 1);
+        self.demo = Page::new("menu.rui", 1).with_project(self.project_ui.as_deref());
         self.demo.load(&self.dir, &self.choice);
         self.main_menu = Some(name.to_owned());
         self.game_started = false;
@@ -1672,7 +1725,8 @@ impl RuiDemo {
             if !self.world.iter().any(|(n, _, _)| n == name) {
                 // Свой номер атласа у каждого экрана: после меню, полоски и паузы.
                 let slot = 6 + self.world.len() as u64;
-                let mut page = Page::new(&format!("{name}.rui"), slot);
+                let mut page = Page::new(&format!("{name}.rui"), slot)
+                    .with_project(self.project_ui.as_deref());
                 page.load(&self.dir, &self.choice);
                 self.world.push((name.clone(), *pixels, page));
             }
@@ -2572,6 +2626,22 @@ mod tests {
             assert!(demo.command(c.name, &args), "{}", c.name);
         }
         assert!(!demo.command("nonexistent", &[]));
+    }
+
+    /// Дм.1: свой файл экрана у проекта заменяет общий, остальные экраны — общие.
+    #[test]
+    fn project_ui_file_replaces_the_shared_one() {
+        let project = std::env::temp_dir().join(format!("reyvec-project-ui-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("menu.rui"), "screen Main {\n    text(\"Своё меню\")\n}\n").unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        demo.set_main_menu("Проба");
+        assert_eq!(demo.demo.own_dir.as_deref(), Some(ui.as_path()));
+        assert!(demo.hud.own_dir.is_none(), "hud.rui у проекта нет — общий");
+        assert!(demo.hud.ready());
+        let _ = std::fs::remove_dir_all(&project);
     }
 
     /// Пр.4: главное меню нельзя спрятать до «Новой игры»; она просит первую сцену и
