@@ -5,6 +5,8 @@
 (
     format: "reyvec-scene",
     version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Чаща",
     background: Plain,
     ambient: "#3a4838",
     music: "sounds/les.ogg",
@@ -65,7 +67,7 @@
         (
             name: "люк в мастерскую",
             at: (4.5, -0.48),
-            exit: (to: "scenes/masterskaya-1.rscene", point: "лестница из леса", size: (0.3, 0.6)),
+            exit: (to: "scenes/masterskaya-1.rscene", point: "лестница из леса", size: (0.3, 0.6), finish: true),
             shapes: [
                 Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#5a5a60"),
                 Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),

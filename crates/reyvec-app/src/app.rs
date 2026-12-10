@@ -125,6 +125,11 @@ pub fn run_with(
     let main_menu = config.main_menu.clone();
     let project_dir = config.project_dir.clone();
     let save_path = game_save_path(config.game_name.as_deref());
+    let first_level_name = config
+        .scene_file
+        .as_deref()
+        .map(|p| level_title(p, &std::fs::read_to_string(p).unwrap_or_default()))
+        .unwrap_or_default();
     // Громкости из «Настроек» прошлого запуска (Пр.4).
     let mut audio = reyvec_audio::Audio::new(true);
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
@@ -150,6 +155,12 @@ pub fn run_with(
         stats: FrameStats::new(Instant::now()),
         gpu_total: GpuTimingAverage::default(),
         pace: crate::frame_pace::FramePace::default(),
+        level_name: first_level_name.clone(),
+        level_coins_from: 0,
+        level_done: None,
+        level_go: false,
+        hero_dead: false,
+        load_checkpoint: false,
         minimized: false,
         closing: false,
         closed_at: None,
@@ -245,6 +256,15 @@ struct App {
     gpu_total: GpuTimingAverage,
     /// Длительности показанных кадров для итога (Дм.0).
     pace: crate::frame_pace::FramePace,
+    /// Нынешний уровень для экранов (Дм.5): название и сколько монет было на входе.
+    level_name: String,
+    level_coins_from: u32,
+    /// Герой дошёл до финиша уровня: переход ждёт «Дальше» (`game.next_level()`).
+    level_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
+    level_go: bool,
+    /// Герой повержен в игре с проектом (Дм.5): мир стоит до «С флажка» или «В меню».
+    hero_dead: bool,
+    load_checkpoint: bool,
     minimized: bool,
     /// Окно уже попросили закрыть. На Windows цикл событий завершается не сразу (например,
     /// пока край окна держат мышкой), поэтому после этого кадры больше не рисуем.
@@ -786,7 +806,19 @@ impl App {
             self.start_new_game();
         }
         if std::mem::take(&mut self.load_game) {
+            self.hero_dead = false;
             self.load_game();
+        }
+        // «С флажка» (Дм.5): есть сохранение — загрузить его, нет — герой уже в начале
+        // уровня (мир поднял его сам), просто идём дальше.
+        if std::mem::take(&mut self.load_checkpoint) {
+            self.hero_dead = false;
+            if game_save_path(self.config.game_name.as_deref()).is_file() {
+                self.load_game();
+            }
+        }
+        if self.rui_demo.main_menu_shown() {
+            self.hero_dead = false;
         }
         self.travel_step();
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
@@ -847,7 +879,9 @@ impl App {
             in_file
                 && (self.game_ui.menu_open()
                     || self.rui_demo.main_menu_shown()
-                    || self.rui_demo.modal_open()),
+                    || self.rui_demo.modal_open()
+                    || self.hero_dead
+                    || (self.level_done.is_some() && !self.level_go)),
         );
         let mut pad_menu = Vec::new();
         self.gamepads.poll(
@@ -996,6 +1030,13 @@ impl App {
         for (_, _, event) in events {
             self.game_ui.on_event(&event);
             reached |= matches!(event, reyvec_scene::GameEvent::Checkpoint { .. });
+            // В игре с проектом поражение ждёт выбора игрока (Дм.5).
+            if matches!(event, reyvec_scene::GameEvent::Died { .. })
+                && self.config.game_name.is_some()
+                && self.rui_demo.hud_shows("game.hero.dead")
+            {
+                self.hero_dead = true;
+            }
             if let reyvec_scene::GameEvent::Sound { at, file, power } = event {
                 if let (Some(path), Some(far)) = (
                     sound_files.get(file as usize),
@@ -1277,6 +1318,7 @@ impl App {
                     hp_max: p.max_hp,
                     coins: self.game_ui.coins(),
                     hurt: p.invulnerable,
+                    dead: self.hero_dead,
                 });
         // Кнопки интерфейса (И.3б) просят мир о командах, как консоль.
         for r in self.rui_demo.take_requests() {
@@ -1301,6 +1343,8 @@ impl App {
                 crate::rui_demo::Request::Story(a) => self.game_ui.story_action(a),
                 crate::rui_demo::Request::NewGame => self.new_game = true,
                 crate::rui_demo::Request::LoadGame => self.load_game = true,
+                crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
+                crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
         }
         // Меню паузы из ui/pause.rui (И.4в) показывает то, что знает GameUi.
@@ -1364,6 +1408,11 @@ impl App {
         // Разговор сюжета (МС.2): ключи story.* для экрана ui/story.rui.
         self.rui_demo
             .set_story(in_game.then(|| self.game_ui.story_slots()).flatten());
+        self.rui_demo.set_level(crate::rui_demo::LevelData {
+            name: self.level_name.clone(),
+            coins: self.game_ui.coins().saturating_sub(self.level_coins_from),
+            done: self.level_done.is_some() && !self.level_go,
+        });
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
             hero,
@@ -1739,6 +1788,27 @@ impl App {
             {
                 return;
             }
+            // Финиш уровня (Дм.5): в игре с проектом сначала «Уровень пройден», переход —
+            // после «Дальше».
+            if wish.finish
+                && self.config.game_name.is_some()
+                && self.rui_demo.hud_shows("game.level.done")
+            {
+                let waiting = self
+                    .level_done
+                    .as_ref()
+                    .is_some_and(|d| Arc::ptr_eq(d, &wish));
+                if !waiting {
+                    self.level_done = Some(Arc::clone(&wish));
+                    self.level_go = false;
+                    return;
+                }
+                if !self.level_go {
+                    return;
+                }
+            }
+            self.level_done = None;
+            self.level_go = false;
             self.rui_demo.set_curtain(true);
             self.travel = Some((wish, Instant::now(), false));
             return;
@@ -1773,6 +1843,9 @@ impl App {
     /// монеты считаются с нуля.
     fn start_new_game(&mut self) {
         self.game_ui.set_coins(0);
+        self.hero_dead = false;
+        self.level_done = None;
+        self.level_go = false;
         self.travel = None;
         self.travel_done = None;
         self.rui_demo.set_curtain(false);
@@ -1857,6 +1930,8 @@ impl App {
             }
         };
         tracing::info!("Следующая сцена: {}", next.display());
+        self.level_name = level_title(&next, &text);
+        self.level_coins_from = self.game_ui.coins();
         match reyvec_scene::SceneWatcher::new(&next) {
             Ok(w) => {
                 self.scene_file_label = Some(w.path().display().to_string());
@@ -1887,7 +1962,20 @@ enum Open<'a> {
     Game(Box<reyvec_scene::GameSave>),
 }
 
-/// Файл сохранения игры (Пр.5): `settings/saves/game.ron` рядом с программой. Слот один.
+/// Название уровня для игрока (Дм.5): `title` файла сцены, без него — имя файла.
+fn level_title(path: &std::path::Path, text: &str) -> String {
+    reyvec_scene::SceneFile::parse(text)
+        .ok()
+        .and_then(|f| f.title)
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+}
+
 /// Файл сохранения всей игры (Пр.5). У каждой игры своя папка по её имени (Дм.1),
 /// чтобы демо и пример движка не затирали сохранения друг друга.
 fn game_save_path(game: Option<&str>) -> std::path::PathBuf {

@@ -373,6 +373,7 @@ impl Spawner<'_> {
                 to: Arc::new(reyvec_frame::Travel {
                     level: x.to.trim().to_owned(),
                     point: x.point.trim().to_owned(),
+                    finish: x.finish,
                 }),
                 inside: None,
             });

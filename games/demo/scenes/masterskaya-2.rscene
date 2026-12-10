@@ -5,6 +5,8 @@
 (
     format: "reyvec-scene",
     version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Кузня",
     background: Plain,
     ambient: "#24202a",
     music: "sounds/masterskaya.ogg",

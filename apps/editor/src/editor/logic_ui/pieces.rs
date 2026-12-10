@@ -207,10 +207,11 @@ pub(crate) fn checkpoint_text(c: &CheckpointDesc) -> String {
 
 pub(crate) fn exit_text(x: &ExitDesc) -> String {
     format!(
-        "(to: {}, point: {}, size: {})",
+        "(to: {}, point: {}, size: {}{})",
         string(&x.to),
         string(&x.point),
-        pair([x.size.0, x.size.1])
+        pair([x.size.0, x.size.1]),
+        if x.finish { ", finish: true" } else { "" }
     )
 }
 

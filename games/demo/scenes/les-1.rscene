@@ -4,6 +4,8 @@
 (
     format: "reyvec-scene",
     version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Опушка",
     background: Plain,
     ambient: "#4a5a44",
     music: "sounds/les.ogg",
@@ -42,7 +44,7 @@
         (
             name: "выход в лес",
             at: (4.5, -0.48),
-            exit: (to: "scenes/les-2.rscene", point: "вход с опушки", size: (0.3, 0.6)),
+            exit: (to: "scenes/les-2.rscene", point: "вход с опушки", size: (0.3, 0.6), finish: true),
             shapes: [
                 Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a5232"),
                 Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
