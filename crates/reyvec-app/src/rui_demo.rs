@@ -2227,25 +2227,38 @@ mod tests {
         s.set_number("game.hero.coins", 2.0);
         s.set_flag("game.hero.hurt", false);
         s.set_flag("game.travel", false);
-        let blocks: Vec<[f32; 4]> = s
-            .draw([1920.0, 1080.0])
-            .quads
-            .iter()
-            .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Block { .. }))
-            .map(|q| q.rect)
-            .collect();
-        // Плашка, пустая полоска, заполненная на 3/5, кружок монеты и затемнение перехода
-        // во весь экран (Пр.2; пока перехода нет, оно прозрачное).
-        assert_eq!(blocks.len(), 5, "{blocks:?}");
-        assert_eq!(blocks[4], [0.0, 0.0, 1920.0, 1080.0]);
-        let (bar, fill) = (blocks[1], blocks[2]);
-        let part = (fill[2] - fill[0]) / (bar[2] - bar[0]);
-        assert!((part - 0.6).abs() < 0.01, "{part}");
-        assert!(bar[1] < 200.0, "наверху экрана: {bar:?}");
+        let quads = |s: &mut UiScreen| {
+            let draw = s.draw([1920.0, 1080.0]);
+            let pick = |image: bool| -> Vec<[f32; 4]> {
+                draw.quads
+                    .iter()
+                    .filter(|q| match q.kind {
+                        reyvec_ui::QuadKind::Image { .. } => image,
+                        reyvec_ui::QuadKind::Block { .. } => !image,
+                        _ => false,
+                    })
+                    .map(|q| q.rect)
+                    .collect()
+            };
+            (pick(false), pick(true))
+        };
+        let (blocks, icons) = quads(&mut s);
+        // Плашка и затемнение перехода во весь экран (Пр.2; пока перехода нет, оно
+        // прозрачное).
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert_eq!(blocks[1], [0.0, 0.0, 1920.0, 1080.0]);
+        // Пять сердец (по одному на единицу здоровья) и монета; ключей нет — значка нет.
+        assert_eq!(icons.len(), 6, "{icons:?}");
+        let plate = blocks[0];
         assert!(
-            ((bar[0] + bar[2]) / 2.0 - 960.0).abs() < 1.0,
-            "посередине: {bar:?}"
+            plate[0] < 100.0 && plate[1] < 100.0,
+            "слева сверху: {plate:?}"
         );
+        assert!(icons[..5].windows(2).all(|w| w[1][0] > w[0][2]), "в ряд");
+        s.set_number("game.hero.keys", 2.0);
+        assert_eq!(quads(&mut s).1.len(), 7, "ключ появился");
+        s.set_number("game.hero.hp_max", 7.0);
+        assert_eq!(quads(&mut s).1.len(), 9, "больше здоровья — больше сердец");
         assert!(s.problem().is_none(), "{:?}", s.problem());
         s.set_number("game.hero.hp", 1.0);
         s.set_flag("game.hero.hurt", true);

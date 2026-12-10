@@ -71,20 +71,45 @@ fn expand_into(
                 }
             }
             "for" => {
-                let (name, list) = for_parts(n)?;
-                let count_path = format!("{list}.count");
-                deps.push(count_path.clone());
-                let count = match data.get(&count_path) {
-                    Some(Value::Number(c)) if *c > 0.0 => (*c as usize).min(MAX_REPEAT),
-                    _ => 0,
-                };
+                let (name, source) = for_parts(n)?;
                 let body = n.children.as_deref().unwrap_or_default();
-                for i in 0..count {
-                    let renamed: Vec<Node> = body
-                        .iter()
-                        .map(|c| rename_node(c, name, &format!("{list}.{i}"), i))
-                        .collect();
-                    out.extend(expand_into(&renamed, data, deps)?);
+                match source {
+                    Source::List(list) => {
+                        let count_path = format!("{list}.count");
+                        deps.push(count_path.clone());
+                        let count = match data.get(&count_path) {
+                            Some(Value::Number(c)) if *c > 0.0 => (*c as usize).min(MAX_REPEAT),
+                            // Списка нет, а по пути лежит число: повтор столько раз
+                            // (`for heart in game.hero.hp_max`).
+                            None => {
+                                deps.push(list.to_owned());
+                                times(data.get(list))
+                            }
+                            _ => 0,
+                        };
+                        let as_list = data.get(&count_path).is_some();
+                        for i in 0..count {
+                            let path = if as_list {
+                                format!("{list}.{i}")
+                            } else {
+                                name.to_owned()
+                            };
+                            let renamed: Vec<Node> = body
+                                .iter()
+                                .map(|c| rename_node(c, name, &path, i))
+                                .collect();
+                            out.extend(expand_into(&renamed, data, deps)?);
+                        }
+                    }
+                    Source::Times(value, pos) => {
+                        paths_in(value, deps);
+                        let count = times(compute(value, pos, data).ok().as_ref());
+                        for i in 0..count {
+                            let renamed: Vec<Node> =
+                                body.iter().map(|c| rename_node(c, name, name, i)).collect();
+                            out.extend(expand_into(&renamed, data, deps)?);
+                        }
+                    }
                 }
             }
             "if" => {
@@ -117,17 +142,38 @@ fn expand_into(
     Ok(out)
 }
 
-/// Имя элемента и путь к списку у `for`.
-fn for_parts(n: &Node) -> Result<(&str, &str), UiError> {
+/// Откуда `for` берёт свои повторы.
+enum Source<'a> {
+    /// Путь к списку данных игры (или к числу, если списка там нет).
+    List(&'a str),
+    /// Выражение-число: `for heart in game.hero.hp_max + 1`.
+    Times(&'a Value, Pos),
+}
+
+/// Сколько раз повторять по числу: целая часть, не меньше нуля, не больше [`MAX_REPEAT`].
+fn times(v: Option<&Value>) -> usize {
+    match v {
+        Some(Value::Number(c)) if *c > 0.0 => (*c as usize).min(MAX_REPEAT),
+        _ => 0,
+    }
+}
+
+/// Имя элемента и откуда повторы у `for`.
+fn for_parts(n: &Node) -> Result<(&str, Source<'_>), UiError> {
     let bad = |pos: Pos| UiError::Meaning {
         pos,
-        message: "for: список — путь к данным игры, for item in game.inventory.items".into(),
+        message: "for: список — путь к данным игры, for item in game.inventory.items, \
+                  или число, for heart in game.hero.hp_max"
+            .into(),
     };
     let (Value::Name(name), Some(list)) = (&n.args[0].value, n.args.get(1)) else {
         return Err(bad(n.pos));
     };
     match &list.value {
-        Value::Name(path) if is_path(path) => Ok((name, path)),
+        Value::Name(path) if is_path(path) => Ok((name, Source::List(path))),
+        Value::Op(..) | Value::Call(..) | Value::Number(_) => {
+            Ok((name, Source::Times(&list.value, list.pos)))
+        }
         _ => Err(bad(list.pos)),
     }
 }
@@ -220,6 +266,7 @@ fn rename(v: &Value, name: &str, path: &str, index: usize) -> Value {
     };
     match v {
         Value::Name(n) if n == &format!("{name}.index") => Value::Number(index as f32),
+        Value::Name(n) if n == &format!("{name}.number") => Value::Number(index as f32 + 1.0),
         Value::Name(n) => swap(n).map_or_else(|| v.clone(), Value::Name),
         Value::Bind(n) => swap(n).map_or_else(|| v.clone(), Value::Bind),
         Value::Call(f, args) => Value::Call(f.clone(), rename_args(args, name, path, index)),
@@ -266,6 +313,40 @@ mod tests {
         assert_eq!(parts[2].value, Value::Name("game.bag.items.2.count".into()));
         assert_eq!(out.nodes[1].modifiers[0].args[0].value, Value::Number(1.0));
         // Пустой и неизвестный список — ни одного.
+        assert!(
+            expand(&nodes(src), &UiData::default())
+                .unwrap()
+                .nodes
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn for_over_a_number_repeats_that_many_times() {
+        let src = r#"screen S {
+            for heart in game.hero.hp_max {
+                Rect().opacity(heart.number <= game.hero.hp ? 1 : 0.3)
+            }
+            for dot in game.hero.hp_max - 1 { Text("\(dot.index)") }
+        }"#;
+        let mut data = UiData::default();
+        data.set_number("game.hero.hp_max", 3.0);
+        data.set_number("game.hero.hp", 2.0);
+        let out = expand(&nodes(src), &data).unwrap();
+        assert_eq!(out.nodes.len(), 5, "3 сердца и 2 точки");
+        assert!(out.deps.contains(&"game.hero.hp_max".to_owned()));
+        let Value::If(c, _, _) = &out.nodes[2].modifiers[0].args[0].value else {
+            panic!("условие");
+        };
+        let Value::Op(a, _, _) = c.as_ref() else {
+            panic!("сравнение");
+        };
+        assert_eq!(**a, Value::Number(3.0), "heart.number считается с единицы");
+        let Value::Call(_, parts) = &out.nodes[4].args[0].value else {
+            panic!("вставка");
+        };
+        assert_eq!(parts[0].value, Value::Number(1.0));
+        // Числа ещё нет — повторов нет.
         assert!(
             expand(&nodes(src), &UiData::default())
                 .unwrap()

@@ -1,8 +1,9 @@
-// Полоска здоровья и монеты героя (шаг И.3а). Видна в сценах с героем, пока меню
+// Здоровье, монеты и ключи героя (шаг И.3а, вид платформера — демо Дм.5). Видна в сценах с героем, пока меню
 // F3 закрыто. Данные игры пишутся путями, как есть:
 //   game.hero.hp       — сколько здоровья сейчас
 //   game.hero.hp_max   — сколько его всего
 //   game.hero.coins    — сколько монет подобрано
+//   game.hero.keys     — сколько ключей в кармане (нет или 0 — значка нет)
 //   game.hero.hurt     — герой только что ранен и пока неуязвим (true или false)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -17,25 +18,33 @@ head {
 }
 
 layer Hud {
-    Column(spacing: 6, align: center) {
-        Row(spacing: 10, align: center) {
-            Text(tr("hud.health")).class(label)
-            // Вставка \( ) кладёт значение прямо в строку.
-            Text("\(game.hero.hp) / \(game.hero.hp_max)").class(label)
+    // Платформер (демо, Дм.5): слева сверху сердца, монеты и ключи.
+    Column(spacing: 8) {
+        // По сердцу на каждую единицу здоровья: `for … in число` повторяет блок
+        // столько раз; heart.number — номер сердца с единицы. Полные — красные,
+        // потерянные — бледный контур. Только что ранен — сердца вздрагивают.
+        Row(spacing: 4) {
+            for heart in game.hero.hp_max {
+                if heart.number <= game.hero.hp {
+                    Icon("ph:heart").class(heart).weight(fill)
+                } else {
+                    Icon("ph:heart").class(heart_lost).weight(bold)
+                }
+            }
         }
-        // Полоска: значение от 0 до 1 — доля здоровья.
-        Bar(game.hero.hp / game.hero.hp_max)
-            .class(health)
-            // Мало здоровья — рамка красная; только что ранен — полоска светлеет.
-            .when(game.hero.hp <= 1) { .border(var(danger), 2) }
-            .when(game.hero.hurt) { .fill(#FFB0A8) }
+        .when(game.hero.hurt) { .animation(shake, 0.4) }
         Row(spacing: 8, align: center) {
-            Rect().size(14).radius(7).background(var(coin))
-            Text(tr("hud.coins", n: game.hero.coins)).class(label)
+            Icon("ph:coin").class(coin_icon).weight(fill)
+            Text("\(game.hero.coins)").class(counter)
+            // Ключи — только когда они есть.
+            if game.hero.keys > 0 {
+                Icon("ph:key").class(key_icon).weight(fill)
+                Text("\(game.hero.keys)").class(counter)
+            }
         }
     }
     .class(hud)
-    .anchor(top, margin: 16)
+    .anchor(top_left, margin: 20)
 
     // Плашки над целями и врагами (И.9): по одной на каждую. .follow(target) вешает блок
     // над целью — серединой нижнего края на её макушку; цель за краем экрана или

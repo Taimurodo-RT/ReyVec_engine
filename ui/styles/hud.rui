@@ -5,12 +5,41 @@
 vars {
     health = #E0473F
     coin   = #FFCD46
+    heart_lost = #FFFFFF55
+    key    = #9FD3FF
 }
 
 style hud {
     .padding(10, 18)
     .background(#00000070)
     .radius(var(radius))
+}
+
+// Платформер (демо Дм.5): сердца, монеты, ключи.
+style heart {
+    .font(30)
+    .color(var(health))
+}
+
+style heart_lost {
+    .font(30)
+    .color(var(heart_lost))
+}
+
+style coin_icon {
+    .font(24)
+    .color(var(coin))
+}
+
+style key_icon {
+    .font(24)
+    .color(var(key))
+}
+
+style counter {
+    .font(22)
+    .weight(bold)
+    .color(#FFFFFF)
 }
 
 style label {
