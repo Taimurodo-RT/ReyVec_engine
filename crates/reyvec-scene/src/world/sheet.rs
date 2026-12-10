@@ -473,6 +473,56 @@ mod tests {
         assert_eq!(post.entered(&["дорожка"]), Some(0), "дверь обратно молчит");
     }
 
+    /// Дверь ловит и героя в прыжке. Так бежит оконная проверка двери в CI
+    /// (`scripts/ci/door-check.sh`): вправо и прыжок каждые полсекунды, чтобы взять
+    /// ступень. Зона двери ловит середину героя; пока зона была высотой с саму дверь
+    /// (0,4), герой, оказавшийся над ней в прыжке, пробегал мимо — проверка мигала,
+    /// смотря на какой миг прыжка приходилась дверь. Здесь перебраны все сдвиги прыжков
+    /// с шагом 0,02 с.
+    #[test]
+    fn a_jumping_hero_still_enters_the_door() {
+        use reyvec_game::{Action, InputFrame};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/worlds");
+        let text = std::fs::read_to_string(dir.join("two-paths.rlevel")).unwrap();
+        let level = WorldFile::parse_in(&text, Some(&dir)).unwrap();
+        let space_path = level.space_path().unwrap();
+        let space_text = std::fs::read_to_string(&space_path).unwrap();
+        let space = reyvec_space::SpaceScene::parse_in(&space_text, space_path.parent()).unwrap();
+        let mut missed = Vec::new();
+        for k in 0..25 {
+            let phase = k as f64 * 0.02;
+            let link = SheetLink::new(level.sheets[0].sheet());
+            let mut p = SpacePhysics::build(&space).unwrap();
+            p.set_sheet(Some(link.clone()));
+            let post = std::sync::Arc::new(crate::bridge::Post::default());
+            let mut a = sheet_world(&level, 0, &post, &link);
+            let mut t = run(&mut a, &mut p, 0.0, 0.1);
+            stand(&mut a, &mut p, &mut t, [0.0, 0.3]);
+            a.set_input(InputFrame::new(&[Action::Right], &[]));
+            t = run(&mut a, &mut p, t, phase);
+            let mut entered = false;
+            for _ in 0..8 {
+                a.set_input(InputFrame::new(&[Action::Right], &[Action::Jump]));
+                t = run(&mut a, &mut p, t, 1.0 / 60.0);
+                a.set_input(InputFrame::new(&[Action::Right, Action::Jump], &[]));
+                t = run(&mut a, &mut p, t, 0.3 - 1.0 / 60.0);
+                a.set_input(InputFrame::new(&[Action::Right], &[]));
+                t = run(&mut a, &mut p, t, 0.2);
+                if post.entered(&["вглубь"]).is_some() {
+                    entered = true;
+                    break;
+                }
+            }
+            if !entered {
+                missed.push((phase, a.player_body().unwrap().pos));
+            }
+        }
+        assert!(
+            missed.is_empty(),
+            "герой пробежал мимо двери (сдвиг прыжков, где он оказался): {missed:?}"
+        );
+    }
+
     #[test]
     fn the_walls_of_the_volume_stop_the_hero() {
         let (mut w, mut p) = example();
