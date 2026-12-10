@@ -347,6 +347,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
                 0.0
             },
             gpu: None,
+            pace: None,
         },
         reopen: editor.reopen.take(),
     })
