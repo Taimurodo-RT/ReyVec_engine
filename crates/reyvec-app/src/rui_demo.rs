@@ -680,6 +680,9 @@ enum InputPage {
     World,
     Pause,
     Story,
+    /// Экран героя, пока игра ждёт выбора игрока (Дм.5): «Уровень пройден», «Герой
+    /// повержен» — кнопки HUD.
+    Hud,
 }
 
 impl RuiDemo {
@@ -1075,6 +1078,98 @@ impl RuiDemo {
         self.talk = talk;
     }
 
+    /// Игра ждёт выбора игрока на экране героя (Дм.5): герой повержен или уровень
+    /// пройден, и экран это показывает. Тогда мышь и клавиши — кнопкам HUD.
+    fn hud_waiting(&self) -> bool {
+        // «В меню» открыло главное меню: оно выше, кнопки HUD под ним не нажимаются.
+        if self.main_menu_shown() {
+            return false;
+        }
+        let Some(s) = self
+            .hud
+            .host
+            .as_ref()
+            .map(ScreenHost::ui)
+            .filter(|_| self.hud.ready())
+        else {
+            return false;
+        };
+        let on = |path: &str| matches!(s.data().get(path), Some(Value::Name(v)) if v == "true");
+        on("game.hero.dead") || on("game.level.done")
+    }
+
+    /// Мышь и клавиши кнопкам экрана героя, пока игра ждёт выбора (Дм.5): щелчок,
+    /// стрелки и Tab — по кнопкам, Enter и пробел — нажать.
+    fn hud_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
+        let Some(screen) = self.hud.host.as_mut().map(ScreenHost::ui_mut) else {
+            return false;
+        };
+        let event = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                screen.pointer_move([position.x as f32 - offset[0], position.y as f32 - offset[1]]);
+                return false;
+            }
+            WindowEvent::CursorLeft { .. } => {
+                screen.pointer_leave();
+                return false;
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => return screen.pointer_down(),
+                ElementState::Released => match screen.pointer_up() {
+                    Some(e) => e,
+                    None => return false,
+                },
+            },
+            WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
+                let k = match &key.logical_key {
+                    Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
+                    Key::Named(NamedKey::Tab | NamedKey::ArrowDown | NamedKey::ArrowRight) => {
+                        UiKey::Next
+                    }
+                    Key::Named(NamedKey::ArrowUp | NamedKey::ArrowLeft) => UiKey::Prev,
+                    Key::Named(NamedKey::Enter | NamedKey::Space) => UiKey::Activate,
+                    _ => return false,
+                };
+                // Enter без выбранной кнопки нажимает первую («Дальше», «С флажка»).
+                if k == UiKey::Activate && screen.focused().is_none() {
+                    screen.take_key(UiKey::Next);
+                }
+                match screen.take_key(k) {
+                    (_, Some(e)) => e,
+                    (took, None) => return took,
+                }
+            }
+            _ => return false,
+        };
+        let UiEvent::Click { name, actions } = event;
+        tracing::info!("интерфейс: нажата кнопка «{name}» экрана героя");
+        self.run_hud(&actions);
+        true
+    }
+
+    /// Действия кнопок экрана героя (Дм.5): скрипта у HUD нет, поэтому в скобках
+    /// пишут прямо команды игры — `{ next_level() }`, `{ load_checkpoint() }`,
+    /// `{ main_menu() }` (те же, что `game.*` в скрипте экрана).
+    fn run_hud(&mut self, actions: &[UiAction]) {
+        for a in actions {
+            if matches!(a.name.as_str(), "open" | "back") {
+                continue;
+            }
+            let args: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
+            if !self.command(&a.name, &args) {
+                let text = format!(
+                    "{}, {}: {}() — такой команды игры нет",
+                    self.hud.file, a.pos, a.name
+                );
+                self.hud.show_text(&text);
+            }
+        }
+    }
+
     /// Мышь для экрана разговора: как у меню паузы.
     fn story_event(&mut self, event: &WindowEvent, offset: [f32; 2]) -> bool {
         let Some(screen) = self.story.host.as_mut().map(ScreenHost::ui_mut) else {
@@ -1441,6 +1536,7 @@ impl RuiDemo {
                 InputPage::World => (self.world_event(event, shift), false),
                 InputPage::Pause => (self.pause_event(event, offset), true),
                 InputPage::Story => (self.story_event(event, offset), false),
+                InputPage::Hud => (self.hud_event(event, offset, shift), true),
             };
             if took {
                 return true;
@@ -1479,6 +1575,9 @@ impl RuiDemo {
         }
         if self.talk_open && self.story.ready() {
             order.push((layer(&self.story), InputPage::Story));
+        }
+        if self.hud_waiting() {
+            order.push((UiLayer::Dialog, InputPage::Hud));
         }
         order.sort_by_key(|(layer, _)| *layer);
         order.into_iter().map(|(_, page)| page).collect()
@@ -2915,6 +3014,92 @@ mod tests {
         let layers = demo.frame([1920.0, 1080.0], Some(hero), sound, Some(&pause_data()));
         assert_eq!(layers.len(), 3);
         assert_eq!(layers[2].2 >> 60, 3, "сверху меню паузы");
+    }
+
+    /// Экраны демо (Дм.5): герой повержен — HUD проекта показывает «С флажка» и «В
+    /// меню», мышь и клавиши достаются им; уровень пройден — «Дальше».
+    #[test]
+    fn demo_end_screens_take_the_mouse() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        assert!(demo.hud_shows("game.hero.dead"));
+        assert!(demo.hud_shows("game.level.done"));
+        let mut hero = HeroData {
+            hp: 0,
+            hp_max: 5,
+            coins: 4,
+            hurt: false,
+            dead: true,
+        };
+        let press = |demo: &mut RuiDemo, hero: HeroData, id: &str| {
+            for _ in 0..3 {
+                demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+                demo.hud
+                    .host
+                    .as_mut()
+                    .map(ScreenHost::ui_mut)
+                    .unwrap()
+                    .advance(1.0);
+            }
+            assert!(demo.hud.ready(), "экран героя проекта не собрался");
+            assert_eq!(demo.input_order(false)[0], InputPage::Hud);
+            let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(screen.problem().is_none(), "{:?}", screen.problem());
+            let draw = screen.draw([1920.0, 1080.0]);
+            let t = draw
+                .targets
+                .iter()
+                .find(|t| t.name == id)
+                .unwrap_or_else(|| panic!("нет кнопки .id({id})"));
+            let at = [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5];
+            screen.pointer_move(at);
+            assert!(screen.pointer_down());
+            let UiEvent::Click { actions, .. } = screen.pointer_up().expect("нажатие");
+            demo.run_hud(&actions);
+            demo.take_requests()
+        };
+        assert!(!demo.hud_waiting(), "до первого кадра экран пуст");
+        assert_eq!(
+            press(&mut demo, hero, "retry"),
+            vec![Request::LoadCheckpoint]
+        );
+        assert!(demo.hud_waiting());
+        // «В меню» открывает главное меню игры; тогда мышь у него, а не у HUD.
+        demo.main_menu = Some("Лес и мастерская".to_owned());
+        demo.game_started = true;
+        assert_eq!(
+            press(&mut demo, hero, "menu"),
+            vec![Request::Pause(PauseCommand::Resume)]
+        );
+        assert!(demo.main_menu_shown());
+        assert!(!demo.hud_waiting());
+        demo.toggle();
+        assert!(!demo.main_menu_shown());
+        // Уровень пройден: «Дальше».
+        hero.dead = false;
+        hero.hp = 3;
+        demo.set_level(LevelData {
+            name: "Лес".to_owned(),
+            coins: 4,
+            done: true,
+        });
+        assert_eq!(press(&mut demo, hero, "next"), vec![Request::NextLevel]);
+        // С клавиатуры, как в hud_event: Enter без выбранной кнопки жмёт первую.
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        screen.pointer_leave();
+        if screen.focused().is_none() {
+            screen.take_key(UiKey::Next);
+        }
+        let (_, Some(UiEvent::Click { actions, .. })) = screen.take_key(UiKey::Activate) else {
+            panic!("Enter не нажал «Дальше»");
+        };
+        demo.run_hud(&actions);
+        assert_eq!(demo.take_requests(), vec![Request::NextLevel]);
+        // Игра идёт — HUD снова не берёт мышь.
+        demo.set_level(LevelData::default());
+        demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+        assert!(!demo.hud_waiting());
+        assert!(!demo.input_order(false).contains(&InputPage::Hud));
     }
 
     fn pause_data() -> PauseData {
