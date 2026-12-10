@@ -113,6 +113,11 @@ pub(crate) fn forget(ui: &Ui) {
 
 /// Свободное имя нового скрипта по имени предмета: `scripts/<имя>.luau`, `<имя>2`…
 pub(crate) fn new_script_name(dir: &Path, node: &str) -> String {
+    new_file_name(dir, node, "luau")
+}
+
+/// Свободное имя нового файла `ext` для предмета `node` (латиницей) в `scripts/`.
+pub(crate) fn new_file_name(dir: &Path, node: &str, ext: &str) -> String {
     // Имя файла латиницей: так его без сюрпризов понимают git, архивы и любые системы.
     let mut base = String::new();
     for c in node.to_lowercase().chars() {
@@ -131,8 +136,8 @@ pub(crate) fn new_script_name(dir: &Path, node: &str) -> String {
     };
     (1..)
         .map(|i| match i {
-            1 => format!("{NEW_DIR}/{base}.luau"),
-            i => format!("{NEW_DIR}/{base}{i}.luau"),
+            1 => format!("{NEW_DIR}/{base}.{ext}"),
+            i => format!("{NEW_DIR}/{base}{i}.{ext}"),
         })
         .find(|rel| !dir.join(rel).exists())
         .unwrap_or_default()
@@ -180,6 +185,11 @@ fn latin(c: char) -> Option<&'static str> {
 
 /// Создать скрипт `rel` (от `dir`) из образца. Существующий файл не трогается.
 pub(crate) fn create_script(dir: &Path, rel: &str, t: &Template) -> Result<PathBuf, String> {
+    create_file(dir, rel, t.text)
+}
+
+/// Новый файл `rel` в папке `dir` с текстом `text`; занятое имя — ошибка.
+pub(crate) fn create_file(dir: &Path, rel: &str, text: &str) -> Result<PathBuf, String> {
     let path = dir.join(rel);
     if path.exists() {
         return Err(format!("{rel} уже есть"));
@@ -187,7 +197,7 @@ pub(crate) fn create_script(dir: &Path, rel: &str, t: &Template) -> Result<PathB
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("папка для {rel}: {e}"))?;
     }
-    crate::editor::disk::write(&path, t.text).map_err(|e| format!("{rel} не записан: {e}"))?;
+    crate::editor::disk::write(&path, text).map_err(|e| format!("{rel} не записан: {e}"))?;
     Ok(path)
 }
 
