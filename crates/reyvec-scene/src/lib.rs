@@ -149,6 +149,10 @@ pub struct SceneFile {
     /// Слои векторных фигур снизу вверх (способ 5.1; слой — это предмет без места).
     #[serde(default)]
     pub layers: Vec<LayerDesc>,
+    /// Название уровня для игрока (Дм.5): его показывает экран «Уровень пройден»
+    /// (`game.level.name`). Без поля — имя файла.
+    #[serde(default)]
+    pub title: Option<String>,
     /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
     /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
     /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
@@ -548,13 +552,15 @@ impl Default for CheckpointDesc {
 
 /// Выход на другой уровень (Пр.2): файл уровня `to` (путь от папки проекта), имя
 /// предмета `point` в нём, у которого герой появится (без него — на точке появления
-/// уровня), и размер прямоугольника касания (середина — место предмета).
+/// уровня), и размер прямоугольника касания (середина — место предмета). `finish: true`
+/// (Дм.5) — финиш уровня: перед переходом экран «Уровень пройден».
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ExitDesc {
     pub to: String,
     pub point: String,
     pub size: P,
+    pub finish: bool,
 }
 
 impl Default for ExitDesc {
@@ -563,6 +569,7 @@ impl Default for ExitDesc {
             to: String::new(),
             point: String::new(),
             size: (0.6, 1.2),
+            finish: false,
         }
     }
 }

@@ -200,6 +200,21 @@ pub(crate) struct HeroData {
     pub coins: u32,
     /// Неуязвим после удара: полоска светлеет.
     pub hurt: bool,
+    /// Герой повержен (Дм.5): в игре с проектом мир стоит, пока игрок не выберет
+    /// «С флажка» (`game.load_checkpoint()`) или «В меню» (`game.main_menu()`).
+    pub dead: bool,
+}
+
+/// Что знает о нынешнем уровне экран (`game.level.*`, Дм.5).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LevelData {
+    /// Название уровня (`title` файла сцены или имя файла).
+    pub name: String,
+    /// Монеты, собранные на этом уровне.
+    pub coins: u32,
+    /// Герой дошёл до финиша (выход с `finish: true`): мир стоит, ждёт «Дальше»
+    /// (`game.next_level()`).
+    pub done: bool,
 }
 
 /// Плашка над целью или врагом (И.9, `game.targets.*` в `ui/hud.rui`): где она на
@@ -569,6 +584,11 @@ pub(crate) enum Request {
     LoadGame,
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
+    /// «Дальше» на экране «Уровень пройден» (`game.next_level()`, Дм.5).
+    NextLevel,
+    /// «С флажка» после «Герой повержен» (`game.load_checkpoint()`, Дм.5): загрузить
+    /// сохранение игры, а без него — просто продолжить с начала уровня.
+    LoadCheckpoint,
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
@@ -601,6 +621,8 @@ pub(crate) struct RuiDemo {
     dir: PathBuf,
     /// Папка `ui` проекта игры (Дм.1): её файлы экранов заменяют одноимённые общие.
     project_ui: Option<PathBuf>,
+    /// Нынешний уровень для `game.level.*` (Дм.5).
+    level: LevelData,
     shown: bool,
     /// Меню F3 из `ui/demo.rui`, а у игры с проектом — главное меню из `ui/menu.rui`.
     demo: Page,
@@ -666,6 +688,7 @@ impl RuiDemo {
         let mut demo = Self {
             dir,
             project_ui: None,
+            level: LevelData::default(),
             shown: false,
             demo: Page::new("demo.rui", 1),
             main_menu: None,
@@ -703,6 +726,36 @@ impl RuiDemo {
         demo.space.load(&demo.dir, &demo.choice);
         demo.story.load(&demo.dir, &demo.choice);
         demo
+    }
+
+    /// Читает ли экран HUD ключ `key` (Дм.5): игра ждёт выбора игрока после поражения или
+    /// финиша, только если экран умеет его показать — иначе мир встал бы без кнопок.
+    /// Смотрятся файлы `.rui` папки `ui` проекта, а без неё — общий `hud.rui`.
+    pub(crate) fn hud_shows(&self, key: &str) -> bool {
+        if let Some(ui) = &self.project_ui
+            && let Ok(list) = std::fs::read_dir(ui)
+        {
+            let found = list.filter_map(|e| e.ok().map(|e| e.path())).any(|p| {
+                p.extension().is_some_and(|x| x == "rui")
+                    && std::fs::read_to_string(&p).is_ok_and(|t| t.contains(key))
+            });
+            if found {
+                return true;
+            }
+        }
+        let dir = self.hud.own_dir.as_deref().unwrap_or(&self.dir);
+        let text = std::fs::read_to_string(dir.join(&self.hud.file)).unwrap_or_else(|_| {
+            BUILT_IN
+                .iter()
+                .find(|(f, _)| *f == self.hud.file.as_str())
+                .map_or(String::new(), |(_, t)| (*t).to_owned())
+        });
+        text.contains(key)
+    }
+
+    /// Данные нынешнего уровня для экранов (`game.level.*`, Дм.5).
+    pub(crate) fn set_level(&mut self, level: LevelData) {
+        self.level = level;
     }
 
     /// Папка проекта игры (Дм.1): экраны, для которых в `<проект>/ui` есть свой файл
@@ -782,6 +835,22 @@ impl RuiDemo {
                 }
             }
             _ => return false,
+        }
+        true
+    }
+
+    /// В главное меню (Пр.4, Дм.5): пауза закрывается, мир стоит уже за меню. `false` —
+    /// у игры без проекта главного меню нет.
+    fn open_main_menu(&mut self) -> bool {
+        if self.main_menu.is_none() {
+            return false;
+        }
+        self.requests.push(Request::Pause(PauseCommand::Resume));
+        if !self.shown {
+            self.toggle();
+        }
+        if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
+            while s.back() {}
         }
         true
     }
@@ -931,6 +1000,13 @@ impl RuiDemo {
                 self.bag_command(name, args);
             }
             "respawn" => self.requests.push(Request::World(DebugCommand::Respawn)),
+            "next_level" => self.requests.push(Request::NextLevel),
+            "load_checkpoint" => self.requests.push(Request::LoadCheckpoint),
+            "main_menu" => {
+                if !self.open_main_menu() {
+                    tracing::warn!("интерфейс: main_menu() — у игры без проекта главного меню нет");
+                }
+            }
             "heal" => {
                 let n = match args.first() {
                     Some(ScriptValue::Int(i)) => *i,
@@ -1244,13 +1320,7 @@ impl RuiDemo {
                 },
                 // В главное меню (Пр.4): пауза закрывается, мир стоит уже за меню.
                 "main_menu" if self.main_menu.is_some() => {
-                    self.requests.push(Request::Pause(PauseCommand::Resume));
-                    if !self.shown {
-                        self.toggle();
-                    }
-                    if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
-                        while s.back() {}
-                    }
+                    self.open_main_menu();
                     continue;
                 }
                 "reset_controls" => PauseCommand::ResetControls,
@@ -1670,6 +1740,10 @@ impl RuiDemo {
             s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
             s.set_number("game.hero.coins", f64::from(hero.coins));
             s.set_flag("game.hero.hurt", hero.hurt);
+            s.set_flag("game.hero.dead", hero.dead);
+            s.set_text("game.level.name", &self.level.name);
+            s.set_number("game.level.coins", f64::from(self.level.coins));
+            s.set_flag("game.level.done", self.level.done);
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
         }
@@ -2641,6 +2715,21 @@ mod tests {
         assert!(!demo.command("nonexistent", &[]));
     }
 
+    /// Дм.5: игра ждёт выбора игрока, только если экран проекта показывает ключ.
+    #[test]
+    fn waiting_needs_a_screen_that_shows_it() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-project-end-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("end.rui"), "// game.hero.dead\n").unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        assert!(demo.hud_shows("game.hero.dead"));
+        assert!(!demo.hud_shows("нет.такого.ключа"));
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
     /// Дм.1: свой файл экрана у проекта заменяет общий, остальные экраны — общие.
     #[test]
     fn project_ui_file_replaces_the_shared_one() {
@@ -2804,6 +2893,7 @@ mod tests {
             hp_max: 5,
             coins: 1,
             hurt: false,
+            dead: false,
         };
         let sound = SoundSettings {
             volume: 1.0,

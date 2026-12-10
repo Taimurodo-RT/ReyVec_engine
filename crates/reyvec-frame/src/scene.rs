@@ -268,6 +268,9 @@ pub enum GameEvent {
 pub struct Travel {
     pub level: String,
     pub point: String,
+    /// Финиш уровня (Дм.5): перед переходом игра показывает «Уровень пройден» и ждёт
+    /// кнопку «Дальше» (`game.next_level()`).
+    pub finish: bool,
 }
 
 /// Расширения файлов звука, которые играет игра (Зв.1).
