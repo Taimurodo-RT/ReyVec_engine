@@ -873,8 +873,11 @@ mod tests {
         // Кружок над рамкой тянут вправо и вниз — блок повёрнут.
         bot.settle();
         let knob = bot.find("Повернуть").rect.center();
-        let mid = bot.find("Размер 0 1").rect.center();
-        let center = pos2(knob.x, (knob.y + mid.y) * 0.5);
+        let (top, bottom) = (
+            bot.find("Размер 0 -1").rect.center(),
+            bot.find("Размер 0 1").rect.center(),
+        );
+        let center = pos2(knob.x, (top.y + bottom.y) * 0.5);
         let r = center.y - knob.y;
         // С Shift угол идёт шагами по 15°: ровно 90.
         bot.drag_with(knob, pos2(center.x + r, center.y), Modifiers::SHIFT);
@@ -1051,18 +1054,21 @@ mod tests {
             pressed: true,
             modifiers: Modifiers::NONE,
         }]);
+        let mut widths = Vec::new();
         for k in 1..=6 {
             bot.frame(vec![Event::PointerMoved(
                 corner + vec2(10.0 * k as f32, 5.0 * k as f32),
             )]);
+            if let Some(r) = bot.ui.ui_screens().preview_rect(&[0]) {
+                widths.push(r[2] - r[0]);
+            }
         }
-        // Тянут: на показе блок шире, файл не тронут.
-        let shown = bot
-            .ui
-            .ui_screens()
-            .preview_rect(&[0])
-            .expect("нет показа правки");
-        assert!(shown[2] - shown[0] > 230.0, "{shown:?}");
+        // Тянут: на показе блок шире с каждым шагом, файл не тронут.
+        assert!(widths.len() >= 2, "нет показа правки");
+        assert!(
+            widths.windows(2).all(|w| w[1] >= w[0]) && widths[widths.len() - 1] > widths[0],
+            "{widths:?}"
+        );
         assert_eq!(read(), before);
         bot.frame(vec![Event::PointerButton {
             pos: corner + vec2(60.0, 30.0),

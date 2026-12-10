@@ -632,7 +632,7 @@ impl UiScreens {
                     _ => None,
                 };
                 let size = screen.block_rect(&path).map(|r| {
-                    let scale = 1080.0 / screen_height(screen);
+                    let scale = points_per_px(screen);
                     [(r[2] - r[0]) * scale, (r[3] - r[1]) * scale]
                 });
                 for (label, name, len, i) in [
@@ -675,7 +675,7 @@ impl UiScreens {
                 // Положение (круг 6): по раскладке, свободно (`.free` — x, y от угла
                 // родителя) или сдвиг от места в раскладке (`.offset`).
                 if !path.is_empty() && !table {
-                    let k = 1080.0 / screen_height(screen);
+                    let k = points_per_px(screen);
                     let free = el.placement.free;
                     let shifted = free.is_none() && own.contains("offset");
                     let mode = if free.is_some() {

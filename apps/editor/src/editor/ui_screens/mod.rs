@@ -483,11 +483,14 @@ pub(crate) struct UiScreens {
     lensed: UiDraw,
 }
 
-/// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).
-fn screen_height(s: &UiScreen) -> f32 {
-    s.root()
-        .and_then(|_| s.block_rect(&[]))
-        .map_or(1080.0, |r| (r[3] - r[1]).max(1.0))
+/// Сколько точек холста (размеры в `.rui`) в одном пикселе окна, где разложен экран
+/// (с лупой — увеличенного): масштаб по меньшей стороне, как в игре (Ад.1).
+fn points_per_px(s: &UiScreen) -> f32 {
+    s.root().and_then(|_| s.block_rect(&[])).map_or(1.0, |r| {
+        1.0 / s
+            .scale_for([(r[2] - r[0]).max(1.0), (r[3] - r[1]).max(1.0)])
+            .max(1e-6)
+    })
 }
 
 fn heading(ui: &mut Ui, text: &str) {
