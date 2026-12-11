@@ -1,0 +1,8 @@
+(
+    format: "reyvec-character",
+    version: 1,
+    id: "master",
+    name: "Старый мастер",
+    color: "#D08A4A",
+    about: "Последний мастер подземной кузни. Ждёт у выхода на волю.",
+)

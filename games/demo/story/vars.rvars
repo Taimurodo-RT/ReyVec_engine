@@ -1,0 +1,9 @@
+// Переменные демо (Дм.6): что игра помнит о разговорах.
+(
+    format: "reyvec-story-vars",
+    version: 1,
+    vars: {
+        "lesnik.vstrecha": false,
+        "master.vybor": "",
+    },
+)

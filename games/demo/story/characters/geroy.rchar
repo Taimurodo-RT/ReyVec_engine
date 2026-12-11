@@ -1,0 +1,8 @@
+(
+    format: "reyvec-character",
+    version: 1,
+    id: "geroy",
+    name: "Путник",
+    color: "#F5A54A",
+    about: "Герой демо: заблудился в лесу и ищет дорогу домой.",
+)

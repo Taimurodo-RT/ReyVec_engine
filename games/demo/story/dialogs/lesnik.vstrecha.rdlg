@@ -1,0 +1,20 @@
+// Начало демо (Дм.6): лесник на опушке заговаривает сам, когда герой подходит.
+// Второй раз — одна короткая реплика.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "lesnik.vstrecha",
+    title: "Лесник на опушке",
+    with: ["lesnik", "geroy"],
+    about: "Лесник подсказывает дорогу из леса через мастерскую",
+    nodes: [
+        Check(id: "nachalo", at: (0, 0), when: "lesnik.vstrecha", yes: "snova", no: "zapomnit"),
+        Line(id: "snova", at: (390, -150), who: "lesnik", text: "Иди, иди. Люк за чащей, не промахнёшься.", next: "konec"),
+        Set(id: "zapomnit", at: (390, 100), changes: [(var: "lesnik.vstrecha", to: true)], next: "privet"),
+        Line(id: "privet", at: (780, 100), who: "lesnik", text: "Заплутал, путник? Из этого леса просто так не выйти.", next: "geroy"),
+        Line(id: "geroy", at: (1170, 100), who: "geroy", text: "Мне бы домой. Где тут дорога?", next: "doroga"),
+        Line(id: "doroga", at: (1560, 100), who: "lesnik", text: "Через чащу, потом вниз, в старую мастерскую. Там выход на волю.", next: "berezhis"),
+        Line(id: "berezhis", at: (1950, 100), who: "lesnik", text: "Жуков обходи, а гнилым доскам не верь. Ну, ступай.", next: "konec"),
+        End(id: "konec", at: (2340, 0)),
+    ],
+)

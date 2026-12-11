@@ -63,5 +63,27 @@
                 Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
             ],
         ),
+        // Разговор (Дм.6): лесник заговаривает сам, когда герой подходит (зона и провод Talk),
+        // и снова — по E рядом. Диалог — story/dialogs/lesnik.vstrecha.rdlg.
+        (
+            name: "лесник",
+            at: (-3.2, -0.62),
+            depth: 2,
+            talk: "lesnik.vstrecha",
+            touch: (0.3, 0.36),
+            shapes: [
+                Rect(at: (-0.03, -0.1), size: (0.04, 0.08), color: "#3a3a4a"),
+                Rect(at: (0.03, -0.1), size: (0.04, 0.08), color: "#3a3a4a"),
+                Rect(at: (0.0, 0.0), size: (0.15, 0.16), corner: 0.03, color: "#5a7a4a"),
+                Circle(at: (0.0, 0.13), r: 0.05, color: "#e0b088"),
+                Rect(at: (0.0, 0.17), size: (0.12, 0.03), corner: 0.015, color: "#4a3a2a"),
+            ],
+        ),
+        (
+            name: "у: лесник",
+            at: (-3.5, -0.5),
+            zone: (size: (0.4, 0.6)),
+            wires: [(on: Entered, to: "лесник", do: Talk)],
+        ),
     ],
 )
