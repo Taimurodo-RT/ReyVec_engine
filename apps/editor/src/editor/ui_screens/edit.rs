@@ -110,6 +110,8 @@ pub(super) fn edit_label(edit: &Edit) -> String {
         Edit::Arg(name, Some(_)) => format!("«{name}» в скобках"),
         Edit::Arg(name, None) => format!("без «{name}» в скобках"),
         Edit::First(_) => "значение в скобках".to_owned(),
+        Edit::Head(kind, Some(_)) => format!("{kind} в head"),
+        Edit::Head(kind, None) => format!("без {kind} в head"),
     }
 }
 

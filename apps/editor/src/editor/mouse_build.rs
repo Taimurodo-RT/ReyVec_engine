@@ -942,6 +942,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// СВ.5: роль, слой и скрипт экрана, свой тон и переменная темы блока — мышью.
+    #[test]
+    fn screen_and_theme_values_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-scr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let field = |bot: &Bot, label: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.role == Role::TextInput && w.label == label)
+                .unwrap_or_else(|| panic!("нет поля «{label}»"))
+                .clone()
+        };
+        bot.click("Холст «Main»");
+        bot.click("По роли");
+        bot.click("Меню");
+        assert!(read().contains(".layer(menu)"), "{}", read());
+        bot.click("Нет");
+        bot.click("Окно разговора");
+        assert!(read().contains(".role(say)"), "{}", read());
+        let w = field(&bot, "Скрипт экрана");
+        bot.click_at(w.rect.center());
+        bot.type_text("scenes/scripts/ekrany/menu.rlogic");
+        assert!(
+            read().contains("script(\"scenes/scripts/ekrany/menu.rlogic\")"),
+            "{}",
+            read()
+        );
+        bot.click("Добавить кнопку");
+        bot.settle();
+        bot.click("Как в теме");
+        bot.click("Ошибка");
+        assert!(read().contains(".tone(error)"), "{}", read());
+        let w = field(&bot, "Новая переменная");
+        bot.click_at(w.rect.center());
+        bot.type_text("gap: 4");
+        assert!(read().contains(".var(gap: 4)"), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
     /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
     #[test]
