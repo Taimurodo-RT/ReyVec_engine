@@ -6,6 +6,34 @@ use super::sample::{Found, Sort};
 use super::style_card::Card;
 use super::*;
 
+/// Данные игры, которые есть почти в каждой игре: их видно в списках, даже если экран
+/// их ещё не читает.
+const COMMON: [(&str, Sort); 12] = [
+    ("game.hero.hp", Sort::Number),
+    ("game.hero.hp_max", Sort::Number),
+    ("game.hero.coins", Sort::Number),
+    ("game.hero.keys", Sort::Number),
+    ("game.hero.dead", Sort::Flag),
+    ("game.level.name", Sort::Text),
+    ("game.level.done", Sort::Flag),
+    ("settings.audio.volume", Sort::Number),
+    ("settings.audio.music", Sort::Flag),
+    ("settings.player.name", Sort::Text),
+    ("settings.lang", Sort::Text),
+    ("story.talking", Sort::Flag),
+];
+
+/// Что экран читает и общие данные игры (без повторов): для списков путей.
+pub(super) fn known(src: &str) -> Found {
+    let mut found = super::sample::find(src);
+    for (p, sort) in COMMON {
+        if !found.values.iter().any(|(q, _)| q == p) {
+            found.values.push((p.to_owned(), sort));
+        }
+    }
+    found
+}
+
 /// Поле, которое сейчас набирают: у какого блока, какое значение и что набрано.
 pub(super) type Typing = Option<(Vec<usize>, &'static str, String)>;
 

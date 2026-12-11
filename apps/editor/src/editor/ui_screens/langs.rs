@@ -60,6 +60,28 @@ pub(crate) fn lang_value(src: &str, key: &str) -> Option<(Range<usize>, String)>
     None
 }
 
+/// Ключи файла языка по порядку (строки `"ключ": "слово"` внутри `texts`).
+pub(crate) fn lang_keys(src: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let t = line.trim_start();
+        let Some(rest) = t.strip_prefix('"') else {
+            continue;
+        };
+        let Some(end) = rest.find('"') else {
+            continue;
+        };
+        let key = &rest[..end];
+        if !rest[end + 1..].trim_start().starts_with(':') || !key_ok(key) {
+            continue;
+        }
+        if let Some((_, v)) = lang_value(src, key) {
+            out.push((key.to_owned(), v));
+        }
+    }
+    out
+}
+
 /// Новое слово ключа `key`: правится строка ключа или дописывается новая в конец
 /// `texts: { … }`. Новый текст файла.
 pub(crate) fn set_lang_value(src: &str, key: &str, value: &str) -> Result<String, String> {
@@ -364,6 +386,18 @@ mod tests {
     use super::*;
 
     const LANG: &str = "// русский\n(\n    name: \"Русский\",\n    texts: {\n        \"menu.save\": \"Сохранить\",   // кнопка\n        \"menu.quote\": \"Он сказал \\\"да\\\"\",\n    },\n)\n";
+
+    #[test]
+    fn lang_keys_are_listed_in_order() {
+        let src = "// \"не.ключ\": \"x\"\n(\n    name: \"Русский\",\n    texts: {\n        \"menu.play\": \"Играть\",\n        \"menu.quit\": \"Выйти\",\n    },\n)\n";
+        assert_eq!(
+            lang_keys(src),
+            [
+                ("menu.play".to_owned(), "Играть".to_owned()),
+                ("menu.quit".to_owned(), "Выйти".to_owned())
+            ]
+        );
+    }
 
     #[test]
     fn lang_values_are_read_changed_and_added() {

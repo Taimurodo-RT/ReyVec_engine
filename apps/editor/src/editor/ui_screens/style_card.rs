@@ -472,6 +472,21 @@ impl Card<'_> {
     }
 }
 
+/// Строка в кавычках из файла — текст между кавычками, как в файле (вставки `\(…)`
+/// остаются), только `\"` становится `"`.
+fn text_body(first: &str) -> String {
+    first
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(first)
+        .replace("\\\"", "\"")
+}
+
+/// Обратно в файл: в кавычках, `"` внутри — `\"`, вставки `\(…)` как есть.
+fn body_text(body: &str) -> String {
+    format!("\"{}\"", body.replace('"', "\\\""))
+}
+
 impl UiScreens {
     /// Карточка «Своё у блока» разделами.
     pub(super) fn edit_card(&mut self, ui: &mut Ui) {
@@ -521,6 +536,15 @@ impl UiScreens {
         }
         let look = el.look;
 
+        let found = super::args_card::known(&src);
+        let lang_keys = {
+            let langs = self.shelf.langs(&open.dir);
+            langs
+                .first()
+                .and_then(|(_, f)| self.shelf.text(f))
+                .map(|t| super::langs::lang_keys(&t))
+                .unwrap_or_default()
+        };
         // Текст.
         Card::section(ui, "Текст", |ui| {
             let literal = block
@@ -528,9 +552,31 @@ impl UiScreens {
                 .and_then(|b| b.args.clone())
                 .is_some_and(|r| src[r].trim_start().starts_with('"'));
             if !table && (matches!(el.kind, Kind::Text(_)) || el.type_name == "Button") {
+                let first = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column)
+                    .into_iter()
+                    .next()
+                    .filter(|(k, _)| k.is_none())
+                    .map(|(_, v)| v)
+                    .unwrap_or_default();
+                let inserts = first.starts_with('"') && first.contains("\\(");
                 ui.horizontal(|ui| {
                     Card::label(ui, "Текст");
-                    if literal {
+                    if inserts {
+                        // Строка со вставками данных (СВ.3): правится как есть.
+                        let body = text_body(&first);
+                        if let Some(t) = super::args_card::typed(
+                            ui,
+                            &mut open.typing_arg,
+                            &path,
+                            "text_raw",
+                            &body,
+                            "Монет: \\(game.hero.coins)",
+                            "Текст со вставками",
+                            f32::INFINITY,
+                        ) {
+                            card.edits.push((Edit::First(body_text(&t)), true));
+                        }
+                    } else if literal {
                         let now = screen.text_inside(&path).unwrap_or_default();
                         // Набранное для другого блока не переносится на этот.
                         if open.typing.as_ref().is_some_and(|(p, _)| *p != path) {
@@ -552,14 +598,79 @@ impl UiScreens {
                     } else if el.type_name == "Button" && button_icon(el).is_some() && !has_text(el)
                     {
                         ui.label(RichText::new("только значок").small().color(MUTED));
+                    } else if let Some(key) = super::langs::tr_key(&first) {
+                        // Ключ языка (СВ.3): другой ключ из списка или обратно строкой.
+                        let word = lang_keys
+                            .iter()
+                            .find(|(k, _)| *k == key)
+                            .map(|(_, w)| w.clone());
+                        ui.menu_button(format!("{key} ▾"), |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    for (k, w) in lang_keys.iter() {
+                                        if ui
+                                            .selectable_label(*k == key, k)
+                                            .on_hover_text(w)
+                                            .clicked()
+                                        {
+                                            card.edits.push((
+                                                Edit::First(format!(
+                                                    "tr({})",
+                                                    reyvec_ui::edit::quote(k)
+                                                )),
+                                                true,
+                                            ));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        })
+                        .response
+                        .on_hover_text("Ключ слова в файлах языков: выбрать другой");
+                        if let Some(w) = word
+                            && ui
+                                .small_button("Строкой")
+                                .on_hover_text(format!(
+                                    "Вместо ключа — строка «{w}» прямо в экране (без перевода)"
+                                ))
+                                .clicked()
+                        {
+                            card.edits
+                                .push((Edit::First(reyvec_ui::edit::quote(&w)), true));
+                        }
                     } else {
                         ui.label(
-                            RichText::new("ключ языка или данные игры — правится в файле")
+                            RichText::new("значение из данных — правится в файле")
                                 .small()
                                 .color(MUTED),
                         );
                     }
                 });
+                // Вставить данные игры в строку (СВ.3): `\(путь)` в конец.
+                if (literal || inserts) && !found.values.is_empty() {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "");
+                        ui.menu_button("+ Данные игры ▾", |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    for (p, _) in &found.values {
+                                        if ui.button(p).clicked() {
+                                            let body = text_body(&first);
+                                            card.edits.push((
+                                                Edit::First(body_text(&format!("{body}\\({p})"))),
+                                                true,
+                                            ));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        })
+                        .response
+                        .on_hover_text("Вставить в конец строки значение из игры: \\(путь)");
+                    });
+                }
             }
             // Значок кнопки (раунд 9): `Button("Играть", icon: "play")`, без надписи —
             // `Button(icon: "settings")`. У кнопки со своими блоками в { } значок — блоком.
@@ -651,7 +762,6 @@ impl UiScreens {
         // Значения в скобках (СВ.1): связь, пределы, столбцы, значок, полоска.
         if !table && let Some(b) = block.as_ref() {
             let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
-            let found = super::sample::find(&src);
             card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
             // Поведение (СВ.2): что блок делает сам. У холста его нет.
             if !path.is_empty() {
@@ -850,8 +960,27 @@ impl UiScreens {
                 ui.horizontal(|ui| {
                     Card::label(ui, "В игре");
                     if let Some(t) = &by_data {
-                        ui.label(RichText::new(format!("виден, когда {t}")).color(MUTED))
-                            .on_hover_text("Видимость по данным игры — правится в файле");
+                        // Видимость по данным (СВ.3): условие правится полем.
+                        ui.label(RichText::new("когда").color(MUTED));
+                        if let Some(n) = super::args_card::typed(
+                            ui,
+                            &mut open.typing_arg,
+                            &path,
+                            "visible",
+                            t,
+                            "game.hero.hp > 0",
+                            "Условие видимости",
+                            150.0,
+                        ) {
+                            card.edits.push((
+                                if n.is_empty() {
+                                    Edit::Remove("visible")
+                                } else {
+                                    Edit::Set("visible", n)
+                                },
+                                true,
+                            ));
+                        }
                     } else {
                         let mut shown = el.placement.visible;
                         if ui
@@ -874,6 +1003,28 @@ impl UiScreens {
                     }
                     card.chip(ui, "visible");
                 });
+                // Условие по данным игры: выбрать путь — блок виден, пока там «да» или
+                // не ноль; дальше условие правится полем («> 0», «== \"easy\"», «!»).
+                if !found.values.is_empty() {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "");
+                        ui.menu_button("Виден по данным ▾", |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    for (p, _) in &found.values {
+                                        if ui.button(p).clicked() {
+                                            card.edits
+                                                .push((Edit::Set("visible", p.clone()), true));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        })
+                        .response
+                        .on_hover_text("Блок виден, только когда в данных игры это «да»");
+                    });
+                }
             });
         }
 
