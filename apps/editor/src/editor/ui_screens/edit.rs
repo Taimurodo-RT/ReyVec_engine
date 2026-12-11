@@ -112,6 +112,9 @@ pub(super) fn edit_label(edit: &Edit) -> String {
         Edit::First(_) => "значение в скобках".to_owned(),
         Edit::Head(kind, Some(_)) => format!("{kind} в head"),
         Edit::Head(kind, None) => format!("без {kind} в head"),
+        Edit::Wrap(head) => format!("блок в {head}"),
+        Edit::Unwrap(_) => "без условия вокруг блока".to_owned(),
+        Edit::WrapHead(_, head) => format!("условие {head}"),
     }
 }
 

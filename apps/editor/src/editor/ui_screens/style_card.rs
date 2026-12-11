@@ -791,6 +791,11 @@ impl UiScreens {
             }
             // Цвета темы (СВ.5): свой тон и свои переменные.
             card.theme_section(ui, &mut open.typing_arg, &path, &own_mods);
+            // Показ и повтор (СВ.6): if и for вокруг блока.
+            if !path.is_empty() && el.pos.file == 0 {
+                let wraps = reyvec_ui::edit::wraps(&src, el.pos.line, el.pos.column);
+                card.wraps_section(ui, &mut open.typing_arg, &path, &wraps);
+            }
         }
 
         // Раскладка.

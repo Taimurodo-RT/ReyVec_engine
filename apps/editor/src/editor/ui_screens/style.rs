@@ -34,6 +34,17 @@ pub(super) fn edit_text(src: &str, edits: &[Edit], pos: reyvec_ui::Pos) -> Resul
             Edit::Head(kind, path) => {
                 Ok(super::theme_table::set_head(&text, kind, path.as_deref()))
             }
+            Edit::Wrap(head) => reyvec_ui::edit::wrap_block(&text, pos.line, pos.column, head),
+            Edit::Unwrap(i) => {
+                let w = reyvec_ui::edit::wraps(&text, pos.line, pos.column);
+                let w = w.get(*i).ok_or("условия вокруг блока уже нет")?;
+                reyvec_ui::edit::unwrap_block(&text, w)
+            }
+            Edit::WrapHead(i, head) => {
+                let w = reyvec_ui::edit::wraps(&text, pos.line, pos.column);
+                let w = w.get(*i).ok_or("условия вокруг блока уже нет")?;
+                Ok(reyvec_ui::edit::set_wrap_head(&text, w, head))
+            }
             Edit::First(value) => {
                 reyvec_ui::edit::set_first_arg(&text, pos.line, pos.column, value)
             }
