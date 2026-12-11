@@ -3140,6 +3140,50 @@ mod tests {
         assert!(!demo.input_order(false).contains(&InputPage::Hud));
     }
 
+    /// Главное меню демо (Дм.5): своё у проекта, читается без ошибок, кнопки со
+    /// значками; «Настройки» открываются.
+    #[test]
+    fn demo_main_menu_is_its_own() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        demo.set_main_menu("Лес и мастерская");
+        assert!(demo.demo.own_dir.is_some(), "меню — из games/demo/ui");
+        for screen in ["Main", "Settings"] {
+            for _ in 0..3 {
+                demo.frame([1920.0, 1080.0], None, sound_now(), None);
+            }
+            let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(demo.demo.error.is_none(), "{screen}: {:?}", s.problem());
+            assert_eq!(s.current(), screen);
+            assert!(s.problem().is_none(), "{screen}: {:?}", s.problem());
+            let draw = s.draw([1920.0, 1080.0]);
+            let icons = draw
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+                .count();
+            assert!(icons >= 3, "{screen}: значки кнопок, {icons}");
+            if screen == "Main" {
+                s.open("Settings");
+            }
+        }
+        // Пауза демо — тоже своя: окно со значками на кнопках.
+        assert!(demo.pause.own_dir.is_some(), "пауза — из games/demo/ui");
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&pause_data()));
+        }
+        assert!(demo.pause.ready());
+        let s = demo.pause.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        let icons = s
+            .draw([1920.0, 1080.0])
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+            .count();
+        assert!(icons >= 3, "значки кнопок паузы: {icons}");
+    }
+
     fn pause_data() -> PauseData {
         PauseData {
             screen: "Pause",

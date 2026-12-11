@@ -1,0 +1,77 @@
+// Главное меню демо «Лес и мастерская» (Дм.5). Заменяет общее ui/menu.rui только для
+// этого проекта. Кнопки и данные те же:
+//   start_game()    — новая игра с первого уровня
+//   continue_game() — вернуться в начатую игру или загрузить сохранение
+//   game.name, game.can_continue — имя игры и «есть что продолжить»
+// Вид: тёмный лес на весь экран, слева колонка с названием и кнопками со значками.
+
+head {
+    theme("themes/base")
+    styles("styles/menu")
+}
+
+screen Main {
+    Rect().size(100%, 100%).class(backdrop)
+
+    Column(align: stretch) {
+        Text("\(game.name)").class(game_title)
+        Text("Демо-платформер ReyVec").class(tagline)
+        Button(tr("menu.continue"), icon: "play") { continue_game() }
+            .class(menu_button, main)
+            .visible(game.can_continue)
+        Button(tr("menu.new_game"), icon: "sparkles") { start_game() }.class(menu_button)
+        Button(tr("menu.settings"), icon: "settings") { open(Settings) }.class(menu_button)
+        Button(tr("menu.quit"), icon: "log-out") { quit() }.class(menu_button, quiet)
+    }
+    .class(menu_column)
+    .anchor(left)
+
+    Text("ReyVec").class(corner).anchor(bottom_right, margin: 24)
+}.layer(menu)
+
+screen Settings {
+    Rect().size(100%, 100%).class(backdrop)
+
+    Column(align: stretch) {
+        Text(tr("settings.title")).class(window_title)
+        Button(tr("settings.language", name: settings.lang), icon: "languages") { next_lang() }
+            .class(menu_button)
+        Button(tr("settings.theme", name: settings.theme), icon: "palette") { next_theme() }
+            .class(menu_button)
+        Row(align: center) {
+            Text(tr("settings.volume", n: settings.audio.volume * 100))
+            Spacer()
+            Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)
+        }.class(setting_row)
+        Row(align: center) {
+            Text(tr("settings.sfx", n: settings.audio.sfx * 100))
+            Spacer()
+            Slider($settings.audio.sfx, from: 0, to: 1, step: 0.05).width(200)
+        }.class(setting_row)
+        Row(align: center) {
+            Text(tr("settings.music_volume", n: settings.audio.music_volume * 100))
+            Spacer()
+            Slider($settings.audio.music_volume, from: 0, to: 1, step: 0.05).width(200)
+        }.class(setting_row)
+        Row(align: center) {
+            Text(tr("settings.voice", n: settings.audio.voice * 100))
+            Spacer()
+            Slider($settings.audio.voice, from: 0, to: 1, step: 0.05).width(200)
+        }.class(setting_row)
+        Row(align: center) {
+            Text(tr("settings.ui_scale", n: settings.ui.scale * 100))
+            Spacer()
+            Slider($settings.ui.scale, from: 0.75, to: 1.5, step: 0.05).width(200)
+        }.class(setting_row)
+        Row(align: center) {
+            Text(tr("settings.music"))
+            Spacer()
+            Toggle($settings.audio.music)
+        }.class(setting_row)
+        Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
+    }
+    .class(window)
+    .width(620)
+    .anchor(center)
+    .enter(right, 0.3)
+}.layer(menu)
