@@ -434,6 +434,14 @@ pub struct NodeDesc {
     /// появляется здесь (на нижнем краю прямоугольника). Сигнал `Reached`.
     #[serde(default)]
     pub checkpoint: Option<CheckpointDesc>,
+    /// Ключ (Дм.4): герой подбирает касанием (предмет прячется), запертая дверь
+    /// (`door` с `needs_key: true`) открывается, когда герой с ключом её коснётся.
+    #[serde(default)]
+    pub key: bool,
+    /// Падающая платформа (Дм.4): герой встал на её твёрдое — через `after` секунд она
+    /// дрожит и падает, через `back` секунд после падения появляется снова на месте.
+    #[serde(default)]
+    pub crumble: Option<CrumbleDesc>,
     /// Выход на другой уровень (Пр.2): герой коснулся прямоугольника `size` — игра
     /// открывает уровень `to` (путь от папки проекта), герой появляется у предмета
     /// `point` того уровня.
@@ -632,6 +640,9 @@ pub struct DoorDesc {
     pub by: P,
     pub time: f64,
     pub open: bool,
+    /// Заперта (Дм.4): открывается, только когда герой с ключом её коснётся (ключ
+    /// тратится). Провода открывают и запертую.
+    pub needs_key: bool,
 }
 
 impl Default for DoorDesc {
@@ -640,6 +651,25 @@ impl Default for DoorDesc {
             by: (0.0, 0.5),
             time: 0.6,
             open: false,
+            needs_key: false,
+        }
+    }
+}
+
+/// Падающая платформа (Дм.4): сколько секунд дрожит под героем до падения (`after`) и
+/// через сколько секунд после падения появляется снова (`back`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CrumbleDesc {
+    pub after: f64,
+    pub back: f64,
+}
+
+impl Default for CrumbleDesc {
+    fn default() -> Self {
+        Self {
+            after: 0.5,
+            back: 3.0,
         }
     }
 }
@@ -1426,6 +1456,8 @@ impl NodeDesc {
             wires: Vec::new(),
             path: None,
             checkpoint: None,
+            key: false,
+            crumble: None,
             exit: None,
             sound: None,
             start: false,
@@ -1527,6 +1559,31 @@ impl NodeDesc {
                     d.time
                 ));
             }
+        }
+        if let Some(c) = self.crumble {
+            if !(c.after.is_finite() && (0.0..=60.0).contains(&c.after)) {
+                return Err(format!(
+                    "crumble: after {} — нужно от 0 до 60 секунд",
+                    c.after
+                ));
+            }
+            if !(c.back.is_finite() && (0.1..=600.0).contains(&c.back)) {
+                return Err(format!(
+                    "crumble: back {} — нужно от 0,1 до 600 секунд",
+                    c.back
+                ));
+            }
+            if self.solids.is_empty()
+                && !self.shapes.iter().any(|s| {
+                    let (solid, oneway) = s.solid_flags();
+                    solid || oneway
+                })
+            {
+                return Err("crumble: у падающей платформы нет твёрдого (solids)".into());
+            }
+        }
+        if self.key && self.door.is_some() {
+            return Err("key и door — у разных предметов".into());
         }
         if let Some(t) = self.timer
             && !(t.every.is_finite() && (0.05..=3600.0).contains(&t.every))

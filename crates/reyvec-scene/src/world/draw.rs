@@ -212,6 +212,7 @@ pub(super) fn collect(
                 invulnerable: p.health.invulnerable > 0.0,
                 size: [p.tuning.size[0] as f32, p.tuning.size[1] as f32],
                 god: p.god,
+                keys: p.keys,
             }),
         targets: targets
             .iter()

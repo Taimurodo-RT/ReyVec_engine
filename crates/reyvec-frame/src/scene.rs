@@ -396,6 +396,8 @@ pub struct PlayerView {
     pub size: [f32; 2],
     /// Бессмертие из консоли разработчика.
     pub god: bool,
+    /// Ключи в руках (Дм.4).
+    pub keys: u32,
 }
 
 fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {

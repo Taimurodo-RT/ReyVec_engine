@@ -39,6 +39,7 @@ use crate::assets::{self, MorphTrack};
 mod phys;
 
 mod debug;
+mod details;
 mod draw;
 mod earth;
 pub use earth::ShapeMail;
@@ -283,6 +284,8 @@ impl SceneWorld {
             wires: Vec::new(),
             path: None,
             checkpoint: None,
+            key: false,
+            crumble: None,
             exit: None,
             sound: None,
             start: false,
@@ -340,7 +343,13 @@ impl SceneWorld {
                 (gather_solids, sheet_solids).chain(),
                 talk_by_key,
                 (play, sheet_pushes).chain(),
-                (hazards, shots::fly_shots).chain(),
+                (
+                    hazards,
+                    shots::fly_shots,
+                    details::keys_and_locks,
+                    details::crumble,
+                )
+                    .chain(),
                 signals,
                 earth::earth_step,
                 physics_step,

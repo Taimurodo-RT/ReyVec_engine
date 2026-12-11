@@ -1,0 +1,203 @@
+//! Детали уровней платформера (Дм.4): ключи и запертые двери, падающие платформы.
+//!
+//! - `key: true` — [`KeyItem`]: герой касается, предмет прячется (метка `Hidden`), у героя
+//!   на ключ больше (`Player::keys`, в сохранении — у героя).
+//! - `door: (needs_key: true)` — [`Lock`]: закрытая дверь открывается, когда герой с
+//!   ключом коснётся её прямоугольника (с запасом [`LOCK_REACH`]); ключ тратится. Провод
+//!   `Open` открывает и запертую.
+//! - `crumble: (after, back)` — [`Crumble`]: герой встал на твёрдое предмета — платформа
+//!   дрожит `after` секунд, падает (твёрдой, пока видна: стоящего везёт вниз), через
+//!   [`FALL_TIME`] прячется и через `back` секунд встаёт на место.
+
+use super::*;
+use crate::CrumbleDesc;
+
+/// Насколько дальше прямоугольника двери герой «касается» замка.
+pub(super) const LOCK_REACH: f64 = 0.06;
+/// Сколько секунд падающая платформа видна в падении.
+pub(super) const FALL_TIME: f64 = 0.8;
+/// Ускорение падения платформы, м/с².
+const FALL_G: f64 = 9.0;
+/// Размах и частота дрожи перед падением.
+const SHAKE: f64 = 0.012;
+const SHAKE_RATE: f64 = 70.0;
+
+/// Ключ, который герой подбирает касанием: прямоугольник касания в координатах предмета.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct KeyItem {
+    pub(super) center: [f64; 2],
+    pub(super) half: [f64; 2],
+}
+
+/// Замок двери: открыть может только герой с ключом.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Lock {
+    pub(super) center: [f64; 2],
+    pub(super) half: [f64; 2],
+}
+
+/// Что сейчас с падающей платформой.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum CrumbleState {
+    /// Стоит, ждёт героя.
+    Still,
+    /// Дрожит: сколько секунд уже.
+    Shaking(f64),
+    /// Падает: сколько секунд, скорость вниз, на сколько опустилась.
+    Falling { t: f64, vy: f64, dy: f64 },
+    /// Пропала: сколько секунд уже.
+    Gone(f64),
+}
+
+/// Падающая платформа.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Crumble {
+    pub(super) after: f64,
+    pub(super) back: f64,
+    /// Место из файла.
+    pub(super) base: [f64; 2],
+    pub(super) state: CrumbleState,
+}
+
+impl Crumble {
+    pub(super) fn new(d: CrumbleDesc, base: [f64; 2]) -> Self {
+        Self {
+            after: d.after,
+            back: d.back,
+            base,
+            state: CrumbleState::Still,
+        }
+    }
+}
+
+type Keys<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static KeyItem, &'static GlobalPlacement),
+    (Without<Hidden>, Without<Player>),
+>;
+type Locks<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Lock,
+        &'static mut signals::Door,
+        &'static GlobalPlacement,
+    ),
+    Without<Player>,
+>;
+
+/// Ключи подбираются, запертые двери открываются ключом.
+pub(super) fn keys_and_locks(
+    mut commands: Commands,
+    mut events: ResMut<Events>,
+    mut players: Query<&mut Player>,
+    keys: Keys,
+    mut locks: Locks,
+) {
+    let step = events.step;
+    for (e, k, g) in &keys {
+        if g.hidden {
+            continue;
+        }
+        let area = props::area_in(g, k.center, k.half);
+        if let Some(mut p) = players
+            .iter_mut()
+            .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
+        {
+            p.keys += 1;
+            commands.entity(e).insert((Hidden, Dynamic));
+            let c = area.center();
+            events.list.push_back((
+                step,
+                GameEvent::Pickup {
+                    at: [c[0] as f32, c[1] as f32],
+                },
+            ));
+        }
+    }
+    for (l, mut door, g) in &mut locks {
+        if door.want || g.hidden {
+            continue;
+        }
+        let half = [l.half[0] + LOCK_REACH, l.half[1] + LOCK_REACH];
+        let area = props::area_in(g, l.center, half);
+        if let Some(mut p) = players
+            .iter_mut()
+            .find(|p| p.keys > 0 && p.body.bounds(&p.tuning).overlaps(&area))
+        {
+            p.keys -= 1;
+            door.want = true;
+            let c = area.center();
+            events.list.push_back((
+                step,
+                GameEvent::Cue {
+                    at: [c[0] as f32, c[1] as f32],
+                    cue: crate::Cue::Metal,
+                    power: 0.6,
+                    dir: 0.0,
+                    sound: true,
+                    burst: false,
+                },
+            ));
+        }
+    }
+}
+
+/// Шаг падающих платформ.
+pub(super) fn crumble(
+    mut commands: Commands,
+    players: Query<&Player>,
+    solids: Query<(Entity, Option<&ChildOf>), With<Solid>>,
+    mut items: Query<(Entity, &mut Crumble, &mut Placement, Has<Hidden>), Without<Player>>,
+    combat: Res<Combat>,
+) {
+    if items.is_empty() || combat.hit_stop > 0.0 {
+        return;
+    }
+    let dt = crate::STEP.as_secs_f64();
+    // На чьём твёрдом стоят герои: предмет-хозяин опоры.
+    let grounds: Vec<u64> = players.iter().filter_map(|p| p.body.ground()).collect();
+    let stood: Vec<Entity> = solids
+        .iter()
+        .filter(|(e, _)| grounds.contains(&e.to_bits()))
+        .map(|(e, parent)| parent.map_or(e, |p| p.parent()))
+        .collect();
+    for (e, mut c, mut place, hidden) in &mut items {
+        let c = &mut *c;
+        c.state = match c.state {
+            // Спрятанная на месте (сохранение, сделанное, пока её не было) — ждёт `back`.
+            CrumbleState::Still if hidden => CrumbleState::Gone(0.0),
+            CrumbleState::Still if stood.contains(&e) => CrumbleState::Shaking(0.0),
+            CrumbleState::Still => CrumbleState::Still,
+            CrumbleState::Shaking(t) if t + dt >= c.after => CrumbleState::Falling {
+                t: 0.0,
+                vy: 0.0,
+                dy: 0.0,
+            },
+            CrumbleState::Shaking(t) => CrumbleState::Shaking(t + dt),
+            CrumbleState::Falling { t, .. } if t + dt >= FALL_TIME => {
+                commands.entity(e).insert((Hidden, Dynamic));
+                CrumbleState::Gone(0.0)
+            }
+            CrumbleState::Falling { t, vy, dy } => {
+                let vy = vy + FALL_G * dt;
+                CrumbleState::Falling {
+                    t: t + dt,
+                    vy,
+                    dy: dy + vy * dt,
+                }
+            }
+            CrumbleState::Gone(t) if t + dt >= c.back => {
+                commands.entity(e).remove::<Hidden>();
+                CrumbleState::Still
+            }
+            CrumbleState::Gone(t) => CrumbleState::Gone(t + dt),
+        };
+        place.at = match c.state {
+            CrumbleState::Shaking(t) => [c.base[0] + (t * SHAKE_RATE).sin() * SHAKE, c.base[1]],
+            CrumbleState::Falling { dy, .. } => [c.base[0], c.base[1] - dy],
+            _ => c.base,
+        };
+    }
+}
