@@ -773,6 +773,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// СВ.1: значения в скобках блоков правятся мышью — связь ползунка с данными,
+    /// подсказка поля ввода, имя значка, значение полоски из данных.
+    #[test]
+    fn block_values_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let set = |bot: &mut Bot, block: &str, field: &str, now: &str, typed: &str| {
+            bot.click("Добавить блок");
+            bot.pick(block);
+            let w = bot
+                .widgets
+                .iter()
+                .find(|w| w.role == Role::TextInput && w.label == field)
+                .unwrap_or_else(|| panic!("нет поля «{field}» у «{block}»"))
+                .clone();
+            assert_eq!(w.value, now, "{block}: {field}");
+            bot.click_at(w.rect.center());
+            bot.type_text(typed);
+        };
+        set(
+            &mut bot,
+            "Ползунок",
+            "Связь с данными",
+            "settings.audio.volume",
+            "settings.audio.music_volume",
+        );
+        assert!(
+            read().contains("Slider($settings.audio.music_volume, from: 0, to: 1"),
+            "{}",
+            read()
+        );
+        set(&mut bot, "Поле ввода", "Подсказка поля", "", "Как зовут?");
+        assert!(
+            read().contains("TextField($settings.player.name, max: 16, hint: \"Как зовут?\")"),
+            "{}",
+            read()
+        );
+        set(&mut bot, "Значок", "Имя значка", "star", "sword");
+        assert!(read().contains("Icon(\"sword\")"), "{}", read());
+        set(
+            &mut bot,
+            "Полоска",
+            "Значение полоски из данных",
+            "0.6",
+            "game.hero.hp / 5",
+        );
+        assert!(read().contains("Bar(game.hero.hp / 5)"), "{}", read());
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
     /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
     #[test]

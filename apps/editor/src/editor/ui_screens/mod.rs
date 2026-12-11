@@ -52,6 +52,7 @@ use crate::editor::ui::{paint_eye, paint_lock};
 use text::RuiText;
 
 pub(crate) mod actions;
+mod args_card;
 mod canvas;
 #[cfg(test)]
 mod coverage;
@@ -249,6 +250,9 @@ enum Edit {
     StateRemove(&'static str, &'static str),
     /// Именованное значение в скобках блока (`icon: "play"` у кнопки); `None` — убрать.
     Arg(&'static str, Option<String>),
+    /// Первое значение без имени в скобках блока: связь `$путь`, имя значка, значение
+    /// полоски (СВ.1).
+    First(String),
 }
 
 /// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
@@ -352,6 +356,8 @@ struct Open {
     typing: Option<(Vec<usize>, String)>,
     /// Поле «Значок» кнопки, пока его набирают (раунд 9).
     typing_icon: Option<(Vec<usize>, String)>,
+    /// Поле значения в скобках блока, пока его набирают (СВ.1).
+    typing_arg: args_card::Typing,
     /// Текст файла экрана, каким его прочитали в последний раз.
     src: String,
     /// Что не вышло с последней правкой.
