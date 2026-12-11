@@ -16,6 +16,7 @@
 //   game.hero.hurt     — герой только что ранен и пока неуязвим (true или false)
 //   game.hero.dead     — герой повержен (Дм.5)
 //   game.level.name, game.level.coins, game.level.done — уровень (Дм.5)
+//   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
 //                        game.targets.0.hp и .hp_max — здоровье первой; где она на
@@ -116,5 +117,29 @@ layer Hud {
         .class(end_card)
         .anchor(center)
         .enter(bottom, 0.35)
+    }
+
+    // Титры (Дм.5): после «Дальше» на последнем уровне игра ставит game.finished,
+    // мир стоит, пока не нажмут «В меню».
+    if game.finished {
+        Rect().size(100%, 100%).class(credits_backdrop).enter(fade, 0.8)
+        Column(align: center) {
+            Text("Лес и мастерская").class(credits_title)
+            Text("Демо-платформер на движке ReyVec").class(credits_line)
+            Rect().height(28)
+            Text("Идея и руководство").class(credits_role)
+            Text("Роман").class(credits_name)
+            Rect().height(12)
+            Text("Движок, уровни и экраны").class(credits_role)
+            Text("Роман и Claude").class(credits_name)
+            Rect().height(12)
+            Text("Шрифт Inter · значки Lucide и Phosphor").class(credits_line)
+            Rect().height(36)
+            Text("Спасибо за игру!").class(credits_thanks)
+            Rect().height(20)
+            Button("В меню", icon: "house") { main_menu() }.id(credits_menu)
+        }
+        .anchor(center)
+        .enter(bottom, 1.2)
     }
 }
