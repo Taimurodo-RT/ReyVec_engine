@@ -3063,6 +3063,12 @@ fn demo_enemies_live_in_their_levels() {
                 }
             }
         }
+        // Уровень — между стенами «земли» (Дм.6б: уровни длинные).
+        let ground = file.nodes.iter().find(|n| n.name == "земля").unwrap();
+        let wall = |pick: fn(f64, f64) -> f64, from: f64| {
+            ground.solids.iter().map(|s| s.at.0).fold(from, pick) as f32
+        };
+        let (lo, hi) = (wall(f64::min, 0.0), wall(f64::max, 0.0));
         let mut lib = library();
         let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
         let start: Vec<[f32; 2]> = {
@@ -3078,7 +3084,7 @@ fn demo_enemies_live_in_their_levels() {
             assert!(snap.scripts.errors.is_empty(), "{name}: {:?}", snap.scripts);
             for (i, e) in snap.targets.iter().enumerate() {
                 assert!(
-                    e.at[0].abs() < 4.9 && e.at[1] > -0.8 && e.at[1] < 2.6,
+                    e.at[0] > lo + 0.1 && e.at[0] < hi - 0.1 && e.at[1] > -1.1 && e.at[1] < 2.6,
                     "{name}: враг {i} ушёл из уровня: {:?}",
                     e.at
                 );
@@ -3122,7 +3128,16 @@ fn key_opens_the_locked_door() {
         let mut keys_seen = 0;
         for _ in 0..100 {
             t = steps(&mut w, t, 1);
-            keys_seen = keys_seen.max(w.snapshot().player.unwrap().keys);
+            let snap = w.snapshot();
+            keys_seen = keys_seen.max(snap.player.unwrap().keys);
+            // Ключ — не монета: счёт монет его не видит.
+            assert!(
+                !snap
+                    .events
+                    .iter()
+                    .any(|(_, e)| matches!(e, GameEvent::Pickup { .. })),
+                "ключ посчитан монетой"
+            );
         }
         let p = w.snapshot().player.unwrap();
         (w, p, keys_seen)
@@ -3209,10 +3224,10 @@ fn demo_spikes_go_up_and_down_by_the_clock() {
     let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
     let spikes = w.find("шипы").unwrap();
     let hero = w.find("герой").unwrap();
+    let at = file.nodes.iter().find(|n| n.name == "шипы").unwrap().at;
     // Враги кузни тоже ранят: здесь их нет.
-    for name in ["летун", "стрелок на левой полке", "жук мастерской"]
-    {
-        let e = w.find(name).unwrap();
+    for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+        let e = w.find(&n.name).unwrap();
         w.world_mut().despawn(e);
     }
     let mut t = steps(&mut w, 0, 1);
@@ -3225,7 +3240,7 @@ fn demo_spikes_go_up_and_down_by_the_clock() {
         w.world_mut()
             .get_mut::<crate::world::Player>(hero)
             .unwrap()
-            .body = reyvec_game::Body::new([-1.8, -0.64]);
+            .body = reyvec_game::Body::new([at.0, -0.64]);
         t = steps(&mut w, t, 1);
         let d = *w.world_mut().get::<crate::world::Door>(spikes).unwrap();
         wants.insert(d.want);
@@ -3276,5 +3291,156 @@ fn demo_story_reads_clean_and_talkers_stand_in_levels() {
             file.nodes.iter().any(|n| n.talk.as_deref() == Some(talk)),
             "{level}: нет разговора {talk}"
         );
+    }
+}
+
+/// Дм.6б: длинные уровни демо проходимы обычным прыжком (двойной не нужен): от места
+/// героя по полкам можно дойти до каждого выхода, флажка, ключа и собеседника, а каждая
+/// монета висит не выше двойного прыжка над полкой, куда можно дойти. Двери в пути
+/// считаются открытыми (решётку открывает ключ), гнилые доски — на месте, ездящие
+/// платформы — в каждой точке своего пути; по колючкам не ходят. Враги не учитываются.
+#[test]
+fn demo_levels_can_be_walked_through() {
+    use reyvec_game::nav::{Agent, NavMap};
+    use reyvec_game::{Aabb, Collider};
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let dir = root.join("scenes");
+    for name in [
+        "les-1.rscene",
+        "les-2.rscene",
+        "masterskaya-1.rscene",
+        "masterskaya-2.rscene",
+    ] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        let hero = file.nodes.iter().find(|n| n.name == "герой").unwrap();
+        let tuning = hero.player.as_ref().unwrap().tuning();
+        let agent = Agent::of(&tuning);
+        let mut solids = Vec::new();
+        let mut put = |at: [f64; 2], size: (f64, f64)| {
+            solids.push(Collider::solid(Aabb::around(
+                at,
+                [size.0 * 0.5, size.1 * 0.5],
+            )));
+        };
+        for n in file.nodes.iter().filter(|n| n.door.is_none()) {
+            let rects: Vec<((f64, f64), (f64, f64))> = n
+                .solids
+                .iter()
+                .map(|s| (s.at, s.size))
+                .chain(n.shapes.iter().filter_map(|s| match s {
+                    ShapeDesc::Rect {
+                        at,
+                        size,
+                        solid: true,
+                        ..
+                    } => Some((*at, *size)),
+                    _ => None,
+                }))
+                .collect();
+            // Ездящая платформа — во всех точках пути: вбок через 0,2, вверх — так, чтобы
+            // герой помещался между соседними точками (иначе полки закрывают друг друга).
+            let mut offsets = vec![(0.0, 0.0)];
+            if let Some(path) = &n.path {
+                offsets.clear();
+                for pair in path.points.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let k = ((b.0 - a.0).abs() / 0.2)
+                        .ceil()
+                        .max(((b.1 - a.1).abs() / 0.34).floor())
+                        .max(1.0) as usize;
+                    for i in 0..=k {
+                        let t = i as f64 / k as f64;
+                        offsets.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+                    }
+                }
+            }
+            for (at, size) in &rects {
+                for o in &offsets {
+                    put([n.at.0 + at.0 + o.0, n.at.1 + at.1 + o.1], *size);
+                }
+            }
+        }
+        let map = NavMap::build(&solids, &agent);
+        let hw = agent.half[0];
+        // Колючки (`damage`): полки под ними — не для ходьбы.
+        let mut spiky: Vec<Aabb> = Vec::new();
+        for n in file.nodes.iter().filter(|n| n.door.is_none()) {
+            if !n.props.contains_key("damage") {
+                continue;
+            }
+            for s in &n.shapes {
+                let points: Vec<(f64, f64)> = match s {
+                    ShapeDesc::Polygon { points, at, .. } => {
+                        points.iter().map(|p| (p.0 + at.0, p.1 + at.1)).collect()
+                    }
+                    ShapeDesc::Rect { at, size, .. } => vec![
+                        (at.0 - size.0 * 0.5, at.1 - size.1 * 0.5),
+                        (at.0 + size.0 * 0.5, at.1 + size.1 * 0.5),
+                    ],
+                    _ => Vec::new(),
+                };
+                for p in points {
+                    let at = [n.at.0 + p.0, n.at.1 + p.1];
+                    spiky.push(Aabb { min: at, max: at });
+                }
+            }
+        }
+        let bad = |l: &reyvec_game::nav::Ledge| {
+            spiky.iter().any(|a| {
+                a.min[0] > l.x0 - hw
+                    && a.min[0] < l.x1 + hw
+                    && a.min[1] > l.y - 0.1
+                    && a.min[1] < l.y + 0.2
+            })
+        };
+        let feet = |n: &NodeDesc, up: f64| [n.at.0, n.at.1 - up];
+        let from = map
+            .ledge_under(feet(hero, agent.half[1]), 0.05, hw)
+            .unwrap_or_else(|| panic!("{name}: герой не на полке"));
+        // Куда можно дойти, не наступая на колючки.
+        let mut open = vec![false; map.ledges.len()];
+        let mut todo = vec![from];
+        open[from] = true;
+        while let Some(i) = todo.pop() {
+            for l in &map.links[i] {
+                let j = l.to();
+                if !open[j] && !bad(&map.ledges[j]) {
+                    open[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+        // `side` — насколько вбок от полки (монета над ямой берётся в прыжке).
+        let reach = |at: [f64; 2], depth: f64, side: f64| {
+            map.ledges.iter().enumerate().any(|(i, l)| {
+                open[i]
+                    && at[0] >= l.x0 - hw - side
+                    && at[0] <= l.x1 + hw + side
+                    && l.y <= at[1] + 1e-3
+                    && at[1] - l.y <= depth
+            })
+        };
+        let mut goals = 0;
+        for n in &file.nodes {
+            let (at, depth, side, what) = if n.exit.is_some() || n.checkpoint.is_some() {
+                (feet(n, 0.3), 0.05, 0.0, "выход или флажок")
+            } else if n.key || n.talk.is_some() {
+                (feet(n, 0.0), tuning.jump * 0.8, 0.0, "ключ или собеседник")
+            } else if n.name.starts_with("монета") {
+                let side = agent.reach(0.0).unwrap() * 0.5;
+                (feet(n, 0.0), tuning.jump * 1.6, side, "монета")
+            } else {
+                continue;
+            };
+            goals += 1;
+            assert!(
+                reach(at, depth, side),
+                "{name}: не дойти до «{}» ({what}) у {:?}",
+                n.name,
+                n.at
+            );
+        }
+        assert!(goals >= 10, "{name}: целей {goals}");
     }
 }
