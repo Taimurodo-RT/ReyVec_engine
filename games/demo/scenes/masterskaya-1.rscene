@@ -1,7 +1,8 @@
-// Мастерская 1: механизмы (Дм.1, заготовка). Здесь будут шипы по таймеру, ездящие платформы, ключ и дверь.
+// Мастерская 1: механизмы (Дм.6б). Лифт, стрелки на полках, ключ наверху, решётка перед выходом.
 // Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
 // Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
 // Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
+// Уровень длинный (Дм.6б): камера идёт за героем. Монеты не возвращаются; флажки сохраняют игру.
 (
     format: "reyvec-scene",
     version: 1,
@@ -12,7 +13,9 @@
     music: "sounds/masterskaya.ogg",
     lights: [
         Point(at: (-2.0, 0.6), color: "#ffb060", power: 1.4, reach: 3.0, size: 0.05),
-        Point(at: (2.5, 0.6), color: "#ffb060", power: 1.2, reach: 3.0, size: 0.05),
+        Point(at: (6.0, 0.6), color: "#ffb060", power: 1.2, reach: 3.0, size: 0.05),
+        Point(at: (14.0, 0.8), color: "#ffb060", power: 1.3, reach: 3.0, size: 0.05),
+        Point(at: (22.0, 0.6), color: "#ffb060", power: 1.2, reach: 3.0, size: 0.05),
     ],
     nodes: [
         (
@@ -22,33 +25,6 @@
             shadow: true,
             player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5,
                 sprite: "../geroy/geroy.rsprite"),
-        ),
-        (
-            name: "земля",
-            solids: [
-                (at: (0.0, -0.88), size: (10.2, 0.2)),
-                (at: (-5.0, 0.8), size: (0.2, 3.6)),
-                (at: (5.0, 0.8), size: (0.2, 3.6)),
-                (at: (-1.0, -0.4), size: (1.2, 0.1)),
-                (at: (1.5, -0.1), size: (1.0, 0.1)),
-            ],
-            shapes: [
-                Rect(at: (0.0, -0.88), size: (10.2, 0.2), color: "#4a4650"),
-                Rect(at: (-5.0, 0.8), size: (0.2, 3.6), color: "#4a4650"),
-                Rect(at: (5.0, 0.8), size: (0.2, 3.6), color: "#4a4650"),
-                Rect(at: (-1.0, -0.4), size: (1.2, 0.1), color: "#4a4650"),
-                Rect(at: (1.5, -0.1), size: (1.0, 0.1), color: "#4a4650"),
-            ],
-        ),
-        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» вернёт сюда.
-        (
-            name: "флажок",
-            at: (0.3, -0.48),
-            checkpoint: (size: (0.3, 0.6)),
-            shapes: [
-                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
-                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
-            ],
         ),
         (
             name: "лестница из леса",
@@ -62,7 +38,7 @@
         ),
         (
             name: "дверь в кузню",
-            at: (4.5, -0.48),
+            at: (28.5, -0.48),
             exit: (to: "scenes/masterskaya-2.rscene", point: "вход в кузню", size: (0.3, 0.6), finish: true),
             shapes: [
                 Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a6a40"),
@@ -70,10 +46,94 @@
             ],
             lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
         ),
+        (
+            name: "земля",
+            solids: [
+                (at: (-1.2, -1.08), size: (7.6, 0.6)),
+                (at: (6.6, -1.08), size: (6.8, 0.6)),
+                (at: (20.8, -1.08), size: (16.4, 0.6)),
+                (at: (2.9, -1.23), size: (0.6, 0.3)),
+                (at: (11.3, -1.23), size: (2.6, 0.3)),
+                (at: (-5.0, 0.6), size: (0.2, 4.0)),
+                (at: (29.0, 0.6), size: (0.2, 4.0)),
+                (at: (-1.0, -0.45), size: (1.2, 0.1)),
+                (at: (1.5, -0.15), size: (1.0, 0.1)),
+                (at: (6.4, -0.45), size: (0.8, 0.1)),
+                (at: (15.1, 0.27), size: (1.2, 0.1)),
+                (at: (13.0, -0.45), size: (0.6, 0.1)),
+                (at: (19.4, -0.45), size: (0.8, 0.1)),
+                (at: (20.7, -0.15), size: (0.8, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (-1.2, -1.08), size: (7.6, 0.6), color: "#4a4650"),
+                Rect(at: (6.6, -1.08), size: (6.8, 0.6), color: "#4a4650"),
+                Rect(at: (20.8, -1.08), size: (16.4, 0.6), color: "#4a4650"),
+                Rect(at: (2.9, -1.23), size: (0.6, 0.3), color: "#4a4650"),
+                Rect(at: (11.3, -1.23), size: (2.6, 0.3), color: "#4a4650"),
+                Rect(at: (-5.0, 0.6), size: (0.2, 4.0), color: "#4a4650"),
+                Rect(at: (29.0, 0.6), size: (0.2, 4.0), color: "#4a4650"),
+                Rect(at: (-1.0, -0.45), size: (1.2, 0.1), color: "#4a4650"),
+                Rect(at: (1.5, -0.15), size: (1.0, 0.1), color: "#4a4650"),
+                Rect(at: (6.4, -0.45), size: (0.8, 0.1), color: "#4a4650"),
+                Rect(at: (15.1, 0.27), size: (1.2, 0.1), color: "#4a4650"),
+                Rect(at: (13.0, -0.45), size: (0.6, 0.1), color: "#4a4650"),
+                Rect(at: (19.4, -0.45), size: (0.8, 0.1), color: "#4a4650"),
+                Rect(at: (20.7, -0.15), size: (0.8, 0.1), color: "#4a4650"),
+            ],
+        ),
+        // Колючки на дне ямы: ранят и отбрасывают, из ямы можно выпрыгнуть.
+        (
+            name: "колючки 1",
+            at: (2.9, -1.04),
+            depth: -1,
+            props: { "damage": 1 },
+            shapes: [
+                Polygon(points: [(-0.3, -0.04), (-0.25, 0.05), (-0.2, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.2, -0.04), (-0.15, 0.05), (-0.1, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.1, -0.04), (-0.05, 0.05), (0.0, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.0, -0.04), (0.05, 0.05), (0.1, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.1, -0.04), (0.15, 0.05), (0.2, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.2, -0.04), (0.25, 0.05), (0.3, -0.04)], color: "#b8b8c4"),
+            ],
+        ),
+        (
+            name: "колючки 2",
+            at: (11.3, -1.04),
+            depth: -1,
+            props: { "damage": 1 },
+            shapes: [
+                Polygon(points: [(-1.3, -0.04), (-1.25, 0.05), (-1.2, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-1.2, -0.04), (-1.15, 0.05), (-1.1, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-1.1, -0.04), (-1.05, 0.05), (-1.0, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-1.0, -0.04), (-0.95, 0.05), (-0.9, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.9, -0.04), (-0.85, 0.05), (-0.8, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.8, -0.04), (-0.75, 0.05), (-0.7, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.7, -0.04), (-0.65, 0.05), (-0.6, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.6, -0.04), (-0.55, 0.05), (-0.5, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.5, -0.04), (-0.45, 0.05), (-0.4, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.4, -0.04), (-0.35, 0.05), (-0.3, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.3, -0.04), (-0.25, 0.05), (-0.2, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.2, -0.04), (-0.15, 0.05), (-0.1, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(-0.1, -0.04), (-0.05, 0.05), (0.0, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.0, -0.04), (0.05, 0.05), (0.1, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.1, -0.04), (0.15, 0.05), (0.2, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.2, -0.04), (0.25, 0.05), (0.3, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.3, -0.04), (0.35, 0.05), (0.4, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.4, -0.04), (0.45, 0.05), (0.5, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.5, -0.04), (0.55, 0.05), (0.6, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.6, -0.04), (0.65, 0.05), (0.7, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.7, -0.04), (0.75, 0.05), (0.8, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.8, -0.04), (0.85, 0.05), (0.9, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(0.9, -0.04), (0.95, 0.05), (1.0, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(1.0, -0.04), (1.05, 0.05), (1.1, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(1.1, -0.04), (1.15, 0.05), (1.2, -0.04)], color: "#b8b8c4"),
+                Polygon(points: [(1.2, -0.04), (1.25, 0.05), (1.3, -0.04)], color: "#b8b8c4"),
+            ],
+        ),
         // Стрелок (Дм.3): стоит, поворачивается к герою и стреляет искрами.
         (
             name: "стрелок на полке",
-            at: (1.6, 0.06),
+            at: (1.6, 0.02),
             depth: 2,
             shadow: true,
             dummy: (size: (0.18, 0.22), hp: 2, respawn: 60.0, contact: 1),
@@ -84,10 +144,13 @@
                 Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
             ],
         ),
+        (name: "монета 1", at: (-1.4, -0.2), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 2", at: (-0.6, -0.2), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 3", at: (2.9, -0.4), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Охотник (Дм.3): увидел героя — идёт к нему по платформам, потерял — домой.
         (
             name: "охотник мастерской",
-            at: (-2.6, -0.65),
+            at: (5.0, -0.65),
             depth: 2,
             shadow: true,
             dummy: (size: (0.16, 0.24), hp: 3, respawn: 60.0, contact: 1),
@@ -97,10 +160,40 @@
                 Rect(at: (0.03, 0.06), size: (0.06, 0.03), color: "#ffcf6a"),
             ],
         ),
+        (name: "монета 4", at: (6.4, -0.2), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» и гибель вернут сюда.
+        (
+            name: "флажок",
+            at: (8.0, -0.48),
+            checkpoint: (size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
+                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
+            ],
+        ),
+        // Тележка (9.11): ездит над ямой туда-обратно, на концах ждёт.
+        (
+            name: "тележка",
+            at: (10.4, -0.73),
+            path: (points: [(0.0, 0.0), (1.8, 0.0)], speed: 0.55, wait: 0.8),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.06), corner: 0.01, color: "#7a6a58", solid: true)],
+        ),
+        (name: "монета 5", at: (10.5, -0.4), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 6", at: (11.35, -0.4), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 7", at: (12.2, -0.4), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        // Лифт (9.11): ездит вверх и вниз сам. Наверху полка с ключом.
+        (
+            name: "лифт",
+            at: (14.0, -0.81),
+            path: (points: [(0.0, 0.0), (0.0, 1.1)], speed: 0.5, wait: 1.2),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.06), corner: 0.01, color: "#7a6048", solid: true)],
+        ),
+        (name: "монета 8", at: (14.0, 0.0), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 9", at: (15.4, 0.52), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Ключ (Дм.4) на высокой полке: без него решётку перед выходом не открыть.
         (
             name: "ключ",
-            at: (1.8, 0.05),
+            at: (15.4, 0.40),
             depth: 2,
             key: true,
             shapes: [
@@ -110,10 +203,50 @@
             ],
             lights: [Point(at: (0.0, 0.0), color: "#ffe08a", power: 0.5, reach: 0.5, size: 0.02)],
         ),
+        (
+            name: "стрелок у башни",
+            at: (17.6, -0.66),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.18, 0.22), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-strelok.luau", params: {"see": 2.0})],
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.18, 0.18), corner: 0.03, color: "#5e5a66"),
+                Rect(at: (0.07, 0.05), size: (0.08, 0.05), color: "#3a3640"),
+                Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
+            ],
+        ),
+        (name: "монета 10", at: (20.7, 0.1), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук у решётки",
+            at: (23.0, -0.7),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#6a5a48"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» и гибель вернут сюда.
+        (
+            name: "флажок 2",
+            at: (24.4, -0.48),
+            checkpoint: (size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
+                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
+            ],
+        ),
+        (name: "монета 11", at: (25.6, -0.45), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Запертая решётка (Дм.4): открывается, когда герой с ключом её коснётся.
         (
             name: "решётка",
-            at: (3.8, 0.22),
+            at: (26.6, 0.22),
             depth: 1,
             door: (by: (0.0, 1.9), time: 0.8, needs_key: true),
             shapes: [
