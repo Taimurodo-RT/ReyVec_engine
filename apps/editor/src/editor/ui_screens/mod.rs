@@ -734,7 +734,7 @@ mod tests {
     }
 
     /// Ctrl+щелчок по пути в head (Роман, раунд 9): есть файл — открывается текстом,
-    /// нет — создаётся по этому пути вместе с папкой.
+    /// нет — создаётся по этому пути вместе с папкой, с окончанием `.ruit` или `.ruis`.
     #[test]
     fn head_path_opens_or_creates_the_file() {
         let dir = std::env::temp_dir().join(format!("reyvec-ui-head-{}", std::process::id()));
@@ -744,22 +744,29 @@ mod tests {
         let path = ui_dir.join("main.rui");
         std::fs::write(
             &path,
-            "head { styles(\"styles/hud\") theme(\"themes/forest\") }\nscreen Main { }\n",
+            "head { styles(\"styles/hud\") styles(\"styles/new\") theme(\"themes/forest\") }\nscreen Main { }\n",
         )
         .unwrap();
         let mut s = UiScreens::default();
         s.sync(Some(&dir));
         s.text = text::RuiText::open(&path).ok();
-        s.follow_head_file("styles/hud");
+        s.follow_head_file("styles/hud", false);
         assert_eq!(s.text.as_ref().unwrap().path, ui_dir.join("styles/hud.rui"));
         s.text = text::RuiText::open(&path).ok();
-        s.follow_head_file("themes/forest");
-        let made = ui_dir.join("themes/forest.rui");
+        s.follow_head_file("themes/forest", true);
+        // Новая тема — `.ruit`, новые стили — `.ruis` (Роман 2026-12-11).
+        let made = ui_dir.join("themes/forest.ruit");
         assert_eq!(s.text.as_ref().unwrap().path, made);
         assert!(
             std::fs::read_to_string(&made)
                 .unwrap()
                 .contains("theme Forest")
+        );
+        s.text = text::RuiText::open(&path).ok();
+        s.follow_head_file("styles/new", false);
+        assert_eq!(
+            s.text.as_ref().unwrap().path,
+            ui_dir.join("styles/new.ruis")
         );
         assert!(
             UiScreen::load(&ui_dir, "main.rui").is_ok(),

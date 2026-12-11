@@ -52,8 +52,8 @@ impl UiScreens {
                     text_rect.min.y = used.bottom().max(text_rect.min.y);
                 }
                 t.draw(ui, text_rect);
-                if let Some(path) = t.follow.take() {
-                    self.follow_head_file(&path);
+                if let Some((path, theme)) = t.follow.take() {
+                    self.follow_head_file(&path, theme);
                 }
             }
             None => {
@@ -130,7 +130,7 @@ impl UiScreens {
 
     /// Ctrl+щелчок по пути в `head` (раунд 9): открыть файл темы или стилей текстом, а
     /// если его нет — создать по этому пути (с папками) и открыть.
-    pub(super) fn follow_head_file(&mut self, path: &str) {
+    pub(super) fn follow_head_file(&mut self, path: &str, theme: bool) {
         let Some(dir) = self
             .text
             .as_ref()
@@ -144,7 +144,7 @@ impl UiScreens {
                 o.note = Some(m);
             }
         };
-        let Some(file) = reyvec_ui::head_file(&dir, path) else {
+        let Some(file) = text::head_target(&dir, path, theme) else {
             return note(
                 self,
                 format!("«{path}» — с полки движка, своего файла у неё нет"),

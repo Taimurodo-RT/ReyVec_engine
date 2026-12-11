@@ -346,10 +346,10 @@ fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool)
 }
 
 /// Окончания файлов, на которые ссылаются сцены, модели и таблицы.
-const LINKED: [&str; 26] = [
-    "svg", "png", "jpg", "jpeg", "ron", "luau", "rui", "ogg", "wav", "mp3", "ttf", "otf", "clay",
-    "rscene", "rlevel", "rspace", "rshape", "rpart", "ranim", "rtable", "rvars", "rchar", "rdlg",
-    "rquest", "rplace", "rlang",
+const LINKED: [&str; 28] = [
+    "svg", "png", "jpg", "jpeg", "ron", "luau", "rui", "ruit", "ruis", "ogg", "wav", "mp3", "ttf",
+    "otf", "clay", "rscene", "rlevel", "rspace", "rshape", "rpart", "ranim", "rtable", "rvars",
+    "rchar", "rdlg", "rquest", "rplace", "rlang",
 ];
 
 /// Строка в кавычках — точно путь к файлу: с известным окончанием (`x.svg`, `a/b.ron`)
@@ -1215,15 +1215,21 @@ pub(crate) enum NewKind {
     Scene3D,
     Shape,
     Script,
+    /// Тема экранов `.ruit`: переменные `var(имя)`.
+    Theme,
+    /// Файл стилей экранов `.ruis`.
+    Styles,
 }
 
 impl NewKind {
-    pub(crate) const ALL: [NewKind; 5] = [
+    pub(crate) const ALL: [NewKind; 7] = [
         NewKind::Folder,
         NewKind::Scene2D,
         NewKind::Scene3D,
         NewKind::Shape,
         NewKind::Script,
+        NewKind::Theme,
+        NewKind::Styles,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -1233,6 +1239,8 @@ impl NewKind {
             NewKind::Scene3D => "Сцена 3D",
             NewKind::Shape => "Модель",
             NewKind::Script => "Скрипт",
+            NewKind::Theme => "Тема",
+            NewKind::Styles => "Стили",
         }
     }
 
@@ -1243,6 +1251,8 @@ impl NewKind {
             NewKind::Scene3D => "новая сцена 3D.rspace",
             NewKind::Shape => "новая модель.rshape",
             NewKind::Script => "новый скрипт.luau",
+            NewKind::Theme => "новая тема.ruit",
+            NewKind::Styles => "новые стили.ruis",
         }
     }
 
@@ -1263,9 +1273,18 @@ impl NewKind {
             NewKind::Scene3D => Some(NEW_SPACE),
             NewKind::Shape => Some(NEW_SHAPE),
             NewKind::Script => Some(NEW_SCRIPT),
+            NewKind::Theme => Some(NEW_THEME),
+            NewKind::Styles => Some(NEW_STYLES),
         }
     }
 }
+
+/// Новая тема экранов: два цвета, которые читают как `var(accent)`, `var(text)`.
+pub(crate) const NEW_THEME: &str = "// Тема: переменные, которые стили и экраны читают как var(имя).\n\ntheme Main {\n    accent = #F5A54A\n    text   = #E8ECF2\n}\n";
+
+/// Новый файл стилей экранов: только подсказка.
+pub(crate) const NEW_STYLES: &str =
+    "// Стили: style имя { .модификатор(…) } — блок с .class(имя) берёт их.\n";
 
 /// Новая сцена 3D: пол, лампа и куб.
 const NEW_SPACE: &str = r#"// Новая сцена 3D. Её можно править в редакторе («Ассеты» → двойной щелчок) или здесь.
