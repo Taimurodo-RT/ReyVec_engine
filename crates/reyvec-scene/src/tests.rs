@@ -2726,6 +2726,9 @@ fn sprite_hero_shows_the_move_of_his_body() {
     let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
     let mut lib = library();
     let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    // Лесник заговаривает сам, когда герой подходит (Дм.6), — разговор держит героя.
+    let talk = w.find("у: лесник").unwrap();
+    w.world_mut().despawn(talk);
     let mut t = steps(&mut w, 0, 60);
     let shown = |w: &mut SceneWorld| w.hero_move().expect("герой из листов").0;
     assert_eq!(shown(&mut w), "стоит");
