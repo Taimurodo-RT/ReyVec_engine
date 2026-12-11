@@ -2726,6 +2726,9 @@ fn sprite_hero_shows_the_move_of_his_body() {
     let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
     let mut lib = library();
     let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    // Лесник заговаривает сам, когда герой подходит (Дм.6), — разговор держит героя.
+    let talk = w.find("у: лесник").unwrap();
+    w.world_mut().despawn(talk);
     let mut t = steps(&mut w, 0, 60);
     let shown = |w: &mut SceneWorld| w.hero_move().expect("герой из листов").0;
     assert_eq!(shown(&mut w), "стоит");
@@ -3207,7 +3210,8 @@ fn demo_spikes_go_up_and_down_by_the_clock() {
     let spikes = w.find("шипы").unwrap();
     let hero = w.find("герой").unwrap();
     // Враги кузни тоже ранят: здесь их нет.
-    for name in ["летун", "стрелок у выхода", "жук мастерской"] {
+    for name in ["летун", "стрелок на левой полке", "жук мастерской"]
+    {
         let e = w.find(name).unwrap();
         w.world_mut().despawn(e);
     }
@@ -3245,4 +3249,32 @@ fn demo_spikes_go_up_and_down_by_the_clock() {
     assert_eq!(wants.len(), 2, "часы переключали шипы");
     assert!(hurt_up >= 2, "выдвинутые ранят: {hurt_up}");
     assert_eq!(hurt_down, 0, "спрятанные не ранят");
+}
+
+/// Дм.6: сюжет демо — лесник в начале, старый мастер в конце — читается без ошибок и
+/// предупреждений, разговоры стоят у предметов уровней.
+#[test]
+fn demo_story_reads_clean_and_talkers_stand_in_levels() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let (story, problems) = reyvec_story::Story::load_dir(&root.join("story"));
+    let shown: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "{shown:#?}");
+    for id in ["lesnik.vstrecha", "master.proshchanie"] {
+        assert!(story.dialogs.contains_key(id), "нет диалога {id}");
+    }
+    for id in ["geroy", "lesnik", "master"] {
+        assert!(story.characters.contains_key(id), "нет персонажа {id}");
+    }
+    let dir = root.join("scenes");
+    for (level, talk) in [
+        ("les-1.rscene", "lesnik.vstrecha"),
+        ("masterskaya-2.rscene", "master.proshchanie"),
+    ] {
+        let text = std::fs::read_to_string(dir.join(level)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        assert!(
+            file.nodes.iter().any(|n| n.talk.as_deref() == Some(talk)),
+            "{level}: нет разговора {talk}"
+        );
+    }
 }

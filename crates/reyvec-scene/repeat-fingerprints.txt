@@ -2,7 +2,7 @@
 # Отпечаток — мир без сюжета. Сверку делает тест fingerprints_match_reference (CI только
 # предупреждает); если мир поменялся нарочно, он печатает новые строки.
 linux first-room.rscene 863f3d82b5ef6c44
-linux logic-room.rscene b3ba7cb4697af502
+linux logic-room.rscene 6b84405527de5da1
 linux physics-polygon.rscene 2d30a4a474e2ae5d
 linux physics-stress.rscene 50bbd1a06023d65f
 linux scripts-stress.rscene 17d8b0aef32dc448
