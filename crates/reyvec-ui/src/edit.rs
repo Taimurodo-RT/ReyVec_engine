@@ -452,9 +452,19 @@ fn arg_parts(src: &str, args: Range<usize>) -> Result<Vec<Range<usize>>, String>
 /// Значения в скобках блока: имя (у `from: 0`) или `None` (у первого `$settings.x`) и
 /// текст значения. Нет скобок или блока — пусто.
 pub fn block_args(src: &str, line: u32, column: u32) -> Vec<(Option<String>, String)> {
-    let Some(args) = block_at(src, line, column).and_then(|b| b.args) else {
-        return Vec::new();
-    };
+    match block_at(src, line, column).and_then(|b| b.args) {
+        Some(args) => named_parts(src, args),
+        None => Vec::new(),
+    }
+}
+
+/// Значения через запятую (то, что внутри скобок модификатора или блока): имя или `None`
+/// и текст значения.
+pub fn split_args(text: &str) -> Vec<(Option<String>, String)> {
+    named_parts(text, 0..text.len())
+}
+
+fn named_parts(src: &str, args: Range<usize>) -> Vec<(Option<String>, String)> {
     let Ok(parts) = arg_parts(src, args) else {
         return Vec::new();
     };
