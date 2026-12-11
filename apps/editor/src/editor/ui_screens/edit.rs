@@ -105,6 +105,8 @@ pub(super) fn edit_label(edit: &Edit) -> String {
         Edit::Actions(_) => "действия кнопки".into(),
         Edit::StateSet(state, name, _) => format!("«{name}» в .{state}"),
         Edit::StateRemove(state, name) => format!("без «{name}» в .{state}"),
+        Edit::Arg(name, Some(_)) => format!("«{name}» в скобках"),
+        Edit::Arg(name, None) => format!("без «{name}» в скобках"),
     }
 }
 

@@ -549,12 +549,57 @@ impl UiScreens {
                         } else if !r.has_focus() {
                             open.typing = None;
                         }
+                    } else if el.type_name == "Button" && button_icon(el).is_some() && !has_text(el)
+                    {
+                        ui.label(RichText::new("только значок").small().color(MUTED));
                     } else {
                         ui.label(
                             RichText::new("ключ языка или данные игры — правится в файле")
                                 .small()
                                 .color(MUTED),
                         );
+                    }
+                });
+            }
+            // Значок кнопки (раунд 9): `Button("Играть", icon: "play")`, без надписи —
+            // `Button(icon: "settings")`. У кнопки со своими блоками в { } значок — блоком.
+            let short = block.as_ref().is_some_and(|b| b.args.is_some()) || el.children.is_empty();
+            if !table && el.type_name == "Button" && short {
+                let now = button_icon(el).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Значок");
+                    if open.typing_icon.as_ref().is_some_and(|(p, _)| *p != path) {
+                        open.typing_icon = None;
+                    }
+                    let (_, name) = open
+                        .typing_icon
+                        .get_or_insert_with(|| (path.clone(), now.clone()));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(name)
+                            .hint_text("play, ph:gear…")
+                            .desired_width(150.0),
+                    );
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Значок кнопки")
+                    });
+                    if r.lost_focus() {
+                        let (_, t) = open.typing_icon.take().unwrap_or_default();
+                        let t = t.trim().to_owned();
+                        if t != now && !t.is_empty() {
+                            card.edits
+                                .push((Edit::Arg("icon", Some(format!("\"{t}\""))), true));
+                        }
+                    } else if !r.has_focus() {
+                        open.typing_icon = None;
+                    }
+                    if !now.is_empty()
+                        && has_text(el)
+                        && ui
+                            .small_button("×")
+                            .on_hover_text("Убрать значок, оставить надпись")
+                            .clicked()
+                    {
+                        card.edits.push((Edit::Arg("icon", None), true));
                     }
                 });
             }
@@ -1346,6 +1391,21 @@ impl UiScreens {
             }
         }
     }
+}
+
+/// Имя значка кнопки `Button(…, icon: "…")`: первый значок внутри неё.
+fn button_icon(el: &Element) -> Option<String> {
+    el.children.iter().find_map(|c| match &c.kind {
+        Kind::Icon(spec) => Some(spec.name.clone()),
+        _ => button_icon(c),
+    })
+}
+
+/// Есть ли внутри кнопки надпись.
+fn has_text(el: &Element) -> bool {
+    el.children
+        .iter()
+        .any(|c| matches!(c.kind, Kind::Text(_)) || has_text(c))
 }
 
 #[cfg(test)]
