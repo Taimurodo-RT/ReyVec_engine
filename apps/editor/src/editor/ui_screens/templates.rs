@@ -469,7 +469,11 @@ mod tests {
         let field = bot
             .widgets
             .iter()
-            .find(|w| w.role == egui::accesskit::Role::TextInput && w.value.is_empty())
+            .find(|w| {
+                w.role == egui::accesskit::Role::TextInput
+                    && w.value.is_empty()
+                    && w.label.is_empty()
+            })
             .expect("поле имени куска")
             .clone();
         bot.click_at(field.rect.center());
@@ -514,7 +518,11 @@ mod tests {
         let field = bot
             .widgets
             .iter()
-            .find(|w| w.role == egui::accesskit::Role::TextInput && w.value.is_empty())
+            .find(|w| {
+                w.role == egui::accesskit::Role::TextInput
+                    && w.value.is_empty()
+                    && w.label.is_empty()
+            })
             .expect("поле новой папки")
             .clone();
         bot.click_at(field.rect.center());

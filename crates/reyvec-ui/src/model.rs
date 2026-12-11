@@ -903,6 +903,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "press",
     "toggle",
     "choose",
+    "slide",
     "focusable",
     "hover",
     "pressed",

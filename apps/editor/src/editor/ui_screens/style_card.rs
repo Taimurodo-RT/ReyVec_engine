@@ -653,6 +653,27 @@ impl UiScreens {
             let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
             let found = super::sample::find(&src);
             card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
+            // Поведение (СВ.2): что блок делает сам. У холста его нет.
+            if !path.is_empty() {
+                let mods: Vec<(String, String)> = b
+                    .mods
+                    .iter()
+                    .filter(|m| !m.inner)
+                    .map(|m| {
+                        let a = m.args.clone().map(|r| src[r].to_owned());
+                        (m.name.clone(), a.unwrap_or_default())
+                    })
+                    .collect();
+                card.behaviour_section(
+                    ui,
+                    &mut open.typing_arg,
+                    &path,
+                    &b.kind,
+                    &mods,
+                    el.id.as_deref(),
+                    &found,
+                );
+            }
         }
 
         // Раскладка.

@@ -1,0 +1,419 @@
+//! Поведение блока мышью (СВ.2): что блок делает сам — нажимается, переключает да/нет,
+//! выбирает значение, тянется как ползунок, раскрывает, берёт фокус; тащится,
+//! принимает брошенное, идёт за точкой мира.
+
+use super::args_card::{Typing, arg, num_arg, quoted, typed, unquoted};
+use super::sample::{Found, Sort};
+use super::style_card::Card;
+use super::*;
+
+/// Что блок делает: модификатор, подпись, подсказка, значения по умолчанию.
+const DOES: [(&str, &str, &str); 7] = [
+    ("", "Ничего", "Просто блок: не нажимается и не берёт фокус"),
+    (
+        "press",
+        "Нажимается",
+        "Как кнопка: действия — в фигурных скобках блока (вкладка «Логика»)",
+    ),
+    (
+        "toggle",
+        "Переключает да/нет",
+        "Щелчок меняет да на нет в данных игры",
+    ),
+    (
+        "choose",
+        "Выбирает значение",
+        "Щелчок ставит значение в данные игры: пункт из группы",
+    ),
+    (
+        "slide",
+        "Тянется, как ползунок",
+        "Мышью, стрелками и стиком меняет число в данных игры",
+    ),
+    (
+        "expand",
+        "Раскрывает",
+        "Заголовок: щелчок открывает и закрывает тело (тело — «В игре: виден, когда…»)",
+    ),
+    (
+        "focusable",
+        "Берёт фокус",
+        "Только фокус с клавиатуры и геймпада, без нажатия",
+    ),
+];
+
+/// За стеной: слово `behind:` и подпись.
+const BEHIND: [(&str, &str); 3] = [
+    ("hide", "пропадает"),
+    ("dim", "бледнеет"),
+    ("show", "виден"),
+];
+
+/// Первый путь данных этого вида, который экран читает, или запасной.
+fn path_like(found: &Found, want: Sort, spare: &str) -> String {
+    found
+        .values
+        .iter()
+        .find(|(_, s)| *s == want)
+        .map_or_else(|| spare.to_owned(), |(p, _)| p.clone())
+}
+
+/// Значение для файла: число, да/нет, путь данных и `tr(…)` — как есть, иначе строка.
+fn value_text(t: &str) -> String {
+    let plain = t.parse::<f64>().is_ok()
+        || t == "true"
+        || t == "false"
+        || t.starts_with('"')
+        || t.starts_with("tr(")
+        || reyvec_ui::data::is_path(t)
+        || (t.contains('.') && !t.contains(' '));
+    if plain { t.to_owned() } else { quoted(t) }
+}
+
+impl Card<'_> {
+    /// Раздел «Поведение». `mods` — свои модификаторы блока (без состояний) и текст в их
+    /// скобках; `id` — имя блока (нужно, чтобы бросали в него для скрипта).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn behaviour_section(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        kind: &str,
+        mods: &[(String, String)],
+        id: Option<&str>,
+        found: &Found,
+    ) {
+        let get = |name: &str| {
+            mods.iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, a)| a.as_str())
+        };
+        let control = matches!(kind, "Slider" | "Toggle" | "TextField");
+        Card::section(ui, "Поведение", |ui| {
+            if !control {
+                let now = DOES
+                    .iter()
+                    .position(|(m, _, _)| !m.is_empty() && get(m).is_some())
+                    .unwrap_or(0);
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Что делает");
+                    egui::ComboBox::from_id_salt("ui-behaviour")
+                        .selected_text(DOES[now].1)
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for (i, (m, label, hint)) in DOES.iter().enumerate() {
+                                if ui
+                                    .selectable_label(i == now, *label)
+                                    .on_hover_text(*hint)
+                                    .clicked()
+                                    && i != now
+                                {
+                                    if now > 0 {
+                                        self.edits.push((Edit::Remove(DOES[now].0), true));
+                                    }
+                                    let args = match *m {
+                                        "" => continue,
+                                        "toggle" => format!(
+                                            "${}",
+                                            path_like(found, Sort::Flag, "game.ui.on")
+                                        ),
+                                        "choose" => "$settings.choice, \"a\"".to_owned(),
+                                        "slide" => format!(
+                                            "${}, from: 0, to: 1",
+                                            path_like(found, Sort::Number, "settings.value")
+                                        ),
+                                        "expand" => "$game.ui.open".to_owned(),
+                                        _ => String::new(),
+                                    };
+                                    self.edits.push((Edit::Set(m, args), true));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(DOES[now].2);
+                });
+                let name = DOES[now].0;
+                if matches!(name, "toggle" | "choose" | "slide" | "expand")
+                    && let Some(text) = get(name)
+                {
+                    self.bound_rows(ui, typing, path, name, text, found);
+                }
+            }
+            // Перетаскивание (И.8в).
+            let drag = get("drag");
+            ui.horizontal(|ui| {
+                Card::label(ui, "Мышью");
+                let mut on = drag.is_some();
+                if ui
+                    .checkbox(&mut on, "тащится")
+                    .on_hover_text("Блок берут мышью и бросают на место, которое принимает")
+                    .changed()
+                {
+                    self.edits.push((
+                        if on {
+                            Edit::Set("drag", "1".into())
+                        } else {
+                            Edit::Remove("drag")
+                        },
+                        true,
+                    ));
+                }
+                if let Some(now) = drag
+                    && let Some(t) = typed(
+                        ui,
+                        typing,
+                        path,
+                        "drag",
+                        now,
+                        "item.index",
+                        "Что несут",
+                        130.0,
+                    )
+                    && !t.is_empty()
+                {
+                    self.edits.push((Edit::Set("drag", value_text(&t)), true));
+                }
+            });
+            let drop = get("drop");
+            ui.horizontal(|ui| {
+                Card::label(ui, "");
+                let mut on = drop.is_some();
+                let r = ui.add_enabled(
+                    id.is_some() || on,
+                    egui::Checkbox::new(&mut on, "принимает брошенное"),
+                );
+                let r = if id.is_some() {
+                    r.on_hover_text(
+                        "Сюда бросают то, что тащится; что делать — скрипт экрана, ui.on_drop",
+                    )
+                } else {
+                    r.on_disabled_hover_text("Сначала дайте блоку имя: дерево → Переименовать")
+                };
+                if r.changed() {
+                    self.edits.push((
+                        if on {
+                            Edit::Set("drop", String::new())
+                        } else {
+                            Edit::Remove("drop")
+                        },
+                        true,
+                    ));
+                }
+                if let Some(text) = drop {
+                    let args = reyvec_ui::edit::split_args(text);
+                    let f = arg(&args, None).unwrap_or_default().to_owned();
+                    if let Some(t) = typed(
+                        ui,
+                        typing,
+                        path,
+                        "drop",
+                        &f,
+                        "своя функция",
+                        "Функция брошенного",
+                        110.0,
+                    ) {
+                        let value = args.get(1).map_or("0", |(_, v)| v.as_str());
+                        self.edits.push((
+                            Edit::Set(
+                                "drop",
+                                if t.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("{t}, {value}")
+                                },
+                            ),
+                            true,
+                        ));
+                    }
+                }
+            });
+            // За точкой мира (И.9): плашка над врагом, пузырь над говорящим.
+            let follow = get("follow");
+            ui.horizontal(|ui| {
+                Card::label(ui, "Над точкой");
+                let args = follow.map(reyvec_ui::edit::split_args).unwrap_or_default();
+                let now = arg(&args, None).unwrap_or_default().to_owned();
+                if let Some(t) = typed(
+                    ui,
+                    typing,
+                    path,
+                    "follow",
+                    &now,
+                    "game.boss, story.say",
+                    "Точка мира",
+                    150.0,
+                ) {
+                    let behind = arg(&args, Some("behind"));
+                    self.edits.push((
+                        if t.is_empty() {
+                            Edit::Remove("follow")
+                        } else {
+                            Edit::Set(
+                                "follow",
+                                match behind {
+                                    Some(b) => format!("{t}, behind: {b}"),
+                                    None => t,
+                                },
+                            )
+                        },
+                        true,
+                    ));
+                }
+                if follow.is_some() {
+                    let behind = arg(&args, Some("behind")).unwrap_or("hide");
+                    egui::ComboBox::from_id_salt("ui-follow-behind")
+                        .selected_text(
+                            BEHIND
+                                .iter()
+                                .find(|(w, _)| *w == behind)
+                                .map_or(behind, |(_, l)| l),
+                        )
+                        .width(90.0)
+                        .show_ui(ui, |ui| {
+                            for (w, l) in BEHIND {
+                                if ui
+                                    .selectable_label(w == behind, l)
+                                    .on_hover_text("Что с блоком, когда точка за стеной")
+                                    .clicked()
+                                    && w != behind
+                                {
+                                    self.edits.push((
+                                        Edit::Set(
+                                            "follow",
+                                            if w == "hide" {
+                                                now.clone()
+                                            } else {
+                                                format!("{now}, behind: {w}")
+                                            },
+                                        ),
+                                        true,
+                                    ));
+                                }
+                            }
+                        });
+                }
+            });
+        });
+    }
+
+    /// Связь поведения: путь данных и, у выбора, значение; у «тянется» — пределы.
+    fn bound_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        name: &'static str,
+        text: &str,
+        found: &Found,
+    ) {
+        let args = reyvec_ui::edit::split_args(text);
+        let bind = arg(&args, None)
+            .map(|v| v.trim_start_matches('$').to_owned())
+            .unwrap_or_default();
+        let rest: Vec<String> = args
+            .iter()
+            .skip(1)
+            .map(|(k, v)| match k {
+                Some(k) => format!("{k}: {v}"),
+                None => v.clone(),
+            })
+            .collect();
+        let join = |first: String, rest: &[String]| {
+            std::iter::once(first)
+                .chain(rest.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let want = match name {
+            "slide" => Sort::Number,
+            "choose" => Sort::Text,
+            _ => Sort::Flag,
+        };
+        ui.horizontal(|ui| {
+            Card::label(ui, "Данные");
+            if let Some(t) = typed(
+                ui,
+                typing,
+                path,
+                "beh_path",
+                &bind,
+                "game.ui.open",
+                "Данные поведения",
+                170.0,
+            ) {
+                let t = t.trim_start_matches('$').to_owned();
+                if reyvec_ui::data::is_path(&t) {
+                    self.edits
+                        .push((Edit::Set(name, join(format!("${t}"), &rest)), true));
+                }
+            }
+            let same: Vec<&str> = found
+                .values
+                .iter()
+                .filter(|(p, s)| *s == want && *p != bind)
+                .map(|(p, _)| p.as_str())
+                .collect();
+            if !same.is_empty() {
+                ui.menu_button("▾", |ui| {
+                    for p in same {
+                        if ui.button(p).clicked() {
+                            self.edits
+                                .push((Edit::Set(name, join(format!("${p}"), &rest)), true));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        match name {
+            "choose" => {
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Значение");
+                    let now = args.get(1).map(|(_, v)| unquoted(v)).unwrap_or_default();
+                    if let Some(t) = typed(
+                        ui,
+                        typing,
+                        path,
+                        "beh_value",
+                        &now,
+                        "easy",
+                        "Значение выбора",
+                        130.0,
+                    ) && !t.is_empty()
+                    {
+                        self.edits.push((
+                            Edit::Set(name, format!("${bind}, {}", value_text(&t))),
+                            true,
+                        ));
+                    }
+                });
+            }
+            "slide" => {
+                let mut nums = [
+                    num_arg(&args, "from").unwrap_or(0.0),
+                    num_arg(&args, "to").unwrap_or(1.0),
+                    num_arg(&args, "step").unwrap_or(0.0),
+                ];
+                for (i, label) in ["От", "До", "Шаг"].into_iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        Card::label(ui, label);
+                        let range = if i == 2 { 0.0..=1.0e5 } else { -1.0e6..=1.0e6 };
+                        if let Some((v, done)) = Card::number(ui, nums[i], range, "") {
+                            nums[i] = v;
+                            let num = reyvec_ui::edit::number;
+                            let mut text =
+                                format!("${bind}, from: {}, to: {}", num(nums[0]), num(nums[1]));
+                            if nums[2] > 0.0 {
+                                text.push_str(&format!(", step: {}", num(nums[2])));
+                            }
+                            self.edits.push((Edit::Set(name, text), done));
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}

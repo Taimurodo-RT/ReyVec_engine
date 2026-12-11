@@ -12,7 +12,7 @@ pub(super) type Typing = Option<(Vec<usize>, &'static str, String)>;
 /// Однострочное поле, которое записывается, когда из него ушли (Enter или щелчок мимо):
 /// тогда `Some(набранное)`, если оно другое.
 #[allow(clippy::too_many_arguments)]
-fn typed(
+pub(super) fn typed(
     ui: &mut Ui,
     typing: &mut Typing,
     path: &[usize],
@@ -56,7 +56,7 @@ fn typed(
 }
 
 /// Значение в скобках по имени (`from: 0`), без имени — первое.
-fn arg<'a>(args: &'a [(Option<String>, String)], name: Option<&str>) -> Option<&'a str> {
+pub(super) fn arg<'a>(args: &'a [(Option<String>, String)], name: Option<&str>) -> Option<&'a str> {
     match name {
         Some(n) => args
             .iter()
@@ -70,7 +70,7 @@ fn arg<'a>(args: &'a [(Option<String>, String)], name: Option<&str>) -> Option<&
 }
 
 /// Строка для файла: в кавычках, если это не ключ языка `tr(…)` и не уже строка.
-fn quoted(t: &str) -> String {
+pub(super) fn quoted(t: &str) -> String {
     if t.starts_with('"') || t.starts_with("tr(") {
         t.to_owned()
     } else {
@@ -79,7 +79,7 @@ fn quoted(t: &str) -> String {
 }
 
 /// Строка из файла без кавычек (для поля); ключ языка остаётся как есть.
-fn unquoted(t: &str) -> String {
+pub(super) fn unquoted(t: &str) -> String {
     t.strip_prefix('"')
         .and_then(|t| t.strip_suffix('"'))
         .map_or_else(
@@ -322,6 +322,6 @@ impl Card<'_> {
 }
 
 /// Число в скобках по имени.
-fn num_arg(args: &[(Option<String>, String)], name: &str) -> Option<f32> {
+pub(super) fn num_arg(args: &[(Option<String>, String)], name: &str) -> Option<f32> {
     arg(args, Some(name)).and_then(|v| v.parse().ok())
 }

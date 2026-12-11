@@ -835,6 +835,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// СВ.2: поведение блока мышью — плашка переключает да/нет в данных игры, тащится
+    /// и висит над точкой мира.
+    #[test]
+    fn block_behaviour_is_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-beh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Прямоугольник");
+        bot.click("Ничего");
+        bot.click("Переключает да/нет");
+        assert!(read().contains(".toggle($game.ui.on)"), "{}", read());
+        let field = |bot: &Bot, label: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.role == Role::TextInput && w.label == label)
+                .unwrap_or_else(|| panic!("нет поля «{label}»"))
+                .clone()
+        };
+        let w = field(&bot, "Данные поведения");
+        assert_eq!(w.value, "game.ui.on");
+        bot.click_at(w.rect.center());
+        bot.type_text("settings.audio.music");
+        assert!(
+            read().contains(".toggle($settings.audio.music)"),
+            "{}",
+            read()
+        );
+        bot.click("тащится");
+        assert!(read().contains(".drag(1)"), "{}", read());
+        let w = field(&bot, "Точка мира");
+        bot.click_at(w.rect.center());
+        bot.type_text("game.boss");
+        assert!(read().contains(".follow(game.boss)"), "{}", read());
+        bot.click("Переключает да/нет");
+        bot.click("Ничего");
+        assert!(!read().contains(".toggle("), "{}", read());
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
     /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
     #[test]
