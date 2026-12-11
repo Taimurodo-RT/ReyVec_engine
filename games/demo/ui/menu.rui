@@ -21,6 +21,7 @@ screen Main {
             .visible(game.can_continue)
         Button(tr("menu.new_game"), icon: "sparkles") { start_game() }.class(menu_button)
         Button(tr("menu.settings"), icon: "settings") { open(Settings) }.class(menu_button)
+        Button("Авторы", icon: "scroll-text") { open(Credits) }.class(menu_button)
         Button(tr("menu.quit"), icon: "log-out") { quit() }.class(menu_button, quiet)
     }
     .class(menu_column)
@@ -74,4 +75,24 @@ screen Settings {
     .width(620)
     .anchor(center)
     .enter(right, 0.3)
+}.layer(menu)
+
+// Авторы — те же титры, что после последнего уровня (games/demo/ui/hud.rui).
+screen Credits {
+    Rect().size(100%, 100%).class(backdrop)
+
+    Column(align: center) {
+        Text("Лес и мастерская").class(game_title)
+        Text("Демо-платформер на движке ReyVec").class(tagline)
+        Text("Идея и руководство").class(corner)
+        Text("Роман").class(window_title)
+        Text("Движок, уровни и экраны").class(corner)
+        Text("Роман и Claude").class(window_title)
+        Text("Шрифт Inter · значки Lucide и Phosphor").class(corner)
+        Rect().height(24)
+        Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
+    }
+    .anchor(center)
+    .spacing(10)
+    .enter(bottom, 0.4)
 }.layer(menu)

@@ -1083,8 +1083,8 @@ impl RuiDemo {
         self.talk = talk;
     }
 
-    /// Игра ждёт выбора игрока на экране героя (Дм.5): герой повержен или уровень
-    /// пройден, и экран это показывает. Тогда мышь и клавиши — кнопкам HUD.
+    /// Игра ждёт выбора игрока на экране героя (Дм.5): герой повержен, уровень
+    /// пройден или вся игра пройдена (титры), и экран это показывает. Тогда мышь и клавиши — кнопкам HUD.
     fn hud_waiting(&self) -> bool {
         // «В меню» открыло главное меню: оно выше, кнопки HUD под ним не нажимаются.
         if self.main_menu_shown() {
@@ -1100,7 +1100,7 @@ impl RuiDemo {
             return false;
         };
         let on = |path: &str| matches!(s.data().get(path), Some(Value::Name(v)) if v == "true");
-        on("game.hero.dead") || on("game.level.done")
+        on("game.hero.dead") || on("game.level.done") || on("game.finished")
     }
 
     /// Мышь и клавиши кнопкам экрана героя, пока игра ждёт выбора (Дм.5): щелчок,
@@ -3138,6 +3138,43 @@ mod tests {
         };
         demo.run_hud(&actions);
         assert_eq!(demo.take_requests(), vec![Request::NextLevel]);
+        // Игра пройдена (game.finished ставит игра после последнего «Дальше»): титры,
+        // «В меню» нажимается.
+        demo.set_level(LevelData::default());
+        demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+        demo.hud
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .set_flag("game.finished", true);
+        assert!(demo.hud_shows("game.finished"));
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        for _ in 0..3 {
+            screen.advance(1.0);
+        }
+        let draw = screen.draw([1920.0, 1080.0]);
+        let t = draw
+            .targets
+            .iter()
+            .find(|t| t.name == "credits_menu")
+            .expect("кнопка «В меню» на титрах");
+        let at = [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5];
+        assert!(screen.problem().is_none(), "{:?}", screen.problem());
+        assert!(demo.hud_waiting());
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        screen.pointer_move(at);
+        assert!(screen.pointer_down());
+        let UiEvent::Click { actions, .. } = screen.pointer_up().expect("нажатие");
+        demo.run_hud(&actions);
+        assert!(demo.main_menu_shown(), "титры → главное меню");
+        demo.toggle();
+        demo.hud
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .set_flag("game.finished", false);
         // Игра идёт — HUD снова не берёт мышь.
         demo.set_level(LevelData::default());
         demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
@@ -3153,7 +3190,7 @@ mod tests {
         demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
         demo.set_main_menu("Лес и мастерская");
         assert!(demo.demo.own_dir.is_some(), "меню — из games/demo/ui");
-        for screen in ["Main", "Settings"] {
+        for screen in ["Main", "Settings", "Credits"] {
             for _ in 0..3 {
                 demo.frame([1920.0, 1080.0], None, sound_now(), None);
             }
@@ -3167,9 +3204,12 @@ mod tests {
                 .iter()
                 .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
                 .count();
-            assert!(icons >= 3, "{screen}: значки кнопок, {icons}");
-            if screen == "Main" {
-                s.open("Settings");
+            let least = if screen == "Credits" { 1 } else { 3 };
+            assert!(icons >= least, "{screen}: значки кнопок, {icons}");
+            match screen {
+                "Main" => assert!(s.open("Settings")),
+                "Settings" => assert!(s.open("Credits")),
+                _ => {}
             }
         }
         // Пауза демо — тоже своя: окно со значками на кнопках.

@@ -128,3 +128,11 @@ style Button.quiet {
     .color(var(text))
     .border(#FFFFFF33, 1)
 }
+
+// Титры (Дм.5): ночное небо, крупное название, роли бледнее имён.
+style credits_backdrop { .background(gradient(#0B1A12F0, #020604FA)) }
+style credits_title { .font(64) .weight(bold) .color(var(coin)) }
+style credits_line  { .font(24) .color(var(muted)) }
+style credits_role  { .font(22) .color(var(muted)) }
+style credits_name  { .font(34) .color(var(text)) }
+style credits_thanks { .font(40) .weight(bold) .color(var(accent)) }
