@@ -2400,11 +2400,11 @@ mod tests {
             "{:?}",
             ed.text
         );
-        // «me.mo» — подсказка «move», Enter вставляет.
+        // «me.mo» — подсказки «move» и «move_y» (летун, Дм.3), Enter вставляет первую.
         frame(&ctx, &mut ed, &mut t, vec![Event::Text("me.mo".into())]);
         assert_eq!(
             ed.popup.as_ref().map(|p| p.items.clone()),
-            Some(vec!["move".to_owned()])
+            Some(vec!["move".to_owned(), "move_y".to_owned()])
         );
         frame(
             &ctx,
