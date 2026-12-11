@@ -249,13 +249,19 @@ fn chain(src: &str, mut at: usize, limit: usize) -> Vec<ModSource> {
     out
 }
 
-/// Последнее состояние `state` блока без своих скобок (`.hover { … }`, не `.nth(2) { … }`).
+/// Последнее состояние `state` блока: `hover` — `.hover { … }` без своих скобок,
+/// `when(narrow)` или `nth(3)` — с теми же значениями в скобках (СВ.4).
 fn state_of(src: &str, b: &BlockSource, state: &str) -> Option<StateSource> {
-    let m = b
-        .mods
-        .iter()
-        .rev()
-        .find(|m| m.name == state && m.inner && m.args.is_none())?;
+    let (name, want) = split_state(state);
+    let m = b.mods.iter().rev().find(|m| {
+        m.name == name
+            && m.inner
+            && match (&m.args, want) {
+                (None, None) => true,
+                (Some(r), Some(w)) => same_args(&src[r.clone()], w),
+                _ => false,
+            }
+    })?;
     let open = m.span.start + src[m.span.clone()].find('{')?;
     let inner = open + 1..m.span.end - 1;
     Some(StateSource {
@@ -265,7 +271,75 @@ fn state_of(src: &str, b: &BlockSource, state: &str) -> Option<StateSource> {
     })
 }
 
-/// Свои модификаторы блока в состоянии `state` (`.hover { .color(#FFF) }`): имя и текст в
+/// `when(narrow)` → (`when`, `Some("narrow")`), `hover` → (`hover`, `None`).
+fn split_state(state: &str) -> (&str, Option<&str>) {
+    match state.split_once('(') {
+        Some((n, rest)) => (n.trim(), Some(rest.strip_suffix(')').unwrap_or(rest))),
+        None => (state.trim(), None),
+    }
+}
+
+/// Значения в скобках одинаковы без учёта пробелов.
+fn same_args(a: &str, b: &str) -> bool {
+    let squash = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    squash(a) == squash(b)
+}
+
+/// Условия блока со своими скобками (СВ.4): `.when(narrow) { … }`, `.nth(3) { … }` —
+/// строками `when(narrow)`, `nth(3)`, по порядку.
+pub fn conditions(src: &str, line: u32, column: u32) -> Vec<String> {
+    let Some(b) = block_at(src, line, column) else {
+        return Vec::new();
+    };
+    b.mods
+        .iter()
+        .filter(|m| m.inner)
+        .filter_map(|m| Some(format!("{}({})", m.name, src[m.args.clone()?].trim())))
+        .collect()
+}
+
+/// Убирает состояние или условие `state` блока целиком, со всем, что внутри.
+pub fn remove_state(src: &str, line: u32, column: u32, state: &str) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let Some(st) = state_of(src, &b, state) else {
+        return Ok(src.to_owned());
+    };
+    let mut out = src.to_owned();
+    let ls = line_start(src, st.span.start);
+    let le = line_end(src, st.span.end);
+    let alone = src[ls..st.span.start].trim().is_empty() && src[st.span.end..le].trim().is_empty();
+    if alone && ls > 0 {
+        out.replace_range(ls - 1..le, "");
+    } else {
+        out.replace_range(st.span, "");
+    }
+    Ok(out)
+}
+
+/// Меняет условие в скобках: `when(narrow)` → `when(wide)`, внутри всё остаётся.
+pub fn rename_state(
+    src: &str,
+    line: u32,
+    column: u32,
+    state: &str,
+    new: &str,
+) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let st = state_of(src, &b, state).ok_or("такого условия у блока нет")?;
+    let (_, args) = split_state(new);
+    let args = args.ok_or("условие пишется в скобках: when(narrow)")?;
+    let m = b
+        .mods
+        .iter()
+        .find(|m| m.span == st.span)
+        .and_then(|m| m.args.clone())
+        .ok_or("у условия нет скобок")?;
+    let mut out = src.to_owned();
+    out.replace_range(m, args);
+    Ok(out)
+}
+
+/// Свои модификаторы блока в состоянии `state` (`.hover { .color(#FFFFFF) }`): имя и текст в
 /// скобках, по порядку. Пусто — состояния у блока нет.
 pub fn state_modifiers(src: &str, line: u32, column: u32, state: &str) -> Vec<(String, String)> {
     block_at(src, line, column)
@@ -1018,6 +1092,32 @@ mod tests {
         let three = set_first_arg(src, 4, 5, "\"sword\"").unwrap();
         assert!(three.contains("Icon(\"sword\")"), "{three}");
         assert_eq!(block_args(&three, 4, 5), [(None, "\"sword\"".to_owned())]);
+    }
+
+    #[test]
+    fn conditions_are_listed_set_renamed_and_removed() {
+        let src = "screen M {\n    Text(\"a\")\n        .when(narrow) { .opacity(0.5) }\n        .hover { .color(#FFFFFF) }\n}\n";
+        assert_eq!(conditions(src, 2, 5), ["when(narrow)"]);
+        assert_eq!(
+            state_modifiers(src, 2, 5, "when(narrow)"),
+            [("opacity".to_owned(), "0.5".to_owned())]
+        );
+        let one = set_state_modifier(src, 2, 5, "when( narrow )", "rotate", "4").unwrap();
+        assert!(
+            one.contains(".when(narrow) { .opacity(0.5) .rotate(4) }"),
+            "{one}"
+        );
+        let two = set_state_modifier(&one, 2, 5, "when(wide)", "scale", "2").unwrap();
+        assert!(two.contains(".when(wide) { .scale(2) }"), "{two}");
+        assert_eq!(conditions(&two, 2, 5), ["when(narrow)", "when(wide)"]);
+        let three = rename_state(&two, 2, 5, "when(wide)", "when(portrait)").unwrap();
+        assert!(three.contains(".when(portrait) { .scale(2) }"), "{three}");
+        let four = remove_state(&three, 2, 5, "when(narrow)").unwrap();
+        assert!(!four.contains("narrow"), "{four}");
+        assert!(four.contains(".hover { .color(#FFFFFF) }"), "{four}");
+        if let Err(e) = crate::UiScreen::parse(&four) {
+            panic!("{e:?}\n{four}");
+        }
     }
 
     #[test]

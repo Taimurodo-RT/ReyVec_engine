@@ -1394,13 +1394,14 @@ impl UiScreens {
                         if ui.checkbox(&mut v, label).on_hover_text(hint).changed() {
                             if v {
                                 card.edits
-                                    .push((Edit::StateSet(state, what, args.into()), true));
+                                    .push((Edit::StateSet(state.into(), what, args.into()), true));
                                 if look.transition <= 0.0 && !own.contains("transition") {
                                     card.edits
                                         .push((Edit::Set("transition", "0.15".into()), true));
                                 }
                             } else {
-                                card.edits.push((Edit::StateRemove(state, what), true));
+                                card.edits
+                                    .push((Edit::StateRemove(state.into(), what), true));
                             }
                         }
                     });

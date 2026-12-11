@@ -22,6 +22,12 @@ pub(super) fn edit_text(src: &str, edits: &[Edit], pos: reyvec_ui::Pos) -> Resul
             Edit::StateRemove(state, name) => {
                 reyvec_ui::edit::remove_state_modifier(&text, pos.line, pos.column, state, name)
             }
+            Edit::StateRename(old, new) => {
+                reyvec_ui::edit::rename_state(&text, pos.line, pos.column, old, new)
+            }
+            Edit::StateDrop(state) => {
+                reyvec_ui::edit::remove_state(&text, pos.line, pos.column, state)
+            }
             Edit::Arg(name, value) => {
                 reyvec_ui::edit::set_named_arg(&text, pos.line, pos.column, name, value.as_deref())
             }

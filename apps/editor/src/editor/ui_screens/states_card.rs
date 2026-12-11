@@ -39,6 +39,51 @@ const STATES: [(&str, &str, &str); 12] = [
     ("even", "Чётный", "2-й, 4-й… среди соседей"),
 ];
 
+/// Модификаторы условий со своими скобками.
+const COND_MODS: [&str; 2] = ["when", "nth"];
+
+/// Условия для «+ Условие»: что пишется, подпись, когда бывает.
+const CONDITIONS: [(&str, &str, &str); 8] = [
+    (
+        "when(narrow)",
+        "Узкое окно",
+        "Окно уже 3:2: телефон, окно сбоку",
+    ),
+    (
+        "when(wide)",
+        "Широкое окно",
+        "Окно шире 2:1: широкий монитор",
+    ),
+    ("when(portrait)", "Окно стоя", "Окно выше, чем шире"),
+    ("when(input: gamepad)", "Геймпад", "Игрок играет геймпадом"),
+    ("when(input: mouse)", "Мышь", "Игрок играет мышью"),
+    ("when(lang: en)", "Язык", "Выбран этот язык игры"),
+    (
+        "when(game.hero.hp < 2)",
+        "По данным игры",
+        "Условие на данные: здоровье, монеты, флажки",
+    ),
+    ("nth(3)", "Каждый N-й", "Каждый третий среди соседей"),
+];
+
+/// Условие словами для кнопки: `when(narrow)` → «узкое окно».
+fn cond_words(cond: &str) -> String {
+    let (name, inner) = cond.split_once('(').unwrap_or((cond, ""));
+    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
+    if name == "nth" {
+        return format!("каждый {inner}-й");
+    }
+    match inner {
+        "narrow" => "узкое окно".into(),
+        "wide" => "широкое окно".into(),
+        "portrait" => "окно стоя".into(),
+        "input: gamepad" => "геймпад".into(),
+        "input: mouse" => "мышь".into(),
+        "input: keyboard" => "клавиатура".into(),
+        _ => inner.to_owned(),
+    }
+}
+
 /// Значение модификатора в состоянии, если оно записано числом или цветом.
 fn color_in(args: &str) -> Option<Color> {
     let [r, g, b, a] = reyvec_ui::syntax::color_from_text(args.trim())?;
@@ -58,7 +103,7 @@ fn numbers_in(args: &str) -> Vec<f32> {
 
 /// Строки вкладки: что правят и куда пишут.
 struct Rows<'a> {
-    state: &'static str,
+    state: String,
     /// Свои модификаторы блока в этом состоянии: имя и текст в скобках.
     own: &'a [(String, String)],
     edits: Edits,
@@ -98,7 +143,8 @@ impl Rows<'_> {
             ))
             .clicked()
             {
-                self.edits.push((Edit::StateRemove(self.state, name), true));
+                self.edits
+                    .push((Edit::StateRemove(self.state.clone(), name), true));
             }
         } else {
             r.on_hover_text(format!("В .{} .{name} как обычно", self.state));
@@ -111,7 +157,7 @@ impl Rows<'_> {
             let now = self.args(name).and_then(color_in).or(base);
             if let Some(hex) = Card::color_button(ui, now) {
                 self.edits
-                    .push((Edit::StateSet(self.state, name, hex), false));
+                    .push((Edit::StateSet(self.state.clone(), name, hex), false));
             }
             self.dot(ui, name);
         });
@@ -134,7 +180,7 @@ impl Rows<'_> {
                 .unwrap_or(base);
             if let Some((v, done)) = Card::number(ui, now, range, suffix) {
                 self.edits
-                    .push((Edit::StateSet(self.state, name, num(v)), done));
+                    .push((Edit::StateSet(self.state.clone(), name, num(v)), done));
             }
             self.dot(ui, name);
         });
@@ -143,11 +189,11 @@ impl Rows<'_> {
 
 impl UiScreens {
     /// Какое состояние правится сейчас.
-    fn edited_state(&self) -> &'static str {
+    fn edited_state(&self) -> String {
         if self.style_state.is_empty() {
-            "hover"
+            "hover".to_owned()
         } else {
-            self.style_state
+            self.style_state.clone()
         }
     }
 
@@ -164,7 +210,7 @@ impl UiScreens {
             .selected
             .clone()
             .filter(|p| on && !p.is_empty())
-            .and_then(|p| Some((p, UiScreen::state_bit(state)?)));
+            .and_then(|p| Some((p, UiScreen::state_bit(&state)?)));
         if let Some(screen) = open.screen.as_mut() {
             screen.show_state(at);
         }
@@ -191,7 +237,7 @@ impl UiScreens {
         );
         ui.add_space(GAP_S);
         // Кнопки состояний; у заданных — точка в подписи.
-        let mut pick = None;
+        let mut pick: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for (word, label, hint) in STATES {
@@ -206,15 +252,87 @@ impl UiScreens {
                     .on_hover_text(format!("{hint} (.{word})"))
                     .clicked()
                 {
-                    pick = Some(word);
+                    pick = Some(word.to_owned());
                 }
             }
         });
+        // Условия (СВ.4): `.when(narrow) { … }`, `.nth(3) { … }` — свои кнопки и «+».
+        let mut conds = reyvec_ui::edit::conditions(&src, l, c);
+        conds.retain(|c| COND_MODS.iter().any(|m| c.starts_with(&format!("{m}("))));
+        let fresh = UiScreen::state_bit(&state).is_none() && !conds.contains(&state);
+        if fresh {
+            conds.push(state.clone());
+        }
+        let mut rename: Option<String> = None;
+        let mut drop = false;
+        ui.add_space(GAP_S);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            ui.label(RichText::new("Условия").small().color(MUTED));
+            for cond in &conds {
+                let text = format!("когда {}", cond_words(cond));
+                if ui
+                    .add(egui::Button::selectable(*cond == state, text))
+                    .on_hover_text(format!(".{cond} {{ … }}"))
+                    .clicked()
+                {
+                    pick = Some(cond.clone());
+                }
+            }
+            ui.menu_button("+ Условие", |ui| {
+                for (cond, label, hint) in CONDITIONS {
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        pick = Some(cond.to_owned());
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "Блок выглядит иначе, когда окно узкое, у игрока геймпад, по данным игры…",
+            );
+        });
+        if UiScreen::state_bit(&state).is_none() {
+            // Само условие правится полем; «Убрать» — вместе со всем внутри.
+            ui.horizontal(|ui| {
+                Card::label(ui, "Когда");
+                let (name, inner) = state.split_once('(').unwrap_or((state.as_str(), ""));
+                let inner = inner.strip_suffix(')').unwrap_or(inner).to_owned();
+                if let Some(t) = super::args_card::typed(
+                    ui,
+                    &mut self.cond_typing,
+                    &path,
+                    "cond",
+                    &inner,
+                    "narrow, game.hero.hp < 2",
+                    "Условие",
+                    170.0,
+                ) && !t.is_empty()
+                {
+                    rename = Some(format!("{name}({t})"));
+                }
+                if !fresh
+                    && ui
+                        .small_button("Убрать")
+                        .on_hover_text("Убрать условие вместе со всем, что в нём")
+                        .clicked()
+                {
+                    drop = true;
+                }
+            });
+            if fresh {
+                ui.label(
+                    RichText::new("Пока пусто: условие появится в файле с первым полем ниже.")
+                        .small()
+                        .color(MUTED),
+                );
+            }
+        }
         if let Some(w) = pick {
             self.style_state = w;
         }
         let state = self.edited_state();
-        if UiScreen::state_bit(state).is_some() {
+        if UiScreen::state_bit(&state).is_some() {
             let mut show = !self.hide_state;
             if ui
                 .checkbox(&mut show, "Показывать на холсте")
@@ -224,9 +342,9 @@ impl UiScreens {
                 self.hide_state = !show;
             }
         }
-        let own = reyvec_ui::edit::state_modifiers(&src, l, c, state);
+        let own = reyvec_ui::edit::state_modifiers(&src, l, c, &state);
         let mut rows = Rows {
-            state,
+            state: state.clone(),
             own: &own,
             edits: Vec::new(),
         };
@@ -258,7 +376,7 @@ impl UiScreens {
                     let a = a.unwrap_or_else(|| hex_of(now_c));
                     let (w, done) = w.unwrap_or((now_w.max(1.0), true));
                     rows.edits.push((
-                        Edit::StateSet(state, "border", format!("{a}, {}", num(w))),
+                        Edit::StateSet(state.clone(), "border", format!("{a}, {}", num(w))),
                         done,
                     ));
                 }
@@ -283,7 +401,11 @@ impl UiScreens {
                     _ => None,
                 } {
                     rows.edits.push((
-                        Edit::StateSet(state, "offset", format!("{}, {}", num(nx), num(ny))),
+                        Edit::StateSet(
+                            state.clone(),
+                            "offset",
+                            format!("{}, {}", num(nx), num(ny)),
+                        ),
                         done,
                     ));
                 }
@@ -320,7 +442,20 @@ impl UiScreens {
             .on_hover_text("Это правится в тексте файла");
         }
         let pos = el.pos;
-        for (edit, now) in rows.edits {
+        let mut edits = rows.edits;
+        if let Some(new) = rename {
+            if fresh {
+                self.style_state = new;
+            } else {
+                edits.push((Edit::StateRename(state.clone(), new.clone()), true));
+                self.style_state = new;
+            }
+        }
+        if drop {
+            edits.push((Edit::StateDrop(state.clone()), true));
+            self.style_state = String::new();
+        }
+        for (edit, now) in edits {
             if now {
                 if let Some(o) = self.open.as_mut() {
                     o.pending = None;
@@ -380,6 +515,58 @@ mod tests {
         let src = read();
         assert!(!src.contains(".hover"), "{src}");
         assert!(src.contains(".pressed { .opacity(0.5) }"), "{src}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// СВ.4: условие `.when(…)` добавляется из «+ Условие», правится полем и уходит
+    /// кнопкой «Убрать»; внутрь пишут те же поля, что у состояний.
+    #[test]
+    fn conditions_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-sv4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить кнопку");
+        bot.settle();
+        bot.click("Состояния");
+        bot.click("+ Условие");
+        bot.click("Узкое окно");
+        let field = bot.numbers_right_of("Видимость", 0)[0].clone();
+        bot.set_number(&field, 0.5);
+        bot.settle();
+        assert!(
+            read().contains(".when(narrow) { .opacity(0.5) }"),
+            "{}",
+            read()
+        );
+        let w = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == egui::accesskit::Role::TextInput && w.label == "Условие")
+            .expect("поле условия")
+            .clone();
+        assert_eq!(w.value, "narrow");
+        bot.click_at(w.rect.center());
+        bot.type_text("wide");
+        assert!(
+            read().contains(".when(wide) { .opacity(0.5) }"),
+            "{}",
+            read()
+        );
+        bot.find("когда широкое окно");
+        bot.click("Убрать");
+        bot.settle();
+        assert!(!read().contains(".when"), "{}", read());
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
