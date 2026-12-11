@@ -88,6 +88,18 @@ jobs:
               exit 1
             }
           }
+          # Game zip for another PC (Dm.7): pack from dist, unpack elsewhere, the program
+          # starts from the unpacked folder and the game files are next to it.
+          .\scripts\sobrat-igru.ps1 -NoBuild
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $unpack = Join-Path $env:RUNNER_TEMP "igra-check"
+          Expand-Archive dist\igra\les-i-masterskaya.zip -DestinationPath $unpack -Force
+          $game = Join-Path $unpack "les-i-masterskaya"
+          foreach ($f in "les-i-masterskaya.exe", "README.txt", "game\project.ron", "game\scenes\les-1.rscene", "game\story\vars.rvars", "engine-content\ui\screen.rui") {
+            if (-not (Test-Path (Join-Path $game $f))) { Write-Error "zip has no $f"; exit 1 }
+          }
+          & (Join-Path $game "les-i-masterskaya.exe") --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Редактор собирается отдельно и может не собраться, не ломая песочницу;
           # его сборку проверяет задача «Editor».
           if (Test-Path dist\reyvec-editor.exe) {

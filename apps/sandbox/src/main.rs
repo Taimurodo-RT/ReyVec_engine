@@ -20,6 +20,8 @@
 //! - `--project <папка>`: проект игры (Пр.1): папка с файлом `project.ron`. Игра берёт из него
 //!   имя для заголовка окна и первую сцену и начинает с главного меню `ui/menu.rui` (Пр.4);
 //! - `--no-menu`: с проектом — сразу в первую сцену, без главного меню;
+//! - без флагов, если рядом с программой есть папка `game` с файлом `project.ron` (архив
+//!   игры, Дм.7), — то же, что `--project game`: двойной щелчок по программе открывает игру;
 //! - `--scene-file <файл.ron>`: свой файл сцены для сцены «из файла» (клавиша N); без него
 //!   берётся `scenes/first-room.rscene` из папки проекта. После сохранения файла сцена обновляется;
 //!   в этой сцене N ещё раз — следующий файл из той же папки (например, полигон физики
@@ -85,6 +87,7 @@ const HELP: &str = "\
                          окна, игра начинает с первой сцены проекта (пример: --project .)
                          и с главного меню (ui/menu.rui)
   --no-menu              с проектом: сразу в первую сцену, без главного меню
+                         (без флагов и с папкой game рядом с программой — сразу эта игра)
   --scene-file <файл.ron>  свой файл сцены для сцены «из файла» (с неё и начнёт); без него
                          берётся scenes\\first-room.rscene из папки проекта. Правка файла
                          видна в окне сразу после сохранения. В этой сцене N ещё раз —
@@ -518,7 +521,17 @@ fn snapshot_headless(
     ExitCode::SUCCESS
 }
 
+/// Папка игры в архиве (Дм.7): `game` рядом с программой, если в ней есть `project.ron`.
+fn bundled_game(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = exe_dir.join(GAME_FOLDER);
+    dir.join("project.ron").is_file().then_some(dir)
+}
+
+/// Как называется папка игры рядом с программой в архиве (`scripts/sobrat-igru.ps1`).
+const GAME_FOLDER: &str = "game";
+
 fn main() -> ExitCode {
+    let given = std::env::args().len() > 1;
     let mut args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
@@ -526,6 +539,17 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Архив игры: программу запустили двойным щелчком — открыть игру рядом с ней.
+    if !given
+        && let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| bundled_game(exe.parent()?))
+    {
+        args.project = Some(dir.to_string_lossy().into_owned());
+        // У игрока нет ни Tracy, ни исходников шейдеров.
+        args.no_tracy = true;
+        args.no_hot_reload = true;
+    }
     if args.help {
         println!("{HELP}");
         return ExitCode::SUCCESS;
@@ -1003,6 +1027,14 @@ mod tests {
             Some("игра")
         );
         assert!(parse("--project").is_err());
+        // Архив игры (Дм.7): папка game с project.ron рядом с программой.
+        let dir = std::env::temp_dir().join(format!("reyvec-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(GAME_FOLDER)).unwrap();
+        assert_eq!(bundled_game(&dir), None, "без project.ron — не игра");
+        std::fs::write(dir.join(GAME_FOLDER).join("project.ron"), "()").unwrap();
+        assert_eq!(bundled_game(&dir), Some(dir.join(GAME_FOLDER)));
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(!parse("--project игра").unwrap().no_menu);
         assert!(parse("--project игра --no-menu").unwrap().no_menu);
     }
