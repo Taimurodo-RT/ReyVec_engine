@@ -120,7 +120,7 @@ impl Canvas {
                     let img = draw.images.get(image as usize);
                     c.image(q.rect, clip, radius, q.color, uv, img.map(|i| &**i));
                 }
-                QuadKind::Glyph { uv, grow, soft } => {
+                QuadKind::Glyph { uv, grow, soft, .. } => {
                     c.glyph(q.rect, clip, q.color, uv, [grow, soft], atlas, asize)
                 }
             }

@@ -1086,7 +1086,13 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                 )
             }
             // Обводка и размытие (ТК.2) — в пикселях атласа, шейдер делит на охват поля.
-            QuadKind::Glyph { uv, grow, soft } => (
+            // Наклон `{i}` (ТК.3) — в `grad`: у буквы градиента нет.
+            QuadKind::Glyph {
+                uv,
+                grow,
+                soft,
+                skew,
+            } => (
                 [
                     uv[0] / atlas[0],
                     uv[1] / atlas[1],
@@ -1094,7 +1100,7 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                     uv[3] / atlas[1],
                 ],
                 [grow, soft, 1.0, 0.0],
-                [0.0; 4],
+                [skew[0], skew[1], 0.0, 0.0],
             ),
         };
         for f in q
@@ -1238,6 +1244,7 @@ mod tests {
                         uv: [64.0, 32.0, 128.0, 64.0],
                         grow: 0.0,
                         soft: 0.0,
+                        skew: [0.0; 2],
                     },
                 },
             ],

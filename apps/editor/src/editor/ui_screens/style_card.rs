@@ -590,8 +590,17 @@ impl UiScreens {
                         let (_, text) = open
                             .typing
                             .get_or_insert_with(|| (path.clone(), now.clone()));
-                        let r =
-                            ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                        let shown = egui::TextEdit::singleline(text)
+                            .desired_width(f32::INFINITY)
+                            .show(ui);
+                        let r = shown.response.response;
+                        // Выделенное запоминается для кнопок разметки ниже (ТК.3).
+                        if r.has_focus()
+                            && let Some(c) = shown.cursor_range
+                        {
+                            let sel = c.as_sorted_char_range();
+                            open.text_pick = Some((path.clone(), sel.start.0..sel.end.0));
+                        }
                         if r.lost_focus() {
                             let (_, t) = open.typing.take().unwrap_or_default();
                             if t != now {
@@ -652,6 +661,47 @@ impl UiScreens {
                         );
                     }
                 });
+                // Разметка (ТК.3): выделенное в поле (или весь текст) — в тег.
+                if literal {
+                    let now = screen.text_inside(&path).unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Разметка");
+                        let pick = open
+                            .text_pick
+                            .as_ref()
+                            .filter(|(p, _)| *p == path)
+                            .map(|(_, r)| r.clone());
+                        let mut wrap = |open_tag: String, close: &str| {
+                            card.edits.push((
+                                Edit::Text(wrap_in_tag(&now, pick.clone(), &open_tag, close)),
+                                true,
+                            ));
+                        };
+                        for (look, tag, hint) in [
+                            (RichText::new("Ж").strong(), "b", "Жирный: {b}…{/b}"),
+                            (RichText::new("К").italics(), "i", "Наклонный: {i}…{/i}"),
+                            (RichText::new("Ч").underline(), "u", "Подчёркнутый: {u}…{/u}"),
+                            (
+                                RichText::new("З").strikethrough(),
+                                "s",
+                                "Зачёркнутый: {s}…{/s}",
+                            ),
+                        ] {
+                            if ui
+                                .add(egui::Button::new(look).min_size(vec2(24.0, 22.0)))
+                                .on_hover_text(format!(
+                                    "{hint}. Выделите часть текста в поле выше — тег встанет вокруг неё, иначе вокруг всего текста"
+                                ))
+                                .clicked()
+                            {
+                                wrap(format!("{{{tag}}}"), &format!("{{/{tag}}}"));
+                            }
+                        }
+                        if let Some(hex) = Card::color_button(ui, None) {
+                            wrap(format!("{{color={hex}}}"), "{/color}");
+                        }
+                    });
+                }
                 // Вставить данные игры в строку (СВ.3): `\(путь)` в конец.
                 if (literal || inserts) && !found.values.is_empty() {
                     ui.horizontal(|ui| {
@@ -1698,6 +1748,29 @@ fn has_text(el: &Element) -> bool {
         .any(|c| matches!(c.kind, Kind::Text(_)) || has_text(c))
 }
 
+/// Оборачивает буквы `pick` (номера букв, не байтов) текста тегом разметки (ТК.3);
+/// без выделения — весь текст. Если выделенное уже ровно в этом теге — тег снимается.
+fn wrap_in_tag(
+    text: &str,
+    pick: Option<std::ops::Range<usize>>,
+    open: &str,
+    close: &str,
+) -> String {
+    let byte = |c: usize| text.char_indices().nth(c).map_or(text.len(), |(b, _)| b);
+    let (a, b) = match pick.filter(|r| r.start < r.end) {
+        Some(r) => (byte(r.start), byte(r.end)),
+        None => (0, text.len()),
+    };
+    let (before, inner, after) = (&text[..a], &text[a..b], &text[b..]);
+    if let (Some(head), Some(tail)) = (before.strip_suffix(open), after.strip_prefix(close)) {
+        return format!("{head}{inner}{tail}");
+    }
+    if let Some(bare) = inner.strip_prefix(open).and_then(|i| i.strip_suffix(close)) {
+        return format!("{before}{bare}{after}");
+    }
+    format!("{before}{open}{inner}{close}{after}")
+}
+
 /// Обводка, тень и свечение букв (ТК.2) в разделе «Текст». Меняется первая (самая
 /// толстая) обводка, остальные из файла остаются как были.
 fn text_fx_rows(ui: &mut Ui, fx: &reyvec_ui::model::TextFx, card: &mut Card<'_>) {
@@ -1877,6 +1950,51 @@ mod tests {
         bot.set_number(&field, 40.0);
         bot.settle();
         assert!(read().contains(".font(40, \"Mono\")"), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.3: кнопки разметки оборачивают выделенное (или весь текст) тегом, второй щелчок
+    /// снимает тег; что получилось, экран читает без ошибок.
+    #[test]
+    fn markup_buttons_wrap_the_text() {
+        assert_eq!(
+            super::wrap_in_tag("Жми сюда", Some(4..8), "{b}", "{/b}"),
+            "Жми {b}сюда{/b}"
+        );
+        assert_eq!(
+            super::wrap_in_tag("Жми {b}сюда{/b}", Some(7..11), "{b}", "{/b}"),
+            "Жми сюда"
+        );
+        assert_eq!(super::wrap_in_tag("Жми", None, "{i}", "{/i}"), "{i}Жми{/i}");
+        assert_eq!(
+            super::wrap_in_tag("{i}Жми{/i}", Some(0..0), "{i}", "{/i}"),
+            "Жми"
+        );
+
+        let dir = std::env::temp_dir().join(format!("reyvec-markup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("Ж");
+        bot.settle();
+        assert!(read().contains("\"{b}"), "{}", read());
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        assert!(s.element(&[0]).is_some());
+        bot.click("Ж");
+        bot.settle();
+        assert!(!read().contains("{b}"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
