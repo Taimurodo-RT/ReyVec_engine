@@ -114,7 +114,7 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("border", ".border(#цвет, толщина)"),
     ("opacity", ".opacity(0…1)"),
     ("color", ".color(#цвет)"),
-    ("font", ".font(размер)"),
+    ("font", ".font(размер, \"шрифт\")"),
     (
         "weight",
         ".weight(regular | medium | semibold | bold | 100…900; у значка — 0.5…4)",
