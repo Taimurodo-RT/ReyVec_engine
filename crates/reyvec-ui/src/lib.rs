@@ -6852,6 +6852,44 @@ mod tests {
 
     /// Ад.2: экран знает форму окна — `.when(narrow)` и `if window.narrow` перестраивают
     /// его, как на сайтах; пути игры без данных по-прежнему считаются нулём.
+    /// Кнопка со значком (раунд 9): значок и надпись строкой, только значок; значок —
+    /// слева от надписи, обе кнопки нажимаются.
+    #[test]
+    fn button_with_an_icon() {
+        let src = "screen Main {\n    Column(spacing: 20) {\n        Button(\"Играть\", icon: \"play\") { quit() }\n        Button(icon: \"settings\") { close() }.id(gear)\n    }\n}\n";
+        let mut s = UiScreen::parse(src).unwrap();
+        let draw = s.draw([1920.0, 1080.0]).clone();
+        let icons: Vec<[f32; 4]> = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Image { .. }))
+            .map(|q| q.rect)
+            .collect();
+        let glyphs: Vec<[f32; 4]> = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .map(|q| q.rect)
+            .collect();
+        assert_eq!(icons.len(), 2, "{icons:?}");
+        assert_eq!(
+            glyphs.len(),
+            "Играть".chars().count(),
+            "у второй кнопки надписи нет"
+        );
+        assert!(icons[0][2] <= glyphs[0][0], "значок левее надписи");
+        assert!(icons[1][1] > icons[0][3], "вторая кнопка ниже");
+        assert_eq!(draw.targets.len(), 2);
+        // Надпись и блоки сразу, чужое имя — ошибка с подсказкой.
+        for bad in [
+            "screen M { Button(\"a\", icon: \"play\") { Text(\"b\") } }",
+            "screen M { Button(\"a\", picture: \"play\") }",
+            "screen M { Button(icon: \"Play!\") }",
+        ] {
+            assert!(UiScreen::parse(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn window_shape_rebuilds_the_screen() {
         let mut ui = UiScreen::parse(

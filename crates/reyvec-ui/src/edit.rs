@@ -381,6 +381,68 @@ pub fn set_text(src: &str, line: u32, column: u32, text: &str) -> Result<String,
     Ok(out)
 }
 
+/// Именованное значение в скобках блока (раунд 9: значок кнопки `icon: "play"`):
+/// `Some` — поставить или заменить, `None` — убрать. Остальное в скобках не трогается.
+pub fn set_named_arg(
+    src: &str,
+    line: u32,
+    column: u32,
+    name: &str,
+    value: Option<&str>,
+) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let s = Scan { src };
+    let mut out = src.to_owned();
+    let Some(args) = b.args else {
+        if let Some(v) = value {
+            let at = offset(src, line, column).ok_or_else(not_found)? + b.kind.len();
+            out.insert_str(at, &format!("({name}: {v})"));
+        }
+        return Ok(out);
+    };
+    // Значения в скобках по запятым верхнего уровня (строки и вложенные скобки — целиком).
+    let mut parts: Vec<Range<usize>> = Vec::new();
+    let (mut from, mut k, mut depth) = (args.start, args.start, 0i32);
+    while k < args.end {
+        match s.at(k) {
+            Some('"') => {
+                k = s.string_end(k).ok_or("строка не закрыта")?;
+                continue;
+            }
+            Some('(' | '[' | '{') => depth += 1,
+            Some(')' | ']' | '}') => depth -= 1,
+            Some(',') if depth == 0 => {
+                parts.push(from..k);
+                from = k + 1;
+            }
+            _ => {}
+        }
+        k += src[k..].chars().next().map_or(1, char::len_utf8);
+    }
+    if !src[from..args.end].trim().is_empty() {
+        parts.push(from..args.end);
+    }
+    let named = |r: &Range<usize>| {
+        let t = src[r.clone()].trim_start();
+        t.strip_prefix(name)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    };
+    let mut items: Vec<String> = parts
+        .iter()
+        .map(|r| src[r.clone()].trim().to_owned())
+        .collect();
+    match (parts.iter().position(named), value) {
+        (Some(i), Some(v)) => items[i] = format!("{name}: {v}"),
+        (Some(i), None) => {
+            items.remove(i);
+        }
+        (None, Some(v)) => items.push(format!("{name}: {v}")),
+        (None, None) => return Ok(out),
+    }
+    out.replace_range(args, &items.join(", "));
+    Ok(out)
+}
+
 /// Куда поставить блок: перед блоком, после него или внутрь последним. Блок задан местом
 /// его имени (строка и столбец, как в [`crate::Pos`]); корень экрана — место слова
 /// `screen`.
@@ -840,6 +902,29 @@ mod tests {
             let b = block_at(SRC, el.pos.line, el.pos.column).unwrap();
             assert_eq!(b.kind, el.type_name, "{path:?}");
         }
+    }
+
+    /// Значок кнопки из панели (раунд 9): поставить, заменить, убрать; надпись и
+    /// запятые внутри строк не трогаются.
+    #[test]
+    fn named_args_are_set_and_removed() {
+        let src =
+            "screen M {\n    Button(\"Да, вперёд\") { quit() }\n    Button { Text(\"b\") }\n}\n";
+        let one = set_named_arg(src, 2, 5, "icon", Some("\"play\"")).unwrap();
+        assert!(
+            one.contains("Button(\"Да, вперёд\", icon: \"play\") { quit() }"),
+            "{one}"
+        );
+        let two = set_named_arg(&one, 2, 5, "icon", Some("\"check\"")).unwrap();
+        assert!(
+            two.contains("Button(\"Да, вперёд\", icon: \"check\")"),
+            "{two}"
+        );
+        let back = set_named_arg(&two, 2, 5, "icon", None).unwrap();
+        assert_eq!(back, src);
+        let bare = set_named_arg(src, 3, 5, "icon", Some("\"x\"")).unwrap();
+        assert!(bare.contains("Button(icon: \"x\") { Text"), "{bare}");
+        assert!(crate::UiScreen::parse(&one).is_ok());
     }
 
     #[test]
