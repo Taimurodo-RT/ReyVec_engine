@@ -210,7 +210,7 @@ const FIELD_W: f32 = 64.0;
 /// Строки карточки: подпись слева, поле, справа крестик (своё значение) или «из стиля».
 pub(super) struct Card<'a> {
     own: &'a HashSet<String>,
-    edits: Edits,
+    pub(super) edits: Edits,
 }
 
 impl Card<'_> {
@@ -647,6 +647,13 @@ impl UiScreens {
                 });
             }
         });
+
+        // Значения в скобках (СВ.1): связь, пределы, столбцы, значок, полоска.
+        if !table && let Some(b) = block.as_ref() {
+            let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
+            let found = super::sample::find(&src);
+            card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
+        }
 
         // Раскладка.
         // Холст (корень экрана): размер — всё окно игры, своё — только отступ внутри.

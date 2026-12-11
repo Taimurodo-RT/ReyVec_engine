@@ -107,6 +107,7 @@ pub(super) fn edit_label(edit: &Edit) -> String {
         Edit::StateRemove(state, name) => format!("без «{name}» в .{state}"),
         Edit::Arg(name, Some(_)) => format!("«{name}» в скобках"),
         Edit::Arg(name, None) => format!("без «{name}» в скобках"),
+        Edit::First(_) => "значение в скобках".to_owned(),
     }
 }
 

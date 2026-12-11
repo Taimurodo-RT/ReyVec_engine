@@ -391,7 +391,6 @@ pub fn set_named_arg(
     value: Option<&str>,
 ) -> Result<String, String> {
     let b = block_at(src, line, column).ok_or_else(not_found)?;
-    let s = Scan { src };
     let mut out = src.to_owned();
     let Some(args) = b.args else {
         if let Some(v) = value {
@@ -400,7 +399,32 @@ pub fn set_named_arg(
         }
         return Ok(out);
     };
-    // Значения в скобках по запятым верхнего уровня (строки и вложенные скобки — целиком).
+    let parts = arg_parts(src, args.clone())?;
+    let named = |r: &Range<usize>| {
+        let t = src[r.clone()].trim_start();
+        t.strip_prefix(name)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    };
+    let mut items: Vec<String> = parts
+        .iter()
+        .map(|r| src[r.clone()].trim().to_owned())
+        .collect();
+    match (parts.iter().position(named), value) {
+        (Some(i), Some(v)) => items[i] = format!("{name}: {v}"),
+        (Some(i), None) => {
+            items.remove(i);
+        }
+        (None, Some(v)) => items.push(format!("{name}: {v}")),
+        (None, None) => return Ok(out),
+    }
+    out.replace_range(args, &items.join(", "));
+    Ok(out)
+}
+
+/// Значения в скобках блока по запятым верхнего уровня (строки и вложенные скобки —
+/// целиком): места в тексте.
+fn arg_parts(src: &str, args: Range<usize>) -> Result<Vec<Range<usize>>, String> {
+    let s = Scan { src };
     let mut parts: Vec<Range<usize>> = Vec::new();
     let (mut from, mut k, mut depth) = (args.start, args.start, 0i32);
     while k < args.end {
@@ -422,22 +446,60 @@ pub fn set_named_arg(
     if !src[from..args.end].trim().is_empty() {
         parts.push(from..args.end);
     }
-    let named = |r: &Range<usize>| {
-        let t = src[r.clone()].trim_start();
-        t.strip_prefix(name)
-            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    Ok(parts)
+}
+
+/// Значения в скобках блока: имя (у `from: 0`) или `None` (у первого `$settings.x`) и
+/// текст значения. Нет скобок или блока — пусто.
+pub fn block_args(src: &str, line: u32, column: u32) -> Vec<(Option<String>, String)> {
+    let Some(args) = block_at(src, line, column).and_then(|b| b.args) else {
+        return Vec::new();
     };
+    let Ok(parts) = arg_parts(src, args) else {
+        return Vec::new();
+    };
+    parts
+        .into_iter()
+        .map(|r| {
+            let t = src[r].trim();
+            let name_len = t
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(t.len());
+            let rest = t[name_len..].trim_start();
+            if name_len > 0 && !t.starts_with('"') && rest.starts_with(':') {
+                (Some(t[..name_len].to_owned()), rest[1..].trim().to_owned())
+            } else {
+                (None, t.to_owned())
+            }
+        })
+        .collect()
+}
+
+/// Первое значение без имени в скобках блока (связь `Slider($settings.x, …)`, имя
+/// значка `Icon("sword")`, значение `Bar(x)`): заменить или поставить первым.
+pub fn set_first_arg(src: &str, line: u32, column: u32, value: &str) -> Result<String, String> {
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let mut out = src.to_owned();
+    let Some(args) = b.args else {
+        let at = offset(src, line, column).ok_or_else(not_found)? + b.kind.len();
+        out.insert_str(at, &format!("({value})"));
+        return Ok(out);
+    };
+    let parts = arg_parts(src, args.clone())?;
     let mut items: Vec<String> = parts
         .iter()
         .map(|r| src[r.clone()].trim().to_owned())
         .collect();
-    match (parts.iter().position(named), value) {
-        (Some(i), Some(v)) => items[i] = format!("{name}: {v}"),
-        (Some(i), None) => {
-            items.remove(i);
-        }
-        (None, Some(v)) => items.push(format!("{name}: {v}")),
-        (None, None) => return Ok(out),
+    let first_named = items.first().is_some_and(|t| {
+        let n = t
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(t.len());
+        n > 0 && !t.starts_with('"') && t[n..].trim_start().starts_with(':')
+    });
+    if items.is_empty() || first_named {
+        items.insert(0, value.to_owned());
+    } else {
+        items[0] = value.to_owned();
     }
     out.replace_range(args, &items.join(", "));
     Ok(out)
@@ -925,6 +987,27 @@ mod tests {
         let bare = set_named_arg(src, 3, 5, "icon", Some("\"x\"")).unwrap();
         assert!(bare.contains("Button(icon: \"x\") { Text"), "{bare}");
         assert!(crate::UiScreen::parse(&one).is_ok());
+    }
+
+    #[test]
+    fn first_args_are_read_and_set() {
+        let src = "screen M {\n    Slider($settings.a, from: 0, to: 1)\n    Grid(columns: 3) { }\n    Icon\n}\n";
+        assert_eq!(
+            block_args(src, 2, 5),
+            [
+                (None, "$settings.a".to_owned()),
+                (Some("from".to_owned()), "0".to_owned()),
+                (Some("to".to_owned()), "1".to_owned())
+            ]
+        );
+        let one = set_first_arg(src, 2, 5, "$settings.b").unwrap();
+        assert!(one.contains("Slider($settings.b, from: 0, to: 1)"), "{one}");
+        // Первым — именованное: новое значение встаёт перед ним.
+        let two = set_first_arg(src, 3, 5, "x").unwrap();
+        assert!(two.contains("Grid(x, columns: 3)"), "{two}");
+        let three = set_first_arg(src, 4, 5, "\"sword\"").unwrap();
+        assert!(three.contains("Icon(\"sword\")"), "{three}");
+        assert_eq!(block_args(&three, 4, 5), [(None, "\"sword\"".to_owned())]);
     }
 
     #[test]

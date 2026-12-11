@@ -208,6 +208,7 @@ impl UiScreens {
             steps: Steps::new(UNDO),
             typing: None,
             typing_icon: None,
+            typing_arg: None,
             src: String::new(),
             note: None,
             functions: None,
