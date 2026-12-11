@@ -24,7 +24,8 @@ pub mod markup;
 use parley::fontique::Blob;
 use parley::{
     Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontFamilyName,
-    FontStyle, FontWeight, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
+    FontStyle, FontWeight, InlineBox, InlineBoxKind, Layout, LayoutContext, LineBreak, LineHeight,
+    PositionedLayoutItem, StyleProperty, VerticalAlign,
 };
 use reyvec_vector::{Color, TextId};
 use std::collections::HashMap;
@@ -102,7 +103,41 @@ pub struct TextBlock {
     /// Разбирать теги разметки в тексте (`{b}`, `{color=…}`, ТК.3, [`markup`]).
     /// Ошибочный тег остаётся текстом.
     pub markup: bool,
+    /// Добавка к расстоянию между буквами, в единицах размера (ТК.4).
+    pub letter_spacing: f32,
+    /// Отступ первой строки каждого абзаца, в единицах размера (ТК.4).
+    pub indent: f32,
+    /// Не больше стольких строк: что не влезло, заменяется многоточием (ТК.4).
+    pub max_lines: Option<u16>,
+    /// Большие или маленькие буквы (ТК.4).
+    pub case: Case,
+    /// Где можно переносить строку (ТК.4): по умолчанию строго, с японскими правилами.
+    pub line_break: Break,
 }
+
+/// Регистр букв блока (ТК.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Case {
+    #[default]
+    AsIs,
+    Upper,
+    Lower,
+}
+
+/// Правила переноса строк (ТК.4), как `line-break` в CSS. `Strict` — по умолчанию: в
+/// японском и китайском строка не начинается с «。」ー» и маленьких кан.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Break {
+    #[default]
+    Strict,
+    Normal,
+    Loose,
+    /// Где угодно, даже посреди слова.
+    Anywhere,
+}
+
+/// Многоточие вместо того, что не влезло в `max_lines`.
+pub const ELLIPSIS: &str = "…";
 
 impl TextBlock {
     /// Белый текст Inter размером `size`, без переносов, по левому краю.
@@ -118,6 +153,11 @@ impl TextBlock {
             weight: NORMAL_WEIGHT,
             carets: false,
             markup: false,
+            letter_spacing: 0.0,
+            indent: 0.0,
+            max_lines: None,
+            case: Case::AsIs,
+            line_break: Break::Strict,
         }
     }
 
@@ -156,6 +196,38 @@ impl TextBlock {
     #[must_use]
     pub fn weight(mut self, weight: u16) -> Self {
         self.weight = weight.clamp(1, 1000);
+        self
+    }
+
+    /// Не больше `n` строк, дальше многоточие (ТК.4).
+    #[must_use]
+    pub fn with_max_lines(mut self, n: u16) -> Self {
+        self.max_lines = Some(n);
+        self
+    }
+
+    #[must_use]
+    pub fn with_case(mut self, case: Case) -> Self {
+        self.case = case;
+        self
+    }
+
+    /// Отступ первой строки абзаца (ТК.4).
+    #[must_use]
+    pub fn with_indent(mut self, indent: f32) -> Self {
+        self.indent = indent.max(0.0);
+        self
+    }
+
+    #[must_use]
+    pub fn with_letter_spacing(mut self, spacing: f32) -> Self {
+        self.letter_spacing = spacing;
+        self
+    }
+
+    #[must_use]
+    pub fn with_break(mut self, rule: Break) -> Self {
+        self.line_break = rule;
         self
     }
 
@@ -494,18 +566,15 @@ impl TextLibrary {
         self.revision
     }
 
-    fn lay_out(&mut self, block: &TextBlock) -> LaidOutText {
+    /// Раскладка строки `rich` по ширине `max` (единицы раскладки) и цвета кусков.
+    fn shape(
+        &mut self,
+        block: &TextBlock,
+        rich: &markup::Rich,
+        max: Option<f32>,
+    ) -> (Layout<u16>, Vec<(std::ops::Range<usize>, Paint)>) {
         let scale = block.size / LAYOUT_SIZE;
         let family = block.family.as_deref().unwrap_or(DEFAULT_FAMILY);
-        // Разметка (ТК.3): строка без тегов и куски с видом.
-        let rich = if block.markup {
-            markup::parse_lenient(&block.text)
-        } else {
-            markup::Rich {
-                text: block.text.clone(),
-                spans: Vec::new(),
-            }
-        };
         let text = rich.text.as_str();
         // Шрифт, за ним встроенный Inter (у своего шрифта игры может не быть, например,
         // кириллицы) и запасные (И.10б): буква берётся из первого, где она есть.
@@ -536,6 +605,15 @@ impl TextLibrary {
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             block.line_height,
         )));
+        if block.letter_spacing != 0.0 {
+            builder.push_default(StyleProperty::LetterSpacing(block.letter_spacing / scale));
+        }
+        builder.push_default(StyleProperty::LineBreak(match block.line_break {
+            Break::Strict => LineBreak::Strict,
+            Break::Normal => LineBreak::Normal,
+            Break::Loose => LineBreak::Loose,
+            Break::Anywhere => LineBreak::Anywhere,
+        }));
         // Размеры вложенных `{size=+8}` считаются от окружающего куска.
         let mut sizes: Vec<(std::ops::Range<usize>, f32)> = Vec::new();
         for span in &rich.spans {
@@ -583,9 +661,66 @@ impl TextLibrary {
         for (i, (range, _)) in paints.iter().enumerate().skip(1) {
             builder.push(StyleProperty::Brush(i as u16), range.clone());
         }
+        // Отступ абзаца (ТК.4): пустая вставка шириной в отступ в начале каждого абзаца.
+        if block.indent > 0.0 && !block.carets {
+            let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1));
+            for (n, index) in starts.enumerate() {
+                builder.push_inline_box(InlineBox {
+                    id: n as u64,
+                    kind: InlineBoxKind::InFlow,
+                    index,
+                    width: block.indent / scale,
+                    height: 0.0,
+                    baseline: None,
+                    vertical_align: VerticalAlign::BASELINE,
+                });
+            }
+        }
         let mut layout: Layout<u16> = builder.build(text);
-        let max = block.max_width.filter(|w| *w > 0.0).map(|w| w / scale);
         layout.break_all_lines(max);
+        (layout, paints)
+    }
+
+    fn lay_out(&mut self, block: &TextBlock) -> LaidOutText {
+        let scale = block.size / LAYOUT_SIZE;
+        // Разметка (ТК.3): строка без тегов и куски с видом.
+        let mut rich = if block.markup {
+            markup::parse_lenient(&block.text)
+        } else {
+            markup::Rich {
+                text: block.text.clone(),
+                spans: Vec::new(),
+            }
+        };
+        if block.case != Case::AsIs {
+            rich = recase(&rich, block.case);
+        }
+        let max = block.max_width.filter(|w| *w > 0.0).map(|w| w / scale);
+        let (mut layout, mut paints) = self.shape(block, &rich, max);
+        // Не больше N строк (ТК.4): режем после последней видимой строки и ставим
+        // многоточие; пока с ним строк больше — убираем по букве.
+        if let Some(n) = block.max_lines.filter(|n| *n > 0)
+            && layout.len() > usize::from(n)
+        {
+            let mut cut = layout
+                .lines()
+                .nth(usize::from(n) - 1)
+                .map_or(0, |l| l.text_range().end);
+            loop {
+                let short = truncated(&rich, cut);
+                let (l, p) = self.shape(block, &short, max);
+                if l.len() <= usize::from(n) || cut == 0 {
+                    rich = short;
+                    (layout, paints) = (l, p);
+                    break;
+                }
+                cut = rich.text[..cut]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(i, _)| i);
+            }
+        }
+        let text = rich.text.as_str();
         // Без заданной ширины выравниваем внутри самой длинной строки.
         let width = match max {
             Some(w) => w,
@@ -710,6 +845,51 @@ impl TextLibrary {
             lines: layout.len(),
             color: block.color,
         }
+    }
+}
+
+/// Строка `rich` до байта `cut` (без пробелов в конце) и многоточие (ТК.4).
+fn truncated(rich: &markup::Rich, cut: usize) -> markup::Rich {
+    let head = rich.text[..cut].trim_end();
+    let end = head.len();
+    markup::Rich {
+        text: format!("{head}{ELLIPSIS}"),
+        spans: rich
+            .spans
+            .iter()
+            .filter(|s| s.range.start < end)
+            .map(|s| markup::Span {
+                range: s.range.start..s.range.end.min(end),
+                style: s.style.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Строка в другом регистре (ТК.4); границы кусков сдвигаются вместе с буквами
+/// (у «ß» заглавная — две буквы).
+fn recase(rich: &markup::Rich, case: Case) -> markup::Rich {
+    let mut text = String::with_capacity(rich.text.len());
+    let mut moved = vec![0; rich.text.len() + 1];
+    for (i, c) in rich.text.char_indices() {
+        moved[i..i + c.len_utf8()].fill(text.len());
+        match case {
+            Case::Upper => text.extend(c.to_uppercase()),
+            Case::Lower => text.extend(c.to_lowercase()),
+            Case::AsIs => text.push(c),
+        }
+    }
+    moved[rich.text.len()] = text.len();
+    markup::Rich {
+        spans: rich
+            .spans
+            .iter()
+            .map(|s| markup::Span {
+                range: moved[s.range.start]..moved[s.range.end],
+                style: s.style.clone(),
+            })
+            .collect(),
+        text,
     }
 }
 
@@ -1070,6 +1250,62 @@ mod tests {
             gap(&g[4], &g[5]) > gap(&g[0], &g[1]) * 1.5,
             "моноширинный шире"
         );
+    }
+
+    /// Вид строк (ТК.4): «не больше N строк» с многоточием, заглавные с разметкой,
+    /// отступ абзаца, расстояние между буквами, перенос посреди слова.
+    #[test]
+    fn line_rules_of_a_block() {
+        let mut lib = TextLibrary::new();
+        let long = "Очень длинная строка, которая не влезет в две строки узкого блока никак";
+        let all = lib.add(TextBlock::new(long, 20.0).width(160.0));
+        let two = lib.add(TextBlock::new(long, 20.0).width(160.0).with_max_lines(2));
+        let (all, two) = (lib.get(all).unwrap(), lib.get(two).unwrap());
+        assert!(all.lines > 2);
+        assert_eq!(two.lines, 2);
+        assert!(two.glyphs.len() < all.glyphs.len());
+        // Последняя буква — многоточие: оно шире точки и стоит в конце второй строки.
+        let last = two.glyphs.last().unwrap();
+        assert!(
+            last.rect[3] < two.glyphs[0].rect[3] - 10.0,
+            "многоточие на второй строке"
+        );
+
+        let up = lib.add(
+            TextBlock::new("{b}ß{/b}a", 20.0)
+                .with_markup()
+                .with_case(Case::Upper),
+        );
+        let up = lib.get(up).unwrap();
+        assert_eq!(up.glyphs.len(), 3, "ß → SS");
+
+        let plain = lib.add(TextBlock::new("а\nб", 20.0));
+        let indented = lib.add(TextBlock::new("а\nб", 20.0).with_indent(30.0));
+        let (p, i) = (lib.get(plain).unwrap(), lib.get(indented).unwrap());
+        for k in 0..2 {
+            let moved = i.glyphs[k].rect[0] - p.glyphs[k].rect[0];
+            assert!((moved - 30.0).abs() < 0.5, "абзац {k}: {moved}");
+        }
+
+        let tight = lib.add(TextBlock::new("ааа", 20.0));
+        let wide = lib.add(TextBlock::new("ааа", 20.0).with_letter_spacing(5.0));
+        let (t, w) = (lib.get(tight).unwrap(), lib.get(wide).unwrap());
+        assert!(
+            (w.size().0 - t.size().0 - 15.0).abs() < 1.0,
+            "{:?} {:?}",
+            w.size(),
+            t.size()
+        );
+
+        let word = "Неразрывноедлинноеслово";
+        let keep = lib.add(TextBlock::new(word, 20.0).width(80.0));
+        let any = lib.add(
+            TextBlock::new(word, 20.0)
+                .width(80.0)
+                .with_break(Break::Anywhere),
+        );
+        assert_eq!(lib.get(keep).unwrap().lines, 1);
+        assert!(lib.get(any).unwrap().lines > 1);
     }
 
     #[test]

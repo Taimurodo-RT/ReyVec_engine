@@ -878,6 +878,9 @@ impl UiScreens {
                     card.chip(ui, "text_align");
                 });
                 text_fx_rows(ui, &el.text_fx, &mut card);
+                if matches!(el.kind, Kind::Text(_)) || !el.children.is_empty() {
+                    text_lines_rows(ui, &el.text_lines, &mut card);
+                }
             }
         });
 
@@ -1771,6 +1774,83 @@ fn wrap_in_tag(
     format!("{before}{open}{inner}{close}{after}")
 }
 
+/// Строки и буквы (ТК.4) в разделе «Текст»: интервал, расстояние букв, отступ абзаца,
+/// «не больше N строк», регистр и перенос.
+fn text_lines_rows(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card<'_>) {
+    // Свёрнуто, пока всё как по умолчанию: раздел «Текст» и так длинный.
+    let plain = *l == reyvec_ui::model::TextLines::default();
+    egui::CollapsingHeader::new(RichText::new("Строки и буквы").color(MUTED))
+        .id_salt("ui-style-text-lines")
+        .default_open(!plain)
+        .show(ui, |ui| text_lines_body(ui, l, card));
+}
+
+fn text_lines_body(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card<'_>) {
+    card.number_row(ui, "Интервал", "line_height", l.line_height, 0.5..=4.0, "×");
+    card.number_row(
+        ui,
+        "Буквы",
+        "letter_spacing",
+        l.letter_spacing,
+        -20.0..=100.0,
+        "",
+    );
+    card.number_row(ui, "Отступ", "indent", l.indent, 0.0..=1000.0, "");
+    card.number_row(
+        ui,
+        "Строк",
+        "max_lines",
+        f32::from(l.max_lines),
+        0.0..=100.0,
+        "",
+    );
+    ui.horizontal(|ui| {
+        Card::label(ui, "Регистр");
+        use reyvec_text::Case;
+        for (text, case, word, hint) in [
+            ("Аа", Case::AsIs, "none", "Как написано"),
+            ("АА", Case::Upper, "upper", "ЗАГЛАВНЫМИ (.text_case(upper))"),
+            ("аа", Case::Lower, "lower", "строчными (.text_case(lower))"),
+        ] {
+            if Card::pick(ui, l.case == case, text, hint) {
+                card.edits
+                    .push((Edit::Set("text_case", word.to_owned()), true));
+            }
+        }
+        card.chip(ui, "text_case");
+    });
+    ui.horizontal(|ui| {
+        Card::label(ui, "Перенос");
+        let names = [
+            (reyvec_text::Break::Strict, "strict", "строго"),
+            (reyvec_text::Break::Normal, "normal", "обычно"),
+            (reyvec_text::Break::Loose, "loose", "свободно"),
+            (reyvec_text::Break::Anywhere, "anywhere", "где угодно"),
+        ];
+        let now = names
+            .iter()
+            .find(|(b, ..)| *b == l.line_break)
+            .map_or("строго", |n| n.2);
+        egui::ComboBox::from_id_salt("ui-style-break")
+            .selected_text(now)
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                for (b, word, label) in names {
+                    if ui.selectable_label(b == l.line_break, label).clicked() && b != l.line_break
+                    {
+                        card.edits
+                            .push((Edit::Set("line_break", word.to_owned()), true));
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "Где можно переносить строку: «строго» — по словам, в японском и китайском по их правилам; «где угодно» — даже посреди слова",
+            );
+        card.chip(ui, "line_break");
+    });
+}
+
 /// Обводка, тень и свечение букв (ТК.2) в разделе «Текст». Меняется первая (самая
 /// толстая) обводка, остальные из файла остаются как были.
 fn text_fx_rows(ui: &mut Ui, fx: &reyvec_ui::model::TextFx, card: &mut Card<'_>) {
@@ -1950,6 +2030,43 @@ mod tests {
         bot.set_number(&field, 40.0);
         bot.settle();
         assert!(read().contains(".font(40, \"Mono\")"), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.4: строки и буквы текста мышью — «Строк» (не больше), регистр, перенос.
+    #[test]
+    fn text_lines_by_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-text-lines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("Строки и буквы");
+        bot.settle();
+        let field = bot.numbers_right_of("Строк", 0)[0].clone();
+        bot.set_number(&field, 2.0);
+        bot.settle();
+        assert!(read().contains(".max_lines(2)"), "{}", read());
+        bot.click("АА");
+        bot.settle();
+        assert!(read().contains(".text_case(upper)"), "{}", read());
+        bot.choose("строго", "где угодно");
+        bot.settle();
+        assert!(read().contains(".line_break(anywhere)"), "{}", read());
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        let l = s.element(&[0]).expect("текст").text_lines;
+        assert_eq!((l.max_lines, l.case), (2, reyvec_text::Case::Upper));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

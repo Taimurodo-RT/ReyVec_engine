@@ -286,7 +286,54 @@ pub struct TextSpec {
     pub align: TextAlign,
     /// Свой шрифт (`.font(32, "Pixel")`, ТК.1); `None` — встроенный.
     pub family: Option<crate::fonts::FontName>,
+    /// Строки и буквы (ТК.4): интервалы, отступ, «не больше N строк», регистр, перенос.
+    pub lines: TextLines,
 }
+
+/// Как ставить строки и буквы текста (ТК.4). Наследуется, как цвет, кроме `max_lines`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLines {
+    /// `.line_height(1.4)`: расстояние между строками в долях размера букв.
+    pub line_height: f32,
+    /// `.letter_spacing(2)`: добавка между буквами, пиксели экрана.
+    pub letter_spacing: f32,
+    /// `.indent(24)`: отступ первой строки абзаца, пиксели экрана.
+    pub indent: f32,
+    /// `.max_lines(2)`: не больше стольких строк, дальше «…»; 0 — сколько выйдет.
+    pub max_lines: u16,
+    /// `.text_case(upper)`.
+    pub case: reyvec_text::Case,
+    /// `.line_break(anywhere)`.
+    pub line_break: reyvec_text::Break,
+}
+
+impl Default for TextLines {
+    fn default() -> Self {
+        Self {
+            line_height: 1.25,
+            letter_spacing: 0.0,
+            indent: 0.0,
+            max_lines: 0,
+            case: reyvec_text::Case::AsIs,
+            line_break: reyvec_text::Break::Strict,
+        }
+    }
+}
+
+/// Слова `.text_case(…)`.
+pub const TEXT_CASES: &[(&str, reyvec_text::Case)] = &[
+    ("none", reyvec_text::Case::AsIs),
+    ("upper", reyvec_text::Case::Upper),
+    ("lower", reyvec_text::Case::Lower),
+];
+
+/// Слова `.line_break(…)`.
+pub const LINE_BREAKS: &[(&str, reyvec_text::Break)] = &[
+    ("strict", reyvec_text::Break::Strict),
+    ("normal", reyvec_text::Break::Normal),
+    ("loose", reyvec_text::Break::Loose),
+    ("anywhere", reyvec_text::Break::Anywhere),
+];
 
 pub use reyvec_text::Align as TextAlign;
 
@@ -319,6 +366,8 @@ pub struct Ink {
     pub family: Option<crate::fonts::FontName>,
     /// Обводка, тень и свечение букв (ТК.2).
     pub fx: TextFx,
+    /// Строки и буквы (ТК.4).
+    pub lines: TextLines,
 }
 
 /// Обводка, тень и свечение букв (ТК.2): `.text_outline`, `.text_shadow`, `.text_glow`.
@@ -354,6 +403,7 @@ impl Ink {
             align: TextAlign::Left,
             family: None,
             fx: TextFx::default(),
+            lines: TextLines::default(),
         }
     }
 }
@@ -414,6 +464,11 @@ impl Element {
             align: self.text_align,
             family: self.family,
             fx: self.text_fx,
+            // «Не больше N строк» у каждого текста своё.
+            lines: TextLines {
+                max_lines: 0,
+                ..self.text_lines
+            },
         }
     }
 }
@@ -434,6 +489,8 @@ pub struct Element {
     pub family: Option<crate::fonts::FontName>,
     /// Обводка, тень и свечение букв этого элемента и (по наследству) его детей (ТК.2).
     pub text_fx: TextFx,
+    /// Строки и буквы этого элемента и (по наследству) его детей (ТК.4).
+    pub text_lines: TextLines,
     pub children: Vec<Element>,
     pub pos: Pos,
     /// Вид блока, как написан в файле (`Rect`, `Button`), и классы.
@@ -935,6 +992,12 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "text_outline",
     "text_shadow",
     "text_glow",
+    "line_height",
+    "letter_spacing",
+    "indent",
+    "max_lines",
+    "text_case",
+    "line_break",
     "id",
     "drag",
     "drop",
@@ -1576,6 +1639,56 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 // У текста и (по наследству) у текстов внутри контейнера (СП.2).
                 el.weight = text_weight(&m.args[0].value)
                     .ok_or_else(|| meaning(m.args[0].pos, TEXT_WEIGHT_HELP))?;
+            }
+        }
+        // Строки и буквы (ТК.4): у текста и (по наследству) у текстов внутри.
+        "line_height" | "letter_spacing" | "indent" | "max_lines" => {
+            count(1..=1)?;
+            let help = match name {
+                "line_height" => {
+                    ".line_height(1.4): расстояние между строками в долях размера букв"
+                }
+                "letter_spacing" => ".letter_spacing(2): добавка между буквами в пикселях",
+                "indent" => ".indent(24): отступ первой строки абзаца в пикселях",
+                _ => {
+                    ".max_lines(2): не больше стольких строк, дальше многоточие; 0 — сколько выйдет"
+                }
+            };
+            let v = number(&m.args[0], help)?;
+            let lines = &mut el.text_lines;
+            match name {
+                "line_height" => lines.line_height = v.clamp(0.5, 4.0),
+                "letter_spacing" => lines.letter_spacing = v.clamp(-20.0, 100.0),
+                "indent" => lines.indent = v.clamp(0.0, 1000.0),
+                _ => lines.max_lines = v.clamp(0.0, 1000.0).round() as u16,
+            }
+        }
+        "text_case" | "line_break" => {
+            count(1..=1)?;
+            let word = match &m.args[0].value {
+                Value::Name(n) => Some(n.as_str()),
+                _ => None,
+            };
+            if name == "text_case" {
+                el.text_lines.case = word
+                    .and_then(|w| TEXT_CASES.iter().find(|(n, _)| *n == w))
+                    .map(|(_, c)| *c)
+                    .ok_or_else(|| {
+                        meaning(
+                            m.args[0].pos,
+                            ".text_case: upper (ЗАГЛАВНЫЕ), lower (строчные) или none",
+                        )
+                    })?;
+            } else {
+                el.text_lines.line_break = word
+                    .and_then(|w| LINE_BREAKS.iter().find(|(n, _)| *n == w))
+                    .map(|(_, c)| *c)
+                    .ok_or_else(|| {
+                        meaning(
+                            m.args[0].pos,
+                            ".line_break: strict (по умолчанию, японские правила), normal, loose или anywhere (даже посреди слова)",
+                        )
+                    })?;
             }
         }
         // Обводка, тень и свечение букв (ТК.2): у текста и (по наследству) у текстов
@@ -2338,6 +2451,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
     el.text_align = ink.align;
     el.family = ink.family;
     el.text_fx = ink.fx;
+    el.text_lines = ink.lines;
     el.origins.clear();
     let script = std::mem::take(&mut el.script);
     let result = (|| {
@@ -2383,6 +2497,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
         spec.weight = el.weight;
         spec.align = el.text_align;
         spec.family = el.family;
+        spec.lines = el.text_lines;
         if let Some(parts) = &spec.parts {
             spec.text = joined(parts, &env.data)?;
         }
@@ -2502,10 +2617,14 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
                 ));
             }
-            "text_align" => {
+            "text_align" | "line_height" | "letter_spacing" | "indent" | "max_lines"
+            | "text_case" | "line_break" => {
                 return Err(meaning(
                     i.pos,
-                    ".text_align в состоянии нельзя: строки раскладываются заранее",
+                    format!(
+                        ".{} в состоянии нельзя: строки раскладываются заранее",
+                        i.name
+                    ),
                 ));
             }
             "weight" if !matches!(el.kind, Kind::Icon(_)) => {
@@ -3321,6 +3440,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 weight: ctx.ink.weight,
                 align: ctx.ink.align,
                 family: ctx.ink.family,
+                lines: ctx.ink.lines,
             })
         }
         "Bar" => {
@@ -3436,6 +3556,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 weight: ctx.ink.weight,
                 align: ctx.ink.align,
                 family: ctx.ink.family,
+                lines: ctx.ink.lines,
             })
         }
         _ => unreachable!("имя проверено выше"),
@@ -3468,6 +3589,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         text_align: ctx.ink.align,
         family: ctx.ink.family,
         text_fx: ctx.ink.fx,
+        text_lines: ctx.ink.lines,
         children: Vec::new(),
         pos: node.pos,
         type_name: me.kind.clone(),
@@ -3670,6 +3792,7 @@ pub fn screen(
         text_align: root_ctx.ink.align,
         family: root_ctx.ink.family,
         text_fx: root_ctx.ink.fx,
+        text_lines: root_ctx.ink.lines,
         children: Vec::new(),
         pos: decl.pos,
         type_name: decl.name.clone(),
