@@ -856,7 +856,7 @@ mod tests {
         bot.pick("Прямоугольник");
         bot.click("Ничего");
         bot.click("Переключает да/нет");
-        assert!(read().contains(".toggle($game.ui.on)"), "{}", read());
+        assert!(read().contains(".toggle($game.hero.dead)"), "{}", read());
         let field = |bot: &Bot, label: &str| {
             bot.widgets
                 .iter()
@@ -865,7 +865,7 @@ mod tests {
                 .clone()
         };
         let w = field(&bot, "Данные поведения");
-        assert_eq!(w.value, "game.ui.on");
+        assert_eq!(w.value, "game.hero.dead");
         bot.click_at(w.rect.center());
         bot.type_text("settings.audio.music");
         assert!(
@@ -882,6 +882,62 @@ mod tests {
         bot.click("Переключает да/нет");
         bot.click("Ничего");
         assert!(!read().contains(".toggle("), "{}", read());
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// СВ.3: тексты со вставками данных игры и «виден, когда…» правятся мышью.
+    #[test]
+    fn text_inserts_and_visibility_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-inserts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.click("+ Данные игры ▾");
+        bot.click("game.hero.coins");
+        assert!(
+            read().contains("Text(\"Текст\\(game.hero.coins)\")"),
+            "{}",
+            read()
+        );
+        let field = |bot: &Bot, label: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.role == Role::TextInput && w.label == label)
+                .unwrap_or_else(|| panic!("нет поля «{label}»"))
+                .clone()
+        };
+        let w = field(&bot, "Текст со вставками");
+        assert_eq!(w.value, "Текст\\(game.hero.coins)");
+        bot.click_at(w.rect.center());
+        bot.type_text("Монет: \\(game.hero.coins)");
+        assert!(
+            read().contains("Text(\"Монет: \\(game.hero.coins)\")"),
+            "{}",
+            read()
+        );
+        bot.click("Виден по данным ▾");
+        bot.click("game.hero.dead");
+        assert!(read().contains(".visible(game.hero.dead)"), "{}", read());
+        let w = field(&bot, "Условие видимости");
+        bot.click_at(w.rect.center());
+        bot.type_text("game.hero.coins > 2");
+        assert!(
+            read().contains(".visible(game.hero.coins > 2)"),
+            "{}",
+            read()
+        );
         assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
