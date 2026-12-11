@@ -52,6 +52,7 @@ mod save;
 mod script_api;
 mod scripts;
 mod sheet;
+mod shots;
 mod signals;
 mod spawn;
 mod sprites;
@@ -145,6 +146,7 @@ impl SceneWorld {
         world.init_resource::<GameInput>();
         world.init_resource::<LastPress>();
         world.init_resource::<Combat>();
+        world.init_resource::<shots::Shots>();
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
         world.init_resource::<Images>();
@@ -229,6 +231,7 @@ impl SceneWorld {
             dir: file.dir.as_deref(),
             order: 0,
             entities: 0,
+            scripted: false,
             in_player: false,
             rig: None,
             hero: None,
@@ -291,7 +294,7 @@ impl SceneWorld {
             sensor: None,
         };
         spawner.node(&root, None, "сцена")?;
-        if !file.water.is_empty() {
+        if !file.water.is_empty() || spawner.scripted {
             spawner.units()?;
         }
         spawner.earth(&file.earth)?;
@@ -337,7 +340,7 @@ impl SceneWorld {
                 (gather_solids, sheet_solids).chain(),
                 talk_by_key,
                 (play, sheet_pushes).chain(),
-                hazards,
+                (hazards, shots::fly_shots).chain(),
                 signals,
                 earth::earth_step,
                 physics_step,

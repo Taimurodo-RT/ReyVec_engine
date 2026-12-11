@@ -38,13 +38,14 @@ type Talkers<'w, 's> = Query<
 
 type Pictures<'w, 's> = Query<'w, 's, (&'static SvgPicture, &'static GlobalPlacement)>;
 type Sprites<'w, 's> = Query<'w, 's, (&'static super::HeroSprite, &'static GlobalPlacement)>;
-/// События, звуки, переход, музыка и картинки мира.
+/// События, звуки, переход, музыка, картинки и снаряды мира.
 type GameRes<'w> = (
     Res<'w, Events>,
     Res<'w, SoundFiles>,
     Res<'w, signals::TravelWish>,
     Res<'w, Music>,
     Res<'w, super::Images>,
+    Res<'w, super::shots::Shots>,
 );
 
 /// Снимок для рисования.
@@ -61,7 +62,7 @@ pub(super) fn collect(
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
-    (events, sounds, travel, music, images): GameRes,
+    (events, sounds, travel, music, images, shots): GameRes,
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
     (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
@@ -78,6 +79,7 @@ pub(super) fn collect(
         _ => None,
     };
     water.draw(units, &mut free);
+    shots.draw(phys.extra.unit_circle, &mut free);
     let mut drawn: Vec<(Drawn, &GlobalPlacement)> = shapes
         .iter()
         .map(|(s, g)| (Drawn::Shape(s), g))

@@ -32,11 +32,11 @@ type Actors<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_scripts(
     time: Res<SceneTime>,
-    combat: Res<Combat>,
+    mut combat: ResMut<Combat>,
     mut res: ResMut<ScriptRes>,
     mut events: ResMut<Events>,
     mut logic: ResMut<Logic>,
-    players: Query<&Player>,
+    mut players: Query<&mut Player>,
     mut actors: Actors,
     input: Res<GameInput>,
     settings: Res<Settings>,
@@ -106,6 +106,8 @@ pub(super) fn run_scripts(
     for (e, name, from) in std::mem::take(&mut logic.to_scripts) {
         signals.entry(e).or_default().push((name, from));
     }
+    // Кто ранил героя на этом шаге: урон и откуда (Дм.3).
+    let mut hurts: Vec<(u32, f64)> = Vec::new();
     // Твёрдое уровня для обрывов (Дм.2): собирается, только если есть враги.
     let mut level: Option<Space> = None;
     // Неподвижные опоры для пути по платформам (Дм.2).
@@ -118,7 +120,7 @@ pub(super) fn run_scripts(
         .collect();
     for (entity, mut s, mut place, target, zone) in &mut actors {
         let s = &mut *s;
-        let (pos, vel, on_ground, wall, hp, alive) = match &target {
+        let (pos, vel, on_ground, wall, hp, alive, face) = match &target {
             Some(t) => {
                 let b = &t.dummy.body;
                 (
@@ -128,9 +130,18 @@ pub(super) fn run_scripts(
                     b.wall,
                     t.dummy.hp,
                     t.dummy.alive(),
+                    if b.facing < 0.0 { -1.0 } else { 1.0 },
                 )
             }
-            None => (place.at, [0.0, 0.0], false, 0.0, 0, true),
+            None => (
+                place.at,
+                [0.0, 0.0],
+                false,
+                0.0,
+                0,
+                true,
+                if place.flip { -1.0 } else { 1.0 },
+            ),
         };
         let edge = match &target {
             Some(t) if t.dummy.body.on_ground => {
@@ -171,6 +182,7 @@ pub(super) fn run_scripts(
             edge,
             arrived: s.walker.going == reyvec_game::nav::Going::Arrived,
             no_path: s.walker.going == reyvec_game::nav::Going::NoPath,
+            face,
             hp,
             alive,
             touching,
@@ -202,13 +214,25 @@ pub(super) fn run_scripts(
                 }
                 // Прыжок врага всегда в полную высоту.
                 t.dummy.intent.jump_held = true;
+                // Летун (Дм.3): вверх-вниз.
+                t.dummy.fly_y = out.move_y;
+                if let Some(f) = out.face {
+                    t.dummy.body.facing = f;
+                }
             }
             None => {
                 if let (Some(x), Some(y)) = (out.x, out.y) {
                     place.at = [x, y];
                 }
                 place.opacity = if out.hidden { 0.0 } else { s.opacity };
+                if let Some(f) = out.face {
+                    place.flip = f < 0.0;
+                }
             }
+        }
+        // Ранить героя (Дм.3, `me.hurt_hero`): отброс от предмета.
+        if out.hurt_hero > 0 && alive {
+            hurts.push((out.hurt_hero, pos[0]));
         }
         if out.collected && !s.collected {
             events.list.push_back((
@@ -219,6 +243,11 @@ pub(super) fn run_scripts(
             ));
         }
         s.collected = out.collected;
+    }
+    if let Some(mut p) = players.iter_mut().max_by_key(|p| p.controlled) {
+        for (amount, from) in hurts {
+            super::play::hurt_hero(&mut p, amount, from, step, &mut events, &mut combat);
+        }
     }
     // Сглаженное время скриптов за шаг (9.20): видно на панели.
     let ms = started.elapsed().as_secs_f64() * 1000.0;
