@@ -1,0 +1,109 @@
+// Разговоры демо «Лес и мастерская» (Дм.5): заменяет экран разговора движка
+// (engine:/ui/story.rui) только для этого проекта. Ключи story.* и кнопки story_*()
+// те же — полный список в шапке файла движка.
+// Вид: окно внизу на всю ширину середины, слева портрет говорящего, справа имя,
+// текст и ответы. Фон тёмный нейтральный (подходит и к лесу, и к мастерской),
+// акцент тёплый.
+//
+// Портрет: картинка portrets/<id персонажа>.png (id — имя файла персонажа в «Сюжете»,
+// ключ story.say.who). Нового персонажа добавить: положить картинку в portrets и
+// дописать строчку .when в рамку портрета ниже. Нет своей — силуэт portrets/kto.png.
+
+head {
+    theme("themes/base")
+    styles("styles/story")
+}
+
+screen Say {
+    if story.talking == true {
+        Row(spacing: 24, align: start) {
+            // Портрет: рассказчик (пустой story.say.who) говорит без портрета.
+            Rect().class(portrait)
+                .background(image("portrets/kto.png"))
+                .when(story.say.who == "geroy") { .background(image("portrets/geroy.png")) }
+                .when(story.say.who == "lesnik") { .background(image("portrets/lesnik.png")) }
+                .when(story.say.who == "master") { .background(image("portrets/master.png")) }
+                .visible(story.say.who != "")
+
+            Column(spacing: 10, align: stretch) {
+                Text("\(story.say.name)").class(talk_name).color(story.say.color)
+                    .visible(story.say.name != "")
+                Text("\(story.say.shown)").class(talk_text)
+                Rect().height(2)
+                for choice in story.choices {
+                    Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
+                        .class(answer)
+                        .when(choice.seen) { .color(var(muted)) }
+                }
+                Row(spacing: 6, align: center) {
+                    Button("История", icon: "clock") { story_history() }.class(small)
+                    Button("Пропуск", icon: "fast-forward") { story_skip() }.class(small)
+                        .when(story.skip) { .color(var(ember)) }
+                    Button("Авто", icon: "play") { story_auto() }.class(small)
+                        .when(story.auto) { .color(var(ember)) }
+                    Spacer()
+                    Button("Дальше", icon: "chevron-right") { story_next() }.class(next)
+                        .visible(story.choices.count == 0)
+                        .when(story.say.waiting == false) { .opacity(0.4) }
+                }
+                // Ошибка разговора (нет карточки, сломан скрипт) — чтобы её было видно.
+                Text("\(story.problem)").font(16).color(var(danger))
+                    .visible(story.problem != "")
+            }
+            .width(970)
+        }
+        .class(talk_window)
+    }
+}.role(say)
+
+screen History {
+    Rect().size(100%, 100%).background(#000000A0)
+
+    Column(align: stretch) {
+        Text("Что было сказано").class(history_title)
+        Scroll {
+            Column(spacing: 8, align: stretch) {
+                for said in story.history {
+                    Row(spacing: 8) {
+                        Text("\(said.name):").font(20).color(var(ember))
+                            .visible(said.chosen == false)
+                        Text("—").font(20).color(var(muted))
+                            .visible(said.chosen)
+                        Text("\(said.text)").font(20).color(var(text))
+                            .when(said.chosen) { .color(var(muted)) }
+                    }
+                }
+            }
+        }
+        .height(480)
+        Button("Закрыть", icon: "x") { story_history() }.class(next)
+    }
+    .class(history_window)
+}.role(history)
+
+// Реплика над головой: светлый пузырь над говорящим (точка story.say).
+screen Bubble {
+    if story.talking == true {
+        Column(spacing: 2, align: start) {
+            Text("\(story.say.name)").font(16).weight(bold).color(#A0601E)
+                .visible(story.say.name != "")
+            Text("\(story.say.shown)").font(18).color(#1B1E24)
+        }
+        .padding(10, 14)
+        .background(#F2EEE4)
+        .radius(14)
+        .offset(0, -8)
+        .follow(story.say)
+    }
+}.role(bubble)
+
+// Голос за кадром: только текст, как субтитр.
+screen Voiceover {
+    if story.talking == true {
+        Text("\(story.say.shown)").font(24).color(var(text))
+            .padding(8, 18)
+            .background(#000000A8)
+            .radius(6)
+            .anchor(bottom, margin: 56)
+    }
+}.role(voiceover)
