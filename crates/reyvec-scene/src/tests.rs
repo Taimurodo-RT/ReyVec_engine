@@ -2910,3 +2910,180 @@ fn exit_without_level_is_the_end_of_the_game() {
         .expect("герой дошёл до выхода — просьба");
     assert!(travel.finish && travel.level.is_empty(), "{travel:?}");
 }
+
+/// Дм.3: стрелок (`scene.shoot`) смотрит на героя (`me.face`) и стреляет; снаряд ранит
+/// героя и гаснет; снаряд в стену гаснет облачком и героя не трогает.
+#[test]
+fn shooter_turns_to_the_hero_and_its_shot_hurts_him() {
+    let dir = std::env::temp_dir().join(format!("reyvec-shoot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/shooter.luau"),
+        "function update(me, hero, dt)\n  me.face = if hero.x < me.x then -1 else 1\n  me.wait = (me.wait or 0.5) - dt\n  if me.wait <= 0 and me.once == nil then\n    me.once = true\n    scene.shoot(me.x + me.face * 0.15, me.y, me.face * 2, 0, 2)\n  end\n  me.seen_face = me.face\nend\n",
+    )
+    .unwrap();
+    let level = |hero_x: f64, wall: bool| {
+        let wall = if wall {
+            r##"(name: "стенка", solids: [(at: (-0.7, -0.5), size: (0.1, 0.6))]),"##
+        } else {
+            ""
+        };
+        minimal(&format!(
+            r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    {wall}
+    (name: "герой", at: ({hero_x}, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "стрелок", at: (0.0, -0.7), dummy: (size: (0.16, 0.2), hp: 3), script: "scripts/shooter.luau",
+        shapes: [Rect(at: (0.0, 0.0), size: (0.16, 0.2), color: "#a33")]),
+]"##
+        ))
+    };
+    let run = |text: &str| {
+        let file = SceneFile::parse_in(text, Some(&dir)).unwrap();
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let mut t = 0;
+        let mut seen = 0;
+        let (mut hurt, mut puff, mut drawn) = (None, false, false);
+        let circles = |w: &SceneWorld| {
+            w.snapshot()
+                .items
+                .iter()
+                .filter(|i| matches!(i, SceneItem::Shape(_)))
+                .count()
+        };
+        let before = {
+            t = steps(&mut w, t, 1);
+            circles(&w)
+        };
+        for _ in 0..120 {
+            t = steps(&mut w, t, 1);
+            let snap = w.snapshot();
+            assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+            drawn |= circles(&w) > before;
+            for e in fresh(&w, &mut seen) {
+                match e {
+                    GameEvent::Hurt { amount, dir, .. } => hurt = Some((amount, dir)),
+                    GameEvent::Cue {
+                        cue: crate::Cue::Puff,
+                        ..
+                    } => puff = true,
+                    _ => {}
+                }
+            }
+        }
+        (hurt, puff, drawn, w.snapshot().player.unwrap().hp)
+    };
+    // Герой слева: стрелок повернулся влево, снаряд долетел, ранил на 2 и отбросил влево.
+    let (hurt, puff, drawn, hp) = run(&level(-1.2, false));
+    assert_eq!(hurt, Some((2, -1.0)));
+    assert!(!puff, "попал в героя, не в стену");
+    assert!(drawn, "снаряд виден");
+    assert_eq!(hp, 1);
+    // Между ними стенка: снаряд гаснет о неё, герой цел.
+    let (hurt, puff, _, hp) = run(&level(-1.2, true));
+    assert_eq!(hurt, None);
+    assert!(puff, "облачко у стены");
+    assert_eq!(hp, 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дм.3: `me.hurt_hero` ранит героя один раз за запись (дальше — неуязвимость), летун
+/// (`fly: true`) висит в воздухе и поднимается по `me.move_y`.
+#[test]
+fn script_hurts_the_hero_and_flyer_keeps_in_the_air() {
+    let dir = std::env::temp_dir().join(format!("reyvec-flyer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/bat.luau"),
+        "function update(me, hero)\n  if me.time > 1 then me.move_y = 0.3 end\n  if math.abs(hero.x - me.x) < 2 and me.done == nil then\n    me.done = true\n    me.hurt_hero = 1\n  end\nend\n",
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    (name: "герой", at: (0.6, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "мышь", at: (0.0, 0.2), dummy: (size: (0.16, 0.1), hp: 1, fly: true), script: "scripts/bat.luau",
+        shapes: [Rect(at: (0.0, 0.0), size: (0.16, 0.1), color: "#333")]),
+]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut seen = 0;
+    let mut hurts = Vec::new();
+    let mut t = 0;
+    for _ in 0..60 {
+        t = steps(&mut w, t, 1);
+        for e in fresh(&w, &mut seen) {
+            if let GameEvent::Hurt { amount, dir, .. } = e {
+                hurts.push((amount, dir));
+            }
+        }
+    }
+    let snap = w.snapshot();
+    assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+    assert_eq!(hurts, vec![(1, 1.0)], "один раз, отброс вправо от мыши");
+    assert_eq!(snap.player.unwrap().hp, 2);
+    let y = snap.targets[0].at[1];
+    assert!((y - 0.2).abs() < 1e-4, "мышь висит: {y}");
+    t = steps(&mut w, t, 60);
+    let _ = t;
+    let y = w.snapshot().targets[0].at[1];
+    assert!(y > 0.4, "мышь поднялась: {y}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дм.3: враги демо (четыре вида) живут в своих уровнях без ошибок скриптов: не
+/// проваливаются, не улетают за стены, патрульные и летун двигаются.
+#[test]
+fn demo_enemies_live_in_their_levels() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let dir = root.join("scenes");
+    let mut kinds = std::collections::BTreeSet::new();
+    for name in [
+        "les-1.rscene",
+        "les-2.rscene",
+        "masterskaya-1.rscene",
+        "masterskaya-2.rscene",
+    ] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        for n in &file.nodes {
+            for b in n.behaviour_list().unwrap() {
+                if b.file.contains("vrag-") {
+                    kinds.insert(b.file.clone());
+                }
+            }
+        }
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let start: Vec<[f32; 2]> = {
+            steps(&mut w, 0, 1);
+            w.snapshot().targets.iter().map(|t| t.at).collect()
+        };
+        assert!(!start.is_empty(), "{name}: нет врагов");
+        let mut far = vec![0.0f32; start.len()];
+        let mut t = 1;
+        for _ in 0..600 {
+            t = steps(&mut w, t, 1);
+            let snap = w.snapshot();
+            assert!(snap.scripts.errors.is_empty(), "{name}: {:?}", snap.scripts);
+            for (i, e) in snap.targets.iter().enumerate() {
+                assert!(
+                    e.at[0].abs() < 4.9 && e.at[1] > -0.8 && e.at[1] < 2.6,
+                    "{name}: враг {i} ушёл из уровня: {:?}",
+                    e.at
+                );
+                far[i] = far[i].max((e.at[0] - start[i][0]).abs());
+            }
+        }
+        // Стрелок и охотник могут стоять (героя не видно); хоть кто-то ходит.
+        assert!(far.iter().any(|d| *d > 0.15), "{name}: все стоят: {far:?}");
+    }
+    assert_eq!(kinds.len(), 4, "четыре вида врагов: {kinds:?}");
+}

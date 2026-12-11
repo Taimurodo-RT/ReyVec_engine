@@ -11,7 +11,7 @@
 
 use crate::Aabb;
 use crate::controller::{Body, Collider, Intent, Tuning};
-use crate::space::Space;
+use crate::space::{Filter, Space};
 
 /// Настройки удара.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -260,6 +260,11 @@ pub struct Dummy {
     /// Чего хочет (6.9): скрипт врага задаёт бег и прыжок; у манекена без скрипта —
     /// ничего.
     pub intent: Intent,
+    /// Летает (Дм.3): тяжести нет, бег `intent.x` и подъём [`Self::fly_y`] — доли
+    /// скорости бега по своим осям.
+    pub fly: bool,
+    /// Вверх (1) или вниз (-1) у летуна, доля скорости бега.
+    pub fly_y: f64,
 }
 
 /// Сколько светится манекен после попадания.
@@ -293,6 +298,8 @@ impl Dummy {
             respawn,
             moved: [0.0, 0.0],
             intent: Intent::default(),
+            fly: false,
+            fly_y: 0.0,
         }
     }
 
@@ -332,12 +339,45 @@ impl Dummy {
     /// Шаг тела длиной `dt` в мире столкновений `space` (без героя).
     pub fn step(&mut self, space: &Space, dt: f64) {
         let before = self.body.pos;
-        if self.alive() {
+        if self.alive() && self.fly {
+            self.fly_step(space, dt);
+            self.intent.jump_pressed = false;
+        } else if self.alive() {
             self.body.step(&self.tuning, self.intent, space, dt);
             // Нажатие прыжка — только на первом из шагов.
             self.intent.jump_pressed = false;
         }
         self.moved = [self.body.pos[0] - before[0], self.body.pos[1] - before[1]];
+    }
+
+    /// Шаг летуна: скорость тянется к желаемой (разгон как на земле), путь по осям
+    /// обрезается о твёрдое; доски не держат.
+    fn fly_step(&mut self, space: &Space, dt: f64) {
+        let want = [
+            self.intent.x.clamp(-1.0, 1.0) * self.tuning.speed,
+            self.fly_y.clamp(-1.0, 1.0) * self.tuning.speed,
+        ];
+        let a = self.tuning.accel * dt;
+        for (v, w) in self.body.vel.iter_mut().zip(want) {
+            *v += (w - *v).clamp(-a, a);
+        }
+        let f = Filter::default().slopes(true);
+        self.body.wall = 0.0;
+        for axis in 0..2 {
+            let d = self.body.vel[axis] * dt;
+            let (moved, hit) = space.sweep(self.bounds(), axis, d, &f);
+            self.body.pos[axis] += moved;
+            if hit.is_some() {
+                if axis == 0 {
+                    self.body.wall = d.signum();
+                }
+                self.body.vel[axis] = 0.0;
+            }
+        }
+        if self.intent.x.abs() > 0.05 {
+            self.body.facing = self.intent.x.signum();
+        }
+        self.body.on_ground = false;
     }
 
     /// Таймеры, которые идут и во время стоп-кадра: свечение и появление снова.
@@ -481,6 +521,39 @@ mod tests {
             "доехал до стены и встал у неё"
         );
         assert!(d.body.vel[0].abs() < 1e-9);
+    }
+
+    #[test]
+    fn flying_dummy_hangs_in_the_air_and_stops_at_the_wall() {
+        let mut d = Dummy::new([1.0, 1.0], [0.16, 0.16], 2, 2.0);
+        d.fly = true;
+        let solids = floor();
+        for _ in 0..60 {
+            d.step(&Space::of(&solids), DT);
+        }
+        assert!(
+            (d.body.pos[1] - 1.0).abs() < 1e-9,
+            "не падает: {:?}",
+            d.body.pos
+        );
+        // Подъём медленный: за 2 с летун не выше стены.
+        d.fly_y = 0.2;
+        d.intent.x = 1.0;
+        for _ in 0..120 {
+            d.step(&Space::of(&solids), DT);
+            assert!(d.bounds().max[0] <= 2.0 + TOL, "летун прошёл стену");
+        }
+        assert!(d.body.pos[1] > 1.4, "поднялся: {:?}", d.body.pos);
+        assert_eq!(d.body.wall, 1.0, "упёрся в стену справа");
+        assert_eq!(d.body.facing, 1.0);
+        d.intent.x = -1.0;
+        d.fly_y = -1.0;
+        for _ in 0..200 {
+            d.step(&Space::of(&solids), DT);
+            assert!(d.bounds().min[1] >= -TOL, "летун в полу");
+        }
+        assert!(d.bounds().min[1] < 0.01, "сел на пол сверху");
+        assert_eq!(d.body.facing, -1.0);
     }
 
     #[test]

@@ -199,6 +199,9 @@ fn command(world: &mut World, c: SceneCommand) {
                 .extra
                 .request(&name, at, vel);
         }
+        SceneCommand::Shoot { at, vel, damage } => {
+            world.resource_mut::<shots::Shots>().add(at, vel, damage);
+        }
         // Образцы объёма (С.6г) листу не приходят: его скрипты шлют `Spawn`.
         SceneCommand::Spawn3 { .. } => {}
         SceneCommand::Cue {

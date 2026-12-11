@@ -300,6 +300,12 @@ pub const ME: &[Cap] = &[
         Ty::Bool,
         "до места go_x, go_y не дойти: высоко, далеко или под ним нет опоры",
     )),
+    sheet(given(
+        "face",
+        "смотрит",
+        Ty::Number,
+        "куда смотрит: -1 влево, 1 вправо; можно записать, чтобы повернуться",
+    )),
     sheet(given("hp", "здоровье", Ty::Number, "здоровье")),
     given("alive", "цел", Ty::Bool, "цел (не разбит)"),
     sheet(given(
@@ -362,6 +368,18 @@ pub const ME: &[Cap] = &[
         "идти к y",
         Ty::Number,
         "высота места, куда идти (вместе с go_x)",
+    )),
+    sheet(written(
+        "move_y",
+        "лететь вверх",
+        Ty::Number,
+        "летун (dummy с fly: true): от -1 (вниз) до 1 (вверх)",
+    )),
+    sheet(written(
+        "hurt_hero",
+        "ранить героя",
+        Ty::Number,
+        "ранить героя на столько в этом шаге (отбрасывает от врага); 0 — нет",
     )),
     sheet(written("hidden", "спрятан", Ty::Bool, "не виден")),
     sheet(written(
@@ -506,6 +524,20 @@ pub const SCENE: &[Cap] = &[
         Ty::Nothing,
         "новое тело образца с spawn в файле сцены; в 3D — scene.spawn(\"образец\", x, y, z, vx, vy, vz)",
     ),
+    sheet(func(
+        "shoot",
+        "Выстрелить",
+        "(x, y, vx, vy [, урон])",
+        &[
+            arg("x", Ty::Number),
+            arg("y", Ty::Number),
+            arg("vx", Ty::Number),
+            arg("vy", Ty::Number),
+            opt("урон", Ty::Number),
+        ],
+        Ty::Nothing,
+        "снаряд: летит прямо, ранит героя касанием (урон 1, если не сказано), гаснет о стену или через 3 с",
+    )),
     func(
         "sound",
         "Звук",

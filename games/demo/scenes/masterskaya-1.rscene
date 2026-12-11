@@ -70,5 +70,32 @@
             ],
             lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
         ),
+        // Стрелок (Дм.3): стоит, поворачивается к герою и стреляет искрами.
+        (
+            name: "стрелок на полке",
+            at: (1.6, 0.06),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.18, 0.22), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-strelok.luau")],
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.18, 0.18), corner: 0.03, color: "#5e5a66"),
+                Rect(at: (0.07, 0.05), size: (0.08, 0.05), color: "#3a3640"),
+                Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
+            ],
+        ),
+        // Охотник (Дм.3): увидел героя — идёт к нему по платформам, потерял — домой.
+        (
+            name: "охотник мастерской",
+            at: (-2.6, -0.65),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.16, 0.24), hp: 3, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-pogonya.luau", params: {"see": 1.8})],
+            shapes: [
+                Rect(at: (0.0, -0.01), size: (0.16, 0.22), corner: 0.04, color: "#7a3a3a"),
+                Rect(at: (0.03, 0.06), size: (0.06, 0.03), color: "#ffcf6a"),
+            ],
+        ),
     ],
 )

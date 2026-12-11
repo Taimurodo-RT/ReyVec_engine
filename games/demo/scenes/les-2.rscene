@@ -71,5 +71,33 @@
             ],
             lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
         ),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук на ветке",
+            at: (0.0, 0.06),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#5a7a3a"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
+        // Охотник (Дм.3): увидел героя — идёт к нему по платформам, потерял — домой.
+        (
+            name: "лесной охотник",
+            at: (2.8, -0.65),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.16, 0.24), hp: 3, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-pogonya.luau", params: {"see": 1.6})],
+            shapes: [
+                Rect(at: (0.0, -0.01), size: (0.16, 0.22), corner: 0.04, color: "#7a3a3a"),
+                Rect(at: (0.03, 0.06), size: (0.06, 0.03), color: "#ffcf6a"),
+            ],
+        ),
     ],
 )

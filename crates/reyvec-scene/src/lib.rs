@@ -1080,6 +1080,8 @@ pub struct DummyDesc {
     pub contact: u32,
     /// Как падает разбитый (9.6г): разлетается обломками или оседает куклой.
     pub fall: Fall,
+    /// Летает (Дм.3): тяжести нет, скрипт ведёт его `me.move` и `me.move_y`.
+    pub fly: bool,
 }
 
 /// Как падает разбитый враг (9.6г).
@@ -1100,6 +1102,7 @@ impl Default for DummyDesc {
             respawn: 2.0,
             contact: 0,
             fall: Fall::Break,
+            fly: false,
         }
     }
 }
@@ -2269,8 +2272,10 @@ impl SceneFile {
         }
         // Что не удалось (нет файла, не разбилась форма), не страшно: `finish` попробует
         // ещё раз и скажет, где ошибка.
+        let mut units = !file.water.is_empty();
         for node in NodeDesc::all(&file) {
             walk(&node, &mut |n| {
+                units |= needs_units(n);
                 let tiles = n
                     .tiles
                     .as_ref()
@@ -2317,6 +2322,18 @@ impl SceneFile {
                     }
                 }
             });
+        }
+        // Единичные фигуры — после всех, как при сборке мира.
+        if units {
+            for shape in unit_shapes() {
+                let (key, path, stroke) = shape.geometry();
+                if known.contains(&key) || !seen.insert(key.clone()) {
+                    continue;
+                }
+                if let Ok(id) = batch.add(white_shape(path, stroke)) {
+                    keys.push((key, id));
+                }
+            }
         }
         Ok(PreparedScene {
             file,
@@ -2517,6 +2534,48 @@ fn check_point(what: &str, p: P) -> Result<(), String> {
 }
 
 /// Квадрат обломков (6.10): белый, 1 на 1, цвет и размер — у каждого обломка свои.
+/// Отрезок 1×1, круг диаметром 1 и треугольник: из них рисуются нитки сочленений, мягкие
+/// тела, вода и снаряды скриптов (`units` при сборке мира).
+pub(crate) fn unit_shapes() -> [ShapeDesc; 3] {
+    let white = Hex(Color::WHITE);
+    [
+        ShapeDesc::Rect {
+            at: (0.0, 0.0),
+            size: (1.0, 1.0),
+            angle: 0.0,
+            corner: 0.0,
+            color: white,
+            stroke: None,
+            solid: false,
+            oneway: false,
+        },
+        ShapeDesc::Circle {
+            at: (0.0, 0.0),
+            r: 0.5,
+            color: white,
+            stroke: None,
+            solid: false,
+            oneway: false,
+        },
+        ShapeDesc::Polygon {
+            points: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            at: (0.0, 0.0),
+            angle: 0.0,
+            color: white,
+            stroke: None,
+            solid: false,
+            oneway: false,
+        },
+    ]
+}
+
+/// Нужны ли предмету единичные фигуры ([`unit_shapes`]): нитки, мягкое тело, скрипт.
+pub(crate) fn needs_units(n: &NodeDesc) -> bool {
+    n.soft.is_some()
+        || n.joints.iter().any(|j| j.line.is_some())
+        || n.behaviour_list().is_ok_and(|l| !l.is_empty())
+}
+
 pub(crate) fn debris_square() -> ShapeDesc {
     ShapeDesc::Rect {
         at: (0.0, 0.0),

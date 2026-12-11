@@ -9,6 +9,9 @@ pub(super) struct Spawner<'a> {
     pub(super) dir: Option<&'a std::path::Path>,
     pub(super) order: u32,
     pub(super) entities: usize,
+    /// Есть предмет со скриптом: после всех предметов нужны единичные фигуры (снаряды,
+    /// Дм.3) — в том же порядке, что и в `SceneFile::prepare`.
+    pub(super) scripted: bool,
     /// Строится содержимое героя: внутри него бывают кости его поз.
     pub(super) in_player: bool,
     pub(super) rig: Option<Arc<reyvec_game::Rig>>,
@@ -192,39 +195,10 @@ impl Spawner<'_> {
             return Ok(());
         }
         let fail = |m: String| SceneError::new(format!("нитки физики: {m}"));
-        let rect = ShapeDesc::Rect {
-            at: (0.0, 0.0),
-            size: (1.0, 1.0),
-            angle: 0.0,
-            corner: 0.0,
-            color: crate::Hex(Color::WHITE),
-            stroke: None,
-            solid: false,
-            oneway: false,
-        }
-        .shape_id(self.library, self.cache)
-        .map_err(fail)?;
-        let circle = ShapeDesc::Circle {
-            at: (0.0, 0.0),
-            r: 0.5,
-            color: crate::Hex(Color::WHITE),
-            stroke: None,
-            solid: false,
-            oneway: false,
-        }
-        .shape_id(self.library, self.cache)
-        .map_err(fail)?;
-        let tri = ShapeDesc::Polygon {
-            points: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
-            at: (0.0, 0.0),
-            angle: 0.0,
-            color: crate::Hex(Color::WHITE),
-            stroke: None,
-            solid: false,
-            oneway: false,
-        }
-        .shape_id(self.library, self.cache)
-        .map_err(fail)?;
+        let [rect, circle, tri] = crate::unit_shapes();
+        let rect = rect.shape_id(self.library, self.cache).map_err(fail)?;
+        let circle = circle.shape_id(self.library, self.cache).map_err(fail)?;
+        let tri = tri.shape_id(self.library, self.cache).map_err(fail)?;
         let mut res = self.world.resource_mut::<PhysicsRes>();
         res.extra.unit_rect = Some(rect);
         res.extra.unit_circle = Some(circle);
@@ -514,6 +488,8 @@ impl Spawner<'_> {
             .behaviour_list()
             .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
         if !list.is_empty() {
+            // Снаряды скриптов (Дм.3) рисуются единичным кругом.
+            self.scripted = true;
             let mut res = self.world.resource_mut::<ScriptRes>();
             let touch = n.dummy.map(|d| d.size).or(n.touch).unwrap_or((0.1, 0.1));
             let mut actors: Vec<reyvec_script::Actor> = Vec::new();
@@ -602,7 +578,10 @@ impl Spawner<'_> {
             let layer = self.layer_of(reyvec_game::layer::ENEMY);
             self.world.entity_mut(me).insert((
                 Target {
-                    dummy: Dummy::new(placement.at, [d.size.0, d.size.1], d.hp, d.respawn),
+                    dummy: Dummy {
+                        fly: d.fly,
+                        ..Dummy::new(placement.at, [d.size.0, d.size.1], d.hp, d.respawn)
+                    },
                     opacity: n.opacity,
                     color,
                     contact: d.contact,

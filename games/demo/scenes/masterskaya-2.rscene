@@ -70,5 +70,49 @@
             ],
             lights: [Point(at: (0.0, 0.1), color: "#fff0c0", power: 1.4, reach: 1.6, size: 0.03)],
         ),
+        // Летун (Дм.3): висит и качается, герой рядом — пикирует.
+        (
+            name: "летун",
+            at: (0.0, 0.35),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.2, 0.1), hp: 1, respawn: 60.0, contact: 1, fly: true),
+            behaviours: [(file: "../scripts/vrag-letun.luau")],
+            shapes: [
+                Polygon(points: [(-0.12, 0.03), (-0.01, 0.02), (-0.01, -0.03)], color: "#3a3046"),
+                Polygon(points: [(0.12, 0.03), (0.01, -0.03), (0.01, 0.02)], color: "#3a3046"),
+                Circle(at: (0.0, 0.0), r: 0.035, color: "#4a3e5a"),
+                Circle(at: (0.015, 0.008), r: 0.008, color: "#ff5040"),
+            ],
+        ),
+        // Стрелок (Дм.3): стоит, поворачивается к герою и стреляет искрами.
+        (
+            name: "стрелок у выхода",
+            at: (3.0, -0.19),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.18, 0.22), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-strelok.luau")],
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.18, 0.18), corner: 0.03, color: "#5e5a66"),
+                Rect(at: (0.07, 0.05), size: (0.08, 0.05), color: "#3a3640"),
+                Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
+            ],
+        ),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук мастерской",
+            at: (-1.0, -0.7),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#6a5a48"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
     ],
 )

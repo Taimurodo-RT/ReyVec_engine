@@ -48,5 +48,20 @@
             ],
             lights: [Point(at: (0.0, 0.1), color: "#ffe0a0", power: 1.0, reach: 1.2, size: 0.03)],
         ),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук-патрульный",
+            at: (0.2, -0.7),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#5a7a3a"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
     ],
 )
