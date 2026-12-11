@@ -2873,3 +2873,40 @@ fn enemy_walks_over_a_box_to_the_place() {
     assert!((at[0] - -1.0).abs() < 0.05, "не пошёл: {at:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Дм.5: выход без `to` — только финиш последнего уровня (конец игры): герой в нём даёт
+/// просьбу перехода без уровня; без `finish` такой выход — ошибка файла.
+#[test]
+fn exit_without_level_is_the_end_of_the_game() {
+    let level = |exit: &str| {
+        minimal(&format!(
+            r##"nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+        (name: "герой", at: (0.0, -0.65), player: (size: (0.14, 0.28)), shapes: [Rect(at: (0.0, 0.0), size: (0.14, 0.28), color: "#fff")]),
+        (name: "конец", at: (1.0, -0.5), exit: {exit}),
+    ]"##
+        ))
+    };
+    let e = SceneFile::parse(&level("(size: (0.6, 0.6))")).unwrap_err();
+    assert!(e.to_string().contains("конец игры"), "{e}");
+    let file = SceneFile::parse(&level("(finish: true, size: (0.6, 0.6))")).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut t = steps(&mut w, 0, 30);
+    assert!(w.snapshot().travel.is_none());
+    w.set_input(reyvec_game::InputFrame::new(
+        &[reyvec_game::Action::Right],
+        &[],
+    ));
+    for _ in 0..120 {
+        t = steps(&mut w, t, 1);
+        if w.snapshot().travel.is_some() {
+            break;
+        }
+    }
+    let travel = w
+        .snapshot()
+        .travel
+        .expect("герой дошёл до выхода — просьба");
+    assert!(travel.finish && travel.level.is_empty(), "{travel:?}");
+}

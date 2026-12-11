@@ -59,5 +59,16 @@
             ],
             lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
         ),
+        // Конец игры: финиш без `to`. «Уровень пройден» → «Дальше» → титры (game.finished).
+        (
+            name: "выход на волю",
+            at: (4.5, -0.48),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a7a50"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#f0e0a0"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#fff0c0", power: 1.4, reach: 1.6, size: 0.03)],
+        ),
     ],
 )

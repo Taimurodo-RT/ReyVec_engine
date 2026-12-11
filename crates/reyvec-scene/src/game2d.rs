@@ -675,7 +675,7 @@ mod tests {
             .collect();
         files.sort();
         assert!(files.len() >= 4, "уровней демо: {}", files.len());
-        let mut finishes = 0;
+        let (mut finishes, mut ends) = (0, 0);
         let names = |file: &crate::SceneFile| -> Vec<String> {
             file.nodes.iter().map(|n| n.name.clone()).collect()
         };
@@ -705,6 +705,16 @@ mod tests {
             );
             for exit in file.nodes.iter().filter_map(|n| n.exit.as_ref()) {
                 finishes += usize::from(exit.finish);
+                if exit.to.trim().is_empty() {
+                    // Конец игры (финиш без `to`): за ним титры.
+                    assert!(
+                        exit.finish,
+                        "{}: выход без to — только финиш",
+                        path.display()
+                    );
+                    ends += 1;
+                    continue;
+                }
                 let target = root.join(&exit.to);
                 let other = std::fs::read_to_string(&target)
                     .unwrap_or_else(|e| panic!("{}: дверь в {}: {e}", path.display(), exit.to));
@@ -718,8 +728,9 @@ mod tests {
                 );
             }
         }
-        // Дм.5: каждый уровень, кроме последнего, кончается финишем «Уровень пройден».
-        assert_eq!(finishes, files.len() - 1);
+        // Дм.5: каждый уровень кончается финишем «Уровень пройден», последний — концом игры.
+        assert_eq!(finishes, files.len());
+        assert_eq!(ends, 1, "один конец игры");
     }
 
     /// Пр.5: игра сохраняется на втором уровне и загружается в другом запуске: уровень
