@@ -290,6 +290,7 @@ fn icon(kind: &str) -> &'static str {
     match kind {
         "flow.if" => "git-branch",
         "set.me" => "save",
+        "clear.me" => "eraser",
         "value.compare" => "equal",
         "value.not" => "circle-slash",
         "value.math" => "calculator",
@@ -328,6 +329,7 @@ fn title(n: &LNode) -> String {
     match n.kind.as_str() {
         // В каталоге движка — слово из кода «me»; на холсте — по-русски.
         "set.me" => "Запомнить своё".to_owned(),
+        "clear.me" => "Забыть своё".to_owned(),
         "value.me" => "Своё поле".to_owned(),
         _ => n.spec.title.clone(),
     }
@@ -345,6 +347,7 @@ pub(crate) fn about(kind: &str) -> String {
     let own = match kind {
         "flow.if" => "Если условие верно — дальше по «да», иначе по «нет»",
         "set.me" => "Запомнить значение в своём поле предмета (например «занят»)",
+        "clear.me" => "Стереть своё поле (nil): например «идти к x» — враг остановится",
         "value.me" => "Прочитать своё поле предмета: место, скорость, что запомнили",
         "value.hero" => "Поле героя: где он, его скорость, здоровье",
         "value.param" => "Настройка поведения: её видно и меняют у предмета в уровне",
@@ -373,7 +376,7 @@ fn field_title(kind: &str, name: &str, params: &[GraphParam]) -> String {
                 .find(|p| p.name == name && !p.title.is_empty())
                 .map_or_else(|| name.to_owned(), |p| p.title.clone());
         }
-        "value.me" | "set.me" => reyvec_script::catalog::ME,
+        "value.me" | "set.me" | "clear.me" => reyvec_script::catalog::ME,
         "value.hero" => reyvec_script::catalog::HERO,
         _ => return name.to_owned(),
     };
@@ -778,7 +781,7 @@ impl NodeGraph {
     fn me_names(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut add = |kind: &str, args: &BTreeMap<String, ArgValue>| {
-            if matches!(kind, "set.me" | "value.me")
+            if matches!(kind, "set.me" | "clear.me" | "value.me")
                 && let Some(ArgValue::Text(t)) = args.get("name")
                 && !t.is_empty()
                 && !out.contains(t)
@@ -2180,7 +2183,7 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
         _ => {
             let mut text = now.clone();
             let label = match (n.kind.as_str(), key) {
-                ("set.me" | "value.me" | "value.hero", "name") => "поле",
+                ("set.me" | "clear.me" | "value.me" | "value.hero", "name") => "поле",
                 (_, "name") => "имя",
                 _ => key,
             };

@@ -12,7 +12,7 @@ pub(crate) struct Sample {
     pub(crate) text: &'static str,
 }
 
-/// Враг ходит туда-сюда: у стены разворачивается.
+/// Враг ходит туда-сюда: у стены или обрыва разворачивается.
 const WALKER: &str = r#"(
     format: "reyvec-logic",
     version: 1,
@@ -21,22 +21,31 @@ const WALKER: &str = r#"(
         (id: 1, kind: "handlers.update"),
         (id: 2, kind: "flow.if"),
         (id: 3, kind: "value.compare", args: {"op": "~=", "b": 0.0}),
-        (id: 4, kind: "value.me", args: {"name": "wall"}),
+        (id: 4, kind: "value.math", args: {"op": "+"}),
         (id: 5, kind: "set.me", args: {"name": "dir"}),
         (id: 6, kind: "value.math", args: {"op": "-", "a": 0.0}),
-        (id: 7, kind: "value.me", args: {"name": "wall"}),
+        (id: 7, kind: "value.pick"),
         (id: 8, kind: "set.me", args: {"name": "move"}),
         (id: 9, kind: "value.math", args: {"op": "*"}),
         (id: 10, kind: "value.pick", args: {"yes": 1.0, "no": -1.0}),
         (id: 11, kind: "value.compare", args: {"op": "==", "b": 1.0}),
         (id: 12, kind: "value.me", args: {"name": "dir"}),
-        (id: 14, kind: "value.param", args: {"name": "speed"}),
+        (id: 13, kind: "value.param", args: {"name": "speed"}),
+        (id: 14, kind: "value.me", args: {"name": "wall"}),
+        (id: 15, kind: "value.me", args: {"name": "edge"}),
+        (id: 16, kind: "value.compare", args: {"op": "~=", "b": 0.0}),
     ],
     wires: [
         (from: (1, "next"), to: (2, "in")),
+        (from: (14, "value"), to: (4, "a")),
+        (from: (15, "value"), to: (4, "b")),
         (from: (4, "value"), to: (3, "a")),
         (from: (3, "value"), to: (2, "condition")),
         (from: (2, "then"), to: (5, "in")),
+        (from: (14, "value"), to: (16, "a")),
+        (from: (16, "value"), to: (7, "condition")),
+        (from: (14, "value"), to: (7, "yes")),
+        (from: (15, "value"), to: (7, "no")),
         (from: (7, "value"), to: (6, "b")),
         (from: (6, "value"), to: (5, "value")),
         (from: (5, "next"), to: (8, "in")),
@@ -44,7 +53,7 @@ const WALKER: &str = r#"(
         (from: (12, "value"), to: (11, "a")),
         (from: (11, "value"), to: (10, "condition")),
         (from: (10, "value"), to: (9, "a")),
-        (from: (14, "value"), to: (9, "b")),
+        (from: (13, "value"), to: (9, "b")),
         (from: (9, "value"), to: (8, "value")),
     ],
 )
@@ -85,14 +94,12 @@ const SPIKES: &str = r#"(
 )
 "#;
 
-/// Видит героя и бежит к нему; у стены подпрыгивает. Дальше «Видит» — стоит.
+/// Видит героя и бежит к нему по платформам (движок сам прыгает и спрыгивает:
+/// `me.go_x`, `me.go_y`). Дальше «Видит» — забывает цель и стоит.
 const CHASER: &str = r#"(
     format: "reyvec-logic",
     version: 1,
-    params: [
-        (name: "see", kind: "number", default: 2.0, title: "Видит"),
-        (name: "speed", kind: "number", default: 0.6, title: "Скорость"),
-    ],
+    params: [(name: "see", kind: "number", default: 3.0, title: "Видит")],
     nodes: [
         (id: 1, kind: "handlers.update"),
         (id: 2, kind: "value.math", args: {"op": "-"}),
@@ -103,19 +110,11 @@ const CHASER: &str = r#"(
         (id: 7, kind: "value.math", args: {"op": "*"}),
         (id: 8, kind: "value.math", args: {"op": "*"}),
         (id: 9, kind: "value.param", args: {"name": "see"}),
-        (id: 10, kind: "value.param", args: {"name": "see"}),
-        (id: 11, kind: "set.me", args: {"name": "move"}),
-        (id: 12, kind: "value.pick"),
-        (id: 13, kind: "value.compare", args: {"op": ">", "b": 0.0}),
-        (id: 14, kind: "value.param", args: {"name": "speed"}),
-        (id: 15, kind: "value.math", args: {"op": "-", "a": 0.0}),
-        (id: 16, kind: "value.param", args: {"name": "speed"}),
-        (id: 17, kind: "set.me", args: {"name": "jump"}),
-        (id: 18, kind: "value.compare", args: {"op": "and"}),
-        (id: 19, kind: "value.me", args: {"name": "on_ground"}),
-        (id: 20, kind: "value.compare", args: {"op": "~=", "b": 0.0}),
-        (id: 21, kind: "value.me", args: {"name": "wall"}),
-        (id: 22, kind: "set.me", args: {"name": "move", "value": 0.0}),
+        (id: 10, kind: "set.me", args: {"name": "go_x"}),
+        (id: 11, kind: "value.hero", args: {"name": "x"}),
+        (id: 12, kind: "set.me", args: {"name": "go_y"}),
+        (id: 13, kind: "value.hero", args: {"name": "y"}),
+        (id: 14, kind: "clear.me", args: {"name": "go_x"}),
     ],
     wires: [
         (from: (3, "value"), to: (2, "a")),
@@ -124,23 +123,15 @@ const CHASER: &str = r#"(
         (from: (2, "value"), to: (7, "a")),
         (from: (2, "value"), to: (7, "b")),
         (from: (9, "value"), to: (8, "a")),
-        (from: (10, "value"), to: (8, "b")),
+        (from: (9, "value"), to: (8, "b")),
         (from: (7, "value"), to: (6, "a")),
         (from: (8, "value"), to: (6, "b")),
         (from: (6, "value"), to: (5, "condition")),
-        (from: (5, "then"), to: (11, "in")),
-        (from: (2, "value"), to: (13, "a")),
-        (from: (13, "value"), to: (12, "condition")),
-        (from: (14, "value"), to: (12, "yes")),
-        (from: (16, "value"), to: (15, "b")),
-        (from: (15, "value"), to: (12, "no")),
-        (from: (12, "value"), to: (11, "value")),
-        (from: (11, "next"), to: (17, "in")),
-        (from: (19, "value"), to: (18, "a")),
-        (from: (21, "value"), to: (20, "a")),
-        (from: (20, "value"), to: (18, "b")),
-        (from: (18, "value"), to: (17, "value")),
-        (from: (5, "else"), to: (22, "in")),
+        (from: (5, "then"), to: (10, "in")),
+        (from: (11, "value"), to: (10, "value")),
+        (from: (10, "next"), to: (12, "in")),
+        (from: (13, "value"), to: (12, "value")),
+        (from: (5, "else"), to: (14, "in")),
     ],
 )
 "#;
@@ -149,7 +140,7 @@ const CHASER: &str = r#"(
 pub(crate) const SAMPLES: [Sample; 3] = [
     Sample {
         title: "Ходит туда-сюда",
-        hint: "Враг идёт со «Скоростью» и разворачивается у стены",
+        hint: "Враг идёт со «Скоростью» и разворачивается у стены и у обрыва",
         stem: "hodit",
         text: WALKER,
     },
@@ -162,7 +153,8 @@ pub(crate) const SAMPLES: [Sample; 3] = [
     },
     Sample {
         title: "Видит героя и бежит",
-        hint: "Ближе «Видит» — бежит к герою и подпрыгивает у стены, дальше — стоит",
+        hint: "Ближе «Видит» — бежит к герою по платформам (сам прыгает и спрыгивает), \
+               дальше — стоит",
         stem: "pogonya",
         text: CHASER,
     },
@@ -193,6 +185,7 @@ mod tests {
             time,
             x,
             wall,
+            edge: 0.0,
             on_ground: true,
             alive: true,
             ..ActorIn::default()
@@ -260,23 +253,42 @@ mod tests {
     }
 
     #[test]
-    fn chaser_runs_to_the_hero_only_when_near() {
+    fn walker_turns_at_walls_and_edges() {
+        let text = luau(&SAMPLES[0]);
+        let mut s = Scripts::new();
+        let id = s.load_text("hodit.rlogic", &text);
+        let a = s.actor(id).unwrap();
+        let mut step = |wall: f64, edge: f64| {
+            let i = ActorIn {
+                wall,
+                edge,
+                ..input(0.0, 0.0, 0.0)
+            };
+            s.run(&a, &i, &HeroIn::default(), 1.0 / 60.0).move_x
+        };
+        assert!((step(0.0, 0.0) + 0.3).abs() < 1e-9, "сначала влево");
+        assert!((step(0.0, -1.0) - 0.3).abs() < 1e-9, "обрыв слева — вправо");
+        assert!((step(0.0, 0.0) - 0.3).abs() < 1e-9, "и дальше вправо");
+        assert!((step(1.0, 0.0) + 0.3).abs() < 1e-9, "стена справа — влево");
+        assert!((step(0.0, 1.0) + 0.3).abs() < 1e-9, "обрыв справа — влево");
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    #[test]
+    fn chaser_goes_to_the_hero_only_when_near() {
         let text = luau(&SAMPLES[2]);
         let mut s = Scripts::new();
         let id = s.load_text("pogonya.rlogic", &text);
         let a = s.actor(id).unwrap();
-        let hero = |x| HeroIn {
+        let hero = |x, y| HeroIn {
             x,
+            y,
             ..HeroIn::default()
         };
-        let near_right = s.run(&a, &input(0.0, 0.0, 0.0), &hero(1.0), 1.0 / 60.0);
-        assert!((near_right.move_x - 0.6).abs() < 1e-9);
-        let near_left = s.run(&a, &input(0.1, 0.0, 0.0), &hero(-1.0), 1.0 / 60.0);
-        assert!((near_left.move_x + 0.6).abs() < 1e-9);
-        let far = s.run(&a, &input(0.2, 0.0, 0.0), &hero(5.0), 1.0 / 60.0);
-        assert_eq!(far.move_x, 0.0);
-        let at_wall = s.run(&a, &input(0.3, 0.0, 1.0), &hero(1.0), 1.0 / 60.0);
-        assert!(at_wall.jump, "у стены подпрыгивает");
+        let near = s.run(&a, &input(0.0, 0.0, 0.0), &hero(2.0, 1.0), 1.0 / 60.0);
+        assert_eq!(near.go, Some([2.0, 1.0]));
+        let far = s.run(&a, &input(0.1, 0.0, 0.0), &hero(9.0, 1.0), 1.0 / 60.0);
+        assert_eq!(far.go, None, "далеко — цель забыта, стоит");
         assert!(s.errors().is_empty(), "{:?}", s.errors());
     }
 }
