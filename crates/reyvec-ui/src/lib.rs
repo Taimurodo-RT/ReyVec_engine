@@ -4387,6 +4387,13 @@ pub fn system_theme(name: &str) -> Option<&'static str> {
 /// Старые темы и стили в `.rui` читаются, как раньше.
 pub const EXTENSIONS: [&str; 3] = ["rui", "ruit", "ruis"];
 
+/// Файл, на который указывает путь из `head` (`theme("…")`, `styles("…")`) экрана в
+/// папке `dir`, — тот же поиск, что при чтении экрана. `None` — тема или стили с полки
+/// движка (`system:…`): своего файла у них нет. Редактор открывает его по Ctrl+щелчку.
+pub fn head_file(dir: &Path, path: &str) -> Option<PathBuf> {
+    (!path.starts_with(SYSTEM)).then(|| rui_path(dir, path))
+}
+
 /// Путь из `head` к файлу: с расширением — как есть, без него — первый, что есть на
 /// диске, из `.ruit`, `.ruis`, `.rui` (нет ни одного — `.rui`, ошибку скажет чтение).
 fn rui_path(dir: &Path, path: &str) -> PathBuf {
