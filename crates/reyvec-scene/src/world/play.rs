@@ -473,7 +473,7 @@ pub(super) fn combat_look(
 }
 
 /// Мир столкновений из твёрдого сцены (без героев, врагов и тел).
-fn solid_space(solids: &Solids) -> Space {
+pub(super) fn solid_space(solids: &Solids) -> Space {
     let mut s = Space::default();
     s.extend(solids.2.iter().cloned());
     s

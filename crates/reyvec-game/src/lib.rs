@@ -24,6 +24,7 @@ pub mod anim;
 pub mod combat;
 pub mod controller;
 pub mod input;
+pub mod nav;
 // Физика — своя служба `reyvec-physics` (Д.5); старые пути `reyvec_game::physics` и др.
 // остаются, чтобы мир и программы не менять разом.
 pub use reyvec_physics::{debug_view, form, obstacle, physics, physics3d, space};

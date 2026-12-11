@@ -282,6 +282,24 @@ pub const ME: &[Cap] = &[
         Ty::Number,
         "стена сбоку: -1 слева, 1 справа, 0 нет",
     )),
+    sheet(given(
+        "edge",
+        "обрыв",
+        Ty::Number,
+        "обрыв у ног: -1 слева, 1 справа, 0 нет (обрыв с обеих сторон — куда идёт)",
+    )),
+    sheet(given(
+        "arrived",
+        "пришёл",
+        Ty::Bool,
+        "дошёл до места go_x, go_y",
+    )),
+    sheet(given(
+        "no_path",
+        "нет пути",
+        Ty::Bool,
+        "до места go_x, go_y не дойти: высоко, далеко или под ним нет опоры",
+    )),
     sheet(given("hp", "здоровье", Ty::Number, "здоровье")),
     given("alive", "цел", Ty::Bool, "цел (не разбит)"),
     sheet(given(
@@ -332,6 +350,18 @@ pub const ME: &[Cap] = &[
         "прыгнуть",
         Ty::Bool,
         "прыгнуть в этом шаге",
+    )),
+    sheet(written(
+        "go_x",
+        "идти к x",
+        Ty::Number,
+        "идти по платформам к месту (go_x, go_y): движок сам бежит, прыгает и спрыгивает; nil — стоять",
+    )),
+    sheet(written(
+        "go_y",
+        "идти к y",
+        Ty::Number,
+        "высота места, куда идти (вместе с go_x)",
     )),
     sheet(written("hidden", "спрятан", Ty::Bool, "не виден")),
     sheet(written(
