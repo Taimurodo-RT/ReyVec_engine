@@ -1322,6 +1322,7 @@ impl App {
                     hp: p.hp,
                     hp_max: p.max_hp,
                     coins: self.game_ui.coins(),
+                    keys: p.keys,
                     hurt: p.invulnerable,
                     dead: self.hero_dead,
                 });

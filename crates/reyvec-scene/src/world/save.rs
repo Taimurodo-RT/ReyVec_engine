@@ -155,6 +155,13 @@ pub struct HeroState {
     /// Им управляли (9.13б).
     #[serde(default)]
     pub controlled: bool,
+    /// Ключи в руках (Дм.4); без ключей не пишется.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub keys: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Предмет: номер сборки, имя и что у него есть из меняющегося.
@@ -266,6 +273,7 @@ impl SceneWorld {
                     hp: p.health.hp,
                     spawn: p.spawn,
                     controlled: p.controlled,
+                    keys: p.keys,
                 };
                 (e.index(), h)
             })
@@ -549,6 +557,7 @@ impl SceneWorld {
             p.health.hp = h.hp.clamp(1, p.health.max);
             p.spawn = h.spawn;
             p.controlled = h.controlled;
+            p.keys = h.keys;
             place.at = h.at;
             place.flip = h.facing < 0.0;
         }

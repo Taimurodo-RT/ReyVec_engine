@@ -326,6 +326,21 @@ impl Spawner<'_> {
                 p.at = door.place();
             }
             e.insert((door, Dynamic));
+            if d.needs_key {
+                let (center, half) = super::props::touch_box(n);
+                e.insert(super::details::Lock { center, half });
+            }
+        }
+        if n.key {
+            let (center, half) = super::props::touch_box(n);
+            self.world
+                .entity_mut(me)
+                .insert((super::details::KeyItem { center, half }, Dynamic));
+        }
+        if let Some(c) = n.crumble {
+            self.world
+                .entity_mut(me)
+                .insert((super::details::Crumble::new(c, placement.at), Dynamic));
         }
         if let Some(d) = &n.path {
             let m = Mover::of(d, placement.at);
@@ -439,6 +454,7 @@ impl Spawner<'_> {
                     god: false,
                     layer,
                     controlled,
+                    keys: 0,
                 },
                 Dynamic,
             ));

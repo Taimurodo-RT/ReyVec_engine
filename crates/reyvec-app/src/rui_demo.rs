@@ -6,7 +6,7 @@
 //!   выполняются здесь, свои функции — из `ui/demo.luau`; Shift+F3 пишет в лог и
 //!   консоль, откуда взялось каждое свойство.
 //! - `ui/hud.rui` — полоска здоровья и монеты в сцене с героем (И.3а): экран читает
-//!   `game.hero.hp`, `game.hero.hp_max`, `game.hero.coins`, `game.hero.hurt`. Пока он
+//!   `game.hero.hp`, `game.hero.hp_max`, `game.hero.coins`, `game.hero.keys`, `game.hero.hurt`. Пока он
 //!   читается без ошибок, старые сердечки на egui не рисуются.
 //!
 //! - `ui/space.rui` — значки над станками в сценах «3D» (И.9б): `game.machines.*`.
@@ -198,6 +198,8 @@ pub(crate) struct HeroData {
     pub hp: u32,
     pub hp_max: u32,
     pub coins: u32,
+    /// Ключи в руках (Дм.4, `game.hero.keys`).
+    pub keys: u32,
     /// Неуязвим после удара: полоска светлеет.
     pub hurt: bool,
     /// Герой повержен (Дм.5): в игре с проектом мир стоит, пока игрок не выберет
@@ -1841,6 +1843,7 @@ impl RuiDemo {
             s.set_number("game.hero.hp", f64::from(hero.hp));
             s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
             s.set_number("game.hero.coins", f64::from(hero.coins));
+            s.set_number("game.hero.keys", f64::from(hero.keys));
             s.set_flag("game.hero.hurt", hero.hurt);
             s.set_flag("game.hero.dead", hero.dead);
             s.set_text("game.level.name", &self.level.name);
@@ -3028,6 +3031,7 @@ mod tests {
             hp: 3,
             hp_max: 5,
             coins: 1,
+            keys: 0,
             hurt: false,
             dead: false,
         };
@@ -3065,6 +3069,7 @@ mod tests {
             hp: 0,
             hp_max: 5,
             coins: 4,
+            keys: 0,
             hurt: false,
             dead: true,
         };

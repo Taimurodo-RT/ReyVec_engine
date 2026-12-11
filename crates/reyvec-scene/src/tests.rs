@@ -3087,3 +3087,162 @@ fn demo_enemies_live_in_their_levels() {
     }
     assert_eq!(kinds.len(), 4, "четыре вида врагов: {kinds:?}");
 }
+
+/// Дм.4: ключ подбирается касанием, запертая дверь не пускает без ключа и открывается
+/// ключом (ключ тратится); ключи в сохранении у героя.
+#[test]
+fn key_opens_the_locked_door() {
+    use reyvec_game::Action::Right;
+    use reyvec_game::InputFrame;
+    let level = |with_key: bool| {
+        let key = if with_key {
+            r##"(name: "ключ", at: (0.4, -0.7), key: true,
+        shapes: [Rect(at: (0.0, 0.0), size: (0.08, 0.08), color: "#ffd84a")]),"##
+        } else {
+            ""
+        };
+        minimal(&format!(
+            r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    {key}
+    (name: "дверь", at: (1.0, -0.5), door: (by: (0.0, 0.6), time: 0.3, needs_key: true),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.6), color: "#864", solid: true)]),
+]"##
+        ))
+    };
+    let run = |text: &str| {
+        let mut w = world(text);
+        let mut t = steps(&mut w, 0, 20);
+        w.set_input(InputFrame::new(&[Right], &[Right]));
+        let mut keys_seen = 0;
+        for _ in 0..100 {
+            t = steps(&mut w, t, 1);
+            keys_seen = keys_seen.max(w.snapshot().player.unwrap().keys);
+        }
+        let p = w.snapshot().player.unwrap();
+        (w, p, keys_seen)
+    };
+    // Без ключа дверь держит героя.
+    let (_, p, _) = run(&level(false));
+    assert!(p.at[0] < 0.96, "прошёл запертую дверь: {:?}", p.at);
+    // С ключом: подобрал (ключ спрятан), дверь открылась, ключ потрачен, герой прошёл.
+    let (mut w, p, seen) = run(&level(true));
+    assert_eq!(seen, 1, "подобрал ключ");
+    assert_eq!(w.is_hidden("ключ"), Some(true));
+    assert_eq!(p.keys, 0, "ключ ушёл на дверь");
+    assert!(p.at[0] > 1.1, "прошёл открытую дверь: {:?}", p.at);
+    // Ключ в руках сохраняется вместе с героем.
+    let mut w2 = world(&level(true));
+    let t = steps(&mut w2, 0, 2);
+    let _ = t;
+    let e = w2.find("герой").unwrap();
+    w2.world_mut()
+        .get_mut::<crate::world::Player>(e)
+        .unwrap()
+        .keys = 2;
+    let text = w2.save().to_text();
+    assert!(text.contains("keys: 2"), "{text}");
+    let mut w3 = world(&level(true));
+    w3.load(&crate::SaveState::parse(&text).unwrap()).unwrap();
+    let e = w3.find("герой").unwrap();
+    assert_eq!(
+        w3.world_mut().get::<crate::world::Player>(e).unwrap().keys,
+        2
+    );
+    // Без ключей поле в сохранение не пишется.
+    assert!(!w.save().to_text().contains("keys"));
+}
+
+/// Дм.4: падающая платформа дрожит под героем, падает вместе с ним и потом
+/// появляется снова на месте.
+#[test]
+fn crumbling_platform_falls_and_comes_back() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, 0.3), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "мостик", at: (0.0, 0.0), crumble: (after: 0.5, back: 2.0),
+        solids: [(at: (0.0, 0.0), size: (0.6, 0.1))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.1), color: "#864")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let e = w.find("мостик").unwrap();
+    let at = |w: &mut SceneWorld| w.world_mut().get::<Placement>(e).unwrap().at;
+    // Герой падает на мостик и стоит; полсекунды мостик на месте (дрожит).
+    // Встаёт на мостик примерно на 10-м шаге; дрожит 30 шагов.
+    let mut t = steps(&mut w, 0, 15);
+    let p = w.snapshot().player.unwrap();
+    assert!(p.on_ground && p.at[1] > 0.0, "стоит на мостике: {p:?}");
+    t = steps(&mut w, t, 15);
+    assert!(at(&mut w)[1].abs() < 1e-9, "ещё не упал: {:?}", at(&mut w));
+    assert_eq!(w.is_hidden("мостик"), Some(false));
+    // Упал вместе с героем, потом спрятан.
+    t = steps(&mut w, t, 35);
+    assert!(at(&mut w)[1] < -0.05, "падает: {:?}", at(&mut w));
+    t = steps(&mut w, t, 60);
+    assert_eq!(w.is_hidden("мостик"), Some(true));
+    let p = w.snapshot().player.unwrap();
+    assert!(p.at[1] < -0.6, "герой упал на пол: {p:?}");
+    // Через back секунд — снова на месте.
+    t = steps(&mut w, t, 130);
+    let _ = t;
+    assert_eq!(w.is_hidden("мостик"), Some(false));
+    assert_eq!(at(&mut w), [0.0, 0.0]);
+}
+
+/// Дм.4: шипы кузни по часам прячутся в пол и выдвигаются; выдвинутые ранят героя,
+/// спрятанные — нет.
+#[test]
+fn demo_spikes_go_up_and_down_by_the_clock() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let dir = root.join("scenes");
+    let text = std::fs::read_to_string(dir.join("masterskaya-2.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let spikes = w.find("шипы").unwrap();
+    let hero = w.find("герой").unwrap();
+    // Враги кузни тоже ранят: здесь их нет.
+    for name in ["летун", "стрелок у выхода", "жук мастерской"] {
+        let e = w.find(name).unwrap();
+        w.world_mut().despawn(e);
+    }
+    let mut t = steps(&mut w, 0, 1);
+    let mut wants = std::collections::BTreeSet::new();
+    let (mut hurt_up, mut hurt_down) = (0, 0);
+    // Шипы ранят по месту прошлого шага (двери едут после проверки касаний).
+    let mut was_open = 0.0;
+    for _ in 0..360 {
+        // Герой стоит на шипах всё время (неуязвимость после удара — 1 с).
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([-1.8, -0.64]);
+        t = steps(&mut w, t, 1);
+        let d = *w.world_mut().get::<crate::world::Door>(spikes).unwrap();
+        wants.insert(d.want);
+        let p = w.snapshot().player.unwrap();
+        if p.hp < 5 {
+            // Шипы в пути (0,15 с) ещё торчат: «спрятанные» — только совсем в полу.
+            if was_open < 1.0 {
+                hurt_up += 1;
+            } else {
+                hurt_down += 1;
+            }
+        }
+        was_open = d.open;
+        // Не дать герою кончиться: здоровье обратно.
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .health
+            .hp = 5;
+    }
+    assert_eq!(wants.len(), 2, "часы переключали шипы");
+    assert!(hurt_up >= 2, "выдвинутые ранят: {hurt_up}");
+    assert_eq!(hurt_down, 0, "спрятанные не ранят");
+}
