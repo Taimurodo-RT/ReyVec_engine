@@ -9,6 +9,9 @@ pub(super) struct Spawner<'a> {
     pub(super) dir: Option<&'a std::path::Path>,
     pub(super) order: u32,
     pub(super) entities: usize,
+    /// Есть предмет со скриптом: после всех предметов нужны единичные фигуры (снаряды,
+    /// Дм.3) — в том же порядке, что и в `SceneFile::prepare`.
+    pub(super) scripted: bool,
     /// Строится содержимое героя: внутри него бывают кости его поз.
     pub(super) in_player: bool,
     pub(super) rig: Option<Arc<reyvec_game::Rig>>,
@@ -61,6 +64,22 @@ impl Spawner<'_> {
         reyvec_game::Rig::parse(&text)
             .map(Arc::new)
             .map_err(|m| format!("позы «{file}», {m}"))
+    }
+
+    /// Персонаж из листов кадров (Дм.1в): из кэша или прочитанный здесь же.
+    fn sprite(&mut self, file: &str) -> Result<Arc<crate::sprite::SpriteSet>, String> {
+        let found = assets::AssetFile::find(self.dir, file, "sprite", "")
+            .map_err(|m| format!("персонаж «{file}»: {m}"))?;
+        self.cache.mark_used(&found.key);
+        if let Some(s) = self.cache.sprite(&found.key) {
+            return Ok(s);
+        }
+        let set = Arc::new(
+            crate::sprite::SpriteSet::load(&found.path)
+                .map_err(|m| format!("персонаж «{file}»: {m}"))?,
+        );
+        self.cache.keep_sprite(found.key, set.clone());
+        Ok(set)
     }
 
     /// Слой и маска строящегося предмета; без своего слоя — `default`.
@@ -176,39 +195,10 @@ impl Spawner<'_> {
             return Ok(());
         }
         let fail = |m: String| SceneError::new(format!("нитки физики: {m}"));
-        let rect = ShapeDesc::Rect {
-            at: (0.0, 0.0),
-            size: (1.0, 1.0),
-            angle: 0.0,
-            corner: 0.0,
-            color: crate::Hex(Color::WHITE),
-            stroke: None,
-            solid: false,
-            oneway: false,
-        }
-        .shape_id(self.library, self.cache)
-        .map_err(fail)?;
-        let circle = ShapeDesc::Circle {
-            at: (0.0, 0.0),
-            r: 0.5,
-            color: crate::Hex(Color::WHITE),
-            stroke: None,
-            solid: false,
-            oneway: false,
-        }
-        .shape_id(self.library, self.cache)
-        .map_err(fail)?;
-        let tri = ShapeDesc::Polygon {
-            points: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
-            at: (0.0, 0.0),
-            angle: 0.0,
-            color: crate::Hex(Color::WHITE),
-            stroke: None,
-            solid: false,
-            oneway: false,
-        }
-        .shape_id(self.library, self.cache)
-        .map_err(fail)?;
+        let [rect, circle, tri] = crate::unit_shapes();
+        let rect = rect.shape_id(self.library, self.cache).map_err(fail)?;
+        let circle = circle.shape_id(self.library, self.cache).map_err(fail)?;
+        let tri = tri.shape_id(self.library, self.cache).map_err(fail)?;
         let mut res = self.world.resource_mut::<PhysicsRes>();
         res.extra.unit_rect = Some(rect);
         res.extra.unit_circle = Some(circle);
@@ -336,6 +326,21 @@ impl Spawner<'_> {
                 p.at = door.place();
             }
             e.insert((door, Dynamic));
+            if d.needs_key {
+                let (center, half) = super::props::touch_box(n);
+                e.insert(super::details::Lock { center, half });
+            }
+        }
+        if n.key {
+            let (center, half) = super::props::touch_box(n);
+            self.world
+                .entity_mut(me)
+                .insert((super::details::KeyItem { center, half }, Dynamic));
+        }
+        if let Some(c) = n.crumble {
+            self.world
+                .entity_mut(me)
+                .insert((super::details::Crumble::new(c, placement.at), Dynamic));
         }
         if let Some(d) = &n.path {
             let m = Mover::of(d, placement.at);
@@ -373,6 +378,7 @@ impl Spawner<'_> {
                 to: Arc::new(reyvec_frame::Travel {
                     level: x.to.trim().to_owned(),
                     point: x.point.trim().to_owned(),
+                    finish: x.finish,
                 }),
                 inside: None,
             });
@@ -448,9 +454,21 @@ impl Spawner<'_> {
                     god: false,
                     layer,
                     controlled,
+                    keys: 0,
                 },
                 Dynamic,
             ));
+            if let Some(file) = &p.sprite {
+                let set = self
+                    .sprite(file)
+                    .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
+                let mut images = self.world.resource_mut::<sprites::Images>();
+                let ids = set.moves.iter().map(|m| images.index(&m.sheet)).collect();
+                let half = p.size.1 * 0.5;
+                self.world
+                    .entity_mut(me)
+                    .insert(sprites::HeroSprite::new(set, ids, half));
+            }
         }
         if let Some(b) = &n.body {
             let (layer, mask) = self.layer_of(reyvec_game::layer::BODY);
@@ -486,6 +504,8 @@ impl Spawner<'_> {
             .behaviour_list()
             .map_err(|m| SceneError::new(format!("{name}: {m}")))?;
         if !list.is_empty() {
+            // Снаряды скриптов (Дм.3) рисуются единичным кругом.
+            self.scripted = true;
             let mut res = self.world.resource_mut::<ScriptRes>();
             let touch = n.dummy.map(|d| d.size).or(n.touch).unwrap_or((0.1, 0.1));
             let mut actors: Vec<reyvec_script::Actor> = Vec::new();
@@ -534,6 +554,7 @@ impl Spawner<'_> {
                         collected: false,
                         touching: false,
                         inside: false,
+                        walker: Default::default(),
                     },
                     Dynamic,
                 ));
@@ -573,7 +594,10 @@ impl Spawner<'_> {
             let layer = self.layer_of(reyvec_game::layer::ENEMY);
             self.world.entity_mut(me).insert((
                 Target {
-                    dummy: Dummy::new(placement.at, [d.size.0, d.size.1], d.hp, d.respawn),
+                    dummy: Dummy {
+                        fly: d.fly,
+                        ..Dummy::new(placement.at, [d.size.0, d.size.1], d.hp, d.respawn)
+                    },
                     opacity: n.opacity,
                     color,
                     contact: d.contact,

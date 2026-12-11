@@ -661,6 +661,78 @@ mod tests {
         assert_eq!(game.world.as_mut().unwrap().carry().heroes[0].hp, 5);
     }
 
+    /// Дм.1: все уровни демо (games/demo) открываются, у каждого героя есть; каждая дверь
+    /// ведёт в существующий уровень, и там есть предмет, у которого герой появится.
+    #[test]
+    fn demo_levels_open_and_their_doors_lead_somewhere() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+        assert!(root.join("project.ron").is_file(), "нет файла проекта демо");
+        let dir = root.join("scenes");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "rscene"))
+            .collect();
+        files.sort();
+        assert!(files.len() >= 4, "уровней демо: {}", files.len());
+        let (mut finishes, mut ends) = (0, 0);
+        let names = |file: &crate::SceneFile| -> Vec<String> {
+            file.nodes.iter().map(|n| n.name.clone()).collect()
+        };
+        for path in &files {
+            let text = std::fs::read_to_string(path).unwrap();
+            let file = crate::SceneFile::parse_in(&text, Some(&dir))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert!(
+                names(&file).iter().any(|n| n == "герой"),
+                "{}",
+                path.display()
+            );
+            let mut lib = ShapeLibrary::new(0.0005);
+            let mut game = Game2d::new();
+            game.set_file(&text, Some(&dir), &mut lib)
+                .expect("мир сразу");
+            game.update(0.1, &mut lib);
+            assert!(
+                game.scene().player.is_some(),
+                "{}: нет героя",
+                path.display()
+            );
+            assert!(
+                file.title.is_some(),
+                "{}: нет названия уровня",
+                path.display()
+            );
+            for exit in file.nodes.iter().filter_map(|n| n.exit.as_ref()) {
+                finishes += usize::from(exit.finish);
+                if exit.to.trim().is_empty() {
+                    // Конец игры (финиш без `to`): за ним титры.
+                    assert!(
+                        exit.finish,
+                        "{}: выход без to — только финиш",
+                        path.display()
+                    );
+                    ends += 1;
+                    continue;
+                }
+                let target = root.join(&exit.to);
+                let other = std::fs::read_to_string(&target)
+                    .unwrap_or_else(|e| panic!("{}: дверь в {}: {e}", path.display(), exit.to));
+                let other = crate::SceneFile::parse_in(&other, Some(&dir)).unwrap();
+                assert!(
+                    names(&other).contains(&exit.point),
+                    "{}: в {} нет «{}»",
+                    path.display(),
+                    exit.to,
+                    exit.point
+                );
+            }
+        }
+        // Дм.5: каждый уровень кончается финишем «Уровень пройден», последний — концом игры.
+        assert_eq!(finishes, files.len());
+        assert_eq!(ends, 1, "один конец игры");
+    }
+
     /// Пр.5: игра сохраняется на втором уровне и загружается в другом запуске: уровень
     /// тот же, здоровье то же, первый уровень помнится.
     #[test]

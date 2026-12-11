@@ -282,6 +282,30 @@ pub const ME: &[Cap] = &[
         Ty::Number,
         "стена сбоку: -1 слева, 1 справа, 0 нет",
     )),
+    sheet(given(
+        "edge",
+        "обрыв",
+        Ty::Number,
+        "обрыв у ног: -1 слева, 1 справа, 0 нет (обрыв с обеих сторон — куда идёт)",
+    )),
+    sheet(given(
+        "arrived",
+        "пришёл",
+        Ty::Bool,
+        "дошёл до места go_x, go_y",
+    )),
+    sheet(given(
+        "no_path",
+        "нет пути",
+        Ty::Bool,
+        "до места go_x, go_y не дойти: высоко, далеко или под ним нет опоры",
+    )),
+    sheet(given(
+        "face",
+        "смотрит",
+        Ty::Number,
+        "куда смотрит: -1 влево, 1 вправо; можно записать, чтобы повернуться",
+    )),
     sheet(given("hp", "здоровье", Ty::Number, "здоровье")),
     given("alive", "цел", Ty::Bool, "цел (не разбит)"),
     sheet(given(
@@ -332,6 +356,30 @@ pub const ME: &[Cap] = &[
         "прыгнуть",
         Ty::Bool,
         "прыгнуть в этом шаге",
+    )),
+    sheet(written(
+        "go_x",
+        "идти к x",
+        Ty::Number,
+        "идти по платформам к месту (go_x, go_y): движок сам бежит, прыгает и спрыгивает; nil — стоять",
+    )),
+    sheet(written(
+        "go_y",
+        "идти к y",
+        Ty::Number,
+        "высота места, куда идти (вместе с go_x)",
+    )),
+    sheet(written(
+        "move_y",
+        "лететь вверх",
+        Ty::Number,
+        "летун (dummy с fly: true): от -1 (вниз) до 1 (вверх)",
+    )),
+    sheet(written(
+        "hurt_hero",
+        "ранить героя",
+        Ty::Number,
+        "ранить героя на столько в этом шаге (отбрасывает от врага); 0 — нет",
     )),
     sheet(written("hidden", "спрятан", Ty::Bool, "не виден")),
     sheet(written(
@@ -476,6 +524,20 @@ pub const SCENE: &[Cap] = &[
         Ty::Nothing,
         "новое тело образца с spawn в файле сцены; в 3D — scene.spawn(\"образец\", x, y, z, vx, vy, vz)",
     ),
+    sheet(func(
+        "shoot",
+        "Выстрелить",
+        "(x, y, vx, vy [, урон])",
+        &[
+            arg("x", Ty::Number),
+            arg("y", Ty::Number),
+            arg("vx", Ty::Number),
+            arg("vy", Ty::Number),
+            opt("урон", Ty::Number),
+        ],
+        Ty::Nothing,
+        "снаряд: летит прямо, ранит героя касанием (урон 1, если не сказано), гаснет о стену или через 3 с",
+    )),
     func(
         "sound",
         "Звук",
@@ -969,6 +1031,30 @@ pub const GAME: &[Cap] = &[
         &[arg("сколько", Ty::Number)],
         Ty::Nothing,
         "game.spend(5) — потратить монеты героя; не хватает — ничего не тратится",
+    ),
+    func(
+        "next_level",
+        "Дальше",
+        "()",
+        &[],
+        Ty::Nothing,
+        "game.next_level() — после «Уровень пройден»: перейти на следующий уровень",
+    ),
+    func(
+        "load_checkpoint",
+        "С флажка",
+        "()",
+        &[],
+        Ty::Nothing,
+        "game.load_checkpoint() — после «Герой повержен»: вернуться к последнему сохранению",
+    ),
+    func(
+        "main_menu",
+        "В главное меню",
+        "()",
+        &[],
+        Ty::Nothing,
+        "game.main_menu() — открыть главное меню игры (мир стоит за ним)",
     ),
 ];
 

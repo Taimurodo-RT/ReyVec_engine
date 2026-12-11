@@ -199,6 +199,9 @@ fn command(world: &mut World, c: SceneCommand) {
                 .extra
                 .request(&name, at, vel);
         }
+        SceneCommand::Shoot { at, vel, damage } => {
+            world.resource_mut::<shots::Shots>().add(at, vel, damage);
+        }
         // Образцы объёма (С.6г) листу не приходят: его скрипты шлют `Spawn`.
         SceneCommand::Spawn3 { .. } => {}
         SceneCommand::Cue {
@@ -269,7 +272,11 @@ fn command(world: &mut World, c: SceneCommand) {
             let mut wish = world.resource_mut::<signals::TravelWish>();
             if wish.0.is_none() {
                 tracing::info!("Скрипт: на уровень «{level}», к «{point}»");
-                wish.0 = Some(Arc::new(reyvec_frame::Travel { level, point }));
+                wish.0 = Some(Arc::new(reyvec_frame::Travel {
+                    level,
+                    point,
+                    finish: false,
+                }));
             }
         }
         SceneCommand::Music { file } => {

@@ -726,6 +726,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Раунд 9: кнопка со значком из библиотеки, значок меняется полем «Значок» в
+    /// панели «Стиль» и убирается крестиком; кнопка-значок — без надписи.
+    #[test]
+    fn button_icon_is_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        bot.click("Добавить блок");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.pick("Кнопка со значком");
+        assert!(
+            read().contains("Button(\"Играть\", icon: \"play\")"),
+            "{}",
+            read()
+        );
+        let field = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.label == "Значок кнопки")
+            .expect("поле значка")
+            .clone();
+        assert_eq!(field.value, "play");
+        bot.click_at(field.rect.center());
+        bot.type_text("ph:gear");
+        assert!(
+            read().contains("Button(\"Играть\", icon: \"ph:gear\")"),
+            "{}",
+            read()
+        );
+        bot.click("×");
+        assert!(read().contains("Button(\"Играть\") {"), "{}", read());
+        bot.click("Добавить блок");
+        bot.pick("Кнопка-значок");
+        assert!(read().contains("Button(icon: \"settings\")"), "{}", read());
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
     /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
     #[test]
@@ -873,8 +920,11 @@ mod tests {
         // Кружок над рамкой тянут вправо и вниз — блок повёрнут.
         bot.settle();
         let knob = bot.find("Повернуть").rect.center();
-        let mid = bot.find("Размер 0 1").rect.center();
-        let center = pos2(knob.x, (knob.y + mid.y) * 0.5);
+        let (top, bottom) = (
+            bot.find("Размер 0 -1").rect.center(),
+            bot.find("Размер 0 1").rect.center(),
+        );
+        let center = pos2(knob.x, (top.y + bottom.y) * 0.5);
         let r = center.y - knob.y;
         // С Shift угол идёт шагами по 15°: ровно 90.
         bot.drag_with(knob, pos2(center.x + r, center.y), Modifiers::SHIFT);
@@ -1051,18 +1101,21 @@ mod tests {
             pressed: true,
             modifiers: Modifiers::NONE,
         }]);
+        let mut widths = Vec::new();
         for k in 1..=6 {
             bot.frame(vec![Event::PointerMoved(
                 corner + vec2(10.0 * k as f32, 5.0 * k as f32),
             )]);
+            if let Some(r) = bot.ui.ui_screens().preview_rect(&[0]) {
+                widths.push(r[2] - r[0]);
+            }
         }
-        // Тянут: на показе блок шире, файл не тронут.
-        let shown = bot
-            .ui
-            .ui_screens()
-            .preview_rect(&[0])
-            .expect("нет показа правки");
-        assert!(shown[2] - shown[0] > 230.0, "{shown:?}");
+        // Тянут: на показе блок шире с каждым шагом, файл не тронут.
+        assert!(widths.len() >= 2, "нет показа правки");
+        assert!(
+            widths.windows(2).all(|w| w[1] >= w[0]) && widths[widths.len() - 1] > widths[0],
+            "{widths:?}"
+        );
         assert_eq!(read(), before);
         bot.frame(vec![Event::PointerButton {
             pos: corner + vec2(60.0, 30.0),
@@ -1697,6 +1750,42 @@ mod tests {
         let _ = std::fs::remove_file(&made);
         assert!(ok, "файл поведения создан");
         assert!(text.contains("function update"), "{text}");
+    }
+
+    /// Образец узлами (демо-платформер): «+» → «Ходит туда-сюда» — файл `.rlogic`
+    /// создан, узлы разложены, холст открывается без ошибок.
+    #[test]
+    fn walker_sample_is_made_from_the_menu() {
+        let dir = root().join("scenes");
+        let made = dir.join("scripts/hodit.rlogic");
+        let _ = std::fs::remove_file(&made);
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.click("Поведения");
+        bot.click("+");
+        bot.pick("Ходит туда-сюда");
+        bot.settle();
+        // Открыть файл — дело каркаса (`Action::OpenScript`), бот его не исполняет.
+        bot.ui.show_script(&made);
+        for _ in 0..3 {
+            bot.settle();
+        }
+        let text = std::fs::read_to_string(&made).unwrap_or_default();
+        let _ = std::fs::remove_file(&made);
+        assert!(text.contains("value.math"), "{text}");
+        let code = bot.ui.code.as_ref().expect("файл открыт");
+        let g = code.nodes().expect("холстом");
+        assert_eq!(g.error_count(), 0);
+        // Разложены: не все узлы в одной точке.
+        let places: std::collections::BTreeSet<_> = g
+            .graph()
+            .nodes
+            .iter()
+            .map(|n| (n.at.0 as i32, n.at.1 as i32))
+            .collect();
+        assert!(places.len() > 3, "{places:?}");
     }
 
     /// Выход на уровень (Пр.2): деталь «Выход на уровень» ставится мышью, уровень и

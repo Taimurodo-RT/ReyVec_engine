@@ -177,8 +177,10 @@ pub(crate) fn button_text(b: &ButtonDesc) -> String {
 }
 
 pub(crate) fn door_text(d: &DoorDesc) -> String {
+    // Запертая дверь (Дм.4): замок сохраняется при правке хода двери.
+    let lock = if d.needs_key { ", needs_key: true" } else { "" };
     format!(
-        "(by: {}, time: {}, open: {})",
+        "(by: {}, time: {}, open: {}{lock})",
         pair([d.by.0, d.by.1]),
         num(d.time),
         d.open
@@ -207,10 +209,11 @@ pub(crate) fn checkpoint_text(c: &CheckpointDesc) -> String {
 
 pub(crate) fn exit_text(x: &ExitDesc) -> String {
     format!(
-        "(to: {}, point: {}, size: {})",
+        "(to: {}, point: {}, size: {}{})",
         string(&x.to),
         string(&x.point),
-        pair([x.size.0, x.size.1])
+        pair([x.size.0, x.size.1]),
+        if x.finish { ", finish: true" } else { "" }
     )
 }
 
@@ -723,8 +726,17 @@ mod tests {
             by: (1.5, -0.25),
             time: 2.0,
             open: true,
+            needs_key: false,
         };
         assert_eq!(node(&format!("door: {}", door_text(&d))).door, Some(d));
+        let locked = DoorDesc {
+            needs_key: true,
+            ..d
+        };
+        assert_eq!(
+            node(&format!("door: {}", door_text(&locked))).door,
+            Some(locked)
+        );
         let z = ZoneDesc {
             size: (3.0, 2.0),
             wind: (4.0, 0.5),

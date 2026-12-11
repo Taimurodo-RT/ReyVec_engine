@@ -56,8 +56,13 @@ pub use lang::Texts;
 use model::{Edge, Element, Justify, Kind, Len};
 pub use syntax::Pos;
 
-/// Высота экрана, под которую пишутся размеры в `.rui`.
+/// Высота экрана, под которую пишутся размеры в `.rui` (основной размер по умолчанию).
 pub const DESIGN_HEIGHT: f32 = 1080.0;
+
+/// Основной размер холста по умолчанию (Ад.1): под него рисуют экраны проекта. Окно
+/// любой формы показывает холст не меньше этого — лишнее место добавляется сбоку или
+/// сверху и снизу, а не сжимает раскладку.
+pub const DESIGN_SIZE: [f32; 2] = [1920.0, DESIGN_HEIGHT];
 
 /// Ошибка файла `.rui`: место и что не так, по-русски.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -543,6 +548,8 @@ pub struct UiScreen {
     pressed: Option<Vec<usize>>,
     /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
     shown_state: Option<(Vec<usize>, u16)>,
+    /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
+    preview_states: Vec<(Vec<usize>, u16)>,
     focus: Option<Vec<usize>>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
@@ -586,6 +593,10 @@ pub struct UiScreen {
     built_problem: Option<UiError>,
     /// Масштаб интерфейса из настроек игры (И.10а): 1 — как задумано для 1920×1080.
     ui_scale: f32,
+    /// Основной размер холста (Ад.1, [`Self::set_design_size`]).
+    design: [f32; 2],
+    /// Окно, для которого записаны `window.*` (Ад.2).
+    window_seen: [f32; 2],
     /// Экраны, с которых ушли через `open(…)`: `back()` возвращает на последний.
     history: Vec<usize>,
     /// В прошлый [`Self::advance`] что-то двигалось.
@@ -1287,6 +1298,7 @@ impl UiScreen {
             hover: None,
             pressed: None,
             shown_state: None,
+            preview_states: Vec::new(),
             focus: None,
             restyle: false,
             reshape: false,
@@ -1304,6 +1316,8 @@ impl UiScreen {
             problem: None,
             built_problem: None,
             ui_scale: 1.0,
+            design: DESIGN_SIZE,
+            window_seen: [0.0, 0.0],
             history: Vec::new(),
             animating: false,
             leaving: None,
@@ -2517,6 +2531,16 @@ impl UiScreen {
         }
     }
 
+    /// Блоки, которые всегда показаны в состояниях (биты [`model::HOVER`]…), что бы ни
+    /// делала мышь: таблица темы в редакторе рисует кнопку «под мышью», «нажатой»,
+    /// «в фокусе» рядом (раунд 9). Пустой список — как обычно.
+    pub fn preview_states(&mut self, list: Vec<(Vec<usize>, u16)>) {
+        if self.preview_states != list {
+            self.preview_states = list;
+            self.restyle = true;
+        }
+    }
+
     /// Бит состояния по имени модификатора (`hover` → [`model::HOVER`]); у места среди
     /// соседей (`first`, `odd`) и условий бита нет.
     pub fn state_bit(name: &str) -> Option<u16> {
@@ -2545,7 +2569,11 @@ impl UiScreen {
         // Фокус виден только у клавиш и геймпада (МЭ.2, как `:focus-visible`): мышь
         // запоминает, откуда продолжат стрелками, но рамку фокуса не рисует.
         let shown = self.focus.clone().filter(|_| self.env.input != "mouse");
-        let forced = self.shown_state.as_ref().map(|(p, bits)| (p, *bits));
+        let forced = self
+            .shown_state
+            .iter()
+            .chain(&self.preview_states)
+            .map(|(p, bits)| (p, *bits));
         let marks = [
             (self.hover.as_ref(), model::HOVER),
             (self.pressed.as_ref(), model::PRESSED),
@@ -2738,6 +2766,7 @@ impl UiScreen {
             self.ui_scale = scale;
             self.fresh = false;
             self.rehit = true;
+            self.window_seen = [0.0, 0.0];
         }
     }
 
@@ -2746,9 +2775,64 @@ impl UiScreen {
         self.ui_scale
     }
 
-    /// Во сколько раз пиксели экрана 1920×1080 больше пикселей окна `viewport`.
-    fn scale_for(&self, viewport: [f32; 2]) -> f32 {
-        viewport[1] / DESIGN_HEIGHT * self.ui_scale
+    /// Основной размер холста проекта (Ад.1): под него рисуют экраны, размеры в `.rui` —
+    /// в его точках. По умолчанию 1920×1080. Окно масштабирует холст по меньшей стороне:
+    /// в окне 2560×1080 холст 2560×1080 точек, в окне 1440×1080 (4:3) — 1920×1440, в 4K
+    /// — 1920×1080, нарисованный вдвое крупнее. Каждая сторона от 320 до 7680.
+    pub fn set_design_size(&mut self, size: [f32; 2]) {
+        let fit = |v: f32, or: f32| {
+            if v.is_finite() {
+                v.clamp(320.0, 7680.0)
+            } else {
+                or
+            }
+        };
+        let size = [fit(size[0], DESIGN_SIZE[0]), fit(size[1], DESIGN_SIZE[1])];
+        if size != self.design {
+            self.design = size;
+            self.fresh = false;
+            self.rehit = true;
+            self.window_seen = [0.0, 0.0];
+        }
+    }
+
+    /// Окно для экрана (Ад.2): `window.width` и `window.height` — холст в точках,
+    /// `window.aspect` — ширина к высоте, флаги `window.narrow`, `window.wide`,
+    /// `window.portrait`. По ним `if window.narrow { … } else { … }` перестраивает экран.
+    fn set_window(&mut self, viewport: [f32; 2]) {
+        if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
+            return;
+        }
+        let [w, h] = self.canvas_size(viewport);
+        let aspect = viewport[0] / viewport[1];
+        for (path, v) in [
+            ("window.width", w.round()),
+            ("window.height", h.round()),
+            ("window.aspect", (aspect * 100.0).round() / 100.0),
+        ] {
+            self.set_number(path, f64::from(v));
+        }
+        self.set_flag("window.narrow", aspect < data::NARROW_ASPECT);
+        self.set_flag("window.wide", aspect > data::WIDE_ASPECT);
+        self.set_flag("window.portrait", aspect < 1.0);
+    }
+
+    /// Основной размер холста из [`Self::set_design_size`].
+    pub fn design_size(&self) -> [f32; 2] {
+        self.design
+    }
+
+    /// Во сколько раз пиксели окна `viewport` больше точек холста: по меньшей стороне
+    /// (Ад.1), так что холст не меньше основного размера, и с масштабом интерфейса.
+    pub fn scale_for(&self, viewport: [f32; 2]) -> f32 {
+        (viewport[0] / self.design[0]).min(viewport[1] / self.design[1]) * self.ui_scale
+    }
+
+    /// Размер холста в точках для окна `viewport` (Ад.1): основной размер, вытянутый по
+    /// форме окна (и делённый на масштаб интерфейса).
+    pub fn canvas_size(&self, viewport: [f32; 2]) -> [f32; 2] {
+        let k = self.scale_for(viewport).max(1e-6);
+        [viewport[0] / k, viewport[1] / k]
     }
 
     /// Точка предмета мира на экране для блоков с `.follow(path)` (И.9): пиксели окна,
@@ -2943,6 +3027,10 @@ impl UiScreen {
             self.env.width = viewport[0];
             self.env.height = viewport[1];
             self.restyle = true;
+        }
+        if self.window_seen != viewport {
+            self.window_seen = viewport;
+            self.set_window(viewport);
         }
         if self.reshape {
             self.reshape = false;
@@ -4315,6 +4403,13 @@ pub fn system_theme(name: &str) -> Option<&'static str> {
 /// Расширения файлов интерфейса (И.14г): экраны `.rui`, темы `.ruit`, стили `.ruis`.
 /// Старые темы и стили в `.rui` читаются, как раньше.
 pub const EXTENSIONS: [&str; 3] = ["rui", "ruit", "ruis"];
+
+/// Файл, на который указывает путь из `head` (`theme("…")`, `styles("…")`) экрана в
+/// папке `dir`, — тот же поиск, что при чтении экрана. `None` — тема или стили с полки
+/// движка (`system:…`): своего файла у них нет. Редактор открывает его по Ctrl+щелчку.
+pub fn head_file(dir: &Path, path: &str) -> Option<PathBuf> {
+    (!path.starts_with(SYSTEM)).then(|| rui_path(dir, path))
+}
 
 /// Путь из `head` к файлу: с расширением — как есть, без него — первый, что есть на
 /// диске, из `.ruit`, `.ruis`, `.rui` (нет ни одного — `.rui`, ошибку скажет чтение).
@@ -6742,6 +6837,119 @@ mod tests {
         assert_eq!(blocks(ui.draw(view))[0].rect, [0.0, 0.0, 300.0, 150.0]);
         ui.set_ui_scale(9.0);
         assert_eq!(ui.ui_scale(), 2.0);
+    }
+
+    /// Ад.1: холст масштабируется по меньшей стороне окна — раскладка под 1920×1080 не
+    /// сжимается в узком окне, лишнее место добавляется; основной размер задаёт проект.
+    #[test]
+    fn canvas_scales_by_the_shorter_side() {
+        let mut ui = UiScreen::parse(
+            "screen S { Rect().size(1800, 100).background(#FFFFFF).anchor(top_left) }",
+        )
+        .unwrap();
+        // 16:9 и 4K — как раньше: масштаб по высоте.
+        assert_eq!(ui.canvas_size([1920.0, 1080.0]), [1920.0, 1080.0]);
+        assert_eq!(ui.scale_for([3840.0, 2160.0]), 2.0);
+        // Широкое окно: холст шире, не крупнее.
+        assert_eq!(ui.canvas_size([2560.0, 1080.0]), [2560.0, 1080.0]);
+        // 4:3: холст 1920×1440 — полоса 1800 точек влезает (раньше холст был 1440 в
+        // ширину и полоса вылезала за край).
+        assert_eq!(ui.canvas_size([1440.0, 1080.0]), [1920.0, 1440.0]);
+        let r = blocks(ui.draw([1440.0, 1080.0]))[0].rect;
+        assert_eq!(r, [0.0, 0.0, 1350.0, 75.0]);
+        // Окно на боку (телефон стоя): ширина та же 1920 точек.
+        assert_eq!(ui.canvas_size([1080.0, 2340.0])[0], 1920.0);
+        // Свой основной размер проекта.
+        ui.set_design_size([1280.0, 720.0]);
+        assert_eq!(ui.design_size(), [1280.0, 720.0]);
+        assert_eq!(ui.scale_for([1920.0, 1080.0]), 1.5);
+        ui.set_design_size([f32::NAN, 1.0]);
+        assert_eq!(ui.design_size(), [1920.0, 320.0]);
+    }
+
+    /// Ад.2: экран знает форму окна — `.when(narrow)` и `if window.narrow` перестраивают
+    /// его, как на сайтах; пути игры без данных по-прежнему считаются нулём.
+    /// Кнопка со значком (раунд 9): значок и надпись строкой, только значок; значок —
+    /// слева от надписи, обе кнопки нажимаются.
+    #[test]
+    fn button_with_an_icon() {
+        let src = "screen Main {\n    Column(spacing: 20) {\n        Button(\"Играть\", icon: \"play\") { quit() }\n        Button(icon: \"settings\") { close() }.id(gear)\n    }\n}\n";
+        let mut s = UiScreen::parse(src).unwrap();
+        let draw = s.draw([1920.0, 1080.0]).clone();
+        let icons: Vec<[f32; 4]> = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Image { .. }))
+            .map(|q| q.rect)
+            .collect();
+        let glyphs: Vec<[f32; 4]> = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .map(|q| q.rect)
+            .collect();
+        assert_eq!(icons.len(), 2, "{icons:?}");
+        assert_eq!(
+            glyphs.len(),
+            "Играть".chars().count(),
+            "у второй кнопки надписи нет"
+        );
+        assert!(icons[0][2] <= glyphs[0][0], "значок левее надписи");
+        assert!(icons[1][1] > icons[0][3], "вторая кнопка ниже");
+        assert_eq!(draw.targets.len(), 2);
+        // Надпись и блоки сразу, чужое имя — ошибка с подсказкой.
+        for bad in [
+            "screen M { Button(\"a\", icon: \"play\") { Text(\"b\") } }",
+            "screen M { Button(\"a\", picture: \"play\") }",
+            "screen M { Button(icon: \"Play!\") }",
+        ] {
+            assert!(UiScreen::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn window_shape_rebuilds_the_screen() {
+        let mut ui = UiScreen::parse(
+            "screen S {\n\
+               if window.narrow { Column { Rect().size(100) Rect().size(100) } }\n\
+               else { Row { Rect().size(100) Rect().size(100) } }\n\
+               Rect().size(50).background(#FFFFFF).when(wide) { .size(80) }\n\
+               Text(\"\\(game.hero.hp)\")\n\
+             }",
+        )
+        .unwrap();
+        let kind = |ui: &mut UiScreen, view: [f32; 2]| {
+            ui.draw(view);
+            ui.root().unwrap().children[0].kind.clone()
+        };
+        assert!(matches!(kind(&mut ui, [1920.0, 1080.0]), Kind::Row));
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        assert_eq!(
+            ui.data().get("window.aspect"),
+            Some(&syntax::Value::Number(1.78))
+        );
+        assert!(matches!(kind(&mut ui, [1024.0, 768.0]), Kind::Column));
+        assert_eq!(
+            ui.data().get("window.height"),
+            Some(&syntax::Value::Number(1440.0))
+        );
+        assert_eq!(
+            ui.data().get("window.portrait"),
+            Some(&syntax::Value::Name("false".into()))
+        );
+        // Широкое окно: свой размер по .when(wide).
+        ui.draw([2560.0, 1080.0]);
+        let last = blocks(ui.draw([2560.0, 1080.0]))
+            .iter()
+            .map(|b| b.rect)
+            .find(|r| (r[2] - r[0] - 80.0).abs() < 0.5);
+        assert!(last.is_some(), "в широком окне 80 точек");
+        // Стоя — узкое и portrait.
+        assert!(matches!(kind(&mut ui, [1080.0, 2340.0]), Kind::Column));
+        assert_eq!(
+            ui.data().get("window.portrait"),
+            Some(&syntax::Value::Name("true".into()))
+        );
     }
 
     #[test]

@@ -2068,7 +2068,7 @@ fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
     let bad = |pos| {
         meaning(
             pos,
-            ".when: hover, checked, width < 1280, height >= 900, lang: en, input: gamepad, game.hero.hp < 2 — через запятую",
+            ".when: hover, checked, narrow, wide, portrait, width < 1280, aspect < 1.5, lang: en, input: gamepad, game.hero.hp < 2 — через запятую",
         )
     };
     if m.args.is_empty() {
@@ -2079,6 +2079,15 @@ fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
         let ok = match (&a.name, &a.value) {
             (None, Value::Name(n)) if state_bit(n).is_some() => {
                 states & state_bit(n).unwrap_or(0) != 0
+            }
+            // Форма окна (Ад.2): `.when(narrow) { … }`.
+            (None, Value::Name(n)) if matches!(n.as_str(), "narrow" | "wide" | "portrait") => {
+                let aspect = env.width / env.height.max(1.0);
+                match n.as_str() {
+                    "narrow" => aspect < crate::data::NARROW_ASPECT,
+                    "wide" => aspect > crate::data::WIDE_ASPECT,
+                    _ => aspect < 1.0,
+                }
             }
             (None, v) if is_live(v) => truth(&compute(v, a.pos, &env.data)?, a.pos)?,
             (Some(k), Value::Name(v)) if k == "lang" => env.lang == *v,
@@ -2092,6 +2101,7 @@ fn when(m: &Modifier, states: u16, env: &Env) -> Result<bool, UiError> {
                 let side = match l.as_ref() {
                     Value::Name(n) if n == "width" => env.width,
                     Value::Name(n) if n == "height" => env.height,
+                    Value::Name(n) if n == "aspect" => env.width / env.height.max(1.0),
                     _ => return Err(bad(a.pos)),
                 };
                 let Value::Number(v) = r.as_ref() else {
@@ -2577,6 +2587,68 @@ fn flag(modifiers: &[Modifier], name: &str) -> Result<bool, UiError> {
 }
 
 /// Надпись: строка в кавычках (можно со вставками `\(…)`) или `tr("ключ", имя: значение)`.
+/// Блоки короткой записи кнопки (раунд 9): `Button("Играть")` — надпись,
+/// `Button("Играть", icon: "play")` — значок и надпись строкой, `Button(icon: "settings")`
+/// — только значок. `None` — у кнопки свои блоки в `{ }` или пусто.
+fn button_parts(node: &Node, has_kids: bool) -> Result<Option<Vec<Node>>, UiError> {
+    let help = "Button: надпись в кавычках или по ключу, Button(\"Играть\"), со значком — Button(\"Играть\", icon: \"play\"), только значок — Button(icon: \"settings\"), или блоки в { }; надпись и блоки сразу не пишутся";
+    let mut text = None;
+    let mut icon = None;
+    for a in &node.args {
+        match a.name.as_deref() {
+            None if text.is_none() && is_words(a) => text = Some(a),
+            Some("icon") if icon.is_none() => {
+                icon_name(a)?;
+                icon = Some(a);
+            }
+            _ => return Err(meaning(a.pos, help)),
+        }
+    }
+    if text.is_none() && icon.is_none() {
+        return Ok(None);
+    }
+    if has_kids {
+        return Err(meaning(node.pos, help));
+    }
+    let leaf = |kind: &str, a: &Arg| Node {
+        kind: kind.into(),
+        args: vec![Arg {
+            name: None,
+            value: a.value.clone(),
+            pos: a.pos,
+        }],
+        children: None,
+        modifiers: Vec::new(),
+        pos: a.pos,
+    };
+    Ok(Some(match (icon, text) {
+        (Some(i), Some(t)) => vec![Node {
+            kind: "Row".into(),
+            args: vec![
+                Arg {
+                    name: Some("spacing".into()),
+                    value: Value::Number(BUTTON_ICON_GAP),
+                    pos: i.pos,
+                },
+                Arg {
+                    name: Some("align".into()),
+                    value: Value::Name("center".into()),
+                    pos: i.pos,
+                },
+            ],
+            children: Some(vec![leaf("Icon", i), leaf("Text", t)]),
+            modifiers: Vec::new(),
+            pos: node.pos,
+        }],
+        (Some(i), None) => vec![leaf("Icon", i)],
+        (None, Some(t)) => vec![leaf("Text", t)],
+        (None, None) => unreachable!(),
+    }))
+}
+
+/// Промежуток между значком и надписью кнопки `Button("…", icon: "…")`.
+const BUTTON_ICON_GAP: f32 = 10.0;
+
 fn is_words(a: &Arg) -> bool {
     a.name.is_none()
         && match &a.value {
@@ -3063,23 +3135,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             Kind::Grid { columns: n }
         }
         "Button" => {
-            match &node.args[..] {
-                [] => {}
-                [a] if kids.is_none() && is_words(a) => {
-                    kids = Some(vec![Node {
-                        kind: "Text".into(),
-                        args: vec![a.clone()],
-                        children: None,
-                        modifiers: Vec::new(),
-                        pos: a.pos,
-                    }]);
-                }
-                _ => {
-                    return Err(meaning(
-                        node.pos,
-                        "Button: надпись в кавычках или по ключу, Button(\"Играть\") или Button(tr(\"menu.play\")), или блоки в { }; надпись и блоки сразу не пишутся",
-                    ));
-                }
+            if let Some(k) = button_parts(node, kids.is_some())? {
+                kids = Some(k);
             }
             Kind::Stack
         }

@@ -651,6 +651,7 @@ fn marks(items: &[SceneItem]) -> String {
         .map(|i| match i {
             SceneItem::Shape(_) => "S",
             SceneItem::Text(_) => "T",
+            SceneItem::Image(_) => "I",
             SceneItem::BeginLayer { .. } => "L(",
             SceneItem::EndLayer => ")",
             SceneItem::BeginMask { .. } => "M[",
@@ -2711,4 +2712,569 @@ fn a_part_from_the_engine_shelf_is_looked_for_on_the_shelf() {
         .unwrap_err()
         .to_string();
     assert!(e.contains(reyvec_files::ENGINE_FOLDER), "{e}");
+}
+
+/// Герой демо из листов кадров (Дм.1в): движение по состоянию тела, кадр в снимке.
+#[test]
+fn sprite_hero_shows_the_move_of_his_body() {
+    use reyvec_game::Action::{Attack, Jump, Right};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("les-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    // Лесник заговаривает сам, когда герой подходит (Дм.6), — разговор держит героя.
+    let talk = w.find("у: лесник").unwrap();
+    w.world_mut().despawn(talk);
+    let mut t = steps(&mut w, 0, 60);
+    let shown = |w: &mut SceneWorld| w.hero_move().expect("герой из листов").0;
+    assert_eq!(shown(&mut w), "стоит");
+    // Кадр героя — картинка в снимке, листы — в списке картинок.
+    let scene = w.snapshot();
+    let images: Vec<_> = scene
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            SceneItem::Image(img) => Some(*img),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1, "один герой — одна картинка");
+    assert_eq!(scene.images.len(), 8, "восемь листов у временного героя");
+    let img = images[0];
+    assert!((img.image.0 as usize) < scene.images.len());
+    assert!(!img.smooth, "пиксельный рисунок без сглаживания");
+    // Ноги кадра — у низа героя: середина героя минус половина роста.
+    let p = scene.player.unwrap();
+    let feet = img.transform * reyvec_vector::Point::new(0.5, 0.02);
+    assert!(
+        (feet.x - f64::from(p.at[0])).abs() < 1e-3,
+        "{feet:?} {:?}",
+        p.at
+    );
+    assert!(
+        (feet.y - (f64::from(p.at[1]) - 0.14)).abs() < 1e-3,
+        "{feet:?} {:?}",
+        p.at
+    );
+    // Бежит: кадры бега идут.
+    let mut frames = std::collections::BTreeSet::new();
+    w.set_input(reyvec_game::InputFrame::new(&[Right], &[]));
+    t = steps(&mut w, t, 20);
+    for _ in 0..30 {
+        t = steps(&mut w, t, 1);
+        let (m, f) = w.hero_move().unwrap();
+        assert_eq!(m, "бежит");
+        frames.insert(f);
+    }
+    assert!(frames.len() >= 4, "кадры бега меняются: {frames:?}");
+    // Смотрит вправо — кусок листа не отражён (левый край меньше правого).
+    let uv = |w: &mut SceneWorld| {
+        w.snapshot()
+            .items
+            .iter()
+            .find_map(|i| match i {
+                SceneItem::Image(img) => Some(img.transform),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(uv(&mut w).as_coeffs()[0] > 0.0);
+    // Прыгает.
+    hold_until(&mut w, &mut t, &[], &[Jump], 3, |_| false);
+    assert_eq!(shown(&mut w), "прыгает");
+    // Нет листа «скользит по стене» и т. п. — берётся похожее движение; удар — свой лист.
+    hold_until(&mut w, &mut t, &[], &[], 90, |p| p.on_ground);
+    hold_until(&mut w, &mut t, &[], &[Attack], 2, |_| false);
+    assert_eq!(shown(&mut w), "бьёт");
+}
+
+/// Дм.2: `me.edge` — враг на висячей платформе ходит от края до края и не падает.
+#[test]
+fn enemy_turns_at_the_edge_of_a_platform() {
+    let dir = std::env::temp_dir().join(format!("reyvec-edge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/patrol.luau"),
+        "local dir = 1\nfunction update(me)\n  if me.edge ~= 0 then dir = -me.edge end\n  me.move = dir * 0.6\nend\n",
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "полка", solids: [(at: (0.0, -0.05), size: (1.2, 0.1))]),
+        (name: "жук", at: (0.0, 0.1), dummy: (size: (0.2, 0.12), hp: 3), script: "scripts/patrol.luau",
+            shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.12), color: "#3d6b3a")]),
+    ]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    let mut t = 0;
+    for _ in 0..600 {
+        t = steps(&mut w, t, 1);
+        let snap = w.snapshot();
+        assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+        let at = snap.targets[0].at;
+        assert!(at[1] > 0.0, "жук упал с полки: {at:?} на шаге {t}");
+        lo = lo.min(at[0]);
+        hi = hi.max(at[0]);
+    }
+    // Дошёл почти до обоих краёв полки (её края ±0,6, половина жука 0,1).
+    assert!(lo < -0.3 && hi > 0.3, "ходил от {lo} до {hi}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дм.2б: `me.go_x`, `me.go_y` — враг сам запрыгивает на ящик, спрыгивает и доходит до
+/// места; до места на высокой полке пути нет — стоит.
+#[test]
+fn enemy_walks_over_a_box_to_the_place() {
+    let dir = std::env::temp_dir().join(format!("reyvec-goto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/go.luau"),
+        "function update(me)\n  me.go_x = me.props.x\n  me.go_y = me.props.y\n  me.seen_arrived = me.arrived\nend\n",
+    )
+    .unwrap();
+    let level = |x: f64, y: f64| {
+        minimal(&format!(
+            r##"nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "ящик", solids: [(at: (1.0, -0.675), size: (1.0, 0.25))]),
+        (name: "полка", solids: [(at: (-2.0, 1.0), size: (1.0, 0.1))]),
+        (name: "жук", at: (-1.0, -0.7), dummy: (size: (0.2, 0.12), hp: 3), script: "scripts/go.luau",
+            props: {{"x": {x}, "y": {y}}},
+            shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.12), color: "#3d6b3a")]),
+    ]"##
+        ))
+    };
+    let run = |text: &str, n: usize| {
+        let file = SceneFile::parse_in(text, Some(&dir)).unwrap();
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let mut top = f32::MIN;
+        let mut t = 0;
+        for _ in 0..n {
+            t = steps(&mut w, t, 1);
+            let snap = w.snapshot();
+            assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+            top = top.max(snap.targets[0].at[1]);
+        }
+        (w.snapshot().targets[0].at, top)
+    };
+    let (at, top) = run(&level(2.5, -0.8), 600);
+    assert!((at[0] - 2.5).abs() < 0.06, "дошёл до {at:?}");
+    assert!(top > -0.55, "был на ящике: выше {top}");
+    // Полка на высоте 1 — не допрыгнуть: стоит на месте.
+    let (at, _) = run(&level(-2.0, 1.05), 120);
+    assert!((at[0] - -1.0).abs() < 0.05, "не пошёл: {at:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дм.5: выход без `to` — только финиш последнего уровня (конец игры): герой в нём даёт
+/// просьбу перехода без уровня; без `finish` такой выход — ошибка файла.
+#[test]
+fn exit_without_level_is_the_end_of_the_game() {
+    let level = |exit: &str| {
+        minimal(&format!(
+            r##"nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+        (name: "герой", at: (0.0, -0.65), player: (size: (0.14, 0.28)), shapes: [Rect(at: (0.0, 0.0), size: (0.14, 0.28), color: "#fff")]),
+        (name: "конец", at: (1.0, -0.5), exit: {exit}),
+    ]"##
+        ))
+    };
+    let e = SceneFile::parse(&level("(size: (0.6, 0.6))")).unwrap_err();
+    assert!(e.to_string().contains("конец игры"), "{e}");
+    let file = SceneFile::parse(&level("(finish: true, size: (0.6, 0.6))")).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut t = steps(&mut w, 0, 30);
+    assert!(w.snapshot().travel.is_none());
+    w.set_input(reyvec_game::InputFrame::new(
+        &[reyvec_game::Action::Right],
+        &[],
+    ));
+    for _ in 0..120 {
+        t = steps(&mut w, t, 1);
+        if w.snapshot().travel.is_some() {
+            break;
+        }
+    }
+    let travel = w
+        .snapshot()
+        .travel
+        .expect("герой дошёл до выхода — просьба");
+    assert!(travel.finish && travel.level.is_empty(), "{travel:?}");
+}
+
+/// Дм.3: стрелок (`scene.shoot`) смотрит на героя (`me.face`) и стреляет; снаряд ранит
+/// героя и гаснет; снаряд в стену гаснет облачком и героя не трогает.
+#[test]
+fn shooter_turns_to_the_hero_and_its_shot_hurts_him() {
+    let dir = std::env::temp_dir().join(format!("reyvec-shoot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/shooter.luau"),
+        "function update(me, hero, dt)\n  me.face = if hero.x < me.x then -1 else 1\n  me.wait = (me.wait or 0.5) - dt\n  if me.wait <= 0 and me.once == nil then\n    me.once = true\n    scene.shoot(me.x + me.face * 0.15, me.y, me.face * 2, 0, 2)\n  end\n  me.seen_face = me.face\nend\n",
+    )
+    .unwrap();
+    let level = |hero_x: f64, wall: bool| {
+        let wall = if wall {
+            r##"(name: "стенка", solids: [(at: (-0.7, -0.5), size: (0.1, 0.6))]),"##
+        } else {
+            ""
+        };
+        minimal(&format!(
+            r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    {wall}
+    (name: "герой", at: ({hero_x}, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "стрелок", at: (0.0, -0.7), dummy: (size: (0.16, 0.2), hp: 3), script: "scripts/shooter.luau",
+        shapes: [Rect(at: (0.0, 0.0), size: (0.16, 0.2), color: "#a33")]),
+]"##
+        ))
+    };
+    let run = |text: &str| {
+        let file = SceneFile::parse_in(text, Some(&dir)).unwrap();
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let mut t = 0;
+        let mut seen = 0;
+        let (mut hurt, mut puff, mut drawn) = (None, false, false);
+        let circles = |w: &SceneWorld| {
+            w.snapshot()
+                .items
+                .iter()
+                .filter(|i| matches!(i, SceneItem::Shape(_)))
+                .count()
+        };
+        let before = {
+            t = steps(&mut w, t, 1);
+            circles(&w)
+        };
+        for _ in 0..120 {
+            t = steps(&mut w, t, 1);
+            let snap = w.snapshot();
+            assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+            drawn |= circles(&w) > before;
+            for e in fresh(&w, &mut seen) {
+                match e {
+                    GameEvent::Hurt { amount, dir, .. } => hurt = Some((amount, dir)),
+                    GameEvent::Cue {
+                        cue: crate::Cue::Puff,
+                        ..
+                    } => puff = true,
+                    _ => {}
+                }
+            }
+        }
+        (hurt, puff, drawn, w.snapshot().player.unwrap().hp)
+    };
+    // Герой слева: стрелок повернулся влево, снаряд долетел, ранил на 2 и отбросил влево.
+    let (hurt, puff, drawn, hp) = run(&level(-1.2, false));
+    assert_eq!(hurt, Some((2, -1.0)));
+    assert!(!puff, "попал в героя, не в стену");
+    assert!(drawn, "снаряд виден");
+    assert_eq!(hp, 1);
+    // Между ними стенка: снаряд гаснет о неё, герой цел.
+    let (hurt, puff, _, hp) = run(&level(-1.2, true));
+    assert_eq!(hurt, None);
+    assert!(puff, "облачко у стены");
+    assert_eq!(hp, 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дм.3: `me.hurt_hero` ранит героя один раз за запись (дальше — неуязвимость), летун
+/// (`fly: true`) висит в воздухе и поднимается по `me.move_y`.
+#[test]
+fn script_hurts_the_hero_and_flyer_keeps_in_the_air() {
+    let dir = std::env::temp_dir().join(format!("reyvec-flyer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/bat.luau"),
+        "function update(me, hero)\n  if me.time > 1 then me.move_y = 0.3 end\n  if math.abs(hero.x - me.x) < 2 and me.done == nil then\n    me.done = true\n    me.hurt_hero = 1\n  end\nend\n",
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    (name: "герой", at: (0.6, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "мышь", at: (0.0, 0.2), dummy: (size: (0.16, 0.1), hp: 1, fly: true), script: "scripts/bat.luau",
+        shapes: [Rect(at: (0.0, 0.0), size: (0.16, 0.1), color: "#333")]),
+]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let mut seen = 0;
+    let mut hurts = Vec::new();
+    let mut t = 0;
+    for _ in 0..60 {
+        t = steps(&mut w, t, 1);
+        for e in fresh(&w, &mut seen) {
+            if let GameEvent::Hurt { amount, dir, .. } = e {
+                hurts.push((amount, dir));
+            }
+        }
+    }
+    let snap = w.snapshot();
+    assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+    assert_eq!(hurts, vec![(1, 1.0)], "один раз, отброс вправо от мыши");
+    assert_eq!(snap.player.unwrap().hp, 2);
+    let y = snap.targets[0].at[1];
+    assert!((y - 0.2).abs() < 1e-4, "мышь висит: {y}");
+    t = steps(&mut w, t, 60);
+    let _ = t;
+    let y = w.snapshot().targets[0].at[1];
+    assert!(y > 0.4, "мышь поднялась: {y}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дм.3: враги демо (четыре вида) живут в своих уровнях без ошибок скриптов: не
+/// проваливаются, не улетают за стены, патрульные и летун двигаются.
+#[test]
+fn demo_enemies_live_in_their_levels() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let dir = root.join("scenes");
+    let mut kinds = std::collections::BTreeSet::new();
+    for name in [
+        "les-1.rscene",
+        "les-2.rscene",
+        "masterskaya-1.rscene",
+        "masterskaya-2.rscene",
+    ] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        for n in &file.nodes {
+            for b in n.behaviour_list().unwrap() {
+                if b.file.contains("vrag-") {
+                    kinds.insert(b.file.clone());
+                }
+            }
+        }
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let start: Vec<[f32; 2]> = {
+            steps(&mut w, 0, 1);
+            w.snapshot().targets.iter().map(|t| t.at).collect()
+        };
+        assert!(!start.is_empty(), "{name}: нет врагов");
+        let mut far = vec![0.0f32; start.len()];
+        let mut t = 1;
+        for _ in 0..600 {
+            t = steps(&mut w, t, 1);
+            let snap = w.snapshot();
+            assert!(snap.scripts.errors.is_empty(), "{name}: {:?}", snap.scripts);
+            for (i, e) in snap.targets.iter().enumerate() {
+                assert!(
+                    e.at[0].abs() < 4.9 && e.at[1] > -0.8 && e.at[1] < 2.6,
+                    "{name}: враг {i} ушёл из уровня: {:?}",
+                    e.at
+                );
+                far[i] = far[i].max((e.at[0] - start[i][0]).abs());
+            }
+        }
+        // Стрелок и охотник могут стоять (героя не видно); хоть кто-то ходит.
+        assert!(far.iter().any(|d| *d > 0.15), "{name}: все стоят: {far:?}");
+    }
+    assert_eq!(kinds.len(), 4, "четыре вида врагов: {kinds:?}");
+}
+
+/// Дм.4: ключ подбирается касанием, запертая дверь не пускает без ключа и открывается
+/// ключом (ключ тратится); ключи в сохранении у героя.
+#[test]
+fn key_opens_the_locked_door() {
+    use reyvec_game::Action::Right;
+    use reyvec_game::InputFrame;
+    let level = |with_key: bool| {
+        let key = if with_key {
+            r##"(name: "ключ", at: (0.4, -0.7), key: true,
+        shapes: [Rect(at: (0.0, 0.0), size: (0.08, 0.08), color: "#ffd84a")]),"##
+        } else {
+            ""
+        };
+        minimal(&format!(
+            r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    {key}
+    (name: "дверь", at: (1.0, -0.5), door: (by: (0.0, 0.6), time: 0.3, needs_key: true),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.6), color: "#864", solid: true)]),
+]"##
+        ))
+    };
+    let run = |text: &str| {
+        let mut w = world(text);
+        let mut t = steps(&mut w, 0, 20);
+        w.set_input(InputFrame::new(&[Right], &[Right]));
+        let mut keys_seen = 0;
+        for _ in 0..100 {
+            t = steps(&mut w, t, 1);
+            keys_seen = keys_seen.max(w.snapshot().player.unwrap().keys);
+        }
+        let p = w.snapshot().player.unwrap();
+        (w, p, keys_seen)
+    };
+    // Без ключа дверь держит героя.
+    let (_, p, _) = run(&level(false));
+    assert!(p.at[0] < 0.96, "прошёл запертую дверь: {:?}", p.at);
+    // С ключом: подобрал (ключ спрятан), дверь открылась, ключ потрачен, герой прошёл.
+    let (mut w, p, seen) = run(&level(true));
+    assert_eq!(seen, 1, "подобрал ключ");
+    assert_eq!(w.is_hidden("ключ"), Some(true));
+    assert_eq!(p.keys, 0, "ключ ушёл на дверь");
+    assert!(p.at[0] > 1.1, "прошёл открытую дверь: {:?}", p.at);
+    // Ключ в руках сохраняется вместе с героем.
+    let mut w2 = world(&level(true));
+    let t = steps(&mut w2, 0, 2);
+    let _ = t;
+    let e = w2.find("герой").unwrap();
+    w2.world_mut()
+        .get_mut::<crate::world::Player>(e)
+        .unwrap()
+        .keys = 2;
+    let text = w2.save().to_text();
+    assert!(text.contains("keys: 2"), "{text}");
+    let mut w3 = world(&level(true));
+    w3.load(&crate::SaveState::parse(&text).unwrap()).unwrap();
+    let e = w3.find("герой").unwrap();
+    assert_eq!(
+        w3.world_mut().get::<crate::world::Player>(e).unwrap().keys,
+        2
+    );
+    // Без ключей поле в сохранение не пишется.
+    assert!(!w.save().to_text().contains("keys"));
+}
+
+/// Дм.4: падающая платформа дрожит под героем, падает вместе с ним и потом
+/// появляется снова на месте.
+#[test]
+fn crumbling_platform_falls_and_comes_back() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, 0.3), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "мостик", at: (0.0, 0.0), crumble: (after: 0.5, back: 2.0),
+        solids: [(at: (0.0, 0.0), size: (0.6, 0.1))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.1), color: "#864")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let e = w.find("мостик").unwrap();
+    let at = |w: &mut SceneWorld| w.world_mut().get::<Placement>(e).unwrap().at;
+    // Герой падает на мостик и стоит; полсекунды мостик на месте (дрожит).
+    // Встаёт на мостик примерно на 10-м шаге; дрожит 30 шагов.
+    let mut t = steps(&mut w, 0, 15);
+    let p = w.snapshot().player.unwrap();
+    assert!(p.on_ground && p.at[1] > 0.0, "стоит на мостике: {p:?}");
+    t = steps(&mut w, t, 15);
+    assert!(at(&mut w)[1].abs() < 1e-9, "ещё не упал: {:?}", at(&mut w));
+    assert_eq!(w.is_hidden("мостик"), Some(false));
+    // Упал вместе с героем, потом спрятан.
+    t = steps(&mut w, t, 35);
+    assert!(at(&mut w)[1] < -0.05, "падает: {:?}", at(&mut w));
+    t = steps(&mut w, t, 60);
+    assert_eq!(w.is_hidden("мостик"), Some(true));
+    let p = w.snapshot().player.unwrap();
+    assert!(p.at[1] < -0.6, "герой упал на пол: {p:?}");
+    // Через back секунд — снова на месте.
+    t = steps(&mut w, t, 130);
+    let _ = t;
+    assert_eq!(w.is_hidden("мостик"), Some(false));
+    assert_eq!(at(&mut w), [0.0, 0.0]);
+}
+
+/// Дм.4: шипы кузни по часам прячутся в пол и выдвигаются; выдвинутые ранят героя,
+/// спрятанные — нет.
+#[test]
+fn demo_spikes_go_up_and_down_by_the_clock() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let dir = root.join("scenes");
+    let text = std::fs::read_to_string(dir.join("masterskaya-2.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let spikes = w.find("шипы").unwrap();
+    let hero = w.find("герой").unwrap();
+    // Враги кузни тоже ранят: здесь их нет.
+    for name in ["летун", "стрелок на левой полке", "жук мастерской"]
+    {
+        let e = w.find(name).unwrap();
+        w.world_mut().despawn(e);
+    }
+    let mut t = steps(&mut w, 0, 1);
+    let mut wants = std::collections::BTreeSet::new();
+    let (mut hurt_up, mut hurt_down) = (0, 0);
+    // Шипы ранят по месту прошлого шага (двери едут после проверки касаний).
+    let mut was_open = 0.0;
+    for _ in 0..360 {
+        // Герой стоит на шипах всё время (неуязвимость после удара — 1 с).
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([-1.8, -0.64]);
+        t = steps(&mut w, t, 1);
+        let d = *w.world_mut().get::<crate::world::Door>(spikes).unwrap();
+        wants.insert(d.want);
+        let p = w.snapshot().player.unwrap();
+        if p.hp < 5 {
+            // Шипы в пути (0,15 с) ещё торчат: «спрятанные» — только совсем в полу.
+            if was_open < 1.0 {
+                hurt_up += 1;
+            } else {
+                hurt_down += 1;
+            }
+        }
+        was_open = d.open;
+        // Не дать герою кончиться: здоровье обратно.
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .health
+            .hp = 5;
+    }
+    assert_eq!(wants.len(), 2, "часы переключали шипы");
+    assert!(hurt_up >= 2, "выдвинутые ранят: {hurt_up}");
+    assert_eq!(hurt_down, 0, "спрятанные не ранят");
+}
+
+/// Дм.6: сюжет демо — лесник в начале, старый мастер в конце — читается без ошибок и
+/// предупреждений, разговоры стоят у предметов уровней.
+#[test]
+fn demo_story_reads_clean_and_talkers_stand_in_levels() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let (story, problems) = reyvec_story::Story::load_dir(&root.join("story"));
+    let shown: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "{shown:#?}");
+    for id in ["lesnik.vstrecha", "master.proshchanie"] {
+        assert!(story.dialogs.contains_key(id), "нет диалога {id}");
+    }
+    for id in ["geroy", "lesnik", "master"] {
+        assert!(story.characters.contains_key(id), "нет персонажа {id}");
+    }
+    let dir = root.join("scenes");
+    for (level, talk) in [
+        ("les-1.rscene", "lesnik.vstrecha"),
+        ("masterskaya-2.rscene", "master.proshchanie"),
+    ] {
+        let text = std::fs::read_to_string(dir.join(level)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        assert!(
+            file.nodes.iter().any(|n| n.talk.as_deref() == Some(talk)),
+            "{level}: нет разговора {talk}"
+        );
+    }
 }

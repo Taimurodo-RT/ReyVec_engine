@@ -32,14 +32,15 @@ type Actors<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_scripts(
     time: Res<SceneTime>,
-    combat: Res<Combat>,
+    mut combat: ResMut<Combat>,
     mut res: ResMut<ScriptRes>,
     mut events: ResMut<Events>,
     mut logic: ResMut<Logic>,
-    players: Query<&Player>,
+    mut players: Query<&mut Player>,
     mut actors: Actors,
     input: Res<GameInput>,
     settings: Res<Settings>,
+    solids: Res<Solids>,
 ) {
     if actors.is_empty() {
         return;
@@ -105,9 +106,21 @@ pub(super) fn run_scripts(
     for (e, name, from) in std::mem::take(&mut logic.to_scripts) {
         signals.entry(e).or_default().push((name, from));
     }
+    // Кто ранил героя на этом шаге: урон и откуда (Дм.3).
+    let mut hurts: Vec<(u32, f64)> = Vec::new();
+    // Твёрдое уровня для обрывов (Дм.2): собирается, только если есть враги.
+    let mut level: Option<Space> = None;
+    // Неподвижные опоры для пути по платформам (Дм.2).
+    let still: Vec<reyvec_game::Collider> = solids
+        .0
+        .iter()
+        .zip(&solids.1)
+        .filter(|(_, moving)| !**moving)
+        .map(|(c, _)| *c)
+        .collect();
     for (entity, mut s, mut place, target, zone) in &mut actors {
         let s = &mut *s;
-        let (pos, vel, on_ground, wall, hp, alive) = match &target {
+        let (pos, vel, on_ground, wall, hp, alive, face) = match &target {
             Some(t) => {
                 let b = &t.dummy.body;
                 (
@@ -117,9 +130,25 @@ pub(super) fn run_scripts(
                     b.wall,
                     t.dummy.hp,
                     t.dummy.alive(),
+                    if b.facing < 0.0 { -1.0 } else { 1.0 },
                 )
             }
-            None => (place.at, [0.0, 0.0], false, 0.0, 0, true),
+            None => (
+                place.at,
+                [0.0, 0.0],
+                false,
+                0.0,
+                0,
+                true,
+                if place.flip { -1.0 } else { 1.0 },
+            ),
+        };
+        let edge = match &target {
+            Some(t) if t.dummy.body.on_ground => {
+                let level = level.get_or_insert_with(|| super::play::solid_space(&solids));
+                edge_at(level, &t.dummy.body, &t.dummy.tuning)
+            }
+            _ => 0.0,
         };
         let bounds = Aabb::around(pos, [s.touch[0] * 0.5, s.touch[1] * 0.5]);
         let touching = alive && hero_box.is_some_and(|h| h.overlaps(&bounds));
@@ -150,6 +179,10 @@ pub(super) fn run_scripts(
             vy: vel[1],
             on_ground,
             wall,
+            edge,
+            arrived: s.walker.going == reyvec_game::nav::Going::Arrived,
+            no_path: s.walker.going == reyvec_game::nav::Going::NoPath,
+            face,
             hp,
             alive,
             touching,
@@ -167,15 +200,39 @@ pub(super) fn run_scripts(
             Some(mut t) => {
                 t.dummy.intent.x = out.move_x;
                 t.dummy.intent.jump_pressed |= out.jump;
+                // Путь по платформам (Дм.2): бег и прыжки решает ходок.
+                match out.go {
+                    Some(goal) => {
+                        let agent = reyvec_game::nav::Agent::of(&t.dummy.tuning);
+                        let map = reyvec_game::nav::NavMap::build(&still, &agent);
+                        let b = &t.dummy.body;
+                        let steer = s.walker.steer(&map, &agent, b.pos, b.on_ground, goal);
+                        t.dummy.intent.x = steer.move_x;
+                        t.dummy.intent.jump_pressed |= steer.jump;
+                    }
+                    None => s.walker = Default::default(),
+                }
                 // Прыжок врага всегда в полную высоту.
                 t.dummy.intent.jump_held = true;
+                // Летун (Дм.3): вверх-вниз.
+                t.dummy.fly_y = out.move_y;
+                if let Some(f) = out.face {
+                    t.dummy.body.facing = f;
+                }
             }
             None => {
                 if let (Some(x), Some(y)) = (out.x, out.y) {
                     place.at = [x, y];
                 }
                 place.opacity = if out.hidden { 0.0 } else { s.opacity };
+                if let Some(f) = out.face {
+                    place.flip = f < 0.0;
+                }
             }
+        }
+        // Ранить героя (Дм.3, `me.hurt_hero`): отброс от предмета.
+        if out.hurt_hero > 0 && alive {
+            hurts.push((out.hurt_hero, pos[0]));
         }
         if out.collected && !s.collected {
             events.list.push_back((
@@ -187,6 +244,11 @@ pub(super) fn run_scripts(
         }
         s.collected = out.collected;
     }
+    if let Some(mut p) = players.iter_mut().max_by_key(|p| p.controlled) {
+        for (amount, from) in hurts {
+            super::play::hurt_hero(&mut p, amount, from, step, &mut events, &mut combat);
+        }
+    }
     // Сглаженное время скриптов за шаг (9.20): видно на панели.
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     res.step_ms = if res.step_ms == 0.0 {
@@ -194,4 +256,40 @@ pub(super) fn run_scripts(
     } else {
         res.step_ms * 0.95 + ms * 0.05
     };
+}
+
+/// Насколько вперёд от бока смотреть, нет ли обрыва, в долях ширины тела.
+const EDGE_LOOK: f64 = 0.5;
+
+/// Обрыв у ног стоящего тела (Дм.2, `me.edge`): под точкой чуть впереди бока нет опоры
+/// ближе роста тела вниз. -1 слева, 1 справа, 0 нет; с обеих сторон — куда идёт (или
+/// смотрит, если стоит).
+pub(super) fn edge_at(level: &Space, body: &Body, tuning: &Tuning) -> f64 {
+    let [hw, hh] = tuning.half();
+    let feet = body.pos[1] - hh;
+    let reach = hw * (1.0 + 2.0 * EDGE_LOOK);
+    let filter = reyvec_game::Filter {
+        platforms: true,
+        slopes: true,
+        ..Default::default()
+    };
+    // Луч от высоты чуть выше ног: ступенька вверх — не обрыв.
+    let from = feet + hh;
+    let drop = |dir: f64| {
+        level
+            .ray_down([body.pos[0] + dir * reach, from], hh + 2.0 * hh, &filter)
+            .is_none()
+    };
+    match (drop(-1.0), drop(1.0)) {
+        (true, false) => -1.0,
+        (false, true) => 1.0,
+        (true, true) => {
+            if body.vel[0].abs() > 1e-6 {
+                body.vel[0].signum()
+            } else {
+                body.facing.signum()
+            }
+        }
+        (false, false) => 0.0,
+    }
 }

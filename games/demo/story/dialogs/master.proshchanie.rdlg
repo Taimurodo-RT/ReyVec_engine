@@ -1,0 +1,21 @@
+// Конец демо (Дм.6): старый мастер у выхода на волю. Один выбор из двух ответов.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "master.proshchanie",
+    title: "Старый мастер у выхода",
+    with: ["master", "geroy"],
+    about: "Мастер провожает героя и спрашивает, вернётся ли он",
+    nodes: [
+        Line(id: "privet", at: (0, 0), who: "master", text: "Дошёл всё-таки! Через мою кузню давно никто не ходил.", next: "vopros"),
+        Line(id: "vopros", at: (390, 0), who: "master", text: "Выход за мной. Вернёшься когда-нибудь?", choices: [
+            (text: "Обязательно вернусь.", next: "vernus"),
+            (text: "Нет, хватит с меня подземелий.", next: "net"),
+        ]),
+        Set(id: "vernus", at: (780, -150), changes: [(var: "master.vybor", to: "vernus")], next: "zhdu"),
+        Line(id: "zhdu", at: (1170, -150), who: "master", text: "Буду ждать. Горн не остынет.", next: "konec"),
+        Set(id: "net", at: (780, 150), changes: [(var: "master.vybor", to: "net")], next: "ponimayu"),
+        Line(id: "ponimayu", at: (1170, 150), who: "master", text: "Понимаю. Ступай на волю, путник.", next: "konec"),
+        End(id: "konec", at: (1560, 0)),
+    ],
+)

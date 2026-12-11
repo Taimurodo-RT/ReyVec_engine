@@ -39,6 +39,7 @@ use crate::assets::{self, MorphTrack};
 mod phys;
 
 mod debug;
+mod details;
 mod draw;
 mod earth;
 pub use earth::ShapeMail;
@@ -52,8 +53,12 @@ mod save;
 mod script_api;
 mod scripts;
 mod sheet;
+mod shots;
 mod signals;
 mod spawn;
+mod sprites;
+pub use sprites::HeroSprite;
+use sprites::{Images, sprite_frames};
 mod water;
 
 use crate::{
@@ -142,8 +147,10 @@ impl SceneWorld {
         world.init_resource::<GameInput>();
         world.init_resource::<LastPress>();
         world.init_resource::<Combat>();
+        world.init_resource::<shots::Shots>();
         world.init_resource::<Pending>();
         world.init_resource::<Events>();
+        world.init_resource::<Images>();
         world.insert_resource(SoundFiles {
             dir: file.dir.clone(),
             list: Arc::default(),
@@ -225,6 +232,7 @@ impl SceneWorld {
             dir: file.dir.as_deref(),
             order: 0,
             entities: 0,
+            scripted: false,
             in_player: false,
             rig: None,
             hero: None,
@@ -276,6 +284,8 @@ impl SceneWorld {
             wires: Vec::new(),
             path: None,
             checkpoint: None,
+            key: false,
+            crumble: None,
             exit: None,
             sound: None,
             start: false,
@@ -287,7 +297,7 @@ impl SceneWorld {
             sensor: None,
         };
         spawner.node(&root, None, "сцена")?;
-        if !file.water.is_empty() {
+        if !file.water.is_empty() || spawner.scripted {
             spawner.units()?;
         }
         spawner.earth(&file.earth)?;
@@ -333,7 +343,13 @@ impl SceneWorld {
                 (gather_solids, sheet_solids).chain(),
                 talk_by_key,
                 (play, sheet_pushes).chain(),
-                hazards,
+                (
+                    hazards,
+                    shots::fly_shots,
+                    details::keys_and_locks,
+                    details::crumble,
+                )
+                    .chain(),
                 signals,
                 earth::earth_step,
                 physics_step,
@@ -344,7 +360,7 @@ impl SceneWorld {
                 drive_story,
                 story_links,
                 combat_look,
-                pose_bones,
+                (pose_bones, sprite_frames).chain(),
                 propagate_again,
                 collect,
             )
@@ -797,6 +813,14 @@ impl SceneWorld {
     pub fn checkpoint(&mut self, name: &str) -> Option<bool> {
         let e = self.find(name)?;
         self.world.get::<Checkpoint>(e).map(|c| c.current)
+    }
+
+    /// Герой из листов кадров (Дм.1в): какое движение показывает управляемый и кадр.
+    pub fn hero_move(&mut self) -> Option<(String, u32)> {
+        let mut q = self.world.query::<(&Player, &HeroSprite)>();
+        q.iter(&self.world)
+            .max_by_key(|(p, _)| p.controlled)
+            .map(|(_, s)| (s.showing().to_owned(), s.frame()))
     }
 
     /// Где герой появится после гибели (9.11).

@@ -1,0 +1,89 @@
+// Лес 1: опушка (Дм.1, заготовка). Здесь будет обучение: бег, прыжок, удар, первый жук.
+// Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
+// Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
+(
+    format: "reyvec-scene",
+    version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Опушка",
+    background: Plain,
+    ambient: "#4a5a44",
+    music: "sounds/les.ogg",
+    lights: [
+        Sun(from: (0.4, 1.0), color: "#fff2d0", power: 0.9, reach: 0.5, size: 0.04),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (-4.3, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5,
+                sprite: "../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "земля",
+            solids: [
+                (at: (0.0, -0.88), size: (10.2, 0.2)),
+                (at: (-5.0, 0.8), size: (0.2, 3.6)),
+                (at: (5.0, 0.8), size: (0.2, 3.6)),
+                (at: (-1.5, -0.45), size: (1.0, 0.1)),
+                (at: (1.2, -0.15), size: (0.9, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -0.88), size: (10.2, 0.2), color: "#3d5a32"),
+                Rect(at: (-5.0, 0.8), size: (0.2, 3.6), color: "#3d5a32"),
+                Rect(at: (5.0, 0.8), size: (0.2, 3.6), color: "#3d5a32"),
+                Rect(at: (-1.5, -0.45), size: (1.0, 0.1), color: "#3d5a32"),
+                Rect(at: (1.2, -0.15), size: (0.9, 0.1), color: "#3d5a32"),
+            ],
+        ),
+        (
+            name: "выход в лес",
+            at: (4.5, -0.48),
+            exit: (to: "scenes/les-2.rscene", point: "вход с опушки", size: (0.3, 0.6), finish: true),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a5232"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffe0a0", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук-патрульный",
+            at: (0.2, -0.7),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#5a7a3a"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
+        // Разговор (Дм.6): лесник заговаривает сам, когда герой подходит (зона и провод Talk),
+        // и снова — по E рядом. Диалог — story/dialogs/lesnik.vstrecha.rdlg.
+        (
+            name: "лесник",
+            at: (-3.2, -0.62),
+            depth: 2,
+            talk: "lesnik.vstrecha",
+            touch: (0.3, 0.36),
+            shapes: [
+                Rect(at: (-0.03, -0.1), size: (0.04, 0.08), color: "#3a3a4a"),
+                Rect(at: (0.03, -0.1), size: (0.04, 0.08), color: "#3a3a4a"),
+                Rect(at: (0.0, 0.0), size: (0.15, 0.16), corner: 0.03, color: "#5a7a4a"),
+                Circle(at: (0.0, 0.13), r: 0.05, color: "#e0b088"),
+                Rect(at: (0.0, 0.17), size: (0.12, 0.03), corner: 0.015, color: "#4a3a2a"),
+            ],
+        ),
+        (
+            name: "у: лесник",
+            at: (-3.5, -0.5),
+            zone: (size: (0.4, 0.6)),
+            wires: [(on: Entered, to: "лесник", do: Talk)],
+        ),
+    ],
+)

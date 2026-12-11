@@ -315,7 +315,8 @@ fn levels(ui: &Ui, file: &reyvec_scene::SceneFile, node: &NodeDesc) -> pieces::L
     pieces::Levels { list: all, points }
 }
 
-/// Файлы уровней 2D (`.rscene`) в папке проекта, до 4 папок вглубь, путями от неё.
+/// Файлы уровней 2D (`.rscene`) в папке проекта, до 4 папок вглубь, путями от неё;
+/// вложенные проекты (папки со своим `project.ron`) пропускаются.
 fn level_files(root: &std::path::Path) -> Vec<String> {
     fn walk(dir: &std::path::Path, root: &std::path::Path, depth: usize, out: &mut Vec<String>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -329,7 +330,9 @@ fn level_files(root: &std::path::Path) -> Vec<String> {
                 continue;
             }
             if p.is_dir() {
-                if depth < 4 {
+                // Папка со своим `project.ron` — другой проект (например, демо
+                // `games/demo`): его уровни не наши.
+                if depth < 4 && !p.join(reyvec_files::project::FILE).is_file() {
                     walk(&p, root, depth + 1, out);
                 }
             } else if p

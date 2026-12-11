@@ -102,6 +102,14 @@ pub struct ActorIn {
     pub on_ground: bool,
     /// Стена сбоку: -1 слева, 1 справа, 0 нет.
     pub wall: f64,
+    /// Обрыв у ног (Дм.2): -1 слева, 1 справа, 0 нет. Обрыв с обеих сторон — в ту
+    /// сторону, куда предмет идёт. В воздухе 0.
+    pub edge: f64,
+    /// Путь к `go_x`, `go_y` (Дм.2): пришёл; пути нет.
+    pub arrived: bool,
+    pub no_path: bool,
+    /// Куда смотрит (Дм.3): -1 влево, 1 вправо. Скрипт может записать, чтобы повернуться.
+    pub face: f64,
     pub hp: u32,
     pub alive: bool,
     /// Касается героя.
@@ -132,6 +140,14 @@ pub struct ActorOut {
     pub hidden: bool,
     /// Подобран (предмет): движок один раз даёт событие «подобрал».
     pub collected: bool,
+    /// Куда идти по платформам (Дм.2, `me.go_x`, `me.go_y`): движок сам бежит и прыгает.
+    pub go: Option<[f64; 2]>,
+    /// Летун вверх-вниз (Дм.3, `me.move_y`): от -1 до 1, доля скорости.
+    pub move_y: f64,
+    /// Повернуться (Дм.3): записанное `me.face`, если отличается от данного.
+    pub face: Option<f64>,
+    /// Ранить героя на столько на этом шаге (Дм.3, `me.hurt_hero`), 0 — нет.
+    pub hurt_hero: u32,
     /// Место после вызова (скрипт предмета может его поменять).
     pub x: Option<f64>,
     pub y: Option<f64>,
@@ -329,6 +345,14 @@ struct Keys {
     vz: mlua::LuaString,
     on_ground: mlua::LuaString,
     wall: mlua::LuaString,
+    edge: mlua::LuaString,
+    arrived: mlua::LuaString,
+    no_path: mlua::LuaString,
+    go_x: mlua::LuaString,
+    go_y: mlua::LuaString,
+    face: mlua::LuaString,
+    move_y: mlua::LuaString,
+    hurt_hero: mlua::LuaString,
     hp: mlua::LuaString,
     alive: mlua::LuaString,
     touching: mlua::LuaString,
@@ -351,6 +375,14 @@ impl Keys {
             vz: k("vz")?,
             on_ground: k("on_ground")?,
             wall: k("wall")?,
+            edge: k("edge")?,
+            arrived: k("arrived")?,
+            no_path: k("no_path")?,
+            go_x: k("go_x")?,
+            go_y: k("go_y")?,
+            face: k("face")?,
+            move_y: k("move_y")?,
+            hurt_hero: k("hurt_hero")?,
             hp: k("hp")?,
             alive: k("alive")?,
             touching: k("touching")?,
@@ -1060,6 +1092,11 @@ impl Scripts {
             me.raw_set(&k.vz, input.vz)?;
             me.raw_set(&k.on_ground, input.on_ground)?;
             me.raw_set(&k.wall, input.wall)?;
+            me.raw_set(&k.edge, input.edge)?;
+            me.raw_set(&k.arrived, input.arrived)?;
+            me.raw_set(&k.no_path, input.no_path)?;
+            me.raw_set(&k.face, input.face)?;
+            me.raw_set(&k.hurt_hero, 0)?;
             me.raw_set(&k.hp, input.hp)?;
             me.raw_set(&k.alive, input.alive)?;
             me.raw_set(&k.touching, input.touching)?;
@@ -1094,9 +1131,23 @@ impl Scripts {
                 |k: &mlua::LuaString| me.raw_get::<Option<bool>>(k).map(|v| v.unwrap_or(false));
             Ok(Some(ActorOut {
                 move_x: num(&k.moving)?.clamp(-1.0, 1.0),
+                move_y: num(&k.move_y)?.clamp(-1.0, 1.0),
+                face: me
+                    .raw_get::<Option<f64>>(&k.face)?
+                    .filter(|f| f.is_finite() && *f != 0.0)
+                    .map(f64::signum)
+                    .filter(|f| *f != input.face),
+                hurt_hero: num(&k.hurt_hero)?.round().clamp(0.0, 100.0) as u32,
                 jump: flag(&k.jump)?,
                 hidden: flag(&k.hidden)?,
                 collected: flag(&k.collected)?,
+                go: match (
+                    me.raw_get::<Option<f64>>(&k.go_x)?,
+                    me.raw_get::<Option<f64>>(&k.go_y)?,
+                ) {
+                    (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some([x, y]),
+                    _ => None,
+                },
                 x: me.raw_get(&k.x)?,
                 y: me.raw_get(&k.y)?,
                 z: me.raw_get(&k.z)?,
@@ -1147,6 +1198,17 @@ impl Scripts {
             out.jump |= got.jump;
             out.hidden |= got.hidden;
             out.collected |= got.collected;
+            if got.go.is_some() {
+                out.go = got.go;
+            }
+            if got.move_y != 0.0 {
+                out.move_y = got.move_y;
+            }
+            if let Some(f) = got.face {
+                input.face = f;
+                out.face = Some(f);
+            }
+            out.hurt_hero = out.hurt_hero.max(got.hurt_hero);
             let moved = |v: Option<f64>, was: f64| v.filter(|v| *v != was);
             if let Some(x) = moved(got.x, input.x) {
                 input.x = x;

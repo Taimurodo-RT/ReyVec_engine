@@ -290,8 +290,11 @@ fn icon(kind: &str) -> &'static str {
     match kind {
         "flow.if" => "git-branch",
         "set.me" => "save",
+        "clear.me" => "eraser",
         "value.compare" => "equal",
         "value.not" => "circle-slash",
+        "value.math" => "calculator",
+        "value.pick" => "split",
         "value.param" => "sliders-horizontal",
         "wait" => "timer",
         k if k.starts_with("handlers.") => "zap",
@@ -315,6 +318,8 @@ fn pin_title(name: &str) -> &str {
         "name" => "имя",
         "from" => "от кого",
         "dt" => "шаг, с",
+        "yes" => "если да",
+        "no" => "если нет",
         other => other,
     }
 }
@@ -324,6 +329,7 @@ fn title(n: &LNode) -> String {
     match n.kind.as_str() {
         // В каталоге движка — слово из кода «me»; на холсте — по-русски.
         "set.me" => "Запомнить своё".to_owned(),
+        "clear.me" => "Забыть своё".to_owned(),
         "value.me" => "Своё поле".to_owned(),
         _ => n.spec.title.clone(),
     }
@@ -341,12 +347,17 @@ pub(crate) fn about(kind: &str) -> String {
     let own = match kind {
         "flow.if" => "Если условие верно — дальше по «да», иначе по «нет»",
         "set.me" => "Запомнить значение в своём поле предмета (например «занят»)",
+        "clear.me" => "Стереть своё поле (nil): например «идти к x» — враг остановится",
         "value.me" => "Прочитать своё поле предмета: место, скорость, что запомнили",
         "value.hero" => "Поле героя: где он, его скорость, здоровье",
         "value.param" => "Настройка поведения: её видно и меняют у предмета в уровне",
         "value.const" => "Число, текст или «да/нет»",
         "value.compare" => "Сравнить два значения: больше, равно, «и», «или»",
         "value.not" => "Наоборот: «да» становится «нет»",
+        "value.math" => {
+            "Посчитать два числа: + − × ÷, меньшее или большее. Деление на 0 даёт бесконечность — делите на то, что не бывает нулём"
+        }
+        "value.pick" => "Одно из двух значений: если условие верно — первое, иначе второе",
         _ => "",
     };
     if !own.is_empty() {
@@ -365,7 +376,7 @@ fn field_title(kind: &str, name: &str, params: &[GraphParam]) -> String {
                 .find(|p| p.name == name && !p.title.is_empty())
                 .map_or_else(|| name.to_owned(), |p| p.title.clone());
         }
-        "value.me" | "set.me" => reyvec_script::catalog::ME,
+        "value.me" | "set.me" | "clear.me" => reyvec_script::catalog::ME,
         "value.hero" => reyvec_script::catalog::HERO,
         _ => return name.to_owned(),
     };
@@ -770,7 +781,7 @@ impl NodeGraph {
     fn me_names(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut add = |kind: &str, args: &BTreeMap<String, ArgValue>| {
-            if matches!(kind, "set.me" | "value.me")
+            if matches!(kind, "set.me" | "clear.me" | "value.me")
                 && let Some(ArgValue::Text(t)) = args.get("name")
                 && !t.is_empty()
                 && !out.contains(t)
@@ -2109,6 +2120,36 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
             });
             set_text(n, key, &pick, &now)
         }
+        ("value.math", "op") => {
+            let mut pick = now.clone();
+            let word = |op: &str| {
+                match op {
+                    "*" => "×",
+                    "/" => "÷",
+                    "-" => "−",
+                    "min" => "меньшее",
+                    "max" => "большее",
+                    other => other,
+                }
+                .to_owned()
+            };
+            row(ui, "как", &mut |ui| {
+                egui::ComboBox::from_id_salt(("math", n.id))
+                    .width(70.0)
+                    .selected_text(if pick.is_empty() {
+                        "…".to_owned()
+                    } else {
+                        word(&pick)
+                    })
+                    .show_ui(ui, |ui| {
+                        for op in graph::MATH_OPS {
+                            ui.selectable_value(&mut pick, op.to_owned(), word(op));
+                        }
+                    })
+                    .response
+            });
+            set_text(n, key, &pick, &now)
+        }
         ("value.param", "name") => {
             let mut pick = now.clone();
             row(ui, "настройка", &mut |ui| {
@@ -2142,7 +2183,7 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
         _ => {
             let mut text = now.clone();
             let label = match (n.kind.as_str(), key) {
-                ("set.me" | "value.me" | "value.hero", "name") => "поле",
+                ("set.me" | "clear.me" | "value.me" | "value.hero", "name") => "поле",
                 (_, "name") => "имя",
                 _ => key,
             };

@@ -1,0 +1,159 @@
+// Мастерская 2: кузня и финальная схватка (Дм.1, заготовка). После победы — титры (Дм.5).
+// Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
+// Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
+// Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
+(
+    format: "reyvec-scene",
+    version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Кузня",
+    background: Plain,
+    ambient: "#24202a",
+    music: "sounds/masterskaya.ogg",
+    lights: [
+        Point(at: (0.0, 0.8), color: "#ff9040", power: 1.6, reach: 3.5, size: 0.06),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (-4.3, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5,
+                sprite: "../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "земля",
+            solids: [
+                (at: (0.0, -0.88), size: (10.2, 0.2)),
+                (at: (-5.0, 0.8), size: (0.2, 3.6)),
+                (at: (5.0, 0.8), size: (0.2, 3.6)),
+                (at: (-3.0, -0.35), size: (0.8, 0.1)),
+                (at: (3.0, -0.35), size: (0.8, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -0.88), size: (10.2, 0.2), color: "#3e3a44"),
+                Rect(at: (-5.0, 0.8), size: (0.2, 3.6), color: "#3e3a44"),
+                Rect(at: (5.0, 0.8), size: (0.2, 3.6), color: "#3e3a44"),
+                Rect(at: (-3.0, -0.35), size: (0.8, 0.1), color: "#3e3a44"),
+                Rect(at: (3.0, -0.35), size: (0.8, 0.1), color: "#3e3a44"),
+            ],
+        ),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» вернёт сюда.
+        (
+            name: "флажок",
+            at: (-3.6, -0.48),
+            checkpoint: (size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
+                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
+            ],
+        ),
+        (
+            name: "вход в кузню",
+            at: (-4.5, -0.48),
+            exit: (to: "scenes/masterskaya-1.rscene", point: "дверь в кузню", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a6a40"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        // Конец игры: финиш без `to`. «Уровень пройден» → «Дальше» → титры (game.finished).
+        (
+            name: "выход на волю",
+            at: (4.5, -0.48),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a7a50"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#f0e0a0"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#fff0c0", power: 1.4, reach: 1.6, size: 0.03)],
+        ),
+        // Летун (Дм.3): висит и качается, герой рядом — пикирует.
+        (
+            name: "летун",
+            at: (0.0, 0.35),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.2, 0.1), hp: 1, respawn: 60.0, contact: 1, fly: true),
+            behaviours: [(file: "../scripts/vrag-letun.luau")],
+            shapes: [
+                Polygon(points: [(-0.12, 0.03), (-0.01, 0.02), (-0.01, -0.03)], color: "#3a3046"),
+                Polygon(points: [(0.12, 0.03), (0.01, -0.03), (0.01, 0.02)], color: "#3a3046"),
+                Circle(at: (0.0, 0.0), r: 0.035, color: "#4a3e5a"),
+                Circle(at: (0.015, 0.008), r: 0.008, color: "#ff5040"),
+            ],
+        ),
+        // Стрелок (Дм.3): стоит, поворачивается к герою и стреляет искрами.
+        (
+            name: "стрелок на левой полке",
+            at: (-3.0, -0.19),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.18, 0.22), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-strelok.luau")],
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.18, 0.18), corner: 0.03, color: "#5e5a66"),
+                Rect(at: (0.07, 0.05), size: (0.08, 0.05), color: "#3a3640"),
+                Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
+            ],
+        ),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук мастерской",
+            at: (-1.0, -0.7),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#6a5a48"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
+        // Шипы по таймеру (Дм.4): часы каждые 1,5 с выдвигают и прячут шипы (дверь в пол).
+        (
+            name: "часы шипов",
+            at: (-1.8, 0.6),
+            timer: (every: 1.5),
+            wires: [(on: Timer, to: "шипы", do: Toggle)],
+        ),
+        (
+            name: "шипы",
+            at: (-1.8, -0.72),
+            depth: -1,
+            door: (by: (0.0, -0.16), time: 0.15),
+            props: { "damage": 1 },
+            shapes: [
+                Polygon(points: [(-0.25, -0.06), (-0.15, 0.06), (-0.05, -0.06)], color: "#b8b8c4"),
+                Polygon(points: [(-0.05, -0.06), (0.05, 0.06), (0.15, -0.06)], color: "#b8b8c4"),
+                Polygon(points: [(0.15, -0.06), (0.25, 0.06), (0.35, -0.06)], color: "#b8b8c4"),
+            ],
+        ),
+        // Разговор (Дм.6): старый мастер заговаривает сам, когда герой подходит (зона и провод Talk),
+        // и снова — по E рядом. Диалог — story/dialogs/master.proshchanie.rdlg.
+        (
+            name: "старый мастер",
+            at: (4.0, -0.62),
+            depth: 2,
+            talk: "master.proshchanie",
+            touch: (0.3, 0.36),
+            shapes: [
+                Rect(at: (-0.03, -0.1), size: (0.04, 0.08), color: "#3a3a4a"),
+                Rect(at: (0.03, -0.1), size: (0.04, 0.08), color: "#3a3a4a"),
+                Rect(at: (0.0, 0.0), size: (0.15, 0.16), corner: 0.03, color: "#7a4a2a"),
+                Circle(at: (0.0, 0.13), r: 0.05, color: "#d8a880"),
+                Rect(at: (0.0, 0.17), size: (0.12, 0.03), corner: 0.015, color: "#e8e8e8"),
+            ],
+        ),
+        (
+            name: "у: старый мастер",
+            at: (3.7, -0.5),
+            zone: (size: (0.4, 0.6)),
+            wires: [(on: Entered, to: "старый мастер", do: Talk)],
+        ),
+    ],
+)

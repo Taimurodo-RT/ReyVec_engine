@@ -1,0 +1,118 @@
+// Лес 2: чаща и спуск под землю (Дм.1, заготовка). Здесь будут ямы, падающие платформы и враги.
+// Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
+// Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
+// Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
+(
+    format: "reyvec-scene",
+    version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Чаща",
+    background: Plain,
+    ambient: "#3a4838",
+    music: "sounds/les.ogg",
+    lights: [
+        Sun(from: (-0.3, 1.0), color: "#e8f0d0", power: 0.6, reach: 0.5, size: 0.04),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (-4.3, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5,
+                sprite: "../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "земля",
+            solids: [
+                (at: (0.0, -0.88), size: (10.2, 0.2)),
+                (at: (-5.0, 0.8), size: (0.2, 3.6)),
+                (at: (5.0, 0.8), size: (0.2, 3.6)),
+                (at: (-2.0, -0.3), size: (0.8, 0.1)),
+                (at: (0.0, -0.05), size: (0.8, 0.1)),
+                (at: (2.0, -0.3), size: (0.8, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -0.88), size: (10.2, 0.2), color: "#2f4a28"),
+                Rect(at: (-5.0, 0.8), size: (0.2, 3.6), color: "#2f4a28"),
+                Rect(at: (5.0, 0.8), size: (0.2, 3.6), color: "#2f4a28"),
+                Rect(at: (-2.0, -0.3), size: (0.8, 0.1), color: "#2f4a28"),
+                Rect(at: (0.0, -0.05), size: (0.8, 0.1), color: "#2f4a28"),
+                Rect(at: (2.0, -0.3), size: (0.8, 0.1), color: "#2f4a28"),
+            ],
+        ),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» вернёт сюда.
+        (
+            name: "флажок",
+            at: (0.0, 0.25),
+            checkpoint: (size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
+                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
+            ],
+        ),
+        (
+            name: "вход с опушки",
+            at: (-4.5, -0.48),
+            exit: (to: "scenes/les-1.rscene", point: "выход в лес", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a5232"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffe0a0", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        (
+            name: "люк в мастерскую",
+            at: (4.5, -0.48),
+            exit: (to: "scenes/masterskaya-1.rscene", point: "лестница из леса", size: (0.3, 0.6), finish: true),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#5a5a60"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        // Патрульный (Дм.3): ходит туда-сюда, у стены и обрыва разворачивается.
+        (
+            name: "жук на ветке",
+            at: (0.0, 0.06),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#5a7a3a"),
+                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2a3a1c"),
+                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+            ],
+        ),
+        // Охотник (Дм.3): увидел героя — идёт к нему по платформам, потерял — домой.
+        (
+            name: "лесной охотник",
+            at: (2.8, -0.65),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.16, 0.24), hp: 3, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-pogonya.luau", params: {"see": 1.6})],
+            shapes: [
+                Rect(at: (0.0, -0.01), size: (0.16, 0.22), corner: 0.04, color: "#7a3a3a"),
+                Rect(at: (0.03, 0.06), size: (0.06, 0.03), color: "#ffcf6a"),
+            ],
+        ),
+        // Падающие доски (Дм.4): встал — через полсекунды дрожит и падает, через 3 с снова на месте.
+        (
+            name: "гнилая доска 1",
+            at: (-1.0, 0.2),
+            crumble: (after: 0.5, back: 3.0),
+            solids: [(at: (0.0, 0.0), size: (0.5, 0.08))],
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.08), corner: 0.01, color: "#6a5232")],
+        ),
+        (
+            name: "гнилая доска 2",
+            at: (1.0, 0.2),
+            crumble: (after: 0.5, back: 3.0),
+            solids: [(at: (0.0, 0.0), size: (0.5, 0.08))],
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.08), corner: 0.01, color: "#6a5232")],
+        ),
+    ],
+)

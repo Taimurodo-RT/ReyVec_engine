@@ -111,7 +111,7 @@ const CONTAINERS: [&str; 8] = [
 ];
 
 /// Библиотека: название, подсказка, текст блока для файла.
-pub(crate) const LIBRARY: [(&str, &str, &str); 14] = [
+pub(crate) const LIBRARY: [(&str, &str, &str); 16] = [
     ("Текст", "Надпись", "Text(\"Текст\")"),
     (
         "Значок",
@@ -122,6 +122,16 @@ pub(crate) const LIBRARY: [(&str, &str, &str); 14] = [
         "Кнопка",
         "Нажатие пишет в консоль; действие правится в файле",
         "Button(\"Кнопка\") { log(\"нажата\") }",
+    ),
+    (
+        "Кнопка со значком",
+        "Значок слева от надписи; значок — в панели «Стиль»",
+        "Button(\"Играть\", icon: \"play\") { log(\"нажата\") }",
+    ),
+    (
+        "Кнопка-значок",
+        "Только значок, без надписи",
+        "Button(icon: \"settings\") { log(\"нажата\") }",
     ),
     ("Столбец", "Блоки сверху вниз", "Column(spacing: 12) {\n}"),
     ("Строка", "Блоки слева направо", "Row(spacing: 12) {\n}"),
@@ -237,6 +247,8 @@ enum Edit {
     StateSet(&'static str, &'static str, String),
     /// Убрать `.name` из состояния; пустое состояние уходит.
     StateRemove(&'static str, &'static str),
+    /// Именованное значение в скобках блока (`icon: "play"` у кнопки); `None` — убрать.
+    Arg(&'static str, Option<String>),
 }
 
 /// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
@@ -338,6 +350,8 @@ struct Open {
     steps: Steps<String>,
     /// Поле текста блока, пока его набирают: для какого блока и что набрано.
     typing: Option<(Vec<usize>, String)>,
+    /// Поле «Значок» кнопки, пока его набирают (раунд 9).
+    typing_icon: Option<(Vec<usize>, String)>,
     /// Текст файла экрана, каким его прочитали в последний раз.
     src: String,
     /// Что не вышло с последней правкой.
@@ -483,11 +497,14 @@ pub(crate) struct UiScreens {
     lensed: UiDraw,
 }
 
-/// Высота окна, под которое разложен экран (для размеров в пикселях экрана 1920×1080).
-fn screen_height(s: &UiScreen) -> f32 {
-    s.root()
-        .and_then(|_| s.block_rect(&[]))
-        .map_or(1080.0, |r| (r[3] - r[1]).max(1.0))
+/// Сколько точек холста (размеры в `.rui`) в одном пикселе окна, где разложен экран
+/// (с лупой — увеличенного): масштаб по меньшей стороне, как в игре (Ад.1).
+fn points_per_px(s: &UiScreen) -> f32 {
+    s.root().and_then(|_| s.block_rect(&[])).map_or(1.0, |r| {
+        1.0 / s
+            .scale_for([(r[2] - r[0]).max(1.0), (r[3] - r[1]).max(1.0)])
+            .max(1e-6)
+    })
 }
 
 fn heading(ui: &mut Ui, text: &str) {
@@ -706,6 +723,41 @@ mod tests {
         );
         s.text.as_mut().unwrap().error = Some((1, "ошибка".into()));
         assert_eq!(s.saved(&path), view::Saved::Error, "с ошибкой не пишется");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ctrl+щелчок по пути в head (Роман, раунд 9): есть файл — открывается текстом,
+    /// нет — создаётся по этому пути вместе с папкой.
+    #[test]
+    fn head_path_opens_or_creates_the_file() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-head-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("styles")).unwrap();
+        std::fs::write(ui_dir.join("styles/hud.rui"), "style a { .padding(4) }\n").unwrap();
+        let path = ui_dir.join("main.rui");
+        std::fs::write(
+            &path,
+            "head { styles(\"styles/hud\") theme(\"themes/forest\") }\nscreen Main { }\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.text = text::RuiText::open(&path).ok();
+        s.follow_head_file("styles/hud");
+        assert_eq!(s.text.as_ref().unwrap().path, ui_dir.join("styles/hud.rui"));
+        s.text = text::RuiText::open(&path).ok();
+        s.follow_head_file("themes/forest");
+        let made = ui_dir.join("themes/forest.rui");
+        assert_eq!(s.text.as_ref().unwrap().path, made);
+        assert!(
+            std::fs::read_to_string(&made)
+                .unwrap()
+                .contains("theme Forest")
+        );
+        assert!(
+            UiScreen::load(&ui_dir, "main.rui").is_ok(),
+            "экран с новой темой читается"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

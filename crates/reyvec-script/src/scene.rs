@@ -60,6 +60,13 @@ pub enum SceneCommand {
         at: [f64; 2],
         vel: [f64; 2],
     },
+    /// Снаряд (Дм.3, `scene.shoot`): летит прямо со скоростью `vel`, ранит героя
+    /// касанием на `damage`, гаснет о твёрдое, о героя или через 3 секунды.
+    Shoot {
+        at: [f64; 2],
+        vel: [f64; 2],
+        damage: u32,
+    },
     /// То же в объёме (С.6г): место и скорость по трём осям.
     Spawn3 {
         name: String,
@@ -466,6 +473,31 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
                     name,
                     at: [x, y],
                     vel: [vx, vy],
+                });
+                Ok(())
+            },
+        )?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "shoot",
+        lua.create_function(
+            move |lua, (x, y, vx, vy, damage): (f64, f64, f64, f64, Option<f64>)| {
+                let mut view = lock(&v);
+                if view.volume {
+                    return Err(err(lua, "scene.shoot: только в 2D-сцене".into()));
+                }
+                if ![x, y, vx, vy].iter().all(|n| n.is_finite()) {
+                    return Err(err(lua, "scene.shoot: место и скорость — числа".into()));
+                }
+                let damage = damage.unwrap_or(1.0);
+                if !damage.is_finite() {
+                    return Err(err(lua, "scene.shoot: урон — число".into()));
+                }
+                view.commands.push(SceneCommand::Shoot {
+                    at: [x, y],
+                    vel: [vx, vy],
+                    damage: damage.round().clamp(0.0, 100.0) as u32,
                 });
                 Ok(())
             },

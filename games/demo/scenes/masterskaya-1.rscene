@@ -1,0 +1,125 @@
+// Мастерская 1: механизмы (Дм.1, заготовка). Здесь будут шипы по таймеру, ездящие платформы, ключ и дверь.
+// Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
+// Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
+// Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
+(
+    format: "reyvec-scene",
+    version: 1,
+    // Название для экрана «Уровень пройден» (Дм.5).
+    title: "Мастерская",
+    background: Plain,
+    ambient: "#2a2c36",
+    music: "sounds/masterskaya.ogg",
+    lights: [
+        Point(at: (-2.0, 0.6), color: "#ffb060", power: 1.4, reach: 3.0, size: 0.05),
+        Point(at: (2.5, 0.6), color: "#ffb060", power: 1.2, reach: 3.0, size: 0.05),
+    ],
+    nodes: [
+        (
+            name: "герой",
+            at: (-4.3, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5,
+                sprite: "../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "земля",
+            solids: [
+                (at: (0.0, -0.88), size: (10.2, 0.2)),
+                (at: (-5.0, 0.8), size: (0.2, 3.6)),
+                (at: (5.0, 0.8), size: (0.2, 3.6)),
+                (at: (-1.0, -0.4), size: (1.2, 0.1)),
+                (at: (1.5, -0.1), size: (1.0, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -0.88), size: (10.2, 0.2), color: "#4a4650"),
+                Rect(at: (-5.0, 0.8), size: (0.2, 3.6), color: "#4a4650"),
+                Rect(at: (5.0, 0.8), size: (0.2, 3.6), color: "#4a4650"),
+                Rect(at: (-1.0, -0.4), size: (1.2, 0.1), color: "#4a4650"),
+                Rect(at: (1.5, -0.1), size: (1.0, 0.1), color: "#4a4650"),
+            ],
+        ),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» вернёт сюда.
+        (
+            name: "флажок",
+            at: (0.3, -0.48),
+            checkpoint: (size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
+                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
+            ],
+        ),
+        (
+            name: "лестница из леса",
+            at: (-4.5, -0.48),
+            exit: (to: "scenes/les-2.rscene", point: "люк в мастерскую", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#5a5a60"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        (
+            name: "дверь в кузню",
+            at: (4.5, -0.48),
+            exit: (to: "scenes/masterskaya-2.rscene", point: "вход в кузню", size: (0.3, 0.6), finish: true),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a6a40"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        // Стрелок (Дм.3): стоит, поворачивается к герою и стреляет искрами.
+        (
+            name: "стрелок на полке",
+            at: (1.6, 0.06),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.18, 0.22), hp: 2, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-strelok.luau")],
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.18, 0.18), corner: 0.03, color: "#5e5a66"),
+                Rect(at: (0.07, 0.05), size: (0.08, 0.05), color: "#3a3640"),
+                Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
+            ],
+        ),
+        // Охотник (Дм.3): увидел героя — идёт к нему по платформам, потерял — домой.
+        (
+            name: "охотник мастерской",
+            at: (-2.6, -0.65),
+            depth: 2,
+            shadow: true,
+            dummy: (size: (0.16, 0.24), hp: 3, respawn: 60.0, contact: 1),
+            behaviours: [(file: "../scripts/vrag-pogonya.luau", params: {"see": 1.8})],
+            shapes: [
+                Rect(at: (0.0, -0.01), size: (0.16, 0.22), corner: 0.04, color: "#7a3a3a"),
+                Rect(at: (0.03, 0.06), size: (0.06, 0.03), color: "#ffcf6a"),
+            ],
+        ),
+        // Ключ (Дм.4) на высокой полке: без него решётку перед выходом не открыть.
+        (
+            name: "ключ",
+            at: (1.8, 0.05),
+            depth: 2,
+            key: true,
+            shapes: [
+                Circle(at: (-0.03, 0.0), r: 0.03, color: "#ffd84a"),
+                Rect(at: (0.03, 0.0), size: (0.08, 0.016), color: "#ffd84a"),
+                Rect(at: (0.06, -0.015), size: (0.015, 0.025), color: "#ffd84a"),
+            ],
+            lights: [Point(at: (0.0, 0.0), color: "#ffe08a", power: 0.5, reach: 0.5, size: 0.02)],
+        ),
+        // Запертая решётка (Дм.4): открывается, когда герой с ключом её коснётся.
+        (
+            name: "решётка",
+            at: (3.8, 0.22),
+            depth: 1,
+            door: (by: (0.0, 1.9), time: 0.8, needs_key: true),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.12, 2.0), color: "#3a3640", solid: true),
+                Rect(at: (0.0, 0.0), size: (0.03, 2.0), color: "#6a6470"),
+            ],
+        ),
+    ],
+)

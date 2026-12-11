@@ -52,6 +52,9 @@ impl UiScreens {
                     text_rect.min.y = used.bottom().max(text_rect.min.y);
                 }
                 t.draw(ui, text_rect);
+                if let Some(path) = t.follow.take() {
+                    self.follow_head_file(&path);
+                }
             }
             None => {
                 ui.painter().rect_filled(text_rect, 0, BG);
@@ -122,6 +125,51 @@ impl UiScreens {
                 }
                 Err(e) => t.error = Some((0, format!("Не записать {}: {e}", path.display()))),
             }
+        }
+    }
+
+    /// Ctrl+щелчок по пути в `head` (раунд 9): открыть файл темы или стилей текстом, а
+    /// если его нет — создать по этому пути (с папками) и открыть.
+    pub(super) fn follow_head_file(&mut self, path: &str) {
+        let Some(dir) = self
+            .text
+            .as_ref()
+            .and_then(|t| t.path.parent())
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        let note = |s: &mut Self, m: String| {
+            if let Some(o) = s.open.as_mut() {
+                o.note = Some(m);
+            }
+        };
+        let Some(file) = reyvec_ui::head_file(&dir, path) else {
+            return note(
+                self,
+                format!("«{path}» — с полки движка, своего файла у неё нет"),
+            );
+        };
+        if !file.exists() {
+            let made = file
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| crate::editor::disk::write(&file, text::new_head_file(&file)));
+            if let Err(e) = made {
+                return note(self, format!("Не создать {}: {e}", file.display()));
+            }
+            note(self, format!("Создан {}", file.display()));
+        }
+        match RuiText::open(&file) {
+            Ok(t) => {
+                if theme_table::is_theme_file(&file)
+                    && let (Some(d), Some(f)) = (file.parent(), file.file_name())
+                {
+                    self.open_at(d, &f.to_string_lossy());
+                }
+                self.text = Some(t);
+            }
+            Err(e) => note(self, e),
         }
     }
 

@@ -1,0 +1,79 @@
+// Стили главного меню и паузы демо «Лес и мастерская» (Дм.5): тёмный лес, тёплый
+// свет мастерской. Цвета и базовые стили — из темы (themes/base), здесь только своё.
+
+// Свои цвета демо: если у темы таких переменных нет, берутся эти.
+vars {
+    forest_top    = #16281C
+    forest_bottom = #06100A
+    leaf          = #8BC96B
+    ember         = #F5A54A
+}
+
+// Фон меню: ночной лес, сверху светлее.
+style backdrop {
+    .background(gradient(var(forest_top), var(forest_bottom)))
+}
+
+// Колонка меню слева: название, подпись, кнопки.
+style menu_column {
+    .width(520)
+    .padding(64, 72)
+    .spacing(18)
+    .enter(left, 0.35)
+}
+style game_title {
+    .font(72)
+    .weight(bold)
+    .color(var(text))
+}
+style tagline {
+    .font(24)
+    .color(var(leaf))
+    .margin(0, 0, 24, 0)
+}
+
+// Кнопки меню: широкие, со значком слева, надпись по левому краю.
+style menu_button {
+    .padding(16, 28)
+    .font(28)
+    .radius(var(radius))
+    .background(#FFFFFF0D)
+    .border(#FFFFFF14, 1)
+    .hover    { .background(#FFFFFF1F) .color(var(ember)) .offset(x: 6) }
+    .pressed  { .background(#FFFFFF14) .scale(0.98) }
+    .focus    { .border(var(ember), 2) }
+}
+style menu_button.main {
+    .background(var(ember))
+    .color(#1A1206)
+    .border(var(ember), 1)
+    .hover   { .background(var(ember)) .color(#1A1206) .glow(var(glow), 18) }
+}
+style menu_button.quiet {
+    .background(#00000000)
+    .border(#00000000, 0)
+    .color(var(muted))
+    .hover   { .color(var(danger)) .background(#00000000) }
+}
+
+// Окно настроек и паузы: плашка посередине.
+style window {
+    .padding(40)
+    .spacing(16)
+    .radius(var(radius) * 2)
+    .background(gradient(var(panel), var(panel_low)))
+    .border(var(line), 1)
+    .shadow(var(shadow), 48, y: 16)
+    .color(var(text))
+    .font(26)
+}
+style window_title {
+    .font(48)
+    .weight(bold)
+    .color(var(ember))
+    .margin(0, 0, 8, 0)
+}
+style setting_row { .spacing(16) .font(24) }
+
+// Подпись версии внизу справа.
+style corner { .font(18) .color(var(muted)) .opacity(0.7) }

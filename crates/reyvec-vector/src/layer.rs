@@ -70,6 +70,9 @@ pub enum SceneItem {
     Shape(Instance),
     /// Готовый блок текста (см. крейт `reyvec-text`).
     Text(TextInstance),
+    /// Кусок картинки из пикселей (кадр спрайта, Дм.1в). Сами пиксели лежат в списке
+    /// картинок сцены ([`Bitmap`]), здесь только номер, кусок и место.
+    Image(ImageInstance),
     /// Начало слоя: всё до парного [`SceneItem::EndLayer`] рисуется в слой.
     /// `casts_shadow`: фигуры слоя отбрасывают тень (этап 4): их силуэт попадает в поле
     /// расстояний света. Силуэт берётся из картинки слоя, поэтому фигуры рисуются один раз;
@@ -96,6 +99,56 @@ pub enum SceneItem {
     BeginDynamic,
     /// Конец движущихся фигур.
     EndDynamic,
+}
+
+/// Номер картинки в списке картинок кадра (у сцены из файла — `Scene::images`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ImageId(pub u32);
+
+/// Кусок картинки на сцене в этом кадре (Дм.1в): кадр из листа спрайтов.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageInstance {
+    pub image: ImageId,
+    /// Кусок картинки в долях её размера: левый, верхний, правый, нижний (y вниз, как в
+    /// файле PNG). Левый больше правого — кусок отражён.
+    pub uv: [f32; 4],
+    /// Из квадрата 0..1 (y вверх: (0, 0) — левый нижний угол куска) в координаты сцены.
+    pub transform: Affine,
+    /// Множитель цвета (прозрачность в `a`).
+    pub tint: Color,
+    /// Сглаживать при растяжении. Пиксельный рисунок — без сглаживания (чёткие пиксели).
+    pub smooth: bool,
+}
+
+/// Картинка из пикселей для слоя (Дм.1в): RGBA8 построчно сверху вниз, цвета в sRGB.
+/// `key` у каждой загруженной картинки свой: по нему видеокарта узнаёт, что картинка уже
+/// загружена.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Bitmap {
+    pub key: u64,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Bitmap {
+    /// Картинка с новым ключом. `rgba` — `width × height × 4` байт.
+    pub fn new(name: impl Into<String>, width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        assert_eq!(
+            rgba.len(),
+            width as usize * height as usize * 4,
+            "размер пикселей"
+        );
+        Self {
+            key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            name: name.into(),
+            width,
+            height,
+            rgba,
+        }
+    }
 }
 
 /// Номер готового блока текста в библиотеке текста (`reyvec-text`). Здесь только номер:
@@ -125,6 +178,12 @@ impl TextInstance {
             transform: Affine::translate((x, y)),
             tint: Color::WHITE,
         }
+    }
+}
+
+impl From<ImageInstance> for SceneItem {
+    fn from(i: ImageInstance) -> Self {
+        Self::Image(i)
     }
 }
 

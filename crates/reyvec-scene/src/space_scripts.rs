@@ -496,7 +496,7 @@ impl SpacePhysics {
                     }
                 }
                 SceneCommand::Show { id, shown } => self.set_hidden(id as usize, !shown),
-                SceneCommand::Spawn { .. } => {}
+                SceneCommand::Spawn { .. } | SceneCommand::Shoot { .. } => {}
                 SceneCommand::Spawn3 { name, at, vel } => {
                     self.spawn(&name, at.map(|v| v as f32), vel.map(|v| v as f32));
                 }

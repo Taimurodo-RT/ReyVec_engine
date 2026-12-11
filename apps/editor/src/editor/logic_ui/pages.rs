@@ -263,6 +263,25 @@ fn new_behaviour(ui: &mut Ui, project: &Path, actions: &mut Vec<Action>) {
             }
             ui.close();
         }
+        // Образцы врагов и ловушек узлами (демо-платформер): обычные узлы, можно менять.
+        ui.label(RichText::new("Образцы узлами").small().color(MUTED));
+        for sample in &crate::editor::logic_samples::SAMPLES {
+            if ui.button(sample.title).on_hover_text(sample.hint).clicked() {
+                if !ui.ctx().will_discard() {
+                    let rel = super::scripts::new_file_name(&dir, sample.stem, "rlogic");
+                    let made = crate::editor::logic_samples::file_text(sample)
+                        .and_then(|text| super::scripts::create_file(&dir, &rel, &text));
+                    match made {
+                        Ok(p) => {
+                            forget(ui);
+                            actions.push(Action::OpenScript(p));
+                        }
+                        Err(e) => actions.push(Action::Log(e)),
+                    }
+                }
+                ui.close();
+            }
+        }
     })
     .response
     .on_hover_text("Новое поведение из образца или узлами");

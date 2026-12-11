@@ -38,6 +38,8 @@ pub(crate) struct RuiText {
     pub(crate) quick: Option<Quick>,
     /// Слово под мышью для подсказки (раунд 6, п. 4): где оно и с какого времени.
     pub(crate) sign: Option<(std::ops::Range<usize>, Instant)>,
+    /// Ctrl+щелчок по пути в `head` (раунд 9): этот файл открыть, а нет — создать.
+    pub(crate) follow: Option<String>,
 }
 
 impl RuiText {
@@ -54,6 +56,7 @@ impl RuiText {
             disk: Default::default(),
             quick: None,
             sign: None,
+            follow: None,
         })
     }
 
@@ -277,6 +280,25 @@ impl RuiText {
                             }
                         }
                     }
+                    // С Ctrl над путём в head — рука: щелчок откроет файл.
+                    if ctrl && let Some(pos) = out.response.hover_pos() {
+                        let c = out.galley.cursor_from_pos(pos - origin);
+                        let byte = self
+                            .text
+                            .char_indices()
+                            .nth(c.index.0)
+                            .map_or(self.text.len(), |(b, _)| b);
+                        if let Some((r, _)) = head_file_at(&self.text, byte) {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            let a = at_char(self.text[..r.start].chars().count());
+                            let b = at_char(self.text[..r.end].chars().count());
+                            ui.painter().hline(
+                                a.left()..=b.left(),
+                                a.bottom() - 1.0,
+                                Stroke::new(1.0, ACCENT),
+                            );
+                        }
+                    }
                     // Ctrl+щелчок или Ctrl+Пробел на значении.
                     if (out.response.clicked() && ctrl || ctrl_space)
                         && let Some(c) = out.cursor_range
@@ -287,7 +309,9 @@ impl RuiText {
                             .char_indices()
                             .nth(ci)
                             .map_or(self.text.len(), |(b, _)| b);
-                        if let Some((r, mut v)) = quick::value_at(&self.text, byte) {
+                        if let Some((_, path)) = head_file_at(&self.text, byte) {
+                            self.follow = Some(path);
+                        } else if let Some((r, mut v)) = quick::value_at(&self.text, byte) {
                             quick::fill(&mut v, &self.path, &self.text);
                             let glyph = at_char(self.text[..r.start].chars().count());
                             open = Some((r, v, quick::below(glyph)));
@@ -495,6 +519,80 @@ impl RuiText {
 }
 
 /// Номер символа начала строки `line` (с 1).
+/// Путь к файлу в `head` под местом `at` (байт): `theme("themes/base")`,
+/// `styles("styles/hud")`. Ответ — где он в тексте (без кавычек) и сам путь.
+pub(crate) fn head_file_at(text: &str, at: usize) -> Option<(std::ops::Range<usize>, String)> {
+    let mut from = 0;
+    let (start, end) = loop {
+        let i = from + text[from..].find("head")?;
+        from = i + 4;
+        let line = &text[text[..i].rfind('\n').map_or(0, |n| n + 1)..i];
+        let word_start = i == 0 || !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let rest = text[i + 4..].trim_start();
+        if word_start && !line.contains("//") && rest.starts_with('{') {
+            let open = text.len() - rest.len();
+            break (open, open + text[open..].find('}')?);
+        }
+    };
+    if at < start || at > end {
+        return None;
+    }
+    let body = &text[start..end];
+    for kw in ["theme", "styles"] {
+        let mut k = 0;
+        while let Some(j) = body[k..].find(kw) {
+            let j = k + j;
+            k = j + kw.len();
+            let after = body[k..].trim_start();
+            let Some(after) = after.strip_prefix('(') else {
+                continue;
+            };
+            let after = after.trim_start();
+            let Some(inner) = after.strip_prefix('"') else {
+                continue;
+            };
+            let Some(len) = inner.find('"') else {
+                continue;
+            };
+            let s = start + (body.len() - inner.len());
+            let range = s..s + len;
+            // Щелчок по кавычкам тоже считается.
+            if at + 1 >= range.start && at <= range.end + 1 {
+                return Some((range.clone(), text[range].to_owned()));
+            }
+        }
+    }
+    None
+}
+
+/// Новый файл для пути из `head`, которого ещё нет: тема — пустая тема с именем файла,
+/// стили — только заголовок.
+pub(crate) fn new_head_file(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let in_themes = path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|n| n.to_string_lossy() == "themes");
+    if in_themes || path.extension().is_some_and(|e| e == "ruit") {
+        let name: String = stem
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let name = match name.chars().next() {
+            Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase().to_string() + &name[1..],
+            _ => "Main".to_owned(),
+        };
+        format!(
+            "// Тема «{name}»: переменные, которые стили и экраны читают как var(имя).\n\ntheme {name} {{\n    accent = #F5A54A\n    text   = #E8ECF2\n}}\n"
+        )
+    } else {
+        "// Стили: style имя { .модификатор(…) } — блок с .class(имя) берёт их.\n".to_owned()
+    }
+}
+
 fn line_chars(text: &str, line: u32) -> usize {
     if line <= 1 {
         return 0;
@@ -682,6 +780,46 @@ mod tests {
         std::fs::write(&file, "theirs").unwrap();
         t.follow_file();
         assert_eq!(t.disk.other.as_deref(), Some("theirs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ctrl+щелчок по пути в head (раунд 9): путь находится внутри кавычек, вне head —
+    /// нет; для нового файла есть заготовка, которая читается.
+    #[test]
+    fn head_paths_are_found_under_the_click() {
+        let src = "// head { theme(\"x\") }\nhead {\n    theme(\"themes/base\")\n    styles( \"styles/hud\" )\n}\nscreen Main { Text(\"themes/base\") }\n";
+        let at = |needle: &str, nth: usize| src.match_indices(needle).nth(nth).unwrap().0 + 2;
+        assert_eq!(
+            head_file_at(src, at("themes/base", 0)).map(|x| x.1),
+            Some("themes/base".to_owned())
+        );
+        let (r, p) = head_file_at(src, at("styles/hud", 0)).unwrap();
+        assert_eq!((&src[r], p.as_str()), ("styles/hud", "styles/hud"));
+        assert_eq!(
+            head_file_at(src, at("themes/base", 1)),
+            None,
+            "это экран, не head"
+        );
+        assert_eq!(head_file_at(src, at("\"x\"", 0)), None, "закомментировано");
+        assert_eq!(head_file_at(src, at("screen", 0)), None);
+        let theme = new_head_file(Path::new("/p/ui/themes/forest.rui"));
+        assert!(theme.contains("theme Forest {"), "{theme}");
+        let dir = std::env::temp_dir().join(format!("reyvec-head-new-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::create_dir_all(dir.join("styles")).unwrap();
+        std::fs::write(dir.join("themes/forest.rui"), &theme).unwrap();
+        std::fs::write(
+            dir.join("styles/new.rui"),
+            new_head_file(Path::new("/p/ui/styles/new.rui")),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("a.rui"),
+            "head { theme(\"themes/forest\") styles(\"styles/new\") }\nscreen Main { Text(\"a\").color(var(accent)) }\n",
+        )
+        .unwrap();
+        let screen = reyvec_ui::UiScreen::load(&dir, "a.rui");
+        assert!(screen.is_ok(), "{:?}", screen.err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,0 +1,248 @@
+// Темы примера: каждая — полный набор оформления. Сверху цвета и размеры (переменные,
+// стили и экраны читают их как var(имя)), ниже — базовые стили всех видов блоков с их
+// состояниями. В песочнице F4 меняет тему. Своя тема проекта — копия одной из этих:
+// поменять цвета сверху, и всё, что ниже, перекрасится само.
+
+theme Forge {
+    // ── Цвета: тёмный металл и раскалённый оранжевый ──
+    panel     = #171A21E6     // фон окна
+    panel_low = #0C0E12F0     // низ окна: фон темнеет сверху вниз (градиент, И.6а)
+    shadow    = #000000A0     // тень под окном
+    glow      = #F5A54A66     // свечение кнопки под мышью
+    button    = #262B36       // фон кнопки
+    button_hover = #343B4A    // фон кнопки под мышью
+    button_down  = #1C2028    // фон нажатой кнопки
+    line      = #FFFFFF1A     // тонкая рамка
+    field     = #00000050     // фон поля ввода
+    accent    = #F5A54A       // цвет раскалённого металла
+    accent_down = #C98330     // главный цвет, нажатый
+    on_accent = #1A1206       // буквы на главном цвете
+    text      = #E8ECF2
+    muted     = #9AA3B5
+    danger    = #E5484D
+    stamina   = #7FD36B
+    health    = #E0473F       // сердца и полоска здоровья (ui/hud.rui)
+    coin      = #FFCD46
+    // ── Размеры ──
+    radius    = 10
+    gap       = 14
+    gap_big   = var(gap) * 2
+    font      = 26        // размер букв кнопок и полей
+    disabled  = 0.4       // прозрачность выключенного блока
+
+    // ── Базовые стили всех видов блоков ──────────────────────────────────────
+    // Экран берёт отсюда всё, что не задал сам; файл стилей (styles(...)) и стили
+    // экрана правят поверх, модификатор у блока — сильнее всех. В фигурных скобках —
+    // вид в состоянии: hover — под мышью, pressed — нажат, focus — выбран клавишами
+    // или геймпадом, disabled — выключен (.disabled()), checked — включён
+    // (переключатель), selected — выбран из группы (.choose), dragged — его тянут.
+    // Наведение и нажатие ещё и подсвечивает слой состояния: немного цвета букв поверх
+    // фона (.state_layer(off) — без него).
+
+    style Text {
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Icon {
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Column { .spacing(var(gap)) }
+    style Row { .spacing(var(gap)) }
+    style Grid { .spacing(var(gap)) }
+    style Stack { }
+    style Scroll { .spacing(var(gap)) }
+    style Rect { .radius(var(radius)) }
+    style Spacer { }
+
+    style Button {
+        .padding(12, var(gap_big))
+        .background(var(button))
+        .radius(var(radius))
+        .font(var(font))
+        .color(var(text))
+        .transition(0.12)
+        .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
+        .pressed  { .background(var(button_down)) .scale(0.97) }
+        .focus    { .border(var(accent), 2) }
+        .selected { .color(var(accent)) .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+    // Виды кнопки: Button("Да").look(filled) и т.п.
+    style Button.filled {
+        .background(var(accent)) .color(var(on_accent))
+        .hover   { .background(var(accent)) .color(var(on_accent)) }
+        .pressed { .background(var(accent_down)) }
+    }
+    style Button.outlined {
+        .background(#00000000) .color(var(accent)) .border(var(line), 1)
+        .hover   { .background(var(button)) .border(var(accent), 1) }
+        .pressed { .background(var(button_down)) }
+    }
+    style Button.text {
+        .background(#00000000) .color(var(accent)) .padding(12, var(gap))
+        .hover   { .background(var(button)) }
+        .pressed { .background(var(button_down)) }
+    }
+
+    style Bar {
+        .height(12)
+        .background(var(button))
+        .fill(var(accent))
+        .radius(6)
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Slider {
+        .height(8)
+        .background(var(button))
+        .fill(var(accent))
+        .knob(var(text))
+        .radius(4)
+        .hover    { .knob(var(accent)) }
+        .dragged  { .knob(var(accent)) .fill(var(accent_down)) }
+        .focus    { .knob(var(accent)) .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Toggle {
+        .background(var(button))
+        .fill(var(accent))
+        .knob(var(text))
+        .radius(14)
+        .transition(value, 0.15)
+        .hover    { .knob(var(accent)) }
+        .checked  { .knob(var(on_accent)) }
+        .focus    { .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+    style TextField {
+        .padding(8, 12)
+        .background(var(field))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .font(var(font))
+        .color(var(text))
+        .hover    { .border(var(muted), 1) }
+        .focus    { .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+}
+
+theme Ice {
+    // ── Цвета: холодный синий лёд ──
+    panel     = #0E1C2CE6
+    panel_low = #06101AF0
+    shadow    = #00000090
+    glow      = #6BB8F566
+    button    = #1B3550
+    button_hover = #25496D
+    button_down  = #132840
+    line      = #BFE3FF33
+    field     = #00000040
+    accent    = #6BB8F5
+    accent_down = #4A93CF
+    on_accent = #06121E
+    text      = #EAF6FF
+    muted     = #8FB3CC
+    danger    = #FF6B8A
+    stamina   = #5FE0D0
+    health    = #FF6B8A
+    coin      = #FFE27A
+    // ── Размеры ──
+    radius    = 4
+    gap       = 10
+    gap_big   = var(gap) * 2
+    font      = 26        // размер букв кнопок и полей
+    disabled  = 0.4       // прозрачность выключенного блока
+
+    // ── Базовые стили всех видов блоков ──────────────────────────────────────
+    // Экран берёт отсюда всё, что не задал сам; файл стилей (styles(...)) и стили
+    // экрана правят поверх, модификатор у блока — сильнее всех. В фигурных скобках —
+    // вид в состоянии: hover — под мышью, pressed — нажат, focus — выбран клавишами
+    // или геймпадом, disabled — выключен (.disabled()), checked — включён
+    // (переключатель), selected — выбран из группы (.choose), dragged — его тянут.
+    // Наведение и нажатие ещё и подсвечивает слой состояния: немного цвета букв поверх
+    // фона (.state_layer(off) — без него).
+
+    style Text {
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Icon {
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Column { .spacing(var(gap)) }
+    style Row { .spacing(var(gap)) }
+    style Grid { .spacing(var(gap)) }
+    style Stack { }
+    style Scroll { .spacing(var(gap)) }
+    style Rect { .radius(var(radius)) }
+    style Spacer { }
+
+    style Button {
+        .padding(12, var(gap_big))
+        .background(var(button))
+        .radius(var(radius))
+        .font(var(font))
+        .color(var(text))
+        .transition(0.12)
+        .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
+        .pressed  { .background(var(button_down)) .scale(0.97) }
+        .focus    { .border(var(accent), 2) }
+        .selected { .color(var(accent)) .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+    // Виды кнопки: Button("Да").look(filled) и т.п.
+    style Button.filled {
+        .background(var(accent)) .color(var(on_accent))
+        .hover   { .background(var(accent)) .color(var(on_accent)) }
+        .pressed { .background(var(accent_down)) }
+    }
+    style Button.outlined {
+        .background(#00000000) .color(var(accent)) .border(var(line), 1)
+        .hover   { .background(var(button)) .border(var(accent), 1) }
+        .pressed { .background(var(button_down)) }
+    }
+    style Button.text {
+        .background(#00000000) .color(var(accent)) .padding(12, var(gap))
+        .hover   { .background(var(button)) }
+        .pressed { .background(var(button_down)) }
+    }
+
+    style Bar {
+        .height(12)
+        .background(var(button))
+        .fill(var(accent))
+        .radius(6)
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Slider {
+        .height(8)
+        .background(var(button))
+        .fill(var(accent))
+        .knob(var(text))
+        .radius(4)
+        .hover    { .knob(var(accent)) }
+        .dragged  { .knob(var(accent)) .fill(var(accent_down)) }
+        .focus    { .knob(var(accent)) .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+    style Toggle {
+        .background(var(button))
+        .fill(var(accent))
+        .knob(var(text))
+        .radius(14)
+        .transition(value, 0.15)
+        .hover    { .knob(var(accent)) }
+        .checked  { .knob(var(on_accent)) }
+        .focus    { .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+    style TextField {
+        .padding(8, 12)
+        .background(var(field))
+        .radius(var(radius))
+        .border(var(line), 1)
+        .font(var(font))
+        .color(var(text))
+        .hover    { .border(var(muted), 1) }
+        .focus    { .border(var(accent), 2) }
+        .disabled { .opacity(var(disabled)) }
+    }
+}

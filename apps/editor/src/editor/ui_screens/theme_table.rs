@@ -32,7 +32,7 @@ pub(super) fn is_theme_file(path: &Path) -> bool {
 /// Экран-таблица для файла темы `file` (путь от папки экрана): все виды блоков рядами,
 /// подпись слева. Состояния: обычное и выключенное рядом, наведение — мышью.
 pub(super) fn table_text(file: &str) -> String {
-    let rows: [(&str, &str); 10] = [
+    let rows: [(&str, &str); PLAIN_ROWS] = [
         ("Текст", r#"Text("Обычный текст") Text("Крупный").font(36)"#),
         (
             "Значок",
@@ -70,9 +70,99 @@ pub(super) fn table_text(file: &str) -> String {
             "        Row(spacing: 28) {{ Text(\"{name}\").width(260).opacity(0.6) {body} }}\n"
         ));
     }
+    // Состояния (раунд 9): каждый вид блока во всех состояниях рядом, с подписью.
+    for (name, block, states) in STATE_ROWS {
+        s.push_str(&format!(
+            "        Row(spacing: 28, align: start) {{ Text(\"{name}\").width(260).opacity(0.6)"
+        ));
+        for (state, label) in states {
+            let block = if *state == "disabled" {
+                format!("{block}.disabled()")
+            } else {
+                block.to_owned()
+            };
+            s.push_str(&format!(
+                " Column(spacing: 6, align: center) {{ {block} Text(\"{label}\").font(16).opacity(0.5) }}"
+            ));
+        }
+        s.push_str(" }\n");
+    }
     s.push_str("    }.padding(48)\n}\n");
     s
 }
+
+/// Ряды состояний в таблице темы: вид блока, сам блок и его состояния с подписями.
+/// `normal` — без состояния, `disabled` — модификатором, остальные показывает
+/// [`UiScreen::preview_states`].
+const STATE_ROWS: [StateRow; 4] = [
+    (
+        "Кнопка: состояния",
+        r#"Button("Кнопка")"#,
+        &[
+            ("normal", "обычная"),
+            ("hover", "под мышью"),
+            ("pressed", "нажата"),
+            ("focus", "в фокусе"),
+            ("disabled", "выключена"),
+        ],
+    ),
+    (
+        "Переключатель: состояния",
+        "Toggle($settings.theme_table.toggle)",
+        &[
+            ("normal", "обычный"),
+            ("checked", "включён"),
+            ("hover", "под мышью"),
+            ("focus", "в фокусе"),
+            ("disabled", "выключен"),
+        ],
+    ),
+    (
+        "Ползунок: состояния",
+        "Slider($settings.theme_table.slider, from: 0, to: 1).width(200)",
+        &[
+            ("normal", "обычный"),
+            ("hover", "под мышью"),
+            ("dragged", "тянут"),
+            ("focus", "в фокусе"),
+            ("disabled", "выключен"),
+        ],
+    ),
+    (
+        "Поле ввода: состояния",
+        r#"TextField($settings.theme_table.name).width(200)"#,
+        &[
+            ("normal", "обычное"),
+            ("hover", "под мышью"),
+            ("focus", "в фокусе"),
+            ("disabled", "выключено"),
+        ],
+    ),
+];
+
+/// Ряд состояний: подпись, блок, состояния (имя модификатора и подпись под блоком).
+type StateRow = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+/// Какие блоки таблицы темы показать в состояниях: пути и биты для
+/// [`UiScreen::preview_states`]. Ряды состояний идут после [`table_text`]-рядов `before`.
+fn preview_paths(before: usize) -> Vec<(Vec<usize>, u16)> {
+    let mut out = Vec::new();
+    for (r, (_, _, states)) in STATE_ROWS.iter().enumerate() {
+        for (k, (state, _)) in states.iter().enumerate() {
+            if let Some(bit) = UiScreen::state_bit(state).filter(|_| *state != "disabled") {
+                out.push((vec![0, before + r, 1 + k, 0], bit));
+            }
+        }
+    }
+    out
+}
+
+/// Сколько обычных рядов в таблице до рядов состояний.
+const PLAIN_ROWS: usize = 10;
 
 /// Разобрать таблицу темы `dir/file`.
 pub(super) fn load_table(
@@ -96,6 +186,10 @@ pub(super) fn load_table(
         }
         None => UiScreen::load_text(dir, &main, &table).map_err(|e| show(&e, file)),
     }
+    .map(|mut screen| {
+        screen.preview_states(preview_paths(PLAIN_ROWS));
+        screen
+    })
 }
 
 /// Что подключает `head` файла экрана: путь темы и пути стилей, как написаны.
@@ -798,6 +892,36 @@ mod tests {
         // Правка, ещё не записанная: тема берётся из текста.
         let e = load_table(&dir.join("themes"), "t.ruit", Some("theme T { a = }")).err();
         assert!(e.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Таблица темы показывает состояния рядом (раунд 9): кнопка «под мышью» и
+    /// «нажата» берут свои цвета из стиля темы, хотя мыши над ними нет.
+    #[test]
+    fn theme_table_shows_states_side_by_side() {
+        let dir = std::env::temp_dir().join(format!("reyvec-theme-states-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("t.ruit"),
+            "theme T {\n    style Button { .background(#101010) .hover { .background(#FF0000) } .pressed { .background(#00FF00) } }\n}\n",
+        )
+        .unwrap();
+        let mut ui = load_table(&dir, "t.ruit", None).unwrap();
+        ui.draw([1920.0, 1080.0]);
+        let bg = |ui: &UiScreen, k: usize| {
+            ui.element(&[0, PLAIN_ROWS, 1 + k, 0])
+                .and_then(|e| e.look.background)
+                .map(|c| c.to_srgb_array().map(|v| (v * 255.0).round() as u8))
+        };
+        assert_eq!(bg(&ui, 0), Some([0x10, 0x10, 0x10, 0xFF]), "обычная");
+        // Слой состояния (МЭ.4) кладёт поверх немного цвета букв, поэтому смотрим, чей
+        // цвет главный.
+        let hover = bg(&ui, 1).unwrap();
+        assert!(hover[0] > 200 && hover[1] < 60, "под мышью: {hover:?}");
+        let pressed = bg(&ui, 2).unwrap();
+        assert!(pressed[1] > 200 && pressed[0] < 60, "нажата: {pressed:?}");
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

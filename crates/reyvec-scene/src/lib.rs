@@ -149,6 +149,10 @@ pub struct SceneFile {
     /// Слои векторных фигур снизу вверх (способ 5.1; слой — это предмет без места).
     #[serde(default)]
     pub layers: Vec<LayerDesc>,
+    /// Название уровня для игрока (Дм.5): его показывает экран «Уровень пройден»
+    /// (`game.level.name`). Без поля — имя файла.
+    #[serde(default)]
+    pub title: Option<String>,
     /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
     /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
     /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
@@ -430,6 +434,14 @@ pub struct NodeDesc {
     /// появляется здесь (на нижнем краю прямоугольника). Сигнал `Reached`.
     #[serde(default)]
     pub checkpoint: Option<CheckpointDesc>,
+    /// Ключ (Дм.4): герой подбирает касанием (предмет прячется), запертая дверь
+    /// (`door` с `needs_key: true`) открывается, когда герой с ключом её коснётся.
+    #[serde(default)]
+    pub key: bool,
+    /// Падающая платформа (Дм.4): герой встал на её твёрдое — через `after` секунд она
+    /// дрожит и падает, через `back` секунд после падения появляется снова на месте.
+    #[serde(default)]
+    pub crumble: Option<CrumbleDesc>,
     /// Выход на другой уровень (Пр.2): герой коснулся прямоугольника `size` — игра
     /// открывает уровень `to` (путь от папки проекта), герой появляется у предмета
     /// `point` того уровня.
@@ -548,13 +560,15 @@ impl Default for CheckpointDesc {
 
 /// Выход на другой уровень (Пр.2): файл уровня `to` (путь от папки проекта), имя
 /// предмета `point` в нём, у которого герой появится (без него — на точке появления
-/// уровня), и размер прямоугольника касания (середина — место предмета).
+/// уровня), и размер прямоугольника касания (середина — место предмета). `finish: true`
+/// (Дм.5) — финиш уровня: перед переходом экран «Уровень пройден».
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ExitDesc {
     pub to: String,
     pub point: String,
     pub size: P,
+    pub finish: bool,
 }
 
 impl Default for ExitDesc {
@@ -563,6 +577,7 @@ impl Default for ExitDesc {
             to: String::new(),
             point: String::new(),
             size: (0.6, 1.2),
+            finish: false,
         }
     }
 }
@@ -625,6 +640,9 @@ pub struct DoorDesc {
     pub by: P,
     pub time: f64,
     pub open: bool,
+    /// Заперта (Дм.4): открывается, только когда герой с ключом её коснётся (ключ
+    /// тратится). Провода открывают и запертую.
+    pub needs_key: bool,
 }
 
 impl Default for DoorDesc {
@@ -633,6 +651,25 @@ impl Default for DoorDesc {
             by: (0.0, 0.5),
             time: 0.6,
             open: false,
+            needs_key: false,
+        }
+    }
+}
+
+/// Падающая платформа (Дм.4): сколько секунд дрожит под героем до падения (`after`) и
+/// через сколько секунд после падения появляется снова (`back`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CrumbleDesc {
+    pub after: f64,
+    pub back: f64,
+}
+
+impl Default for CrumbleDesc {
+    fn default() -> Self {
+        Self {
+            after: 0.5,
+            back: 3.0,
         }
     }
 }
@@ -1073,6 +1110,8 @@ pub struct DummyDesc {
     pub contact: u32,
     /// Как падает разбитый (9.6г): разлетается обломками или оседает куклой.
     pub fall: Fall,
+    /// Летает (Дм.3): тяжести нет, скрипт ведёт его `me.move` и `me.move_y`.
+    pub fly: bool,
 }
 
 /// Как падает разбитый враг (9.6г).
@@ -1093,6 +1132,7 @@ impl Default for DummyDesc {
             respawn: 2.0,
             contact: 0,
             fall: Fall::Break,
+            fly: false,
         }
     }
 }
@@ -1244,6 +1284,8 @@ pub struct PlayerDesc {
     pub wall_jump: f64,
     /// Можно цепляться за край (6.4).
     pub ledge: bool,
+    /// Прыжков в воздухе (Дм.1б): `air_jumps: 1` — двойной прыжок. По умолчанию 0.
+    pub air_jumps: u32,
     /// Удар (6.5).
     pub attack: AttackDesc,
     /// Здоровье героя (6.10б).
@@ -1251,6 +1293,9 @@ pub struct PlayerDesc {
     /// Файл поз (9.13а) рядом со сценой: `"anims/hero.ranim"`. Без него — встроенные
     /// позы героя ([`reyvec_game::anim::HERO_ANIM`]).
     pub anim: Option<String>,
+    /// Персонаж из листов кадров (Дм.1в): файл `*.rsprite` от папки сцены. С ним герой
+    /// рисуется кадрами листов, а не фигурами (фигуры героя тогда лучше не писать).
+    pub sprite: Option<String>,
 }
 
 impl Default for PlayerDesc {
@@ -1273,9 +1318,11 @@ impl Default for PlayerDesc {
             wall_slide: t.wall_slide,
             wall_jump: t.wall_jump,
             ledge: t.ledge,
+            air_jumps: t.air_jumps,
             attack: AttackDesc::default(),
             hp: 5,
             anim: None,
+            sprite: None,
         }
     }
 }
@@ -1299,12 +1346,16 @@ impl PlayerDesc {
             wall_slide: self.wall_slide,
             wall_jump: self.wall_jump,
             ledge: self.ledge,
+            air_jumps: self.air_jumps,
         }
     }
 
     fn check(&self) -> Result<(), String> {
         check_size("ширина size", self.size.0)?;
         check_size("высота size", self.size.1)?;
+        if self.air_jumps > 5 {
+            return Err(format!("air_jumps {} — нужно от 0 до 5", self.air_jumps));
+        }
         if !(1..=100).contains(&self.hp) {
             return Err(format!("hp {} — нужно от 1 до 100", self.hp));
         }
@@ -1405,6 +1456,8 @@ impl NodeDesc {
             wires: Vec::new(),
             path: None,
             checkpoint: None,
+            key: false,
+            crumble: None,
             exit: None,
             sound: None,
             start: false,
@@ -1472,9 +1525,10 @@ impl NodeDesc {
         if let Some(x) = &self.exit {
             check_size("exit: size.0", x.size.0)?;
             check_size("exit: size.1", x.size.1)?;
-            if x.to.trim().is_empty() {
+            // Без `to` — только финиш последнего уровня (конец игры, Дм.5).
+            if x.to.trim().is_empty() && !x.finish {
                 return Err(
-                    "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\"".to_owned(),
+                    "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\" (или finish: true — конец игры)".to_owned(),
                 );
             }
         }
@@ -1505,6 +1559,31 @@ impl NodeDesc {
                     d.time
                 ));
             }
+        }
+        if let Some(c) = self.crumble {
+            if !(c.after.is_finite() && (0.0..=60.0).contains(&c.after)) {
+                return Err(format!(
+                    "crumble: after {} — нужно от 0 до 60 секунд",
+                    c.after
+                ));
+            }
+            if !(c.back.is_finite() && (0.1..=600.0).contains(&c.back)) {
+                return Err(format!(
+                    "crumble: back {} — нужно от 0,1 до 600 секунд",
+                    c.back
+                ));
+            }
+            if self.solids.is_empty()
+                && !self.shapes.iter().any(|s| {
+                    let (solid, oneway) = s.solid_flags();
+                    solid || oneway
+                })
+            {
+                return Err("crumble: у падающей платформы нет твёрдого (solids)".into());
+            }
+        }
+        if self.key && self.door.is_some() {
+            return Err("key и door — у разных предметов".into());
         }
         if let Some(t) = self.timer
             && !(t.every.is_finite() && (0.05..=3600.0).contains(&t.every))
@@ -2012,6 +2091,8 @@ pub struct ShapeCache {
     /// Рисунки SVG и файлы Motif (5.5) по пути, размеру и времени изменения файла.
     svgs: HashMap<String, Arc<SvgDrawing>>,
     motifs: HashMap<String, Arc<MorphFile>>,
+    /// Персонажи из листов кадров (Дм.1в) по пути, размеру и времени изменения файла.
+    sprites: HashMap<String, Arc<sprite::SpriteSet>>,
     /// Ключи, которые спросил последний построенный мир ([`SceneWorld::new`]): всё
     /// остальное можно выбросить ([`Self::release_unused`], 5.5б).
     used: HashSet<String>,
@@ -2062,6 +2143,14 @@ impl ShapeCache {
     }
 
     /// Отметка: форма или файл с ключом `key` нужны строящемуся миру.
+    pub(crate) fn sprite(&self, key: &str) -> Option<Arc<sprite::SpriteSet>> {
+        self.sprites.get(key).cloned()
+    }
+
+    pub(crate) fn keep_sprite(&mut self, key: String, set: Arc<sprite::SpriteSet>) {
+        self.sprites.insert(key, set);
+    }
+
     pub(crate) fn mark_used(&mut self, key: &str) {
         if !self.used.contains(key) {
             self.used.insert(key.to_owned());
@@ -2095,6 +2184,13 @@ impl ShapeCache {
             if !keep {
                 released.files += 1;
                 released.shapes += file.shape_ids().map(|id| library.remove(id)).sum::<usize>();
+            }
+            keep
+        });
+        self.sprites.retain(|key, _| {
+            let keep = used.contains(key);
+            if !keep {
+                released.files += 1;
             }
             keep
         });
@@ -2233,8 +2329,10 @@ impl SceneFile {
         }
         // Что не удалось (нет файла, не разбилась форма), не страшно: `finish` попробует
         // ещё раз и скажет, где ошибка.
+        let mut units = !file.water.is_empty();
         for node in NodeDesc::all(&file) {
             walk(&node, &mut |n| {
+                units |= needs_units(n);
                 let tiles = n
                     .tiles
                     .as_ref()
@@ -2281,6 +2379,18 @@ impl SceneFile {
                     }
                 }
             });
+        }
+        // Единичные фигуры — после всех, как при сборке мира.
+        if units {
+            for shape in unit_shapes() {
+                let (key, path, stroke) = shape.geometry();
+                if known.contains(&key) || !seen.insert(key.clone()) {
+                    continue;
+                }
+                if let Ok(id) = batch.add(white_shape(path, stroke)) {
+                    keys.push((key, id));
+                }
+            }
         }
         Ok(PreparedScene {
             file,
@@ -2481,6 +2591,48 @@ fn check_point(what: &str, p: P) -> Result<(), String> {
 }
 
 /// Квадрат обломков (6.10): белый, 1 на 1, цвет и размер — у каждого обломка свои.
+/// Отрезок 1×1, круг диаметром 1 и треугольник: из них рисуются нитки сочленений, мягкие
+/// тела, вода и снаряды скриптов (`units` при сборке мира).
+pub(crate) fn unit_shapes() -> [ShapeDesc; 3] {
+    let white = Hex(Color::WHITE);
+    [
+        ShapeDesc::Rect {
+            at: (0.0, 0.0),
+            size: (1.0, 1.0),
+            angle: 0.0,
+            corner: 0.0,
+            color: white,
+            stroke: None,
+            solid: false,
+            oneway: false,
+        },
+        ShapeDesc::Circle {
+            at: (0.0, 0.0),
+            r: 0.5,
+            color: white,
+            stroke: None,
+            solid: false,
+            oneway: false,
+        },
+        ShapeDesc::Polygon {
+            points: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            at: (0.0, 0.0),
+            angle: 0.0,
+            color: white,
+            stroke: None,
+            solid: false,
+            oneway: false,
+        },
+    ]
+}
+
+/// Нужны ли предмету единичные фигуры ([`unit_shapes`]): нитки, мягкое тело, скрипт.
+pub(crate) fn needs_units(n: &NodeDesc) -> bool {
+    n.soft.is_some()
+        || n.joints.iter().any(|j| j.line.is_some())
+        || n.behaviour_list().is_ok_and(|l| !l.is_empty())
+}
+
 pub(crate) fn debris_square() -> ShapeDesc {
     ShapeDesc::Rect {
         at: (0.0, 0.0),
@@ -3187,6 +3339,7 @@ pub mod replay;
 pub mod space_flow;
 pub mod space_logic;
 pub mod space_physics;
+pub mod sprite;
 mod tiles;
 pub mod upgrade;
 mod world;

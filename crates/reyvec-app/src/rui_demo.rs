@@ -6,7 +6,7 @@
 //!   выполняются здесь, свои функции — из `ui/demo.luau`; Shift+F3 пишет в лог и
 //!   консоль, откуда взялось каждое свойство.
 //! - `ui/hud.rui` — полоска здоровья и монеты в сцене с героем (И.3а): экран читает
-//!   `game.hero.hp`, `game.hero.hp_max`, `game.hero.coins`, `game.hero.hurt`. Пока он
+//!   `game.hero.hp`, `game.hero.hp_max`, `game.hero.coins`, `game.hero.keys`, `game.hero.hurt`. Пока он
 //!   читается без ошибок, старые сердечки на egui не рисуются.
 //!
 //! - `ui/space.rui` — значки над станками в сценах «3D» (И.9б): `game.machines.*`.
@@ -198,8 +198,28 @@ pub(crate) struct HeroData {
     pub hp: u32,
     pub hp_max: u32,
     pub coins: u32,
+    /// Ключи в руках (Дм.4, `game.hero.keys`).
+    pub keys: u32,
     /// Неуязвим после удара: полоска светлеет.
     pub hurt: bool,
+    /// Герой повержен (Дм.5): в игре с проектом мир стоит, пока игрок не выберет
+    /// «С флажка» (`game.load_checkpoint()`) или «В меню» (`game.main_menu()`).
+    pub dead: bool,
+}
+
+/// Что знает о нынешнем уровне экран (`game.level.*`, Дм.5).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LevelData {
+    /// Название уровня (`title` файла сцены или имя файла).
+    pub name: String,
+    /// Монеты, собранные на этом уровне.
+    pub coins: u32,
+    /// Герой дошёл до финиша (выход с `finish: true`): мир стоит, ждёт «Дальше»
+    /// (`game.next_level()`).
+    pub done: bool,
+    /// Игра пройдена: финиш последнего уровня (выход с `finish: true` без `to`) и
+    /// «Дальше» на нём. Мир стоит, экран показывает титры (`game.finished`).
+    pub finished: bool,
 }
 
 /// Плашка над целью или врагом (И.9, `game.targets.*` в `ui/hud.rui`): где она на
@@ -276,6 +296,9 @@ struct Page {
     drawn: Option<Instant>,
     /// Ролики экрана (Вд.2б): их проигрыватели.
     videos: crate::ui_video::UiVideos,
+    /// Папка `ui` проекта игры, если в ней есть свой файл этого экрана (Дм.1): тогда
+    /// экран читается оттуда, а не из папки примера движка.
+    own_dir: Option<PathBuf>,
 }
 
 impl Page {
@@ -295,7 +318,17 @@ impl Page {
             problem: None,
             drawn: None,
             videos: Default::default(),
+            own_dir: None,
         }
+    }
+
+    /// Свой файл экрана у проекта (Дм.1): если в папке `ui` проекта есть файл с тем же
+    /// именем, экран читается оттуда.
+    fn with_project(mut self, project_ui: Option<&Path>) -> Self {
+        self.own_dir = project_ui
+            .filter(|ui| ui.join(&self.file).is_file())
+            .map(Path::to_path_buf);
+        self
     }
 
     fn poll(&mut self, dir: &Path, now: bool, choice: &Choice) {
@@ -312,7 +345,15 @@ impl Page {
         }
     }
 
-    fn load(&mut self, dir: &Path, choice: &Choice) {
+    fn load(&mut self, engine: &Path, choice: &Choice) {
+        let own = self.own_dir.clone();
+        let dir = own.as_deref().unwrap_or(engine);
+        // Переводы: свои у проекта, если у него есть папка `lang`, иначе общие.
+        let lang_dir = if dir.join("lang").is_dir() {
+            dir
+        } else {
+            engine
+        };
         self.key = self.key.wrapping_add(1);
         let main = dir.join(&self.file);
         let loaded = if main.exists() {
@@ -342,10 +383,10 @@ impl Page {
                         tracing::warn!("интерфейс: {e}");
                     }
                 }
-                let texts = texts(dir);
+                let texts = texts(lang_dir);
                 let files: Vec<PathBuf> = match &texts {
                     Ok(t) => t.files().to_vec(),
-                    Err(_) => lang_files(dir),
+                    Err(_) => lang_files(lang_dir),
                 };
                 let applied = texts.and_then(|texts| {
                     for gap in texts.gaps() {
@@ -481,6 +522,7 @@ impl Page {
         self.drawn = Some(now);
         if let Some(s) = self.host.as_mut().map(ScreenHost::ui_mut) {
             s.advance(dt);
+            let dir = self.own_dir.as_deref().unwrap_or(dir);
             self.videos.sync(s, dir, f64::from(dt));
             s.draw(viewport);
             let now = s.problem().map(|e| format!("{}: {e}", self.file));
@@ -547,6 +589,11 @@ pub(crate) enum Request {
     LoadGame,
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
+    /// «Дальше» на экране «Уровень пройден» (`game.next_level()`, Дм.5).
+    NextLevel,
+    /// «С флажка» после «Герой повержен» (`game.load_checkpoint()`, Дм.5): загрузить
+    /// сохранение игры, а без него — просто продолжить с начала уровня.
+    LoadCheckpoint,
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
@@ -577,6 +624,10 @@ const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
+    /// Папка `ui` проекта игры (Дм.1): её файлы экранов заменяют одноимённые общие.
+    project_ui: Option<PathBuf>,
+    /// Нынешний уровень для `game.level.*` (Дм.5).
+    level: LevelData,
     shown: bool,
     /// Меню F3 из `ui/demo.rui`, а у игры с проектом — главное меню из `ui/menu.rui`.
     demo: Page,
@@ -634,6 +685,9 @@ enum InputPage {
     World,
     Pause,
     Story,
+    /// Экран героя, пока игра ждёт выбора игрока (Дм.5): «Уровень пройден», «Герой
+    /// повержен» — кнопки HUD.
+    Hud,
 }
 
 impl RuiDemo {
@@ -641,6 +695,8 @@ impl RuiDemo {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
         let mut demo = Self {
             dir,
+            project_ui: None,
+            level: LevelData::default(),
             shown: false,
             demo: Page::new("demo.rui", 1),
             main_menu: None,
@@ -680,10 +736,68 @@ impl RuiDemo {
         demo
     }
 
+    /// Читает ли экран HUD ключ `key` (Дм.5): игра ждёт выбора игрока после поражения или
+    /// финиша, только если экран умеет его показать — иначе мир встал бы без кнопок.
+    /// Смотрятся файлы `.rui` папки `ui` проекта, а без неё — общий `hud.rui`.
+    pub(crate) fn hud_shows(&self, key: &str) -> bool {
+        if let Some(ui) = &self.project_ui
+            && let Ok(list) = std::fs::read_dir(ui)
+        {
+            let found = list.filter_map(|e| e.ok().map(|e| e.path())).any(|p| {
+                p.extension().is_some_and(|x| x == "rui")
+                    && std::fs::read_to_string(&p).is_ok_and(|t| t.contains(key))
+            });
+            if found {
+                return true;
+            }
+        }
+        let dir = self.hud.own_dir.as_deref().unwrap_or(&self.dir);
+        let text = std::fs::read_to_string(dir.join(&self.hud.file)).unwrap_or_else(|_| {
+            BUILT_IN
+                .iter()
+                .find(|(f, _)| *f == self.hud.file.as_str())
+                .map_or(String::new(), |(_, t)| (*t).to_owned())
+        });
+        text.contains(key)
+    }
+
+    /// Данные нынешнего уровня для экранов (`game.level.*`, Дм.5).
+    pub(crate) fn set_level(&mut self, level: LevelData) {
+        self.level = level;
+    }
+
+    /// Папка проекта игры (Дм.1): экраны, для которых в `<проект>/ui` есть свой файл
+    /// (меню, HUD, пауза, разговор…), читаются оттуда; остальные — общие из примера.
+    /// Звать до [`Self::set_main_menu`].
+    pub(crate) fn set_project(&mut self, project: &Path) {
+        let ui = project.join("ui");
+        if !ui.is_dir() {
+            return;
+        }
+        self.project_ui = Some(ui);
+        let own = self.project_ui.as_deref();
+        for page in [
+            &mut self.demo,
+            &mut self.hud,
+            &mut self.pause,
+            &mut self.story,
+            &mut self.space,
+        ] {
+            let file = page.file.clone();
+            let slot = page.slot;
+            let fresh = Page::new(&file, slot).with_project(own);
+            if fresh.own_dir.is_some() {
+                tracing::info!("интерфейс: {file} — свой у проекта");
+                *page = fresh;
+                page.load(&self.dir, &self.choice);
+            }
+        }
+    }
+
     /// Игра с проектом (Пр.4): вместо примера F3 — главное меню из `ui/menu.rui`, и
     /// начинают с него. `name` — имя игры для заголовка меню.
     pub(crate) fn set_main_menu(&mut self, name: &str) {
-        self.demo = Page::new("menu.rui", 1);
+        self.demo = Page::new("menu.rui", 1).with_project(self.project_ui.as_deref());
         self.demo.load(&self.dir, &self.choice);
         self.main_menu = Some(name.to_owned());
         self.game_started = false;
@@ -729,6 +843,22 @@ impl RuiDemo {
                 }
             }
             _ => return false,
+        }
+        true
+    }
+
+    /// В главное меню (Пр.4, Дм.5): пауза закрывается, мир стоит уже за меню. `false` —
+    /// у игры без проекта главного меню нет.
+    fn open_main_menu(&mut self) -> bool {
+        if self.main_menu.is_none() {
+            return false;
+        }
+        self.requests.push(Request::Pause(PauseCommand::Resume));
+        if !self.shown {
+            self.toggle();
+        }
+        if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
+            while s.back() {}
         }
         true
     }
@@ -878,6 +1008,13 @@ impl RuiDemo {
                 self.bag_command(name, args);
             }
             "respawn" => self.requests.push(Request::World(DebugCommand::Respawn)),
+            "next_level" => self.requests.push(Request::NextLevel),
+            "load_checkpoint" => self.requests.push(Request::LoadCheckpoint),
+            "main_menu" => {
+                if !self.open_main_menu() {
+                    tracing::warn!("интерфейс: main_menu() — у игры без проекта главного меню нет");
+                }
+            }
             "heal" => {
                 let n = match args.first() {
                     Some(ScriptValue::Int(i)) => *i,
@@ -944,6 +1081,98 @@ impl RuiDemo {
     /// Ключи `story.*` для этого кадра (МС.2); `None` — разговора на экране нет.
     pub(crate) fn set_story(&mut self, talk: Option<Vec<(String, Slot)>>) {
         self.talk = talk;
+    }
+
+    /// Игра ждёт выбора игрока на экране героя (Дм.5): герой повержен, уровень
+    /// пройден или вся игра пройдена (титры), и экран это показывает. Тогда мышь и клавиши — кнопкам HUD.
+    fn hud_waiting(&self) -> bool {
+        // «В меню» открыло главное меню: оно выше, кнопки HUD под ним не нажимаются.
+        if self.main_menu_shown() {
+            return false;
+        }
+        let Some(s) = self
+            .hud
+            .host
+            .as_ref()
+            .map(ScreenHost::ui)
+            .filter(|_| self.hud.ready())
+        else {
+            return false;
+        };
+        let on = |path: &str| matches!(s.data().get(path), Some(Value::Name(v)) if v == "true");
+        on("game.hero.dead") || on("game.level.done") || on("game.finished")
+    }
+
+    /// Мышь и клавиши кнопкам экрана героя, пока игра ждёт выбора (Дм.5): щелчок,
+    /// стрелки и Tab — по кнопкам, Enter и пробел — нажать.
+    fn hud_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
+        let Some(screen) = self.hud.host.as_mut().map(ScreenHost::ui_mut) else {
+            return false;
+        };
+        let event = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                screen.pointer_move([position.x as f32 - offset[0], position.y as f32 - offset[1]]);
+                return false;
+            }
+            WindowEvent::CursorLeft { .. } => {
+                screen.pointer_leave();
+                return false;
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => return screen.pointer_down(),
+                ElementState::Released => match screen.pointer_up() {
+                    Some(e) => e,
+                    None => return false,
+                },
+            },
+            WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
+                let k = match &key.logical_key {
+                    Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
+                    Key::Named(NamedKey::Tab | NamedKey::ArrowDown | NamedKey::ArrowRight) => {
+                        UiKey::Next
+                    }
+                    Key::Named(NamedKey::ArrowUp | NamedKey::ArrowLeft) => UiKey::Prev,
+                    Key::Named(NamedKey::Enter | NamedKey::Space) => UiKey::Activate,
+                    _ => return false,
+                };
+                // Enter без выбранной кнопки нажимает первую («Дальше», «С флажка»).
+                if k == UiKey::Activate && screen.focused().is_none() {
+                    screen.take_key(UiKey::Next);
+                }
+                match screen.take_key(k) {
+                    (_, Some(e)) => e,
+                    (took, None) => return took,
+                }
+            }
+            _ => return false,
+        };
+        let UiEvent::Click { name, actions } = event;
+        tracing::info!("интерфейс: нажата кнопка «{name}» экрана героя");
+        self.run_hud(&actions);
+        true
+    }
+
+    /// Действия кнопок экрана героя (Дм.5): скрипта у HUD нет, поэтому в скобках
+    /// пишут прямо команды игры — `{ next_level() }`, `{ load_checkpoint() }`,
+    /// `{ main_menu() }` (те же, что `game.*` в скрипте экрана).
+    fn run_hud(&mut self, actions: &[UiAction]) {
+        for a in actions {
+            if matches!(a.name.as_str(), "open" | "back") {
+                continue;
+            }
+            let args: Vec<ScriptValue> = a.args.iter().map(to_script).collect();
+            if !self.command(&a.name, &args) {
+                let text = format!(
+                    "{}, {}: {}() — такой команды игры нет",
+                    self.hud.file, a.pos, a.name
+                );
+                self.hud.show_text(&text);
+            }
+        }
     }
 
     /// Мышь для экрана разговора: как у меню паузы.
@@ -1191,13 +1420,7 @@ impl RuiDemo {
                 },
                 // В главное меню (Пр.4): пауза закрывается, мир стоит уже за меню.
                 "main_menu" if self.main_menu.is_some() => {
-                    self.requests.push(Request::Pause(PauseCommand::Resume));
-                    if !self.shown {
-                        self.toggle();
-                    }
-                    if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
-                        while s.back() {}
-                    }
+                    self.open_main_menu();
                     continue;
                 }
                 "reset_controls" => PauseCommand::ResetControls,
@@ -1318,6 +1541,7 @@ impl RuiDemo {
                 InputPage::World => (self.world_event(event, shift), false),
                 InputPage::Pause => (self.pause_event(event, offset), true),
                 InputPage::Story => (self.story_event(event, offset), false),
+                InputPage::Hud => (self.hud_event(event, offset, shift), true),
             };
             if took {
                 return true;
@@ -1356,6 +1580,9 @@ impl RuiDemo {
         }
         if self.talk_open && self.story.ready() {
             order.push((layer(&self.story), InputPage::Story));
+        }
+        if self.hud_waiting() {
+            order.push((UiLayer::Dialog, InputPage::Hud));
         }
         order.sort_by_key(|(layer, _)| *layer);
         order.into_iter().map(|(_, page)| page).collect()
@@ -1616,7 +1843,13 @@ impl RuiDemo {
             s.set_number("game.hero.hp", f64::from(hero.hp));
             s.set_number("game.hero.hp_max", f64::from(hero.hp_max));
             s.set_number("game.hero.coins", f64::from(hero.coins));
+            s.set_number("game.hero.keys", f64::from(hero.keys));
             s.set_flag("game.hero.hurt", hero.hurt);
+            s.set_flag("game.hero.dead", hero.dead);
+            s.set_text("game.level.name", &self.level.name);
+            s.set_number("game.level.coins", f64::from(self.level.coins));
+            s.set_flag("game.level.done", self.level.done);
+            s.set_flag("game.finished", self.level.finished);
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
         }
@@ -1672,7 +1905,8 @@ impl RuiDemo {
             if !self.world.iter().any(|(n, _, _)| n == name) {
                 // Свой номер атласа у каждого экрана: после меню, полоски и паузы.
                 let slot = 6 + self.world.len() as u64;
-                let mut page = Page::new(&format!("{name}.rui"), slot);
+                let mut page = Page::new(&format!("{name}.rui"), slot)
+                    .with_project(self.project_ui.as_deref());
                 page.load(&self.dir, &self.choice);
                 self.world.push((name.clone(), *pixels, page));
             }
@@ -2219,6 +2453,39 @@ mod tests {
         assert_eq!(blocks(&mut s).len(), 1);
     }
 
+    /// Темы примера — полный набор стилей (раунд 9): каждый экран примера рисуется в
+    /// каждой теме без ошибок, а у темы есть базовый стиль каждого вида блока.
+    #[test]
+    fn every_screen_draws_in_every_theme() {
+        let doc = reyvec_ui::syntax::parse_file(include_str!("../../../ui/themes/base.rui"), 0)
+            .expect("темы разбираются");
+        for t in &doc.themes {
+            for kind in reyvec_ui::block_kinds() {
+                assert!(
+                    t.styles
+                        .iter()
+                        .any(|r| r.selector.kind.as_deref() == Some(*kind)),
+                    "в теме {} нет базового стиля {kind}",
+                    t.name
+                );
+            }
+        }
+        for (file, _) in BUILT_IN {
+            let mut s = built_in(file);
+            for t in s
+                .themes()
+                .iter()
+                .map(|t| (*t).to_owned())
+                .collect::<Vec<_>>()
+            {
+                s.set_theme(&t)
+                    .unwrap_or_else(|e| panic!("{file}, {t}: {e}"));
+                s.draw([1920.0, 1080.0]);
+                assert!(s.problem().is_none(), "{file}, {t}: {:?}", s.problem());
+            }
+        }
+    }
+
     #[test]
     fn built_in_hud_follows_the_hero() {
         let mut s = built_in("hud.rui");
@@ -2587,6 +2854,42 @@ mod tests {
         assert!(!demo.command("nonexistent", &[]));
     }
 
+    /// Дм.5: игра ждёт выбора игрока, только если экран проекта показывает ключ.
+    #[test]
+    fn waiting_needs_a_screen_that_shows_it() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-project-end-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("end.rui"), "// game.hero.dead\n").unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        assert!(demo.hud_shows("game.hero.dead"));
+        assert!(!demo.hud_shows("нет.такого.ключа"));
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// Дм.1: свой файл экрана у проекта заменяет общий, остальные экраны — общие.
+    #[test]
+    fn project_ui_file_replaces_the_shared_one() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-project-ui-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(
+            ui.join("menu.rui"),
+            "screen Main {\n    text(\"Своё меню\")\n}\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        demo.set_main_menu("Проба");
+        assert_eq!(demo.demo.own_dir.as_deref(), Some(ui.as_path()));
+        assert!(demo.hud.own_dir.is_none(), "hud.rui у проекта нет — общий");
+        assert!(demo.hud.ready());
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
     /// Пр.4: главное меню нельзя спрятать до «Новой игры»; она просит первую сцену и
     /// прячет меню, из паузы в меню возвращает `main_menu()`.
     #[test]
@@ -2728,7 +3031,9 @@ mod tests {
             hp: 3,
             hp_max: 5,
             coins: 1,
+            keys: 0,
             hurt: false,
+            dead: false,
         };
         let sound = SoundSettings {
             volume: 1.0,
@@ -2750,6 +3055,234 @@ mod tests {
         let layers = demo.frame([1920.0, 1080.0], Some(hero), sound, Some(&pause_data()));
         assert_eq!(layers.len(), 3);
         assert_eq!(layers[2].2 >> 60, 3, "сверху меню паузы");
+    }
+
+    /// Экраны демо (Дм.5): герой повержен — HUD проекта показывает «С флажка» и «В
+    /// меню», мышь и клавиши достаются им; уровень пройден — «Дальше».
+    #[test]
+    fn demo_end_screens_take_the_mouse() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        assert!(demo.hud_shows("game.hero.dead"));
+        assert!(demo.hud_shows("game.level.done"));
+        let mut hero = HeroData {
+            hp: 0,
+            hp_max: 5,
+            coins: 4,
+            keys: 0,
+            hurt: false,
+            dead: true,
+        };
+        let press = |demo: &mut RuiDemo, hero: HeroData, id: &str| {
+            for _ in 0..3 {
+                demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+                demo.hud
+                    .host
+                    .as_mut()
+                    .map(ScreenHost::ui_mut)
+                    .unwrap()
+                    .advance(1.0);
+            }
+            assert!(demo.hud.ready(), "экран героя проекта не собрался");
+            assert_eq!(demo.input_order(false)[0], InputPage::Hud);
+            let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(screen.problem().is_none(), "{:?}", screen.problem());
+            let draw = screen.draw([1920.0, 1080.0]);
+            let t = draw
+                .targets
+                .iter()
+                .find(|t| t.name == id)
+                .unwrap_or_else(|| panic!("нет кнопки .id({id})"));
+            let at = [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5];
+            screen.pointer_move(at);
+            assert!(screen.pointer_down());
+            let UiEvent::Click { actions, .. } = screen.pointer_up().expect("нажатие");
+            demo.run_hud(&actions);
+            demo.take_requests()
+        };
+        assert!(!demo.hud_waiting(), "до первого кадра экран пуст");
+        assert_eq!(
+            press(&mut demo, hero, "retry"),
+            vec![Request::LoadCheckpoint]
+        );
+        assert!(demo.hud_waiting());
+        // «В меню» открывает главное меню игры; тогда мышь у него, а не у HUD.
+        demo.main_menu = Some("Лес и мастерская".to_owned());
+        demo.game_started = true;
+        assert_eq!(
+            press(&mut demo, hero, "menu"),
+            vec![Request::Pause(PauseCommand::Resume)]
+        );
+        assert!(demo.main_menu_shown());
+        assert!(!demo.hud_waiting());
+        demo.toggle();
+        assert!(!demo.main_menu_shown());
+        // Уровень пройден: «Дальше».
+        hero.dead = false;
+        hero.hp = 3;
+        demo.set_level(LevelData {
+            name: "Лес".to_owned(),
+            coins: 4,
+            done: true,
+            finished: false,
+        });
+        assert_eq!(press(&mut demo, hero, "next"), vec![Request::NextLevel]);
+        // С клавиатуры, как в hud_event: Enter без выбранной кнопки жмёт первую.
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        screen.pointer_leave();
+        if screen.focused().is_none() {
+            screen.take_key(UiKey::Next);
+        }
+        let (_, Some(UiEvent::Click { actions, .. })) = screen.take_key(UiKey::Activate) else {
+            panic!("Enter не нажал «Дальше»");
+        };
+        demo.run_hud(&actions);
+        assert_eq!(demo.take_requests(), vec![Request::NextLevel]);
+        // Игра пройдена (game.finished ставит игра после последнего «Дальше»): титры,
+        // «В меню» нажимается.
+        demo.set_level(LevelData::default());
+        demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+        demo.hud
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .set_flag("game.finished", true);
+        assert!(demo.hud_shows("game.finished"));
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        for _ in 0..3 {
+            screen.advance(1.0);
+        }
+        let draw = screen.draw([1920.0, 1080.0]);
+        let t = draw
+            .targets
+            .iter()
+            .find(|t| t.name == "credits_menu")
+            .expect("кнопка «В меню» на титрах");
+        let at = [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5];
+        assert!(screen.problem().is_none(), "{:?}", screen.problem());
+        assert!(demo.hud_waiting());
+        let screen = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        screen.pointer_move(at);
+        assert!(screen.pointer_down());
+        let UiEvent::Click { actions, .. } = screen.pointer_up().expect("нажатие");
+        demo.run_hud(&actions);
+        assert!(demo.main_menu_shown(), "титры → главное меню");
+        demo.toggle();
+        demo.hud
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .set_flag("game.finished", false);
+        // Игра идёт — HUD снова не берёт мышь.
+        demo.set_level(LevelData::default());
+        demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+        assert!(!demo.hud_waiting());
+        assert!(!demo.input_order(false).contains(&InputPage::Hud));
+    }
+
+    /// Главное меню демо (Дм.5): своё у проекта, читается без ошибок, кнопки со
+    /// значками; «Настройки» открываются.
+    #[test]
+    fn demo_main_menu_is_its_own() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        demo.set_main_menu("Лес и мастерская");
+        assert!(demo.demo.own_dir.is_some(), "меню — из games/demo/ui");
+        for screen in ["Main", "Settings", "Credits"] {
+            for _ in 0..3 {
+                demo.frame([1920.0, 1080.0], None, sound_now(), None);
+            }
+            let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(demo.demo.error.is_none(), "{screen}: {:?}", s.problem());
+            assert_eq!(s.current(), screen);
+            assert!(s.problem().is_none(), "{screen}: {:?}", s.problem());
+            let draw = s.draw([1920.0, 1080.0]);
+            let icons = draw
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+                .count();
+            let least = if screen == "Credits" { 1 } else { 3 };
+            assert!(icons >= least, "{screen}: значки кнопок, {icons}");
+            match screen {
+                "Main" => assert!(s.open("Settings")),
+                "Settings" => assert!(s.open("Credits")),
+                _ => {}
+            }
+        }
+        // Пауза демо — тоже своя: окно со значками на кнопках.
+        assert!(demo.pause.own_dir.is_some(), "пауза — из games/demo/ui");
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&pause_data()));
+        }
+        assert!(demo.pause.ready());
+        let s = demo.pause.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        let icons = s
+            .draw([1920.0, 1080.0])
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+            .count();
+        assert!(icons >= 3, "значки кнопок паузы: {icons}");
+    }
+
+    /// Разговор демо (Дм.5): свой экран у проекта, с портретом говорящего; ответы
+    /// щёлкаются мышью и уходят сюжету.
+    #[test]
+    fn demo_story_is_its_own() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        assert!(demo.story.own_dir.is_some(), "разговор — из games/demo/ui");
+        assert!(demo.story_ready(), "{:?}", demo.story.problem);
+        let images = |demo: &mut RuiDemo| {
+            let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(s.problem().is_none(), "{:?}", s.problem());
+            s.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+                .count()
+        };
+        // Рассказчик (без id персонажа) — без портрета, только значки кнопок.
+        demo.set_story(Some(talk(&[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let plain = images(&mut demo);
+        // Лесник — с портретом: на одну картинку больше.
+        let lesnik = |choices: &[&str]| {
+            let mut t = talk(choices);
+            for (path, slot) in &mut t {
+                if path == "story.say.who" {
+                    *slot = Slot::Text("lesnik".to_owned());
+                }
+            }
+            t
+        };
+        demo.set_story(Some(lesnik(&[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        assert_eq!(images(&mut demo), plain + 1, "портрет лесника");
+        demo.set_story(Some(lesnik(&["Иду к кузне.", "Подожду."])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let buttons = story_buttons(&mut demo);
+        for (name, r) in &buttons {
+            assert!(
+                r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 1920.0 && r[3] <= 1080.0,
+                "«{name}» за краем окна: {r:?}"
+            );
+        }
+        let names: Vec<&str> = buttons.iter().map(|b| b.0.as_str()).collect();
+        assert!(names.contains(&"1. Иду к кузне."), "{names:?}");
+        assert!(
+            !names.contains(&"Дальше"),
+            "на выборе «Дальше» нет: {names:?}"
+        );
+        story_click(&mut demo, "2. Подожду.");
+        assert_eq!(
+            demo.take_requests(),
+            [Request::Story(StoryAction::Choose(1))]
+        );
     }
 
     fn pause_data() -> PauseData {
@@ -2801,6 +3334,7 @@ mod tests {
         let mut out = vec![
             ("story.talking".to_owned(), Slot::Flag(true)),
             text("story.say.name", "Кузнец"),
+            text("story.say.who", ""),
             text("story.say.color", "#E07A5F"),
             text("story.say.text", "Что тебе нужно?"),
             text("story.say.shown", "Что тебе нужно?"),
