@@ -160,6 +160,7 @@ pub fn run_with(
         level_done: None,
         level_go: false,
         hero_dead: false,
+        game_finished: false,
         load_checkpoint: false,
         minimized: false,
         closing: false,
@@ -264,6 +265,8 @@ struct App {
     level_go: bool,
     /// Герой повержен в игре с проектом (Дм.5): мир стоит до «С флажка» или «В меню».
     hero_dead: bool,
+    /// Игра пройдена (Дм.5): финиш без `to` в последнем уровне, на экране титры.
+    game_finished: bool,
     load_checkpoint: bool,
     minimized: bool,
     /// Окно уже попросили закрыть. На Windows цикл событий завершается не сразу (например,
@@ -819,6 +822,7 @@ impl App {
         }
         if self.rui_demo.main_menu_shown() {
             self.hero_dead = false;
+            self.game_finished = false;
         }
         self.travel_step();
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
@@ -881,6 +885,7 @@ impl App {
                     || self.rui_demo.main_menu_shown()
                     || self.rui_demo.modal_open()
                     || self.hero_dead
+                    || self.game_finished
                     || (self.level_done.is_some() && !self.level_go)),
         );
         let mut pad_menu = Vec::new();
@@ -1412,6 +1417,7 @@ impl App {
             name: self.level_name.clone(),
             coins: self.game_ui.coins().saturating_sub(self.level_coins_from),
             done: self.level_done.is_some() && !self.level_go,
+            finished: self.game_finished,
         });
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
@@ -1809,6 +1815,13 @@ impl App {
             }
             self.level_done = None;
             self.level_go = false;
+            // Последний уровень (финиш без `to`): игра пройдена — титры, мир стоит.
+            // Без экрана, который показывает `game.finished`, мир не встаёт: просто стоим.
+            if wish.level.is_empty() {
+                self.game_finished = self.rui_demo.hud_shows("game.finished");
+                self.travel_done = Some(wish);
+                return;
+            }
             self.rui_demo.set_curtain(true);
             self.travel = Some((wish, Instant::now(), false));
             return;
@@ -1844,6 +1857,7 @@ impl App {
     fn start_new_game(&mut self) {
         self.game_ui.set_coins(0);
         self.hero_dead = false;
+        self.game_finished = false;
         self.level_done = None;
         self.level_go = false;
         self.travel = None;

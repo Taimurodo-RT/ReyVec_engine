@@ -1490,9 +1490,10 @@ impl NodeDesc {
         if let Some(x) = &self.exit {
             check_size("exit: size.0", x.size.0)?;
             check_size("exit: size.1", x.size.1)?;
-            if x.to.trim().is_empty() {
+            // Без `to` — только финиш последнего уровня (конец игры, Дм.5).
+            if x.to.trim().is_empty() && !x.finish {
                 return Err(
-                    "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\"".to_owned(),
+                    "exit: нужен уровень, куда идти — to: \"scenes/next.rscene\" (или finish: true — конец игры)".to_owned(),
                 );
             }
         }
