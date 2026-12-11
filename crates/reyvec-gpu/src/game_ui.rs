@@ -1085,14 +1085,15 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                     [0.0; 4],
                 )
             }
-            QuadKind::Glyph { uv } => (
+            // Обводка и размытие (ТК.2) — в пикселях атласа, шейдер делит на охват поля.
+            QuadKind::Glyph { uv, grow, soft } => (
                 [
                     uv[0] / atlas[0],
                     uv[1] / atlas[1],
                     uv[2] / atlas[0],
                     uv[3] / atlas[1],
                 ],
-                [0.0, 0.0, 1.0, 0.0],
+                [grow, soft, 1.0, 0.0],
                 [0.0; 4],
             ),
         };
@@ -1235,6 +1236,8 @@ mod tests {
                     color: [1.0; 4],
                     kind: QuadKind::Glyph {
                         uv: [64.0, 32.0, 128.0, 64.0],
+                        grow: 0.0,
+                        soft: 0.0,
                     },
                 },
             ],

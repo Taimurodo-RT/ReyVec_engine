@@ -29,7 +29,9 @@ use reyvec_vector::{Color, TextId};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub use atlas::{ATLAS_WIDTH, AtlasGlyph, EM_PIXELS, GlyphAtlas, MAX_HEIGHT, RANGE};
+pub use atlas::{
+    ATLAS_WIDTH, AtlasGlyph, EM_PIXELS, GlyphAtlas, MAX_GROW, MAX_HEIGHT, RANGE, cover,
+};
 
 /// Встроенный шрифт Inter (OFL-1.1, файл лицензии рядом со шрифтом).
 const INTER: &[u8] = include_bytes!("../../../engine-content/fonts/Inter-Regular.otf");
@@ -548,6 +550,24 @@ impl TextLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Обводка толщиной `g` делает краем точку в `g` пикселях атласа снаружи буквы;
+    /// размытие гасит свет плавно и поровну по обе стороны края.
+    #[test]
+    fn grown_and_soft_edges_sit_where_asked() {
+        let at = |out: f32| {
+            let v = 0.5 - out / RANGE;
+            [v, v, v, v]
+        };
+        assert!((cover(at(0.0), 4.0, 0.0, 0.0) - 0.5).abs() < 1e-5);
+        assert!((cover(at(3.0), 4.0, 3.0, 0.0) - 0.5).abs() < 1e-5);
+        assert_eq!(cover(at(5.0), 4.0, 3.0, 0.0), 0.0);
+        assert_eq!(cover(at(1.0), 4.0, 3.0, 0.0), 1.0);
+        let soft = |out| cover(at(out), 4.0, 0.0, 4.0);
+        assert!((soft(0.0) - 0.5).abs() < 1e-5);
+        assert!((soft(2.0) + soft(-2.0) - 1.0).abs() < 1e-5);
+        assert!(soft(1.0) > soft(2.0) && soft(2.0) > soft(3.0) && soft(3.0) > 0.0);
+    }
 
     /// Заглушка ничего не выделяет и отличима от настоящей; копия настоящей держит ту
     /// же отметку атласа (видеокарте нечего грузить), пока в неё не добавят букву.

@@ -827,6 +827,7 @@ impl UiScreens {
                     ui.add_space(GAP_S);
                     card.chip(ui, "text_align");
                 });
+                text_fx_rows(ui, &el.text_fx, &mut card);
             }
         });
 
@@ -1697,6 +1698,105 @@ fn has_text(el: &Element) -> bool {
         .any(|c| matches!(c.kind, Kind::Text(_)) || has_text(c))
 }
 
+/// Обводка, тень и свечение букв (ТК.2) в разделе «Текст». Меняется первая (самая
+/// толстая) обводка, остальные из файла остаются как были.
+fn text_fx_rows(ui: &mut Ui, fx: &reyvec_ui::model::TextFx, card: &mut Card<'_>) {
+    let outlines: Vec<_> = fx.outlines.iter().flatten().copied().collect();
+    ui.horizontal(|ui| {
+        Card::label(ui, "Обводка");
+        match outlines.first() {
+            Some(&(c, w)) => {
+                let a = Card::color_button(ui, Some(c));
+                let n = Card::number(ui, w, 0.0..=20.0, "");
+                if a.is_some() || n.is_some() {
+                    let a = a.unwrap_or_else(|| hex_of(c));
+                    let (n, done) = n.unwrap_or((w, false));
+                    let mut args = format!("{a}, {}", num(n));
+                    for (c, w) in &outlines[1..] {
+                        args.push_str(&format!(", {}, {}", hex_of(*c), num(*w)));
+                    }
+                    card.edits.push((Edit::Set("text_outline", args), done));
+                }
+            }
+            None => {
+                if ui
+                    .button("+ Обводка букв")
+                    .on_hover_text("Контур вокруг каждой буквы: читается на любом фоне")
+                    .clicked()
+                {
+                    card.edits
+                        .push((Edit::Set("text_outline", "#000000, 2".to_owned()), true));
+                }
+            }
+        }
+        card.chip(ui, "text_outline");
+    });
+    ui.horizontal(|ui| {
+        Card::label(ui, "Тень");
+        match fx.shadow {
+            Some(s) => {
+                let c = Card::color_button(ui, Some(s.color));
+                let x = Card::number(ui, s.offset[0], -40.0..=40.0, " x");
+                let y = Card::number(ui, s.offset[1], -40.0..=40.0, " y");
+                let b = Card::number(ui, s.blur, 0.0..=20.0, "");
+                if c.is_some() || b.is_some() || x.is_some() || y.is_some() {
+                    let done = [x, y, b].iter().flatten().all(|(_, d)| *d);
+                    let c = c.unwrap_or_else(|| hex_of(s.color));
+                    let x = x.map_or(s.offset[0], |v| v.0);
+                    let y = y.map_or(s.offset[1], |v| v.0);
+                    let b = b.map_or(s.blur, |v| v.0);
+                    card.edits.push((
+                        Edit::Set(
+                            "text_shadow",
+                            format!("{c}, {}, {}, {}", num(x), num(y), num(b)),
+                        ),
+                        done,
+                    ));
+                }
+            }
+            None => {
+                if ui
+                    .button("+ Тень букв")
+                    .on_hover_text("Сдвинутая тёмная копия букв под ними")
+                    .clicked()
+                {
+                    card.edits
+                        .push((Edit::Set("text_shadow", "#000000AA, 2, 2".to_owned()), true));
+                }
+            }
+        }
+        card.chip(ui, "text_shadow");
+    })
+    .response
+    .on_hover_text("Цвет, сдвиг и размытие тени букв");
+    ui.horizontal(|ui| {
+        Card::label(ui, "Свечение");
+        match fx.glow {
+            Some((c, size)) => {
+                let a = Card::color_button(ui, Some(c));
+                let n = Card::number(ui, size, 0.0..=20.0, "");
+                if a.is_some() || n.is_some() {
+                    let a = a.unwrap_or_else(|| hex_of(c));
+                    let (n, done) = n.unwrap_or((size, false));
+                    card.edits
+                        .push((Edit::Set("text_glow", format!("{a}, {}", num(n))), done));
+                }
+            }
+            None => {
+                if ui
+                    .button("+ Свечение букв")
+                    .on_hover_text("Мягкий цветной ореол вокруг букв")
+                    .clicked()
+                {
+                    card.edits
+                        .push((Edit::Set("text_glow", "#F5A54A, 4".to_owned()), true));
+                }
+            }
+        }
+        card.chip(ui, "text_glow");
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use crate::editor::mouse_build::Bot;
@@ -1777,6 +1877,48 @@ mod tests {
         bot.set_number(&field, 40.0);
         bot.settle();
         assert!(read().contains(".font(40, \"Mono\")"), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.2: обводка, тень и свечение букв ставятся кнопками в разделе «Текст», толщина
+    /// обводки меняется полем.
+    #[test]
+    fn text_outline_shadow_and_glow_by_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-text-fx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("+ Обводка букв");
+        bot.settle();
+        assert!(read().contains(".text_outline(#000000, 2)"), "{}", read());
+        let field = bot.numbers_right_of("Обводка", 0)[0].clone();
+        bot.set_number(&field, 3.0);
+        bot.settle();
+        assert!(read().contains(".text_outline(#000000, 3)"), "{}", read());
+        bot.click("+ Тень букв");
+        bot.click("+ Свечение букв");
+        bot.settle();
+        assert!(
+            read().contains(".text_shadow(#000000AA, 2, 2)"),
+            "{}",
+            read()
+        );
+        assert!(read().contains(".text_glow(#F5A54A, 4)"), "{}", read());
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        let fx = s.element(&[0]).expect("текст").text_fx;
+        assert!(fx.outlines[0].is_some() && fx.shadow.is_some() && fx.glow.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
