@@ -107,11 +107,17 @@ pub(super) fn keys_and_locks(
         {
             p.keys += 1;
             commands.entity(e).insert((Hidden, Dynamic));
+            // Звон и блёстки, но не монета (`Pickup` считается в монеты).
             let c = area.center();
             events.list.push_back((
                 step,
-                GameEvent::Pickup {
+                GameEvent::Cue {
                     at: [c[0] as f32, c[1] as f32],
+                    cue: crate::Cue::Pickup,
+                    power: 1.0,
+                    dir: 0.0,
+                    sound: true,
+                    burst: true,
                 },
             ));
         }
