@@ -712,6 +712,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Ctrl+щелчок по пути в head (Роман, раунд 9): есть файл — открывается текстом,
+    /// нет — создаётся по этому пути вместе с папкой.
+    #[test]
+    fn head_path_opens_or_creates_the_file() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-head-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("styles")).unwrap();
+        std::fs::write(ui_dir.join("styles/hud.rui"), "style a { .padding(4) }\n").unwrap();
+        let path = ui_dir.join("main.rui");
+        std::fs::write(
+            &path,
+            "head { styles(\"styles/hud\") theme(\"themes/forest\") }\nscreen Main { }\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.text = text::RuiText::open(&path).ok();
+        s.follow_head_file("styles/hud");
+        assert_eq!(s.text.as_ref().unwrap().path, ui_dir.join("styles/hud.rui"));
+        s.text = text::RuiText::open(&path).ok();
+        s.follow_head_file("themes/forest");
+        let made = ui_dir.join("themes/forest.rui");
+        assert_eq!(s.text.as_ref().unwrap().path, made);
+        assert!(
+            std::fs::read_to_string(&made)
+                .unwrap()
+                .contains("theme Forest")
+        );
+        assert!(
+            UiScreen::load(&ui_dir, "main.rui").is_ok(),
+            "экран с новой темой читается"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn project() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
