@@ -3229,6 +3229,62 @@ mod tests {
         assert!(icons >= 3, "значки кнопок паузы: {icons}");
     }
 
+    /// Разговор демо (Дм.5): свой экран у проекта, с портретом говорящего; ответы
+    /// щёлкаются мышью и уходят сюжету.
+    #[test]
+    fn demo_story_is_its_own() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        assert!(demo.story.own_dir.is_some(), "разговор — из games/demo/ui");
+        assert!(demo.story_ready(), "{:?}", demo.story.problem);
+        let images = |demo: &mut RuiDemo| {
+            let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(s.problem().is_none(), "{:?}", s.problem());
+            s.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
+                .count()
+        };
+        // Рассказчик (без id персонажа) — без портрета, только значки кнопок.
+        demo.set_story(Some(talk(&[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let plain = images(&mut demo);
+        // Лесник — с портретом: на одну картинку больше.
+        let lesnik = |choices: &[&str]| {
+            let mut t = talk(choices);
+            for (path, slot) in &mut t {
+                if path == "story.say.who" {
+                    *slot = Slot::Text("lesnik".to_owned());
+                }
+            }
+            t
+        };
+        demo.set_story(Some(lesnik(&[])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        assert_eq!(images(&mut demo), plain + 1, "портрет лесника");
+        demo.set_story(Some(lesnik(&["Иду к кузне.", "Подожду."])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let buttons = story_buttons(&mut demo);
+        for (name, r) in &buttons {
+            assert!(
+                r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 1920.0 && r[3] <= 1080.0,
+                "«{name}» за краем окна: {r:?}"
+            );
+        }
+        let names: Vec<&str> = buttons.iter().map(|b| b.0.as_str()).collect();
+        assert!(names.contains(&"1. Иду к кузне."), "{names:?}");
+        assert!(
+            !names.contains(&"Дальше"),
+            "на выборе «Дальше» нет: {names:?}"
+        );
+        story_click(&mut demo, "2. Подожду.");
+        assert_eq!(
+            demo.take_requests(),
+            [Request::Story(StoryAction::Choose(1))]
+        );
+    }
+
     fn pause_data() -> PauseData {
         PauseData {
             screen: "Pause",
@@ -3278,6 +3334,7 @@ mod tests {
         let mut out = vec![
             ("story.talking".to_owned(), Slot::Flag(true)),
             text("story.say.name", "Кузнец"),
+            text("story.say.who", ""),
             text("story.say.color", "#E07A5F"),
             text("story.say.text", "Что тебе нужно?"),
             text("story.say.shown", "Что тебе нужно?"),

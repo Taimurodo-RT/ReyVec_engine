@@ -1,0 +1,84 @@
+// Стили разговоров демо «Лес и мастерская» (Дм.5): нейтральный тёмный фон, чтобы окно
+// подходило и к ночному лесу, и к мастерской; тёплый акцент — имя, номера ответов, рамка.
+
+vars {
+    talk_back   = #111317EE
+    talk_back_low = #0A0B0EF5
+    ember       = #F5A54A
+    talk_line   = #F5A54A55
+}
+
+// Окно реплики внизу экрана: портрет слева, справа имя, текст и кнопки.
+style talk_window {
+    .width(1180)
+    .padding(22, 26)
+    .spacing(24)
+    .radius(var(radius) * 1.5)
+    .background(gradient(var(talk_back), var(talk_back_low)))
+    .border(var(talk_line), 1)
+    .shadow(var(shadow), 40, y: 12)
+    .anchor(bottom, margin: 28)
+    .enter(bottom, 0.25)
+}
+
+// Рамка портрета: картинка из portrets/<кто>.png.
+style portrait {
+    .size(132, 132)
+    .radius(var(radius))
+    .border(var(talk_line), 2)
+}
+
+style talk_name {
+    .font(24)
+    .weight(bold)
+    .color(var(ember))
+}
+style talk_text {
+    .font(26)
+    .color(var(text))
+}
+
+// Ответы: широкие строки, номер слева тёплым цветом, под мышью сдвигаются.
+style answer {
+    .padding(10, 16)
+    .font(24)
+    .radius(var(radius))
+    .background(#FFFFFF0A)
+    .border(#FFFFFF14, 1)
+    .color(var(text))
+    .hover    { .background(#FFFFFF1C) .color(var(ember)) .offset(x: 6) }
+    .pressed  { .background(#FFFFFF12) .scale(0.98) }
+    .focus    { .border(var(ember), 2) }
+}
+
+// Мелкие кнопки снизу: «История», «Пропуск», «Авто» — тихие, без фона.
+style small {
+    .padding(6, 10)
+    .font(18)
+    .background(#00000000)
+    .border(#00000000, 0)
+    .color(var(muted))
+    .hover    { .color(var(text)) .background(#FFFFFF0D) }
+}
+
+// «Дальше»: тёплая кнопка справа.
+style next {
+    .padding(8, 18)
+    .font(20)
+    .background(var(ember))
+    .color(#1A1206)
+    .radius(var(radius))
+    .hover    { .glow(var(glow), 14) }
+}
+
+// Окно истории посередине.
+style history_window {
+    .width(900)
+    .padding(28)
+    .spacing(12)
+    .radius(var(radius) * 1.5)
+    .background(gradient(var(talk_back), var(talk_back_low)))
+    .border(var(talk_line), 1)
+    .anchor(center)
+}
+style history_title { .font(32) .weight(bold) .color(var(ember)) }
