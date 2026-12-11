@@ -1,0 +1,62 @@
+// Стили меню паузы демо (Дм.5): лесное окно с тёплым светом мастерской. Основа — общий
+// ui/styles/pause.rui; цвета и базовые стили — из темы.
+
+vars {
+    forest_top = #16281C
+    ember      = #F5A54A
+}
+
+style Column { .spacing(10) }
+
+style panel {
+    .padding(32)
+    .background(gradient(var(forest_top), var(panel_low)))
+    .shadow(var(shadow), 40, y: 12)
+    .radius(var(radius) * 2)
+    .border(var(line), 1)
+    .color(var(text))
+}
+
+style Button {
+    .padding(8, var(gap))
+    .background(var(button))
+    .radius(var(radius))
+    .font(20)
+    .transition(0.12)
+    .hover    { .background(var(button_hover)).color(var(ember)).offset(x: 4) }
+    .pressed  { .background(var(button_down)) }
+    .focus    { .border(var(accent), 2) }
+}
+
+style Button.main {
+    .background(var(ember))
+    .color(#1A1206)
+    .hover { .background(var(ember)) .color(#1A1206) .glow(var(glow), 14) }
+}
+
+style Button.danger {
+    .color(var(danger))
+    .border(var(danger), 2)
+    .focus { .border(var(danger), 3) }
+}
+
+style title { .font(44).weight(bold).color(var(ember)) }
+style section { .font(24).color(var(accent)) }
+style action { .font(20).width(130) }
+style keys { .font(20).color(var(muted)) }
+style choice { .width(240) }
+style note { .font(16).color(var(muted)) }
+style hint { .font(16).color(var(muted)) }
+
+// Пауза — узкое окно посередине, «Управление» — широкое. Пауза поднимается снизу, «Управление» въезжает справа.
+style Pause {
+    Column.menu { .width(380).enter(bottom, 0.25) }
+}
+style Controls {
+    Column.menu { .width(760).enter(right, 0.25) }
+}
+
+// Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
+style pad { .font(16).padding(2, 8).radius(12).color(#FFFFFF) }
+style pad_a { .background(#3E9B4F) }
+style pad_b { .background(#C2453A) }

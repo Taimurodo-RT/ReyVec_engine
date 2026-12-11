@@ -1,0 +1,165 @@
+// Меню паузы демо «Лес и мастерская» (Дм.5): копия общего ui/pause.rui со своим видом —
+// лесное окно, кнопки со значками. Кнопки и данные — как в общем файле (список там).
+// «Управление» оставлено как в общем файле.
+
+head {
+    theme("themes/base")
+    styles("styles/pause")
+}
+
+screen Pause {
+    // Мир за меню темнеет. Затемнение забирает щелчки: в игру они не попадут.
+    Rect().size(100%, 100%).background(#06100AB0)
+
+    Column(align: stretch) {
+        Text(tr("pause.title")).class(title)
+        Rect().height(4)
+        Button(tr("pause.resume"), icon: "play") { close() }.class(main)
+        Button(tr("pause.controls"), icon: "gamepad-2") { open(Controls) }
+        Button(tr("pause.save_story"), icon: "save") { save_story() }.visible(game.story.on)
+        Button(tr("pause.load_story"), icon: "folder-open") { load_story() }.visible(game.story.on)
+        Button(tr("pause.main_menu"), icon: "house") { main_menu() }.visible(game.menu)
+        Button(tr("pause.quit"), icon: "log-out") { quit() }.class(danger)
+        Text("\(game.story.note)").class(note)
+            .visible(game.story.note != "")
+            .when(game.story.bad) { .color(var(danger)) }
+        // На клавиатуре — клавиши, с геймпадом — его кнопки (И.12).
+        Stack {
+            Text(tr("pause.keys")).class(hint)
+                .when(input: gamepad) { .opacity(0) }
+            Row(spacing: 8, align: center) {
+                Text("A").class(pad, pad_a)
+                Text(tr("pad.select")).class(hint)
+                Text("B").class(pad, pad_b)
+                Text(tr("pad.resume")).class(hint)
+            }
+            .opacity(0)
+            .when(input: gamepad) { .opacity(1) }
+        }
+    }
+    .class(menu, panel)
+}.layer(menu)
+
+screen Controls {
+    Rect().size(100%, 100%).background(#06100AB0)
+
+    Column(align: stretch) {
+        Text(tr("controls.title")).class(title)
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.left")).class(action)
+            Text("\(settings.controls.left)").class(keys)
+                .when(settings.controls.left_count == 0) { .color(var(danger)) }
+                .when(settings.controls.left_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(left) }
+            Button(tr("controls.add")) { add_key(left) }
+                .when(settings.controls.left_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.right")).class(action)
+            Text("\(settings.controls.right)").class(keys)
+                .when(settings.controls.right_count == 0) { .color(var(danger)) }
+                .when(settings.controls.right_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(right) }
+            Button(tr("controls.add")) { add_key(right) }
+                .when(settings.controls.right_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.up")).class(action)
+            Text("\(settings.controls.up)").class(keys)
+                .when(settings.controls.up_count == 0) { .color(var(danger)) }
+                .when(settings.controls.up_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(up) }
+            Button(tr("controls.add")) { add_key(up) }
+                .when(settings.controls.up_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.down")).class(action)
+            Text("\(settings.controls.down)").class(keys)
+                .when(settings.controls.down_count == 0) { .color(var(danger)) }
+                .when(settings.controls.down_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(down) }
+            Button(tr("controls.add")) { add_key(down) }
+                .when(settings.controls.down_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.jump")).class(action)
+            Text("\(settings.controls.jump)").class(keys)
+                .when(settings.controls.jump_count == 0) { .color(var(danger)) }
+                .when(settings.controls.jump_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(jump) }
+            Button(tr("controls.add")) { add_key(jump) }
+                .when(settings.controls.jump_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.dash")).class(action)
+            Text("\(settings.controls.dash)").class(keys)
+                .when(settings.controls.dash_count == 0) { .color(var(danger)) }
+                .when(settings.controls.dash_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(dash) }
+            Button(tr("controls.add")) { add_key(dash) }
+                .when(settings.controls.dash_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.attack")).class(action)
+            Text("\(settings.controls.attack)").class(keys)
+                .when(settings.controls.attack_count == 0) { .color(var(danger)) }
+                .when(settings.controls.attack_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(attack) }
+            Button(tr("controls.add")) { add_key(attack) }
+                .when(settings.controls.attack_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.grab")).class(action)
+            Text("\(settings.controls.grab)").class(keys)
+                .when(settings.controls.grab_count == 0) { .color(var(danger)) }
+                .when(settings.controls.grab_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(grab) }
+            Button(tr("controls.add")) { add_key(grab) }
+                .when(settings.controls.grab_count >= 4) { .opacity(0.4) }
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.switch")).class(action)
+            Text("\(settings.controls.switch)").class(keys)
+                .when(settings.controls.switch_count == 0) { .color(var(danger)) }
+                .when(settings.controls.switch_wait) { .color(var(accent)) }
+            Spacer()
+            Button(tr("controls.replace")) { bind(switch) }
+            Button(tr("controls.add")) { add_key(switch) }
+                .when(settings.controls.switch_count >= 4) { .opacity(0.4) }
+        }
+
+        Text(tr("controls.behaviour")).class(section)
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.aim")).class(action)
+            Spacer()
+            Button("\(settings.controls.aim)") { next_option(aim) }.class(choice)
+        }
+        Row(spacing: 12, align: center) {
+            Text(tr("controls.camera")).class(action)
+            Spacer()
+            Button("\(settings.controls.camera)") { next_option(camera) }.class(choice)
+        }
+
+        Text("\(settings.controls.waiting)").class(note).color(var(accent)).visible(settings.controls.waiting != "")
+        Text(tr("controls.unbound", names: settings.controls.unbound)).class(note).color(var(danger))
+            .visible(settings.controls.unbound != "")
+        Text(tr("controls.pad")).class(hint)
+        Text("\(settings.controls.note)").class(note)
+            .visible(settings.controls.note != "")
+            .when(settings.controls.bad) { .color(var(danger)) }
+        Row(spacing: 12, align: center) {
+            Button(tr("controls.reset")) { reset_controls() }
+            Spacer()
+            Button(tr("controls.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.layer(menu)
