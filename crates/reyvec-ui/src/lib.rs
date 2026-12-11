@@ -548,6 +548,8 @@ pub struct UiScreen {
     pressed: Option<Vec<usize>>,
     /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
     shown_state: Option<(Vec<usize>, u16)>,
+    /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
+    preview_states: Vec<(Vec<usize>, u16)>,
     focus: Option<Vec<usize>>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
@@ -1296,6 +1298,7 @@ impl UiScreen {
             hover: None,
             pressed: None,
             shown_state: None,
+            preview_states: Vec::new(),
             focus: None,
             restyle: false,
             reshape: false,
@@ -2528,6 +2531,16 @@ impl UiScreen {
         }
     }
 
+    /// Блоки, которые всегда показаны в состояниях (биты [`model::HOVER`]…), что бы ни
+    /// делала мышь: таблица темы в редакторе рисует кнопку «под мышью», «нажатой»,
+    /// «в фокусе» рядом (раунд 9). Пустой список — как обычно.
+    pub fn preview_states(&mut self, list: Vec<(Vec<usize>, u16)>) {
+        if self.preview_states != list {
+            self.preview_states = list;
+            self.restyle = true;
+        }
+    }
+
     /// Бит состояния по имени модификатора (`hover` → [`model::HOVER`]); у места среди
     /// соседей (`first`, `odd`) и условий бита нет.
     pub fn state_bit(name: &str) -> Option<u16> {
@@ -2556,7 +2569,11 @@ impl UiScreen {
         // Фокус виден только у клавиш и геймпада (МЭ.2, как `:focus-visible`): мышь
         // запоминает, откуда продолжат стрелками, но рамку фокуса не рисует.
         let shown = self.focus.clone().filter(|_| self.env.input != "mouse");
-        let forced = self.shown_state.as_ref().map(|(p, bits)| (p, *bits));
+        let forced = self
+            .shown_state
+            .iter()
+            .chain(&self.preview_states)
+            .map(|(p, bits)| (p, *bits));
         let marks = [
             (self.hover.as_ref(), model::HOVER),
             (self.pressed.as_ref(), model::PRESSED),

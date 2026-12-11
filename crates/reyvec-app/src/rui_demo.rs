@@ -2446,6 +2446,39 @@ mod tests {
         assert_eq!(blocks(&mut s).len(), 1);
     }
 
+    /// Темы примера — полный набор стилей (раунд 9): каждый экран примера рисуется в
+    /// каждой теме без ошибок, а у темы есть базовый стиль каждого вида блока.
+    #[test]
+    fn every_screen_draws_in_every_theme() {
+        let doc = reyvec_ui::syntax::parse_file(include_str!("../../../ui/themes/base.rui"), 0)
+            .expect("темы разбираются");
+        for t in &doc.themes {
+            for kind in reyvec_ui::block_kinds() {
+                assert!(
+                    t.styles
+                        .iter()
+                        .any(|r| r.selector.kind.as_deref() == Some(*kind)),
+                    "в теме {} нет базового стиля {kind}",
+                    t.name
+                );
+            }
+        }
+        for (file, _) in BUILT_IN {
+            let mut s = built_in(file);
+            for t in s
+                .themes()
+                .iter()
+                .map(|t| (*t).to_owned())
+                .collect::<Vec<_>>()
+            {
+                s.set_theme(&t)
+                    .unwrap_or_else(|e| panic!("{file}, {t}: {e}"));
+                s.draw([1920.0, 1080.0]);
+                assert!(s.problem().is_none(), "{file}, {t}: {:?}", s.problem());
+            }
+        }
+    }
+
     #[test]
     fn built_in_hud_follows_the_hero() {
         let mut s = built_in("hud.rui");
