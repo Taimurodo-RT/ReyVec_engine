@@ -37,7 +37,7 @@ impl Explorer {
             Some((Rect::from_two_pos(*from, to), keep.clone()))
         });
         let mut rects: Vec<(PathBuf, Rect)> = Vec::new();
-        bg.context_menu(|ui| self.folder_menu(ui, busy));
+        menu::show(&bg, |m| self.folder_menu(m, busy));
         if self.items.is_empty() {
             let text = if self.waiting_for_refs() {
                 "Ищу ссылки по проекту…"
@@ -132,14 +132,12 @@ impl Explorer {
                         } else if r.clicked() {
                             clicked = Some((item.path.clone(), ui.input(|i| i.modifiers)));
                         }
-                        if r.secondary_clicked() && !selected {
+                        if menu::right_clicked(&r) && !selected {
                             clicked = Some((item.path.clone(), Modifiers::NONE));
                         }
                         let tip = format!("{}\n{}", item.name, capital(item.kind));
                         let r = r.on_hover_text(tip);
-                        r.context_menu(|ui| {
-                            self.item_menu(ui, item, busy);
-                        });
+                        menu::show(&r, |m| self.item_menu(m, item, busy));
                     }
                 };
                 if list {

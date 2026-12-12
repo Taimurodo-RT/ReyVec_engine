@@ -98,43 +98,38 @@ impl Explorer {
     }
 
     /// Пункты подменю «Метки» у файла.
-    pub(super) fn label_menu(&mut self, ui: &mut Ui) {
+    pub(super) fn label_menu(&mut self, m: &mut Menu<'_>) {
         let Some(project) = self.project.clone() else {
             return;
         };
         for i in 0..COUNT as u8 {
             let on = self.labels.all_have(&project, &self.selected, i);
-            let r = ui.add(
-                egui::Button::new(format!(
-                    "{}  {}",
-                    if on { "✓" } else { "  " },
-                    self.labels.name(i as usize)
-                ))
-                .shortcut_text(format!("Ctrl+{}", i + 1))
-                .min_size(vec2(180.0, 0.0)),
-            );
-            ui.painter().circle_filled(
-                pos2(r.rect.left() + 34.0, r.rect.center().y),
-                DOT / 2.0,
-                COLORS[i as usize],
-            );
-            if r.clicked() {
+            let color = COLORS[i as usize];
+            let clicked = m.custom(|ui| {
+                let r = ui.add(
+                    egui::Button::new(format!("      {}", self.labels.name(i as usize)))
+                        .shortcut_text(format!("{}Ctrl+{}", if on { "✓  " } else { "" }, i + 1))
+                        .frame(false),
+                );
+                ui.painter().circle_filled(
+                    pos2(r.rect.left() + 12.0, r.rect.center().y),
+                    DOT / 2.0,
+                    color,
+                );
+                r.clicked()
+            });
+            if clicked {
                 self.toggle_label(i);
-                ui.close();
+                m.close();
             }
         }
-        ui.separator();
+        m.separator();
         let any = self.selected.iter().any(|p| !self.marks(p).is_empty());
-        if ui
-            .add_enabled(any, egui::Button::new("Снять все метки"))
-            .clicked()
-        {
+        if m.item("tag", "Снять все метки").enabled(any).clicked() {
             self.clear_labels();
-            ui.close();
         }
-        if ui.button("Названия меток…").clicked() {
+        if m.item("pencil", "Названия меток…").clicked() {
             self.naming = Some((0..COUNT).map(|i| self.labels.name(i)).collect());
-            ui.close();
         }
     }
 
@@ -249,10 +244,9 @@ impl Explorer {
             if r.clicked() {
                 open = Some(i as u8);
             }
-            r.context_menu(|ui| {
-                if ui.button("Названия меток…").clicked() {
+            menu::show(&r, |m| {
+                if m.item("pencil", "Названия меток…").clicked() {
                     naming = true;
-                    ui.close();
                 }
             });
         }

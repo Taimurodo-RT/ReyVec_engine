@@ -19,6 +19,7 @@ use egui::{
 
 use super::assets::{PREFABS, is_space_scene, kind_of};
 use super::link::Link;
+use super::menu::{self, Menu};
 use super::project_files::{self as pf, Done, NewKind, ROOTS};
 use super::shapes::is_shape;
 use super::theme::*;

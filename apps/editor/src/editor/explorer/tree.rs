@@ -74,7 +74,7 @@ impl Explorer {
         if let Some(d) = response.dnd_release_payload::<Dragged>() {
             self.move_into(d.0.clone(), dir, busy);
         }
-        response.context_menu(|ui| self.tree_menu(ui, dir, busy));
+        menu::show(&response, |m| self.tree_menu(m, dir, busy));
         if self.open.contains(dir) {
             for s in subs {
                 self.tree_row(ui, &s, depth + 1, busy);
@@ -83,37 +83,26 @@ impl Explorer {
     }
 
     /// Меню папки в дереве: открыть, создать, вставить, переименовать, удалить.
-    pub(super) fn tree_menu(&mut self, ui: &mut Ui, dir: &Path, busy: &Busy) {
+    pub(super) fn tree_menu(&mut self, m: &mut Menu<'_>, dir: &Path, busy: &Busy) {
         let root = self.is_root(dir) || self.in_shelf(dir);
         let fixed = self.is_fixed(dir);
-        if ui.button("Открыть").clicked() {
+        if m.item("folder-open", "Открыть").clicked() {
             self.go(dir.to_path_buf());
-            ui.close();
         }
-        self.pin_menu_item(ui, dir);
-        if ui
-            .add_enabled(!root, egui::Button::new("Создать здесь…"))
-            .clicked()
-        {
+        self.pin_menu_item(m, dir);
+        if m.item("plus", "Создать здесь…").enabled(!root).clicked() {
             self.ask_create(dir.to_path_buf(), NewKind::Folder);
-            ui.close();
         }
-        if ui
-            .add_enabled(
-                !root && self.clipboard.is_some(),
-                egui::Button::new("Вставить сюда"),
-            )
+        if m.item("clipboard-paste", "Вставить сюда")
+            .enabled(!root && self.clipboard.is_some())
             .clicked()
         {
             self.paste_into(dir.to_path_buf(), busy);
-            ui.close();
         }
-        ui.separator();
-        if ui
-            .add_enabled(
-                !fixed,
-                egui::Button::new("Переименовать").shortcut_text("F2"),
-            )
+        m.separator();
+        if m.item("pencil", "Переименовать")
+            .key("F2")
+            .enabled(!fixed)
             .clicked()
             && let Some(parent) = dir.parent()
         {
@@ -122,19 +111,21 @@ impl Explorer {
             self.selected = vec![dir.to_path_buf()];
             self.renaming = Some((dir.to_path_buf(), pf::file_name(dir), true));
             self.scroll_to = true;
-            ui.close();
         }
-        if ui
-            .add_enabled(!fixed, egui::Button::new("Удалить").shortcut_text("Delete"))
+        if m.item("trash", "Удалить")
+            .key("Delete")
+            .enabled(!fixed)
+            .danger()
+            .hint("В корзину проекта: оттуда можно вернуть")
             .clicked()
         {
             self.delete_items(vec![dir.to_path_buf()], busy);
-            ui.close();
         }
-        ui.separator();
-        if ui.button("Показать в проводнике Windows").clicked() {
+        m.separator();
+        if m.item("folder-search", "Показать в проводнике Windows")
+            .clicked()
+        {
             self.out.push(Out::Reveal(dir.to_path_buf()));
-            ui.close();
         }
     }
 }

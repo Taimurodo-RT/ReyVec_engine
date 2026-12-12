@@ -1517,7 +1517,7 @@ impl NodeGraph {
                 }
             }
             resp.context_menu(|ui| {
-                if node_canvas::menu_item(ui, "trash-2", "Убрать рамку").clicked() {
+                if node_canvas::menu_item(ui, "trash", "Убрать рамку").clicked() {
                     remove = Some(i);
                     ui.close();
                 }
@@ -2086,7 +2086,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<LNode>,
     ) {
-        if node_canvas::menu_item(ui, "trash-2", "Удалить").clicked() {
+        if node_canvas::menu_item(ui, "trash", "Удалить").clicked() {
             snarl.remove_node(node);
             self.dirty = true;
             ui.close();

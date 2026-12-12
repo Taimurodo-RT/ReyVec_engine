@@ -149,79 +149,65 @@ impl Explorer {
         sort_items(&mut self.items, by, desc);
     }
 
-    pub(super) fn item_menu(&mut self, ui: &mut Ui, item: &Item, busy: &Busy) {
+    pub(super) fn item_menu(&mut self, m: &mut Menu<'_>, item: &Item, busy: &Busy) {
         let fixed = self.is_fixed(&item.path);
-        let open_label = if item.folder {
-            "Открыть папку"
+        let (open_icon, open_label) = if item.folder {
+            ("folder-open", "Открыть папку")
         } else {
             match self.open_kind(&item.path) {
-                OpenKind::Editor => "Открыть в редакторе",
-                OpenKind::World => "Открыть в «Мире»",
-                OpenKind::System => "Открыть программой Windows",
+                OpenKind::Editor => ("square-pen", "Открыть в редакторе"),
+                OpenKind::World => ("map", "Открыть в «Мире»"),
+                OpenKind::System => ("external-link", "Открыть программой Windows"),
             }
         };
-        if ui.button(open_label).clicked() {
+        if m.item(open_icon, open_label).key("Enter").clicked() {
             self.open_item(&item.path);
-            ui.close();
         }
         if item.folder {
-            self.pin_menu_item(ui, &item.path);
+            self.pin_menu_item(m, &item.path);
         }
         if !item.folder
             && self.open_kind(&item.path) != OpenKind::System
-            && ui
-                .button("Открыть как текст (программой Windows)")
+            && m.item("file-text", "Открыть как текст (программой Windows)")
                 .clicked()
         {
             self.out.push(Out::OpenFile(item.path.clone()));
-            ui.close();
         }
-        self.base_menu_items(ui, item);
+        self.base_menu_items(m, item);
         if !self.in_shelf(&item.path)
             && !self.is_root(&item.path)
-            && ui
-                .button("Скопировать в другой проект…")
-                .on_hover_text("Вместе со всем, что оно использует")
+            && m.item("folder-output", "Скопировать в другой проект…")
+                .hint("Вместе со всем, что оно использует")
                 .clicked()
         {
             if !self.selected.contains(&item.path) {
                 self.selected = vec![item.path.clone()];
             }
             self.ask_migrate();
-            ui.close();
         }
         if item.folder
             && !self.is_root(&item.path)
-            && ui
-                .add(egui::Button::new("Создать здесь…"))
-                .on_hover_text("Новая папка, сцена, модель или скрипт в этой папке")
+            && m.item("plus", "Создать здесь…")
+                .hint("Новая папка, сцена, модель или скрипт в этой папке")
                 .clicked()
         {
             self.ask_create(item.path.clone(), NewKind::Folder);
-            ui.close();
         }
-        ui.separator();
-        if ui
-            .add_enabled(
-                !fixed,
-                egui::Button::new("Вырезать").shortcut_text("Ctrl+X"),
-            )
+        m.separator();
+        if m.item("scissors", "Вырезать")
+            .key("Ctrl+X")
+            .enabled(!fixed)
             .clicked()
         {
             self.clipboard = Some((self.selected.clone(), true));
-            ui.close();
         }
-        if ui
-            .add(egui::Button::new("Копировать").shortcut_text("Ctrl+C"))
-            .clicked()
-        {
+        if m.item("copy", "Копировать").key("Ctrl+C").clicked() {
             self.clipboard = Some((self.selected.clone(), false));
-            ui.close();
         }
         if item.folder
             && self.clipboard.is_some()
             && !self.is_root(&item.path)
-            && ui.button("Вставить в эту папку").clicked()
+            && m.item("clipboard-paste", "Вставить в эту папку").clicked()
         {
             let dir = item.path.clone();
             if let Some((items, cut)) = self.clipboard.clone()
@@ -237,90 +223,77 @@ impl Explorer {
                     }
                 }
             }
-            ui.close();
         }
-        ui.separator();
+        m.separator();
         let many = self.selected.len() > 1 && self.selected.contains(&item.path);
         let label = if many {
             format!("Переименовать {}…", things_word(self.selected.len()))
         } else {
             "Переименовать".to_owned()
         };
-        if ui
-            .add_enabled(!fixed, egui::Button::new(label).shortcut_text("F2"))
-            .clicked()
-        {
+        if m.item("pencil", label).key("F2").enabled(!fixed).clicked() {
             if many {
                 self.ask_many();
             } else {
                 self.renaming = Some((item.path.clone(), item.name.clone(), true));
             }
-            ui.close();
         }
-        if ui
-            .add_enabled(!fixed, egui::Button::new("Удалить").shortcut_text("Delete"))
+        if m.item("trash", "Удалить")
+            .key("Delete")
+            .enabled(!fixed)
+            .danger()
+            .hint("В корзину проекта: оттуда можно вернуть")
             .clicked()
         {
             self.delete(busy);
-            ui.close();
         }
-        ui.separator();
+        m.separator();
         if self.convertible().is_some()
-            && ui
-                .button("Конвертировать…")
-                .on_hover_text("Звук — в OGG или WAV, картинку — в PNG или JPEG")
+            && m.item("refresh-cw", "Конвертировать…")
+                .hint("Звук — в OGG или WAV, картинку — в PNG или JPEG")
                 .clicked()
         {
             self.ask_convert();
-            ui.close();
         }
-        ui.menu_button("Метки", |ui| self.label_menu(ui));
-        if ui.button("Показать в проводнике Windows").clicked() {
+        m.sub("tag", "Метки", |m| self.label_menu(m));
+        if m.item("folder-search", "Показать в проводнике Windows")
+            .clicked()
+        {
             self.out.push(Out::Reveal(item.path.clone()));
-            ui.close();
         }
     }
 
-    pub(super) fn folder_menu(&mut self, ui: &mut Ui, busy: &Busy) {
+    pub(super) fn folder_menu(&mut self, m: &mut Menu<'_>, busy: &Busy) {
         let can_make = !self.is_root(&self.dir);
-        if ui
-            .add_enabled(
-                can_make,
-                egui::Button::new("Создать…").shortcut_text("Ctrl+N"),
-            )
+        if m.item("plus", "Создать…")
+            .key("Ctrl+N")
+            .enabled(can_make)
             .clicked()
         {
             self.ask_create(self.dir.clone(), NewKind::Folder);
-            ui.close();
         }
-        if ui
-            .add_enabled(
-                can_make && self.clipboard.is_some(),
-                egui::Button::new("Вставить").shortcut_text("Ctrl+V"),
-            )
+        if m.item("clipboard-paste", "Вставить")
+            .key("Ctrl+V")
+            .enabled(can_make && self.clipboard.is_some())
             .clicked()
         {
             self.paste(busy);
-            ui.close();
         }
-        if ui
-            .add_enabled(
-                !self.undo.is_empty(),
-                egui::Button::new("Отменить").shortcut_text("Ctrl+Z"),
-            )
+        if m.item("undo-2", "Отменить")
+            .key("Ctrl+Z")
+            .enabled(!self.undo.is_empty())
             .clicked()
         {
             self.undo();
-            ui.close();
         }
-        ui.separator();
-        if ui.button("Перечитать папку").clicked() {
+        m.separator();
+        if m.item("refresh-cw", "Перечитать папку").clicked() {
             self.refresh();
-            ui.close();
         }
-        if ui.button("Показать в проводнике Windows").clicked() {
+        if m.item("folder-search", "Показать в проводнике Windows")
+            .clicked()
+        {
             self.out.push(Out::Reveal(self.dir.clone()));
-            ui.close();
         }
     }
 }
