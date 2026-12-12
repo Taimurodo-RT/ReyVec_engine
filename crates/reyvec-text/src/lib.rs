@@ -19,11 +19,12 @@
 //! где они есть. Так японский язык игры работает без правки экранов.
 
 mod atlas;
+pub mod markup;
 
 use parley::fontique::Blob;
 use parley::{
     Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontFamilyName,
-    FontWeight, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
+    FontStyle, FontWeight, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
 use reyvec_vector::{Color, TextId};
 use std::collections::HashMap;
@@ -98,6 +99,9 @@ pub struct TextBlock {
     pub weight: u16,
     /// Посчитать места курсора между буквами ([`LaidOutText::carets`]): для поля ввода.
     pub carets: bool,
+    /// Разбирать теги разметки в тексте (`{b}`, `{color=…}`, ТК.3, [`markup`]).
+    /// Ошибочный тег остаётся текстом.
+    pub markup: bool,
 }
 
 impl TextBlock {
@@ -113,6 +117,7 @@ impl TextBlock {
             family: None,
             weight: NORMAL_WEIGHT,
             carets: false,
+            markup: false,
         }
     }
 
@@ -154,6 +159,13 @@ impl TextBlock {
         self
     }
 
+    /// Разбирать теги разметки (ТК.3).
+    #[must_use]
+    pub fn with_markup(mut self) -> Self {
+        self.markup = true;
+        self
+    }
+
     #[must_use]
     pub fn family(mut self, family: impl Into<String>) -> Self {
         self.family = Some(family.into());
@@ -169,6 +181,47 @@ pub struct GlyphQuad {
     pub rect: [f32; 4],
     /// Тот же прямоугольник в пикселях атласа: левый, верхний, правый, нижний.
     pub uv: [f32; 4],
+    /// Свой цвет и прозрачность из разметки (`{color=…}`, `{alpha=…}`).
+    pub paint: Paint,
+    /// Наклон (`{i}` у шрифта без наклонного начертания): на сколько сдвигается вправо
+    /// точка на единицу высоты над строкой `baseline` (y блока, вверх).
+    pub skew: f32,
+    pub baseline: f32,
+}
+
+/// Цвет куска текста из разметки: свой цвет (или цвет блока) и множитель прозрачности.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paint {
+    pub color: Option<Color>,
+    pub alpha: f32,
+}
+
+impl Paint {
+    /// Цвет блока как есть.
+    pub const PLAIN: Self = Self {
+        color: None,
+        alpha: 1.0,
+    };
+
+    /// Итоговый цвет при цвете блока `base`.
+    pub fn over(self, base: Color) -> Color {
+        let mut c = self.color.unwrap_or(base);
+        c.a *= self.alpha;
+        c
+    }
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self::PLAIN
+    }
+}
+
+/// Черта под буквами или через них (`{u}`, `{s}`): прямоугольник, как у буквы.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rule {
+    pub rect: [f32; 4],
+    pub paint: Paint,
 }
 
 /// Разложенный блок.
@@ -184,6 +237,8 @@ pub struct LaidOutText {
     /// Места курсора, если их просили ([`TextBlock::with_carets`]): по одному на каждую
     /// границу букв по порядку, первый — перед текстом, последний — после.
     pub carets: Vec<Caret>,
+    /// Черты подчёркивания и зачёркивания (ТК.3).
+    pub rules: Vec<Rule>,
 }
 
 /// Место курсора в тексте.
@@ -211,12 +266,14 @@ impl LaidOutText {
 /// Все блоки текста и атлас их букв.
 pub struct TextLibrary {
     fonts: FontContext,
-    layouts: LayoutContext<()>,
+    layouts: LayoutContext<u16>,
     atlas: GlyphAtlas,
     blocks: Vec<(TextBlock, LaidOutText)>,
     revision: u64,
     /// Семейства запасных шрифтов по порядку (И.10б).
     fallbacks: Vec<String>,
+    /// Другие имена шрифтов для `{font=…}` (имя файла → семейство), без больших букв.
+    aliases: HashMap<String, String>,
     /// Сколько файлов запасных шрифтов добавлено.
     fallback_files: usize,
     /// Сколько файлов шрифтов добавлено всего (со встроенными и запасными).
@@ -243,6 +300,7 @@ impl Clone for TextLibrary {
             blocks: self.blocks.clone(),
             revision: self.revision,
             fallbacks: self.fallbacks.clone(),
+            aliases: self.aliases.clone(),
             fallback_files: self.fallback_files,
             font_files: self.font_files,
             kept: self.kept.clone(),
@@ -260,6 +318,7 @@ impl TextLibrary {
             blocks: Vec::new(),
             revision: 0,
             fallbacks: Vec::new(),
+            aliases: HashMap::new(),
             fallback_files: 0,
             font_files: 0,
             kept: HashMap::new(),
@@ -289,6 +348,7 @@ impl TextLibrary {
             blocks: Vec::new(),
             revision: 0,
             fallbacks: Vec::new(),
+            aliases: HashMap::new(),
             fallback_files: 0,
             font_files: 0,
             kept: HashMap::new(),
@@ -335,6 +395,13 @@ impl TextLibrary {
             }
         }
         Ok(names)
+    }
+
+    /// Ещё одно имя шрифта для тега `{font=…}`: например, имя файла `Pixel` для
+    /// семейства из этого файла.
+    pub fn alias(&mut self, name: &str, family: &str) {
+        self.aliases.insert(name.to_lowercase(), family.to_owned());
+        self.kept.clear();
     }
 
     /// Раскладывает блок и добавляет его в библиотеку.
@@ -430,30 +497,93 @@ impl TextLibrary {
     fn lay_out(&mut self, block: &TextBlock) -> LaidOutText {
         let scale = block.size / LAYOUT_SIZE;
         let family = block.family.as_deref().unwrap_or(DEFAULT_FAMILY);
+        // Разметка (ТК.3): строка без тегов и куски с видом.
+        let rich = if block.markup {
+            markup::parse_lenient(&block.text)
+        } else {
+            markup::Rich {
+                text: block.text.clone(),
+                spans: Vec::new(),
+            }
+        };
+        let text = rich.text.as_str();
+        // Шрифт, за ним встроенный Inter (у своего шрифта игры может не быть, например,
+        // кириллицы) и запасные (И.10б): буква берётся из первого, где она есть.
+        let fallbacks = &self.fallbacks;
+        let stack_of = |family: &str| -> Vec<FontFamilyName<'static>> {
+            std::iter::once(family)
+                .chain((family != DEFAULT_FAMILY).then_some(DEFAULT_FAMILY))
+                .chain(
+                    fallbacks
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|f| *f != family),
+                )
+                .map(|f| FontFamilyName::named(f).into_owned())
+                .collect()
+        };
+        let paints = paints_of(&rich.spans, text.len());
         let mut builder = self
             .layouts
-            .ranged_builder(&mut self.fonts, &block.text, 1.0, false);
+            .ranged_builder(&mut self.fonts, text, 1.0, false);
         builder.push_default(StyleProperty::FontSize(LAYOUT_SIZE));
-        // Шрифт блока, за ним встроенный Inter (у своего шрифта игры может не быть,
-        // например, кириллицы) и запасные (И.10б): буква берётся из первого, где она есть.
-        let stack: Vec<FontFamilyName<'_>> = std::iter::once(family)
-            .chain((family != DEFAULT_FAMILY).then_some(DEFAULT_FAMILY))
-            .chain(
-                self.fallbacks
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|f| *f != family),
-            )
-            .map(FontFamilyName::named)
-            .collect();
-        builder.push_default(StyleProperty::FontFamily(FontFamily::List(stack.into())));
+        builder.push_default(StyleProperty::FontFamily(FontFamily::List(
+            stack_of(family).into(),
+        )));
         builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
             block.weight,
         ))));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             block.line_height,
         )));
-        let mut layout: Layout<()> = builder.build(&block.text);
+        // Размеры вложенных `{size=+8}` считаются от окружающего куска.
+        let mut sizes: Vec<(std::ops::Range<usize>, f32)> = Vec::new();
+        for span in &rich.spans {
+            let r = span.range.clone();
+            use markup::SpanStyle as S;
+            match &span.style {
+                S::Weight(w) => {
+                    builder.push(StyleProperty::FontWeight(FontWeight::new(f32::from(*w))), r)
+                }
+                S::Italic(on) => builder.push(
+                    StyleProperty::FontStyle(if *on {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    }),
+                    r,
+                ),
+                S::Underline(on) => builder.push(StyleProperty::Underline(*on), r),
+                S::Strike(on) => builder.push(StyleProperty::Strikethrough(*on), r),
+                S::Size(change) => {
+                    let around = sizes
+                        .iter()
+                        .rev()
+                        .find(|(o, _)| o.start <= r.start && r.end <= o.end)
+                        .map_or(block.size, |(_, v)| *v);
+                    let size = change.apply(around);
+                    sizes.push((r.clone(), size));
+                    builder.push(StyleProperty::FontSize(size / scale), r);
+                }
+                S::Font(name) => {
+                    let named = self
+                        .aliases
+                        .get(&name.to_lowercase())
+                        .map_or(name.as_str(), String::as_str);
+                    builder.push(
+                        StyleProperty::FontFamily(FontFamily::List(stack_of(named).into())),
+                        r,
+                    );
+                }
+                S::Spacing(k) => builder.push(StyleProperty::LetterSpacing(k / scale), r),
+                // Цвет и прозрачность — кистью по кускам ниже.
+                S::Color(_) | S::Alpha(_) => {}
+            }
+        }
+        for (i, (range, _)) in paints.iter().enumerate().skip(1) {
+            builder.push(StyleProperty::Brush(i as u16), range.clone());
+        }
+        let mut layout: Layout<u16> = builder.build(text);
         let max = block.max_width.filter(|w| *w > 0.0).map(|w| w / scale);
         layout.break_all_lines(max);
         // Без заданной ширины выравниваем внутри самой длинной строки.
@@ -474,6 +604,8 @@ impl TextLibrary {
         layout.align(alignment, AlignmentOptions::default());
 
         let mut glyphs = Vec::new();
+        let mut rules = Vec::new();
+        let paint_of = |brush: u16| paints.get(usize::from(brush)).map_or(Paint::PLAIN, |p| p.1);
         for line in layout.lines() {
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -483,6 +615,15 @@ impl TextLibrary {
                 let em = run.run().font_size();
                 let data = font.data.as_ref();
                 let key = font.data.id();
+                let style = run.style();
+                let paint = paint_of(style.brush);
+                // Наклон, если у шрифта нет наклонного начертания (parley подсказывает угол).
+                let skew = run
+                    .run()
+                    .synthesis()
+                    .skew()
+                    .map_or(0.0, |deg| deg.to_radians().tan());
+                let baseline = -run.baseline() * scale;
                 for g in run.positioned_glyphs() {
                     let Some(a) = self.atlas.glyph(data, font.index, key, g.id) else {
                         continue;
@@ -497,6 +638,31 @@ impl TextLibrary {
                             -(g.y - b * em) * scale,
                         ],
                         uv: a.uv,
+                        paint,
+                        skew,
+                        baseline,
+                    });
+                }
+                // Подчёркивание и зачёркивание (ТК.3): черта по всей длине куска.
+                let m = run.run().font_metrics();
+                let x0 = run.offset();
+                let x1 = x0 + run.advance();
+                for (deco, offset, size) in [
+                    (&style.underline, m.underline_offset, m.underline_size),
+                    (
+                        &style.strikethrough,
+                        m.strikethrough_offset,
+                        m.strikethrough_size,
+                    ),
+                ] {
+                    let Some(d) = deco else {
+                        continue;
+                    };
+                    let top = run.baseline() - d.offset.unwrap_or(offset);
+                    let size = d.size.unwrap_or(size).max(LAYOUT_SIZE / 24.0);
+                    rules.push(Rule {
+                        rect: [x0 * scale, -top * scale, x1 * scale, -(top + size) * scale],
+                        paint: paint_of(d.brush),
                     });
                 }
             }
@@ -504,20 +670,19 @@ impl TextLibrary {
         let mut carets = Vec::new();
         if block.carets {
             // Границы букв: курсор не встаёт внутрь буквы из нескольких байт.
-            let stops = block
-                .text
+            let stops = text
                 .char_indices()
                 .map(|(i, _)| i)
-                .chain(std::iter::once(block.text.len()));
+                .chain(std::iter::once(text.len()));
             for index in stops {
-                let affinity = if index == block.text.len() {
+                let affinity = if index == text.len() {
                     Affinity::Upstream
                 } else {
                     Affinity::Downstream
                 };
                 let at = Cursor::from_byte_index(&layout, index, affinity);
                 // Кластер из нескольких букв (ё из двух знаков): курсор только на его начале.
-                if at.index() != index && index != block.text.len() {
+                if at.index() != index && index != text.len() {
                     continue;
                 }
                 let r = at.geometry(&layout, 0.0);
@@ -534,6 +699,7 @@ impl TextLibrary {
         LaidOutText {
             carets,
             glyphs,
+            rules,
             // Слово длиннее ширины блока не переносится: блок шире, чтобы это было видно.
             bounds: [
                 0.0,
@@ -545,6 +711,47 @@ impl TextLibrary {
             color: block.color,
         }
     }
+}
+
+/// Куски строки с цветом из разметки: `{color=…}` (внутренний перебивает внешний) и
+/// `{alpha=…}` (вложенные перемножаются). Первый — всегда «как у блока», номер куска —
+/// кисть parley.
+fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>, Paint)> {
+    use markup::SpanStyle as S;
+    let painted: Vec<&markup::Span> = spans
+        .iter()
+        .filter(|s| matches!(s.style, S::Color(_) | S::Alpha(_)))
+        .collect();
+    let mut out = vec![(0..0, Paint::PLAIN)];
+    if painted.is_empty() {
+        return out;
+    }
+    let mut cuts: Vec<usize> = painted
+        .iter()
+        .flat_map(|s| [s.range.start, s.range.end])
+        .chain([0, len])
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let mut paint = Paint::PLAIN;
+        // Куски уже по порядку «внешний раньше внутреннего».
+        for s in painted
+            .iter()
+            .filter(|s| s.range.start <= a && b <= s.range.end)
+        {
+            match s.style {
+                S::Color(c) => paint.color = Some(c),
+                S::Alpha(k) => paint.alpha *= k,
+                _ => {}
+            }
+        }
+        if paint != Paint::PLAIN && a < b {
+            out.push((a..b, paint));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -797,6 +1004,72 @@ mod tests {
         assert!(median > 140 && sdf > 140, "внутри {median} {sdf}");
         let (median, sdf) = px(g.uv[0] + 0.5, g.uv[1] + 0.5);
         assert!(median < 100 && sdf < 100, "снаружи {median} {sdf}");
+    }
+
+    /// Разметка (ТК.3): теги не видны, у кусков свой вид — жирный шире, цвет и
+    /// прозрачность у букв, черта под словом, наклон, размер, шрифт по имени файла.
+    #[test]
+    fn markup_changes_the_look_of_pieces() {
+        let mut lib = TextLibrary::new();
+        let mono = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine-content/fonts/JetBrainsMono-Regular.ttf"
+        ))
+        .unwrap();
+        let families = lib.add_font(mono).unwrap();
+        lib.alias("Mono", &families[0]);
+        let plain = lib.add(TextBlock::new("ab ab", 32.0));
+        let raw = lib.add(TextBlock::new("{b}ab{/b} ab", 32.0));
+        let id = lib.add(TextBlock::new("{b}ab{/b} ab", 32.0).with_markup());
+        let (p, r, m) = (
+            lib.get(plain).unwrap(),
+            lib.get(raw).unwrap(),
+            lib.get(id).unwrap(),
+        );
+        assert_eq!(m.glyphs.len(), p.glyphs.len(), "тегов не видно");
+        assert!(r.glyphs.len() > p.glyphs.len(), "без разметки теги — текст");
+        assert!(m.size().0 > p.size().0, "жирный кусок шире");
+        assert_ne!(m.glyphs[0].uv, p.glyphs[0].uv);
+        assert_eq!(m.glyphs[3].uv, p.glyphs[3].uv, "после {{/b}} как было");
+
+        let id = lib.add(
+            TextBlock::new("a{color=#FF0000}b{alpha=0.5}c{/alpha}{/color}d", 32.0).with_markup(),
+        );
+        let g = &lib.get(id).unwrap().glyphs;
+        assert_eq!(g[0].paint, Paint::PLAIN);
+        let red = g[1].paint.color.unwrap();
+        assert!(red.r > 0.9 && red.g < 0.1 && g[1].paint.alpha == 1.0);
+        assert_eq!((g[2].paint.color, g[2].paint.alpha), (Some(red), 0.5));
+        assert_eq!(g[3].paint, Paint::PLAIN);
+
+        let id = lib.add(TextBlock::new("{u}под{/u} и {s}через{/s}", 32.0).with_markup());
+        let l = lib.get(id).unwrap();
+        assert_eq!(l.rules.len(), 2);
+        let [u, s] = [l.rules[0].rect, l.rules[1].rect];
+        assert!(u[1] < s[1], "подчёркивание ниже зачёркивания: {u:?} {s:?}");
+        assert!(u[2] > u[0] && u[1] > u[3], "у черты есть длина и толщина");
+
+        let id = lib.add(TextBlock::new("a{i}a{/i}", 32.0).with_markup());
+        let g = &lib.get(id).unwrap().glyphs;
+        assert_eq!(g[0].skew, 0.0);
+        assert!(g[1].skew > 0.1, "у Inter нет наклонного — наклон рисуется");
+
+        let id = lib.add(TextBlock::new("a{size=*2}a{size=+8}a", 32.0).with_markup());
+        let g = &lib.get(id).unwrap().glyphs;
+        let h = |q: &GlyphQuad| q.rect[1] - q.rect[3];
+        assert!((h(&g[1]) / h(&g[0]) - 2.0).abs() < 0.05);
+        assert!(
+            (h(&g[2]) / h(&g[0]) - 72.0 / 32.0).abs() < 0.05,
+            "+8 к удвоенному"
+        );
+
+        let id = lib.add(TextBlock::new("iii{font=mono}iii", 32.0).with_markup());
+        let g = &lib.get(id).unwrap().glyphs;
+        let gap = |a: &GlyphQuad, b: &GlyphQuad| b.rect[0] - a.rect[0];
+        assert!(
+            gap(&g[4], &g[5]) > gap(&g[0], &g[1]) * 1.5,
+            "моноширинный шире"
+        );
     }
 
     #[test]
