@@ -850,9 +850,9 @@ mod tests {
         );
         assert_eq!(open.steps.len(), 2);
         assert_eq!(s.history().undo, Some("текст"));
-        s.undo();
+        s.step_back(true);
         assert_eq!(s.history().undo, Some("свойство «font»"));
-        s.undo();
+        s.step_back(true);
         assert_eq!(
             std::fs::read_to_string(ui_dir.join("main.rui")).unwrap(),
             src

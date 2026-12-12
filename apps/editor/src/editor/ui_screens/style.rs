@@ -121,30 +121,10 @@ impl UiScreens {
             .as_ref()
             .is_some_and(|o| o.selected.as_deref() == Some(&[][..]));
         let shown = self.about(ui);
-        // Одна строка значков: правка блока слева, «Отменить» справа. «Отменить»
-        // видно и без выбранного блока: после «Убрать» выбора уже нет.
-        if self.open.is_some() {
-            ui.horizontal(|ui| {
-                // Холст: копии, переноса, стиля и детали у корня нет.
-                if shown && !canvas {
-                    self.block_buttons(ui);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can = self.open.as_ref().is_some_and(|o| o.steps.can_undo());
-                    if named_icon(
-                        ui,
-                        "undo-2",
-                        ICON,
-                        "Отменить",
-                        "Вернуть файл, каким он был до последней правки отсюда",
-                        can,
-                    )
-                    .clicked()
-                    {
-                        self.undo();
-                    }
-                });
-            });
+        // Строка значков правки блока («Отменить» — общая кнопка в верхней полосе окна).
+        // Холст: копии, переноса, стиля и детали у корня нет.
+        if shown && !canvas {
+            ui.horizontal(|ui| self.block_buttons(ui));
         }
         if shown {
             ui.add_space(GAP_M);

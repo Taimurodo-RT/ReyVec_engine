@@ -250,7 +250,7 @@ impl CodeEditor {
     }
 
     /// Поле кода.
-    fn text_id(&self) -> egui::Id {
+    pub(crate) fn text_id(&self) -> egui::Id {
         egui::Id::unique(("code-text", self.path.clone()))
     }
 

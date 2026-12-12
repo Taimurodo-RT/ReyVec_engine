@@ -712,7 +712,7 @@ impl UiScreens {
     /// пикселей на точку интерфейса.
     /// Плавающая панель внизу экрана (И.11з): быстро добавить текст, кнопку, столбец,
     /// строку, прямоугольник (внутрь выбранного или после него), копия и удаление
-    /// выбранного, «Отменить».
+    /// выбранного. «Отменить» — общая кнопка в верхней полосе окна.
     pub(super) fn toolbar(&mut self, ui: &mut Ui, area: Rect) {
         let Some(open) = self.open.as_ref() else {
             return;
@@ -725,7 +725,6 @@ impl UiScreens {
         let own = selected
             .as_ref()
             .is_some_and(|p| !p.is_empty() && !inside_button(screen, p));
-        let can_undo = open.steps.can_undo();
         const ADD: [(&str, &str, &str); 5] = [
             ("Text", "Текст", "Добавить текст"),
             ("Button", "Кнопка", "Добавить кнопку"),
@@ -733,7 +732,7 @@ impl UiScreens {
             ("Row", "Строка", "Добавить строку"),
             ("Rect", "Прямоугольник", "Добавить прямоугольник"),
         ];
-        let width = 14.0 * 30.0 + 15.0 * 2.0 + 3.0 * 9.0 + 2.0 * GAP_M + 4.0;
+        let width = 13.0 * 30.0 + 15.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
         let bar = Rect::from_center_size(
             pos2(area.center().x, area.bottom() - GAP_L - 21.0),
             vec2(width, 42.0),
@@ -746,7 +745,6 @@ impl UiScreens {
             StrokeKind::Inside,
         );
         let mut ops = Vec::new();
-        let mut undo = false;
         let mut many = None;
         let mut align = None;
         let hint = "Внутрь выбранного столбца или после выбранного блока";
@@ -808,15 +806,6 @@ impl UiScreens {
                         align = Some((h, edge));
                     }
                 }
-                tool_sep(ui);
-                undo = tool_button(
-                    ui,
-                    "Отменить правку",
-                    "Файл, каким он был до последней правки",
-                    can_undo,
-                    glyph("undo-2"),
-                )
-                .clicked();
             },
         );
         self.run(ops);
@@ -825,9 +814,6 @@ impl UiScreens {
         }
         if let Some((h, edge)) = align {
             self.align_chosen(h, edge);
-        }
-        if undo {
-            self.undo();
         }
     }
 
