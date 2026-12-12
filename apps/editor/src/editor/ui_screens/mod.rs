@@ -246,9 +246,13 @@ enum Edit {
     /// Действия кнопки в фигурных скобках, строками (И.11и).
     Actions(Vec<String>),
     /// Модификатор `.name(args)` внутри состояния `.state { … }` (СП.3).
-    StateSet(&'static str, &'static str, String),
+    StateSet(String, &'static str, String),
     /// Убрать `.name` из состояния; пустое состояние уходит.
-    StateRemove(&'static str, &'static str),
+    StateRemove(String, &'static str),
+    /// Новое условие вместо прежнего: `when(narrow)` → `when(wide)` (СВ.4).
+    StateRename(String, String),
+    /// Убрать состояние или условие целиком.
+    StateDrop(String),
     /// Именованное значение в скобках блока (`icon: "play"` у кнопки); `None` — убрать.
     Arg(&'static str, Option<String>),
     /// Первое значение без имени в скобках блока: связь `$путь`, имя значка, значение
@@ -458,7 +462,9 @@ pub(crate) struct UiScreens {
     style_tab: StyleTab,
     /// Состояние, которое правится во вкладке «Состояния» (`hover`, `pressed`…; пусто —
     /// наведение).
-    style_state: &'static str,
+    style_state: String,
+    /// Поле условия во вкладке «Состояния», пока его набирают (СВ.4).
+    cond_typing: args_card::Typing,
     /// Не показывать выбранный блок на холсте в этом состоянии.
     hide_state: bool,
     /// Рисовать уровень позади экрана (как в игре), а не ровный фон.
