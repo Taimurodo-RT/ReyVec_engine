@@ -1360,3 +1360,116 @@ fn import_note_travels_with_its_file() {
     settings::save(&png, &ImportSettings::Image(ImageSettings::default())).unwrap();
     assert!(!note(&png).exists(), "умолчания — без записки");
 }
+
+/// Кадр проводника с деревом доступности: надписи всего, что видно (пункты меню тоже).
+fn frame_labels(
+    ctx: &egui::Context,
+    ex: &mut Explorer,
+    t: &mut f64,
+    events: Vec<egui::Event>,
+) -> Vec<(String, Rect)> {
+    *t += 0.05;
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+        time: Some(*t),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| {
+        ex.draw(ui, &Busy::default());
+    });
+    out.textures_delta.clear();
+    out.platform_output
+        .accesskit_update
+        .map(|u| {
+            u.nodes
+                .iter()
+                .filter_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    let r = Rect::from_min_max(
+                        pos2(b.x0 as f32, b.y0 as f32),
+                        pos2(b.x1 as f32, b.y1 as f32),
+                    );
+                    Some((n.label()?.to_owned(), r))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// КМ.1: правый щелчок по краю строки файла (не по имени) выбирает этот файл и
+/// открывает общее меню; меню не закрывается через кадр, «Переименовать» работает.
+#[test]
+fn right_click_anywhere_on_a_row_selects_and_opens_the_menu() {
+    let t = project(&[("assets/a.svg", "<svg/>"), ("assets/b.svg", "<svg/>")]);
+    let ctx = ctx();
+    ctx.enable_accesskit();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let a = t.0.join("assets/a.svg");
+    let b = t.0.join("assets/b.svg");
+    ex.go(t.0.join("assets"));
+    for _ in 0..3 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    ex.selected = vec![a.clone()];
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let row = ex
+        .shown
+        .iter()
+        .find(|(p, _)| *p == b)
+        .map(|(_, r)| *r)
+        .expect("строка b.svg видна");
+    let at = pos2(row.right() - 4.0, row.center().y);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::PointerMoved(at)],
+    );
+    for pressed in [true, false] {
+        frame(
+            &ctx,
+            &mut ex,
+            &mut time,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    let mut labels = Vec::new();
+    for _ in 0..5 {
+        labels = frame_labels(&ctx, &mut ex, &mut time, vec![]);
+    }
+    assert_eq!(ex.selected, vec![b.clone()], "правый щелчок выбрал b.svg");
+    let rename = labels
+        .iter()
+        .find(|(l, _)| l.starts_with("Переименовать"))
+        .unwrap_or_else(|| panic!("в меню нет «Переименовать»: {labels:?}"))
+        .1;
+    assert!(labels.iter().any(|(l, _)| l.starts_with("Удалить")));
+    let at = rename.center();
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::PointerMoved(at)],
+    );
+    for pressed in [true, false] {
+        frame(
+            &ctx,
+            &mut ex,
+            &mut time,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    assert_eq!(ex.renaming.as_ref().map(|r| r.0.clone()), Some(b));
+}

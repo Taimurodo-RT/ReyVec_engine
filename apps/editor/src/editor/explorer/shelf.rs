@@ -35,32 +35,26 @@ pub(super) const READ_ONLY: &str =
 impl Explorer {
     /// Пункты меню файла про «Движок» (Дв.5): копия файла полки в проект и возврат копии
     /// к базовому файлу. Ссылки переписываются, всё отменяется одним Ctrl+Z.
-    pub(super) fn base_menu_items(&mut self, ui: &mut Ui, item: &Item) {
+    pub(super) fn base_menu_items(&mut self, m: &mut Menu<'_>, item: &Item) {
         if item.folder || self.project.is_none() {
             return;
         }
         if self.in_shelf(&item.path) {
-            if ui
-                .button("Сделать копию в проекте")
-                .on_hover_text(
+            if m.item("copy-plus", "Сделать копию в проекте")
+                .hint(
                     "Копия ляжет в папку своего вида, ссылки engine:/ на этот файл \
                      перейдут на копию — её можно менять",
                 )
                 .clicked()
             {
                 self.copy_from_base(&item.path);
-                ui.close();
             }
         } else if pf::base_of(&item.path).is_some()
-            && ui
-                .button("Вернуть базовый из «Движка»")
-                .on_hover_text(
-                    "Ссылки на этот файл снова поведут в «Движок», сам файл уйдёт в корзину",
-                )
+            && m.item("undo-2", "Вернуть базовый из «Движка»")
+                .hint("Ссылки на этот файл снова поведут в «Движок», сам файл уйдёт в корзину")
                 .clicked()
         {
             self.back_to_base(&item.path);
-            ui.close();
         }
     }
 
