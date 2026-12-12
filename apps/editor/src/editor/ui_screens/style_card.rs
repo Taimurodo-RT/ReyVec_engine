@@ -751,6 +751,32 @@ impl UiScreens {
                         .on_hover_text(
                             "Значок, картинка или клавиша действия прямо в строке: {icon=…}, {image=…}, {key=…}. Клавишу игра показывает ту, что назначена сейчас",
                         );
+                        // Эффекты по буквам (ТК.7): холст сразу их показывает.
+                        ui.menu_button("Эффект ▾", |ui| {
+                            for (tag, label) in LETTER_FX {
+                                if ui.button(*label).clicked() {
+                                    let pick = open
+                                        .text_pick
+                                        .as_ref()
+                                        .filter(|(p, _)| *p == path)
+                                        .map(|(_, r)| r.clone());
+                                    card.edits.push((
+                                        Edit::Text(wrap_in_tag(
+                                            &now,
+                                            pick,
+                                            &format!("{{{tag}}}"),
+                                            &format!("{{/{tag}}}"),
+                                        )),
+                                        true,
+                                    ));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Буквы двигаются или переливаются: {wave}…{/wave} и др. Сила — числом: {wave=2}. Выделите часть текста — эффект встанет вокруг неё",
+                        );
                     });
                 }
                 // Вставить данные игры в строку (СВ.3): `\(путь)` в конец.
@@ -1834,6 +1860,15 @@ fn insert_at(text: &str, at: Option<usize>, tag: &str) -> String {
 }
 
 /// Значки для «+ Вставить» (ТК.5): частые из Lucide; любой другой пишется текстом.
+/// Эффекты по буквам (ТК.7) в меню «Эффект ▾»: тег и надпись.
+const LETTER_FX: &[(&str, &str)] = &[
+    ("wave", "Волна"),
+    ("shake", "Дрожь"),
+    ("fade", "Мерцание"),
+    ("grow", "Пульс"),
+    ("rainbow", "Радуга"),
+];
+
 const INLINE_ICONS: &[&str] = &[
     "star", "heart", "coins", "gem", "key", "sword", "shield", "zap", "clock", "map-pin",
 ];
@@ -2252,6 +2287,39 @@ mod tests {
         bot.click("Прыжок");
         bot.settle();
         assert!(read().contains("{icon=star}{key=прыжок}\""), "{}", read());
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        assert!(s.element(&[0]).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.7: эффект по буквам ставится из «Эффект ▾» вокруг текста; в меню все эффекты
+    /// разметки.
+    #[test]
+    fn letter_effect_by_mouse() {
+        let tags: Vec<&str> = super::LETTER_FX.iter().map(|(t, _)| *t).collect();
+        let all: Vec<&str> = reyvec_text::fx::ALL.iter().map(|k| k.tag()).collect();
+        assert_eq!(tags, all);
+        let dir = std::env::temp_dir().join(format!("reyvec-letter-fx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("Эффект ▾");
+        bot.click("Волна");
+        bot.settle();
+        assert!(read().contains("\"{wave}"), "{}", read());
+        assert!(read().contains("{/wave}\""), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
         let _ = std::fs::remove_dir_all(&dir);

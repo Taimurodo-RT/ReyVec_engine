@@ -77,6 +77,9 @@ pub enum SpanStyle {
     /// `{cps=…}` (ТК.6): скорость печати куска (букв в секунду или во сколько раз
     /// быстрее); раскладка её не видит, печать считает сама.
     Speed(SizeChange),
+    /// `{wave}`, `{shake}`, `{fade}`, `{grow}`, `{rainbow}` (ТК.7): эффект по буквам;
+    /// раскладка его не видит, буквы двигает интерфейс каждый кадр.
+    Fx(crate::fx::LetterFx),
 }
 
 /// Как `{size=…}` меняет размер.
@@ -118,7 +121,7 @@ impl std::fmt::Display for MarkupError {
 /// Теги, которые понимает разборщик (для подсказок и ошибок).
 pub const TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
-    "key", "w", "p", "nw", "fast", "cps", "typed",
+    "key", "w", "p", "nw", "fast", "cps", "typed", "wave", "shake", "fade", "grow", "rainbow",
 ];
 
 /// Теги печати по буквам (ТК.6): без закрывающего, кроме `{cps}`.
@@ -128,7 +131,7 @@ pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}); скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -401,6 +404,22 @@ fn tag_step(
             }
             SpanStyle::Speed(change)
         }
+        "wave" | "shake" | "fade" | "grow" | "rainbow" => {
+            let amount = match given {
+                Some(v) => number(v.trim_start_matches('*'))?,
+                None => 1.0,
+            };
+            if !(0.0..=10.0).contains(&amount) {
+                return Err(format!(
+                    "{{{name}=…}}: сила от 0 до 10, а здесь «{}»",
+                    given.unwrap_or_default()
+                ));
+            }
+            SpanStyle::Fx(crate::fx::LetterFx {
+                kind: crate::fx::FxKind::of_tag(known).expect("имя эффекта"),
+                amount,
+            })
+        }
         _ => unreachable!("все имена TAGS разобраны"),
     };
     open.push(Open {
@@ -475,9 +494,9 @@ mod tests {
 
     #[test]
     fn mistakes_have_a_place_strictly_and_stay_text_leniently() {
-        let e = parse("ok {wave}x").unwrap_err();
+        let e = parse("ok {zap}x").unwrap_err();
         assert_eq!(e.at, 3);
-        assert!(e.message.contains("незнакомый тег {wave}"), "{e}");
+        assert!(e.message.contains("незнакомый тег {zap}"), "{e}");
         assert!(
             parse("{/b}")
                 .unwrap_err()
@@ -491,8 +510,8 @@ mod tests {
                 .contains("#F5A54A")
         );
         assert!(parse("{b=1}").is_err() && parse("{size}").is_err() && parse("a {b").is_err());
-        let r = parse_lenient("Игрок {wave} {b}x");
-        assert_eq!(r.text, "Игрок {wave} x");
+        let r = parse_lenient("Игрок {zap} {b}x");
+        assert_eq!(r.text, "Игрок {zap} x");
         assert_eq!(r.spans.len(), 1);
         assert_eq!(parse_lenient("нет {скобки").text, "нет {скобки");
     }
@@ -528,6 +547,45 @@ mod tests {
 
     /// ТК.6: теги печати раскладке не видны, `{p}` — перенос строки; `{typed}` прячет
     /// всё за собой, и закрывающие теги этого не снимают.
+    #[test]
+    fn letter_effects_are_spans() {
+        use crate::fx::{FxKind, LetterFx};
+        let r = parse("a {wave}bc{/wave} {shake=2}d{/shake}").unwrap();
+        assert_eq!(r.text, "a bc d");
+        let fx: Vec<_> = r
+            .spans
+            .iter()
+            .filter_map(|s| match s.style {
+                SpanStyle::Fx(f) => Some((s.range.clone(), f)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            fx,
+            vec![
+                (
+                    2..4,
+                    LetterFx {
+                        kind: FxKind::Wave,
+                        amount: 1.0
+                    }
+                ),
+                (
+                    5..6,
+                    LetterFx {
+                        kind: FxKind::Shake,
+                        amount: 2.0
+                    }
+                ),
+            ]
+        );
+        let e = parse("{grow=99}x").unwrap_err();
+        assert!(e.message.contains("от 0 до 10"), "{e}");
+        for k in crate::fx::ALL {
+            assert!(TAGS.contains(&k.tag()), "{}", k.tag());
+        }
+    }
+
     #[test]
     fn typing_tags_and_the_typed_mark() {
         let r = parse("Раз{w} два{w=0.5}{p}три{nw}{fast} {cps=*2}быстро{/cps}{cps=10}x").unwrap();
