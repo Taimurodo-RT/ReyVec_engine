@@ -176,11 +176,16 @@ fn align_word(a: (Option<Edge>, Option<Edge>)) -> &'static str {
 
 /// Картинки папки `ui/images` (и подпапок) с окончанием `ext`: пути от `ui/`.
 fn images(ui_dir: Option<&Path>, ext: &str) -> Vec<String> {
+    files_in(ui_dir, "images", ext)
+}
+
+/// Файлы папки `ui/<folder>` (и подпапок) с окончанием `ext`: пути от `ui/`.
+fn files_in(ui_dir: Option<&Path>, folder: &str, ext: &str) -> Vec<String> {
     let Some(root) = ui_dir else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let mut stack = vec![root.join("images")];
+    let mut stack = vec![root.join(folder)];
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -791,6 +796,11 @@ impl UiScreens {
             }
             // Цвета темы (СВ.5): свой тон и свои переменные.
             card.theme_section(ui, &mut open.typing_arg, &path, &own_mods);
+            // Показ и повтор (СВ.6): if и for вокруг блока.
+            if !path.is_empty() && el.pos.file == 0 {
+                let wraps = reyvec_ui::edit::wraps(&src, el.pos.line, el.pos.column);
+                card.wraps_section(ui, &mut open.typing_arg, &path, &wraps);
+            }
         }
 
         // Раскладка.
@@ -1116,12 +1126,14 @@ impl UiScreens {
             let base = look.background.map_or("#3A3F4AFF".to_owned(), hex_of);
             let pngs = images(ui_dir.as_deref(), "png");
             let svgs = images(ui_dir.as_deref(), "svg");
+            let fxs = files_in(ui_dir.as_deref(), "fx", "slang");
             ui.horizontal(|ui| {
                 Card::label(ui, "Вид");
                 let mut to = fill;
                 egui::ComboBox::from_id_salt("ui-style-fill")
                     .selected_text(fill.label())
                     .width(150.0)
+                    .height(320.0)
                     .show_ui(ui, |ui| {
                         for f in [
                             Fill::None,
@@ -1130,16 +1142,20 @@ impl UiScreens {
                             Fill::Image,
                             Fill::Frame,
                             Fill::Vector,
+                            Fill::Shader,
                         ] {
                             let can = match f {
                                 Fill::Image | Fill::Frame => !pngs.is_empty(),
                                 Fill::Vector => !svgs.is_empty(),
+                                Fill::Shader => !fxs.is_empty(),
                                 _ => true,
                             };
                             let r =
                                 ui.add_enabled(can, egui::Button::selectable(f == fill, f.label()));
                             let r = if can {
                                 r
+                            } else if f == Fill::Shader {
+                                r.on_disabled_hover_text("В папке ui/fx нет файлов .slang")
                             } else {
                                 r.on_disabled_hover_text("В папке ui/images нет подходящих файлов")
                             };
@@ -1158,7 +1174,7 @@ impl UiScreens {
                             Fill::Image => set(format!("image(\"{}\")", pngs[0])),
                             Fill::Frame => set(format!("frame(\"{}\", slice: 16)", pngs[0])),
                             Fill::Vector => set(format!("shape(\"{}\")", svgs[0])),
-                            Fill::Shader => unreachable!("живой фон пишут в файле"),
+                            Fill::Shader => set(format!("shader(\"{}\")", fxs[0])),
                         },
                         true,
                     ));
@@ -1239,10 +1255,28 @@ impl UiScreens {
                     }
                 }
                 Fill::Shader => {
-                    ui.label(
-                        RichText::new("живой фон из файла .slang — правится в тексте")
-                            .small()
-                            .color(MUTED),
+                    let now = look.effect.map(reyvec_ui::image::path).unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "Файл");
+                        egui::ComboBox::from_id_salt("ui-style-fx")
+                            .selected_text(now.as_str())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for f in &fxs {
+                                    if ui.selectable_label(*f == now, f.as_str()).clicked()
+                                        && *f != now
+                                    {
+                                        card.edits.push((
+                                            Edit::Set("background", format!("shader(\"{f}\")")),
+                                            true,
+                                        ));
+                                    }
+                                }
+                            });
+                    })
+                    .response
+                    .on_hover_text(
+                        "Живой фон: функция effect(uv, size, time) из файла .slang в ui/fx",
                     );
                 }
                 Fill::None => {}
@@ -1642,6 +1676,50 @@ mod tests {
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         let el = s.element(&[0]).expect("прямоугольник");
         assert!(el.look.shadow.is_some() && el.look.gradient.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// СТ (разбор стилей): живой фон из `ui/fx/*.slang` выбирается мышью, как картинка.
+    #[test]
+    fn shader_fill_is_chosen_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-fx-fill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/fx")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let fx = "float4 effect(float2 uv, float2 size, float time) { return float4(uv, 0, 1); }";
+        std::fs::write(dir.join("ui/fx/a.slang"), fx).unwrap();
+        std::fs::write(dir.join("ui/fx/b.slang"), fx).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        bot.choose("цвет", "живой фон (шейдер)");
+        bot.settle();
+        assert!(read().contains(".background(shader(\"fx/"), "{}", read());
+        let now = if read().contains("fx/a.slang") {
+            "fx/a.slang"
+        } else {
+            "fx/b.slang"
+        };
+        let other = if now == "fx/a.slang" {
+            "fx/b.slang"
+        } else {
+            "fx/a.slang"
+        };
+        bot.choose(now, other);
+        bot.settle();
+        assert!(
+            read().contains(&format!(".background(shader(\"{other}\"))")),
+            "{}",
+            read()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -992,6 +992,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// СВ.6: повтор `for` и условие `if` вокруг блока — мышью: обернуть, поправить,
+    /// убрать.
+    #[test]
+    fn wraps_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-wrap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.click("+ Повтор…");
+        bot.settle();
+        assert!(
+            read().contains("    for item in 3 {\n        Text("),
+            "{}",
+            read()
+        );
+        let w = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.label == "Повтор вокруг блока")
+            .expect("поле повтора")
+            .clone();
+        assert_eq!(w.value, "item in 3");
+        bot.click_at(w.rect.center());
+        bot.type_text("item in 2");
+        assert!(read().contains("for item in 2 {"), "{}", read());
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        bot.click("Убрать повтор");
+        bot.settle();
+        assert!(!read().contains("for "), "{}", read());
+        bot.click("+ Если…");
+        bot.settle();
+        assert!(
+            read().contains("    if game.hero.hp < 2 {\n        Text("),
+            "{}",
+            read()
+        );
+        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.11б: экран интерфейса собран мышкой с нуля — новый файл, блоки из библиотеки
     /// щелчком и перетаскиванием, перенос, копия, правка текста, новый экран.
     #[test]
