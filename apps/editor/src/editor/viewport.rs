@@ -191,15 +191,7 @@ fn tool_button(
 }
 
 /// Кнопка с подписью и выпадающим списком шагов привязки.
-fn snap_button(
-    ui: &mut Ui,
-    id: &str,
-    on: &mut bool,
-    step: &mut f64,
-    steps: &[f64],
-    unit: &str,
-    hint: &str,
-) {
+fn snap_button(ui: &mut Ui, on: &mut bool, step: &mut f64, steps: &[f64], unit: &str, hint: &str) {
     let text = format!("{}{unit}", fmt_step(*step));
     let color = if *on { SELECT } else { MUTED };
     let resp = ui.add(
@@ -222,20 +214,18 @@ fn snap_button(
     let resp = resp.on_hover_text(format!(
         "{hint}\nЩелчок — включить или выключить, правая кнопка — шаг"
     ));
-    egui::Popup::context_menu(&resp)
-        .id(egui::Id::unique(("snap", id)))
-        .show(|ui| {
-            for s in steps {
-                if ui
-                    .selectable_label(*step == *s, format!("{}{unit}", fmt_step(*s)))
-                    .clicked()
-                {
-                    *step = *s;
-                    *on = true;
-                    ui.close();
-                }
+    super::menu::show(&resp, |m| {
+        m.custom(|ui| ui.label(egui::RichText::new("Шаг").small().color(MUTED)));
+        for s in steps {
+            if m.item("ruler", format!("{}{unit}", fmt_step(*s)))
+                .checked(*step == *s)
+                .clicked()
+            {
+                *step = *s;
+                *on = true;
             }
-        });
+        }
+    });
 }
 
 fn fmt_step(x: f64) -> String {
@@ -286,7 +276,6 @@ impl Viewport {
             let s = &mut self.snap;
             snap_button(
                 ui,
-                "grid",
                 &mut s.grid_on,
                 &mut s.grid,
                 &GRID_STEPS,
@@ -296,7 +285,6 @@ impl Viewport {
             ui.label(egui::RichText::new("угол").size(FONT_SMALL).color(MUTED));
             snap_button(
                 ui,
-                "angle",
                 &mut s.angle_on,
                 &mut s.angle,
                 &ANGLE_STEPS,
@@ -306,7 +294,6 @@ impl Viewport {
             ui.label(egui::RichText::new("размер").size(FONT_SMALL).color(MUTED));
             snap_button(
                 ui,
-                "scale",
                 &mut s.scale_on,
                 &mut s.scale,
                 &SCALE_STEPS,

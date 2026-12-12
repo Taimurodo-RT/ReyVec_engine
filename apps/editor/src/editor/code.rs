@@ -25,6 +25,7 @@ use super::luau_check;
 use super::luau_help;
 use super::luau_text::{self, Problem, Tok, Warning};
 use super::luau_tree::{self, Outline};
+use super::menu;
 use super::project_files as pf;
 use super::theme::*;
 
@@ -1561,6 +1562,7 @@ impl CodeEditor {
         let mut cursor_after = None;
         let mut popup_at = None;
         let mut dropped: Option<(Snippet, usize)> = None;
+        let mut text_resp = None;
         scroll.show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1583,6 +1585,7 @@ impl CodeEditor {
                     .show(ui);
                 edited = output.response.changed();
                 cursor_after = output.cursor_range;
+                text_resp = Some(output.response.clone());
                 // Слово из справочника отпустили над кодом: вставить там, где мышь (ЛК.5).
                 if output.response.dnd_hover_payload::<Snippet>().is_some()
                     && let Some(pos) = ui.ctx().pointer_interact_pos()
@@ -1690,6 +1693,37 @@ impl CodeEditor {
         if let Some((_, range)) = jump {
             self.select(ui.ctx(), id, range);
             ui.memory_mut(|m| m.request_focus(id));
+        }
+        // Меню правой кнопки по коду (КМ.5): правка текста, поиск, переход к строке.
+        if let Some(r) = &text_resp {
+            let mut want = None;
+            let picked = egui::TextEdit::load_state(ui.ctx(), id)
+                .and_then(|st| st.cursor.char_range())
+                .is_some_and(|r| !r.is_empty());
+            menu::show(r, |m| {
+                if let Some(cmd) = menu::text_items(m, picked, true) {
+                    menu::text_cmd(m.ui().ctx(), id, cmd);
+                }
+                m.separator();
+                if m.item("search", "Найти").key("Ctrl+F").clicked() {
+                    want = Some(0);
+                }
+                if m.item("replace", "Заменить").key("Ctrl+H").clicked() {
+                    want = Some(1);
+                }
+                if m.item("arrow-down-to-line", "Перейти к строке…")
+                    .key("Ctrl+G")
+                    .clicked()
+                {
+                    want = Some(2);
+                }
+            });
+            match want {
+                Some(0) => self.open_find(ui.ctx(), false),
+                Some(1) => self.open_find(ui.ctx(), true),
+                Some(2) => self.goto_input = Some(String::new()),
+                _ => {}
+            }
         }
         // Двойной щелчок в справочнике: у курсора (по прошлому кадру), иначе в конец.
         if let Some(s) = self.book_insert.take() {

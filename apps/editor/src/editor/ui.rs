@@ -28,6 +28,7 @@ use super::layout::{
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::logic_ui::pages::{self, Page};
+use super::menu::{self, Menu};
 use super::model_params;
 use super::outline::{self, Kind};
 use super::overlay::{self, Overlay, ViewMode};
@@ -583,6 +584,10 @@ impl EditorUi {
             match r {
                 Request::Log(c, t) => logs.push((c, t)),
                 Request::Reveal(path) => super::open_in_system(&path, true),
+                Request::ShowInAssets(path) => {
+                    self.open_workspace(ASSETS_WORKSPACE);
+                    self.explorer.show_file(&path);
+                }
                 Request::Go(link) => {
                     if let Some(e) = self.open_link(&link) {
                         logs.push((BAD, e));
@@ -2283,6 +2288,7 @@ impl EditorUi {
         let mut dock = std::mem::replace(&mut self.docks[w], egui_dock::DockState::new(Vec::new()));
         docks::tidy(&mut dock);
         let active = docks::active(&dock);
+        let folded = docks::folded_tabs(&dock);
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let style = docks::style(ui.style());
             let mut panes = docks::Panes {
@@ -2291,10 +2297,13 @@ impl EditorUi {
                 info,
                 active,
                 clicked: None,
+                folded,
+                menu: None,
             };
             egui_dock::DockArea::new(&mut dock)
                 .id(Id::unique(("editor-dock", ws.name)))
                 .style(style)
+                .tab_context_menus(false)
                 .show_close_buttons(false)
                 .show_leaf_close_all_buttons(false)
                 .show_leaf_collapse_buttons(false)
@@ -2302,6 +2311,9 @@ impl EditorUi {
                 .show_inside(ui, &mut panes);
             if let Some((tab, was_active)) = panes.clicked {
                 docks::clicked(&mut dock, tab, was_active);
+            }
+            if let Some((tab, cmd)) = panes.menu {
+                docks::apply(&mut dock, ws, hide_right, tab, cmd);
             }
             if docks::fit_new(&mut dock) {
                 ui.ctx().request_repaint();
@@ -3351,6 +3363,20 @@ mod tests {
         assert_eq!(ui.take_actions(), vec![Action::OpenShape(model)]);
     }
 
+    /// КМ.3: общий пункт меню «Показать в «Ассетах»» из любой вкладки открывает «Ассеты»
+    /// с выбранным файлом.
+    #[test]
+    fn show_in_assets_selects_the_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        ui.open_workspace(LOGIC_WORKSPACE);
+        let script = root.join("scenes/scripts/coin.luau");
+        ui.handle_requests_for_test(vec![Request::ShowInAssets(script.clone())]);
+        assert_eq!(ui.workspace_name(), ASSETS_WORKSPACE);
+        assert_eq!(ui.explorer.selected, vec![script.clone()]);
+        assert_eq!(ui.explorer.dir(), script.parent().unwrap());
+    }
+
     /// ЛК.1: у «Логики» три страницы; «Поведения» и «Журнал игры» — без сцены, «Играть»
     /// возвращает на «Уровень».
     #[test]
@@ -3689,6 +3715,90 @@ mod tests {
             ui.viewport().unwrap().height() < tall - 100.0,
             "сцена стала ниже"
         );
+    }
+
+    /// КМ.5: правая кнопка по вкладке панели — наше меню по-русски («Свернуть область»,
+    /// «Вернуть раскладку»), без английского «Hide tab bar» из `egui_dock`.
+    #[test]
+    fn panel_tab_menu_folds_the_bottom_area() {
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let info = info(Some(&file), PlayState::Edit);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let w = ui.workspace;
+        let press = |at: Pos2, button, pressed| egui::Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let at = tab_center(&ctx, &mut ui, &info, "Консоль");
+        frame(&ctx, &mut ui, &info, vec![egui::Event::PointerMoved(at)]);
+        frame(
+            &ctx,
+            &mut ui,
+            &info,
+            vec![press(at, egui::PointerButton::Secondary, true)],
+        );
+        frame(
+            &ctx,
+            &mut ui,
+            &info,
+            vec![press(at, egui::PointerButton::Secondary, false)],
+        );
+        let seen = labels(&ctx, &mut ui, &info);
+        assert!(
+            !seen.iter().any(|l| l == "Hide tab bar" || l == "Eject"),
+            "{seen:?}"
+        );
+        assert!(seen.iter().any(|l| l == "Вернуть раскладку"), "{seen:?}");
+        let fold = if docks::folded(&ui.docks[w], Tab::Console) {
+            "Развернуть область"
+        } else {
+            "Свернуть область"
+        };
+        let was = docks::folded(&ui.docks[w], Tab::Console);
+        let item = tab_center_role(&ctx, &mut ui, &info, fold);
+        frame(&ctx, &mut ui, &info, vec![egui::Event::PointerMoved(item)]);
+        frame(
+            &ctx,
+            &mut ui,
+            &info,
+            vec![press(item, egui::PointerButton::Primary, true)],
+        );
+        frame(
+            &ctx,
+            &mut ui,
+            &info,
+            vec![press(item, egui::PointerButton::Primary, false)],
+        );
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert_ne!(docks::folded(&ui.docks[w], Tab::Console), was);
+    }
+
+    /// Середина виджета-кнопки с подписью `label` (по дереву accesskit).
+    fn tab_center_role(
+        ctx: &egui::Context,
+        ui_state: &mut EditorUi,
+        info: &Info,
+        label: &str,
+    ) -> Pos2 {
+        ctx.enable_accesskit();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| ui_state.draw(ui, info));
+        out.textures_delta.clear();
+        let update = out.platform_output.accesskit_update.unwrap();
+        let b = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("нет «{label}»"));
+        pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
     }
 
     /// Вкладку тащат мышью в другую область: «Консоль» снизу — в строку вкладок слева.

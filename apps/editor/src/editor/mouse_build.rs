@@ -209,6 +209,15 @@ impl Bot {
             .collect()
     }
 
+    /// Все виджеты, надпись которых начинается с `text` (пункты меню: «Вставить Ctrl+V»).
+    pub fn all_starting(&self, text: &str) -> Vec<Widget> {
+        self.widgets
+            .iter()
+            .filter(|w| w.label.starts_with(text))
+            .cloned()
+            .collect()
+    }
+
     /// Единственный (или первый сверху) виджет с надписью `text`.
     pub fn find(&self, text: &str) -> Widget {
         let mut all = self.all(text);
@@ -276,6 +285,11 @@ impl Bot {
     /// Щелчок правой кнопкой по виджету с надписью `text` (открывает его меню).
     pub fn right_click(&mut self, text: &str) {
         let at = self.find(text).rect.center();
+        self.right_click_at(at);
+    }
+
+    /// Щелчок правой кнопкой в точке `at`.
+    pub fn right_click_at(&mut self, at: Pos2) {
         self.frame(vec![Event::PointerMoved(at)]);
         for pressed in [true, false] {
             self.frame(vec![Event::PointerButton {
@@ -542,6 +556,30 @@ mod tests {
         } else {
             format!("{}({})", el.type_name, kids.join(" "))
         }
+    }
+
+    /// КМ.2: правый щелчок по пустому месту сцены снимает выбор и показывает меню сцены,
+    /// а не меню предмета, выбранного раньше.
+    #[test]
+    fn right_click_on_empty_scene_shows_scene_menu_not_old_selection() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/one.rscene");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [(name: \"ящик\")])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.ui.select(Some(vec![0]));
+        bot.settle();
+        let at = bot.ui.viewport().expect("окно сцены").center();
+        bot.right_click_at(at);
+        assert!(bot.ui.selection().is_empty(), "выбор снят");
+        assert!(
+            bot.all_starting("Дублировать").is_empty(),
+            "меню прошлого предмета"
+        );
+        assert!(!bot.all_starting("Вставить").is_empty(), "меню сцены");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// К.1б: файл уровня поменяли в другом месте при своих правках — над сценой плашка,
@@ -2056,6 +2094,76 @@ mod tests {
             .map(|n| (n.at.0 as i32, n.at.1 as i32))
             .collect();
         assert!(places.len() > 3, "{places:?}");
+    }
+
+    /// КМ.4: в списке «Поведения» меню файла открывается правым щелчком по значку
+    /// строки, а не только по имени.
+    #[test]
+    fn logic_file_row_menu_opens_on_the_icon() {
+        let dir = root().join("scenes");
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.click("Поведения");
+        bot.settle();
+        let name = bot
+            .widgets
+            .iter()
+            .find(|w| w.label.starts_with("coin"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "нет строки coin: {:?}",
+                    bot.widgets.iter().map(|w| &w.label).collect::<Vec<_>>()
+                )
+            })
+            .rect;
+        // Значок — слева от имени.
+        bot.right_click_at(pos2(name.left() - 10.0, name.center().y));
+        assert!(
+            !bot.all_starting("Открыть в новой вкладке").is_empty(),
+            "меню по значку строки"
+        );
+        assert!(!bot.all_starting("Удалить…").is_empty());
+    }
+
+    /// КМ.5: правая кнопка по строке листа «Данных» — меню строки; «Копия строки ниже»
+    /// добавляет строку, «Удалить строку» есть в том же меню.
+    #[test]
+    fn data_sheet_row_has_a_menu() {
+        let dir = std::env::temp_dir().join(format!("reyvec-data-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        for (rel, text) in reyvec_data::EXAMPLE {
+            let p = dir.join("data").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.ui.open_workspace(super::super::layout::DATA_WORKSPACE);
+        bot.settle();
+        bot.ui
+            .handle_requests_for_test(vec![super::super::tool::Request::Go(
+                super::super::link::Link::file(dir.join("data/eda.rtable")),
+            )]);
+        bot.settle();
+        let rows = |bot: &Bot| bot.all("hleb").len() + bot.all("hleb_2").len();
+        let before = rows(&bot);
+        let cell = bot.find("hleb").rect;
+        // Пункт меню назван точно, без подсказки клавиш (у значков строки — «(Ctrl+D)»).
+        let items = |bot: &Bot| bot.all("Копия строки ниже").len();
+        assert_eq!(items(&bot), 0);
+        bot.right_click_at(cell.center());
+        assert_eq!(items(&bot), 1, "меню строки открыто");
+        assert!(!bot.all("Удалить строку").is_empty());
+        bot.click("Копия строки ниже");
+        bot.settle();
+        assert!(rows(&bot) > before, "копия строки добавлена");
+        assert_eq!(items(&bot), 0, "меню закрыто");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Выход на уровень (Пр.2): деталь «Выход на уровень» ставится мышью, уровень и

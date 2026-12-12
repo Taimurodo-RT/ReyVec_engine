@@ -26,6 +26,7 @@ use reyvec_data::{Data, Kind, Problem, Row, StoryKind, Table, Value, valid_id, w
 
 use super::history::Steps;
 use super::link::{At, Link};
+use super::menu;
 use super::theme::*;
 
 /// Образец новой таблицы (Д.11): «+ таблица» → «Еда», «Оружие»… Виды блоков (Бл.2)
@@ -1219,10 +1220,17 @@ impl DataUi {
                         if r.clicked() {
                             open = Some(id.clone());
                         }
-                        r.context_menu(|ui| {
-                            if ui.button(RichText::new("Удалить…").color(BAD)).clicked() {
+                        let file = self.dir.as_ref().map(|d| d.join(self.data.file(&id)));
+                        menu::show(&r, |m| {
+                            if m.item("table", "Открыть").clicked() {
+                                open = Some(id.clone());
+                            }
+                            if let Some(file) = &file {
+                                menu::file_items(m, file, &mut self.out, false);
+                            }
+                            m.separator();
+                            if m.item("trash", "Удалить…").danger().clicked() {
                                 delete = Some(id.clone());
-                                ui.close();
                             }
                         });
                     }

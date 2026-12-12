@@ -1,6 +1,7 @@
 //! Дерево блоков экрана со значками вида, глазом и замком.
 
 use super::*;
+use crate::editor::menu;
 
 /// Выбор и свёрнутые ветки дерева.
 pub(super) struct TreeView<'a> {
@@ -241,37 +242,33 @@ pub(super) fn tree(
         *view.selected = Some(path.clone());
         *view.flash = Some(Instant::now() + FLASH);
     }
-    if r.secondary_clicked() {
+    if menu::right_clicked(&r) {
         *view.selected = Some(path.clone());
     }
     let in_button = inside_button(s, path);
-    r.context_menu(|ui| {
-        if ui
-            .button("Фокус")
-            .on_hover_text("Крупно посередине окна (или двойной щелчок)")
+    menu::show(&r, |m| {
+        if m.item("scan-search", "Фокус")
+            .hint("Крупно посередине окна (или двойной щелчок)")
             .clicked()
         {
             *view.selected = Some(path.clone());
             *view.flash = Some(Instant::now() + FLASH);
-            ui.close();
         }
-        if ui
-            .button("Переименовать")
-            .on_hover_text(
-                "Имя блока (.id): по нему игра узнаёт, какую кнопку нажали. Клавиша — F2",
-            )
+        if m.item("pencil", "Переименовать")
+            .key("F2")
+            .hint("Имя блока (.id): по нему игра узнаёт, какую кнопку нажали")
             .clicked()
         {
             *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
-            ui.close();
         }
-        if ui
-            .add_enabled(!in_button, egui::Button::new("Удалить"))
-            .on_disabled_hover_text("Надпись кнопки убирается вместе с кнопкой")
+        m.separator();
+        if m.item("trash", "Удалить")
+            .enabled(!in_button)
+            .danger()
+            .hint("Надпись кнопки убирается вместе с кнопкой")
             .clicked()
         {
             view.ops.push(Op::Remove(path.clone()));
-            ui.close();
         }
     });
     if !in_button {

@@ -15,6 +15,7 @@ use egui::{Align2, FontId, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui, ve
 use reyvec_story::Node;
 use serde::{Deserialize, Serialize};
 
+use super::super::menu;
 use super::super::theme::*;
 use super::folders::sub_of;
 use super::{Folder, Item, StoryUi, Wide, file_of, muted, parse_hex, portrait, title_or_id};
@@ -337,16 +338,18 @@ impl StoryUi {
                 if r.drag_started() {
                     egui::DragAndDrop::set_payload(ui.ctx(), Dragged(id.clone()));
                 }
-                r.context_menu(|ui| {
-                    if ui
-                        .button("Сыграть отсюда")
-                        .on_hover_text("Сцены, что стоят раньше, сыграются сами; эта — с начала")
+                if menu::right_clicked(&r) {
+                    self.board_sel = Some(id.clone());
+                }
+                menu::show(&r, |m| {
+                    if m.item("square-pen", "Открыть").clicked() {
+                        act = Some(CardAct::Open(id.clone()));
+                    }
+                    if m.item("play", "Сыграть отсюда")
+                        .hint("Сцены, что стоят раньше, сыграются сами; эта — с начала")
                         .clicked()
                     {
                         act = Some(CardAct::Play(id.clone()));
-                    }
-                    if ui.button("Открыть").clicked() {
-                        act = Some(CardAct::Open(id.clone()));
                     }
                 });
                 if r.double_clicked() {

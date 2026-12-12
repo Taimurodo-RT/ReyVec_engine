@@ -289,6 +289,50 @@ pub(crate) struct Panes<'a, 'i> {
     pub active: Vec<Pane>,
     /// По какой вкладке щёлкнули в этом кадре и была ли она открыта.
     pub clicked: Option<(Pane, bool)>,
+    /// Вкладки свёрнутых областей (для пункта «Развернуть область»).
+    pub folded: Vec<Pane>,
+    /// Что выбрали в меню вкладки (КМ.5).
+    pub menu: Option<(Pane, PaneCmd)>,
+}
+
+/// Пункт меню правой кнопки по вкладке панели (КМ.5; своё меню `egui_dock` выключено —
+/// в нём были английские «Hide tab bar» и «Eject»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaneCmd {
+    /// Свернуть (`true`) или развернуть нижнюю область.
+    Fold(bool),
+    /// Раскладка панелей как при первом запуске.
+    Reset,
+}
+
+/// Выполнить пункт меню вкладки `tab`.
+pub(crate) fn apply(
+    dock: &mut DockState<Pane>,
+    ws: &Workspace,
+    no_right: bool,
+    tab: Pane,
+    cmd: PaneCmd,
+) {
+    match cmd {
+        PaneCmd::Fold(f) => {
+            if let Some(path) = dock.find_tab(&tab)
+                && let Some(tree) = dock
+                    .get_surface_mut(path.surface)
+                    .and_then(|s| s.node_tree_mut())
+            {
+                fold(tree, path.node, f);
+            }
+        }
+        PaneCmd::Reset => *dock = initial(ws, false, no_right),
+    }
+}
+
+/// Вкладки свёрнутых областей.
+pub(crate) fn folded_tabs(dock: &DockState<Pane>) -> Vec<Pane> {
+    dock.iter_leaves()
+        .filter(|(_, leaf)| leaf.collapsed)
+        .flat_map(|(_, leaf)| leaf.tabs.iter().copied())
+        .collect()
 }
 
 impl TabViewer for Panes<'_, '_> {
@@ -326,6 +370,34 @@ impl TabViewer for Panes<'_, '_> {
     fn on_tab_button(&mut self, tab: &mut Pane, response: &egui::Response) {
         if response.clicked() {
             self.clicked = Some((*tab, self.active.contains(tab)));
+        }
+        let pane = *tab;
+        let lower = matches!(pane, Pane::Tab(t) if self.ws.bottom.contains(&t));
+        let folded = self.folded.contains(&pane);
+        let mut pick = None;
+        super::super::menu::show(response, |m| {
+            if lower {
+                let (icon, text) = if folded {
+                    ("chevron-up", "Развернуть область")
+                } else {
+                    ("chevron-down", "Свернуть область")
+                };
+                if m.item(icon, text)
+                    .hint("Или щелчок по открытой вкладке внизу")
+                    .clicked()
+                {
+                    pick = Some(PaneCmd::Fold(!folded));
+                }
+            }
+            if m.item("layout-panel-left", "Вернуть раскладку")
+                .hint("Панели этого пространства — как при первом запуске")
+                .clicked()
+            {
+                pick = Some(PaneCmd::Reset);
+            }
+        });
+        if let Some(cmd) = pick {
+            self.menu = Some((pane, cmd));
         }
         if let Pane::Tab(t) = tab {
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, true, t.label()));
