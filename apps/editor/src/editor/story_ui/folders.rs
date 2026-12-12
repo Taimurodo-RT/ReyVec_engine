@@ -16,6 +16,7 @@ use egui::{Color32, FontId, Pos2, RichText, Sense, Stroke, Ui, vec2};
 
 use super::super::theme::*;
 use super::{Folder, Glyph, Item, StoryOut, StoryUi, file_of, muted, paint_glyph, snippet_row};
+use crate::editor::menu;
 use crate::editor::story_refs::Hit;
 
 /// Папка раздела на диске.
@@ -347,7 +348,7 @@ impl StoryUi {
     }
 
     fn subfolder_menu(&mut self, r: &egui::Response, f: Folder, sub: &str, empty: bool) {
-        r.context_menu(|ui| {
+        menu::show(r, |m| {
             let what = match f {
                 Folder::Pages => "Создать заметку здесь",
                 Folder::Characters => "Создать персонажа здесь",
@@ -356,16 +357,15 @@ impl StoryUi {
                 Folder::Locations => "Создать место здесь",
                 Folder::Lang => "",
             };
-            if !what.is_empty() && ui.button(what).clicked() {
+            if !what.is_empty() && m.item("plus", what).clicked() {
                 self.create(f);
                 if let Some(item) = self.current()
                     && folder_of(&item) == Some(f)
                 {
                     self.move_item(&item, sub);
                 }
-                ui.close();
             }
-            if ui.button("Новая папка внутри…").clicked() {
+            if m.item("folder-plus", "Новая папка внутри…").clicked() {
                 self.folder_ask = Some(FolderAsk {
                     f,
                     parent: sub.into(),
@@ -373,9 +373,9 @@ impl StoryUi {
                     name: String::new(),
                     error: String::new(),
                 });
-                ui.close();
             }
-            if ui.button("Переименовать папку…").clicked() {
+            m.separator();
+            if m.item("pencil", "Переименовать папку…").clicked() {
                 self.folder_ask = Some(FolderAsk {
                     f,
                     parent: sub.rsplit_once('/').map_or("", |(p, _)| p).into(),
@@ -383,14 +383,14 @@ impl StoryUi {
                     name: sub.rsplit('/').next().unwrap_or(sub).into(),
                     error: String::new(),
                 });
-                ui.close();
             }
-            let del = ui
-                .add_enabled(empty, egui::Button::new("Удалить пустую папку"))
-                .on_disabled_hover_text("В папке что-то лежит: сначала переложите заметки");
-            if del.clicked() {
+            if m.item("trash", "Удалить пустую папку")
+                .enabled(empty)
+                .danger()
+                .hint("В папке что-то лежит: сначала переложите заметки")
+                .clicked()
+            {
                 self.remove_folder(f, sub);
-                ui.close();
             }
         });
     }

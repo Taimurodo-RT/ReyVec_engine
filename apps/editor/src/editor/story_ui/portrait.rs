@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use egui::{Align2, Color32, FontId, Rect, Stroke, TextureId, Ui, vec2};
 use reyvec_story::portraits::{self, Mood};
 
+use super::super::menu;
 use super::super::theme::*;
 use super::character::mix;
 
@@ -251,15 +252,20 @@ pub(super) fn card(
                     *usual = Some(m.name.clone());
                     changed = true;
                 }
-                r.context_menu(|ui| {
-                    if ui.button("Сделать обычной").clicked() {
+                menu::show(&r, |menu| {
+                    if menu
+                        .item("circle-check", "Сделать обычной")
+                        .enabled(usual.as_deref() != Some(m.name.as_str()))
+                        .clicked()
+                    {
                         *usual = Some(m.name.clone());
                         changed = true;
-                        ui.close();
                     }
-                    if ui.button("Показать в проводнике").clicked() {
+                    if menu
+                        .item("folder-search", "Показать в проводнике Windows")
+                        .clicked()
+                    {
                         out.reveal = Some(m.file.clone());
-                        ui.close();
                     }
                 });
             }

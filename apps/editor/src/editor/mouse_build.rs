@@ -2096,6 +2096,37 @@ mod tests {
         assert!(places.len() > 3, "{places:?}");
     }
 
+    /// КМ.4: в списке «Поведения» меню файла открывается правым щелчком по значку
+    /// строки, а не только по имени.
+    #[test]
+    fn logic_file_row_menu_opens_on_the_icon() {
+        let dir = root().join("scenes");
+        let scene = dir.join("logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.click("Поведения");
+        bot.settle();
+        let name = bot
+            .widgets
+            .iter()
+            .find(|w| w.label.starts_with("coin"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "нет строки coin: {:?}",
+                    bot.widgets.iter().map(|w| &w.label).collect::<Vec<_>>()
+                )
+            })
+            .rect;
+        // Значок — слева от имени.
+        bot.right_click_at(pos2(name.left() - 10.0, name.center().y));
+        assert!(
+            !bot.all_starting("Открыть в новой вкладке").is_empty(),
+            "меню по значку строки"
+        );
+        assert!(!bot.all_starting("Удалить…").is_empty());
+    }
+
     /// Выход на уровень (Пр.2): деталь «Выход на уровень» ставится мышью, уровень и
     /// точка выбираются списками, провод к выходу сам становится «перейти».
     #[test]

@@ -261,8 +261,7 @@ impl StoryUi {
 
     /// Меню правой кнопки по разделу: создать элемент этого раздела.
     pub(super) fn folder_menu(&mut self, r: &egui::Response, f: Folder) {
-        r.context_menu(|ui| {
-            ui.set_min_width(200.0);
+        menu::show(r, |m| {
             match f {
                 Folder::Characters | Folder::Dialogs | Folder::Quests | Folder::Locations => {
                     let name = match f {
@@ -271,39 +270,39 @@ impl StoryUi {
                         Folder::Locations => "Создать место",
                         _ => "Создать задание",
                     };
-                    if ui.button(name).clicked() {
+                    if m.item("plus", name).clicked() {
                         self.tree_todo.push(TreeAction::Create(f));
-                        ui.close();
                     }
                 }
                 Folder::Pages => {
-                    if ui.button("Создать заметку").clicked() {
+                    if m.item("plus", "Создать заметку").clicked() {
                         self.tree_todo.push(TreeAction::Create(f));
-                        ui.close();
                     }
                 }
                 Folder::Lang => {
-                    ui.menu_button("Создать язык перевода", |ui| {
-                        let free: Vec<&str> = lang::LANGS
-                            .iter()
-                            .copied()
-                            .filter(|l| !self.story.lang.contains_key(*l))
-                            .collect();
-                        if free.is_empty() {
-                            muted(ui, "Все языки из списка уже есть");
-                        }
-                        for l in free {
-                            if ui.button(lang_name(l)).clicked() {
-                                self.tree_todo.push(TreeAction::AddLang(l.to_string()));
-                                ui.close();
+                    let free: Vec<&str> = lang::LANGS
+                        .iter()
+                        .copied()
+                        .filter(|l| !self.story.lang.contains_key(*l))
+                        .collect();
+                    m.sub(
+                        "languages",
+                        "Создать язык перевода",
+                        |m| {
+                            if free.is_empty() {
+                                m.custom(|ui| muted(ui, "Все языки из списка уже есть"));
                             }
-                        }
-                    });
+                            for l in free {
+                                if m.item("languages", lang_name(l)).clicked() {
+                                    self.tree_todo.push(TreeAction::AddLang(l.to_string()));
+                                }
+                            }
+                        },
+                    );
                 }
             }
-            if f != Folder::Lang && ui.button("Новая папка…").clicked() {
+            if f != Folder::Lang && m.item("folder-plus", "Новая папка…").clicked() {
                 self.ask_new_folder(f);
-                ui.close();
             }
         });
     }

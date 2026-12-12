@@ -79,6 +79,23 @@ pub(crate) fn file_items(m: &mut Menu<'_>, file: &Path, out: &mut Vec<Request>, 
     }
 }
 
+/// Открыто ли сейчас меню у ответа `r` (строку можно подсвечивать, пока оно открыто).
+pub(crate) fn is_open(r: &Response) -> bool {
+    r.context_menu_opened()
+}
+
+/// Пункт меню того же вида, что у [`Menu::item`], прямо в `ui` — для меню, которые
+/// открывает чужой код (холст узлов `egui-snarl`): закрывать меню после щелчка там
+/// должен сам вызывающий.
+pub(crate) fn raw_item(ui: &mut Ui, icon: &str, text: &str) -> Response {
+    let label = RichText::new(text).color(TEXT);
+    let button = match icons::image(ui.ctx(), icon, TEXT_DIM) {
+        Some(img) => egui::Button::image_and_text(img, label),
+        None => egui::Button::new(label),
+    };
+    ui.add(button)
+}
+
 /// Открытое меню: пункты добавляются по одному.
 pub(crate) struct Menu<'u> {
     ui: &'u mut Ui,
@@ -109,6 +126,7 @@ impl<'u> Menu<'u> {
             hint: None,
             enabled: true,
             danger: false,
+            checked: false,
         }
     }
 
@@ -138,6 +156,11 @@ impl<'u> Menu<'u> {
         f(self.ui)
     }
 
+    /// `Ui` меню — для данных egui (`ui.data_mut`) после щелчка по пункту.
+    pub(crate) fn ui(&self) -> &Ui {
+        self.ui
+    }
+
     /// Закрыть меню (после своего виджета).
     pub(crate) fn close(&mut self) {
         self.ui.close();
@@ -161,6 +184,7 @@ pub(crate) struct Entry<'m, 'u> {
     hint: Option<String>,
     enabled: bool,
     danger: bool,
+    checked: bool,
 }
 
 impl Entry<'_, '_> {
@@ -188,6 +212,12 @@ impl Entry<'_, '_> {
         self
     }
 
+    /// Пункт-выбор из нескольких (шаг сетки): галочка справа у выбранного.
+    pub(crate) fn checked(mut self, on: bool) -> Self {
+        self.checked = on;
+        self
+    }
+
     /// Нарисовать пункт; `true` — по нему щёлкнули (меню уже закрыто).
     pub(crate) fn clicked(self) -> bool {
         let Entry {
@@ -198,6 +228,7 @@ impl Entry<'_, '_> {
             hint,
             enabled,
             danger,
+            checked,
         } = self;
         menu.before_item();
         let ui = &mut *menu.ui;
@@ -206,6 +237,11 @@ impl Entry<'_, '_> {
         let mut button = match icons::image(ui.ctx(), icon, ic) {
             Some(img) => egui::Button::image_and_text(img, label),
             None => egui::Button::new(label),
+        };
+        let key = match (checked, key) {
+            (true, Some(k)) => Some(format!("✓  {k}")),
+            (true, None) => Some("✓".to_owned()),
+            (false, k) => k,
         };
         if let Some(k) = key {
             button = button.shortcut_text(RichText::new(k).color(MUTED));

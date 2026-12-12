@@ -217,10 +217,15 @@ fn list_page(
                 if resp.clicked() && alive {
                     *open = Some(r.path.clone());
                 }
-                resp.context_menu(|ui| {
-                    if ui.button("Убрать из списка").clicked() {
+                super::super::menu::show(&resp, |m| {
+                    if m.item("folder-open", "Открыть").enabled(alive).clicked() {
+                        *open = Some(r.path.clone());
+                    }
+                    if m.item("x", "Убрать из списка")
+                        .hint("Сам проект на диске останется")
+                        .clicked()
+                    {
                         forget = Some(r.path.clone());
-                        ui.close();
                     }
                 });
             }

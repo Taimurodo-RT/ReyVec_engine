@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use egui::{Id, RichText, Ui};
 
 use super::super::luau_tree;
+use super::super::menu;
 use super::super::theme::*;
 use super::super::ui::Action;
 
@@ -483,6 +484,8 @@ fn file_row(ui: &mut Ui, e: &Entry, cx: &mut Cx<'_>, full: bool) {
         Some(n) => format!("×{n}"),
         None => String::new(),
     };
+    // Подсветка наведения под строкой: место под неё берётся до рисования строки.
+    let hover_bg = ui.painter().add(egui::Shape::Noop);
     let r = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP_S;
@@ -494,7 +497,7 @@ fn file_row(ui: &mut Ui, e: &Entry, cx: &mut Cx<'_>, full: bool) {
             };
             super::super::icons::paint(ui.painter(), icon_at.center(), icon, color);
             let name = if full { e.rel.as_str() } else { e.name() };
-            let r = ui.selectable_label(
+            let _ = ui.selectable_label(
                 on,
                 RichText::new(name).color(if on { ACCENT } else { TEXT }),
             );
@@ -510,31 +513,45 @@ fn file_row(ui: &mut Ui, e: &Entry, cx: &mut Cx<'_>, full: bool) {
                 ui.label(RichText::new(uses).small().color(MUTED))
                     .on_hover_text("Сколько файлов (уровней, экранов, скриптов) его используют")
             });
-            r
         })
-        .inner;
+        .response;
+    // Щелчки и меню ловит вся строка, а не только имя (КМ.4): правый щелчок по значку,
+    // подписи «экран» или пустому месту строки тоже открывает меню.
+    let r = ui.interact(
+        r.rect,
+        Id::unique(("logic-file-row", &e.path)),
+        egui::Sense::click(),
+    );
+    if r.hovered() || menu::is_open(&r) {
+        ui.painter().set(
+            hover_bg,
+            egui::Shape::rect_filled(r.rect.expand(1.0), RADIUS_S, HOVER),
+        );
+    }
     let hint = format!("{}\n{}\nПравый щелчок — меню файла", e.rel, e.group.title());
     let r = r.on_hover_text(hint);
     if r.clicked() {
         cx.actions.push(Action::OpenScriptHere(e.path.clone()));
     }
-    r.context_menu(|ui| {
-        if ui.button("Открыть в новой вкладке").clicked() {
+    menu::show(&r, |m| {
+        if m.item("square-plus", "Открыть в новой вкладке").clicked() {
             cx.actions.push(Action::OpenScript(e.path.clone()));
-            ui.close();
         }
-        if ui.button("Переименовать…").clicked() {
-            set_ask(ui, Some(Ask::Rename(e.path.clone(), e.name().to_owned())));
-            ui.close();
+        if m.item("pencil", "Переименовать…").clicked() {
+            set_ask(
+                m.ui(),
+                Some(Ask::Rename(e.path.clone(), e.name().to_owned())),
+            );
         }
-        if ui.button("Показать в проводнике").clicked() {
+        m.separator();
+        if m.item("folder-search", "Показать в проводнике Windows")
+            .clicked()
+        {
             cx.actions.push(Action::ShowInFolder(e.path.clone()));
-            ui.close();
         }
-        ui.separator();
-        if ui.button(RichText::new("Удалить…").color(BAD)).clicked() {
-            set_ask(ui, Some(Ask::Delete(e.path.clone())));
-            ui.close();
+        m.separator();
+        if m.item("trash", "Удалить…").danger().clicked() {
+            set_ask(m.ui(), Some(Ask::Delete(e.path.clone())));
         }
     });
 }
