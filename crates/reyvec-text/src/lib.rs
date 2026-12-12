@@ -217,6 +217,8 @@ pub struct TextLibrary {
     fallbacks: Vec<String>,
     /// Сколько файлов запасных шрифтов добавлено.
     fallback_files: usize,
+    /// Сколько файлов шрифтов добавлено всего (со встроенными и запасными).
+    font_files: usize,
     /// Блоки, убранные последним [`Self::clear_blocks`], по тексту: такой же блок в
     /// следующей сборке берётся готовым, без новой раскладки.
     kept: HashMap<String, Vec<(TextBlock, LaidOutText)>>,
@@ -240,6 +242,7 @@ impl Clone for TextLibrary {
             revision: self.revision,
             fallbacks: self.fallbacks.clone(),
             fallback_files: self.fallback_files,
+            font_files: self.font_files,
             kept: self.kept.clone(),
         }
     }
@@ -256,6 +259,7 @@ impl TextLibrary {
             revision: 0,
             fallbacks: Vec::new(),
             fallback_files: 0,
+            font_files: 0,
             kept: HashMap::new(),
         };
         // Байты встроенных шрифтов общие на все библиотеки: экран интерфейса делает
@@ -284,6 +288,7 @@ impl TextLibrary {
             revision: 0,
             fallbacks: Vec::new(),
             fallback_files: 0,
+            font_files: 0,
             kept: HashMap::new(),
         }
     }
@@ -312,6 +317,7 @@ impl TextLibrary {
         if names.is_empty() {
             return Err(TextError::BadFont);
         }
+        self.font_files += 1;
         Ok(names)
     }
 
@@ -399,6 +405,11 @@ impl TextLibrary {
         self.revision += 1;
     }
 
+    /// Сколько файлов шрифтов добавлено всего: встроенные, свои и запасные.
+    pub fn font_count(&self) -> usize {
+        self.font_files
+    }
+
     /// Сколько файлов запасных шрифтов добавлено (И.10б).
     pub fn fallback_count(&self) -> usize {
         self.fallback_files
@@ -421,8 +432,10 @@ impl TextLibrary {
             .layouts
             .ranged_builder(&mut self.fonts, &block.text, 1.0, false);
         builder.push_default(StyleProperty::FontSize(LAYOUT_SIZE));
-        // Шрифт блока, за ним запасные (И.10б): буква берётся из первого, где она есть.
+        // Шрифт блока, за ним встроенный Inter (у своего шрифта игры может не быть,
+        // например, кириллицы) и запасные (И.10б): буква берётся из первого, где она есть.
         let stack: Vec<FontFamilyName<'_>> = std::iter::once(family)
+            .chain((family != DEFAULT_FAMILY).then_some(DEFAULT_FAMILY))
             .chain(
                 self.fallbacks
                     .iter()

@@ -284,6 +284,8 @@ pub struct TextSpec {
     /// Толщина букв, 100–900 (`.weight(bold)`), и выравнивание строк (`.text_align`).
     pub weight: u16,
     pub align: TextAlign,
+    /// Свой шрифт (`.font(32, "Pixel")`, ТК.1); `None` — встроенный.
+    pub family: Option<crate::fonts::FontName>,
 }
 
 pub use reyvec_text::Align as TextAlign;
@@ -314,6 +316,7 @@ pub struct Ink {
     pub color: Color,
     pub weight: u16,
     pub align: TextAlign,
+    pub family: Option<crate::fonts::FontName>,
 }
 
 impl Ink {
@@ -324,6 +327,7 @@ impl Ink {
             color,
             weight: reyvec_text::NORMAL_WEIGHT,
             align: TextAlign::Left,
+            family: None,
         }
     }
 }
@@ -382,6 +386,7 @@ impl Element {
             color: self.color,
             weight: self.weight,
             align: self.text_align,
+            family: self.family,
         }
     }
 }
@@ -398,6 +403,8 @@ pub struct Element {
     /// Толщина и выравнивание букв этого элемента и (по наследству) его детей.
     pub weight: u16,
     pub text_align: TextAlign,
+    /// Свой шрифт этого элемента и (по наследству) его детей (ТК.1).
+    pub family: Option<crate::fonts::FontName>,
     pub children: Vec<Element>,
     pub pos: Pos,
     /// Вид блока, как написан в файле (`Rect`, `Button`), и классы.
@@ -1549,11 +1556,25 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             .ok_or_else(|| meaning(m.args[0].pos, help))?;
         }
         // У контейнера — для текстов внутри него (наследование, как в CSS).
-        "font" | "color" => {
+        "font" => {
+            // `.font(32)`, `.font("Pixel")` или `.font(32, "Pixel")` (ТК.1).
+            count(1..=2)?;
+            let help = ".font(размер), .font(\"шрифт\") или .font(размер, \"шрифт\"): шрифт — Inter или файл из ui/fonts без окончания";
+            for a in &m.args {
+                match &a.value {
+                    Value::Text(t) if !t.trim().is_empty() => {
+                        el.family = Some(crate::fonts::intern(t.trim()));
+                    }
+                    _ if m.args.len() == 1 || std::ptr::eq(a, &m.args[0]) => {
+                        el.font = number(a, help)?.max(1.0);
+                    }
+                    _ => return Err(meaning(a.pos, help)),
+                }
+            }
+        }
+        "color" => {
             count(1..=1)?;
-            if name == "font" {
-                el.font = number(&m.args[0], &what)?.max(1.0);
-            } else if !matches!(&m.args[0].value, Value::Text(t) if t.trim().is_empty()) {
+            if !matches!(&m.args[0].value, Value::Text(t) if t.trim().is_empty()) {
                 // Пустой текст из данных (у говорящего нет своего цвета) — цвет как был.
                 el.color = color(&m.args[0], &what)?;
             }
@@ -2210,6 +2231,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
     el.color = ink.color;
     el.weight = ink.weight;
     el.text_align = ink.align;
+    el.family = ink.family;
     el.origins.clear();
     let script = std::mem::take(&mut el.script);
     let result = (|| {
@@ -2254,6 +2276,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
         spec.color = el.color;
         spec.weight = el.weight;
         spec.align = el.text_align;
+        spec.family = el.family;
         if let Some(parts) = &spec.parts {
             spec.text = joined(parts, &env.data)?;
         }
@@ -3191,6 +3214,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 color: ctx.ink.color,
                 weight: ctx.ink.weight,
                 align: ctx.ink.align,
+                family: ctx.ink.family,
             })
         }
         "Bar" => {
@@ -3305,6 +3329,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 color: ctx.ink.color,
                 weight: ctx.ink.weight,
                 align: ctx.ink.align,
+                family: ctx.ink.family,
             })
         }
         _ => unreachable!("имя проверено выше"),
@@ -3335,6 +3360,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         color: ctx.ink.color,
         weight: ctx.ink.weight,
         text_align: ctx.ink.align,
+        family: ctx.ink.family,
         children: Vec::new(),
         pos: node.pos,
         type_name: me.kind.clone(),
@@ -3535,6 +3561,7 @@ pub fn screen(
         color: root_ctx.ink.color,
         weight: root_ctx.ink.weight,
         text_align: root_ctx.ink.align,
+        family: root_ctx.ink.family,
         children: Vec::new(),
         pos: decl.pos,
         type_name: decl.name.clone(),

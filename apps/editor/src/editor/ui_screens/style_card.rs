@@ -720,7 +720,73 @@ impl UiScreens {
                 });
             }
             card.color_row(ui, "Цвет", "color", Some(el.color));
-            card.number_row(ui, "Размер", "font", el.font, 4.0..=200.0, "");
+            // Размер и шрифт (ТК.1) — один модификатор `.font(размер, "шрифт")`: правка
+            // одного не теряет другое.
+            let own_font = block
+                .as_ref()
+                .and_then(|b| b.mods.iter().rfind(|m| !m.inner && m.name == "font"))
+                .and_then(|m| m.args.clone())
+                .map(|r| reyvec_ui::edit::split_args(&src[r]))
+                .unwrap_or_default();
+            let own_family = own_font.iter().find_map(|(_, v)| {
+                v.trim()
+                    .strip_prefix('"')?
+                    .strip_suffix('"')
+                    .map(str::to_owned)
+            });
+            let own_size = own_font
+                .iter()
+                .find(|(_, v)| !v.trim_start().starts_with('"'))
+                .map(|(_, v)| v.trim().to_owned());
+            let font_args = |size: Option<&str>, family: Option<&str>| match (size, family) {
+                (Some(n), Some(f)) => format!("{n}, \"{f}\""),
+                (Some(n), None) => n.to_owned(),
+                (None, Some(f)) => format!("\"{f}\""),
+                (None, None) => String::new(),
+            };
+            ui.horizontal(|ui| {
+                Card::label(ui, "Размер");
+                if let Some((v, done)) = Card::number(ui, el.font, 4.0..=200.0, "") {
+                    card.edits.push((
+                        Edit::Set("font", font_args(Some(&num(v)), own_family.as_deref())),
+                        done,
+                    ));
+                }
+                card.chip(ui, "font");
+            });
+            let fonts = ui_dir
+                .as_deref()
+                .map(reyvec_ui::fonts::read_dir)
+                .unwrap_or_default();
+            let names = reyvec_ui::fonts::names(&fonts);
+            let now = el.family.map_or_else(
+                || reyvec_text::DEFAULT_FAMILY.to_owned(),
+                reyvec_ui::fonts::name,
+            );
+            ui.horizontal(|ui| {
+                Card::label(ui, "Шрифт");
+                egui::ComboBox::from_id_salt("ui-style-family")
+                    .selected_text(now.as_str())
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for n in &names {
+                            if ui
+                                .selectable_label(n.eq_ignore_ascii_case(&now), n.as_str())
+                                .clicked()
+                                && !n.eq_ignore_ascii_case(&now)
+                            {
+                                card.edits.push((
+                                    Edit::Set("font", font_args(own_size.as_deref(), Some(n))),
+                                    true,
+                                ));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Inter — встроенный; свои шрифты — файлы .ttf и .otf в папке ui/fonts",
+                    );
+            });
             // Толщина и выравнивание букв (СП.2): у текста и для текстов внутри
             // контейнера. У значка `.weight` — толщина линий, она в файле.
             if !matches!(el.kind, Kind::Icon(_)) {
@@ -1676,6 +1742,41 @@ mod tests {
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         let el = s.element(&[0]).expect("прямоугольник");
         assert!(el.look.shadow.is_some() && el.look.gradient.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.1: свой шрифт из `ui/fonts` выбирается списком «Шрифт»; размер пишется в тот же
+    /// `.font(размер, "шрифт")` и шрифт не теряет.
+    #[test]
+    fn project_font_is_chosen_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-font-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/fonts")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let mono = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine-content/fonts/JetBrainsMono-Regular.ttf"
+        );
+        std::fs::copy(mono, dir.join("ui/fonts/Mono.ttf")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.choose("Inter", "Mono");
+        bot.settle();
+        assert!(read().contains(".font(\"Mono\")"), "{}", read());
+        let field = bot.numbers_right_of("Размер", 0)[0].clone();
+        bot.set_number(&field, 40.0);
+        bot.settle();
+        assert!(read().contains(".font(40, \"Mono\")"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
