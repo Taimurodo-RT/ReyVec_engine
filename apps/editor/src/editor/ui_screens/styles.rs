@@ -222,6 +222,31 @@ pub(crate) fn make_style(src: &str, line: u32, column: u32, name: &str) -> Resul
     Ok(text)
 }
 
+/// Класс, который надо дать блоку вида `type_name`, чтобы правило `selector` его
+/// выбрало: `title` → `title`, `Button.danger` у кнопки → `danger`. `None` — правило
+/// выбирает не по классу (вид целиком, вложенные) или не для этого вида.
+pub(super) fn class_for(selector: &str, type_name: &str) -> Option<String> {
+    let simple = |c: &str| {
+        !c.is_empty()
+            && c.starts_with(|ch: char| ch.is_ascii_lowercase())
+            && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    };
+    match selector.split_once('.') {
+        Some((ty, class)) if ty == type_name && simple(class) => Some(class.to_owned()),
+        None if simple(selector) => Some(selector.to_owned()),
+        _ => None,
+    }
+}
+
+/// Место выбранного блока в файле.
+fn el_pos(s: &UiScreens) -> reyvec_ui::Pos {
+    s.open
+        .as_ref()
+        .and_then(|o| o.screen.as_ref()?.element(o.selected.as_ref()?))
+        .map(|el| el.pos)
+        .unwrap_or_default()
+}
+
 /// Цвет `#RRGGBB[AA]` из текста (и для быстрой панели цвета, И.14б).
 pub(super) fn parse_hex(v: &str) -> Option<[u8; 4]> {
     let h = v.strip_prefix('#')?;
@@ -234,62 +259,116 @@ pub(super) fn parse_hex(v: &str) -> Option<[u8; 4]> {
 }
 
 impl UiScreens {
-    /// Раздел «Стили» во вкладке «Стиль», под свойствами блока. Тема здесь не правится
-    /// (И.14а): её правят, открыв файл темы.
-    pub(super) fn theme_and_styles(&mut self, ui: &mut Ui) {
+    /// Стили во вкладке «Откуда» (раунд 10, вместо списка всех стилей под панелью):
+    /// какие действуют на выбранный блок и какие к нему подходят — с «Применить» (класс
+    /// блоку). Щелчок по имени — правило текстом. Тема здесь не правится (И.14а).
+    pub(super) fn block_styles(&mut self, ui: &mut Ui) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(screen) = open.screen.as_ref() else {
+        let (Some(screen), Some(path)) = (open.screen.as_ref(), open.selected.as_ref()) else {
+            return;
+        };
+        let Some(el) = screen.element(path) else {
             return;
         };
         let files: Vec<PathBuf> = screen.files().to_vec();
-        let origins: Vec<String> = open
-            .selected
-            .as_ref()
-            .and_then(|p| screen.element(p))
-            .map(|el| el.origins.iter().map(|(_, f)| f.clone()).collect())
-            .unwrap_or_default();
-        let mut jump: Option<(PathBuf, u32)> = None;
-
-        ui.add_space(GAP_L);
-        heading(ui, "СТИЛИ");
-        let mut any = false;
+        let origins: Vec<String> = el.origins.iter().map(|(_, f)| f.clone()).collect();
+        // Свои классы блока (без `.look`): к ним добавляется новый.
+        let own_classes: Vec<String> =
+            reyvec_ui::edit::block_at(&open.src, el.pos.line, el.pos.column)
+                .and_then(|b| {
+                    let m = b.mods.iter().rfind(|m| !m.inner && m.name == "class")?;
+                    let r = m.args.clone()?;
+                    Some(
+                        open.src[r]
+                            .split(',')
+                            .map(|c| c.trim().to_owned())
+                            .filter(|c| !c.is_empty())
+                            .collect(),
+                    )
+                })
+                .unwrap_or_default();
+        let mine = el.pos.file == 0;
+        let mut acting = Vec::new();
+        let mut fitting = Vec::new();
         for f in &files {
             let Some(list) = self.shelf.rules(f) else {
                 continue;
             };
-            if list.is_empty() {
-                continue;
-            }
-            any = true;
             let fname = f
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            ui.label(RichText::new(&fname).small().color(TEXT_DIM));
             for r in list.iter() {
                 let mark = format!("{fname}, строка {})", r.line);
-                let on = origins.iter().any(|o| o.ends_with(&mark));
-                let text = RichText::new(format!("style {}", r.selector)).monospace();
-                let text = if on { text.color(ACCENT) } else { text };
+                if origins.iter().any(|o| o.ends_with(&mark)) {
+                    acting.push((f.clone(), fname.clone(), r.clone()));
+                } else if let Some(class) = class_for(&r.selector, &el.type_name)
+                    && !el.classes.contains(&class)
+                {
+                    fitting.push((f.clone(), fname.clone(), r.clone(), class));
+                }
+            }
+        }
+        let mut jump: Option<(PathBuf, u32)> = None;
+        let mut apply: Option<Edit> = None;
+        ui.add_space(GAP_L);
+        heading(ui, "СТИЛИ БЛОКА");
+        if acting.is_empty() {
+            ui.label(
+                RichText::new("Ни один стиль файла не действует: всё из темы и самого блока.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        for (f, fname, r) in &acting {
+            let text = RichText::new(format!("style {}", r.selector))
+                .monospace()
+                .color(ACCENT);
+            ui.horizontal(|ui| {
                 if ui
                     .selectable_label(false, text)
-                    .on_hover_text(if on {
-                        "Действует на выбранный блок. Щелчок — открыть правило текстом"
-                    } else {
-                        "Щелчок — открыть правило текстом"
-                    })
+                    .on_hover_text("Действует на этот блок. Щелчок — открыть правило текстом")
                     .clicked()
                 {
                     jump = Some((f.clone(), r.line));
                 }
+                ui.label(RichText::new(fname).small().color(MUTED));
+            });
+        }
+        if !fitting.is_empty() {
+            ui.add_space(GAP_M);
+            heading(ui, "ПОДХОДЯТ К БЛОКУ");
+            for (f, fname, r, class) in &fitting {
+                ui.horizontal(|ui| {
+                    if mine
+                        && ui
+                            .small_button("Применить")
+                            .on_hover_text(format!(
+                                "Дать блоку класс {class}: .class({class}). Стиль сразу подействует"
+                            ))
+                            .clicked()
+                    {
+                        let mut all = own_classes.clone();
+                        all.push(class.clone());
+                        apply = Some(Edit::Set("class", all.join(", ")));
+                    }
+                    let text = RichText::new(format!("style {}", r.selector)).monospace();
+                    if ui
+                        .selectable_label(false, text)
+                        .on_hover_text("Щелчок — открыть правило текстом")
+                        .clicked()
+                    {
+                        jump = Some((f.clone(), r.line));
+                    }
+                    ui.label(RichText::new(fname).small().color(MUTED));
+                });
             }
         }
-        if !any {
-            ui.label(RichText::new("Стилей нет").color(MUTED));
+        if let Some(edit) = apply {
+            self.apply(&edit, el_pos(self));
         }
-
         if let Some((path, line)) = jump {
             self.set_mode(Mode::Text);
             if let Ok(mut t) = RuiText::open(&path) {
@@ -450,6 +529,69 @@ mod tests {
     /// «Сделать стилем…» мышью: имя, Enter — стиль в файле, у блока класс; Ctrl+Z одним
     /// шагом возвращает как было. Справа видно правило и что оно действует на блок.
     #[test]
+    fn class_for_picks_the_class_a_rule_wants() {
+        assert_eq!(super::class_for("title", "Text").as_deref(), Some("title"));
+        assert_eq!(
+            super::class_for("Button.danger", "Button").as_deref(),
+            Some("danger")
+        );
+        assert_eq!(super::class_for("Button.danger", "Text"), None);
+        assert_eq!(super::class_for("Button", "Button"), None);
+        assert_eq!(super::class_for("Row > title", "Text"), None);
+    }
+
+    /// Раунд 10: во вкладке «Откуда» — стили блока и подходящие к нему; «Применить» даёт
+    /// блоку класс стиля.
+    #[test]
+    fn fitting_style_is_applied_from_origins() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-fit-style-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        bot.click("+ Тень");
+        bot.settle();
+        bot.click("Сделать стилем…");
+        let field = bot
+            .widgets
+            .iter()
+            .find(|w| {
+                w.role == egui::accesskit::Role::TextInput
+                    && w.value.is_empty()
+                    && w.label.is_empty()
+            })
+            .expect("поле имени")
+            .clone();
+        bot.click_at(field.rect.center());
+        bot.type_text("card");
+        bot.settle();
+        // Второй прямоугольник (он и выбран): стиль card к нему подходит.
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        assert_eq!(read().matches(").class(card)").count(), 1, "{}", read());
+        bot.click("Откуда");
+        bot.find("ПОДХОДЯТ К БЛОКУ");
+        bot.click("Применить");
+        bot.settle();
+        assert_eq!(read().matches(").class(card)").count(), 2, "{}", read());
+        // Теперь стиль действует, а «подходящих» больше нет.
+        assert!(bot.all("ПОДХОДЯТ К БЛОКУ").is_empty());
+        bot.find("style card");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn make_style_with_the_mouse() {
         use crate::editor::mouse_build::Bot;
         let dir =
@@ -488,7 +630,10 @@ mod tests {
         let after = read();
         assert!(after.contains("style card {"), "{after}");
         assert!(after.contains(".class(card)"), "{after}");
+        // Раунд 10: стили блока — во вкладке «Откуда».
+        bot.click("Откуда");
         bot.find("style card");
+        bot.click("Вид");
         bot.frame(vec![egui::Event::Key {
             key: egui::Key::Z,
             physical_key: None,

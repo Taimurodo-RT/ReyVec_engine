@@ -159,12 +159,14 @@ impl UiScreens {
                 }
                 StyleTab::States if !canvas => self.states_card(ui),
                 StyleTab::States => self.edit_card(ui),
-                StyleTab::Origins => self.origins(ui),
+                StyleTab::Origins => {
+                    self.origins(ui);
+                    self.block_styles(ui);
+                }
             }
         }
         // Холст показывает блок в правимом состоянии (СП.3), только пока вкладка открыта.
         self.sync_shown_state();
-        self.theme_and_styles(ui);
     }
 
     /// «Настройки»: в каком окне, теме и языке смотреть экран и что позади.
