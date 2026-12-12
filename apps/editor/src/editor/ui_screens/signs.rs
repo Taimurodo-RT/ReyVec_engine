@@ -126,6 +126,15 @@ const MODIFIERS: &[(&str, &str)] = &[
     ),
     ("text_shadow", ".text_shadow(#цвет, x, y[, размытие])"),
     ("text_glow", ".text_glow(#цвет, размер)"),
+    ("line_height", ".line_height(1.4)"),
+    ("letter_spacing", ".letter_spacing(пиксели)"),
+    ("indent", ".indent(пиксели)"),
+    ("max_lines", ".max_lines(число)"),
+    ("text_case", ".text_case(upper | lower | none)"),
+    (
+        "line_break",
+        ".line_break(strict | normal | loose | anywhere)",
+    ),
     ("shadow", ".shadow(#цвет, размытие, x: 0, y: 6)"),
     ("glow", ".glow(#цвет, размытие)"),
     (

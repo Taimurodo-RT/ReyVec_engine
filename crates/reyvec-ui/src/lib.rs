@@ -4682,9 +4682,20 @@ fn text_block(
     spec: &model::TextSpec,
     fonts: &[std::sync::Arc<fonts::ProjectFont>],
 ) -> TextBlock {
+    let l = spec.lines;
     let mut block = TextBlock::new(spec.text.clone(), spec.size)
         .weight(spec.weight)
-        .align(spec.align);
+        .align(spec.align)
+        .line_height(l.line_height)
+        .with_letter_spacing(l.letter_spacing)
+        .with_break(l.line_break);
+    // У поля ввода курсор стоит по набранным буквам: регистр, отступ и обрезка — нет.
+    if el.field.is_none() {
+        block = block.with_indent(l.indent).with_case(l.case);
+    }
+    if l.max_lines > 0 && el.field.is_none() {
+        block = block.with_max_lines(l.max_lines);
+    }
     if let Some(f) = spec
         .family
         .and_then(|f| fonts::family_of(fonts, &fonts::name(f)))
@@ -5058,6 +5069,40 @@ mod tests {
         ui.show_state(None);
         assert!(!red(&mut ui));
         assert_eq!(UiScreen::state_bit("odd"), None);
+    }
+
+    /// Строки и буквы (ТК.4): модификаторы наследуются (кроме `.max_lines`), доходят до
+    /// раскладки; в состоянии — ошибка.
+    #[test]
+    fn text_lines_modifiers() {
+        let long = "Очень длинная строка, которая не влезет в две строки узкого блока никак";
+        let src = format!(
+            r#"screen S {{
+            Column {{
+                Text("{long}").width(160).font(20)
+                Text("{long}").width(160).font(20).max_lines(2)
+                Text("ааа").font(20)
+            }}.letter_spacing(4).text_case(upper).line_height(1.6)
+        }}"#
+        );
+        let mut ui = UiScreen::parse(&src).unwrap();
+        ui.draw([1920.0, 1080.0]);
+        let lines = |p: &[usize]| match &el(&ui, p).kind {
+            Kind::Text(t) => t.lines,
+            k => panic!("{k:?}"),
+        };
+        assert_eq!(lines(&[0, 0]).letter_spacing, 4.0);
+        assert_eq!(lines(&[0, 0]).case, reyvec_text::Case::Upper);
+        assert_eq!(lines(&[0, 0]).max_lines, 0);
+        assert_eq!(lines(&[0, 1]).max_lines, 2);
+        assert_eq!(lines(&[0, 2]).line_height, 1.6);
+        let laid: Vec<_> = ui.text.iter().map(|(_, l)| l.lines).collect();
+        assert!(laid[0] > 2 && laid[1] == 2, "{laid:?}");
+        let Err(err) = UiScreen::parse(r#"screen S { Text("a").hover { .max_lines(1) } }"#) else {
+            panic!("собрался");
+        };
+        assert!(err.to_string().contains("в состоянии нельзя"), "{err}");
+        assert!(UiScreen::parse(r#"screen S { Text("a").text_case(big) }"#).is_err());
     }
 
     /// Разметка в тексте (ТК.3): теги не рисуются, кусок `{color=…}` своего цвета, черта
