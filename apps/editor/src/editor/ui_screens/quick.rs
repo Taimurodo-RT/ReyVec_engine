@@ -627,6 +627,89 @@ fn own_icons(ui_dir: Option<&std::path::Path>) -> Vec<String> {
     out
 }
 
+impl IconPick {
+    /// Окно выбора для значка `name` у экрана из папки `ui_dir` (свои значки — оттуда).
+    pub(crate) fn new(name: &str, ui_dir: Option<std::path::PathBuf>) -> Self {
+        let own = own_icons(ui_dir.as_deref());
+        Self {
+            name: name.to_owned(),
+            query: String::new(),
+            own,
+            ui_dir,
+        }
+    }
+
+    /// Выбранный значок.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Поиск.
+    pub(crate) fn query_mut(&mut self) -> &mut String {
+        &mut self.query
+    }
+}
+
+/// Сетка значков по поиску (быстрая панель и значок кнопки): свои, потом набор.
+/// `true` — выбрали другой.
+pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
+    let mut changed = false;
+    let found = icon_results(i);
+    if found.is_empty() {
+        ui.label(
+            RichText::new("Ничего не нашлось: слова Lucide английские")
+                .small()
+                .color(MUTED),
+        );
+    }
+    egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (n, own) in found {
+                    let on = n == i.name;
+                    let label = if own {
+                        format!("{n} (свой, ui/icons)")
+                    } else {
+                        n.clone()
+                    };
+                    let r = if own {
+                        let tex = i
+                            .ui_dir
+                            .as_ref()
+                            .and_then(|d| thumb(ui.ctx(), &d.join(format!("icons/{n}.svg"))));
+                        match tex {
+                            Some(t) => ui.add(
+                                egui::Button::image(
+                                    egui::Image::new(&t).fit_to_exact_size(vec2(22.0, 22.0)),
+                                )
+                                .selected(on),
+                            ),
+                            None => ui.add(egui::Button::selectable(on, n.as_str())),
+                        }
+                    } else {
+                        if on {
+                            let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(28.0, 28.0));
+                            ui.painter().rect_filled(rect, RADIUS_S, SELECT_BG);
+                        }
+                        crate::editor::icons::button(ui, &n, 28.0, &n, "", true)
+                    };
+                    let r = r.on_hover_text(label.as_str());
+                    if own {
+                        r.widget_info(move || {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &label)
+                        });
+                    }
+                    if r.clicked() && !on {
+                        i.name = n;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
 /// Значки по поиску: свои (имя содержит набранное), потом Lucide.
 fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
     let q = i.query.trim().to_lowercase();
@@ -1383,76 +1466,9 @@ impl Quick {
                             if self.opened + 1 >= ctx.cumulative_pass_nr() {
                                 r.request_focus();
                             }
-                            let found = icon_results(i);
-                            if found.is_empty() {
-                                ui.label(
-                                    RichText::new("Ничего не нашлось: слова Lucide английские")
-                                        .small()
-                                        .color(MUTED),
-                                );
+                            if icon_grid(ui, i) {
+                                changed = true;
                             }
-                            egui::ScrollArea::vertical()
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        for (n, own) in found {
-                                            let on = n == i.name;
-                                            let label = if own {
-                                                format!("{n} (свой, ui/icons)")
-                                            } else {
-                                                n.clone()
-                                            };
-                                            let r = if own {
-                                                let tex = i.ui_dir.as_ref().and_then(|d| {
-                                                    thumb(
-                                                        ui.ctx(),
-                                                        &d.join(format!("icons/{n}.svg")),
-                                                    )
-                                                });
-                                                match tex {
-                                                    Some(t) => ui.add(
-                                                        egui::Button::image(
-                                                            egui::Image::new(&t).fit_to_exact_size(
-                                                                vec2(22.0, 22.0),
-                                                            ),
-                                                        )
-                                                        .selected(on),
-                                                    ),
-                                                    None => ui.add(egui::Button::selectable(
-                                                        on,
-                                                        n.as_str(),
-                                                    )),
-                                                }
-                                            } else {
-                                                if on {
-                                                    let rect = egui::Rect::from_min_size(
-                                                        ui.cursor().min,
-                                                        vec2(28.0, 28.0),
-                                                    );
-                                                    ui.painter()
-                                                        .rect_filled(rect, RADIUS_S, SELECT_BG);
-                                                }
-                                                crate::editor::icons::button(
-                                                    ui, &n, 28.0, &n, "", true,
-                                                )
-                                            };
-                                            let r = r.on_hover_text(label.as_str());
-                                            if own {
-                                                r.widget_info(move || {
-                                                    egui::WidgetInfo::labeled(
-                                                        egui::Role::Button,
-                                                        true,
-                                                        &label,
-                                                    )
-                                                });
-                                            }
-                                            if r.clicked() && !on {
-                                                i.name = n;
-                                                changed = true;
-                                            }
-                                        }
-                                    });
-                                });
                             ui.label(
                                 RichText::new("Цвет — .color, размер — .font, толщина — .weight")
                                     .small()

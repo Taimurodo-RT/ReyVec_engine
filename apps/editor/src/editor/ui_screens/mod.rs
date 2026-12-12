@@ -373,6 +373,8 @@ struct Open {
     text_pick: Option<(Vec<usize>, std::ops::Range<usize>)>,
     /// Поле «Значок» кнопки, пока его набирают (раунд 9).
     typing_icon: Option<(Vec<usize>, String)>,
+    /// Окно «▾» выбора значка кнопки (раунд 10): блок и поиск в нём.
+    icon_pick: Option<(Vec<usize>, quick::IconPick)>,
     /// Поле значения в скобках блока, пока его набирают (СВ.1).
     typing_arg: args_card::Typing,
     /// Текст файла экрана, каким его прочитали в последний раз.

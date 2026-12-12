@@ -835,6 +835,45 @@ impl UiScreens {
                     } else if !r.has_focus() {
                         open.typing_icon = None;
                     }
+                    // Выбор из списка (раунд 10): поиск и сетка, как в быстрой панели.
+                    if open.icon_pick.as_ref().is_some_and(|(p, _)| *p != path) {
+                        open.icon_pick = None;
+                    }
+                    let ui_dir = open.dir.clone();
+                    let arrow = ui
+                        .button("▾")
+                        .on_hover_text("Выбрать значок из списка: свои из ui/icons и Lucide");
+                    let mut chosen = false;
+                    egui::Popup::from_toggle_button_response(&arrow)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .width(260.0)
+                        .show(|ui| {
+                            let (_, pick) = open.icon_pick.get_or_insert_with(|| {
+                                (path.clone(), quick::IconPick::new(&now, Some(ui_dir)))
+                            });
+                            let q = ui.add(
+                                egui::TextEdit::singleline(pick.query_mut())
+                                    .hint_text("Поиск: play, heart; ph:gear — Phosphor")
+                                    .desired_width(240.0),
+                            );
+                            q.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::TextInput,
+                                    true,
+                                    "Поиск значка",
+                                )
+                            });
+                            if quick::icon_grid(ui, pick) {
+                                let t = pick.name().to_owned();
+                                card.edits
+                                    .push((Edit::Arg("icon", Some(format!("\"{t}\""))), true));
+                                chosen = true;
+                            }
+                        });
+                    if chosen {
+                        open.icon_pick = None;
+                        egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&arrow));
+                    }
                     if !now.is_empty()
                         && has_text(el)
                         && ui
@@ -2289,6 +2328,40 @@ mod tests {
         assert!(read().contains("{icon=star}{key=прыжок}\""), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Раунд 10: значок кнопки выбирается из списка «▾» с поиском, как в быстрой панели.
+    #[test]
+    fn button_icon_from_the_list() {
+        let dir = std::env::temp_dir().join(format!("reyvec-icon-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Кнопка");
+        bot.settle();
+        bot.click("▾");
+        bot.click("Поиск значка");
+        bot.type_only("heart");
+        // «heart» — и значение поля поиска: щёлкаем по кнопке-значку.
+        let icon = bot
+            .all("heart")
+            .into_iter()
+            .find(|w| w.role == egui::Role::Button && w.label == "heart")
+            .expect("значок heart в сетке");
+        bot.click_at(icon.rect.center());
+        bot.settle();
+        assert!(read().contains("icon: \"heart\""), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

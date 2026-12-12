@@ -209,6 +209,7 @@ impl UiScreens {
             typing: None,
             text_pick: None,
             typing_icon: None,
+            icon_pick: None,
             typing_arg: None,
             src: String::new(),
             note: None,
