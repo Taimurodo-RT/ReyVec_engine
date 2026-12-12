@@ -677,6 +677,8 @@ pub(crate) struct RuiDemo {
     key_names: std::collections::BTreeMap<String, String>,
     /// Имя игрока из поля «Имя» в «Настройках» (И.10в).
     player_name: String,
+    /// Скорость печати реплик из «Настроек» (ТК.6), букв в секунду; 0 — сразу.
+    text_speed: f32,
 }
 
 /// Экран, которому предлагается ввод (МЭ.6): меню F3 или главное меню, экраны в мире,
@@ -730,6 +732,7 @@ impl RuiDemo {
             ui_scale: 1.0,
             key_names: Default::default(),
             player_name: String::new(),
+            text_speed: crate::story_screen::TYPE_SPEED,
         };
         demo.demo.load(&demo.dir, &demo.choice);
         demo.hud.load(&demo.dir, &demo.choice);
@@ -893,6 +896,8 @@ impl RuiDemo {
                     }
                     // Размер интерфейса (И.10а): у всех экранов со следующего кадра.
                     ("settings.ui.scale", Value::Number(v)) => self.ui_scale = *v,
+                    // Скорость печати реплик (ТК.6).
+                    ("settings.text.speed", Value::Number(v)) => self.text_speed = v.max(0.0),
                     // Имя игрока из поля ввода (И.10в): по букве, в консоль — по Enter.
                     ("settings.player.name", Value::Text(t)) => t.clone_into(&mut self.player_name),
                     (path, v) => {
@@ -1774,6 +1779,11 @@ impl RuiDemo {
     /// Цели и враги сцены для плашек над ними (И.9): звать перед [`Self::frame`].
     /// Названия клавиш действий для `{key=…}` в текстах (ТК.5); экраны получают их в
     /// следующем кадре.
+    /// Скорость печати реплик, которую игрок выбрал в «Настройках» (ТК.6).
+    pub(crate) fn text_speed(&self) -> f32 {
+        self.text_speed
+    }
+
     pub(crate) fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
         self.key_names = names;
     }
@@ -1817,6 +1827,7 @@ impl RuiDemo {
             }
             s.set_flag("settings.audio.music", sound.music);
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
+            s.set_number("settings.text.speed", f64::from(self.text_speed));
             s.set_text("settings.player.name", &self.player_name);
             if let Some(name) = &self.main_menu {
                 s.set_text("game.name", name);
@@ -2791,6 +2802,7 @@ mod tests {
         }
         s.set_flag("settings.audio.music", true);
         s.set_number("settings.ui.scale", 1.0);
+        s.set_number("settings.text.speed", 40.0);
         // Меню уходит вниз, «Настройки» въезжают справа (И.6д).
         assert!(s.draw([1920.0, 1080.0]).targets.is_empty());
         for _ in 0..3 {
@@ -2811,6 +2823,7 @@ mod tests {
                 "settings.audio.music_volume",
                 "settings.audio.voice",
                 "settings.ui.scale",
+                "settings.text.speed",
                 "settings.player.name",
                 "settings.audio.music"
             ]

@@ -15,7 +15,7 @@
             (text: "А ты кто?", next: "kto"),
             (text: "Пока!", next: "poka"),
         ]),
-        Line(id: "kto", at: (390, -100), who: "uchenik", text: "Петька, его ученик. Скоро свой меч выкую!", settings: (view: Bubble), next: "konec"),
+        Line(id: "kto", at: (390, -100), who: "uchenik", text: "Петька, его ученик.{w} Скоро {b}свой{/b} меч выкую!", settings: (view: Bubble), next: "konec"),
         Line(id: "poka", at: (390, 100), who: "uchenik", text: "Заходи ещё!", settings: (view: Bubble), next: "konec"),
         End(id: "konec", at: (780, 0)),
     ],

@@ -53,7 +53,7 @@ pub(crate) struct StoryScreen {
 }
 
 /// Скорость печати реплики в игре, букв в секунду (МС.6).
-const TYPE_SPEED: f32 = 40.0;
+pub(crate) const TYPE_SPEED: f32 = 40.0;
 /// Длинный кадр (окно тащили, игра грузилась) печатает не больше этого, секунд.
 const TYPE_STEP_MAX: f32 = 0.1;
 
@@ -183,14 +183,31 @@ impl StoryScreen {
         // «Пропуск» и «Авто» отвечают сами, выбор всегда за игроком.
         let waits = h.screen.is_some() && !self.answered && h.answer.is_none();
         let choices = matches!(&h.screen, Some(Screen::Line(s)) if !s.choices.is_empty());
-        if self.stage.typing() && self.skip {
+        if (self.stage.typing() || self.stage.paused()) && self.skip {
             // «Пропуск» не ждёт печати.
-            self.stage.finish_typing();
+            self.stage.finish_all();
         }
         // «Авто» отсчитывает время на чтение с конца печати и с конца голоса.
         let busy = self.stage.typing() || self.voice_on;
         if busy && !self.skip {
             self.since = Some(now);
+        }
+        // `{w}` (ТК.6): «Авто» после времени на чтение печатает дальше сам.
+        if self.auto && self.stage.paused() {
+            if let Some(since) = self.since
+                && now.duration_since(since) >= AUTO_BASE
+            {
+                self.stage.go_on();
+                self.since = Some(now);
+            }
+            return;
+        }
+        // `{nw}`: допечатанная реплика листается без игрока.
+        if waits && !choices && self.stage.no_wait() && !busy && !self.stage.paused() {
+            h.answer = Some(Answer::Next);
+            self.answered = true;
+            self.stage.next();
+            return;
         }
         if waits && !choices && (self.skip || self.auto) {
             let read = match (&h.screen, self.since) {
@@ -233,9 +250,13 @@ impl StoryScreen {
                 if h.screen.is_none() || self.answered {
                     return false;
                 }
-                // Реплика ещё печатается: первое нажатие допечатывает её, а не листает.
+                // Реплика ещё печатается: первое нажатие допечатывает её (до `{w}`), а
+                // не листает; на `{w}` — печатает дальше (ТК.6).
                 if self.stage.typing() {
                     self.stage.finish_typing();
+                    return true;
+                }
+                if self.stage.go_on() {
                     return true;
                 }
                 if choices > 0 {
@@ -438,6 +459,35 @@ mod tests {
         );
     }
 
+    /// ТК.6: на `{w}` «дальше» печатает дальше, а не листает; «Авто» после паузы на
+    /// чтение продолжает сам.
+    #[test]
+    fn next_goes_on_after_a_wait() {
+        let h = host();
+        let mut s = StoryScreen::default();
+        s.set_type_speed(10.0);
+        let t0 = Instant::now();
+        s.sync_at(&h, t0);
+        let mut shown = match lock_story(&h).screen.clone() {
+            Some(Screen::Line(shown)) => shown,
+            other => panic!("{other:?}"),
+        };
+        shown.text = "Стой.{w} Кто идёт?".into();
+        s.stage.show(&shown);
+        s.stage.finish_typing();
+        assert!(s.stage.paused());
+        assert!(s.act(&h, Action::Next));
+        assert!(lock_story(&h).answer.is_none(), "не листаем");
+        assert!(s.stage.typing());
+        s.stage.show(&shown);
+        s.stage.finish_typing();
+        s.auto = true;
+        s.since = Some(t0);
+        s.sync_at(&h, t0 + AUTO_BASE + Duration::from_millis(10));
+        assert!(s.stage.typing(), "«Авто» продолжил печать");
+        assert!(lock_story(&h).answer.is_none());
+    }
+
     /// МС.6: реплика печатается по буквам; «дальше» сначала допечатывает её и только
     /// вторым нажатием листает; «Авто» не листает, пока идёт печать.
     #[test]
@@ -447,11 +497,14 @@ mod tests {
         s.set_type_speed(10.0);
         let t0 = Instant::now();
         s.sync_at(&h, t0);
-        assert_eq!(text(&s, "story.say.shown"), "");
+        // ТК.6: весь текст уже в строке, ненапечатанное — за `{typed}`.
+        let whole = text(&s, "story.say.text");
+        assert_eq!(text(&s, "story.say.shown"), format!("{{typed}}{whole}"));
         assert!(flag(&s, "story.say.typing"));
         s.sync_at(&h, t0 + Duration::from_millis(100));
         s.sync_at(&h, t0 + Duration::from_millis(200));
-        assert_eq!(text(&s, "story.say.shown").chars().count(), 2);
+        let shown = text(&s, "story.say.shown");
+        assert_eq!(shown.split("{typed}").next().unwrap().chars().count(), 2);
         // «Авто» ждёт конца печати, сколько бы времени ни прошло с показа.
         s.auto = true;
         s.since = Some(t0 - Duration::from_secs(60));

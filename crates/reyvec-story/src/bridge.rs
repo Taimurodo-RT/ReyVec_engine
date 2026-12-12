@@ -16,6 +16,7 @@
 
 use crate::format::{LineSettings, Shot, Spot, View};
 use crate::play::Shown;
+use crate::typing::{self, Timeline};
 
 /// С чего начинаются ключи разговора.
 pub const ROOT: &str = "story";
@@ -72,7 +73,7 @@ pub const KEYS: &[Key] = &[
     key(
         "story.say.shown",
         Kind::Text,
-        "Сколько текста реплики уже напечатано (печать по буквам; без неё — весь)",
+        "Текст реплики для печати по буквам: ненапечатанное спрятано за `{typed}`, слова уже на своих строках (без печати — весь текст)",
     ),
     key(
         "story.say.typing",
@@ -378,8 +379,11 @@ pub struct Stage {
     shot: Option<Shot>,
     /// Печать по буквам (МС.6): букв в секунду, 0 — сразу весь текст.
     speed: f32,
-    /// Сколько букв реплики уже напечатано (дробное — копится между кадрами).
-    typed: f32,
+    /// Когда какая буква реплики появляется (ТК.6).
+    timeline: Timeline,
+    /// Отрезок реплики между нажатиями `{w}` и секунды от его начала.
+    seg: usize,
+    time: f32,
 }
 
 impl Stage {
@@ -397,48 +401,98 @@ impl Stage {
         });
         self.line = Some(shown.clone());
         self.waiting = true;
-        self.typed = 0.0;
+        self.restart_typing();
+    }
+
+    /// Печать текущей реплики с начала.
+    fn restart_typing(&mut self) {
+        self.timeline = self
+            .line
+            .as_ref()
+            .map(|l| Timeline::new(&l.text, self.speed))
+            .unwrap_or_default();
+        (self.seg, self.time) = (0, 0.0);
     }
 
     /// Скорость печати по буквам, букв в секунду; 0 — текст появляется сразу (так по
     /// умолчанию). Хозяин берёт её из настроек игрока.
     pub fn set_speed(&mut self, letters_per_second: f32) {
-        self.speed = letters_per_second.max(0.0);
+        let speed = letters_per_second.max(0.0);
+        if speed != self.speed {
+            let was = std::mem::replace(&mut self.speed, speed);
+            // Скорость сменилась посреди реплики: уже напечатанное остаётся видным. Без
+            // скорости ничего не печаталось — печать начнётся с первой буквы.
+            let shown = if was > 0.0 {
+                self.timeline.shown(self.seg, self.time)
+            } else {
+                0
+            };
+            let seg = if was > 0.0 { self.seg } else { 0 };
+            self.restart_typing();
+            self.seg = seg.min(self.timeline.last());
+            while self.timeline.shown(self.seg, self.time) < shown && self.typing() {
+                self.time += 0.01;
+            }
+        }
     }
 
     /// Прошло `seconds`: печать идёт дальше.
     pub fn tick(&mut self, seconds: f32) {
         if self.typing() {
-            self.typed += self.speed * seconds.max(0.0);
+            self.time = (self.time + seconds.max(0.0)).min(self.timeline.end_of(self.seg));
         }
     }
 
-    /// Реплика ещё печатается. «Далее» в это время должно допечатать её
+    /// Отрезок реплики ещё печатается. «Далее» в это время должно допечатать его
     /// ([`Stage::finish_typing`]), а не листать; «Авто» ждёт конца печати.
     pub fn typing(&self) -> bool {
-        self.speed > 0.0
-            && self
-                .line
-                .as_ref()
-                .is_some_and(|l| (self.typed as usize) < visible_len(&l.text))
+        self.line.is_some() && self.time < self.timeline.end_of(self.seg)
     }
 
-    /// Допечатать реплику сразу.
-    pub fn finish_typing(&mut self) {
-        if let Some(l) = &self.line {
-            self.typed = visible_len(&l.text) as f32;
+    /// Печать стоит на `{w}` / `{p}` (ТК.6): следующее нажатие её продолжит
+    /// ([`Stage::go_on`]), а не листает.
+    pub fn paused(&self) -> bool {
+        self.line.is_some() && !self.typing() && self.seg < self.timeline.last()
+    }
+
+    /// Продолжить печать после `{w}`; `false` — печать не стояла.
+    pub fn go_on(&mut self) -> bool {
+        if !self.paused() {
+            return false;
         }
+        (self.seg, self.time) = (self.seg + 1, 0.0);
+        true
     }
 
-    /// Напечатанная часть текста реплики.
+    /// Допечатать отрезок до ближайшего `{w}` (или до конца реплики).
+    pub fn finish_typing(&mut self) {
+        self.time = self.timeline.end_of(self.seg);
+    }
+
+    /// Допечатать реплику целиком, мимо всех `{w}` («Пропуск», выбор).
+    pub fn finish_all(&mut self) {
+        self.seg = self.timeline.last();
+        self.finish_typing();
+    }
+
+    /// `{nw}` (ТК.6): допечатанная реплика листается сама.
+    pub fn no_wait(&self) -> bool {
+        self.timeline.no_wait
+    }
+
+    /// Напечатанная часть текста реплики. Пока печать идёт, за ней `{typed}` и весь
+    /// остальной текст: раскладка ставит слова сразу на их строки, а ненапечатанное
+    /// не рисует (ТК.6).
     pub fn shown_text(&self) -> String {
         let Some(l) = &self.line else {
             return String::new();
         };
-        if !self.typing() {
+        let n = self.timeline.shown(self.seg, self.time);
+        if n >= self.timeline.len() {
             return l.text.clone();
         }
-        visible_prefix(&l.text, self.typed as usize).to_owned()
+        let head = typing::prefix(&l.text, n);
+        format!("{head}{{typed}}{}", &l.text[head.len()..])
     }
 
     /// Игрок выбрал вариант `index`: выбор уходит в историю, варианты прячутся.
@@ -458,7 +512,7 @@ impl Stage {
         };
         line.choices.clear();
         self.waiting = false;
-        self.finish_typing();
+        self.finish_all();
         self.push(said);
         true
     }
@@ -476,7 +530,7 @@ impl Stage {
     /// Игрок нажал «Далее»: реплика больше не ждёт.
     pub fn next(&mut self) {
         self.waiting = false;
-        self.finish_typing();
+        self.finish_all();
     }
 
     /// Разговор кончился: окно пустеет, история остаётся.
@@ -623,61 +677,10 @@ pub fn key_of(path: &str) -> Option<&'static Key> {
     KEYS.iter().find(|k| k.path == general)
 }
 
-/// Видимых букв в реплике: теги разметки (`{b}`, `{color=…}`, ТК.3) не печатаются,
-/// `{{` — одна скобка.
-fn visible_len(text: &str) -> usize {
-    let (mut n, mut rest) = (0, text);
-    while let Some((c, len)) = next_visible(rest) {
-        n += usize::from(c);
-        rest = &rest[len..];
-    }
-    n
-}
-
-/// Начало реплики с `n` видимыми буквами: теги внутри целиком, тег прямо за ними —
-/// тоже (печать не показывает половину тега).
-fn visible_prefix(text: &str, n: usize) -> &str {
-    let (mut shown, mut at) = (0, 0);
-    while let Some((c, len)) = next_visible(&text[at..]) {
-        if c && shown == n {
-            break;
-        }
-        shown += usize::from(c);
-        at += len;
-    }
-    &text[..at]
-}
-
-/// Следующий кусок: видимая буква (`true`) или тег (`false`), и его длина в байтах.
-fn next_visible(rest: &str) -> Option<(bool, usize)> {
-    let c = rest.chars().next()?;
-    if c != '{' {
-        return Some((true, c.len_utf8()));
-    }
-    if rest.starts_with("{{") {
-        return Some((true, 2));
-    }
-    match rest.find('}') {
-        Some(end) => Some((false, end + 1)),
-        None => Some((true, 1)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::play::ShownChoice;
-
-    /// Печать по буквам не показывает половину тега разметки (ТК.3).
-    #[test]
-    fn typing_skips_markup_tags() {
-        let t = "Я {b}жив{/b}{{";
-        assert_eq!(visible_len(t), 6);
-        assert_eq!(visible_prefix(t, 2), "Я {b}");
-        assert_eq!(visible_prefix(t, 3), "Я {b}ж");
-        assert_eq!(visible_prefix(t, 5), "Я {b}жив{/b}");
-        assert_eq!(visible_prefix(t, 6), t);
-    }
 
     fn line(text: &str, choices: &[&str]) -> Shown {
         Shown {
@@ -725,16 +728,16 @@ mod tests {
         st.set_speed(10.0);
         st.show(&line("Привет, путник", &[]));
         assert!(st.typing());
-        assert_eq!(st.shown_text(), "");
+        assert_eq!(st.shown_text(), "{typed}Привет, путник");
         st.tick(0.35);
-        assert_eq!(st.shown_text(), "При");
+        assert_eq!(st.shown_text(), "При{typed}вет, путник");
         assert_eq!(slot(&st.slots(), "story.say.typing"), &Slot::Flag(true));
         st.finish_typing();
         assert!(!st.typing());
         assert_eq!(st.shown_text(), "Привет, путник");
         st.show(&line("Ещё", &[]));
         st.tick(0.1);
-        assert_eq!(st.shown_text(), "Е");
+        assert_eq!(st.shown_text(), "Е{typed}щё");
         st.tick(5.0);
         assert!(!st.typing() && st.shown_text() == "Ещё");
         st.clear();
@@ -745,6 +748,30 @@ mod tests {
             slot(&st.slots(), "story.say.shown"),
             &Slot::Text("Снова".into())
         );
+    }
+
+    /// ТК.6: `{w}` останавливает печать — «допечатать» доводит до него, `go_on` идёт
+    /// дальше; `{nw}` видно хозяину; выбор и «Далее» допечатывают всё.
+    #[test]
+    fn typing_stops_at_waits() {
+        let mut st = Stage::new();
+        st.set_speed(10.0);
+        st.show(&line("Ну{w} и вот{nw}", &[]));
+        assert!(st.no_wait());
+        st.tick(0.15);
+        assert_eq!(st.shown_text(), "Н{typed}у{w} и вот{nw}");
+        st.finish_typing();
+        assert!(!st.typing() && st.paused());
+        assert_eq!(st.shown_text(), "Ну{w}{typed} и вот{nw}");
+        st.tick(5.0);
+        assert!(st.paused(), "без нажатия печать стоит");
+        assert!(st.go_on() && st.typing() && !st.paused());
+        st.tick(5.0);
+        assert!(!st.typing() && !st.paused() && !st.go_on());
+        assert_eq!(st.shown_text(), "Ну{w} и вот{nw}");
+        st.show(&line("а{w}б{w}в", &[]));
+        st.next();
+        assert_eq!(st.shown_text(), "а{w}б{w}в");
     }
 
     #[test]

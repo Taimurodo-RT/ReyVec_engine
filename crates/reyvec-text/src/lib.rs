@@ -702,6 +702,8 @@ impl TextLibrary {
                 S::Spacing(k) => builder.push(StyleProperty::LetterSpacing(k / scale), r),
                 // Цвет, прозрачность и рамка — кистью по кускам ниже.
                 S::Color(_) | S::Alpha(_) | S::Cap => {}
+                // Скорость печати (ТК.6) раскладку не меняет.
+                S::Speed(_) => {}
             }
         }
         for (i, (range, _)) in paints.iter().enumerate().skip(1) {
@@ -1426,6 +1428,27 @@ mod tests {
         // Незнакомое действие — его имя; «не больше строк» не теряет вставок до обрезки.
         let id = lib.add(TextBlock::new("{key=рывок}", 32.0).with_markup());
         assert_eq!(lib.get(id).unwrap().glyphs.len(), "рывок".chars().count());
+    }
+
+    /// Печать (ТК.6): с `{typed}` строка раскладывается так же, как целая, — слова не
+    /// прыгают на другую строку, — только ненапечатанные буквы прозрачные.
+    #[test]
+    fn typed_mark_keeps_words_in_place() {
+        let mut lib = TextLibrary::new();
+        let line = "Съешь же ещё этих мягких {b}французских{/b} булок, да выпей чаю";
+        let whole = lib.add(TextBlock::new(line, 24.0).width(300.0).with_markup());
+        let cut = line.find("французских").unwrap() + "фр".len();
+        let typed = format!("{}{{typed}}{}", &line[..cut], &line[cut..]);
+        let half = lib.add(TextBlock::new(typed, 24.0).width(300.0).with_markup());
+        let (w, h) = (lib.get(whole).unwrap(), lib.get(half).unwrap());
+        assert_eq!(w.lines, h.lines);
+        assert_eq!(w.glyphs.len(), h.glyphs.len());
+        for (a, b) in w.glyphs.iter().zip(&h.glyphs) {
+            assert_eq!(a.rect, b.rect);
+        }
+        let shown = h.glyphs.iter().filter(|g| g.paint.alpha > 0.0).count();
+        let letters = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+        assert_eq!(shown, letters("Съешь же ещё этих мягких фр"));
     }
 
     #[test]

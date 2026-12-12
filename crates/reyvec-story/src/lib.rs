@@ -34,6 +34,7 @@ pub mod reach;
 pub mod rename;
 pub mod text;
 pub mod translate;
+pub mod typing;
 pub mod voice;
 pub mod writer;
 

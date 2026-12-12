@@ -52,6 +52,21 @@ impl std::fmt::Display for Problem {
     }
 }
 
+/// Теги разметки текста (ТК.3–ТК.6, как в `reyvec_text::markup::TAGS`): `{b}`,
+/// `{/b}`, `{color=#…}`, `{w=0.5}` — не переменные. Неверный тег ищет редактор
+/// разборщиком разметки.
+pub const MARKUP_TAGS: &[&str] = &[
+    "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
+    "key", "w", "p", "nw", "fast", "cps", "typed",
+];
+
+/// `{…}` в реплике — тег разметки, а не переменная.
+pub fn is_markup_tag(inside: &str) -> bool {
+    let name = inside.trim().trim_start_matches('/');
+    let name = name.split_once('=').map_or(name, |(n, _)| n).trim();
+    MARKUP_TAGS.contains(&name)
+}
+
 /// Проверяет весь сюжет и заодно разбирает все условия.
 pub fn check(story: &mut Story) -> Vec<Problem> {
     let mut out = Vec::new();
@@ -311,7 +326,7 @@ fn check_dialog(story: &mut Story, id: &str, out: &mut Vec<Problem>) {
                 texts.extend(choices.iter().map(|c| c.text.as_str()));
                 for t in texts {
                     for p in placeholders(t) {
-                        if !story.vars.contains_key(p) {
+                        if !story.vars.contains_key(p) && !is_markup_tag(p) {
                             out.push(Problem::error(
                                 &file,
                                 place,
@@ -366,7 +381,7 @@ fn check_dialog(story: &mut Story, id: &str, out: &mut Vec<Problem>) {
                     }
                 }
                 for p in placeholders(fallback) {
-                    if !story.vars.contains_key(p) {
+                    if !story.vars.contains_key(p) && !is_markup_tag(p) {
                         out.push(Problem::error(
                             &file,
                             place,
@@ -856,6 +871,24 @@ mod deep_tests {
         let mut files: Vec<(&str, &str)> = EXAMPLE.to_vec();
         files.extend_from_slice(extra);
         Story::from_texts(&files).0
+    }
+
+    /// Теги разметки в реплике — не переменные (ТК.6).
+    #[test]
+    fn markup_tags_are_not_variables() {
+        for t in [
+            "b",
+            "/b",
+            "color=#ff0000",
+            "w=0.5",
+            " p ",
+            "cps=*2",
+            "/cps",
+            "nw",
+        ] {
+            assert!(is_markup_tag(t), "{t}");
+        }
+        assert!(!is_markup_tag("hero.name") && !is_markup_tag("gold"));
     }
 
     #[test]

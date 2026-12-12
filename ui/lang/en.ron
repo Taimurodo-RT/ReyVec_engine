@@ -27,6 +27,7 @@
         "pad.back": "back",
         "pad.resume": "resume",
         "settings.ui_scale": "Interface size: {n}%",
+        "settings.text_speed": "Text speed: {n} letters/s",
         "settings.back": "Back",
         "menu.quit": "Quit",
         "hud.stamina": "Stamina",

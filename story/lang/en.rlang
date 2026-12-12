@@ -21,6 +21,6 @@
     "uchenik.privet.privet": "Oh, hi! Looking for uncle Boris? He's in the forge, waiting for ore.",
     "uchenik.privet.privet.1": "And who are you?",
     "uchenik.privet.privet.2": "Bye!",
-    "uchenik.privet.kto": "Petka, his apprentice. I'll forge my own sword soon!",
+    "uchenik.privet.kto": "Petka, his apprentice.{w} I'll forge {b}my own{/b} sword soon!",
     "uchenik.privet.poka": "Come again!",
 }

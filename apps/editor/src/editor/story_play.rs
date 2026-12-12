@@ -334,6 +334,10 @@ impl Player {
             self.stage.finish_typing();
             return;
         }
+        // Печать стоит на `{w}` (ТК.6): «Дальше» печатает дальше.
+        if self.stage.go_on() {
+            return;
+        }
         if self.next {
             self.next = false;
             self.stage.next();

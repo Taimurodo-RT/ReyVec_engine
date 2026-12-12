@@ -752,6 +752,7 @@ impl StoryUi {
                 }
             }
         }
+        out.extend(markup_problems(&self.story));
         if let Some(dir) = &self.dir {
             out.extend(mood_problems(&self.story, dir));
             let root = dir.parent().unwrap_or(dir);
@@ -2122,6 +2123,59 @@ fn role_problems(s: &Story, roles: &std::collections::BTreeSet<String>) -> Vec<P
 
 /// Настроения без картинки (Сю.17): реплика просит «zloy», а у персонажа есть картинки,
 /// но не эта. У персонажа совсем без картинок портрет рисуется буквами — это не ошибка.
+/// Разметка в репликах и вариантах (ТК.6): незнакомый или неверный тег — ошибка с
+/// карточкой, как в «Отладчике экрана». `{переменная}` сюжета — не тег.
+fn markup_problems(s: &Story) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for d in s.dialogs.values() {
+        let file = file_of(s, &Item::Dialog(d.id.clone()));
+        for n in &d.nodes {
+            let (id, texts): (&str, Vec<&str>) = match n {
+                Node::Line {
+                    id, text, choices, ..
+                } => (
+                    id,
+                    std::iter::once(text.as_str())
+                        .chain(choices.iter().map(|c| c.text.as_str()))
+                        .collect(),
+                ),
+                Node::Generate { id, fallback, .. } => (id, vec![fallback.as_str()]),
+                _ => continue,
+            };
+            for text in texts {
+                if let Err(e) = reyvec_text::markup::parse(&without_vars(text, s)) {
+                    let what = e.message.split("; теги:").next().unwrap_or(&e.message);
+                    out.push(Problem::error(&file, id, format!("разметка: {what}")));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Реплика без `{переменных}` сюжета: на их месте — буква, чтобы разметка не приняла
+/// их за теги.
+fn without_vars(text: &str, s: &Story) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find('}') {
+            Some(close) if s.vars.contains_key(&after[..close]) => {
+                out.push('x');
+                rest = &after[close + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn mood_problems(s: &Story, dir: &Path) -> Vec<Problem> {
     let mut known: std::collections::HashMap<String, Vec<reyvec_story::portraits::Mood>> =
         std::collections::HashMap::new();
@@ -3193,6 +3247,34 @@ mod tests {
     /// «Двое за дверью» засчитывает сцена, руду — скрипт. Найденную ею дыру примера
     /// (стадию «zhdat» задания «Меч для героя» никто не завершал) закрыл ответ «Меч готов?»
     /// в приветствии кузнеца — теперь пример чистый.
+    /// ТК.6: неверный тег в реплике или варианте — ошибка у карточки; верные теги и
+    /// `{переменные}` сюжета — нет. Список тегов сюжета тот же, что у разметки.
+    #[test]
+    fn bad_markup_in_a_line_is_found() {
+        assert_eq!(reyvec_story::check::MARKUP_TAGS, reyvec_text::markup::TAGS);
+        let d = r#"(
+            format: "reyvec-dialog",
+            id: "test.razmetka",
+            nodes: [
+                Line(id: "a", who: "kuznec", text: "{b}Привет{/b}, {hero.name}!{w} Ну{p}вот{nw}", choices: [
+                    (text: "Да {wave}", next: "b"),
+                ]),
+                Line(id: "b", who: "kuznec", text: "Цвет {color=красный}тут"),
+            ],
+        )"#;
+        let mut files = reyvec_story::EXAMPLE.to_vec();
+        files.push(("dialogs/test.razmetka.ron", d));
+        let (s, _) = Story::from_texts(&files);
+        let p: Vec<(String, String)> = markup_problems(&s)
+            .into_iter()
+            .map(|p| (p.place, p.text))
+            .collect();
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(p[0].0 == "a" && p[0].1.contains("{wave}"), "{p:?}");
+        assert!(p[1].0 == "b" && p[1].1.contains("цвет"), "{p:?}");
+        assert!(markup_problems(&Story::from_texts(reyvec_story::EXAMPLE).0).is_empty());
+    }
+
     #[test]
     fn smart_check_of_engine_example() {
         let mut ui = StoryUi::default();
