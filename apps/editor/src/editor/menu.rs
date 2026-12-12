@@ -233,7 +233,7 @@ impl Entry<'_, '_> {
         menu.before_item();
         let ui = &mut *menu.ui;
         let (fg, ic): (Color32, Color32) = if danger { (BAD, BAD) } else { (TEXT, TEXT_DIM) };
-        let label = RichText::new(text).color(fg);
+        let label = RichText::new(&text).color(fg);
         let mut button = match icons::image(ui.ctx(), icon, ic) {
             Some(img) => egui::Button::image_and_text(img, label),
             None => egui::Button::new(label),
@@ -247,6 +247,8 @@ impl Entry<'_, '_> {
             button = button.shortcut_text(RichText::new(k).color(MUTED));
         }
         let mut r = ui.add_enabled(enabled, button);
+        // Для чтения с экрана и тестов мышью — надпись без клавиши справа.
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &text));
         if let Some(h) = hint {
             r = if enabled {
                 r.on_hover_text(h)
@@ -418,5 +420,41 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "нет в Lucide:\n{}", missing.join("\n"));
+    }
+
+    /// Меню правой кнопки строятся только здесь (правило 13 `docs/editor-growth.md`):
+    /// прямой `context_menu` в коде вкладки — тест красный.
+    #[test]
+    fn nobody_builds_menus_past_this_module() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        let mut found = Vec::new();
+        let marks = [
+            concat!(".context", "_menu("),
+            concat!("Popup::context", "_menu("),
+        ];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") || p.ends_with("editor/menu.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    if marks.iter().any(|m| line.contains(m)) {
+                        found.push(format!("{}:{}", p.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "меню мимо menu.rs (возьми menu::show):\n{}",
+            found.join("\n")
+        );
     }
 }
