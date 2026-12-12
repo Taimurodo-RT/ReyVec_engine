@@ -829,6 +829,8 @@ impl UiScreens {
                 CanvasCmd::Copy => self.copy_chosen(ui.ctx(), false),
                 CanvasCmd::Cut => self.copy_chosen(ui.ctx(), true),
                 CanvasCmd::Paste => menu::send_cmd(ui.ctx(), menu::TextCmd::Paste),
+                CanvasCmd::CopyLook => self.copy_look(),
+                CanvasCmd::PasteLook => self.paste_look(),
             }
         }
         let response = ui.allocate_rect(view, Sense::click_and_drag());
@@ -957,6 +959,8 @@ impl UiScreens {
                 picked = Some(CanvasCmd::Paste);
             }
             if let Some(own) = block {
+                m.separator();
+                look_items(m, own, &mut picked);
                 m.separator();
                 if m.item("trash", "Удалить")
                     .key("Delete")
@@ -1687,14 +1691,37 @@ impl Saved {
 /// Пункт меню правой кнопки по холсту экрана (КМ.5): выполняется в следующем кадре,
 /// когда экран не занят рисованием.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CanvasCmd {
+pub(super) enum CanvasCmd {
     Duplicate,
     Copy,
     Cut,
     Paste,
     Remove,
+    /// Оформление блока в буфер (раунд 10).
+    CopyLook,
+    /// Оформление из буфера — выбранным (раунд 10).
+    PasteLook,
 }
 
-fn canvas_cmd_id() -> egui::Id {
+/// «Копировать оформление» и «Вставить оформление» (раунд 10) — в меню холста и дерева.
+pub(super) fn look_items(m: &mut menu::Menu<'_>, own: bool, picked: &mut Option<CanvasCmd>) {
+    if m.item("paintbrush", "Копировать оформление")
+        .key("Ctrl+Alt+C")
+        .hint("Цвета, размеры, отступы, шрифт, состояния — без текста и данных")
+        .clicked()
+    {
+        *picked = Some(CanvasCmd::CopyLook);
+    }
+    if m.item("paint-bucket", "Вставить оформление")
+        .key("Ctrl+Alt+V")
+        .enabled(own)
+        .hint("Скопированное оформление — всем выбранным блокам")
+        .clicked()
+    {
+        *picked = Some(CanvasCmd::PasteLook);
+    }
+}
+
+pub(super) fn canvas_cmd_id() -> egui::Id {
     egui::Id::unique("ui-canvas-menu-cmd")
 }

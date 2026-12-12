@@ -521,6 +521,8 @@ pub(crate) struct UiScreens {
     piece_name: Option<String>,
     /// Буфер блоков (И.13и): тексты скопированных блоков, общий для всех экранов.
     clip: Vec<String>,
+    /// Буфер оформления (раунд 10, Ctrl+Alt+C): модификаторы и состояния блока.
+    look_clip: Option<canvas::LookClip>,
     /// Окно «Все размеры окна» и его снимки (ключ — разбор и длина текста файла).
     sizes_open: bool,
     sizes: Option<((u64, u64), Vec<SizeShot>)>,

@@ -266,6 +266,13 @@ pub(super) fn tree(
             *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
         }
         m.separator();
+        let mut picked = None;
+        super::view::look_items(m, !in_button, &mut picked);
+        if let Some(cmd) = picked {
+            m.ui()
+                .data_mut(|d| d.insert_temp(super::view::canvas_cmd_id(), cmd));
+        }
+        m.separator();
         if m.item("trash", "Удалить")
             .enabled(!in_button)
             .danger()
