@@ -542,6 +542,7 @@ impl UiScreens {
         let look = el.look;
 
         let found = super::args_card::known(&src);
+        let pictures = inline_pictures(&open.dir);
         let lang_keys = {
             let langs = self.shelf.langs(&open.dir);
             langs
@@ -700,6 +701,56 @@ impl UiScreens {
                         if let Some(hex) = Card::color_button(ui, None) {
                             wrap(format!("{{color={hex}}}"), "{/color}");
                         }
+                    });
+                    // Вставки в строку (ТК.5): значок, картинка, клавиша действия — туда,
+                    // где кончается выделение в поле (иначе в конец).
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "");
+                        let at = open
+                            .text_pick
+                            .as_ref()
+                            .filter(|(p, _)| *p == path)
+                            .map(|(_, r)| r.end);
+                        let mut put = |tag: String| {
+                            card.edits.push((Edit::Text(insert_at(&now, at, &tag)), true));
+                        };
+                        ui.menu_button("+ Вставить ▾", |ui| {
+                            ui.menu_button("Значок", |ui| {
+                                for name in INLINE_ICONS {
+                                    if ui.button(*name).clicked() {
+                                        put(format!("{{icon={name}}}"));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.menu_button("Клавиша действия", |ui| {
+                                for (name, label) in INLINE_KEYS {
+                                    if ui.button(*label).clicked() {
+                                        put(format!("{{key={name}}}"));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.menu_button("Картинка", |ui| {
+                                if pictures.is_empty() {
+                                    ui.label(
+                                        RichText::new("в папке images рядом с экраном пусто")
+                                            .small()
+                                            .color(MUTED),
+                                    );
+                                }
+                                for p in &pictures {
+                                    if ui.button(p).clicked() {
+                                        put(format!("{{image={p}}}"));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        })
+                        .response
+                        .on_hover_text(
+                            "Значок, картинка или клавиша действия прямо в строке: {icon=…}, {image=…}, {key=…}. Клавишу игра показывает ту, что назначена сейчас",
+                        );
                     });
                 }
                 // Вставить данные игры в строку (СВ.3): `\(путь)` в конец.
@@ -1774,6 +1825,59 @@ fn wrap_in_tag(
     format!("{before}{open}{inner}{close}{after}")
 }
 
+/// Вставляет `tag` в текст после буквы номер `at` (без места — в конец).
+fn insert_at(text: &str, at: Option<usize>, tag: &str) -> String {
+    let byte = at
+        .and_then(|c| text.char_indices().nth(c).map(|(b, _)| b))
+        .unwrap_or(text.len());
+    format!("{}{tag}{}", &text[..byte], &text[byte..])
+}
+
+/// Значки для «+ Вставить» (ТК.5): частые из Lucide; любой другой пишется текстом.
+const INLINE_ICONS: &[&str] = &[
+    "star", "heart", "coins", "gem", "key", "sword", "shield", "zap", "clock", "map-pin",
+];
+
+/// Действия игрока для `{key=…}`: имя в файле и подпись.
+const INLINE_KEYS: &[(&str, &str)] = &[
+    ("прыжок", "Прыжок"),
+    ("рывок", "Рывок"),
+    ("удар", "Удар"),
+    ("взять", "Взять"),
+    ("влево", "Влево"),
+    ("вправо", "Вправо"),
+    ("вверх", "Вверх"),
+    ("вниз", "Вниз"),
+];
+
+/// Картинки для `{image=…}`: файлы `images/` рядом с экраном (и на уровень глубже),
+/// путями от папки экрана.
+fn inline_pictures(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let picture = |p: &std::path::Path| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "svg"))
+    };
+    let mut walk = vec![(dir.join("images"), "images".to_owned(), 0)];
+    while let Some((d, rel, depth)) = walk.pop() {
+        let Ok(read) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in read.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() && depth < 1 {
+                walk.push((p, format!("{rel}/{name}"), depth + 1));
+            } else if picture(&p) {
+                out.push(format!("{rel}/{name}"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Строки и буквы (ТК.4) в разделе «Текст»: интервал, расстояние букв, отступ абзаца,
 /// «не больше N строк», регистр и перенос.
 fn text_lines_rows(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card<'_>) {
@@ -2112,6 +2216,44 @@ mod tests {
         bot.click("Ж");
         bot.settle();
         assert!(!read().contains("{b}"), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.5: значок и клавиша действия вставляются в строку из «+ Вставить».
+    #[test]
+    fn inline_icon_and_key_by_mouse() {
+        assert_eq!(super::insert_at("Жми", Some(1), "{x}"), "Ж{x}ми");
+        assert_eq!(super::insert_at("Жми", None, "{x}"), "Жми{x}");
+        let dir = std::env::temp_dir().join(format!("reyvec-inline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/images")).unwrap();
+        std::fs::write(dir.join("ui/images/coin.png"), "").unwrap();
+        assert_eq!(super::inline_pictures(&dir.join("ui")), ["images/coin.png"]);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("+ Вставить ▾");
+        bot.click("Значок");
+        bot.click("star");
+        bot.settle();
+        assert!(read().contains("{icon=star}\""), "{}", read());
+        bot.click("+ Вставить ▾");
+        bot.click("Клавиша действия");
+        bot.click("Прыжок");
+        bot.settle();
+        assert!(read().contains("{icon=star}{key=прыжок}\""), "{}", read());
+        let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
+        assert!(s.element(&[0]).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

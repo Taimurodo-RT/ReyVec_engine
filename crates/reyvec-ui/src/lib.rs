@@ -541,6 +541,8 @@ pub struct UiScreen {
     fallback_fonts: Vec<std::sync::Arc<Vec<u8>>>,
     /// Свои шрифты игры из `ui/fonts` (ТК.1): `.font(32, "Pixel")`.
     project_fonts: Vec<std::sync::Arc<fonts::ProjectFont>>,
+    /// Названия клавиш действий для `{key=…}` в текстах (ТК.5), их даёт игра.
+    key_names: std::sync::Arc<std::collections::BTreeMap<String, String>>,
     /// Перенесённые тексты (И.10б): ширина переноса и ширина текста в одну строку,
     /// пиксели экрана 1920×1080.
     wraps: std::collections::HashMap<TextId, (f32, f32)>,
@@ -780,6 +782,7 @@ impl UiScreen {
     /// файлы `read_images` прочитает снова.
     fn share_with(&mut self, o: &UiScreen) {
         self.fallback_fonts = o.fallback_fonts.clone();
+        self.key_names = o.key_names.clone();
         self.env.data = o.env.data.clone();
         if self.dir.is_some() && self.dir == o.dir {
             self.images = o.images.clone();
@@ -797,6 +800,42 @@ impl UiScreen {
     pub fn set_image(&mut self, path: &str, img: std::sync::Arc<image::UiImage>) {
         self.images.insert(image::intern(path), img);
         self.fresh = false;
+    }
+
+    /// Названия клавиш действий игрока для `{key=…}` в текстах (ТК.5): имя действия
+    /// (`прыжок`, `jump`) → что нажать сейчас («Пробел», «A»). Новые названия
+    /// раскладывают тексты заново.
+    pub fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
+        if *self.key_names != names {
+            self.key_names = std::sync::Arc::new(names);
+            let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
+            let mut wraps = std::mem::take(&mut self.wraps);
+            let ctx = self.text_ctx();
+            let mut next = 0;
+            for s in &self.screens {
+                sync_text(
+                    &s.root,
+                    &mut text,
+                    &self.text_ids,
+                    &mut wraps,
+                    &mut next,
+                    &ctx,
+                );
+            }
+            self.text = text;
+            self.wraps = wraps;
+            self.fresh = false;
+        }
+    }
+
+    /// Что нужно текстам кроме самого текста: шрифты, клавиши, размеры картинок.
+    fn text_ctx(&self) -> TextCtx<'_> {
+        TextCtx {
+            fonts: &self.project_fonts,
+            keys: &self.key_names,
+            images: &self.images,
+            vectors: &self.vectors,
+        }
     }
 
     /// Ролики экранов файла (`video("…")`, Вд.2): путь и как показывать, каждый путь
@@ -1056,6 +1095,69 @@ impl UiScreen {
         }
     }
 
+    /// Значок или картинка в строке текста (ТК.5) в прямоугольнике `rect` (пиксели
+    /// окна): значок — цветом букв `tint`, картинка — как есть (с их прозрачностью).
+    fn push_atom(
+        &self,
+        atom: &reyvec_text::AtomBox,
+        rect: [f32; 4],
+        tint: [f32; 4],
+        clip: [f32; 4],
+        out: &mut UiDraw,
+    ) {
+        use reyvec_text::markup::AtomKind;
+        let px = |v: f32| v.round().clamp(1.0, 4096.0) as u32;
+        let (pw, ph) = (px(rect[2] - rect[0]), px(rect[3] - rect[1]));
+        let raster = |id: image::ImageId, v: &image::UiVector| {
+            self.rasters
+                .borrow_mut()
+                .entry((id, pw, ph))
+                .or_insert_with(|| v.raster(pw, ph))
+                .clone()
+        };
+        let (img, color) = match &atom.kind {
+            AtomKind::Icon(name) => {
+                let Some(icon) = self.icon(name, 0.0) else {
+                    return;
+                };
+                let color = if icon.tint {
+                    tint
+                } else {
+                    [1.0, 1.0, 1.0, tint[3]]
+                };
+                (raster(icon.id, &icon.vector), color)
+            }
+            AtomKind::Image(path) => {
+                let id = image::intern(path);
+                let img = match (self.images.get(&id), self.vectors.get(&id)) {
+                    (Some(i), _) => i.clone(),
+                    (_, Some(v)) => raster(id, v),
+                    _ => return,
+                };
+                (img, [1.0, 1.0, 1.0, tint[3]])
+            }
+            AtomKind::Key(_) => return,
+        };
+        let index = match out.images.iter().position(|i| i.key == img.key) {
+            Some(i) => i,
+            None => {
+                out.images.push(img);
+                out.images.len() - 1
+            }
+        } as u32;
+        out.quads.push(UiQuad {
+            turn: NO_TURN,
+            clip,
+            rect,
+            color,
+            kind: QuadKind::Image {
+                image: index,
+                uv: [0.0, 0.0, 1.0, 1.0],
+                radius: 0.0,
+            },
+        });
+    }
+
     /// Рисунок значка `name` толщиной `weight` (0 — как у набора): свой файл игры или
     /// Lucide. `None` — такого нет.
     fn icon(&self, name: &str, weight: f32) -> Option<IconDrawing> {
@@ -1303,6 +1405,7 @@ impl UiScreen {
             text: TextLibrary::placeholder(),
             fallback_fonts: Vec::new(),
             project_fonts: Vec::new(),
+            key_names: std::sync::Arc::default(),
             wraps: std::collections::HashMap::new(),
             text_ids: Vec::new(),
             draw: UiDraw::default(),
@@ -1429,8 +1532,9 @@ impl UiScreen {
             check_fonts(&s.root, &self.project_fonts)?;
         }
         let mut text_ids = Vec::new();
+        let ctx = self.text_ctx();
         for s in &screens {
-            collect_text(&s.root, &mut text, &mut text_ids, &self.project_fonts);
+            collect_text(&s.root, &mut text, &mut text_ids, &ctx);
         }
         self.screens = screens;
         self.text = text;
@@ -2659,14 +2763,19 @@ impl UiScreen {
             .map(|s| count_text(&s.root))
             .sum();
         let mut next = first;
+        let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
+        let mut wraps = std::mem::take(&mut self.wraps);
+        let ctx = self.text_ctx();
         sync_text(
             &self.screens[self.current].root,
-            &mut self.text,
+            &mut text,
             &self.text_ids,
-            &mut self.wraps,
+            &mut wraps,
             &mut next,
-            &self.project_fonts,
+            &ctx,
         );
+        self.text = text;
+        self.wraps = wraps;
         self.fresh = false;
     }
 
@@ -3866,6 +3975,23 @@ impl UiScreen {
                     if n == fill {
                         for rule in &laid.rules {
                             let [l, t, r, b] = rule.rect;
+                            let c = painted(layer.color, rule.paint);
+                            // Рамка `{cap}` (ТК.5): обводка цветом букв, внутри чуть темнее.
+                            let kind = if rule.paint.cap {
+                                QuadKind::Block {
+                                    radius: CAP_RADIUS * scale,
+                                    border: CAP_BORDER * scale,
+                                    border_color: c,
+                                    gradient: None,
+                                }
+                            } else {
+                                QuadKind::Block {
+                                    radius: 0.0,
+                                    border: 0.0,
+                                    border_color: [0.0; 4],
+                                    gradient: None,
+                                }
+                            };
                             out.quads.push(UiQuad {
                                 turn: NO_TURN,
                                 clip,
@@ -3875,14 +4001,24 @@ impl UiScreen {
                                     (left + r) * scale,
                                     (top - b) * scale,
                                 ],
-                                color: painted(layer.color, rule.paint),
-                                kind: QuadKind::Block {
-                                    radius: 0.0,
-                                    border: 0.0,
-                                    border_color: [0.0; 4],
-                                    gradient: None,
+                                color: if rule.paint.cap {
+                                    [c[0], c[1], c[2], c[3] * CAP_FILL]
+                                } else {
+                                    c
                                 },
+                                kind,
                             });
+                        }
+                        // Значки и картинки в строке (ТК.5).
+                        for atom in &laid.atoms {
+                            let [l, t, r, b] = atom.rect;
+                            let rect = [
+                                (left + l) * scale,
+                                (top - t) * scale,
+                                (left + r) * scale,
+                                (top - b) * scale,
+                            ];
+                            self.push_atom(atom, rect, painted(layer.color, atom.paint), clip, out);
                         }
                     }
                     for g in &laid.glyphs {
@@ -4216,6 +4352,13 @@ fn icon_names(el: &Element, out: &mut Vec<(String, Pos)>) {
     {
         out.push((spec.name.clone(), el.pos));
     }
+    for (kind, pos) in text_atoms(el) {
+        if let reyvec_text::markup::AtomKind::Icon(n) = kind
+            && !out.iter().any(|(m, _)| *m == n)
+        {
+            out.push((n, pos));
+        }
+    }
     for c in &el.children {
         icon_names(c, out);
     }
@@ -4319,8 +4462,30 @@ fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
             model::Step::Args(a, _) => args(a, out),
         }
     }
+    // Картинки в строке (`{image=…}`, ТК.5).
+    for (kind, pos) in text_atoms(el) {
+        if let reyvec_text::markup::AtomKind::Image(p) = kind
+            && !out.iter().any(|(q, _)| *q == p)
+        {
+            out.push((p, pos));
+        }
+    }
     for c in &el.children {
         image_paths(c, out);
+    }
+}
+
+/// Вставки (`{icon=…}`, `{image=…}`, ТК.5) в тексте блока, если он не поле ввода.
+fn text_atoms(el: &Element) -> Vec<(reyvec_text::markup::AtomKind, Pos)> {
+    match &el.kind {
+        Kind::Text(spec) if el.field.is_none() && spec.text.contains('{') => {
+            reyvec_text::markup::parse_lenient(&spec.text)
+                .atoms
+                .into_iter()
+                .map(|a| (a.kind, el.pos))
+                .collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -4629,17 +4794,43 @@ fn faded(c: Color, opacity: f32) -> [f32; 4] {
 
 // Цвет букв берётся из элемента при рисовании, поэтому в блоке текста его нет: смена
 // цвета при наведении не раскладывает текст заново.
-fn collect_text(
-    el: &Element,
-    text: &mut TextLibrary,
-    ids: &mut Vec<TextId>,
-    fonts: &[std::sync::Arc<fonts::ProjectFont>],
-) {
+fn collect_text(el: &Element, text: &mut TextLibrary, ids: &mut Vec<TextId>, ctx: &TextCtx) {
     if let Kind::Text(spec) = &el.kind {
-        ids.push(text.add(text_block(el, spec, fonts)));
+        ids.push(text.add(text_block(el, spec, ctx)));
     }
     for c in &el.children {
-        collect_text(c, text, ids, fonts);
+        collect_text(c, text, ids, ctx);
+    }
+}
+
+/// Что нужно блоку текста кроме самого текста (ТК.1, ТК.5).
+struct TextCtx<'a> {
+    fonts: &'a [std::sync::Arc<fonts::ProjectFont>],
+    keys: &'a std::sync::Arc<std::collections::BTreeMap<String, String>>,
+    images: &'a std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiImage>>,
+    vectors: &'a std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiVector>>,
+}
+
+impl TextCtx<'_> {
+    /// Ширина к высоте картинок `{image=…}` строки `text`, которые уже прочитаны.
+    fn aspects(&self, text: &str) -> std::sync::Arc<std::collections::BTreeMap<String, f32>> {
+        if !text.contains("{image") {
+            return std::sync::Arc::default();
+        }
+        let rich = reyvec_text::markup::parse_lenient(text);
+        let mut out = std::collections::BTreeMap::new();
+        for a in &rich.atoms {
+            if let reyvec_text::markup::AtomKind::Image(p) = &a.kind {
+                let id = image::intern(p);
+                let aspect = match (self.images.get(&id), self.vectors.get(&id)) {
+                    (Some(i), _) if i.size[1] > 0 => i.size[0] as f32 / i.size[1] as f32,
+                    (_, Some(v)) => v.aspect(),
+                    _ => continue,
+                };
+                out.insert(p.clone(), aspect);
+            }
+        }
+        std::sync::Arc::new(out)
     }
 }
 
@@ -4650,7 +4841,7 @@ fn sync_text(
     ids: &[TextId],
     wraps: &mut std::collections::HashMap<TextId, (f32, f32)>,
     next: &mut usize,
-    fonts: &[std::sync::Arc<fonts::ProjectFont>],
+    ctx: &TextCtx,
 ) {
     if let Kind::Text(spec) = &el.kind {
         if let Some(id) = ids.get(*next) {
@@ -4659,7 +4850,7 @@ fn sync_text(
             });
             // Перенос (И.10б) остаётся, пока текст тот же; новый текст — снова в одну
             // строку, раскладка перенесёт его заново, если не влезет.
-            let block = text_block(el, spec, fonts);
+            let block = text_block(el, spec, ctx);
             let block = match wraps.get(id) {
                 Some((w, _)) if same => block.width(*w),
                 _ => {
@@ -4672,16 +4863,13 @@ fn sync_text(
         *next += 1;
     }
     for c in &el.children {
-        sync_text(c, text, ids, wraps, next, fonts);
+        sync_text(c, text, ids, wraps, next, ctx);
     }
 }
 
 /// Блок текста для библиотеки: у поля ввода — с местами курсора.
-fn text_block(
-    el: &Element,
-    spec: &model::TextSpec,
-    fonts: &[std::sync::Arc<fonts::ProjectFont>],
-) -> TextBlock {
+fn text_block(el: &Element, spec: &model::TextSpec, ctx: &TextCtx) -> TextBlock {
+    let fonts = ctx.fonts;
     let l = spec.lines;
     let mut block = TextBlock::new(spec.text.clone(), spec.size)
         .weight(spec.weight)
@@ -4707,9 +4895,18 @@ fn text_block(
     if el.field.is_some() {
         block.with_carets()
     } else {
-        block.with_markup()
+        block
+            .with_keys(ctx.keys.clone())
+            .with_aspects(ctx.aspects(&spec.text))
+            .with_markup()
     }
 }
+
+/// Рамка `{cap}` вокруг названия клавиши (ТК.5): скругление и толщина в пикселях
+/// экрана 1920×1080, заливка — доля прозрачности цвета букв.
+const CAP_RADIUS: f32 = 5.0;
+const CAP_BORDER: f32 = 1.5;
+const CAP_FILL: f32 = 0.12;
 
 /// Файлов встроенных шрифтов в новой библиотеке текста: Inter обычный и полужирный.
 const BUILT_IN_FONT_FILES: usize = 2;
@@ -5108,6 +5305,53 @@ mod tests {
     /// Разметка в тексте (ТК.3): теги не рисуются, кусок `{color=…}` своего цвета, черта
     /// `{u}` — прямоугольником, наклон `{i}` уходит в четырёхугольник буквы; поле ввода
     /// показывает набранное как есть; ошибочный тег — ошибка сборки с подсказкой.
+    #[test]
+    fn icons_images_and_keys_in_text() {
+        let src = r#"screen S {
+            Text("Жми {key=прыжок} {icon=sword} {image=\"a.png\"}").color(#FF0000)
+        }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        ui.set_image("a.png", image::UiImage::new(2, 1, vec![255; 8]));
+        let images = |ui: &mut UiScreen| {
+            let d = ui.draw([1920.0, 1080.0]).clone();
+            let pics: Vec<_> = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Image { .. }))
+                .map(|q| (q.rect, q.color))
+                .collect();
+            let caps = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Block { border, .. } if border > 0.0))
+                .count();
+            let letters = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .count();
+            (pics, caps, letters)
+        };
+        let (pics, caps, letters) = images(&mut ui);
+        assert_eq!(pics.len(), 2, "значок и картинка");
+        assert_eq!(caps, 1, "рамка клавиши");
+        assert_eq!(
+            letters,
+            "Жмипрыжок".chars().count(),
+            "без названия — имя действия"
+        );
+        let (icon, img) = (pics[0], pics[1]);
+        assert!(icon.1[0] > 0.9 && icon.1[1] < 0.1, "значок цветом букв");
+        assert_eq!(img.1[..3], [1.0; 3], "картинка как есть");
+        let w = |r: [f32; 4]| r[2] - r[0];
+        let h = |r: [f32; 4]| r[3] - r[1];
+        assert!((w(img.0) - 2.0 * h(img.0)).abs() < 1.0, "2:1: {:?}", img.0);
+        assert!(img.0[0] > icon.0[2]);
+        ui.set_key_names([("прыжок".to_owned(), "Пробел".to_owned())].into());
+        let (_, _, letters) = images(&mut ui);
+        assert_eq!(letters, "ЖмиПробел".chars().count());
+    }
+
     #[test]
     fn markup_in_text() {
         let src = r#"screen S {

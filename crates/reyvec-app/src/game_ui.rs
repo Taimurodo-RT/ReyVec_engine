@@ -604,6 +604,25 @@ impl GameUi {
         }
     }
 
+    /// Названия клавиш действий для `{key=…}` в текстах экранов (ТК.5): действие по
+    /// имени из настроек (`прыжок`) и по-английски (`jump`), свои действия игры — по
+    /// своему имени; значение — первая привязка («Пробел»).
+    pub(crate) fn key_names(&self) -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
+        for a in Action::ALL {
+            if let Some(label) = self.controls.inputs(a).iter().find_map(|k| k.label()) {
+                out.insert(a.key().to_owned(), label.to_owned());
+                out.insert(format!("{a:?}").to_lowercase(), label.to_owned());
+            }
+        }
+        for (name, inputs) in self.controls.own_actions() {
+            if let Some(label) = inputs.iter().find_map(|k| k.label()) {
+                out.insert(name.clone(), label.to_owned());
+            }
+        }
+        out
+    }
+
     /// Что показывает меню паузы из файла: клавиши, настройки, строки под ними.
     pub(crate) fn pause_data(&self) -> PauseData {
         let actions = Action::ALL
@@ -939,6 +958,9 @@ mod tests {
         assert_eq!(g.menu_screen(), Some("Pause"));
         g.set_menu_screen("Controls");
         assert_eq!(g.pause_data().screen, "Controls");
+        let names = g.key_names();
+        assert_eq!(names.get("прыжок").map(String::as_str), Some("Пробел"));
+        assert_eq!(names.get("jump"), names.get("прыжок"));
         // «Заменить» у прыжка: меню ждёт клавишу, строка прыжка это показывает.
         g.pause_command(PauseCommand::Bind(Action::Jump));
         assert!(g.capturing());

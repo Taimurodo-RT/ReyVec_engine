@@ -224,6 +224,16 @@ impl std::fmt::Debug for UiVector {
 }
 
 impl UiVector {
+    /// Ширина к высоте рисунка.
+    pub fn aspect(&self) -> f32 {
+        let s = self.tree.size();
+        if s.height() > 0.0 {
+            s.width() / s.height()
+        } else {
+            1.0
+        }
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Arc<Self>, String> {
         let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
             .map_err(|e| e.to_string())?;
