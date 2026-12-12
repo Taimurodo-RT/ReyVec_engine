@@ -77,6 +77,8 @@ struct Shared {
     debug_from: Mutex<Option<([f32; 3], f32)>>,
     debug: Mutex<Option<SpaceDebug>>,
     steps: AtomicU64,
+    /// Последние часы, которые поток уже взял в расчёт (биты `f64`; `NaN` — ещё ни одних).
+    seen: AtomicU64,
 }
 
 /// Поток физики и логики сцены «3D».
@@ -102,6 +104,7 @@ impl SpaceLogic {
             debug_from: Mutex::new(None),
             debug: Mutex::new(None),
             steps: AtomicU64::new(0),
+            seen: AtomicU64::new(f64::NAN.to_bits()),
         });
         let (tx, rx) = channel();
         let inner = shared.clone();
@@ -260,6 +263,14 @@ impl SpaceLogic {
         lock(&self.shared.snaps).1.flow.clone()
     }
 
+    /// Последние часы, которые поток уже взял в расчёт ([`Self::set_clock`]); `NaN` — ещё
+    /// ни одних. Первые часы — только точка отсчёта, поэтому проверкам, которые шагают
+    /// по одному шагу, нужно дождаться, пока поток их увидит: иначе он может взять за
+    /// отсчёт уже следующие часы, и шаг, которого ждёт проверка, не случится никогда.
+    pub fn seen_clock(&self) -> f64 {
+        f64::from_bits(self.shared.seen.load(Ordering::Acquire))
+    }
+
     pub fn time(&self) -> f64 {
         lock(&self.shared.snaps).1.time
     }
@@ -405,6 +416,7 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                 snaps.0 = std::mem::replace(&mut snaps.1, snap);
             }
             sim = Some(now);
+            shared.seen.store(clock.to_bits(), Ordering::Release);
         }
         if changed && !stepped {
             // Команда без шага (стоп-кадр): снимок сразу, иначе человечек и сдвинутые
@@ -462,6 +474,19 @@ mod tests {
         .unwrap()
     }
 
+    /// Выставляет часы и ждёт, пока поток их увидит.
+    fn set_clock_seen(logic: &SpaceLogic, time: f64) {
+        logic.set_clock(time);
+        let start = Instant::now();
+        while logic.seen_clock().to_bits() != time.to_bits() {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "поток не видит часы"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Ждёт, пока поток сделает `n` шагов.
     fn wait_steps(logic: &SpaceLogic, n: u64) {
         let start = Instant::now();
@@ -477,8 +502,7 @@ mod tests {
         let mut direct = SpacePhysics::new(&s).unwrap().unwrap();
         let logic = SpaceLogic::start(SpacePhysics::new(&s).unwrap().unwrap());
         // Первые часы — точка отсчёта, шагов нет.
-        logic.set_clock(10.0);
-        std::thread::sleep(Duration::from_millis(100));
+        set_clock_seen(&logic, 10.0);
         assert_eq!(logic.steps(), 0);
         // По шагу: часы на шаг вперёд, ждём шаг. Ровно как кадры 60 Гц.
         for k in 1..=90u32 {
@@ -500,8 +524,7 @@ mod tests {
     fn places_between_snapshots_are_blended() {
         let s = scene();
         let logic = SpaceLogic::start(SpacePhysics::new(&s).unwrap().unwrap());
-        logic.set_clock(0.0);
-        std::thread::sleep(Duration::from_millis(100));
+        set_clock_seen(&logic, 0.0);
         for k in 1..=20u32 {
             logic.set_clock(f64::from(k) * f64::from(STEP));
             wait_steps(&logic, u64::from(k));
@@ -529,14 +552,26 @@ mod tests {
         assert_eq!(logic.walker_eye(0.0), None);
     }
 
+    /// Первые часы и следующие выставлены сразу друг за другом, пока поток ещё
+    /// запускается (так бывает на загруженной машине CI): дождавшись первых, проверка
+    /// всё равно получает свой шаг. Без ожидания поток мог взять за отсчёт вторые часы
+    /// и не шагнуть вовсе — так падали проверки «поток не шагает» на Windows.
+    #[test]
+    fn first_clock_is_seen_before_stepping() {
+        let s = scene();
+        let logic = SpaceLogic::start(SpacePhysics::new(&s).unwrap().unwrap());
+        set_clock_seen(&logic, 0.0);
+        logic.set_clock(f64::from(STEP));
+        wait_steps(&logic, 1);
+        assert_eq!(logic.steps(), 1);
+    }
+
     #[test]
     fn clock_jump_does_not_catch_up_forever() {
         let s = scene();
         let logic = SpaceLogic::start(SpacePhysics::new(&s).unwrap().unwrap());
-        logic.set_clock(0.0);
-        std::thread::sleep(Duration::from_millis(100));
-        logic.set_clock(1000.0);
-        std::thread::sleep(Duration::from_millis(100));
+        set_clock_seen(&logic, 0.0);
+        set_clock_seen(&logic, 1000.0);
         assert_eq!(logic.steps(), 0, "скачок часов не догоняется шагами");
         logic.set_clock(1000.0 + f64::from(STEP));
         wait_steps(&logic, 1);
