@@ -130,11 +130,12 @@ pub fn run_with(
         .as_deref()
         .map(|p| level_title(p, &std::fs::read_to_string(p).unwrap_or_default()))
         .unwrap_or_default();
-    // Громкости из «Настроек» прошлого запуска (Пр.4).
+    // Настройки игрока прошлого запуска: громкости (Пр.4), размер интерфейса и
+    // скорость текста (ТК.6).
     let mut audio = reyvec_audio::Audio::new(true);
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
-        crate::controls::controls_path().with_file_name("sound.ron"),
-        crate::sound::SoundFile::of(&audio.stats()),
+        crate::controls::controls_path().with_file_name("player.ron"),
+        crate::sound::SoundFile::of(&audio.stats(), 1.0, crate::story_screen::TYPE_SPEED),
     );
     if let Some(saved) = saved {
         saved.apply(&mut audio);
@@ -192,6 +193,9 @@ pub fn run_with(
         game_ui: crate::game_ui::GameUi::new(),
         rui_demo: {
             let mut ui = crate::rui_demo::RuiDemo::new();
+            if let Some(saved) = saved {
+                ui.set_player_look(saved.ui_scale, saved.text_speed);
+            }
             if let Some(dir) = &project_dir {
                 ui.set_project(dir);
             }
@@ -327,7 +331,8 @@ struct App {
     rui_demo: crate::rui_demo::RuiDemo,
     /// Звук (6.7): звуки событий игры и музыка.
     audio: reyvec_audio::Audio,
-    /// Пишет громкости в `settings/sound.ron`, когда их перестали менять (Пр.4).
+    /// Пишет настройки игрока (громкости, размер интерфейса, скорость текста) в
+    /// `settings/player.ron`, когда их перестали менять (Пр.4, ТК.6).
     sound_keeper: crate::sound::SoundKeeper,
     /// Полёт камерой в сцене «3D» (7.1) и время прошлого кадра для шага полёта.
     fly: crate::fly::Fly,
@@ -1359,8 +1364,14 @@ impl App {
         self.rui_demo.set_key_names(self.game_ui.key_names());
         self.game_ui.set_text_speed(self.rui_demo.text_speed());
         let stats = self.audio.stats();
-        self.sound_keeper
-            .watch(crate::sound::SoundFile::of(&stats), Instant::now());
+        self.sound_keeper.watch(
+            crate::sound::SoundFile::of(
+                &stats,
+                self.rui_demo.ui_scale(),
+                self.rui_demo.text_speed(),
+            ),
+            Instant::now(),
+        );
         let sound = crate::rui_demo::SoundSettings {
             volume: stats.volume,
             buses: stats.buses,
