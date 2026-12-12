@@ -1784,6 +1784,17 @@ impl RuiDemo {
         self.text_speed
     }
 
+    /// Размер интерфейса из «Настроек» (И.10а).
+    pub(crate) fn ui_scale(&self) -> f32 {
+        self.ui_scale
+    }
+
+    /// Размер интерфейса и скорость текста из файла настроек прошлого запуска.
+    pub(crate) fn set_player_look(&mut self, ui_scale: f32, text_speed: f32) {
+        self.ui_scale = ui_scale.clamp(0.5, 2.0);
+        self.text_speed = text_speed.max(0.0);
+    }
+
     pub(crate) fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
         self.key_names = names;
     }
