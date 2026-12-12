@@ -31,6 +31,9 @@ pub(super) fn edit_text(src: &str, edits: &[Edit], pos: reyvec_ui::Pos) -> Resul
             Edit::Arg(name, value) => {
                 reyvec_ui::edit::set_named_arg(&text, pos.line, pos.column, name, value.as_deref())
             }
+            Edit::Head(kind, path) => {
+                Ok(super::theme_table::set_head(&text, kind, path.as_deref()))
+            }
             Edit::First(value) => {
                 reyvec_ui::edit::set_first_arg(&text, pos.line, pos.column, value)
             }

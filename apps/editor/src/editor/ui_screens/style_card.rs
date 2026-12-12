@@ -216,7 +216,7 @@ pub(super) struct Card<'a> {
 impl Card<'_> {
     /// Точка у поля (СП.1): оранжевая — значение своё у блока (щелчок возвращает
     /// значение стиля), серая — пришло из стиля или темы.
-    fn chip(&mut self, ui: &mut Ui, name: &'static str) {
+    pub(super) fn chip(&mut self, ui: &mut Ui, name: &'static str) {
         let own = self.own.contains(name);
         let (rect, r) = ui.allocate_exact_size(
             vec2(12.0, 18.0),
@@ -759,31 +759,38 @@ impl UiScreens {
             }
         });
 
-        // Значения в скобках (СВ.1): связь, пределы, столбцы, значок, полоска.
-        if !table && let Some(b) = block.as_ref() {
-            let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
-            card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
-            // Поведение (СВ.2): что блок делает сам. У холста его нет.
-            if !path.is_empty() {
-                let mods: Vec<(String, String)> = b
-                    .mods
+        // Свои модификаторы блока (без состояний) и текст в их скобках.
+        let own_mods: Vec<(String, String)> = block
+            .as_ref()
+            .map(|b| {
+                b.mods
                     .iter()
                     .filter(|m| !m.inner)
                     .map(|m| {
                         let a = m.args.clone().map(|r| src[r].to_owned());
                         (m.name.clone(), a.unwrap_or_default())
                     })
-                    .collect();
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Значения в скобках (СВ.1): связь, пределы, столбцы, значок, полоска.
+        if !table && let Some(b) = block.as_ref() {
+            let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
+            card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
+            // Поведение (СВ.2): что блок делает сам. У холста его нет.
+            if !path.is_empty() {
                 card.behaviour_section(
                     ui,
                     &mut open.typing_arg,
                     &path,
                     &b.kind,
-                    &mods,
+                    &own_mods,
                     el.id.as_deref(),
                     &found,
                 );
             }
+            // Цвета темы (СВ.5): свой тон и свои переменные.
+            card.theme_section(ui, &mut open.typing_arg, &path, &own_mods);
         }
 
         // Раскладка.
@@ -807,6 +814,8 @@ impl UiScreens {
                     0.0..=400.0,
                     "",
                 );
+                // Экран (СВ.5): роль, слой, скрипт.
+                card.screen_rows(ui, &mut open.typing_arg, &path, &own_mods, screen.script());
             });
         } else {
             Card::section(ui, "Раскладка", |ui| {

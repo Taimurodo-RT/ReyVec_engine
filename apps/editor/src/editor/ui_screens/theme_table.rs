@@ -232,7 +232,7 @@ fn head_span(src: &str) -> Option<(Range<usize>, Range<usize>)> {
 /// Строки `theme("…")` и `styles("…")` тела `head`: вид, путь и место в теле.
 fn includes(body: &str) -> Vec<(&'static str, String, Range<usize>)> {
     let mut out = Vec::new();
-    for kind in ["theme", "styles"] {
+    for kind in ["theme", "styles", "script"] {
         let pat = format!("{kind}(\"");
         let mut from = 0;
         while let Some(i) = body[from..].find(&pat) {
