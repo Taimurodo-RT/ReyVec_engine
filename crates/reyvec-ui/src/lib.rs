@@ -626,6 +626,12 @@ pub struct UiScreen {
     vectors: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiVector>>,
     /// Живые фоны (И.6г): прочитанные файлы программ.
     effects: std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiEffect>>,
+    /// Вставки `{icon=…}` / `{image=…}`, которые текст попросил во время игры, а их
+    /// не прочитали заранее (их нет в текстах файлов): дочитываются в начале кадра.
+    atoms_wanted: std::cell::RefCell<Vec<reyvec_text::markup::AtomKind>>,
+    /// Какие такие вставки уже пробовали читать и какие прочитались.
+    atoms_seen: std::collections::HashSet<reyvec_text::markup::AtomKind>,
+    atoms_loaded: std::collections::HashSet<reyvec_text::markup::AtomKind>,
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
@@ -808,24 +814,29 @@ impl UiScreen {
     pub fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
         if *self.key_names != names {
             self.key_names = std::sync::Arc::new(names);
-            let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
-            let mut wraps = std::mem::take(&mut self.wraps);
-            let ctx = self.text_ctx();
-            let mut next = 0;
-            for s in &self.screens {
-                sync_text(
-                    &s.root,
-                    &mut text,
-                    &self.text_ids,
-                    &mut wraps,
-                    &mut next,
-                    &ctx,
-                );
-            }
-            self.text = text;
-            self.wraps = wraps;
-            self.fresh = false;
+            self.resync_texts();
         }
+    }
+
+    /// Разложить тексты заново (названия клавиш или размеры картинок поменялись).
+    fn resync_texts(&mut self) {
+        let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
+        let mut wraps = std::mem::take(&mut self.wraps);
+        let ctx = self.text_ctx();
+        let mut next = 0;
+        for s in &self.screens {
+            sync_text(
+                &s.root,
+                &mut text,
+                &self.text_ids,
+                &mut wraps,
+                &mut next,
+                &ctx,
+            );
+        }
+        self.text = text;
+        self.wraps = wraps;
+        self.fresh = false;
     }
 
     /// Что нужно текстам кроме самого текста: шрифты, клавиши, размеры картинок.
@@ -909,7 +920,16 @@ impl UiScreen {
             image_paths(&s.root, &mut found);
             icon_names(&s.root, &mut icons);
         }
-        self.forget_changed_reads(&found, &icons);
+        // Вставки, дочитанные во время игры, нужны, хоть их и нет в файлах.
+        let mut keep = (found.clone(), icons.clone());
+        for kind in &self.atoms_loaded {
+            match kind {
+                reyvec_text::markup::AtomKind::Image(p) => keep.0.push((p.clone(), Pos::default())),
+                reyvec_text::markup::AtomKind::Icon(n) => keep.1.push((n.clone(), Pos::default())),
+                reyvec_text::markup::AtomKind::Key(_) => {}
+            }
+        }
+        self.forget_changed_reads(&keep.0, &keep.1);
         // Ролики читает игра (Вд.2); здесь только проверка, что файл на месте.
         let mut videos = Vec::new();
         for s in &self.screens {
@@ -921,120 +941,147 @@ impl UiScreen {
             }
         }
         for (name, pos) in icons {
-            if self.icon_files.contains_key(&name) {
-                continue;
-            }
-            // Phosphor — только с полки движка, своих файлов у него нет.
-            if let Some(bare) = reyvec_icons::phosphor::bare(&name) {
-                let shelf = reyvec_files::engine_root();
-                if !reyvec_icons::phosphor::has(shelf, bare) {
-                    return Err(self.at_file(
-                        pos,
-                        format!(
-                            "значка «{name}» нет в Phosphor (phosphoricons.com) на полке движка {}",
-                            shelf.join(reyvec_icons::phosphor::FOLDER).display()
-                        ),
-                    ));
-                }
-                continue;
-            }
-            let path = format!("icons/{name}.svg");
-            let file = reyvec_files::path_of(Some(&dir), &path);
-            if !file.is_file() {
-                if reyvec_icons::has(&name) {
-                    continue;
-                }
-                return Err(self.at_file(
-                    pos,
-                    format!("значка «{name}» нет ни в Lucide (lucide.dev), ни файлом ui/{path}"),
-                ));
-            }
-            let text = std::fs::read(&file)
-                .map_err(|e| read_error(&path, &file, &e))
-                .and_then(|b| String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned()))
-                .and_then(|t| {
-                    let tint = t.contains("currentColor");
-                    let t = t.replace("currentColor", "#FFFFFF");
-                    image::UiVector::parse(t.as_bytes()).map(|_| (t, tint))
-                });
-            match text {
-                Ok(t) => {
-                    self.icon_files.insert(name.clone(), t);
-                    self.icons.borrow_mut().retain(|k, _| k.0 != name);
-                    self.read_stamps.insert(
-                        Carried::Icon(name.clone()),
-                        vec![(file.clone(), file_stamp(&file))],
-                    );
-                    if !self.files.contains(&file) {
-                        self.files.push(file);
-                    }
-                }
-                Err(e) => {
-                    return Err(self.at_file(pos, format!("значок «{path}» не прочитан: {e}")));
-                }
+            if let Err(e) = self.read_icon(&dir, &name) {
+                return Err(self.at_file(pos, e));
             }
         }
         for (path, pos) in found {
-            let id = image::intern(&path);
-            let lower = path.to_ascii_lowercase();
-            let vector = lower.ends_with(".svg");
-            if self.images.contains_key(&id)
-                || self.vectors.contains_key(&id)
-                || self.effects.contains_key(&id)
-            {
-                continue;
+            if let Err(e) = self.read_image(&dir, &path) {
+                return Err(self.at_file(pos, e));
             }
-            let file = reyvec_files::path_of(Some(&dir), &path);
-            let bytes = std::fs::read(&file).map_err(|e| read_error(&path, &file, &e));
-            let read = if lower.ends_with(".slang") {
-                bytes.and_then(|b| {
-                    let text = String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned())?;
-                    self.effects.insert(id, image::UiEffect::new(&path, text));
-                    Ok(())
-                })
-            } else if vector {
-                bytes.and_then(|b| image::UiVector::parse(&b)).map(|v| {
-                    self.vectors.insert(id, v);
-                })
-            } else {
-                // Настройки импорта (записка `.rset` рядом с картинкой): чёткие пиксели
-                // и уменьшение при чтении. За запиской следим, как за самой картинкой.
-                let note = reyvec_files::import::note_path(&file);
-                if !self.files.contains(&note) {
-                    self.files.push(note);
-                }
-                bytes
-                    .and_then(|b| image::UiImage::decode_png(&b))
-                    .and_then(|img| {
-                        use reyvec_files::import::{Filter, ImportSettings, settings_of};
-                        Ok(match settings_of(&file)? {
-                            Some(ImportSettings::Image(s)) => {
-                                img.imported(s.filter == Filter::Pixel, s.max_side)
-                            }
-                            _ => img,
-                        })
-                    })
-                    .map(|img| {
-                        self.images.insert(id, img);
-                    })
+        }
+        // Вставки из текстов, которых нет в файлах (реплики, данные игры): чего нет —
+        // пропускаем молча, один раз.
+        for kind in std::mem::take(self.atoms_wanted.get_mut()) {
+            use reyvec_text::markup::AtomKind;
+            let read = match &kind {
+                AtomKind::Icon(n) => self.read_icon(&dir, n),
+                AtomKind::Image(p) => self.read_image(&dir, p),
+                AtomKind::Key(_) => Ok(()),
             };
-            match read {
-                Ok(()) => {
-                    let note = reyvec_files::import::note_path(&file);
-                    self.read_stamps.insert(
-                        Carried::Image(id),
-                        vec![
-                            (file.clone(), file_stamp(&file)),
-                            (note.clone(), file_stamp(&note)),
-                        ],
-                    );
-                    if !self.files.contains(&file) {
-                        self.files.push(file);
-                    }
+            if read.is_ok() {
+                self.atoms_loaded.insert(kind.clone());
+            }
+            self.atoms_seen.insert(kind);
+        }
+        Ok(())
+    }
+
+    /// Читает свой значок `ui/icons/<name>.svg`, если его ещё нет (Lucide и Phosphor
+    /// рисуются без файла).
+    fn read_icon(&mut self, dir: &std::path::Path, name: &str) -> Result<(), String> {
+        if self.icon_files.contains_key(name) {
+            return Ok(());
+        }
+        // Phosphor — только с полки движка, своих файлов у него нет.
+        if let Some(bare) = reyvec_icons::phosphor::bare(name) {
+            let shelf = reyvec_files::engine_root();
+            if !reyvec_icons::phosphor::has(shelf, bare) {
+                return Err(format!(
+                    "значка «{name}» нет в Phosphor (phosphoricons.com) на полке движка {}",
+                    shelf.join(reyvec_icons::phosphor::FOLDER).display()
+                ));
+            }
+            return Ok(());
+        }
+        let path = format!("icons/{name}.svg");
+        let file = reyvec_files::path_of(Some(dir), &path);
+        if !file.is_file() {
+            if reyvec_icons::has(name) {
+                return Ok(());
+            }
+            return Err(format!(
+                "значка «{name}» нет ни в Lucide (lucide.dev), ни файлом ui/{path}"
+            ));
+        }
+        let text = std::fs::read(&file)
+            .map_err(|e| read_error(&path, &file, &e))
+            .and_then(|b| String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned()))
+            .and_then(|t| {
+                let tint = t.contains("currentColor");
+                let t = t.replace("currentColor", "#FFFFFF");
+                image::UiVector::parse(t.as_bytes()).map(|_| (t, tint))
+            });
+        match text {
+            Ok(t) => {
+                self.icon_files.insert(name.to_owned(), t);
+                self.icons.borrow_mut().retain(|k, _| k.0 != name);
+                self.read_stamps.insert(
+                    Carried::Icon(name.to_owned()),
+                    vec![(file.clone(), file_stamp(&file))],
+                );
+                if !self.files.contains(&file) {
+                    self.files.push(file);
                 }
-                Err(e) => {
-                    return Err(self.at_file(pos, format!("картинка «{path}» не прочитана: {e}")));
+            }
+            Err(e) => {
+                return Err(format!("значок «{path}» не прочитан: {e}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Читает картинку, рисунок SVG или шейдер `path` от папки экрана, если их ещё нет.
+    fn read_image(&mut self, dir: &std::path::Path, path: &str) -> Result<(), String> {
+        let id = image::intern(path);
+        let lower = path.to_ascii_lowercase();
+        let vector = lower.ends_with(".svg");
+        if self.images.contains_key(&id)
+            || self.vectors.contains_key(&id)
+            || self.effects.contains_key(&id)
+        {
+            return Ok(());
+        }
+        let file = reyvec_files::path_of(Some(dir), path);
+        let bytes = std::fs::read(&file).map_err(|e| read_error(path, &file, &e));
+        let read = if lower.ends_with(".slang") {
+            bytes.and_then(|b| {
+                let text = String::from_utf8(b).map_err(|_| "файл не в UTF-8".to_owned())?;
+                self.effects.insert(id, image::UiEffect::new(path, text));
+                Ok(())
+            })
+        } else if vector {
+            bytes.and_then(|b| image::UiVector::parse(&b)).map(|v| {
+                self.vectors.insert(id, v);
+            })
+        } else {
+            // Настройки импорта (записка `.rset` рядом с картинкой): чёткие пиксели
+            // и уменьшение при чтении. За запиской следим, как за самой картинкой.
+            let note = reyvec_files::import::note_path(&file);
+            if !self.files.contains(&note) {
+                self.files.push(note);
+            }
+            bytes
+                .and_then(|b| image::UiImage::decode_png(&b))
+                .and_then(|img| {
+                    use reyvec_files::import::{Filter, ImportSettings, settings_of};
+                    Ok(match settings_of(&file)? {
+                        Some(ImportSettings::Image(s)) => {
+                            img.imported(s.filter == Filter::Pixel, s.max_side)
+                        }
+                        _ => img,
+                    })
+                })
+                .map(|img| {
+                    self.images.insert(id, img);
+                })
+        };
+        match read {
+            Ok(()) => {
+                let note = reyvec_files::import::note_path(&file);
+                self.read_stamps.insert(
+                    Carried::Image(id),
+                    vec![
+                        (file.clone(), file_stamp(&file)),
+                        (note.clone(), file_stamp(&note)),
+                    ],
+                );
+                if !self.files.contains(&file) {
+                    self.files.push(file);
                 }
+            }
+            Err(e) => {
+                return Err(format!("картинка «{path}» не прочитана: {e}"));
             }
         }
         Ok(())
@@ -1118,6 +1165,7 @@ impl UiScreen {
         let (img, color) = match &atom.kind {
             AtomKind::Icon(name) => {
                 let Some(icon) = self.icon(name, 0.0) else {
+                    self.want_atom(&atom.kind);
                     return;
                 };
                 let color = if icon.tint {
@@ -1132,7 +1180,10 @@ impl UiScreen {
                 let img = match (self.images.get(&id), self.vectors.get(&id)) {
                     (Some(i), _) => i.clone(),
                     (_, Some(v)) => raster(id, v),
-                    _ => return,
+                    _ => {
+                        self.want_atom(&atom.kind);
+                        return;
+                    }
                 };
                 (img, [1.0, 1.0, 1.0, tint[3]])
             }
@@ -1156,6 +1207,15 @@ impl UiScreen {
                 radius: 0.0,
             },
         });
+    }
+
+    /// Текст попросил вставку, которой нет: дочитать в начале следующего кадра (один
+    /// раз — чего нет на диске, то и дальше пропускается).
+    fn want_atom(&self, kind: &reyvec_text::markup::AtomKind) {
+        let mut wanted = self.atoms_wanted.borrow_mut();
+        if !self.atoms_seen.contains(kind) && !wanted.contains(kind) {
+            wanted.push(kind.clone());
+        }
     }
 
     /// Рисунок значка `name` толщиной `weight` (0 — как у набора): свой файл игры или
@@ -1443,6 +1503,9 @@ impl UiScreen {
             images_checked: None,
             vectors: std::collections::HashMap::new(),
             effects: std::collections::HashMap::new(),
+            atoms_wanted: std::cell::RefCell::new(Vec::new()),
+            atoms_seen: std::collections::HashSet::new(),
+            atoms_loaded: std::collections::HashSet::new(),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
             icons: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3188,6 +3251,17 @@ impl UiScreen {
         {
             self.problem = Some(e);
         }
+        // Значки и картинки из текстов игры, которых не было в файлах (реплики, данные).
+        if !self.atoms_wanted.get_mut().is_empty() {
+            let had = self.atoms_loaded.len();
+            if let Err(e) = self.read_images() {
+                self.problem = Some(e);
+            }
+            if self.atoms_loaded.len() != had {
+                // Ширина картинки в строке — по её пропорциям: строки раскладываются заново.
+                self.resync_texts();
+            }
+        }
         if !self.fresh || self.laid.viewport != viewport {
             // Картинки рисунков под старые размеры не копятся без конца.
             if self.rasters.borrow().len() > 64 {
@@ -4476,10 +4550,14 @@ fn image_paths(el: &Element, out: &mut Vec<(String, Pos)>) {
     }
 }
 
-/// Вставки (`{icon=…}`, `{image=…}`, ТК.5) в тексте блока, если он не поле ввода.
+/// Вставки (`{icon=…}`, `{image=…}`, ТК.5) в тексте блока, если он не поле ввода и
+/// написан в файле. Текст с данными игры (`"\(story.say.text)"`) меняется во время игры:
+/// его вставки экран дочитывает сам, когда их впервые рисует (`want_atom`).
 fn text_atoms(el: &Element) -> Vec<(reyvec_text::markup::AtomKind, Pos)> {
     match &el.kind {
-        Kind::Text(spec) if el.field.is_none() && spec.text.contains('{') => {
+        Kind::Text(spec)
+            if el.field.is_none() && spec.parts.is_none() && spec.text.contains('{') =>
+        {
             reyvec_text::markup::parse_lenient(&spec.text)
                 .atoms
                 .into_iter()
@@ -5351,6 +5429,47 @@ mod tests {
         ui.set_key_names([("прыжок".to_owned(), "Пробел".to_owned())].into());
         let (_, _, letters) = images(&mut ui);
         assert_eq!(letters, "ЖмиПробел".chars().count());
+    }
+
+    /// Значки и картинки из текста, пришедшего из данных игры (реплика), а не из файла:
+    /// экран дочитывает их сам, на следующем кадре они видны. Чего нет — пропускается.
+    #[test]
+    fn atoms_from_game_data_are_read_on_the_fly() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-atoms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        std::fs::write(
+            dir.join("icons/monetka.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S { Text("\(story.say.text)") }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let count = |ui: &mut UiScreen, image: bool| {
+            ui.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| match q.kind {
+                    QuadKind::Image { .. } => image,
+                    QuadKind::Glyph { .. } => !image,
+                    _ => false,
+                })
+                .count()
+        };
+        ui.set_text("story.say.text", "Держи {icon=monetka} и {icon=netu}");
+        assert_eq!(
+            count(&mut ui, false),
+            "Держии".chars().count(),
+            "теги из данных — разметка"
+        );
+        assert_eq!(count(&mut ui, true), 1, "дочитан к следующему кадру");
+        assert!(ui.problem().is_none(), "несуществующий значок не ошибка");
+        assert_eq!(count(&mut ui, true), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
