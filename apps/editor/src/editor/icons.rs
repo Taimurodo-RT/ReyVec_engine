@@ -75,6 +75,22 @@ pub(crate) fn paint_sized(p: &egui::Painter, c: Pos2, size: f32, name: &str, col
     );
 }
 
+/// Значок `name` картинкой egui стороной [`SIZE`] с подкраской `color` — для кнопок с
+/// надписью (`egui::Button::image_and_text`), например пунктов меню ([`super::menu`]).
+pub(crate) fn image(
+    ctx: &egui::Context,
+    name: &str,
+    color: Color32,
+) -> Option<egui::Image<'static>> {
+    debug_assert!(
+        reyvec_icons::has(name) || name.starts_with(reyvec_icons::phosphor::PREFIX),
+        "нет значка «{name}» в Lucide"
+    );
+    let px = (SIZE * ctx.pixels_per_point()).round().max(1.0) as u32;
+    let t = texture(ctx, name, px, WEIGHT)?;
+    Some(egui::Image::new((t.id(), vec2(SIZE, SIZE))).tint(color))
+}
+
 /// Значок `name` обычного размера [`SIZE`].
 pub(crate) fn paint(p: &egui::Painter, c: Pos2, name: &str, color: Color32) {
     paint_sized(p, c, SIZE, name, color);

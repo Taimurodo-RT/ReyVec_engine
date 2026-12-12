@@ -136,14 +136,12 @@ impl Explorer {
                 self.label_view = None;
                 self.go(dir.clone());
             }
-            r.context_menu(|ui| {
-                if ui.button("Открыть").clicked() {
+            menu::show(&r, |m| {
+                if m.item("folder-open", "Открыть").clicked() {
                     self.go(dir.clone());
-                    ui.close();
                 }
-                if ui.button("Открепить").clicked() {
+                if m.item("pin-off", "Открепить").clicked() {
                     self.quick.set_pinned(&project, &dir, false);
-                    ui.close();
                 }
             });
         }
@@ -177,7 +175,7 @@ impl Explorer {
     }
 
     /// Пункт меню папки: закрепить или открепить.
-    pub(super) fn pin_menu_item(&mut self, ui: &mut Ui, dir: &Path) {
+    pub(super) fn pin_menu_item(&mut self, m: &mut Menu<'_>, dir: &Path) {
         let Some(project) = self.project.clone() else {
             return;
         };
@@ -185,14 +183,13 @@ impl Explorer {
             return;
         }
         let pinned = self.quick.is_pinned(&project, dir);
-        let label = if pinned {
-            "Открепить из быстрого доступа"
+        let (icon, label) = if pinned {
+            ("pin-off", "Открепить из быстрого доступа")
         } else {
-            "Закрепить в быстром доступе"
+            ("pin", "Закрепить в быстром доступе")
         };
-        if ui.button(label).clicked() {
+        if m.item(icon, label).clicked() {
             self.quick.set_pinned(&project, dir, !pinned);
-            ui.close();
         }
     }
 }

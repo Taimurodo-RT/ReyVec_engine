@@ -338,22 +338,22 @@ impl Explorer {
                     if r.double_clicked() {
                         restore_one = Some(b.item.clone());
                     }
-                    r.context_menu(|ui| {
-                        if !self.bin_picked.contains(&b.item) {
-                            self.bin_picked = vec![b.item.clone()];
-                        }
-                        if ui.button("Вернуть на место").clicked() {
+                    if menu::right_clicked(&r) && !self.bin_picked.contains(&b.item) {
+                        self.bin_picked = vec![b.item.clone()];
+                    }
+                    menu::show(&r, |m| {
+                        if m.item("undo-2", "Вернуть на место").clicked() {
                             self.restore_picked();
-                            ui.close();
                         }
-                        if ui.button("Стереть насовсем…").clicked() {
+                        if m.item("trash", "Стереть насовсем…").danger().clicked()
+                        {
                             self.ask_erase(self.picked_bin());
-                            ui.close();
                         }
-                        ui.separator();
-                        if ui.button("Показать в проводнике Windows").clicked() {
+                        m.separator();
+                        if m.item("folder-search", "Показать в проводнике Windows")
+                            .clicked()
+                        {
                             self.out.push(Out::Reveal(b.item.clone()));
-                            ui.close();
                         }
                     });
                 }
