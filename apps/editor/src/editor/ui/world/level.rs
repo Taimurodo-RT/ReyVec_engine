@@ -188,7 +188,7 @@ impl EditorUi {
     }
 
     /// Все выбранные: главный первым.
-    pub(in crate::editor::ui) fn selection(&self) -> Vec<Vec<usize>> {
+    pub(crate) fn selection(&self) -> Vec<Vec<usize>> {
         self.world
             .selected
             .iter()
@@ -533,10 +533,11 @@ impl EditorUi {
             }
             if editing {
                 let path = row.path.clone();
-                response.context_menu(|ui| {
+                if menu::right_clicked(&response) && !self.selection().contains(&path) {
                     self.world.selected = Some(path.clone());
-                    self.node_menu(ui, &path, file, info);
-                });
+                    self.world.more.clear();
+                }
+                menu::show(&response, |m| self.node_menu(m, &path, file, info));
             }
         }
         if self.world.dragging.is_some() {
@@ -603,120 +604,109 @@ impl EditorUi {
     /// Пункты меню предмета (правая кнопка в иерархии или в сцене).
     pub(in crate::editor::ui) fn node_menu(
         &mut self,
-        ui: &mut Ui,
+        m: &mut Menu<'_>,
         path: &[usize],
         file: &SceneFile,
         info: &Info,
     ) {
-        ui.set_min_width(230.0);
-        let item = |ui: &mut Ui, text: &str, keys: &str| {
-            ui.add(egui::Button::new(text).shortcut_text(keys))
-                .clicked()
-        };
         let p = path.to_vec();
-        if item(ui, "Переименовать", "F2") {
-            if let Some(n) = outline::node_at(file, path) {
-                self.world.renaming = Some((p.clone(), n.name.clone()));
-            }
-            ui.close();
+        if m.item("pencil", "Переименовать").key("F2").clicked()
+            && let Some(n) = outline::node_at(file, path)
+        {
+            self.world.renaming = Some((p.clone(), n.name.clone()));
         }
-        if item(ui, "Дублировать", "Ctrl+D") {
+        if m.item("copy-plus", "Дублировать").key("Ctrl+D").clicked() {
             self.actions.push(Action::Duplicate(p.clone()));
-            ui.close();
         }
-        if ui
-            .button("Сохранить как заготовку")
-            .on_hover_text("Файл в assets/prefabs: его можно перетащить из Ассетов в любую сцену")
+        if m.item("package-plus", "Сохранить как заготовку")
+            .hint("Файл в assets/prefabs: его можно перетащить из Ассетов в любую сцену")
             .clicked()
         {
             self.actions.push(Action::SavePrefab(p.clone()));
-            ui.close();
         }
-        ui.separator();
-        if item(ui, "Копировать", "Ctrl+C") {
+        m.separator();
+        if m.item("copy", "Копировать").key("Ctrl+C").clicked() {
             self.actions.push(Action::Copy {
                 path: p.clone(),
                 cut: false,
             });
-            ui.close();
         }
-        if item(ui, "Вырезать", "Ctrl+X") {
+        if m.item("scissors", "Вырезать").key("Ctrl+X").clicked() {
             self.actions.push(Action::Copy {
                 path: p.clone(),
                 cut: true,
             });
-            ui.close();
         }
-        let paste = egui::Button::new("Вставить после").shortcut_text("Ctrl+V");
-        if ui.add_enabled(info.can_paste, paste).clicked() {
+        if m.item("clipboard-paste", "Вставить после")
+            .key("Ctrl+V")
+            .enabled(info.can_paste)
+            .clicked()
+        {
             self.actions.push(Action::Paste {
                 after: Some(p.clone()),
                 text: None,
             });
-            ui.close();
         }
-        ui.separator();
-        if item(ui, "Показать в сцене", "F") {
+        m.separator();
+        if m.item("scan-search", "Показать в сцене").key("F").clicked() {
             self.world.selected = Some(p.clone());
             self.focus_selected(info);
-            ui.close();
         }
         let hidden = info.hidden.contains(path);
-        let text = if hidden {
-            "Показать в редакторе"
+        let (icon, text) = if hidden {
+            ("eye", "Показать в редакторе")
         } else {
-            "Скрыть в редакторе"
+            ("eye-off", "Скрыть в редакторе")
         };
-        if item(ui, text, "") {
+        if m.item(icon, text).clicked() {
             self.actions.push(Action::ToggleHidden(p.clone()));
-            ui.close();
         }
         let locked = self.world.locked.contains(path);
-        if item(
-            ui,
-            if locked {
-                "Открепить"
-            } else {
-                "Закрепить"
-            },
-            "",
-        ) {
-            if !self.world.locked.remove(path) {
-                self.world.locked.insert(p.clone());
-            }
-            ui.close();
+        let (icon, text) = if locked {
+            ("lock-open", "Открепить")
+        } else {
+            ("lock", "Закрепить")
+        };
+        if m.item(icon, text).clicked() && !self.world.locked.remove(path) {
+            self.world.locked.insert(p.clone());
         }
-        ui.separator();
+        m.separator();
         let many = !self.world.more.is_empty();
-        if ui
-            .add_enabled(
-                many,
-                egui::Button::new("Сгруппировать выбранные").shortcut_text("Ctrl+G"),
-            )
-            .on_disabled_hover_text(
-                "Выберите несколько: Ctrl+щелчок в иерархии или Shift+щелчок в сцене",
-            )
+        if m.item("group", "Сгруппировать выбранные")
+            .key("Ctrl+G")
+            .enabled(many)
+            .hint("Выберите несколько: Ctrl+щелчок в иерархии или Shift+щелчок в сцене")
             .clicked()
         {
             self.actions
                 .push(Action::Group(arrange::roots(&self.selection())));
-            ui.close();
         }
         let has_children = outline::node_at(file, path).is_some_and(|n| !n.children.is_empty());
-        if ui
-            .add_enabled(
-                has_children,
-                egui::Button::new("Разгруппировать").shortcut_text("Ctrl+Shift+G"),
-            )
+        if m.item("ungroup", "Разгруппировать")
+            .key("Ctrl+Shift+G")
+            .enabled(has_children)
             .clicked()
         {
             self.actions.push(Action::Ungroup(p.clone()));
-            ui.close();
         }
-        ui.separator();
-        if item(ui, "Удалить", "Delete") {
+        m.separator();
+        if m.item("trash", "Удалить").key("Delete").danger().clicked() {
             self.actions.push(Action::Delete(p));
-            ui.close();
+        }
+    }
+
+    /// Меню пустого места сцены: то, что не про предмет (КМ.2).
+    fn empty_menu(&mut self, m: &mut Menu<'_>, info: &Info) {
+        if m.item("clipboard-paste", "Вставить")
+            .key("Ctrl+V")
+            .enabled(info.can_paste)
+            .hint("Скопированный предмет — в конец сцены")
+            .clicked()
+        {
+            self.actions.push(Action::Paste {
+                after: None,
+                text: None,
+            });
         }
     }
 
@@ -1165,16 +1155,21 @@ impl EditorUi {
                     self.select(picked);
                 }
             }
-            // Правая кнопка без перетаскивания: выбрать предмет под мышью и показать меню.
-            if response.secondary_clicked()
+            // Правая кнопка без перетаскивания: выбрать предмет под мышью и показать его
+            // меню; по пустому месту выбор снимается и меню — про сцену (КМ.2: раньше
+            // показывалось меню прошлого выбранного предмета).
+            if menu::right_clicked(&response)
                 && let Some(m) = response.interact_pointer_pos()
-                && let Some(path) = geom::pick(&placed, view.to_scene(m), false)
             {
-                self.world.selected = Some(path);
+                match geom::pick(&placed, view.to_scene(m), false) {
+                    Some(path) if self.selection().contains(&path) => {}
+                    picked => self.select(picked),
+                }
             }
-            if let Some(path) = self.world.selected.clone() {
-                response.context_menu(|ui| self.node_menu(ui, &path, file, info));
-            }
+            menu::show(&response, |m| match self.world.selected.clone() {
+                Some(path) => self.node_menu(m, &path, file, info),
+                None => self.empty_menu(m, info),
+            });
         }
         if (editing || info.ejected) && !busy && self.world.vp.drag.is_none() {
             let pan = response.dragged_by(egui::PointerButton::Primary)

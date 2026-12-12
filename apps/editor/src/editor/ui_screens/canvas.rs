@@ -649,6 +649,52 @@ mod tests {
         bot.settle();
     }
 
+    /// КМ.5: правый щелчок по блоку на холсте выбирает его и открывает меню; «Удалить»
+    /// убирает блок из файла.
+    #[test]
+    fn canvas_block_menu_with_the_mouse() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-canvas-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let a = dir.join("ui/a.rui");
+        std::fs::write(
+            &a,
+            "screen Main {\n    Column {\n        Text(\"Один\")\n        Text(\"Два\")\n    }\n    .size(600, 300)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text «Два»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        let at = {
+            let open = bot.ui.ui_screens().open.as_ref().unwrap();
+            let s = open.screen.as_ref().unwrap();
+            let view = bot.ui.viewport().unwrap();
+            let (r, ppp) = open.lens.virtual_view(view, open.ppp);
+            let b = s.block_rect(&[0, 1]).unwrap();
+            pos2(
+                r.min.x + (b[0] + b[2]) / 2.0 / ppp,
+                r.min.y + (b[1] + b[3]) / 2.0 / ppp,
+            )
+        };
+        bot.right_click_at(at);
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        assert_eq!(open.selected.as_deref(), Some(&[0, 1][..]), "выбран «Два»");
+        assert!(!bot.all_starting("Копия рядом").is_empty());
+        bot.click("Удалить");
+        bot.settle();
+        let t = std::fs::read_to_string(&a).unwrap();
+        assert!(!t.contains("Два") && t.contains("Один"), "{t}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Свободные блоки мышью (круг 6, Роман 2026-12-06): «Положение → Свободно» оставляет
     /// блок на месте; тащится он куда угодно; с Ctrl ложится в контейнер под мышью и
     /// остаётся на том же месте экрана; «По раскладке» — обратно в столбец.

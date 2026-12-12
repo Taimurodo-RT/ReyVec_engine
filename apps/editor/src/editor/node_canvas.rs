@@ -448,10 +448,8 @@ pub(crate) fn quote(ui: &mut Ui, who: &str, text: &str, width: f32) {
 
 /// Пункт контекстного меню узла со значком Lucide.
 pub(crate) fn menu_item(ui: &mut Ui, icon: &str, text: &str) -> egui::Response {
-    let resp = ui.add(egui::Button::new(format!("      {text}")).frame(false));
-    let c = egui::pos2(resp.rect.left() + 10.0, resp.rect.center().y);
-    icons::paint(ui.painter(), c, icon, TEXT_DIM);
-    resp
+    // Вид как у всех меню редактора (КМ.4, `menu.rs`).
+    super::menu::raw_item(ui, icon, text)
 }
 
 /// Сколько настроек узла помещается прямо в карточку; больше — свёрнутая панель внизу.

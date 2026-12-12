@@ -13,6 +13,7 @@ use super::{
     Folder, INDENT, Item, StoryUi, backlinks, exists, file_of, item_title, lang, lang_name, muted,
     tree_row,
 };
+use crate::editor::menu;
 use crate::editor::story_refs;
 use crate::editor::theme::*;
 
@@ -213,53 +214,46 @@ impl StoryUi {
 
     /// Меню правой кнопки по заметке.
     pub(super) fn item_menu(&mut self, r: &egui::Response, item: &Item) {
-        r.context_menu(|ui| {
-            ui.set_min_width(200.0);
-            if ui.button("Открыть в новой вкладке").clicked() {
+        let file = self
+            .dir
+            .as_ref()
+            .map(|d| d.join(super::file_of(&self.story, item)));
+        menu::show(r, |m| {
+            if m.item("square-plus", "Открыть в новой вкладке").clicked() {
                 self.tree_todo.push(TreeAction::OpenNew(item.clone()));
-                ui.close();
             }
-            if ui
-                .button("Открыть рядом")
-                .on_hover_text("Справа от открытой заметки: две заметки сразу")
+            if m.item("columns-2", "Открыть рядом")
+                .hint("Справа от открытой заметки: две заметки сразу")
                 .clicked()
             {
                 self.tree_todo.push(TreeAction::OpenBeside(item.clone()));
-                ui.close();
             }
-            let fav = if self.is_favorite(item) {
-                "Убрать из избранного"
+            let (icon, fav) = if self.is_favorite(item) {
+                ("star-off", "Убрать из избранного")
             } else {
-                "В избранное"
+                ("star", "В избранное")
             };
-            if ui.button(fav).clicked() {
+            if m.item(icon, fav).clicked() {
                 self.tree_todo.push(TreeAction::Favorite(item.clone()));
-                ui.close();
             }
+            m.separator();
             if let Some((kind, id)) = story_refs::name_of(item) {
-                ui.separator();
-                if ui.button("Переименовать…").clicked() {
+                if m.item("pencil", "Переименовать…").clicked() {
                     self.tree_todo
                         .push(TreeAction::Rename(kind, id.to_string()));
-                    ui.close();
                 }
+            } else if matches!(item, Item::Page(_)) && m.item("pencil", "Переименовать…").clicked()
+            {
+                // Имя заметки правится в её заголовке, как в Obsidian.
+                self.tree_todo.push(TreeAction::RenamePage(item.clone()));
             }
-            let page = matches!(item, Item::Page(_));
-            if page {
-                ui.separator();
-                if ui.button("Переименовать…").clicked() {
-                    // Имя заметки правится в её заголовке, как в Obsidian.
-                    self.tree_todo.push(TreeAction::RenamePage(item.clone()));
-                    ui.close();
-                }
+            if let Some(file) = &file {
+                menu::file_items(m, file, &mut self.out, false);
             }
             if *item != Item::Vars {
-                if story_refs::name_of(item).is_none() && !page {
-                    ui.separator();
-                }
-                if ui.button(RichText::new("Удалить…").color(BAD)).clicked() {
+                m.separator();
+                if m.item("trash", "Удалить…").danger().clicked() {
                     self.tree_todo.push(TreeAction::Delete(item.clone()));
-                    ui.close();
                 }
             }
         });
@@ -267,8 +261,7 @@ impl StoryUi {
 
     /// Меню правой кнопки по разделу: создать элемент этого раздела.
     pub(super) fn folder_menu(&mut self, r: &egui::Response, f: Folder) {
-        r.context_menu(|ui| {
-            ui.set_min_width(200.0);
+        menu::show(r, |m| {
             match f {
                 Folder::Characters | Folder::Dialogs | Folder::Quests | Folder::Locations => {
                     let name = match f {
@@ -277,39 +270,39 @@ impl StoryUi {
                         Folder::Locations => "Создать место",
                         _ => "Создать задание",
                     };
-                    if ui.button(name).clicked() {
+                    if m.item("plus", name).clicked() {
                         self.tree_todo.push(TreeAction::Create(f));
-                        ui.close();
                     }
                 }
                 Folder::Pages => {
-                    if ui.button("Создать заметку").clicked() {
+                    if m.item("plus", "Создать заметку").clicked() {
                         self.tree_todo.push(TreeAction::Create(f));
-                        ui.close();
                     }
                 }
                 Folder::Lang => {
-                    ui.menu_button("Создать язык перевода", |ui| {
-                        let free: Vec<&str> = lang::LANGS
-                            .iter()
-                            .copied()
-                            .filter(|l| !self.story.lang.contains_key(*l))
-                            .collect();
-                        if free.is_empty() {
-                            muted(ui, "Все языки из списка уже есть");
-                        }
-                        for l in free {
-                            if ui.button(lang_name(l)).clicked() {
-                                self.tree_todo.push(TreeAction::AddLang(l.to_string()));
-                                ui.close();
+                    let free: Vec<&str> = lang::LANGS
+                        .iter()
+                        .copied()
+                        .filter(|l| !self.story.lang.contains_key(*l))
+                        .collect();
+                    m.sub(
+                        "languages",
+                        "Создать язык перевода",
+                        |m| {
+                            if free.is_empty() {
+                                m.custom(|ui| muted(ui, "Все языки из списка уже есть"));
                             }
-                        }
-                    });
+                            for l in free {
+                                if m.item("languages", lang_name(l)).clicked() {
+                                    self.tree_todo.push(TreeAction::AddLang(l.to_string()));
+                                }
+                            }
+                        },
+                    );
                 }
             }
-            if f != Folder::Lang && ui.button("Новая папка…").clicked() {
+            if f != Folder::Lang && m.item("folder-plus", "Новая папка…").clicked() {
                 self.ask_new_folder(f);
-                ui.close();
             }
         });
     }

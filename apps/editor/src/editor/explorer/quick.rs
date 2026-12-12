@@ -160,15 +160,8 @@ impl Explorer {
             ));
             if r.double_clicked() {
                 self.open_item(&file);
-            } else if r.clicked()
-                && let Some(parent) = file.parent()
-            {
-                self.in_bin = false;
-                self.label_view = None;
-                self.search.clear();
-                self.go(parent.to_path_buf());
-                self.selected = vec![file.clone()];
-                self.scroll_to = true;
+            } else if r.clicked() {
+                self.show_file(&file);
             }
         }
         ui.add_space(GAP_M);

@@ -1516,15 +1516,23 @@ impl NodeGraph {
                     ui.data_mut(|d| d.remove::<bool>(edit_id));
                 }
             }
-            resp.context_menu(|ui| {
-                if node_canvas::menu_item(ui, "trash", "Убрать рамку").clicked() {
-                    remove = Some(i);
-                    ui.close();
+            super::menu::show(&resp, |m| {
+                if m.item("pencil", "Переименовать рамку")
+                    .hint("Или двойной щелчок по шапке")
+                    .clicked()
+                {
+                    m.ui().data_mut(|d| d.insert_temp(edit_id, true));
                 }
-            })
-            .map(|r| r.response)
-            .unwrap_or(resp)
-            .on_hover_text("Тянуть — вместе с узлами; двойной щелчок — название");
+                m.separator();
+                if m.item("trash", "Убрать рамку")
+                    .hint("Узлы внутри остаются на холсте")
+                    .danger()
+                    .clicked()
+                {
+                    remove = Some(i);
+                }
+            });
+            let _ = resp.on_hover_text("Тянуть — вместе с узлами; двойной щелчок — название");
         }
         if let Some(i) = remove {
             self.frames.remove(i);

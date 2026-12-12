@@ -5,6 +5,7 @@
 
 use super::shots::{Shot, picture, shot_tile};
 use super::*;
+use crate::editor::menu;
 use reyvec_ui::LibraryPiece;
 
 /// Элемент для библиотеки редактора: объявление и чей он.
@@ -155,17 +156,17 @@ impl UiScreens {
                 {
                     ops.push(Op::Insert(place, item.piece.call.clone()));
                 }
-                r.context_menu(|ui| {
-                    if !item.own && ui.button("Сделать своим").clicked() {
+                menu::show(&r, |m| {
+                    if m.item("copy-plus", "Сделать своим")
+                        .enabled(!item.own)
+                        .hint(if item.own {
+                            "Уже свой. Удалите файл в ui/library — станет системным"
+                        } else {
+                            "Копия в ui/library: её можно менять, она главнее системной"
+                        })
+                        .clicked()
+                    {
                         made = Some(item.piece.clone());
-                        ui.close();
-                    }
-                    if item.own {
-                        ui.label(
-                            RichText::new("Удалите файл в ui/library — станет системным")
-                                .small()
-                                .color(MUTED),
-                        );
                     }
                 });
             }

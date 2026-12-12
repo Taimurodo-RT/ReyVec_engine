@@ -472,7 +472,7 @@ impl EditorUi {
                 None => self.world.shape_selected.clear(),
             }
         }
-        if response.secondary_clicked() {
+        if menu::right_clicked(response) {
             self.world.shape_menu =
                 pick(response.interact_pointer_pos()).filter(|p| !self.part_locked(p));
             if let Some(p) = &self.world.shape_menu {
@@ -498,7 +498,7 @@ impl EditorUi {
             materials: &materials,
             out: &mut out,
         };
-        response.context_menu(|ui| tree.menu(ui, part, &path));
+        menu::show(response, |m| tree.menu(m, part, &path));
         if let Some(cmd) = out.cmd {
             self.shape_command(shape.text, cmd);
         }
@@ -2172,8 +2172,11 @@ pub(in crate::editor::ui) fn contour_card(
         }
     }
     // Правый щелчок по точке — её меню.
-    if resp.secondary_clicked() {
+    if menu::right_clicked(&resp) {
         st.menu = hover.filter(|g| g.kind == 0);
+    }
+    if st.menu.is_none() {
+        menu::show(&resp, |_| {});
     }
     if let Some(g) = st.menu {
         let seg = contours
@@ -2185,22 +2188,20 @@ pub(in crate::editor::ui) fn contour_card(
             .and_then(|c| contour::segment(c, g.node))
             .is_some();
         let mut pick = None;
-        resp.context_menu(|ui| {
-            if ui.button("Убрать точку").clicked() {
-                pick = Some(0);
-                ui.close();
-            }
+        menu::show(&resp, |m| {
             let curve = seg.is_some_and(|s| s != contour::Seg::Line);
             if has_seg {
-                let name = if curve {
-                    "Прямой отрезок к точке"
+                let (icon, name) = if curve {
+                    ("minus", "Прямой отрезок к точке")
                 } else {
-                    "Изгиб к точке"
+                    ("spline", "Изгиб к точке")
                 };
-                if ui.button(name).clicked() {
+                if m.item(icon, name).clicked() {
                     pick = Some(if curve { 2 } else { 1 });
-                    ui.close();
                 }
+            }
+            if m.item("trash", "Убрать точку").danger().clicked() {
+                pick = Some(0);
             }
         });
         if let Some(what) = pick {
@@ -2449,10 +2450,10 @@ impl ShapeTree<'_> {
                 self.out.pick = Some(path.clone());
                 self.out.cmd = Some(PartCmd::Focus);
             }
-            if row.secondary_clicked() {
+            if menu::right_clicked(&row) {
                 self.out.pick = Some(path.clone());
             }
-            row.context_menu(|ui| self.menu(ui, part, path));
+            menu::show(&row, |m| self.menu(m, part, path));
             // Глаз и замок справа: видны всегда, включённые — ярче.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let hidden = self.hidden.iter().any(|p| p == path);
@@ -2514,7 +2515,7 @@ impl ShapeTree<'_> {
     /// Меню детали по правой кнопке.
     pub(in crate::editor::ui) fn menu(
         &mut self,
-        ui: &mut Ui,
+        m: &mut Menu<'_>,
         part: &shape_edit::Part,
         path: &[usize],
     ) {
@@ -2525,72 +2526,69 @@ impl ShapeTree<'_> {
             self.root.at(&p).map(|s| s.removable)
         };
         let mut pick = None;
-        let mut item = |ui: &mut Ui, on: bool, name: &str, keys: &str, cmd: PartCmd| {
-            let b = egui::Button::new(name).shortcut_text(keys);
-            if ui.add_enabled(on, b).clicked() {
-                pick = Some(cmd);
-                ui.close();
-            }
-        };
-        item(ui, true, "Показать крупно", "F", PartCmd::Focus);
-        ui.separator();
-        item(
-            ui,
-            part.removable,
-            "Повторить рядом",
-            "Ctrl+D",
-            PartCmd::Duplicate,
-        );
+        if m.item("scan-search", "Показать крупно").key("F").clicked() {
+            pick = Some(PartCmd::Focus);
+        }
+        m.separator();
+        if m.item("copy-plus", "Повторить рядом")
+            .key("Ctrl+D")
+            .enabled(part.removable)
+            .clicked()
+        {
+            pick = Some(PartCmd::Duplicate);
+        }
         let up = part.removable && sibling(-1) == Some(true);
         let down = part.removable && sibling(1) == Some(true);
-        item(ui, up, "Выше в списке", "", PartCmd::Up);
-        item(ui, down, "Ниже в списке", "", PartCmd::Down);
+        if m.item("arrow-up", "Выше в списке").enabled(up).clicked() {
+            pick = Some(PartCmd::Up);
+        }
+        if m.item("arrow-down", "Ниже в списке")
+            .enabled(down)
+            .clicked()
+        {
+            pick = Some(PartCmd::Down);
+        }
         // Предмет сцены 3D (М.8) — запись списка предметов, а не форма: его не обернуть.
         let object = shape_edit::is_scene(self.root) && path.len() <= 1;
-        ui.add_enabled_ui(!object, |ui| {
-            ui.menu_button("Обернуть", |ui| {
-                let step = crate::editor::shapes::part_bounds(self.text, path)
-                    .map_or(0.3, |(lo, hi)| f64::from((hi.x - lo.x) * 1.25).max(0.05));
-                let step = (step * 100.0).round() / 100.0;
-                item(
-                    ui,
-                    true,
-                    "В объединение",
-                    "",
-                    PartCmd::Wrap(shape_edit::Wrap::Union),
-                );
-                item(
-                    ui,
-                    true,
-                    "В зеркало (две половины)",
-                    "",
-                    PartCmd::Wrap(shape_edit::Wrap::Mirror),
-                );
-                item(
-                    ui,
-                    true,
-                    "В повтор (ряд копий)",
-                    "",
-                    PartCmd::Wrap(shape_edit::Wrap::Repeat(step)),
-                );
-            })
-        });
-        item(
-            ui,
-            !object && shape_edit::can_unwrap(part),
-            "Снять обёртку",
-            "",
-            PartCmd::Unwrap,
-        );
-        item(
-            ui,
-            !object && shape_edit::can_split(part),
-            "Разделить повтор",
-            "",
-            PartCmd::Split,
-        );
-        ui.separator();
-        item(ui, part.removable, "Удалить", "Delete", PartCmd::Remove);
+        if !object {
+            let step = crate::editor::shapes::part_bounds(self.text, path)
+                .map_or(0.3, |(lo, hi)| f64::from((hi.x - lo.x) * 1.25).max(0.05));
+            let step = (step * 100.0).round() / 100.0;
+            m.sub("package", "Обернуть", |m| {
+                if m.item("combine", "В объединение").clicked() {
+                    pick = Some(PartCmd::Wrap(shape_edit::Wrap::Union));
+                }
+                if m.item("mirror-rectangular", "В зеркало (две половины)")
+                    .clicked()
+                {
+                    pick = Some(PartCmd::Wrap(shape_edit::Wrap::Mirror));
+                }
+                if m.item("columns-3", "В повтор (ряд копий)").clicked() {
+                    pick = Some(PartCmd::Wrap(shape_edit::Wrap::Repeat(step)));
+                }
+            });
+        }
+        if m.item("package-open", "Снять обёртку")
+            .enabled(!object && shape_edit::can_unwrap(part))
+            .clicked()
+        {
+            pick = Some(PartCmd::Unwrap);
+        }
+        if m.item("ungroup", "Разделить повтор")
+            .enabled(!object && shape_edit::can_split(part))
+            .clicked()
+        {
+            pick = Some(PartCmd::Split);
+        }
+        m.separator();
+        if m.item("trash", "Удалить")
+            .key("Delete")
+            .enabled(part.removable)
+            .danger()
+            .clicked()
+        {
+            pick = Some(PartCmd::Remove);
+        }
         if let Some(cmd) = pick {
             self.out.pick = Some(path.to_vec());
             self.out.cmd = Some(cmd);

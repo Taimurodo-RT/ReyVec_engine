@@ -21,10 +21,13 @@
 //! - пункты одного вида: значок Lucide слева, текст, клавиша справа, подсказка при
 //!   наведении; опасные — красным; лишние черты-разделители не рисуются.
 
+use std::path::Path;
+
 use egui::{Color32, Response, RichText, Ui};
 
 use super::icons;
 use super::theme::*;
+use super::tool::Request;
 
 /// Наименьшая ширина меню: пункты не прыгают по ширине от меню к меню.
 pub(crate) const MIN_WIDTH: f32 = 220.0;
@@ -49,6 +52,181 @@ pub(crate) fn show(r: &Response, items: impl FnOnce(&mut Menu<'_>)) {
             m.ui.close();
         }
     });
+}
+
+/// Правый щелчок в этом кадре внутри видимой части `ui` (для мест, где щелчки забирают
+/// поля внутри, например строки таблицы): где щёлкнули.
+pub(crate) fn region_right_click(ui: &Ui) -> Option<egui::Pos2> {
+    let clip = ui.clip_rect();
+    ui.input(|i| {
+        i.pointer
+            .button_clicked(egui::PointerButton::Secondary)
+            .then(|| i.pointer.interact_pos())
+            .flatten()
+    })
+    .filter(|p| clip.contains(*p))
+}
+
+/// Меню области (КМ.5): как [`show`], но открывается по `open_now` (правый щелчок,
+/// найденный [`region_right_click`]), у мыши. `id` — один на область.
+pub(crate) fn show_region(
+    ui: &Ui,
+    id: egui::Id,
+    open_now: bool,
+    items: impl FnOnce(&mut Menu<'_>),
+) {
+    egui::Popup::new(
+        id,
+        ui.ctx().clone(),
+        egui::PopupAnchor::Pointer,
+        ui.layer_id(),
+    )
+    .kind(egui::PopupKind::Menu)
+    .layout(egui::Layout::top_down_justified(egui::Align::Min))
+    .open_memory(open_now.then_some(egui::SetOpenCommand::Bool(true)))
+    .at_pointer_fixed()
+    .show(|ui| {
+        ui.set_min_width(MIN_WIDTH);
+        let mut m = Menu::new(ui);
+        items(&mut m);
+        if m.shown == 0 {
+            m.ui.close();
+        }
+    });
+}
+
+/// Общие пункты любого файла проекта (КМ.3): одинаковые во всех вкладках и в одном
+/// порядке, всегда в конце меню. `in_assets` — меню нарисовано в самих «Ассетах»:
+/// пункта «Показать в «Ассетах»» там нет.
+pub(crate) fn file_items(m: &mut Menu<'_>, file: &Path, out: &mut Vec<Request>, in_assets: bool) {
+    m.separator();
+    if !in_assets
+        && m.item("folder-tree", "Показать в «Ассетах»")
+            .hint("Файл выбран в проводнике редактора; там же видно, где он используется")
+            .clicked()
+    {
+        out.push(Request::ShowInAssets(file.to_path_buf()));
+    }
+    if m.item("clipboard-copy", "Копировать путь")
+        .hint(file.display().to_string())
+        .clicked()
+    {
+        m.ui.ctx().copy_text(file.display().to_string());
+    }
+    if m.item("folder-search", "Показать в проводнике Windows")
+        .clicked()
+    {
+        out.push(Request::Reveal(file.to_path_buf()));
+    }
+}
+
+/// Открыто ли сейчас меню у ответа `r` (строку можно подсвечивать, пока оно открыто).
+pub(crate) fn is_open(r: &Response) -> bool {
+    r.context_menu_opened()
+}
+
+/// Пункт меню того же вида, что у [`Menu::item`], прямо в `ui` — для меню, которые
+/// открывает чужой код (холст узлов `egui-snarl`): закрывать меню после щелчка там
+/// должен сам вызывающий.
+pub(crate) fn raw_item(ui: &mut Ui, icon: &str, text: &str) -> Response {
+    let label = RichText::new(text).color(TEXT);
+    let button = match icons::image(ui.ctx(), icon, TEXT_DIM) {
+        Some(img) => egui::Button::image_and_text(img, label),
+        None => egui::Button::new(label),
+    };
+    ui.add(button)
+}
+
+/// Правка текста из меню (КМ.5): событие для поля в следующем кадре — как от клавиш.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextCmd {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// Пункты правки текста: «Вырезать», «Копировать», «Вставить», «Выделить всё».
+/// `picked` — в поле что-то выделено; `editable` — поле можно менять. Ответ — что выбрали
+/// (отдать в [`text_cmd`]).
+pub(crate) fn text_items(m: &mut Menu<'_>, picked: bool, editable: bool) -> Option<TextCmd> {
+    let mut cmd = None;
+    if m.item("scissors", "Вырезать")
+        .key("Ctrl+X")
+        .enabled(picked && editable)
+        .clicked()
+    {
+        cmd = Some(TextCmd::Cut);
+    }
+    if m.item("copy", "Копировать")
+        .key("Ctrl+C")
+        .enabled(picked)
+        .clicked()
+    {
+        cmd = Some(TextCmd::Copy);
+    }
+    if m.item("clipboard-paste", "Вставить")
+        .key("Ctrl+V")
+        .enabled(editable)
+        .clicked()
+    {
+        cmd = Some(TextCmd::Paste);
+    }
+    if m.item("text-cursor", "Выделить всё")
+        .key("Ctrl+A")
+        .clicked()
+    {
+        cmd = Some(TextCmd::SelectAll);
+    }
+    cmd
+}
+
+fn text_cmds_id() -> egui::Id {
+    egui::Id::unique("menu-text-cmds")
+}
+
+/// Отдать полю `field` правку текста: поле получает фокус, событие придёт в следующем
+/// кадре (окно редактора добавит его к вводу, [`take_text_cmds`]).
+pub(crate) fn text_cmd(ctx: &egui::Context, field: egui::Id, cmd: TextCmd) {
+    ctx.memory_mut(|m| m.request_focus(field));
+    send_cmd(ctx, cmd);
+}
+
+/// Отдать правку как событие следующего кадра, никому не давая фокус (холст экрана
+/// ловит Ctrl+C / Ctrl+V сам, пока никто не набирает текст).
+pub(crate) fn send_cmd(ctx: &egui::Context, cmd: TextCmd) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<TextCmd>>(text_cmds_id())
+            .push(cmd)
+    });
+    ctx.request_repaint();
+}
+
+/// Правки текста из меню, ждущие следующего кадра (забираются один раз).
+pub(crate) fn take_text_cmds(ctx: &egui::Context) -> Vec<TextCmd> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<TextCmd>>(text_cmds_id()))
+        .unwrap_or_default()
+}
+
+/// События egui для правок текста; `clipboard` — текст буфера обмена для «Вставить».
+pub(crate) fn text_events(
+    cmds: &[TextCmd],
+    clipboard: impl Fn() -> Option<String>,
+) -> Vec<egui::Event> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            TextCmd::Cut => Some(egui::Event::Cut),
+            TextCmd::Copy => Some(egui::Event::Copy),
+            TextCmd::Paste => clipboard().map(egui::Event::Paste),
+            TextCmd::SelectAll => Some(egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }),
+        })
+        .collect()
 }
 
 /// Открытое меню: пункты добавляются по одному.
@@ -81,6 +259,7 @@ impl<'u> Menu<'u> {
             hint: None,
             enabled: true,
             danger: false,
+            checked: false,
         }
     }
 
@@ -110,6 +289,11 @@ impl<'u> Menu<'u> {
         f(self.ui)
     }
 
+    /// `Ui` меню — для данных egui (`ui.data_mut`) после щелчка по пункту.
+    pub(crate) fn ui(&self) -> &Ui {
+        self.ui
+    }
+
     /// Закрыть меню (после своего виджета).
     pub(crate) fn close(&mut self) {
         self.ui.close();
@@ -133,6 +317,7 @@ pub(crate) struct Entry<'m, 'u> {
     hint: Option<String>,
     enabled: bool,
     danger: bool,
+    checked: bool,
 }
 
 impl Entry<'_, '_> {
@@ -160,6 +345,12 @@ impl Entry<'_, '_> {
         self
     }
 
+    /// Пункт-выбор из нескольких (шаг сетки): галочка справа у выбранного.
+    pub(crate) fn checked(mut self, on: bool) -> Self {
+        self.checked = on;
+        self
+    }
+
     /// Нарисовать пункт; `true` — по нему щёлкнули (меню уже закрыто).
     pub(crate) fn clicked(self) -> bool {
         let Entry {
@@ -170,19 +361,27 @@ impl Entry<'_, '_> {
             hint,
             enabled,
             danger,
+            checked,
         } = self;
         menu.before_item();
         let ui = &mut *menu.ui;
         let (fg, ic): (Color32, Color32) = if danger { (BAD, BAD) } else { (TEXT, TEXT_DIM) };
-        let label = RichText::new(text).color(fg);
+        let label = RichText::new(&text).color(fg);
         let mut button = match icons::image(ui.ctx(), icon, ic) {
             Some(img) => egui::Button::image_and_text(img, label),
             None => egui::Button::new(label),
+        };
+        let key = match (checked, key) {
+            (true, Some(k)) => Some(format!("✓  {k}")),
+            (true, None) => Some("✓".to_owned()),
+            (false, k) => k,
         };
         if let Some(k) = key {
             button = button.shortcut_text(RichText::new(k).color(MUTED));
         }
         let mut r = ui.add_enabled(enabled, button);
+        // Для чтения с экрана и тестов мышью — надпись без клавиши справа.
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &text));
         if let Some(h) = hint {
             r = if enabled {
                 r.on_hover_text(h)
@@ -354,5 +553,79 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "нет в Lucide:\n{}", missing.join("\n"));
+    }
+
+    /// Меню правой кнопки строятся только здесь (правило 13 `docs/editor-growth.md`):
+    /// прямой `context_menu` в коде вкладки — тест красный.
+    #[test]
+    fn nobody_builds_menus_past_this_module() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        let mut found = Vec::new();
+        let marks = [
+            concat!(".context", "_menu("),
+            concat!("Popup::context", "_menu("),
+        ];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") || p.ends_with("editor/menu.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    if marks.iter().any(|m| line.contains(m)) {
+                        found.push(format!("{}:{}", p.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "меню мимо menu.rs (возьми menu::show):\n{}",
+            found.join("\n")
+        );
+    }
+
+    /// КМ.5: «Выделить всё» и «Вырезать» из меню доходят до поля событиями следующего
+    /// кадра, «Вставить» берёт текст буфера обмена.
+    #[test]
+    fn text_commands_reach_the_field() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("menu-test-field");
+        let mut text = "привет".to_owned();
+        let run = |ctx: &egui::Context, text: &mut String, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    ui.add(egui::TextEdit::singleline(text).id(id));
+                });
+            });
+            out.textures_delta.clear();
+        };
+        run(&ctx, &mut text, vec![]);
+        text_cmd(&ctx, id, TextCmd::SelectAll);
+        text_cmd(&ctx, id, TextCmd::Cut);
+        let cmds = take_text_cmds(&ctx);
+        assert_eq!(cmds, vec![TextCmd::SelectAll, TextCmd::Cut]);
+        assert!(take_text_cmds(&ctx).is_empty(), "забираются один раз");
+        run(&ctx, &mut text, vec![]);
+        run(&ctx, &mut text, text_events(&cmds[..1], || None));
+        run(&ctx, &mut text, text_events(&cmds[1..], || None));
+        assert_eq!(text, "");
+        run(
+            &ctx,
+            &mut text,
+            text_events(&[TextCmd::Paste], || Some("мир".into())),
+        );
+        assert_eq!(text, "мир");
     }
 }
