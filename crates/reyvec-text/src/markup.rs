@@ -3,7 +3,11 @@
 //! `{font=Pixel}`, `{k=2}` (расстояние между буквами), `{plain}` (снять b, i, u, s),
 //! `{cap}` (слова в рамке, как клавиша); вставки без закрывающего тега (ТК.5):
 //! `{icon=sword}` — значок, `{image=images/coin.png}` — картинка, `{key=прыжок}` —
-//! клавиша, которой это действие делают сейчас; `{{` — просто скобка. Один разборщик для всех, кто показывает текст: экранов `.rui`,
+//! клавиша, которой это действие делают сейчас; печать по буквам (ТК.6): `{w}` /
+//! `{w=0.5}` — ждать нажатия или полсекунды, `{p}` — то же и с новой строки, `{nw}` — не
+//! ждать в конце, `{fast}` — всё до него сразу, `{cps=20}…{/cps}` / `{cps=*2}` — скорость
+//! печати; раскладка их не видит, кроме `{p}` (перенос строки). `{typed}` ставит печать:
+//! всё за ним раскладывается, но не видно — слова не прыгают; `{{` — просто скобка. Один разборщик для всех, кто показывает текст: экранов `.rui`,
 //! файлов языков, диалогов.
 //!
 //! [`parse`] строгий: неизвестный или неверный тег — ошибка с местом в строке (её
@@ -70,6 +74,9 @@ pub enum SpanStyle {
     Spacing(f32),
     /// `{cap}`: слова в рамке, как надпись на клавише.
     Cap,
+    /// `{cps=…}` (ТК.6): скорость печати куска (букв в секунду или во сколько раз
+    /// быстрее); раскладка её не видит, печать считает сама.
+    Speed(SizeChange),
 }
 
 /// Как `{size=…}` меняет размер.
@@ -111,14 +118,17 @@ impl std::fmt::Display for MarkupError {
 /// Теги, которые понимает разборщик (для подсказок и ошибок).
 pub const TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
-    "key",
+    "key", "w", "p", "nw", "fast", "cps", "typed",
 ];
+
+/// Теги печати по буквам (ТК.6): без закрывающего, кроме `{cps}`.
+pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 
 /// Теги-вставки (ТК.5): без закрывающего тега.
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -158,6 +168,7 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
     let mut opened = 0;
     let mut rest = src;
     let mut at = 0;
+    let mut hide_from: Option<usize> = None;
     while let Some(i) = rest.find('{') {
         out.text.push_str(&rest[..i]);
         at += i;
@@ -178,6 +189,16 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
             break;
         };
         let tag = &rest[1..end];
+        if tag.trim() == "typed" {
+            // Печать дошла сюда: дальше всё раскладывается, но не видно (ТК.6).
+            hide_from.get_or_insert(out.text.len());
+            rest = &rest[end + 1..];
+            at += end + 1;
+            continue;
+        }
+        if tag.trim() == "p" || tag.trim().starts_with("p=") {
+            out.text.push('\n');
+        }
         match tag_step(
             tag,
             out.text.len(),
@@ -198,6 +219,17 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
     let len = out.text.len();
     for o in open.into_iter().rev() {
         close(&mut spans, o, len);
+    }
+    // Ненапечатанное — последним куском: прозрачность перемножается с любой другой, а
+    // закрывающие теги его не закрывают.
+    if let Some(from) = hide_from.filter(|f| *f < len) {
+        spans.push((
+            usize::MAX,
+            Span {
+                range: from..len,
+                style: SpanStyle::Alpha(0.0),
+            },
+        ));
     }
     // Внешние раньше внутренних: так parley даст внутренним перебить внешние.
     spans.sort_by(|(sa, a), (sb, b)| {
@@ -339,6 +371,36 @@ fn tag_step(
             });
             return Ok(());
         }
+        // Печать по буквам (ТК.6): раскладке не нужны, только проверка значения.
+        "w" | "p" => {
+            if let Some(v) = given {
+                let secs = number(v)?;
+                if secs < 0.0 {
+                    return Err(format!(
+                        "{{{name}=…}}: секунды не меньше нуля, а здесь «{v}»"
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        "nw" | "fast" | "typed" => {
+            none(value)?;
+            return Ok(());
+        }
+        "cps" => {
+            let v = given.ok_or_else(missing)?;
+            let change = match v.strip_prefix('*') {
+                Some(n) => SizeChange::Times(number(n)?),
+                None => SizeChange::To(number(v)?),
+            };
+            let n = match change {
+                SizeChange::To(n) | SizeChange::Times(n) | SizeChange::By(n) => n,
+            };
+            if n <= 0.0 {
+                return Err(format!("{{cps=…}}: скорость больше нуля, а здесь «{v}»"));
+            }
+            SpanStyle::Speed(change)
+        }
         _ => unreachable!("все имена TAGS разобраны"),
     };
     open.push(Open {
@@ -462,6 +524,32 @@ mod tests {
         assert_eq!(r.spans[0].style, SpanStyle::Cap);
         assert!(parse("{icon}").is_err() && parse("{cap=1}").is_err());
         assert!(parse("{icon=a}{/icon}").is_err(), "вставку не закрывают");
+    }
+
+    /// ТК.6: теги печати раскладке не видны, `{p}` — перенос строки; `{typed}` прячет
+    /// всё за собой, и закрывающие теги этого не снимают.
+    #[test]
+    fn typing_tags_and_the_typed_mark() {
+        let r = parse("Раз{w} два{w=0.5}{p}три{nw}{fast} {cps=*2}быстро{/cps}{cps=10}x").unwrap();
+        assert_eq!(r.text, "Раз два\nтри быстроx");
+        assert!(
+            r.spans
+                .iter()
+                .all(|s| matches!(s.style, SpanStyle::Speed(_)))
+        );
+        assert!(parse("{w=-1}").is_err() && parse("{nw=1}").is_err());
+        assert!(parse("{cps}").is_err() && parse("{cps=0}").is_err());
+        assert!(parse("{typed=1}").is_err());
+        let r = parse("{b}ab{typed}cd{/b}ef").unwrap();
+        assert_eq!(r.text, "abcdef");
+        let hidden: Vec<_> = r
+            .spans
+            .iter()
+            .filter(|s| s.style == SpanStyle::Alpha(0.0))
+            .map(|s| s.range.clone())
+            .collect();
+        assert_eq!(hidden, vec![2..6], "ef тоже не видно, хоть {{/b}} и закрыт");
+        assert!(parse("ab{typed}").unwrap().spans.is_empty());
     }
 
     #[test]

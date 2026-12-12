@@ -30,6 +30,7 @@
         "pad.back": "戻る",
         "pad.resume": "ゲームへ",
         "settings.ui_scale": "画面の大きさ: {n}%",
+        "settings.text_speed": "文字の速さ: {n}字/秒",
         "settings.back": "戻る",
         "menu.quit": "終了",
         "hud.stamina": "スタミナ",

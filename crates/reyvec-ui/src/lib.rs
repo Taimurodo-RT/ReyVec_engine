@@ -3973,7 +3973,8 @@ impl UiScreen {
                 for (n, layer) in layers.iter().enumerate() {
                     // Подчёркивание и зачёркивание — вместе с самими буквами.
                     if n == fill {
-                        for rule in &laid.rules {
+                        // Ненапечатанное (`{typed}`, ТК.6) разложено, но не рисуется.
+                        for rule in laid.rules.iter().filter(|r| r.paint.alpha > 0.0) {
                             let [l, t, r, b] = rule.rect;
                             let c = painted(layer.color, rule.paint);
                             // Рамка `{cap}` (ТК.5): обводка цветом букв, внутри чуть темнее.
@@ -4010,7 +4011,7 @@ impl UiScreen {
                             });
                         }
                         // Значки и картинки в строке (ТК.5).
-                        for atom in &laid.atoms {
+                        for atom in laid.atoms.iter().filter(|a| a.paint.alpha > 0.0) {
                             let [l, t, r, b] = atom.rect;
                             let rect = [
                                 (left + l) * scale,
@@ -4021,7 +4022,7 @@ impl UiScreen {
                             self.push_atom(atom, rect, painted(layer.color, atom.paint), clip, out);
                         }
                     }
-                    for g in &laid.glyphs {
+                    for g in laid.glyphs.iter().filter(|g| g.paint.alpha > 0.0) {
                         let [l, t, r, b] = g.rect;
                         let [u0, v0, u1, v1] = g.uv;
                         // Пикселей экрана 1920×1080 на пиксель атласа у этой буквы.
