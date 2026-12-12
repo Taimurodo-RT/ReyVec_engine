@@ -139,6 +139,29 @@ impl UiScreens {
                 ]
             };
             segmented(ui, &mut self.style_tab, tabs);
+            // Выбрано несколько (раунд 10): правка вида идёт всем того же вида.
+            if let Some(o) = self.open.as_ref()
+                && let Some(s) = o.screen.as_ref()
+                && let Some(main) = o.selected.as_ref().and_then(|p| s.element(p))
+            {
+                let same = o
+                    .also
+                    .iter()
+                    .filter_map(|p| s.element(p))
+                    .filter(|e| e.type_name == main.type_name)
+                    .count();
+                if same > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "Выбрано блоков {}: {} — оформление правится у всех сразу",
+                            same + 1,
+                            main.type_name
+                        ))
+                        .small()
+                        .color(ACCENT),
+                    );
+                }
+            }
             match self.style_tab {
                 StyleTab::Look => {
                     self.edit_card(ui);

@@ -357,6 +357,10 @@ struct Open {
     selected: Option<Vec<usize>>,
     /// Ещё выбранные блоки (Shift+щелчок, И.13и), кроме главного `selected`.
     also: Vec<Vec<usize>>,
+    /// С чего начинается Shift-выбор подряд в дереве (раунд 10).
+    anchor: Option<Vec<usize>>,
+    /// Рамка выбора мышью по пустому месту холста (раунд 10).
+    marquee: crate::editor::select::Marquee,
     hovered: Option<Vec<usize>>,
     /// Свёрнутые ветки дерева.
     closed: HashSet<Vec<usize>>,

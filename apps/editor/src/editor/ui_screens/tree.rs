@@ -8,6 +8,9 @@ pub(super) struct TreeView<'a> {
     pub(super) selected: &'a mut Option<Vec<usize>>,
     /// Ещё выбранные (Shift+щелчок).
     pub(super) also: &'a mut Vec<Vec<usize>>,
+    /// С чего начинается выбор подряд (Shift) и порядок строк (раунд 10).
+    pub(super) anchor: &'a mut Option<Vec<usize>>,
+    pub(super) order: &'a [Vec<usize>],
     pub(super) hovered: &'a Option<Vec<usize>>,
     pub(super) closed: &'a mut HashSet<Vec<usize>>,
     pub(super) hidden: &'a mut HashSet<Vec<usize>>,
@@ -229,11 +232,12 @@ pub(super) fn tree(
             } else {
                 view.closed.insert(path.clone());
             }
-        } else if ui.input(|i| i.modifiers.shift) {
-            toggle(view.selected, view.also, path.clone());
         } else {
-            *view.selected = Some(path.clone());
-            view.also.clear();
+            // Раунд 10: Ctrl — добавить или убрать, Shift — подряд от последнего щелчка.
+            let how = crate::editor::select::how(ui);
+            let mut list = chosen_list(view.selected, view.also);
+            crate::editor::select::click(&mut list, view.anchor, path.clone(), how, view.order);
+            set_chosen(view.selected, view.also, list);
         }
     }
     // Двойной щелчок — «Фокус»: лупа холста едет к блоку (Роман, 2026-12-06).
@@ -295,6 +299,8 @@ pub(super) fn tree(
                 TreeView {
                     selected: view.selected,
                     also: view.also,
+                    anchor: view.anchor,
+                    order: view.order,
                     hovered: view.hovered,
                     closed: view.closed,
                     hidden: view.hidden,

@@ -1880,7 +1880,7 @@ impl UiScreens {
                 if let Some(o) = self.open.as_mut() {
                     o.pending = None;
                 }
-                self.apply(&edit, pos);
+                self.apply_chosen(&edit, pos);
             } else if let Some(o) = self.open.as_mut() {
                 o.pending = Some((edit, pos, Instant::now()));
             }
@@ -2364,6 +2364,76 @@ mod tests {
         assert!(read().contains("{icon=star}{key=прыжок}\""), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Раунд 10: два прямоугольника выбраны — «+ Тень» ставит тень обоим, одним шагом
+    /// «Отменить».
+    #[test]
+    fn panel_edit_goes_to_every_chosen_block() {
+        let dir = std::env::temp_dir().join(format!("reyvec-many-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    Rect().size(100, 100)\n    Text(\"Слово\")\n    Rect().size(50, 50)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text «Слово»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        let file = dir.join("ui/a.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let before = read();
+        // Оба прямоугольника и текст: правка — только прямоугольникам (вид главного).
+        let rects: Vec<_> = bot
+            .widgets
+            .iter()
+            .filter(|w| w.label.starts_with("Rect"))
+            .map(|w| w.rect.center())
+            .collect();
+        assert_eq!(rects.len(), 2, "две строки Rect в дереве");
+        bot.click_at(rects[0]);
+        for at in [rects[1], bot.find("Text «Слово»").rect.center()] {
+            bot.frame(vec![egui::Event::ModifiersChanged(
+                egui::Modifiers::COMMAND,
+            )]);
+            for pressed in [true, false] {
+                bot.frame(vec![
+                    egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                    egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                ]);
+            }
+            bot.frame(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+            bot.settle();
+        }
+        bot.find("Выбрано блоков 2: Rect — оформление правится у всех сразу");
+        bot.click("+ Тень");
+        bot.settle();
+        let after = read();
+        assert_eq!(after.matches(".shadow(").count(), 2, "{after}");
+        assert!(!after.contains("Слово\").shadow"), "{after}");
+        bot.frame(vec![egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }]);
+        bot.settle();
+        assert_eq!(read(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

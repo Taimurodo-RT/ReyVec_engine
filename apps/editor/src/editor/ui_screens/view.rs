@@ -868,13 +868,18 @@ impl UiScreens {
         open.hovered = response.hover_pos().and_then(pick);
         let mut jump_to = None;
         if response.clicked() {
-            // С Shift щелчок добавляет блок к выбранным или убирает его (И.13и).
+            // С Ctrl или Shift щелчок добавляет блок к выбранным или убирает его (И.13и,
+            // раунд 10: правила общего выбора редактора; на холсте порядка нет).
             let hit = response.interact_pointer_pos().and_then(pick);
-            if ui.input(|i| i.modifiers.shift) {
+            let how = crate::editor::select::how(ui);
+            if how != crate::editor::select::How::Only {
                 if let Some(p) = hit {
-                    toggle(&mut open.selected, &mut open.also, p);
+                    let mut list = chosen_list(&open.selected, &open.also);
+                    crate::editor::select::click(&mut list, &mut open.anchor, p, how, &[]);
+                    set_chosen(&mut open.selected, &mut open.also, list);
                 }
             } else {
+                open.anchor = hit.clone();
                 // Пустое место холста — сам холст (корень экрана): его свойства справа.
                 let on_canvas = response
                     .interact_pointer_pos()
@@ -986,6 +991,19 @@ impl UiScreens {
                 open.lens_to = Some(lens::Lens::focus(view, open.ppp, r));
                 ui.ctx().request_repaint();
             }
+        }
+        // Рамка выбора (раунд 10): тянут по пустому месту — выбрать блоки внутри.
+        let empty = |p: egui::Pos2| pick(p).is_none();
+        if let Some(done) = open.marquee.update(&response, empty, &ui.painter_at(view)) {
+            let a = to_px(done.min);
+            let b = to_px(done.max);
+            let hit = blocks_inside(screen, [a[0], a[1], b[0], b[1]], hidden, locked);
+            let mut list = chosen_list(&open.selected, &open.also);
+            crate::editor::select::add_all(&mut list, hit, crate::editor::select::how(ui));
+            set_chosen(&mut open.selected, &mut open.also, list);
+        }
+        if open.marquee.active() {
+            ui.ctx().request_repaint();
         }
         // Блок тащат с экрана; бросают на блок (внутрь столбца, перед или после) или на
         // пустое место (в конец экрана).

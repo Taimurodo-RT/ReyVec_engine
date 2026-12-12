@@ -460,7 +460,7 @@ impl UiScreens {
                 if let Some(o) = self.open.as_mut() {
                     o.pending = None;
                 }
-                self.apply(&edit, pos);
+                self.apply_chosen(&edit, pos);
             } else if let Some(o) = self.open.as_mut() {
                 o.pending = Some((edit, pos, Instant::now()));
             }
