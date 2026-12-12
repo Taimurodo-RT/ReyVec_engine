@@ -1,7 +1,9 @@
 //! Разметка внутри строки (ТК.3), как теги Ren'Py: `{b}жирный{/b}`, `{i}`, `{u}`, `{s}`,
 //! `{color=#F5A54A}`, `{alpha=0.5}`, `{size=40}` / `{size=+8}` / `{size=*1.5}`,
-//! `{font=Pixel}`, `{k=2}` (расстояние между буквами), `{plain}` (снять b, i, u, s);
-//! `{{` — просто скобка. Один разборщик для всех, кто показывает текст: экранов `.rui`,
+//! `{font=Pixel}`, `{k=2}` (расстояние между буквами), `{plain}` (снять b, i, u, s),
+//! `{cap}` (слова в рамке, как клавиша); вставки без закрывающего тега (ТК.5):
+//! `{icon=sword}` — значок, `{image=images/coin.png}` — картинка, `{key=прыжок}` —
+//! клавиша, которой это действие делают сейчас; `{{` — просто скобка. Один разборщик для всех, кто показывает текст: экранов `.rui`,
 //! файлов языков, диалогов.
 //!
 //! [`parse`] строгий: неизвестный или неверный тег — ошибка с местом в строке (её
@@ -16,6 +18,27 @@ use std::ops::Range;
 pub struct Rich {
     pub text: String,
     pub spans: Vec<Span>,
+    /// Вставки в строку (ТК.5) по порядку.
+    pub atoms: Vec<Atom>,
+}
+
+/// Вставка в строку (ТК.5): стоит перед байтом `at` строки без тегов.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Atom {
+    pub at: usize,
+    pub kind: AtomKind,
+}
+
+/// Что вставлено.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AtomKind {
+    /// `{icon=…}`: значок по имени (Lucide, Phosphor `ph:…` или свой из `ui/icons`).
+    Icon(String),
+    /// `{image=…}`: картинка по пути от папки экрана.
+    Image(String),
+    /// `{key=…}`: клавиша или кнопка действия игрока; раскладка ставит вместо неё
+    /// название в рамке.
+    Key(String),
 }
 
 /// Кусок строки с особым видом. Куски могут вкладываться друг в друга: внутренний
@@ -45,6 +68,8 @@ pub enum SpanStyle {
     Font(String),
     /// `{k=2}`: добавка к расстоянию между буквами, в единицах размера блока.
     Spacing(f32),
+    /// `{cap}`: слова в рамке, как надпись на клавише.
+    Cap,
 }
 
 /// Как `{size=…}` меняет размер.
@@ -85,11 +110,15 @@ impl std::fmt::Display for MarkupError {
 
 /// Теги, которые понимает разборщик (для подсказок и ошибок).
 pub const TAGS: &[&str] = &[
-    "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k",
+    "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
+    "key",
 ];
 
+/// Теги-вставки (ТК.5): без закрывающего тега.
+pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
+
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}; скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -105,7 +134,7 @@ pub fn parse(src: &str) -> Result<Rich, MarkupError> {
 pub fn parse_lenient(src: &str) -> Rich {
     run(src, false).unwrap_or_else(|_| Rich {
         text: src.to_owned(),
-        spans: Vec::new(),
+        ..Rich::default()
     })
 }
 
@@ -149,7 +178,14 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
             break;
         };
         let tag = &rest[1..end];
-        match tag_step(tag, out.text.len(), &mut open, &mut spans, &mut opened) {
+        match tag_step(
+            tag,
+            out.text.len(),
+            &mut open,
+            &mut spans,
+            &mut opened,
+            &mut out.atoms,
+        ) {
             Ok(()) => {}
             Err(message) if strict => return Err(MarkupError { at, message }),
             Err(_) => out.text.push_str(&rest[..=end]),
@@ -195,6 +231,7 @@ fn tag_step(
     open: &mut Vec<Open>,
     spans: &mut Vec<(usize, Span)>,
     opened: &mut usize,
+    atoms: &mut Vec<Atom>,
 ) -> Result<(), String> {
     let seq = *opened;
     *opened += 1;
@@ -286,6 +323,22 @@ fn tag_step(
         }
         "font" => SpanStyle::Font(given.ok_or_else(missing)?.trim_matches('"').to_owned()),
         "k" => SpanStyle::Spacing(number(given.ok_or_else(missing)?)?),
+        "cap" => {
+            none(value)?;
+            SpanStyle::Cap
+        }
+        "icon" | "image" | "key" => {
+            let v = given.ok_or_else(missing)?.trim_matches('"').to_owned();
+            atoms.push(Atom {
+                at: here,
+                kind: match known {
+                    "icon" => AtomKind::Icon(v),
+                    "image" => AtomKind::Image(v),
+                    _ => AtomKind::Key(v),
+                },
+            });
+            return Ok(());
+        }
         _ => unreachable!("все имена TAGS разобраны"),
     };
     open.push(Open {
@@ -380,6 +433,35 @@ mod tests {
         assert_eq!(r.text, "Игрок {wave} x");
         assert_eq!(r.spans.len(), 1);
         assert_eq!(parse_lenient("нет {скобки").text, "нет {скобки");
+    }
+
+    /// ТК.5: вставки стоят между буквами и не закрываются; `{cap}` — кусок.
+    #[test]
+    fn atoms_stand_between_letters() {
+        let r =
+            parse("Жми {key=прыжок}, {icon=sword} и {image=\"images/coin.png\"}{cap}Esc").unwrap();
+        assert_eq!(r.text, "Жми ,  и Esc");
+        let at = |s: &str| r.text.find(s).unwrap();
+        assert_eq!(
+            r.atoms,
+            vec![
+                Atom {
+                    at: at(","),
+                    kind: AtomKind::Key("прыжок".into())
+                },
+                Atom {
+                    at: at(",") + 2,
+                    kind: AtomKind::Icon("sword".into())
+                },
+                Atom {
+                    at: at("Esc"),
+                    kind: AtomKind::Image("images/coin.png".into())
+                },
+            ]
+        );
+        assert_eq!(r.spans[0].style, SpanStyle::Cap);
+        assert!(parse("{icon}").is_err() && parse("{cap=1}").is_err());
+        assert!(parse("{icon=a}{/icon}").is_err(), "вставку не закрывают");
     }
 
     #[test]

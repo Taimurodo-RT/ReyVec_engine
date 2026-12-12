@@ -1355,6 +1355,8 @@ impl App {
         }
         // Меню паузы из ui/pause.rui (И.4в) показывает то, что знает GameUi.
         let pause = (in_game && self.game_ui.menu_open()).then(|| self.game_ui.pause_data());
+        // Клавиши действий для `{key=…}` в текстах экранов (ТК.5).
+        self.rui_demo.set_key_names(self.game_ui.key_names());
         let stats = self.audio.stats();
         self.sound_keeper
             .watch(crate::sound::SoundFile::of(&stats), Instant::now());
