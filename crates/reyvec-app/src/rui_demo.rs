@@ -673,6 +673,8 @@ pub(crate) struct RuiDemo {
     started: Instant,
     /// Размер интерфейса из «Настроек» (И.10а): 1 — как задумано.
     ui_scale: f32,
+    /// Названия клавиш действий для `{key=…}` (ТК.5), их даёт приложение.
+    key_names: std::collections::BTreeMap<String, String>,
     /// Имя игрока из поля «Имя» в «Настройках» (И.10в).
     player_name: String,
 }
@@ -726,6 +728,7 @@ impl RuiDemo {
             machines: None,
             started: Instant::now(),
             ui_scale: 1.0,
+            key_names: Default::default(),
             player_name: String::new(),
         };
         demo.demo.load(&demo.dir, &demo.choice);
@@ -1769,6 +1772,12 @@ impl RuiDemo {
     }
 
     /// Цели и враги сцены для плашек над ними (И.9): звать перед [`Self::frame`].
+    /// Названия клавиш действий для `{key=…}` в текстах (ТК.5); экраны получают их в
+    /// следующем кадре.
+    pub(crate) fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
+        self.key_names = names;
+    }
+
     pub(crate) fn set_plates(&mut self, plates: &[Plate]) {
         plates.clone_into(&mut self.plates);
     }
@@ -1826,6 +1835,7 @@ impl RuiDemo {
         ] {
             if let Some(s) = page.host.as_mut().map(ScreenHost::ui_mut) {
                 s.set_ui_scale(self.ui_scale);
+                s.set_key_names(self.key_names.clone());
             }
         }
         // Сначала данные игры в экраны, потом шаг их скриптов (ЛЭ.3), потом рисование:

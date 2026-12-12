@@ -28,7 +28,7 @@ use parley::{
     PositionedLayoutItem, StyleProperty, VerticalAlign,
 };
 use reyvec_vector::{Color, TextId};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub use atlas::{
@@ -113,6 +113,11 @@ pub struct TextBlock {
     pub case: Case,
     /// Где можно переносить строку (ТК.4): по умолчанию строго, с японскими правилами.
     pub line_break: Break,
+    /// Названия клавиш действий для `{key=…}` (ТК.5): действие → «Пробел», «A».
+    /// Действия нет — пишется само его имя.
+    pub keys: Arc<BTreeMap<String, String>>,
+    /// Ширина к высоте картинок `{image=…}` по пути (ТК.5); нет — квадрат.
+    pub aspects: Arc<BTreeMap<String, f32>>,
 }
 
 /// Регистр букв блока (ТК.4).
@@ -158,7 +163,23 @@ impl TextBlock {
             max_lines: None,
             case: Case::AsIs,
             line_break: Break::Strict,
+            keys: Arc::default(),
+            aspects: Arc::default(),
         }
+    }
+
+    /// Названия клавиш действий для `{key=…}` (ТК.5).
+    #[must_use]
+    pub fn with_keys(mut self, keys: Arc<BTreeMap<String, String>>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// Ширина к высоте картинок `{image=…}` (ТК.5).
+    #[must_use]
+    pub fn with_aspects(mut self, aspects: Arc<BTreeMap<String, f32>>) -> Self {
+        self.aspects = aspects;
+        self
     }
 
     /// Посчитать места курсора (для поля ввода текста).
@@ -266,6 +287,8 @@ pub struct GlyphQuad {
 pub struct Paint {
     pub color: Option<Color>,
     pub alpha: f32,
+    /// Кусок в рамке (`{cap}`, `{key=…}`, ТК.5).
+    pub cap: bool,
 }
 
 impl Paint {
@@ -273,6 +296,7 @@ impl Paint {
     pub const PLAIN: Self = Self {
         color: None,
         alpha: 1.0,
+        cap: false,
     };
 
     /// Итоговый цвет при цвете блока `base`.
@@ -289,12 +313,32 @@ impl Default for Paint {
     }
 }
 
-/// Черта под буквами или через них (`{u}`, `{s}`): прямоугольник, как у буквы.
+/// Черта под буквами или через них (`{u}`, `{s}`): прямоугольник, как у буквы. У
+/// рамки `{cap}` (`paint.cap`) прямоугольник — сама рамка вокруг слов.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rule {
     pub rect: [f32; 4],
     pub paint: Paint,
 }
+
+/// Место вставки в строке (ТК.5): что рисовать, где (как у буквы: левый, верхний,
+/// правый, нижний, y вверх) и каким цветом букв.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtomBox {
+    pub kind: markup::AtomKind,
+    pub rect: [f32; 4],
+    pub paint: Paint,
+}
+
+/// Высота вставки в долях размера букв.
+pub const ATOM_HEIGHT: f32 = 1.0;
+/// Насколько вставка опущена ниже строки букв, в долях её высоты.
+const ATOM_DROP: f32 = 0.2;
+/// Поля рамки `{cap}` слева и справа, в долях размера букв.
+pub const CAP_PAD: f32 = 0.3;
+/// Первый номер вставки parley у значков и картинок; у полей рамки — следующий.
+const ATOM_IDS: u64 = 1 << 32;
+const CAP_IDS: u64 = 2 << 32;
 
 /// Разложенный блок.
 #[derive(Clone, Debug, PartialEq)]
@@ -309,8 +353,10 @@ pub struct LaidOutText {
     /// Места курсора, если их просили ([`TextBlock::with_carets`]): по одному на каждую
     /// границу букв по порядку, первый — перед текстом, последний — после.
     pub carets: Vec<Caret>,
-    /// Черты подчёркивания и зачёркивания (ТК.3).
+    /// Черты подчёркивания и зачёркивания (ТК.3), рамки `{cap}` (ТК.5).
     pub rules: Vec<Rule>,
+    /// Значки и картинки в строке (ТК.5).
+    pub atoms: Vec<AtomBox>,
 }
 
 /// Место курсора в тексте.
@@ -654,12 +700,56 @@ impl TextLibrary {
                     );
                 }
                 S::Spacing(k) => builder.push(StyleProperty::LetterSpacing(k / scale), r),
-                // Цвет и прозрачность — кистью по кускам ниже.
-                S::Color(_) | S::Alpha(_) => {}
+                // Цвет, прозрачность и рамка — кистью по кускам ниже.
+                S::Color(_) | S::Alpha(_) | S::Cap => {}
             }
         }
         for (i, (range, _)) in paints.iter().enumerate().skip(1) {
             builder.push(StyleProperty::Brush(i as u16), range.clone());
+        }
+        // Размер букв у байта `at`: самый внутренний `{size=…}` вокруг него.
+        let size_at = |at: usize| {
+            sizes
+                .iter()
+                .rev()
+                .find(|(o, _)| o.start <= at && at < o.end)
+                .map_or(block.size, |(_, v)| *v)
+        };
+        // Значки и картинки (ТК.5): вставка высотой с буквы, немного ниже строки.
+        for (i, atom) in rich.atoms.iter().enumerate() {
+            let h = size_at(atom.at) * ATOM_HEIGHT / scale;
+            let aspect = match &atom.kind {
+                markup::AtomKind::Image(p) => block.aspects.get(p).copied().unwrap_or(1.0),
+                _ => 1.0,
+            };
+            builder.push_inline_box(InlineBox {
+                id: ATOM_IDS + i as u64,
+                kind: InlineBoxKind::InFlow,
+                index: atom.at,
+                width: h * aspect.clamp(0.05, 20.0),
+                height: h,
+                baseline: Some(h * (1.0 - ATOM_DROP)),
+                vertical_align: VerticalAlign::BASELINE,
+            });
+        }
+        // Поля рамки `{cap}` слева и справа от слов.
+        let caps = rich
+            .spans
+            .iter()
+            .filter(|s| s.style == markup::SpanStyle::Cap);
+        for (i, cap) in caps.enumerate() {
+            let pad = size_at(cap.range.start) * CAP_PAD / scale;
+            for (j, index) in [cap.range.start, cap.range.end].into_iter().enumerate() {
+                builder.push_inline_box(InlineBox {
+                    id: CAP_IDS + (2 * i + j) as u64,
+                    kind: InlineBoxKind::InFlow,
+                    index,
+                    width: pad,
+                    height: 0.0,
+                    baseline: None,
+                    vertical_align: VerticalAlign::BASELINE,
+                });
+            }
         }
         // Отступ абзаца (ТК.4): пустая вставка шириной в отступ в начале каждого абзаца.
         if block.indent > 0.0 && !block.carets {
@@ -689,9 +779,10 @@ impl TextLibrary {
         } else {
             markup::Rich {
                 text: block.text.clone(),
-                spans: Vec::new(),
+                ..markup::Rich::default()
             }
         };
+        rich = with_keys(rich, &block.keys);
         if block.case != Case::AsIs {
             rich = recase(&rich, block.case);
         }
@@ -741,10 +832,35 @@ impl TextLibrary {
         let mut glyphs = Vec::new();
         let mut rules = Vec::new();
         let paint_of = |brush: u16| paints.get(usize::from(brush)).map_or(Paint::PLAIN, |p| p.1);
+        let mut atoms = Vec::new();
         for line in layout.lines() {
             for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(run) = item else {
-                    continue;
+                let run = match item {
+                    PositionedLayoutItem::GlyphRun(run) => run,
+                    PositionedLayoutItem::InlineBox(b) => {
+                        let Some(atom) = (b.id >= ATOM_IDS && b.id < CAP_IDS)
+                            .then(|| rich.atoms.get((b.id - ATOM_IDS) as usize))
+                            .flatten()
+                        else {
+                            continue;
+                        };
+                        let paint = paints
+                            .iter()
+                            .skip(1)
+                            .find(|(r, _)| r.start <= atom.at && atom.at < r.end)
+                            .map_or(Paint::PLAIN, |p| Paint { cap: false, ..p.1 });
+                        atoms.push(AtomBox {
+                            kind: atom.kind.clone(),
+                            rect: [
+                                b.x * scale,
+                                -b.y * scale,
+                                (b.x + b.width) * scale,
+                                -(b.y + b.height) * scale,
+                            ],
+                            paint,
+                        });
+                        continue;
+                    }
                 };
                 let font = run.run().font();
                 let em = run.run().font_size();
@@ -782,6 +898,29 @@ impl TextLibrary {
                 let m = run.run().font_metrics();
                 let x0 = run.offset();
                 let x1 = x0 + run.advance();
+                // Рамка `{cap}` (ТК.5): от верха заглавных до низа хвостов, с полями.
+                if paint.cap {
+                    let pad = em * CAP_PAD * 0.8;
+                    let top = run.baseline() - m.ascent * 0.95;
+                    let bottom = run.baseline() + m.descent * 0.9;
+                    let rect = [
+                        (x0 - pad) * scale,
+                        -top * scale,
+                        (x1 + pad) * scale,
+                        -bottom * scale,
+                    ];
+                    // Соседний кусок той же рамки (другой шрифт) — та же рамка.
+                    match rules.last_mut() {
+                        Some(Rule { rect: r, paint: p })
+                            if p.cap
+                                && (r[2] - rect[0]).abs() < 2.0 * pad * scale
+                                && (r[1] - rect[1]).abs() < 1e-3 =>
+                        {
+                            r[2] = rect[2];
+                        }
+                        _ => rules.push(Rule { rect, paint }),
+                    }
+                }
                 for (deco, offset, size) in [
                     (&style.underline, m.underline_offset, m.underline_size),
                     (
@@ -835,6 +974,7 @@ impl TextLibrary {
             carets,
             glyphs,
             rules,
+            atoms,
             // Слово длиннее ширины блока не переносится: блок шире, чтобы это было видно.
             bounds: [
                 0.0,
@@ -863,6 +1003,7 @@ fn truncated(rich: &markup::Rich, cut: usize) -> markup::Rich {
                 style: s.style.clone(),
             })
             .collect(),
+        atoms: rich.atoms.iter().filter(|a| a.at < end).cloned().collect(),
     }
 }
 
@@ -889,8 +1030,56 @@ fn recase(rich: &markup::Rich, case: Case) -> markup::Rich {
                 style: s.style.clone(),
             })
             .collect(),
+        atoms: rich
+            .atoms
+            .iter()
+            .map(|a| markup::Atom {
+                at: moved[a.at],
+                kind: a.kind.clone(),
+            })
+            .collect(),
         text,
     }
+}
+
+/// Ставит вместо `{key=…}` название клавиши в рамке (ТК.5); пробелы в названии —
+/// неразрывные, чтобы рамка не рвалась на две строки.
+fn with_keys(mut rich: markup::Rich, keys: &BTreeMap<String, String>) -> markup::Rich {
+    while let Some(i) = rich
+        .atoms
+        .iter()
+        .position(|a| matches!(a.kind, markup::AtomKind::Key(_)))
+    {
+        let atom = rich.atoms.remove(i);
+        let markup::AtomKind::Key(action) = atom.kind else {
+            unreachable!("нашли Key");
+        };
+        let label = keys
+            .get(&action)
+            .or_else(|| keys.get(&action.to_lowercase()))
+            .map_or(action.as_str(), String::as_str)
+            .replace(' ', "\u{a0}");
+        let (at, len) = (atom.at, label.len());
+        rich.text.insert_str(at, &label);
+        for s in &mut rich.spans {
+            if s.range.start > at {
+                s.range.start += len;
+            }
+            if s.range.end > at {
+                s.range.end += len;
+            }
+        }
+        for (j, a) in rich.atoms.iter_mut().enumerate() {
+            if a.at > at || (a.at == at && j >= i) {
+                a.at += len;
+            }
+        }
+        rich.spans.push(markup::Span {
+            range: at..at + len,
+            style: markup::SpanStyle::Cap,
+        });
+    }
+    rich
 }
 
 /// Куски строки с цветом из разметки: `{color=…}` (внутренний перебивает внешний) и
@@ -900,7 +1089,7 @@ fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>,
     use markup::SpanStyle as S;
     let painted: Vec<&markup::Span> = spans
         .iter()
-        .filter(|s| matches!(s.style, S::Color(_) | S::Alpha(_)))
+        .filter(|s| matches!(s.style, S::Color(_) | S::Alpha(_) | S::Cap))
         .collect();
     let mut out = vec![(0..0, Paint::PLAIN)];
     if painted.is_empty() {
@@ -924,6 +1113,7 @@ fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>,
             match s.style {
                 S::Color(c) => paint.color = Some(c),
                 S::Alpha(k) => paint.alpha *= k,
+                S::Cap => paint.cap = true,
                 _ => {}
             }
         }
@@ -1188,6 +1378,56 @@ mod tests {
 
     /// Разметка (ТК.3): теги не видны, у кусков свой вид — жирный шире, цвет и
     /// прозрачность у букв, черта под словом, наклон, размер, шрифт по имени файла.
+    #[test]
+    fn atoms_and_keys_take_room_in_the_line() {
+        let mut lib = TextLibrary::new();
+        let keys: Arc<BTreeMap<String, String>> = Arc::new(
+            [("прыжок".to_owned(), "Пробел".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let plain = lib.add(TextBlock::new("Жми Пробел и", 32.0));
+        let id = lib.add(
+            TextBlock::new("Жми {key=прыжок} и {icon=coin}{image=a.png}", 32.0)
+                .with_markup()
+                .with_keys(keys)
+                .with_aspects(Arc::new([("a.png".to_owned(), 2.0)].into_iter().collect())),
+        );
+        let (p, l) = (lib.get(plain).unwrap(), lib.get(id).unwrap());
+        assert_eq!(l.glyphs.len(), p.glyphs.len(), "вместо {{key}} — «Пробел»");
+        assert_eq!(l.rules.len(), 1);
+        let cap = l.rules[0];
+        assert!(cap.paint.cap);
+        // Рамка шире букв «Пробел» и выше их.
+        let letters: Vec<_> = l.glyphs[3..9].iter().map(|g| g.rect).collect();
+        let (left, right) = (letters[0][0], letters[5][2]);
+        assert!(cap.rect[0] < left && cap.rect[2] > right, "{cap:?}");
+        assert!(cap.rect[1] > letters[0][1] && cap.rect[3] < 0.0);
+        assert_eq!(l.atoms.len(), 2);
+        let [icon, image] = [&l.atoms[0], &l.atoms[1]];
+        assert_eq!(icon.kind, markup::AtomKind::Icon("coin".into()));
+        let w = |r: [f32; 4]| r[2] - r[0];
+        let h = |r: [f32; 4]| r[1] - r[3];
+        assert!(
+            (h(icon.rect) - 32.0 * ATOM_HEIGHT).abs() < 0.5,
+            "{:?}",
+            icon.rect
+        );
+        assert!((w(icon.rect) - h(icon.rect)).abs() < 0.5);
+        assert!(
+            (w(image.rect) - 2.0 * h(image.rect)).abs() < 0.5,
+            "картинка 2:1"
+        );
+        assert!(icon.rect[0] > cap.rect[2] && image.rect[0] >= icon.rect[2] - 0.01);
+        assert!(l.size().0 > p.size().0 + w(icon.rect) + w(image.rect) - 1.0);
+        // Ниже строки: низ вставки под линией букв.
+        let base = l.glyphs[0].baseline;
+        assert!(icon.rect[3] < base && icon.rect[1] > base);
+        // Незнакомое действие — его имя; «не больше строк» не теряет вставок до обрезки.
+        let id = lib.add(TextBlock::new("{key=рывок}", 32.0).with_markup());
+        assert_eq!(lib.get(id).unwrap().glyphs.len(), "рывок".chars().count());
+    }
+
     #[test]
     fn markup_changes_the_look_of_pieces() {
         let mut lib = TextLibrary::new();
