@@ -1985,7 +1985,15 @@ impl Editor {
             debug: debug.as_ref(),
             level_conflict: level_conflict_name.as_deref(),
         };
-        let input = state.take_egui_input(window);
+        let mut input = state.take_egui_input(window);
+        // Правка текста из меню правой кнопки (КМ.5): событием, как от клавиш.
+        let cmds = menu::take_text_cmds(&self.egui_ctx);
+        if !cmds.is_empty() {
+            let clip = state.clipboard_text();
+            input
+                .events
+                .extend(menu::text_events(&cmds, || clip.clone()));
+        }
         note_keys(&input);
         // Проверка ловли ошибок (CI): REYVEC_EDITOR_BREAK=tab — ошибка во вкладке «Мир»
         // через 2 с, =crash — падение всего редактора через 2 с.

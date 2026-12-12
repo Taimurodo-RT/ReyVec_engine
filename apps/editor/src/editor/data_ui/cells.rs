@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use egui::{Color32, DragValue, Id, RichText, TextEdit, Ui};
 use reyvec_data::{Column, Data, Kind, Row, StoryKind, Table, Value};
 
+use super::super::menu;
 use super::super::theme::*;
 use super::order::{self, SheetView, SortBy};
 use super::{ICON, StoryNames, caption, card_frame, icon, mark};
@@ -306,6 +307,43 @@ pub(super) fn sheet(
                     ui.ctx().request_repaint();
                 }
             }
+            // Меню строки по правой кнопке в любом месте строки (КМ.5): поля строки сами
+            // правый щелчок не ловят.
+            let menu_id = Id::unique(("data-row-menu", id));
+            let row_id = menu_id.with("row");
+            let x = ui.min_rect().x_range();
+            let mut open_now = false;
+            if let Some(p) = menu::region_right_click(ui)
+                && x.contains(p.x)
+                && let Some(s) = spans.iter().find(|s| s.1 <= p.y && p.y <= s.2)
+            {
+                ui.data_mut(|d| d.insert_temp(row_id, s.0));
+                open_now = true;
+            }
+            let menu_row = ui.data(|d| d.get_temp::<usize>(row_id));
+            menu::show_region(ui, menu_id, open_now, |m| {
+                let Some(ri) = menu_row.filter(|&ri| ri < n_rows) else {
+                    return;
+                };
+                if m.item("external-link", "Карточка строки").clicked() {
+                    *row = ri;
+                    out.select_card = true;
+                }
+                if m.item("copy-plus", "Копия строки ниже")
+                    .key("Ctrl+D")
+                    .clicked()
+                {
+                    copy = Some(ri);
+                }
+                m.separator();
+                if m.item("trash", "Удалить строку")
+                    .danger()
+                    .hint("Ctrl+Z вернёт")
+                    .clicked()
+                {
+                    remove = Some(ri);
+                }
+            });
             // Куда встанет перетаскиваемая строка: черта между строками.
             if let Some(from) = dragging
                 && plain

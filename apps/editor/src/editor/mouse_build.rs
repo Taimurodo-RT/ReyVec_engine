@@ -2127,6 +2127,45 @@ mod tests {
         assert!(!bot.all_starting("Удалить…").is_empty());
     }
 
+    /// КМ.5: правая кнопка по строке листа «Данных» — меню строки; «Копия строки ниже»
+    /// добавляет строку, «Удалить строку» есть в том же меню.
+    #[test]
+    fn data_sheet_row_has_a_menu() {
+        let dir = std::env::temp_dir().join(format!("reyvec-data-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        for (rel, text) in reyvec_data::EXAMPLE {
+            let p = dir.join("data").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.ui.open_workspace(super::super::layout::DATA_WORKSPACE);
+        bot.settle();
+        bot.ui
+            .handle_requests_for_test(vec![super::super::tool::Request::Go(
+                super::super::link::Link::file(dir.join("data/eda.rtable")),
+            )]);
+        bot.settle();
+        let rows = |bot: &Bot| bot.all("hleb").len() + bot.all("hleb_2").len();
+        let before = rows(&bot);
+        let cell = bot.find("hleb").rect;
+        // Пункт меню назван точно, без подсказки клавиш (у значков строки — «(Ctrl+D)»).
+        let items = |bot: &Bot| bot.all("Копия строки ниже").len();
+        assert_eq!(items(&bot), 0);
+        bot.right_click_at(cell.center());
+        assert_eq!(items(&bot), 1, "меню строки открыто");
+        assert!(!bot.all("Удалить строку").is_empty());
+        bot.click("Копия строки ниже");
+        bot.settle();
+        assert!(rows(&bot) > before, "копия строки добавлена");
+        assert_eq!(items(&bot), 0, "меню закрыто");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Выход на уровень (Пр.2): деталь «Выход на уровень» ставится мышью, уровень и
     /// точка выбираются списками, провод к выходу сам становится «перейти».
     #[test]

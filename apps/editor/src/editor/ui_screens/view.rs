@@ -1,6 +1,7 @@
 //! Середина вкладки: строка вкладок, окно экрана, рамка с ручками, плавающая панель.
 
 use super::*;
+use crate::editor::menu;
 
 /// Рамка выбранного блока на окне просмотра: где окно, пикселей окна на точку egui,
 /// пикселей экрана 1920×1080 на пиксель окна, прямоугольник блока до поворота, поворот и
@@ -832,6 +833,18 @@ impl UiScreens {
 
     pub(crate) fn view(&mut self, ui: &mut Ui, view: Rect, ppp: f32) {
         self.feed_sample();
+        // Пункт меню холста, выбранный в прошлом кадре (КМ.5).
+        let cmd = ui.data(|d| d.get_temp::<CanvasCmd>(canvas_cmd_id()));
+        if let Some(cmd) = cmd {
+            ui.data_mut(|d| d.remove::<CanvasCmd>(canvas_cmd_id()));
+            match cmd {
+                CanvasCmd::Duplicate => self.remove_or_copy_chosen(false),
+                CanvasCmd::Remove => self.remove_or_copy_chosen(true),
+                CanvasCmd::Copy => self.copy_chosen(ui.ctx(), false),
+                CanvasCmd::Cut => self.copy_chosen(ui.ctx(), true),
+                CanvasCmd::Paste => menu::send_cmd(ui.ctx(), menu::TextCmd::Paste),
+            }
+        }
         let response = ui.allocate_rect(view, Sense::click_and_drag());
         if self.live.is_some() {
             self.live_input(ui, view, ppp, &response);
@@ -897,6 +910,80 @@ impl UiScreens {
                     open.closed.remove(&p[..n]);
                 }
             }
+        }
+        // Правый щелчок (КМ.5): блок под мышью выбирается (если он не среди выбранных) и
+        // открывается его меню; по пустому месту холста — меню холста.
+        if menu::right_clicked(&response) {
+            let hit = response.interact_pointer_pos().and_then(pick);
+            let chosen = hit
+                .as_ref()
+                .is_some_and(|p| open.selected.as_ref() == Some(p) || open.also.contains(p));
+            if !chosen {
+                let on_canvas = response
+                    .interact_pointer_pos()
+                    .zip(screen.block_rect(&[]))
+                    .is_some_and(|(p, r)| to_rect(r).contains(p));
+                open.selected = hit.or_else(|| on_canvas.then(Vec::new));
+                open.also.clear();
+            }
+        }
+        let block = open
+            .selected
+            .as_ref()
+            .filter(|p| !p.is_empty())
+            .and_then(|p| screen.element(p))
+            .map(|e| e.pos.file == 0);
+        let mut picked = None;
+        let mut focus = false;
+        menu::show(&response, |m| {
+            if let Some(own) = block {
+                if m.item("scan-search", "Фокус")
+                    .hint("Крупно посередине окна (или двойной щелчок)")
+                    .clicked()
+                {
+                    focus = true;
+                }
+                m.separator();
+                if m.item("copy-plus", "Копия рядом").enabled(own).clicked() {
+                    picked = Some(CanvasCmd::Duplicate);
+                }
+                if m.item("copy", "Копировать").key("Ctrl+C").clicked() {
+                    picked = Some(CanvasCmd::Copy);
+                }
+                if m.item("scissors", "Вырезать")
+                    .key("Ctrl+X")
+                    .enabled(own)
+                    .clicked()
+                {
+                    picked = Some(CanvasCmd::Cut);
+                }
+            }
+            if m.item("clipboard-paste", "Вставить")
+                .key("Ctrl+V")
+                .hint("Внутрь выбранного столбца или после выбранного блока")
+                .clicked()
+            {
+                picked = Some(CanvasCmd::Paste);
+            }
+            if let Some(own) = block {
+                m.separator();
+                if m.item("trash", "Удалить")
+                    .key("Delete")
+                    .enabled(own)
+                    .danger()
+                    .hint("Блок со всем, что внутри (можно отменить)")
+                    .clicked()
+                {
+                    picked = Some(CanvasCmd::Remove);
+                }
+            }
+        });
+        if focus {
+            open.flash = Some(Instant::now() + FLASH);
+        }
+        if let Some(cmd) = picked {
+            ui.data_mut(|d| d.insert_temp(canvas_cmd_id(), cmd));
+            ui.ctx().request_repaint();
         }
         // Двойной щелчок по блоку — «Фокус» на нём (как двойной щелчок в дереве).
         if response.clicked()
@@ -1591,4 +1678,19 @@ impl Saved {
             Saved::Error => Some(BAD),
         }
     }
+}
+
+/// Пункт меню правой кнопки по холсту экрана (КМ.5): выполняется в следующем кадре,
+/// когда экран не занят рисованием.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CanvasCmd {
+    Duplicate,
+    Copy,
+    Cut,
+    Paste,
+    Remove,
+}
+
+fn canvas_cmd_id() -> egui::Id {
+    egui::Id::unique("ui-canvas-menu-cmd")
 }
