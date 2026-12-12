@@ -420,13 +420,13 @@ impl Stage {
             && self
                 .line
                 .as_ref()
-                .is_some_and(|l| (self.typed as usize) < l.text.chars().count())
+                .is_some_and(|l| (self.typed as usize) < visible_len(&l.text))
     }
 
     /// Допечатать реплику сразу.
     pub fn finish_typing(&mut self) {
         if let Some(l) = &self.line {
-            self.typed = l.text.chars().count() as f32;
+            self.typed = visible_len(&l.text) as f32;
         }
     }
 
@@ -438,7 +438,7 @@ impl Stage {
         if !self.typing() {
             return l.text.clone();
         }
-        l.text.chars().take(self.typed as usize).collect()
+        visible_prefix(&l.text, self.typed as usize).to_owned()
     }
 
     /// Игрок выбрал вариант `index`: выбор уходит в историю, варианты прячутся.
@@ -623,10 +623,61 @@ pub fn key_of(path: &str) -> Option<&'static Key> {
     KEYS.iter().find(|k| k.path == general)
 }
 
+/// Видимых букв в реплике: теги разметки (`{b}`, `{color=…}`, ТК.3) не печатаются,
+/// `{{` — одна скобка.
+fn visible_len(text: &str) -> usize {
+    let (mut n, mut rest) = (0, text);
+    while let Some((c, len)) = next_visible(rest) {
+        n += usize::from(c);
+        rest = &rest[len..];
+    }
+    n
+}
+
+/// Начало реплики с `n` видимыми буквами: теги внутри целиком, тег прямо за ними —
+/// тоже (печать не показывает половину тега).
+fn visible_prefix(text: &str, n: usize) -> &str {
+    let (mut shown, mut at) = (0, 0);
+    while let Some((c, len)) = next_visible(&text[at..]) {
+        if c && shown == n {
+            break;
+        }
+        shown += usize::from(c);
+        at += len;
+    }
+    &text[..at]
+}
+
+/// Следующий кусок: видимая буква (`true`) или тег (`false`), и его длина в байтах.
+fn next_visible(rest: &str) -> Option<(bool, usize)> {
+    let c = rest.chars().next()?;
+    if c != '{' {
+        return Some((true, c.len_utf8()));
+    }
+    if rest.starts_with("{{") {
+        return Some((true, 2));
+    }
+    match rest.find('}') {
+        Some(end) => Some((false, end + 1)),
+        None => Some((true, 1)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::play::ShownChoice;
+
+    /// Печать по буквам не показывает половину тега разметки (ТК.3).
+    #[test]
+    fn typing_skips_markup_tags() {
+        let t = "Я {b}жив{/b}{{";
+        assert_eq!(visible_len(t), 6);
+        assert_eq!(visible_prefix(t, 2), "Я {b}");
+        assert_eq!(visible_prefix(t, 3), "Я {b}ж");
+        assert_eq!(visible_prefix(t, 5), "Я {b}жив{/b}");
+        assert_eq!(visible_prefix(t, 6), t);
+    }
 
     fn line(text: &str, choices: &[&str]) -> Shown {
         Shown {

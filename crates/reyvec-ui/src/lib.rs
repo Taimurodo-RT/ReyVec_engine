@@ -131,6 +131,9 @@ pub enum QuadKind {
         /// буквы оба 0. Как считать покрытие — [`reyvec_text::cover`].
         grow: f32,
         soft: f32,
+        /// Наклон `{i}` (ТК.3): сдвиг вправо на пиксель высоты над строкой и где строка
+        /// (y окна). Без наклона `[0, 0]`.
+        skew: [f32; 2],
     },
 }
 
@@ -1412,6 +1415,10 @@ impl UiScreen {
             for f in &self.project_fonts {
                 // Файл прочитан в fonts::read_dir.
                 let _ = text.add_font_shared(f.data.clone());
+                // `{font=Pixel}` в разметке — по имени файла, как `.font("Pixel")`.
+                if let Some(family) = f.families.first() {
+                    text.alias(&f.name, family);
+                }
             }
             for f in &self.fallback_fonts {
                 // Файл проверен в add_fallback_font.
@@ -3847,13 +3854,37 @@ impl UiScreen {
                 // Под буквами — свечение, тень и обводки (ТК.2), слой за слоем по всей
                 // строке, чтобы обводка следующей буквы не ложилась на предыдущую.
                 let mut layers = text_layers(&el.text_fx, opacity);
+                let fill = layers.len();
                 layers.push(GlyphLayer {
                     color,
                     offset: [0.0; 2],
                     grow: 0.0,
                     soft: 0.0,
                 });
-                for layer in &layers {
+                for (n, layer) in layers.iter().enumerate() {
+                    // Подчёркивание и зачёркивание — вместе с самими буквами.
+                    if n == fill {
+                        for rule in &laid.rules {
+                            let [l, t, r, b] = rule.rect;
+                            out.quads.push(UiQuad {
+                                turn: NO_TURN,
+                                clip,
+                                rect: [
+                                    (left + l) * scale,
+                                    (top - t) * scale,
+                                    (left + r) * scale,
+                                    (top - b) * scale,
+                                ],
+                                color: painted(layer.color, rule.paint),
+                                kind: QuadKind::Block {
+                                    radius: 0.0,
+                                    border: 0.0,
+                                    border_color: [0.0; 4],
+                                    gradient: None,
+                                },
+                            });
+                        }
+                    }
                     for g in &laid.glyphs {
                         let [l, t, r, b] = g.rect;
                         let [u0, v0, u1, v1] = g.uv;
@@ -3875,11 +3906,20 @@ impl UiScreen {
                                 (left + r + e * k + dx) * scale,
                                 (top - b + e * k + dy) * scale,
                             ],
-                            color: layer.color,
+                            // Свой цвет куска из разметки — только у самих букв; у
+                            // обводки и тени своя краска, прозрачность — общая.
+                            color: if n == fill {
+                                painted(layer.color, g.paint)
+                            } else {
+                                let mut c = layer.color;
+                                c[3] *= g.paint.alpha;
+                                c
+                            },
                             kind: QuadKind::Glyph {
                                 uv: [u0 - e, v0 - e, u1 + e, v1 + e],
                                 grow,
                                 soft,
+                                skew: [g.skew, (top - g.baseline + dy) * scale],
                             },
                         });
                     }
@@ -4572,6 +4612,17 @@ fn text_layers(fx: &model::TextFx, opacity: f32) -> Vec<GlyphLayer> {
     layers
 }
 
+/// Цвет куска текста из разметки (`{color=…}`, `{alpha=…}`) поверх цвета букв `base`
+/// (уже с прозрачностью блока).
+fn painted(base: [f32; 4], paint: reyvec_text::Paint) -> [f32; 4] {
+    let a = base[3] * paint.alpha;
+    match paint.color {
+        // Своя прозрачность цвета умножается на прозрачность блока: `base` её уже несёт.
+        Some(c) => [c.r, c.g, c.b, c.a * a],
+        None => [base[0], base[1], base[2], a],
+    }
+}
+
 fn faded(c: Color, opacity: f32) -> [f32; 4] {
     [c.r, c.g, c.b, c.a * opacity]
 }
@@ -4640,10 +4691,12 @@ fn text_block(
     {
         block = block.family(f);
     }
+    // Поле ввода показывает набранное как есть; остальные тексты понимают разметку
+    // (`{b}`, `{color=…}`, ТК.3).
     if el.field.is_some() {
         block.with_carets()
     } else {
-        block
+        block.with_markup()
     }
 }
 
@@ -4652,6 +4705,36 @@ const BUILT_IN_FONT_FILES: usize = 2;
 
 /// Каждый свой шрифт текстов (`.font(32, "Pixel")`) есть: встроенный или в `ui/fonts`.
 fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Result<(), UiError> {
+    // Разметка текста (ТК.3): ошибка тега видна сразу. Текст из данных игры не
+    // проверяется — ошибочный тег там остаётся текстом.
+    if let Kind::Text(spec) = &el.kind
+        && spec.parts.is_none()
+        && el.field.is_none()
+    {
+        let bad = |message: String| UiError::Meaning {
+            pos: el.pos,
+            message,
+        };
+        let rich = reyvec_text::markup::parse(&spec.text).map_err(|e| {
+            bad(format!(
+                "в тексте «{}»: {} (с {}-го знака)",
+                spec.text,
+                e.message,
+                spec.text[..e.at].chars().count() + 1
+            ))
+        })?;
+        for span in &rich.spans {
+            if let reyvec_text::markup::SpanStyle::Font(name) = &span.style
+                && fonts::family_of(fonts, name).is_none()
+            {
+                return Err(bad(format!(
+                    "в тексте «{}»: шрифта «{name}» нет: есть {}",
+                    spec.text,
+                    fonts::names(fonts).join(", ")
+                )));
+            }
+        }
+    }
     if let Some(f) = el.family {
         let wanted = fonts::name(f);
         if fonts::family_of(fonts, &wanted).is_none() {
@@ -4975,6 +5058,59 @@ mod tests {
         ui.show_state(None);
         assert!(!red(&mut ui));
         assert_eq!(UiScreen::state_bit("odd"), None);
+    }
+
+    /// Разметка в тексте (ТК.3): теги не рисуются, кусок `{color=…}` своего цвета, черта
+    /// `{u}` — прямоугольником, наклон `{i}` уходит в четырёхугольник буквы; поле ввода
+    /// показывает набранное как есть; ошибочный тег — ошибка сборки с подсказкой.
+    #[test]
+    fn markup_in_text() {
+        let src = r#"screen S {
+            Column {
+                Text("ab").color(#FFFFFF)
+                Text("{b}a{/b}{color=#FF0000}b{/color}").color(#FFFFFF)
+                Text("{u}ab{/u}")
+                Text("a{i}b{/i}")
+                TextField($settings.name)
+            }
+        }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        ui.set_text("settings.name", "{b}x");
+        let d = ui.draw([1920.0, 1080.0]).clone();
+        let glyphs: Vec<_> = d
+            .quads
+            .iter()
+            .filter_map(|q| match q.kind {
+                QuadKind::Glyph { skew, .. } => Some((q.color, skew)),
+                _ => None,
+            })
+            .collect();
+        // 2 + 2 + 2 + 2 буквы и «{b}x» в поле как есть.
+        assert_eq!(glyphs.len(), 8 + 4, "{glyphs:?}");
+        assert!(glyphs[2].0[1] > 0.9, "после {{/b}} снова белый");
+        assert!(
+            glyphs[3].0[0] > 0.9 && glyphs[3].0[1] < 0.1,
+            "кусок красный"
+        );
+        assert_eq!(glyphs[6].1[0], 0.0);
+        assert!(glyphs[7].1[0] > 0.1, "наклонная буква");
+        let rules = d
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Block { .. }) && q.rect[3] - q.rect[1] < 6.0)
+            .count();
+        assert!(rules >= 1, "черта подчёркивания");
+
+        for (bad, says) in [
+            (r#"Text("ok {wave}")"#, "незнакомый тег {wave}"),
+            (r#"Text("{color=red}a")"#, "#F5A54A"),
+            (r#"Text("{font=Nope}a")"#, "шрифта «Nope» нет"),
+        ] {
+            let Err(err) = UiScreen::parse(&format!("screen S {{ {bad} }}")) else {
+                panic!("{bad} собрался");
+            };
+            assert!(err.to_string().contains(says), "{bad}: {err}");
+        }
     }
 
     /// Обводка, тень и свечение букв (ТК.2): слои под буквами снизу вверх — свечение,

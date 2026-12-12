@@ -1,0 +1,396 @@
+//! Разметка внутри строки (ТК.3), как теги Ren'Py: `{b}жирный{/b}`, `{i}`, `{u}`, `{s}`,
+//! `{color=#F5A54A}`, `{alpha=0.5}`, `{size=40}` / `{size=+8}` / `{size=*1.5}`,
+//! `{font=Pixel}`, `{k=2}` (расстояние между буквами), `{plain}` (снять b, i, u, s);
+//! `{{` — просто скобка. Один разборщик для всех, кто показывает текст: экранов `.rui`,
+//! файлов языков, диалогов.
+//!
+//! [`parse`] строгий: неизвестный или неверный тег — ошибка с местом в строке (её
+//! показывает редактор). [`parse_lenient`] для раскладки: ошибочный тег остаётся в
+//! тексте как есть, чтобы строка из данных игры с `{` не пропала.
+
+use reyvec_vector::Color;
+use std::ops::Range;
+
+/// Строка без тегов и куски с особым видом (по байтам этой строки).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rich {
+    pub text: String,
+    pub spans: Vec<Span>,
+}
+
+/// Кусок строки с особым видом. Куски могут вкладываться друг в друга: внутренний
+/// перебивает внешний.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub range: Range<usize>,
+    pub style: SpanStyle,
+}
+
+/// Вид куска.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SpanStyle {
+    /// `{b}`: жирный (700); `{plain}` даёт обычный (400).
+    Weight(u16),
+    /// `{i}`: наклонный.
+    Italic(bool),
+    Underline(bool),
+    Strike(bool),
+    /// `{color=#…}`: цвет букв (линейный).
+    Color(Color),
+    /// `{alpha=0.5}`: множитель прозрачности.
+    Alpha(f32),
+    /// `{size=…}`: размер относительно окружающего.
+    Size(SizeChange),
+    /// `{font=…}`: шрифт по имени (имя файла из `ui/fonts` или семейства).
+    Font(String),
+    /// `{k=2}`: добавка к расстоянию между буквами, в единицах размера блока.
+    Spacing(f32),
+}
+
+/// Как `{size=…}` меняет размер.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SizeChange {
+    /// `{size=40}`
+    To(f32),
+    /// `{size=+8}`, `{size=-4}`
+    By(f32),
+    /// `{size=*1.5}`
+    Times(f32),
+}
+
+impl SizeChange {
+    /// Новый размер при окружающем `around`.
+    pub fn apply(self, around: f32) -> f32 {
+        match self {
+            Self::To(v) => v,
+            Self::By(v) => around + v,
+            Self::Times(v) => around * v,
+        }
+        .max(1.0)
+    }
+}
+
+/// Ошибка разметки: что не так и с какого байта исходной строки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkupError {
+    pub at: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for MarkupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// Теги, которые понимает разборщик (для подсказок и ошибок).
+pub const TAGS: &[&str] = &[
+    "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k",
+];
+
+/// Подсказка: как пишутся теги.
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}; скобка — {{";
+
+/// Есть ли в строке что разбирать: без `{` разметки нет.
+pub fn has_markup(src: &str) -> bool {
+    src.contains('{')
+}
+
+/// Разбирает строку; первая ошибка — с местом.
+pub fn parse(src: &str) -> Result<Rich, MarkupError> {
+    run(src, true)
+}
+
+/// Разбирает строку, оставляя ошибочные теги текстом.
+pub fn parse_lenient(src: &str) -> Rich {
+    run(src, false).unwrap_or_else(|_| Rich {
+        text: src.to_owned(),
+        spans: Vec::new(),
+    })
+}
+
+/// Открытый тег: имя, с какого байта выхода, вид.
+struct Open {
+    name: &'static str,
+    from: usize,
+    style: SpanStyle,
+    /// Номер по порядку открытия: при равных границах внешний идёт раньше.
+    seq: usize,
+}
+
+fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
+    let mut out = Rich::default();
+    if !has_markup(src) {
+        out.text = src.to_owned();
+        return Ok(out);
+    }
+    let mut open: Vec<Open> = Vec::new();
+    let mut spans: Vec<(usize, Span)> = Vec::new();
+    let mut opened = 0;
+    let mut rest = src;
+    let mut at = 0;
+    while let Some(i) = rest.find('{') {
+        out.text.push_str(&rest[..i]);
+        at += i;
+        rest = &rest[i..];
+        if let Some(after) = rest.strip_prefix("{{") {
+            out.text.push('{');
+            rest = after;
+            at += 2;
+            continue;
+        }
+        let Some(end) = rest.find('}') else {
+            if strict {
+                return Err(MarkupError {
+                    at,
+                    message: format!("тег «{{» не закрыт «}}»; {HELP}"),
+                });
+            }
+            break;
+        };
+        let tag = &rest[1..end];
+        match tag_step(tag, out.text.len(), &mut open, &mut spans, &mut opened) {
+            Ok(()) => {}
+            Err(message) if strict => return Err(MarkupError { at, message }),
+            Err(_) => out.text.push_str(&rest[..=end]),
+        }
+        rest = &rest[end + 1..];
+        at += end + 1;
+    }
+    out.text.push_str(rest);
+    // Незакрытые теги действуют до конца строки, как в Ren'Py.
+    let len = out.text.len();
+    for o in open.into_iter().rev() {
+        close(&mut spans, o, len);
+    }
+    // Внешние раньше внутренних: так parley даст внутренним перебить внешние.
+    spans.sort_by(|(sa, a), (sb, b)| {
+        a.range
+            .start
+            .cmp(&b.range.start)
+            .then(b.range.end.cmp(&a.range.end))
+            .then(sa.cmp(sb))
+    });
+    out.spans = spans.into_iter().map(|(_, s)| s).collect();
+    Ok(out)
+}
+
+/// Закрывает тег на байте `to` выхода; пустой кусок не нужен.
+fn close(spans: &mut Vec<(usize, Span)>, o: Open, to: usize) {
+    if o.from < to {
+        spans.push((
+            o.seq,
+            Span {
+                range: o.from..to,
+                style: o.style,
+            },
+        ));
+    }
+}
+
+/// Один тег: открыть, закрыть или `{plain}`.
+fn tag_step(
+    tag: &str,
+    here: usize,
+    open: &mut Vec<Open>,
+    spans: &mut Vec<(usize, Span)>,
+    opened: &mut usize,
+) -> Result<(), String> {
+    let seq = *opened;
+    *opened += 1;
+    if let Some(name) = tag.strip_prefix('/') {
+        let name = name.trim();
+        let Some(i) = open.iter().rposition(|o| o.name == name) else {
+            return Err(format!("закрывающий {{/{name}}} без открывающего"));
+        };
+        // Закрыть и всё, что открыто внутри него (`{b}{i}…{/b}` закрывает и `{i}`).
+        for o in open.drain(i..).rev() {
+            close(spans, o, here);
+        }
+        return Ok(());
+    }
+    let (name, value) = match tag.split_once('=') {
+        Some((n, v)) => (n.trim(), Some(v.trim())),
+        None => (tag.trim(), None),
+    };
+    let Some(&known) = TAGS.iter().find(|t| **t == name) else {
+        return Err(format!("незнакомый тег {{{tag}}}; {HELP}"));
+    };
+    let given = value.filter(|v| !v.is_empty());
+    let missing = || format!("у тега {{{name}}} нужно значение: {{{name}=…}}; {HELP}");
+    let none = |v: Option<&str>| match v {
+        Some(_) => Err(format!("у тега {{{name}}} нет значения; {HELP}")),
+        None => Ok(()),
+    };
+    let number = |v: &str| {
+        v.parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| format!("{{{name}=…}}: ждал число, а здесь «{v}»"))
+    };
+    let style = match known {
+        "b" => {
+            none(value)?;
+            SpanStyle::Weight(700)
+        }
+        "i" => {
+            none(value)?;
+            SpanStyle::Italic(true)
+        }
+        "u" => {
+            none(value)?;
+            SpanStyle::Underline(true)
+        }
+        "s" => {
+            none(value)?;
+            SpanStyle::Strike(true)
+        }
+        "plain" => {
+            none(value)?;
+            for style in [
+                SpanStyle::Weight(crate::NORMAL_WEIGHT),
+                SpanStyle::Italic(false),
+                SpanStyle::Underline(false),
+                SpanStyle::Strike(false),
+            ] {
+                open.push(Open {
+                    name: "plain",
+                    from: here,
+                    style,
+                    seq,
+                });
+            }
+            return Ok(());
+        }
+        "color" => {
+            let v = given.ok_or_else(missing)?;
+            SpanStyle::Color(hex(v).ok_or_else(|| {
+                format!("{{color=…}}: ждал цвет вида #F5A54A или #F5A54A80, а здесь «{v}»")
+            })?)
+        }
+        "alpha" => {
+            let v = given.ok_or_else(missing)?;
+            SpanStyle::Alpha(number(v.trim_start_matches('*'))?.clamp(0.0, 1.0))
+        }
+        "size" => {
+            let v = given.ok_or_else(missing)?;
+            SpanStyle::Size(if let Some(n) = v.strip_prefix('+') {
+                SizeChange::By(number(n)?)
+            } else if let Some(n) = v.strip_prefix('-') {
+                SizeChange::By(-number(n)?)
+            } else if let Some(n) = v.strip_prefix('*') {
+                SizeChange::Times(number(n)?.max(0.01))
+            } else {
+                SizeChange::To(number(v)?)
+            })
+        }
+        "font" => SpanStyle::Font(given.ok_or_else(missing)?.trim_matches('"').to_owned()),
+        "k" => SpanStyle::Spacing(number(given.ok_or_else(missing)?)?),
+        _ => unreachable!("все имена TAGS разобраны"),
+    };
+    open.push(Open {
+        name: known,
+        from: here,
+        style,
+        seq,
+    });
+    Ok(())
+}
+
+/// `#RRGGBB` или `#RRGGBBAA` (sRGB) — линейный цвет.
+fn hex(v: &str) -> Option<Color> {
+    let h = v.strip_prefix('#')?;
+    if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    let mut c = Color::from_srgb8(byte(0)?, byte(2)?, byte(4)?);
+    if h.len() == 8 {
+        c.a = f32::from(byte(6)?) / 255.0;
+    }
+    Some(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_become_spans_of_plain_text() {
+        let r = parse("Жми {b}{color=#FF0000}A{/color}{/b} {{не тег}").unwrap();
+        assert_eq!(r.text, "Жми A {не тег}");
+        let a = "Жми ".len();
+        assert_eq!(r.spans.len(), 2);
+        assert_eq!(r.spans[0].range, a..a + 1);
+        assert_eq!(r.spans[0].style, SpanStyle::Weight(700));
+        assert!(matches!(r.spans[1].style, SpanStyle::Color(c) if c.r > 0.9 && c.g < 0.1));
+    }
+
+    #[test]
+    fn closing_an_outer_tag_closes_inner_ones_and_open_tags_run_to_the_end() {
+        let r = parse("{b}раз {i}два{/b} три {u}четыре").unwrap();
+        assert_eq!(r.text, "раз два три четыре");
+        let styles: Vec<_> = r
+            .spans
+            .iter()
+            .map(|s| (&r.text[s.range.clone()], &s.style))
+            .collect();
+        assert_eq!(
+            styles,
+            vec![
+                ("раз два", &SpanStyle::Weight(700)),
+                ("два", &SpanStyle::Italic(true)),
+                ("четыре", &SpanStyle::Underline(true)),
+            ]
+        );
+    }
+
+    #[test]
+    fn sizes_alpha_font_and_spacing() {
+        let r = parse("{size=+8}a{/size}{size=*2}b{/size}{size=30}c{/size}{alpha=0.5}d{/alpha}{font=Pixel}e{/font}{k=3}f").unwrap();
+        let s: Vec<_> = r.spans.iter().map(|s| s.style.clone()).collect();
+        assert_eq!(s[0], SpanStyle::Size(SizeChange::By(8.0)));
+        assert_eq!(s[1], SpanStyle::Size(SizeChange::Times(2.0)));
+        assert_eq!(s[2], SpanStyle::Size(SizeChange::To(30.0)));
+        assert_eq!(s[3], SpanStyle::Alpha(0.5));
+        assert_eq!(s[4], SpanStyle::Font("Pixel".into()));
+        assert_eq!(s[5], SpanStyle::Spacing(3.0));
+        assert_eq!(SizeChange::By(8.0).apply(32.0), 40.0);
+    }
+
+    #[test]
+    fn mistakes_have_a_place_strictly_and_stay_text_leniently() {
+        let e = parse("ok {wave}x").unwrap_err();
+        assert_eq!(e.at, 3);
+        assert!(e.message.contains("незнакомый тег {wave}"), "{e}");
+        assert!(
+            parse("{/b}")
+                .unwrap_err()
+                .message
+                .contains("без открывающего")
+        );
+        assert!(
+            parse("{color=red}")
+                .unwrap_err()
+                .message
+                .contains("#F5A54A")
+        );
+        assert!(parse("{b=1}").is_err() && parse("{size}").is_err() && parse("a {b").is_err());
+        let r = parse_lenient("Игрок {wave} {b}x");
+        assert_eq!(r.text, "Игрок {wave} x");
+        assert_eq!(r.spans.len(), 1);
+        assert_eq!(parse_lenient("нет {скобки").text, "нет {скобки");
+    }
+
+    #[test]
+    fn plain_resets_the_four_looks() {
+        let r = parse("{b}{i}a{plain}b{/plain}c").unwrap();
+        let at_b: Vec<_> = r
+            .spans
+            .iter()
+            .filter(|s| s.range.contains(&1))
+            .map(|s| s.style.clone())
+            .collect();
+        assert!(at_b.contains(&SpanStyle::Weight(400)) && at_b.contains(&SpanStyle::Italic(false)));
+    }
+}
