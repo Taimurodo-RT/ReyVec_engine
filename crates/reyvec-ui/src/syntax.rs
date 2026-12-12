@@ -313,8 +313,50 @@ impl Tok {
     }
 }
 
-/// Значение вставки `\(…)` в строке; места — от начала вставки в файле.
+/// Значение вставки `\(…)` в строке; места — от начала вставки в файле. После
+/// запятой — формат числа (ТК.3б): `\(game.hero.coins, 000)`, `\(game.time, m:ss)`.
 fn inserted(src: &str, at: Pos, file: u16) -> Result<Value, UiError> {
+    if let Some(comma) = top_comma(src) {
+        let spec = src[comma + 1..].trim();
+        crate::data::NumberFormat::parse(spec).map_err(|message| UiError::Syntax {
+            pos: at,
+            message: format!("формат во вставке \\(…, {spec}): {message}"),
+        })?;
+        let value = inserted_value(&src[..comma], at, file)?;
+        let pos = at;
+        let args = vec![
+            Arg {
+                name: None,
+                value,
+                pos,
+            },
+            Arg {
+                name: None,
+                value: Value::Text(spec.to_owned()),
+                pos,
+            },
+        ];
+        return Ok(Value::Call(crate::data::FORMAT.into(), args));
+    }
+    inserted_value(src, at, file)
+}
+
+/// Запятая вне скобок и кавычек.
+fn top_comma(src: &str) -> Option<usize> {
+    let (mut depth, mut quoted) = (0i32, false);
+    for (i, c) in src.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn inserted_value(src: &str, at: Pos, file: u16) -> Result<Value, UiError> {
     let shift = |p: Pos| Pos {
         line: at.line + p.line - 1,
         column: if p.line == 1 {
