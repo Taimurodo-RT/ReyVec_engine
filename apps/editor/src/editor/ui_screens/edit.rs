@@ -267,6 +267,79 @@ impl UiScreens {
         self.apply_many(std::slice::from_ref(edit), pos);
     }
 
+    /// Правка из панели справа (раунд 10): если выбрано несколько блоков того же вида,
+    /// что и главный, оформление (модификаторы, состояния) ставится всем одной записью
+    /// файла и одним шагом «Отменить». Текст, значения и действия — только главному.
+    pub(super) fn apply_chosen(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
+        let look = matches!(
+            edit,
+            Edit::Set(..)
+                | Edit::Remove(_)
+                | Edit::StateSet(..)
+                | Edit::StateRemove(..)
+                | Edit::StateRename(..)
+                | Edit::StateDrop(_)
+        );
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let others: Vec<reyvec_ui::Pos> = match (look && !open.table, open.screen.as_ref()) {
+            (true, Some(screen)) => {
+                let kind = open
+                    .selected
+                    .as_ref()
+                    .and_then(|p| screen.element(p))
+                    .map(|e| e.type_name.clone());
+                open.also
+                    .iter()
+                    .filter_map(|p| screen.element(p))
+                    .filter(|e| Some(&e.type_name) == kind.as_ref() && e.pos.file == 0)
+                    .map(|e| e.pos)
+                    .filter(|p| *p != pos)
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if others.is_empty() || pos.file != 0 {
+            self.apply(edit, pos);
+            return;
+        }
+        let path = Self::path_of(open);
+        let src = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                open.note = Some(format!("Не прочитать {}: {e}", path.display()));
+                return;
+            }
+        };
+        // С конца файла к началу: правка ниже не сдвигает места блоков выше.
+        let mut all: Vec<reyvec_ui::Pos> = std::iter::once(pos).chain(others).collect();
+        all.sort_by_key(|p| std::cmp::Reverse((p.line, p.column)));
+        all.dedup();
+        let mut out = src.clone();
+        for p in &all {
+            match edit_text(&out, std::slice::from_ref(edit), *p) {
+                Ok(t) => out = t,
+                Err(e) => {
+                    open.note = Some(e);
+                    return;
+                }
+            }
+        }
+        if out == src {
+            return;
+        }
+        match crate::editor::disk::write_soon(&path, &out) {
+            Ok(()) => {
+                open.steps
+                    .push(format!("{} ({} блока)", edit_label(edit), all.len()), src);
+                open.note = None;
+                self.reload();
+            }
+            Err(e) => open.note = Some(format!("Не записать {}: {e}", path.display())),
+        }
+    }
+
     /// Несколько правок одного блока одной записью файла (и одним шагом «Отменить»).
     pub(super) fn apply_many(&mut self, edits: &[Edit], pos: reyvec_ui::Pos) {
         let Some(open) = self.open.as_mut() else {

@@ -64,7 +64,7 @@ impl UiScreens {
                 .is_some_and(|(.., t)| t.elapsed() >= SETTLE)
             && let Some((edit, pos, _)) = open.pending.take()
         {
-            self.apply(&edit, pos);
+            self.apply_chosen(&edit, pos);
         }
         if self.checked.is_some_and(|t| t.elapsed() < POLL) {
             return;
@@ -201,6 +201,8 @@ impl UiScreens {
             key: 0,
             selected: None,
             also: Vec::new(),
+            anchor: None,
+            marquee: Default::default(),
             hovered: None,
             closed: HashSet::new(),
             drawn: None,
@@ -209,6 +211,7 @@ impl UiScreens {
             typing: None,
             text_pick: None,
             typing_icon: None,
+            icon_pick: None,
             typing_arg: None,
             src: String::new(),
             note: None,

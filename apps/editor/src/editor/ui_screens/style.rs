@@ -139,6 +139,29 @@ impl UiScreens {
                 ]
             };
             segmented(ui, &mut self.style_tab, tabs);
+            // Выбрано несколько (раунд 10): правка вида идёт всем того же вида.
+            if let Some(o) = self.open.as_ref()
+                && let Some(s) = o.screen.as_ref()
+                && let Some(main) = o.selected.as_ref().and_then(|p| s.element(p))
+            {
+                let same = o
+                    .also
+                    .iter()
+                    .filter_map(|p| s.element(p))
+                    .filter(|e| e.type_name == main.type_name)
+                    .count();
+                if same > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "Выбрано блоков {}: {} — оформление правится у всех сразу",
+                            same + 1,
+                            main.type_name
+                        ))
+                        .small()
+                        .color(ACCENT),
+                    );
+                }
+            }
             match self.style_tab {
                 StyleTab::Look => {
                     self.edit_card(ui);
@@ -159,12 +182,14 @@ impl UiScreens {
                 }
                 StyleTab::States if !canvas => self.states_card(ui),
                 StyleTab::States => self.edit_card(ui),
-                StyleTab::Origins => self.origins(ui),
+                StyleTab::Origins => {
+                    self.origins(ui);
+                    self.block_styles(ui);
+                }
             }
         }
         // Холст показывает блок в правимом состоянии (СП.3), только пока вкладка открыта.
         self.sync_shown_state();
-        self.theme_and_styles(ui);
     }
 
     /// «Настройки»: в каком окне, теме и языке смотреть экран и что позади.

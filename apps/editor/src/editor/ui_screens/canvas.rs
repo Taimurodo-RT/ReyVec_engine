@@ -6,22 +6,154 @@ use reyvec_ui::model::Edge;
 
 use super::*;
 
-/// Shift+щелчок по блоку: добавить его к выбранным или убрать из них. Главный выбранный
-/// (его свойства справа) — `selected`, остальные — `also`.
-pub(super) fn toggle(
+/// Оформление блока для «Копировать оформление» (раунд 10, Ctrl+Alt+C): свои
+/// модификаторы и состояния, без текста, данных, имени и места.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LookClip {
+    /// С какого вида блока скопировано.
+    pub(super) kind: String,
+    pub(super) mods: Vec<(String, String)>,
+    /// Состояния `.hover { … }`: имя и модификаторы внутри.
+    pub(super) states: Vec<(String, Vec<(String, String)>)>,
+}
+
+/// Не оформление: имя, место, перевод, связь с данными, видимость по данным.
+const NOT_LOOK: &[&str] = &["id", "free", "tr", "bind", "visible"];
+
+/// Оформление блока на строке `line`, столбце `column`.
+pub(super) fn look_of(src: &str, line: u32, column: u32) -> Option<LookClip> {
+    let b = reyvec_ui::edit::block_at(src, line, column)?;
+    let mut clip = LookClip {
+        kind: b.kind.clone(),
+        ..LookClip::default()
+    };
+    for m in &b.mods {
+        if NOT_LOOK.contains(&m.name.as_str()) {
+            continue;
+        }
+        match (&m.args, m.inner) {
+            (Some(r), false) => {
+                // Последний одноимённый побеждает: прежний заменяется.
+                clip.mods.retain(|(n, _)| *n != m.name);
+                clip.mods.push((m.name.clone(), src[r.clone()].to_owned()));
+            }
+            (None, true) => {
+                let inside = reyvec_ui::edit::state_modifiers(src, line, column, &m.name);
+                clip.states.retain(|(n, _)| *n != m.name);
+                clip.states.push((m.name.clone(), inside));
+            }
+            // `.when(…) { … }` — условие по данным, не переносится.
+            _ => {}
+        }
+    }
+    Some(clip)
+}
+
+/// Поставить оформление `clip` блоку: его модификаторы с теми же именами заменяются,
+/// остальные остаются.
+pub(super) fn put_look(
+    src: &str,
+    line: u32,
+    column: u32,
+    clip: &LookClip,
+) -> Result<String, String> {
+    let mut out = src.to_owned();
+    for (name, args) in &clip.mods {
+        out = reyvec_ui::edit::set_modifier(&out, line, column, name, args)?;
+    }
+    for (state, inside) in &clip.states {
+        for (name, args) in inside {
+            out = reyvec_ui::edit::set_state_modifier(&out, line, column, state, name, args)?;
+        }
+    }
+    Ok(out)
+}
+
+/// Все выбранные по порядку: главный, потом остальные (для общего выбора, раунд 10).
+pub(super) fn chosen_list(selected: &Option<Vec<usize>>, also: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    selected
+        .iter()
+        .cloned()
+        .chain(also.iter().cloned())
+        .collect()
+}
+
+/// Обратно: первый — главный, остальные — `also`.
+pub(super) fn set_chosen(
     selected: &mut Option<Vec<usize>>,
     also: &mut Vec<Vec<usize>>,
-    path: Vec<usize>,
+    mut list: Vec<Vec<usize>>,
 ) {
-    if selected.as_ref() == Some(&path) {
-        *selected = also.pop();
-    } else if let Some(i) = also.iter().position(|p| *p == path) {
-        also.remove(i);
-    } else if selected.is_none() {
-        *selected = Some(path);
-    } else {
-        also.push(path);
+    if list.is_empty() {
+        *selected = None;
+        also.clear();
+        return;
     }
+    *selected = Some(list.remove(0));
+    *also = list;
+}
+
+/// Блоки в порядке строк дерева (свёрнутые ветки — без детей): для Shift-выбора подряд.
+pub(super) fn tree_order(screen: &UiScreen, closed: &HashSet<Vec<usize>>) -> Vec<Vec<usize>> {
+    fn walk(
+        el: &reyvec_ui::model::Element,
+        path: &mut Vec<usize>,
+        closed: &HashSet<Vec<usize>>,
+        out: &mut Vec<Vec<usize>>,
+    ) {
+        for (i, c) in el.children.iter().enumerate() {
+            path.push(i);
+            out.push(path.clone());
+            if !closed.contains(path.as_slice()) && c.type_name != "Button" {
+                walk(c, path, closed, out);
+            }
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(root) = screen.element(&[]) {
+        walk(root, &mut Vec::new(), closed, &mut out);
+    }
+    out
+}
+
+/// Блоки целиком внутри рамки `rect` (пиксели экрана 1920×1080): спрятанные,
+/// закреплённые и надписи кнопок пропускаются, вложенные в уже попавший — тоже.
+pub(super) fn blocks_inside(
+    screen: &UiScreen,
+    rect: [f32; 4],
+    hidden: &HashSet<Vec<usize>>,
+    locked: &HashSet<Vec<usize>>,
+) -> Vec<Vec<usize>> {
+    fn walk(
+        screen: &UiScreen,
+        el: &reyvec_ui::model::Element,
+        path: &mut Vec<usize>,
+        rect: [f32; 4],
+        skip: &dyn Fn(&[usize]) -> bool,
+        out: &mut Vec<Vec<usize>>,
+    ) {
+        for (i, c) in el.children.iter().enumerate() {
+            path.push(i);
+            if !skip(path) {
+                let inside = screen.block_rect(path).is_some_and(|b| {
+                    b[0] >= rect[0] && b[1] >= rect[1] && b[2] <= rect[2] && b[3] <= rect[3]
+                });
+                if inside {
+                    out.push(path.clone());
+                } else if c.type_name != "Button" {
+                    walk(screen, c, path, rect, skip, out);
+                }
+            }
+            path.pop();
+        }
+    }
+    let skip = |p: &[usize]| hidden.contains(p) || locked.contains(p);
+    let mut out = Vec::new();
+    if let Some(root) = screen.element(&[]) {
+        walk(screen, root, &mut Vec::new(), rect, &skip, &mut out);
+    }
+    out
 }
 
 /// Выбранные блоки, которые можно править здесь: блоки этого файла, не корень, не
@@ -315,20 +447,85 @@ impl UiScreens {
         }
     }
 
-    /// Ctrl+C, Ctrl+X, Ctrl+V над экраном (пока никто не набирает текст).
+    /// Ctrl+C, Ctrl+X, Ctrl+V над экраном (пока никто не набирает текст). С Alt
+    /// (раунд 10) — оформление: Ctrl+Alt+C копирует его у главного выбранного,
+    /// Ctrl+Alt+V ставит всем выбранным.
     pub(super) fn clipboard_keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() || self.live.is_some() {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
+        let alt = ctx.input(|i| i.modifiers.alt);
+        let (mut look_copy, mut look_paste) = (false, false);
         for e in events {
             match e {
+                egui::Event::Copy if alt => look_copy = true,
+                egui::Event::Paste(_) if alt => look_paste = true,
+                egui::Event::Cut if alt => {}
+                // Ctrl+Alt на Windows бывает AltGr: тогда приходит клавиша, а не команда.
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command && modifiers.alt => match key {
+                    egui::Key::C => look_copy = true,
+                    egui::Key::V => look_paste = true,
+                    _ => {}
+                },
                 egui::Event::Copy => self.copy_chosen(ctx, false),
                 egui::Event::Cut => self.copy_chosen(ctx, true),
                 egui::Event::Paste(t) => self.paste(&t),
                 _ => {}
             }
         }
+        if look_copy {
+            self.copy_look();
+        }
+        if look_paste {
+            self.paste_look();
+        }
+    }
+
+    /// Ctrl+Alt+C: оформление главного выбранного блока — в буфер оформления.
+    pub(super) fn copy_look(&mut self) {
+        let Some(at) = self
+            .open
+            .as_ref()
+            .and_then(|o| o.screen.as_ref()?.element(o.selected.as_ref()?))
+            .filter(|e| e.pos.file == 0)
+            .map(|e| (e.pos.line, e.pos.column))
+        else {
+            return;
+        };
+        let clip = self
+            .with_src(|src| Ok(look_of(src, at.0, at.1)))
+            .ok()
+            .flatten();
+        if let (Some(c), Some(o)) = (&clip, self.open.as_mut()) {
+            o.note = Some(format!(
+                "Оформление {} скопировано: Ctrl+Alt+V — поставить выбранным",
+                c.kind
+            ));
+        }
+        if clip.is_some() {
+            self.look_clip = clip;
+        }
+    }
+
+    /// Ctrl+Alt+V: оформление из буфера — всем выбранным блокам, одним шагом отмены.
+    pub(super) fn paste_look(&mut self) {
+        let Some(clip) = self.look_clip.clone() else {
+            return;
+        };
+        let items: Vec<_> = self
+            .chosen_now()
+            .into_iter()
+            .map(|(_, at)| (at, String::new()))
+            .collect();
+        self.batch("оформление", items, true, |s, l, c, _| {
+            put_look(s, l, c, &clip)
+        });
     }
 
     /// Расстояния с Alt (как в Figma): от выбранного блока до блока под мышью, а если
@@ -553,6 +750,12 @@ mod tests {
         let mut s = UiScreen::parse(src).unwrap();
         s.draw([1920.0, 1080.0]);
         let (mut sel, mut also) = (None, Vec::new());
+        // Ctrl/Shift+щелчок по холсту — общий выбор редактора (раунд 10).
+        let toggle = |sel: &mut Option<Vec<usize>>, also: &mut Vec<Vec<usize>>, p: Vec<usize>| {
+            let mut list = chosen_list(sel, also);
+            crate::editor::select::toggle(&mut list, p);
+            set_chosen(sel, also, list);
+        };
         toggle(&mut sel, &mut also, vec![1]);
         toggle(&mut sel, &mut also, vec![0, 0]);
         toggle(&mut sel, &mut also, vec![0, 1, 0]);
@@ -574,11 +777,11 @@ mod tests {
         assert_eq!(got, [vec![0], vec![1]]);
         let locked: HashSet<Vec<usize>> = [vec![0]].into_iter().collect();
         assert_eq!(chosen(&s, sel.as_deref(), &also, &locked).len(), 1);
-        // Повторный Shift+щелчок убирает; главный уходит — его место занимает последний.
+        // Повторный щелчок убирает; главный уходит — его место занимает следующий.
         toggle(&mut sel, &mut also, vec![0, 0]);
         toggle(&mut sel, &mut also, vec![1]);
-        assert_eq!(sel, Some(vec![0]));
-        assert_eq!(also, [vec![0, 1, 0]]);
+        assert_eq!(sel, Some(vec![0, 1, 0]));
+        assert_eq!(also, [vec![0]]);
     }
 
     #[test]
@@ -613,7 +816,158 @@ mod tests {
         );
     }
 
+    #[test]
+    fn look_is_copied_without_text_and_name() {
+        let src = "screen Main {\n    Text(\"А\").id(first).color(#FF0000).font(30).color(#00FF00)\n        .hover { .opacity(0.5) }\n    Text(\"Б\").padding(4)\n}\n";
+        let clip = look_of(src, 2, 5).unwrap();
+        assert_eq!(clip.kind, "Text");
+        assert_eq!(
+            clip.mods,
+            [
+                ("font".to_owned(), "30".to_owned()),
+                ("color".to_owned(), "#00FF00".to_owned())
+            ]
+        );
+        assert_eq!(
+            clip.states,
+            [(
+                "hover".to_owned(),
+                vec![("opacity".to_owned(), "0.5".to_owned())]
+            )]
+        );
+        let out = put_look(src, 4, 5, &clip).unwrap();
+        let b_line = out
+            .lines()
+            .find(|l| l.contains("\"Б\""))
+            .unwrap()
+            .to_owned();
+        assert!(b_line.contains(".padding(4)"), "{out}");
+        assert!(out.matches(".font(30)").count() == 2, "{out}");
+        assert!(out.matches(".opacity(0.5)").count() == 2, "{out}");
+        assert_eq!(out.matches(".id(first)").count(), 1, "{out}");
+        reyvec_ui::UiScreen::parse(&out).expect("файл читается");
+    }
+
+    /// Раунд 10: Ctrl+Alt+C у одного блока, Ctrl+Alt+V у другого — оформление
+    /// переехало, текст и имя остались свои.
+    #[test]
+    fn look_moves_with_ctrl_alt_keys() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-look-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    Text(\"Один\").id(one).color(#FF0000).font(30)\n    Text(\"Два\")\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text #one «Один»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        let file = dir.join("ui/a.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let ctrl_alt = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
+        let press = |bot: &mut Bot, e: egui::Event| {
+            bot.frame(vec![egui::Event::ModifiersChanged(ctrl_alt), e]);
+            bot.frame(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+            bot.settle();
+        };
+        bot.select_ui("Text #one «Один»");
+        press(&mut bot, egui::Event::Copy);
+        bot.select_ui("Text «Два»");
+        press(&mut bot, egui::Event::Paste(String::new()));
+        let t = read();
+        let two = t.lines().find(|l| l.contains("Два")).unwrap();
+        assert!(
+            two.contains(".color(#FF0000)") && two.contains(".font(30)"),
+            "{t}"
+        );
+        assert!(!two.contains(".id("), "{t}");
+        // Обычный Ctrl+V блоки не вставил.
+        assert_eq!(t.matches("Text(").count(), 2, "{t}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Раунд 10: рамка мышью по пустому месту холста выбирает блоки внутри; с Ctrl —
+    /// добавляет к выбранным.
+    #[test]
+    fn marquee_selects_blocks_inside() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-marquee-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    Text(\"Один\").free(100, 100)\n    Text(\"Два\").free(300, 100)\n    Text(\"Три\").free(1500, 900)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text «Один»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        bot.settle();
+        let rect_of = |bot: &Bot, p: &[usize]| {
+            let open = bot.ui.ui_screens().open.as_ref().unwrap();
+            let s = open.screen.as_ref().unwrap();
+            let view = bot.ui.viewport().unwrap();
+            let (r, ppp) = open.lens.virtual_view(view, open.ppp);
+            let b = s.block_rect(p).unwrap();
+            egui::Rect::from_min_max(
+                pos2(r.min.x + b[0] / ppp, r.min.y + b[1] / ppp),
+                pos2(r.min.x + b[2] / ppp, r.min.y + b[3] / ppp),
+            )
+        };
+        let (one, two, three) = (
+            rect_of(&bot, &[0]),
+            rect_of(&bot, &[1]),
+            rect_of(&bot, &[2]),
+        );
+        // От пустого места левее и выше «Один» до правого нижнего угла «Два».
+        let from = one.min - vec2(8.0, 8.0);
+        let to = two.max + vec2(8.0, 8.0);
+        bot.drag(from, to);
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        assert_eq!(chosen_list(&open.selected, &open.also), [vec![0], vec![1]]);
+        // С Ctrl рамка вокруг «Три» добавляет его.
+        bot.drag_with(
+            three.min - vec2(8.0, 8.0),
+            three.max + vec2(8.0, 8.0),
+            egui::Modifiers::COMMAND,
+        );
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        assert_eq!(
+            chosen_list(&open.selected, &open.also),
+            [vec![0], vec![1], vec![2]]
+        );
+        // Без Ctrl — заново: только «Три».
+        bot.drag(three.min - vec2(8.0, 8.0), three.max + vec2(8.0, 8.0));
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        assert_eq!(chosen_list(&open.selected, &open.also), [vec![2]]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn shift_click(bot: &mut crate::editor::mouse_build::Bot, title: &str) {
+        mod_click(bot, title, egui::Modifiers::SHIFT);
+    }
+
+    fn ctrl_click(bot: &mut crate::editor::mouse_build::Bot, title: &str) {
+        mod_click(bot, title, egui::Modifiers::COMMAND);
+    }
+
+    fn mod_click(bot: &mut crate::editor::mouse_build::Bot, title: &str, mods: egui::Modifiers) {
         let at = bot
             .widgets
             .iter()
@@ -621,7 +975,7 @@ mod tests {
             .unwrap_or_else(|| panic!("в дереве нет «{title}»"))
             .rect
             .center();
-        let shift = egui::Event::ModifiersChanged(egui::Modifiers::SHIFT);
+        let shift = egui::Event::ModifiersChanged(mods);
         bot.frame(vec![shift.clone(), egui::Event::PointerMoved(at)]);
         for pressed in [true, false] {
             bot.frame(vec![
@@ -630,7 +984,7 @@ mod tests {
                     pos: at,
                     button: egui::PointerButton::Primary,
                     pressed,
-                    modifiers: egui::Modifiers::SHIFT,
+                    modifiers: mods,
                 },
             ]);
         }
@@ -827,7 +1181,14 @@ mod tests {
         }
         let read = |p: &Path| std::fs::read_to_string(p).unwrap();
         bot.select_ui("Text «Один»");
+        // Раунд 10: Shift в дереве — подряд (как в проводнике), щёлкнутый — главный.
         shift_click(&mut bot, "Text «Три»");
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        assert_eq!(open.selected, Some(vec![0, 2]));
+        assert_eq!(open.also, [vec![0, 0], vec![0, 1]]);
+        // Ctrl — по одному.
+        bot.select_ui("Text «Один»");
+        ctrl_click(&mut bot, "Text «Три»");
         let open = bot.ui.ui_screens().open.as_ref().unwrap();
         assert_eq!(open.selected, Some(vec![0, 0]));
         assert_eq!(open.also, [vec![0, 2]]);
@@ -860,7 +1221,7 @@ mod tests {
         bot.click("a.rui · открыт");
         bot.settle();
         bot.select_ui("Text «Один»");
-        shift_click(&mut bot, "Text «Три»");
+        ctrl_click(&mut bot, "Text «Три»");
         key(&mut bot, egui::Key::Delete, egui::Modifiers::NONE);
         let gone = read(&a);
         assert!(!gone.contains("Один") && !gone.contains("Три"), "{gone}");

@@ -325,15 +325,51 @@ impl Card<'_> {
         });
     }
 
-    /// Раздел карточки (СП.1): черта, заголовок, поля — без сворачивания, как в Figma.
+    /// Раздел карточки (СП.1): черта, заголовок, поля. Щелчок по заголовку сворачивает
+    /// раздел (раунд 10): свёрнутые разделы панель помнит по названию, для всех блоков.
     pub(super) fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         ui.add_space(GAP_M);
         let w = ui.available_width();
         let (line, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
         ui.painter()
             .hline(line.x_range(), line.center().y, Stroke::new(1.0, BORDER));
-        ui.add_space(GAP_M);
-        ui.label(RichText::new(title).strong().color(Color32::WHITE));
+        ui.add_space(GAP_S);
+        let id = egui::Id::unique(("ui-card-section", title));
+        let closed = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let (row, r) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+        let r = r.on_hover_text(if closed {
+            "Развернуть раздел"
+        } else {
+            "Свернуть раздел"
+        });
+        if r.hovered() {
+            ui.painter().rect_filled(row, RADIUS_S, HOVER);
+        }
+        crate::editor::icons::paint_sized(
+            ui.painter(),
+            egui::pos2(row.left() + 9.0, row.center().y),
+            14.0,
+            if closed {
+                "chevron-right"
+            } else {
+                "chevron-down"
+            },
+            TEXT_DIM,
+        );
+        ui.painter().text(
+            egui::pos2(row.left() + 20.0, row.center().y),
+            egui::Align2::LEFT_CENTER,
+            title,
+            egui::FontId::proportional(14.0),
+            Color32::WHITE,
+        );
+        if r.clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(id, !closed));
+        }
+        if closed {
+            return;
+        }
         ui.add_space(GAP_S);
         ui.spacing_mut().item_spacing.y = 6.0;
         body(ui);
@@ -834,6 +870,45 @@ impl UiScreens {
                         }
                     } else if !r.has_focus() {
                         open.typing_icon = None;
+                    }
+                    // Выбор из списка (раунд 10): поиск и сетка, как в быстрой панели.
+                    if open.icon_pick.as_ref().is_some_and(|(p, _)| *p != path) {
+                        open.icon_pick = None;
+                    }
+                    let ui_dir = open.dir.clone();
+                    let arrow = ui
+                        .button("▾")
+                        .on_hover_text("Выбрать значок из списка: свои из ui/icons и Lucide");
+                    let mut chosen = false;
+                    egui::Popup::from_toggle_button_response(&arrow)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .width(260.0)
+                        .show(|ui| {
+                            let (_, pick) = open.icon_pick.get_or_insert_with(|| {
+                                (path.clone(), quick::IconPick::new(&now, Some(ui_dir)))
+                            });
+                            let q = ui.add(
+                                egui::TextEdit::singleline(pick.query_mut())
+                                    .hint_text("Поиск: play, heart; ph:gear — Phosphor")
+                                    .desired_width(240.0),
+                            );
+                            q.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::TextInput,
+                                    true,
+                                    "Поиск значка",
+                                )
+                            });
+                            if quick::icon_grid(ui, pick) {
+                                let t = pick.name().to_owned();
+                                card.edits
+                                    .push((Edit::Arg("icon", Some(format!("\"{t}\""))), true));
+                                chosen = true;
+                            }
+                        });
+                    if chosen {
+                        open.icon_pick = None;
+                        egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&arrow));
                     }
                     if !now.is_empty()
                         && has_text(el)
@@ -1805,7 +1880,7 @@ impl UiScreens {
                 if let Some(o) = self.open.as_mut() {
                     o.pending = None;
                 }
-                self.apply(&edit, pos);
+                self.apply_chosen(&edit, pos);
             } else if let Some(o) = self.open.as_mut() {
                 o.pending = Some((edit, pos, Instant::now()));
             }
@@ -2289,6 +2364,139 @@ mod tests {
         assert!(read().contains("{icon=star}{key=прыжок}\""), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Раунд 10: два прямоугольника выбраны — «+ Тень» ставит тень обоим, одним шагом
+    /// «Отменить».
+    #[test]
+    fn panel_edit_goes_to_every_chosen_block() {
+        let dir = std::env::temp_dir().join(format!("reyvec-many-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    Rect().size(100, 100)\n    Text(\"Слово\")\n    Rect().size(50, 50)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        if bot.all("Text «Слово»").is_empty() {
+            bot.click("Открыть");
+            bot.click("a.rui");
+        }
+        let file = dir.join("ui/a.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let before = read();
+        // Оба прямоугольника и текст: правка — только прямоугольникам (вид главного).
+        let rects: Vec<_> = bot
+            .widgets
+            .iter()
+            .filter(|w| w.label.starts_with("Rect"))
+            .map(|w| w.rect.center())
+            .collect();
+        assert_eq!(rects.len(), 2, "две строки Rect в дереве");
+        bot.click_at(rects[0]);
+        for at in [rects[1], bot.find("Text «Слово»").rect.center()] {
+            bot.frame(vec![egui::Event::ModifiersChanged(
+                egui::Modifiers::COMMAND,
+            )]);
+            for pressed in [true, false] {
+                bot.frame(vec![
+                    egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                    egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                ]);
+            }
+            bot.frame(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+            bot.settle();
+        }
+        bot.find("Выбрано блоков 2: Rect — оформление правится у всех сразу");
+        bot.click("+ Тень");
+        bot.settle();
+        let after = read();
+        assert_eq!(after.matches(".shadow(").count(), 2, "{after}");
+        assert!(!after.contains("Слово\").shadow"), "{after}");
+        bot.frame(vec![egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }]);
+        bot.settle();
+        assert_eq!(read(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Раунд 10: раздел панели сворачивается щелчком по заголовку и остаётся свёрнутым
+    /// у другого блока.
+    #[test]
+    fn panel_sections_fold_and_stay_folded() {
+        let dir = std::env::temp_dir().join(format!("reyvec-fold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        bot.find("+ Тень");
+        bot.click("Эффекты");
+        assert!(bot.all("+ Тень").is_empty(), "раздел свёрнут");
+        // Другой блок: «Эффекты» так же свёрнуты.
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        assert!(bot.all("+ Тень").is_empty(), "свёрнутое запомнилось");
+        bot.click("Эффекты");
+        bot.find("+ Тень");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Раунд 10: значок кнопки выбирается из списка «▾» с поиском, как в быстрой панели.
+    #[test]
+    fn button_icon_from_the_list() {
+        let dir = std::env::temp_dir().join(format!("reyvec-icon-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Кнопка");
+        bot.settle();
+        bot.click("▾");
+        bot.click("Поиск значка");
+        bot.type_only("heart");
+        // «heart» — и значение поля поиска: щёлкаем по кнопке-значку.
+        let icon = bot
+            .all("heart")
+            .into_iter()
+            .find(|w| w.role == egui::Role::Button && w.label == "heart")
+            .expect("значок heart в сетке");
+        bot.click_at(icon.rect.center());
+        bot.settle();
+        assert!(read().contains("icon: \"heart\""), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

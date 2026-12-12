@@ -357,6 +357,10 @@ struct Open {
     selected: Option<Vec<usize>>,
     /// Ещё выбранные блоки (Shift+щелчок, И.13и), кроме главного `selected`.
     also: Vec<Vec<usize>>,
+    /// С чего начинается Shift-выбор подряд в дереве (раунд 10).
+    anchor: Option<Vec<usize>>,
+    /// Рамка выбора мышью по пустому месту холста (раунд 10).
+    marquee: crate::editor::select::Marquee,
     hovered: Option<Vec<usize>>,
     /// Свёрнутые ветки дерева.
     closed: HashSet<Vec<usize>>,
@@ -373,6 +377,8 @@ struct Open {
     text_pick: Option<(Vec<usize>, std::ops::Range<usize>)>,
     /// Поле «Значок» кнопки, пока его набирают (раунд 9).
     typing_icon: Option<(Vec<usize>, String)>,
+    /// Окно «▾» выбора значка кнопки (раунд 10): блок и поиск в нём.
+    icon_pick: Option<(Vec<usize>, quick::IconPick)>,
     /// Поле значения в скобках блока, пока его набирают (СВ.1).
     typing_arg: args_card::Typing,
     /// Текст файла экрана, каким его прочитали в последний раз.
@@ -515,6 +521,8 @@ pub(crate) struct UiScreens {
     piece_name: Option<String>,
     /// Буфер блоков (И.13и): тексты скопированных блоков, общий для всех экранов.
     clip: Vec<String>,
+    /// Буфер оформления (раунд 10, Ctrl+Alt+C): модификаторы и состояния блока.
+    look_clip: Option<canvas::LookClip>,
     /// Окно «Все размеры окна» и его снимки (ключ — разбор и длина текста файла).
     sizes_open: bool,
     sizes: Option<((u64, u64), Vec<SizeShot>)>,

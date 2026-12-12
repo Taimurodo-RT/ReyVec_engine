@@ -249,6 +249,7 @@ impl UiScreens {
             error,
             selected,
             also,
+            anchor,
             hovered,
             closed,
             hidden,
@@ -298,11 +299,14 @@ impl UiScreens {
                 );
             }
             let mut path = Vec::new();
+            let order = tree_order(screen, closed);
             for (i, child) in root.children.iter().enumerate() {
                 path.push(i);
                 let view = TreeView {
                     selected,
                     also,
+                    anchor,
+                    order: &order,
                     hovered,
                     closed,
                     hidden,

@@ -829,6 +829,8 @@ impl UiScreens {
                 CanvasCmd::Copy => self.copy_chosen(ui.ctx(), false),
                 CanvasCmd::Cut => self.copy_chosen(ui.ctx(), true),
                 CanvasCmd::Paste => menu::send_cmd(ui.ctx(), menu::TextCmd::Paste),
+                CanvasCmd::CopyLook => self.copy_look(),
+                CanvasCmd::PasteLook => self.paste_look(),
             }
         }
         let response = ui.allocate_rect(view, Sense::click_and_drag());
@@ -868,13 +870,18 @@ impl UiScreens {
         open.hovered = response.hover_pos().and_then(pick);
         let mut jump_to = None;
         if response.clicked() {
-            // С Shift щелчок добавляет блок к выбранным или убирает его (И.13и).
+            // С Ctrl или Shift щелчок добавляет блок к выбранным или убирает его (И.13и,
+            // раунд 10: правила общего выбора редактора; на холсте порядка нет).
             let hit = response.interact_pointer_pos().and_then(pick);
-            if ui.input(|i| i.modifiers.shift) {
+            let how = crate::editor::select::how(ui);
+            if how != crate::editor::select::How::Only {
                 if let Some(p) = hit {
-                    toggle(&mut open.selected, &mut open.also, p);
+                    let mut list = chosen_list(&open.selected, &open.also);
+                    crate::editor::select::click(&mut list, &mut open.anchor, p, how, &[]);
+                    set_chosen(&mut open.selected, &mut open.also, list);
                 }
             } else {
+                open.anchor = hit.clone();
                 // Пустое место холста — сам холст (корень экрана): его свойства справа.
                 let on_canvas = response
                     .interact_pointer_pos()
@@ -953,6 +960,8 @@ impl UiScreens {
             }
             if let Some(own) = block {
                 m.separator();
+                look_items(m, own, &mut picked);
+                m.separator();
                 if m.item("trash", "Удалить")
                     .key("Delete")
                     .enabled(own)
@@ -986,6 +995,19 @@ impl UiScreens {
                 open.lens_to = Some(lens::Lens::focus(view, open.ppp, r));
                 ui.ctx().request_repaint();
             }
+        }
+        // Рамка выбора (раунд 10): тянут по пустому месту — выбрать блоки внутри.
+        let empty = |p: egui::Pos2| pick(p).is_none();
+        if let Some(done) = open.marquee.update(&response, empty, &ui.painter_at(view)) {
+            let a = to_px(done.min);
+            let b = to_px(done.max);
+            let hit = blocks_inside(screen, [a[0], a[1], b[0], b[1]], hidden, locked);
+            let mut list = chosen_list(&open.selected, &open.also);
+            crate::editor::select::add_all(&mut list, hit, crate::editor::select::how(ui));
+            set_chosen(&mut open.selected, &mut open.also, list);
+        }
+        if open.marquee.active() {
+            ui.ctx().request_repaint();
         }
         // Блок тащат с экрана; бросают на блок (внутрь столбца, перед или после) или на
         // пустое место (в конец экрана).
@@ -1669,14 +1691,37 @@ impl Saved {
 /// Пункт меню правой кнопки по холсту экрана (КМ.5): выполняется в следующем кадре,
 /// когда экран не занят рисованием.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CanvasCmd {
+pub(super) enum CanvasCmd {
     Duplicate,
     Copy,
     Cut,
     Paste,
     Remove,
+    /// Оформление блока в буфер (раунд 10).
+    CopyLook,
+    /// Оформление из буфера — выбранным (раунд 10).
+    PasteLook,
 }
 
-fn canvas_cmd_id() -> egui::Id {
+/// «Копировать оформление» и «Вставить оформление» (раунд 10) — в меню холста и дерева.
+pub(super) fn look_items(m: &mut menu::Menu<'_>, own: bool, picked: &mut Option<CanvasCmd>) {
+    if m.item("paintbrush", "Копировать оформление")
+        .key("Ctrl+Alt+C")
+        .hint("Цвета, размеры, отступы, шрифт, состояния — без текста и данных")
+        .clicked()
+    {
+        *picked = Some(CanvasCmd::CopyLook);
+    }
+    if m.item("paint-bucket", "Вставить оформление")
+        .key("Ctrl+Alt+V")
+        .enabled(own)
+        .hint("Скопированное оформление — всем выбранным блокам")
+        .clicked()
+    {
+        *picked = Some(CanvasCmd::PasteLook);
+    }
+}
+
+pub(super) fn canvas_cmd_id() -> egui::Id {
     egui::Id::unique("ui-canvas-menu-cmd")
 }
