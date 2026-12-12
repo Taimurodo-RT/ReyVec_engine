@@ -120,6 +120,12 @@ const MODIFIERS: &[(&str, &str)] = &[
         ".weight(regular | medium | semibold | bold | 100…900; у значка — 0.5…4)",
     ),
     ("text_align", ".text_align(left | center | right | justify)"),
+    (
+        "text_outline",
+        ".text_outline(#цвет, толщина[, #цвет, толщина…])",
+    ),
+    ("text_shadow", ".text_shadow(#цвет, x, y[, размытие])"),
+    ("text_glow", ".text_glow(#цвет, размер)"),
     ("shadow", ".shadow(#цвет, размытие, x: 0, y: 6)"),
     ("glow", ".glow(#цвет, размытие)"),
     (

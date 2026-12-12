@@ -120,7 +120,9 @@ impl Canvas {
                     let img = draw.images.get(image as usize);
                     c.image(q.rect, clip, radius, q.color, uv, img.map(|i| &**i));
                 }
-                QuadKind::Glyph { uv } => c.glyph(q.rect, clip, q.color, uv, atlas, asize),
+                QuadKind::Glyph { uv, grow, soft } => {
+                    c.glyph(q.rect, clip, q.color, uv, [grow, soft], atlas, asize)
+                }
             }
         }
         c
@@ -242,12 +244,14 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn glyph(
         &mut self,
         r: [f32; 4],
         clip: [f32; 4],
         color: [f32; 4],
         uv: [f32; 4],
+        [grow, soft]: [f32; 2],
         atlas: &[u8],
         asize: [usize; 2],
     ) {
@@ -267,14 +271,14 @@ impl Canvas {
             let at = |xx: usize, yy: usize, c: usize| {
                 f32::from(atlas[(yy * asize[0] + xx) * 4 + c]) / 255.0
             };
-            let mut m = [0.0f32; 3];
+            let mut m = [0.0f32; 4];
             for (ch, o) in m.iter_mut().enumerate() {
                 let top = at(x0, y0, ch) * (1.0 - tx) + at(x1, y0, ch) * tx;
                 let bot = at(x0, y1, ch) * (1.0 - tx) + at(x1, y1, ch) * tx;
                 *o = top * (1.0 - ty) + bot * ty;
             }
-            let median = m[0].max(m[1]).min(m[0].min(m[1]).max(m[2]));
-            let a = ((median - 0.5) * reyvec_text::RANGE * scale + 0.5).clamp(0.0, 1.0);
+            // Как видеокарта (ТК.2): обводка и размытие — по честному расстоянию.
+            let a = reyvec_text::cover(m, reyvec_text::RANGE * scale, grow, soft);
             if a > 0.0 {
                 self.put(x, y, [color[0], color[1], color[2], color[3] * a]);
             }

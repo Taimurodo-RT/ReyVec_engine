@@ -126,6 +126,11 @@ pub enum QuadKind {
     Glyph {
         /// Прямоугольник буквы в пикселях атласа: левый, верхний, правый, нижний.
         uv: [f32; 4],
+        /// Обводка, тень, свечение (ТК.2): насколько буква толще и насколько размыт её
+        /// край, в пикселях атласа (не больше [`reyvec_text::MAX_GROW`] вместе). У самой
+        /// буквы оба 0. Как считать покрытие — [`reyvec_text::cover`].
+        grow: f32,
+        soft: f32,
     },
 }
 
@@ -3839,21 +3844,45 @@ impl UiScreen {
                         text: id,
                     });
                 }
-                for g in &laid.glyphs {
-                    let [l, t, r, b] = g.rect;
-                    // Буквы разложены с y вверх от верха блока: на экране y вниз.
-                    out.quads.push(UiQuad {
-                        turn: NO_TURN,
-                        clip,
-                        rect: [
-                            (left + l) * scale,
-                            (top - t) * scale,
-                            (left + r) * scale,
-                            (top - b) * scale,
-                        ],
-                        color,
-                        kind: QuadKind::Glyph { uv: g.uv },
-                    });
+                // Под буквами — свечение, тень и обводки (ТК.2), слой за слоем по всей
+                // строке, чтобы обводка следующей буквы не ложилась на предыдущую.
+                let mut layers = text_layers(&el.text_fx, opacity);
+                layers.push(GlyphLayer {
+                    color,
+                    offset: [0.0; 2],
+                    grow: 0.0,
+                    soft: 0.0,
+                });
+                for layer in &layers {
+                    for g in &laid.glyphs {
+                        let [l, t, r, b] = g.rect;
+                        let [u0, v0, u1, v1] = g.uv;
+                        // Пикселей экрана 1920×1080 на пиксель атласа у этой буквы.
+                        let k = if u1 > u0 { (r - l) / (u1 - u0) } else { 0.0 };
+                        if k <= 0.0 && (layer.grow > 0.0 || layer.soft > 0.0) {
+                            continue;
+                        }
+                        let (grow, soft) = layer.in_atlas(k);
+                        let e = grow + soft;
+                        let [dx, dy] = layer.offset;
+                        // Буквы разложены с y вверх от верха блока: на экране y вниз.
+                        out.quads.push(UiQuad {
+                            turn: NO_TURN,
+                            clip,
+                            rect: [
+                                (left + l - e * k + dx) * scale,
+                                (top - t - e * k + dy) * scale,
+                                (left + r + e * k + dx) * scale,
+                                (top - b + e * k + dy) * scale,
+                            ],
+                            color: layer.color,
+                            kind: QuadKind::Glyph {
+                                uv: [u0 - e, v0 - e, u1 + e, v1 + e],
+                                grow,
+                                soft,
+                            },
+                        });
+                    }
                 }
             }
         }
@@ -4487,6 +4516,62 @@ fn snap(v: f32, from: f32, to: f32, step: f32) -> f32 {
     ((v.clamp(from, to)) * 1e6).round() / 1e6
 }
 
+/// Слой букв: сама буква или её обводка, тень, свечение (ТК.2). Сдвиг, толщина и
+/// размытие — в пикселях экрана 1920×1080.
+struct GlyphLayer {
+    color: [f32; 4],
+    offset: [f32; 2],
+    grow: f32,
+    soft: f32,
+}
+
+impl GlyphLayer {
+    /// Толщина и размытие в пикселях атласа при `k` пикселях экрана на пиксель атласа.
+    /// Поле знает расстояния только на [`reyvec_text::MAX_GROW`] от края: что шире,
+    /// урезается (сначала размытие).
+    fn in_atlas(&self, k: f32) -> (f32, f32) {
+        if k <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let room = reyvec_text::MAX_GROW - 0.5;
+        let grow = (self.grow / k).min(room);
+        let soft = (self.soft / k).min(room - grow);
+        (grow, soft)
+    }
+}
+
+/// Слои под буквами снизу вверх: свечение, тень, обводки от толстой к тонкой.
+fn text_layers(fx: &model::TextFx, opacity: f32) -> Vec<GlyphLayer> {
+    let mut layers = Vec::new();
+    if let Some((c, size)) = fx.glow {
+        layers.push(GlyphLayer {
+            color: faded(c, opacity),
+            offset: [0.0; 2],
+            grow: 0.0,
+            soft: size,
+        });
+    }
+    if let Some(sh) = fx.shadow {
+        // Тень повторяет обводку: под толстой обводкой тень тоже толстая.
+        let grow = fx.outlines[0].map_or(0.0, |(_, w)| w);
+        layers.push(GlyphLayer {
+            color: faded(sh.color, opacity),
+            offset: sh.offset,
+            grow,
+            soft: sh.blur,
+        });
+    }
+    for (c, w) in fx.outlines.iter().flatten() {
+        layers.push(GlyphLayer {
+            color: faded(*c, opacity),
+            offset: [0.0; 2],
+            grow: *w,
+            soft: 0.0,
+        });
+    }
+    layers
+}
+
 fn faded(c: Color, opacity: f32) -> [f32; 4] {
     [c.r, c.g, c.b, c.a * opacity]
 }
@@ -4890,6 +4975,75 @@ mod tests {
         ui.show_state(None);
         assert!(!red(&mut ui));
         assert_eq!(UiScreen::state_bit("odd"), None);
+    }
+
+    /// Обводка, тень и свечение букв (ТК.2): слои под буквами снизу вверх — свечение,
+    /// тень, обводки от толстой к тонкой, сама буква; по наследству от контейнера,
+    /// `none` снимает, в состоянии можно, ошибки с подсказкой.
+    #[test]
+    fn text_outline_shadow_and_glow() {
+        let src = r#"screen S {
+            Column {
+                Text("Ой").text_outline(#FFFFFF, 1, #000000, 3).text_shadow(#00000080, 4, 5)
+                Text("Ой").text_outline(none)
+                Text("Ой").hover { .text_glow(#FFAA00, 2) }
+            }.text_outline(#FF0000, 2)
+        }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let fx = |ui: &UiScreen, p: &[usize]| el(ui, p).text_fx;
+        let red = Color::from_srgb8(255, 0, 0);
+        assert_eq!(fx(&ui, &[0, 1]).outlines[0], None, "none снимает обводку");
+        assert_eq!(fx(&ui, &[0, 2]).outlines[0], Some((red, 2.0)), "от столбца");
+        let first = fx(&ui, &[0, 0]);
+        assert_eq!(first.outlines[0].map(|o| o.1), Some(3.0), "толстая первой");
+        assert_eq!(first.outlines[1].map(|o| o.1), Some(1.0));
+        let glyphs = |ui: &mut UiScreen| {
+            ui.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter_map(|q| match q.kind {
+                    QuadKind::Glyph { grow, soft, .. } => Some((q.rect, q.color, grow, soft)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = glyphs(&mut ui);
+        // Первый текст: 2 буквы × (тень, две обводки, буква); второй — только буквы;
+        // третий — обводка столбца и буквы.
+        assert_eq!(all.len(), 8 + 2 + 4);
+        let (shadow, thick, thin, fill) = (all[0], all[2], all[4], all[6]);
+        assert!(
+            shadow.1[3] < 0.6 && shadow.2 > 0.0,
+            "тень под толстой обводкой"
+        );
+        assert!(thick.2 > thin.2 && thin.2 > 0.0 && fill.2 == 0.0);
+        assert_eq!(thick.1[0], 0.0, "толстая — чёрная");
+        // Тень сдвинута на (4, 5): у неё та же толщина, что у толстой обводки.
+        assert!((shadow.0[0] - thick.0[0] - 4.0).abs() < 1e-3);
+        assert!((shadow.0[1] - thick.0[1] - 5.0).abs() < 1e-3);
+        // Обводка шире самой буквы на свою толщину с каждой стороны.
+        let wider = (fill.0[0] - thick.0[0]) - 3.0;
+        assert!(wider.abs() < 0.5, "{wider}");
+        ui.show_state(Some((vec![0, 2], UiScreen::state_bit("hover").unwrap())));
+        let lit = glyphs(&mut ui);
+        assert!(lit.iter().any(|g| g.3 > 0.0), "свечение при наведении");
+
+        for (bad, says) in [
+            (
+                "Text(\"a\").text_outline(#000000)",
+                ".text_outline(#000000, 2)",
+            ),
+            ("Text(\"a\").text_shadow(1)", ".text_shadow(#000000AA"),
+            (
+                "Text(\"a\").text_glow(#000000, 1, 2)",
+                ".text_glow(#F5A54A, 4)",
+            ),
+        ] {
+            let Err(err) = UiScreen::parse(&format!("screen S {{ {bad} }}")) else {
+                panic!("{bad} собрался");
+            };
+            assert!(err.to_string().contains(says), "{bad}: {err}");
+        }
     }
 
     /// Толщина и выравнивание букв (СП.2): `.weight` у текста и по наследству от
