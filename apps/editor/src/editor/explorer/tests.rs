@@ -744,6 +744,33 @@ fn standard_folders_are_made_locked_and_used_for_new_files() {
     assert_eq!(ex.dir, t.0.join("scenes/scripts"));
 }
 
+/// Тема и стили экранов создаются со своими окончаниями `.ruit` и `.ruis` (Роман
+/// 2026-12-11: «файлы темы и стилей не имеют расширений при создании») и из корня
+/// проекта ложатся в `ui/themes` и `ui/styles`; экран их читает.
+#[test]
+fn theme_and_styles_are_created_with_their_endings() {
+    let t = project(&[("ui/a.rui", "")]);
+    let mut ex = Explorer::new(Some(&t.0));
+    ex.create_named(&t.0.clone(), "лес", NewKind::Theme)
+        .unwrap();
+    ex.create_named(&t.0.clone(), "меню", NewKind::Styles)
+        .unwrap();
+    let theme = t.0.join("ui/themes/лес.ruit");
+    let styles = t.0.join("ui/styles/меню.ruis");
+    assert!(theme.is_file() && styles.is_file());
+    std::fs::write(
+        t.0.join("ui/a.rui"),
+        "head { theme(\"themes/лес\") styles(\"styles/меню\") }\nscreen Main { Text(\"a\").color(var(accent)) }\n",
+    )
+    .unwrap();
+    let screen = reyvec_ui::UiScreen::load(&t.0.join("ui"), "a.rui");
+    assert!(screen.is_ok(), "{:?}", screen.err());
+    assert_eq!(
+        crate::editor::assets::kind_of("лес.ruit", false, false).0,
+        "тема экранов"
+    );
+}
+
 /// Фильтр (А.5): по виду — и во вложенных папках, папки не показываются; по метке; по
 /// дате; снятый фильтр возвращает обычную папку.
 #[test]

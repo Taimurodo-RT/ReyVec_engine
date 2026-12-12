@@ -39,7 +39,8 @@ pub(crate) struct RuiText {
     /// Слово под мышью для подсказки (раунд 6, п. 4): где оно и с какого времени.
     pub(crate) sign: Option<(std::ops::Range<usize>, Instant)>,
     /// Ctrl+щелчок по пути в `head` (раунд 9): этот файл открыть, а нет — создать.
-    pub(crate) follow: Option<String>,
+    /// `true` — путь из `theme(…)`, `false` — из `styles(…)`.
+    pub(crate) follow: Option<(String, bool)>,
 }
 
 impl RuiText {
@@ -309,8 +310,9 @@ impl RuiText {
                             .char_indices()
                             .nth(ci)
                             .map_or(self.text.len(), |(b, _)| b);
-                        if let Some((_, path)) = head_file_at(&self.text, byte) {
-                            self.follow = Some(path);
+                        if let Some((r, path)) = head_file_at(&self.text, byte) {
+                            let theme = head_is_theme(&self.text, r.start);
+                            self.follow = Some((path, theme));
                         } else if let Some((r, mut v)) = quick::value_at(&self.text, byte) {
                             quick::fill(&mut v, &self.path, &self.text);
                             let glyph = at_char(self.text[..r.start].chars().count());
@@ -565,6 +567,27 @@ pub(crate) fn head_file_at(text: &str, at: usize) -> Option<(std::ops::Range<usi
     None
 }
 
+/// Путь в `head`, начатый на байте `start`, — из `theme(…)`, а не из `styles(…)`.
+pub(crate) fn head_is_theme(text: &str, start: usize) -> bool {
+    text[..start]
+        .trim_end_matches(['"', '(', ' ', '\t'])
+        .ends_with("theme")
+}
+
+/// Файл для пути из `head` в папке экрана `dir`: какой есть на диске, а если его нет —
+/// какой создать. Путь без окончания у новой темы получает `.ruit`, у новых стилей —
+/// `.ruis` (а не `.rui` экрана). `None` — тема с полки движка (`system:`).
+pub(crate) fn head_target(dir: &Path, path: &str, theme: bool) -> Option<PathBuf> {
+    let file = reyvec_ui::head_file(dir, path)?;
+    let written = Path::new(path)
+        .extension()
+        .is_some_and(|e| ["rui", "ruit", "ruis"].iter().any(|x| e == *x));
+    if file.exists() || written {
+        return Some(file);
+    }
+    Some(file.with_extension(if theme { "ruit" } else { "ruis" }))
+}
+
 /// Новый файл для пути из `head`, которого ещё нет: тема — пустая тема с именем файла,
 /// стили — только заголовок.
 pub(crate) fn new_head_file(path: &Path) -> String {
@@ -589,7 +612,7 @@ pub(crate) fn new_head_file(path: &Path) -> String {
             "// Тема «{name}»: переменные, которые стили и экраны читают как var(имя).\n\ntheme {name} {{\n    accent = #F5A54A\n    text   = #E8ECF2\n}}\n"
         )
     } else {
-        "// Стили: style имя { .модификатор(…) } — блок с .class(имя) берёт их.\n".to_owned()
+        crate::editor::project_files::NEW_STYLES.to_owned()
     }
 }
 
@@ -794,6 +817,9 @@ mod tests {
             Some("themes/base".to_owned())
         );
         let (r, p) = head_file_at(src, at("styles/hud", 0)).unwrap();
+        assert!(!head_is_theme(src, r.start));
+        let (rt, _) = head_file_at(src, at("themes/base", 0)).unwrap();
+        assert!(head_is_theme(src, rt.start));
         assert_eq!((&src[r], p.as_str()), ("styles/hud", "styles/hud"));
         assert_eq!(
             head_file_at(src, at("themes/base", 1)),
@@ -807,12 +833,26 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("reyvec-head-new-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("themes")).unwrap();
         std::fs::create_dir_all(dir.join("styles")).unwrap();
-        std::fs::write(dir.join("themes/forest.rui"), &theme).unwrap();
-        std::fs::write(
-            dir.join("styles/new.rui"),
-            new_head_file(Path::new("/p/ui/styles/new.rui")),
-        )
-        .unwrap();
+        // Новые файлы — со своими окончаниями (Роман 2026-12-11: «файлы темы и стилей не
+        // имеют расширений при создании»): тема `.ruit`, стили `.ruis`.
+        let t = head_target(&dir, "themes/forest", true).unwrap();
+        let s = head_target(&dir, "styles/new", false).unwrap();
+        assert_eq!(t, dir.join("themes/forest.ruit"));
+        assert_eq!(s, dir.join("styles/new.ruis"));
+        assert_eq!(
+            head_target(&dir, "styles/own.rui", false).unwrap(),
+            dir.join("styles/own.rui"),
+            "окончание написано — как есть"
+        );
+        assert_eq!(head_target(&dir, "system:forge", true), None);
+        std::fs::write(&t, new_head_file(&t)).unwrap();
+        std::fs::write(&s, new_head_file(&s)).unwrap();
+        std::fs::write(dir.join("styles/old.rui"), "").unwrap();
+        assert_eq!(
+            head_target(&dir, "styles/old", false).unwrap(),
+            dir.join("styles/old.rui"),
+            "старый файл .rui находится"
+        );
         std::fs::write(
             dir.join("a.rui"),
             "head { theme(\"themes/forest\") styles(\"styles/new\") }\nscreen Main { Text(\"a\").color(var(accent)) }\n",

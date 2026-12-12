@@ -75,10 +75,9 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
         "wav" | "ogg" | "mp3" | "flac" => Want::Sound,
         "ttf" | "otf" => Want::Font,
         "luau" | "lua" | "ron" | "rscene" | "rlevel" | "rspace" | "rshape" | "rpart" | "ranim"
-        | "rtable" | "rvars" | "rchar" | "rdlg" | "rquest" | "rplace" | "rlang" | "rui" | "txt"
-        | "md" | "json" | "toml" | "csv" | "slang" | "rs" | "rhai" | "ini" | "cfg" | "log" => {
-            Want::Text
-        }
+        | "rtable" | "rvars" | "rchar" | "rdlg" | "rquest" | "rplace" | "rlang" | "rui"
+        | "ruit" | "ruis" | "txt" | "md" | "json" | "toml" | "csv" | "slang" | "rs" | "rhai"
+        | "ini" | "cfg" | "log" => Want::Text,
         _ => Want::Nothing,
     }
 }

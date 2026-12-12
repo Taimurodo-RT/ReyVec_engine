@@ -140,6 +140,8 @@ pub(crate) fn home_for(name: &str, folder: bool) -> &'static str {
         "webm" | "mkv" | "mp4" | "m4v" | "mov" => "assets/video",
         "ttf" | "otf" => "assets/fonts",
         "rui" => "ui",
+        "ruit" => "ui/themes",
+        "ruis" => "ui/styles",
         "md" => "story",
         _ => "assets",
     }
