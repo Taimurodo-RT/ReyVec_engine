@@ -343,8 +343,13 @@ fn space_thread(s: &SpaceScene, post: &Arc<Post>, seconds: f64) -> crate::space_
     let mut p = SpacePhysics::build(s).unwrap();
     p.set_mailbox(Some(Mailbox::new(reyvec_frame::SPACE_NAME, post.clone())));
     let logic = crate::space_logic::SpaceLogic::start(p);
+    // Первые часы — точка отсчёта: ждём, пока поток их увидит (см. `seen_clock`).
     logic.set_clock(0.0);
-    std::thread::sleep(std::time::Duration::from_millis(60));
+    let start = std::time::Instant::now();
+    while logic.seen_clock() != 0.0 {
+        assert!(start.elapsed().as_secs() < 20, "поток объёма не видит часы");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let steps = (seconds * 60.0).round() as u64;
     for k in 1..=steps {
         logic.set_clock(k as f64 * f64::from(reyvec_game::physics3d::STEP));
