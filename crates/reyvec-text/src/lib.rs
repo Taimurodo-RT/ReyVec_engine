@@ -19,6 +19,7 @@
 //! где они есть. Так японский язык игры работает без правки экранов.
 
 mod atlas;
+pub mod fx;
 pub mod markup;
 
 use parley::fontique::Blob;
@@ -280,6 +281,10 @@ pub struct GlyphQuad {
     /// точка на единицу высоты над строкой `baseline` (y блока, вверх).
     pub skew: f32,
     pub baseline: f32,
+    /// Размер шрифта буквы в единицах блока (для эффектов по буквам, ТК.7).
+    pub em: f32,
+    /// Номер буквы в блоке по порядку.
+    pub seq: u32,
 }
 
 /// Цвет куска текста из разметки: свой цвет (или цвет блока) и множитель прозрачности.
@@ -289,6 +294,8 @@ pub struct Paint {
     pub alpha: f32,
     /// Кусок в рамке (`{cap}`, `{key=…}`, ТК.5).
     pub cap: bool,
+    /// Эффект по буквам (`{wave}` и др., ТК.7).
+    pub fx: Option<fx::LetterFx>,
 }
 
 impl Paint {
@@ -297,6 +304,7 @@ impl Paint {
         color: None,
         alpha: 1.0,
         cap: false,
+        fx: None,
     };
 
     /// Итоговый цвет при цвете блока `base`.
@@ -701,7 +709,7 @@ impl TextLibrary {
                 }
                 S::Spacing(k) => builder.push(StyleProperty::LetterSpacing(k / scale), r),
                 // Цвет, прозрачность и рамка — кистью по кускам ниже.
-                S::Color(_) | S::Alpha(_) | S::Cap => {}
+                S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_) => {}
                 // Скорость печати (ТК.6) раскладку не меняет.
                 S::Speed(_) => {}
             }
@@ -894,6 +902,8 @@ impl TextLibrary {
                         paint,
                         skew,
                         baseline,
+                        em: em * scale,
+                        seq: glyphs.len() as u32,
                     });
                 }
                 // Подчёркивание и зачёркивание (ТК.3): черта по всей длине куска.
@@ -1091,7 +1101,7 @@ fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>,
     use markup::SpanStyle as S;
     let painted: Vec<&markup::Span> = spans
         .iter()
-        .filter(|s| matches!(s.style, S::Color(_) | S::Alpha(_) | S::Cap))
+        .filter(|s| matches!(s.style, S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_)))
         .collect();
     let mut out = vec![(0..0, Paint::PLAIN)];
     if painted.is_empty() {
@@ -1116,6 +1126,7 @@ fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>,
                 S::Color(c) => paint.color = Some(c),
                 S::Alpha(k) => paint.alpha *= k,
                 S::Cap => paint.cap = true,
+                S::Fx(f) => paint.fx = Some(f),
                 _ => {}
             }
         }

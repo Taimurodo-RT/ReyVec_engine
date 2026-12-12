@@ -445,6 +445,9 @@ struct Typing {
 
 /// Курсор мигает: столько секунд виден, столько же нет.
 const CARET_BLINK: f32 = 0.53;
+/// Часы эффектов по буквам идут по кругу: за минуту целое число волн, оборотов радуги
+/// и дрожаний, так что круг не виден, а точность `f32` не тает.
+const FX_PERIOD: f32 = 60.0;
 
 /// Список рисования экрана: в порядке «снизу вверх».
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -632,6 +635,10 @@ pub struct UiScreen {
     /// Какие такие вставки уже пробовали читать и какие прочитались.
     atoms_seen: std::collections::HashSet<reyvec_text::markup::AtomKind>,
     atoms_loaded: std::collections::HashSet<reyvec_text::markup::AtomKind>,
+    /// Часы эффектов по буквам (ТК.7), секунды.
+    text_time: f32,
+    /// В последней раскладке видны буквы с эффектом: рисунок новый каждый кадр.
+    fx_live: std::cell::Cell<bool>,
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
@@ -1506,6 +1513,8 @@ impl UiScreen {
             atoms_wanted: std::cell::RefCell::new(Vec::new()),
             atoms_seen: std::collections::HashSet::new(),
             atoms_loaded: std::collections::HashSet::new(),
+            text_time: 0.0,
+            fx_live: std::cell::Cell::new(false),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
             icons: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -2477,6 +2486,12 @@ impl UiScreen {
             return true;
         }
         let edge = self.edge_scroll(dt);
+        // Эффекты по буквам (ТК.7): буквы двигаются, пока их видно.
+        self.text_time = (self.text_time + dt) % FX_PERIOD;
+        let fx = self.fx_live.get();
+        if fx {
+            self.fresh = false;
+        }
         // Курсор поля мигает: рисунок новый, когда он появился или пропал.
         let blinked = self.typing.as_mut().is_some_and(|t| {
             let was = (t.blink / CARET_BLINK) as u32;
@@ -2495,7 +2510,7 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving || edge || self.typing.is_some()
+        moving || edge || fx || self.typing.is_some()
     }
 
     /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
@@ -3333,6 +3348,7 @@ impl UiScreen {
     }
 
     fn lay_out(&mut self, viewport: [f32; 2]) -> UiDraw {
+        self.fx_live.set(false);
         let mut out = UiDraw {
             quads: Vec::new(),
             targets: Vec::new(),
@@ -4106,24 +4122,43 @@ impl UiScreen {
                         }
                         let (grow, soft) = layer.in_atlas(k);
                         let e = grow + soft;
-                        let [dx, dy] = layer.offset;
+                        let [mut dx, mut dy] = layer.offset;
+                        // Эффект по буквам (ТК.7): разложенная буква сдвигается,
+                        // растёт или меняет цвет; обводка и тень идут за ней.
+                        let mut paint = g.paint;
+                        let mut grown = 0.0;
+                        if let Some(fx) = g.paint.fx {
+                            self.fx_live.set(true);
+                            let em = g.em.max(1e-3);
+                            let now = fx.at(l / em, g.seq, self.text_time);
+                            dx += now.shift[0] * em;
+                            dy -= now.shift[1] * em;
+                            paint.alpha *= now.alpha;
+                            if now.color.is_some() {
+                                paint.color = now.color;
+                            }
+                            grown = now.scale - 1.0;
+                        }
+                        // Увеличение вокруг середины буквы, в единицах блока.
+                        let gx = (r - l) * 0.5 * grown;
+                        let gy = (t - b) * 0.5 * grown;
                         // Буквы разложены с y вверх от верха блока: на экране y вниз.
                         out.quads.push(UiQuad {
                             turn: NO_TURN,
                             clip,
                             rect: [
-                                (left + l - e * k + dx) * scale,
-                                (top - t - e * k + dy) * scale,
-                                (left + r + e * k + dx) * scale,
-                                (top - b + e * k + dy) * scale,
+                                (left + l - e * k - gx + dx) * scale,
+                                (top - t - e * k - gy + dy) * scale,
+                                (left + r + e * k + gx + dx) * scale,
+                                (top - b + e * k + gy + dy) * scale,
                             ],
                             // Свой цвет куска из разметки — только у самих букв; у
                             // обводки и тени своя краска, прозрачность — общая.
                             color: if n == fill {
-                                painted(layer.color, g.paint)
+                                painted(layer.color, paint)
                             } else {
                                 let mut c = layer.color;
-                                c[3] *= g.paint.alpha;
+                                c[3] *= paint.alpha;
                                 c
                             },
                             kind: QuadKind::Glyph {
@@ -5511,7 +5546,7 @@ mod tests {
         assert!(rules >= 1, "черта подчёркивания");
 
         for (bad, says) in [
-            (r#"Text("ok {wave}")"#, "незнакомый тег {wave}"),
+            (r#"Text("ok {zap}")"#, "незнакомый тег {zap}"),
             (r#"Text("{color=red}a")"#, "#F5A54A"),
             (r#"Text("{font=Nope}a")"#, "шрифта «Nope» нет"),
         ] {
@@ -5520,6 +5555,46 @@ mod tests {
             };
             assert!(err.to_string().contains(says), "{bad}: {err}");
         }
+    }
+
+    /// Эффекты по буквам (ТК.7): `{wave}` двигает только свои буквы, и только пока
+    /// идёт время; раскладка (ширина строки) та же.
+    #[test]
+    fn letter_effects_move_only_their_letters() {
+        let src = r#"screen S { Text("ab {wave}cd{/wave} {rainbow}e{/rainbow}").color(#FFFFFF) }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let glyphs = |ui: &mut UiScreen| -> Vec<UiQuad> {
+            ui.draw([1920.0, 1080.0])
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .copied()
+                .collect()
+        };
+        let a = glyphs(&mut ui);
+        assert_eq!(a.len(), 5);
+        assert!(ui.advance(0.2), "буквы с эффектом двигаются — кадр новый");
+        let b = glyphs(&mut ui);
+        // «ab» на месте, «cd» качнулись вверх-вниз, но не вбок.
+        assert_eq!(a[0].rect, b[0].rect);
+        assert_eq!(a[1].rect, b[1].rect);
+        let mut most: f32 = 0.0;
+        for i in [2, 3] {
+            assert_eq!(a[i].rect[0], b[i].rect[0]);
+            assert_ne!(a[i].rect[1], b[i].rect[1], "{i}");
+            most = most.max((a[i].rect[1] - b[i].rect[1]).abs());
+        }
+        assert!(most > 2.0, "{a:?} {b:?}");
+        // Радуга: цвет не белый и меняется.
+        assert!(b[4].color[..3].iter().any(|c| *c < 0.9), "{:?}", b[4].color);
+        ui.advance(0.4);
+        let c = glyphs(&mut ui);
+        assert_ne!(b[4].color, c[4].color);
+
+        // Без эффектов время интерфейс не будит.
+        let mut plain = UiScreen::parse(r#"screen S { Text("ab") }"#).unwrap();
+        plain.draw([1920.0, 1080.0]);
+        assert!(!plain.advance(0.2));
     }
 
     /// Обводка, тень и свечение букв (ТК.2): слои под буквами снизу вверх — свечение,

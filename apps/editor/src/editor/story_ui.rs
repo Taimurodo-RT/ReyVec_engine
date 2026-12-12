@@ -3257,7 +3257,7 @@ mod tests {
             id: "test.razmetka",
             nodes: [
                 Line(id: "a", who: "kuznec", text: "{b}Привет{/b}, {hero.name}!{w} Ну{p}вот{nw}", choices: [
-                    (text: "Да {wave}", next: "b"),
+                    (text: "Да {zap}", next: "b"),
                 ]),
                 Line(id: "b", who: "kuznec", text: "Цвет {color=красный}тут"),
             ],
@@ -3270,7 +3270,7 @@ mod tests {
             .map(|p| (p.place, p.text))
             .collect();
         assert_eq!(p.len(), 2, "{p:?}");
-        assert!(p[0].0 == "a" && p[0].1.contains("{wave}"), "{p:?}");
+        assert!(p[0].0 == "a" && p[0].1.contains("{zap}"), "{p:?}");
         assert!(p[1].0 == "b" && p[1].1.contains("цвет"), "{p:?}");
         assert!(markup_problems(&Story::from_texts(reyvec_story::EXAMPLE).0).is_empty());
     }
