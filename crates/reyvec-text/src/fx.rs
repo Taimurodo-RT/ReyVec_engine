@@ -19,6 +19,9 @@ pub enum FxKind {
     Grow,
     /// Цвет букв бежит по радуге.
     Rainbow,
+    /// Свой эффект шейдером `{fx=имя}` (ТК.7б): файл `ui/fx/имя.slang` с функцией
+    /// `letter`, считает видеокарта; здесь — номер имени в [`shader_name`].
+    Shader(u16),
 }
 
 impl FxKind {
@@ -30,6 +33,7 @@ impl FxKind {
             Self::Fade => "fade",
             Self::Grow => "grow",
             Self::Rainbow => "rainbow",
+            Self::Shader(_) => "fx",
         }
     }
 
@@ -38,6 +42,33 @@ impl FxKind {
         ALL.iter().copied().find(|k| k.tag() == tag)
     }
 }
+
+/// Номер имени своего эффекта `{fx=имя}`: одно имя — один номер на всю программу.
+pub fn shader_id(name: &str) -> u16 {
+    let mut names = SHADERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = names.iter().position(|n| n == name) {
+        return i as u16;
+    }
+    names.push(name.to_owned());
+    (names.len() - 1).min(u16::MAX as usize) as u16
+}
+
+/// Имя своего эффекта по номеру из [`shader_id`].
+pub fn shader_name(id: u16) -> Option<String> {
+    let names = SHADERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    names.get(id as usize).cloned()
+}
+
+/// Путь файла своего эффекта от папки экрана: `fx/имя.slang`.
+pub fn shader_path(name: &str) -> String {
+    format!("fx/{name}.slang")
+}
+
+static SHADERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Все эффекты по порядку (для подсказок и редактора).
 pub const ALL: [FxKind; 5] = [
@@ -119,6 +150,8 @@ impl LetterFx {
                 now.alpha = low + (1.0 - low) * (0.5 + 0.5 * phase.sin());
             }
             FxKind::Grow => now.scale = 1.0 + GROW_BY * k * (0.5 + 0.5 * phase.sin()).powi(3),
+            // Свой шейдер: буква на месте, считает видеокарта.
+            FxKind::Shader(_) => {}
             FxKind::Rainbow => {
                 let hue =
                     (time * RAINBOW_SPEED * k.max(0.01) - x / (WAVE_LENGTH * 3.0)).rem_euclid(1.0);
@@ -222,5 +255,16 @@ mod tests {
             assert_eq!(FxKind::of_tag(k.tag()), Some(k));
         }
         assert_eq!(FxKind::of_tag("b"), None);
+        // Свой эффект — по имени файла, номер один на имя.
+        let a = shader_id("blesk");
+        assert_eq!(shader_id("blesk"), a);
+        assert_ne!(shader_id("drugoy"), a);
+        assert_eq!(shader_name(a).as_deref(), Some("blesk"));
+        assert_eq!(shader_path("blesk"), "fx/blesk.slang");
+        let f = LetterFx {
+            kind: FxKind::Shader(a),
+            amount: 1.0,
+        };
+        assert_eq!(f.at(1.0, 2, 0.5), FxNow::NONE);
     }
 }

@@ -12,7 +12,8 @@ struct Quad
     float4 params; // x: скругление, y: обводка (блок) или размытие (тень), пиксели;
                    // z: 0 — блок, 1 — буква, 2 — тень или свечение, 3 — картинка,
                    // 4 — живой фон (своя программа, И.6г);
-                   // w: угол градиента или номер текстуры картинки (биты uint)
+                   // w: угол градиента или номер текстуры картинки (биты uint);
+                   // буква со своим эффектом (ТК.7б): номер буквы в тексте
     float4 grad;   // блок: цвет на другом конце градиента (без градиента — как color);
                    // буква: x — наклон (сдвиг вправо на пиксель высоты), y — строка (y окна)
     float4 clip;   // что видно (прокрутка, И.8б): пиксели окна, как rect
@@ -105,3 +106,29 @@ float rounded_box(float2 p, float2 b, float r)
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+
+float median(float a, float b, float c)
+{
+    return max(min(a, b), min(max(a, b), c));
+}
+
+// Покрытие буквы атласа MSDF в точке `local` (доли атласа), как в vector_text.slang.
+// `params.x` — толще на столько пикселей атласа, `params.y` — размытие (ТК.2: обводка,
+// тень, свечение, как reyvec_text::cover). Общее для `game_ui.slang` и своих эффектов
+// букв (ТК.7б, `include/game_ui_letter.slang`).
+float glyph_cover(float2 local, float4 params)
+{
+    float4 s = textures[pc.atlas].Sample(samplers[0], local);
+    float2 unit = pc.range / pc.atlas_size;
+    float2 screen_px = 1.0 / max(fwidth(local), float2(1e-9, 1e-9));
+    float px_range = max(0.5 * dot(unit, screen_px), 1.0);
+    if (params.x <= 0.0 && params.y <= 0.0)
+    {
+        float sd = min(median(s.r, s.g, s.b), s.a + 1.0 / pc.range);
+        return saturate(px_range * (sd - 0.5) + 0.5);
+    }
+    float d = s.a - 0.5 + params.x / pc.range;
+    float half_w = max(params.y / pc.range, 0.5 / px_range);
+    float t = saturate(d / (2.0 * half_w) + 0.5);
+    return params.y > 0.0 ? t * t * (3.0 - 2.0 * t) : t;
+}

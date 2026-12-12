@@ -122,6 +122,7 @@ impl std::fmt::Display for MarkupError {
 pub const TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
     "key", "w", "p", "nw", "fast", "cps", "typed", "wave", "shake", "fade", "grow", "rainbow",
+    "fx",
 ];
 
 /// Теги печати по буквам (ТК.6): без закрывающего, кроме `{cps}`.
@@ -131,7 +132,7 @@ pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}); скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -420,6 +421,22 @@ fn tag_step(
                 amount,
             })
         }
+        // Свой эффект шейдером (ТК.7б): имя файла в ui/fx без «.slang».
+        "fx" => {
+            let v = given.ok_or_else(missing)?.trim_matches('"');
+            let ok = !v.is_empty()
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/');
+            if !ok {
+                return Err(format!(
+                    "{{fx=…}}: имя файла эффекта из ui/fx без .slang, латиницей, а здесь «{v}»"
+                ));
+            }
+            SpanStyle::Fx(crate::fx::LetterFx {
+                kind: crate::fx::FxKind::Shader(crate::fx::shader_id(v)),
+                amount: 1.0,
+            })
+        }
         _ => unreachable!("все имена TAGS разобраны"),
     };
     open.push(Open {
@@ -579,6 +596,15 @@ mod tests {
                 ),
             ]
         );
+        let r = parse("{fx=blesk}ab{/fx}").unwrap();
+        assert!(r.spans.iter().any(|s| matches!(
+            s.style,
+            SpanStyle::Fx(crate::fx::LetterFx {
+                kind: crate::fx::FxKind::Shader(_),
+                ..
+            })
+        )));
+        assert!(parse("{fx=не так}x").is_err());
         let e = parse("{grow=99}x").unwrap_err();
         assert!(e.message.contains("от 0 до 10"), "{e}");
         for k in crate::fx::ALL {
