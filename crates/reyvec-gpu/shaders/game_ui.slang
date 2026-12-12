@@ -60,8 +60,21 @@ float4 fs_main(VertexOut input) : SV_Target
         float2 unit = pc.range / pc.atlas_size;
         float2 screen_px = 1.0 / max(fwidth(input.local), float2(1e-9, 1e-9));
         float px_range = max(0.5 * dot(unit, screen_px), 1.0);
-        float sd = min(median(s.r, s.g, s.b), s.a + 1.0 / pc.range);
-        float coverage = saturate(px_range * (sd - 0.5) + 0.5);
+        float coverage;
+        if (input.params.x <= 0.0 && input.params.y <= 0.0)
+        {
+            float sd = min(median(s.r, s.g, s.b), s.a + 1.0 / pc.range);
+            coverage = saturate(px_range * (sd - 0.5) + 0.5);
+        }
+        else
+        {
+            // Обводка, тень, свечение (ТК.2): как reyvec_text::cover — по честному
+            // расстоянию в альфе, x — толще на столько пикселей атласа, y — размытие.
+            float d = s.a - 0.5 + input.params.x / pc.range;
+            float half_w = max(input.params.y / pc.range, 0.5 / px_range);
+            float t = saturate(d / (2.0 * half_w) + 0.5);
+            coverage = input.params.y > 0.0 ? t * t * (3.0 - 2.0 * t) : t;
+        }
         float a = input.color.a * coverage;
         return float4(input.color.rgb * a, a);
     }

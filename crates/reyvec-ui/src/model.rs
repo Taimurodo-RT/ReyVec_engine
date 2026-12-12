@@ -317,6 +317,31 @@ pub struct Ink {
     pub weight: u16,
     pub align: TextAlign,
     pub family: Option<crate::fonts::FontName>,
+    /// Обводка, тень и свечение букв (ТК.2).
+    pub fx: TextFx,
+}
+
+/// Обводка, тень и свечение букв (ТК.2): `.text_outline`, `.text_shadow`, `.text_glow`.
+/// Все размеры — в пикселях экрана 1920×1080. Рисуются под буквой из того же поля
+/// расстояний, что и сама буква, поэтому шире примерно 1/7 размера букв не бывают.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextFx {
+    /// До трёх обводок: цвет и толщина. Рисуются от самой толстой к тонкой.
+    pub outlines: [Option<(Color, f32)>; MAX_OUTLINES],
+    /// Тень букв: цвет, размытие и сдвиг.
+    pub shadow: Option<Shadow>,
+    /// Свечение: цвет и размер.
+    pub glow: Option<(Color, f32)>,
+}
+
+/// Сколько обводок можно дать буквам сразу, как `outlines` у Ren'Py.
+pub const MAX_OUTLINES: usize = 3;
+
+impl TextFx {
+    /// Ничего, кроме самих букв.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Ink {
@@ -328,6 +353,7 @@ impl Ink {
             weight: reyvec_text::NORMAL_WEIGHT,
             align: TextAlign::Left,
             family: None,
+            fx: TextFx::default(),
         }
     }
 }
@@ -387,6 +413,7 @@ impl Element {
             weight: self.weight,
             align: self.text_align,
             family: self.family,
+            fx: self.text_fx,
         }
     }
 }
@@ -405,6 +432,8 @@ pub struct Element {
     pub text_align: TextAlign,
     /// Свой шрифт этого элемента и (по наследству) его детей (ТК.1).
     pub family: Option<crate::fonts::FontName>,
+    /// Обводка, тень и свечение букв этого элемента и (по наследству) его детей (ТК.2).
+    pub text_fx: TextFx,
     pub children: Vec<Element>,
     pub pos: Pos,
     /// Вид блока, как написан в файле (`Rect`, `Button`), и классы.
@@ -903,6 +932,9 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "color",
     "weight",
     "text_align",
+    "text_outline",
+    "text_shadow",
+    "text_glow",
     "id",
     "drag",
     "drop",
@@ -1544,6 +1576,79 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 // У текста и (по наследству) у текстов внутри контейнера (СП.2).
                 el.weight = text_weight(&m.args[0].value)
                     .ok_or_else(|| meaning(m.args[0].pos, TEXT_WEIGHT_HELP))?;
+            }
+        }
+        // Обводка, тень и свечение букв (ТК.2): у текста и (по наследству) у текстов
+        // внутри контейнера. `none` снимает то, что пришло от предка.
+        "text_outline" | "text_shadow" | "text_glow" => {
+            let help = match name {
+                "text_outline" => {
+                    ".text_outline(#000000, 2) или до трёх обводок: .text_outline(#000000, 2, #FFFFFF, 4); none — без обводки"
+                }
+                "text_shadow" => {
+                    ".text_shadow(#000000AA, 2, 3) или .text_shadow(#000000AA, x: 2, y: 3, blur: 2): цвет, сдвиг, размытие; none — без тени"
+                }
+                _ => ".text_glow(#F5A54A, 4): цвет и размер свечения букв; none — без свечения",
+            };
+            let Some(first) = m.args.first() else {
+                return Err(meaning(m.pos, help));
+            };
+            if matches!(&first.value, Value::Name(n) if n == "none") {
+                if m.args.len() > 1 {
+                    return Err(meaning(m.args[1].pos, help));
+                }
+                match name {
+                    "text_outline" => el.text_fx.outlines = [None; MAX_OUTLINES],
+                    "text_shadow" => el.text_fx.shadow = None,
+                    _ => el.text_fx.glow = None,
+                }
+            } else if name == "text_outline" {
+                if !m.args.len().is_multiple_of(2) || m.args.len() > 2 * MAX_OUTLINES {
+                    return Err(meaning(m.pos, help));
+                }
+                let mut outlines = [None; MAX_OUTLINES];
+                for (slot, pair) in outlines.iter_mut().zip(m.args.chunks(2)) {
+                    *slot = Some((color(&pair[0], help)?, number(&pair[1], help)?.max(0.0)));
+                }
+                // Толстые под тонкими: порядок в файле не важен.
+                outlines.sort_by(|a, b| {
+                    let w = |o: &Option<(Color, f32)>| o.map_or(-1.0, |(_, w)| w);
+                    w(b).total_cmp(&w(a))
+                });
+                el.text_fx.outlines = outlines;
+            } else if name == "text_shadow" {
+                let c = color(first, help)?;
+                let mut shadow = Shadow {
+                    color: c,
+                    blur: 0.0,
+                    offset: [2.0, 2.0],
+                };
+                let mut at = 0;
+                for a in &m.args[1..] {
+                    let v = number(a, help)?;
+                    match a.name.as_deref() {
+                        Some("x") => shadow.offset[0] = v,
+                        Some("y") => shadow.offset[1] = v,
+                        Some("blur") => shadow.blur = v.max(0.0),
+                        None => {
+                            match at {
+                                0 => shadow.offset[0] = v,
+                                1 => shadow.offset[1] = v,
+                                2 => shadow.blur = v.max(0.0),
+                                _ => return Err(meaning(a.pos, help)),
+                            }
+                            at += 1;
+                        }
+                        _ => return Err(meaning(a.pos, help)),
+                    }
+                }
+                el.text_fx.shadow = Some(shadow);
+            } else {
+                if let Some(extra) = m.args.get(2) {
+                    return Err(meaning(extra.pos, help));
+                }
+                let size = m.args.get(1).map_or(Ok(4.0), |a| number(a, help))?;
+                el.text_fx.glow = Some((color(first, help)?, size.max(0.0)));
             }
         }
         "text_align" => {
@@ -2232,6 +2337,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
     el.weight = ink.weight;
     el.text_align = ink.align;
     el.family = ink.family;
+    el.text_fx = ink.fx;
     el.origins.clear();
     let script = std::mem::take(&mut el.script);
     let result = (|| {
@@ -3361,6 +3467,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         weight: ctx.ink.weight,
         text_align: ctx.ink.align,
         family: ctx.ink.family,
+        text_fx: ctx.ink.fx,
         children: Vec::new(),
         pos: node.pos,
         type_name: me.kind.clone(),
@@ -3562,6 +3669,7 @@ pub fn screen(
         weight: root_ctx.ink.weight,
         text_align: root_ctx.ink.align,
         family: root_ctx.ink.family,
+        text_fx: root_ctx.ink.fx,
         children: Vec::new(),
         pos: decl.pos,
         type_name: decl.name.clone(),
