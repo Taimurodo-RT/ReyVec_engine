@@ -1087,11 +1087,14 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
             }
             // Обводка и размытие (ТК.2) — в пикселях атласа, шейдер делит на охват поля.
             // Наклон `{i}` (ТК.3) — в `grad`: у буквы градиента нет.
+            // Свой эффект букв (ТК.7б): номер буквы — в `w`, программа своя (`runs`).
             QuadKind::Glyph {
                 uv,
                 grow,
                 soft,
                 skew,
+                index,
+                ..
             } => (
                 [
                     uv[0] / atlas[0],
@@ -1099,7 +1102,7 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                     uv[2] / atlas[0],
                     uv[3] / atlas[1],
                 ],
-                [grow, soft, 1.0, 0.0],
+                [grow, soft, 1.0, index as f32],
                 [skew[0], skew[1], 0.0, 0.0],
             ),
         };
@@ -1120,13 +1123,18 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
 }
 
 /// Куски слоя по программам: подряд идущие прямоугольники общей программы — один кусок,
-/// живой фон со своей собранной программой — свой (`programs` — по номерам
-/// [`UiDraw::effects`]). Живой фон без программы остаётся в общем куске: там он пустой.
+/// живой фон или буква со своим эффектом (ТК.7б) со своей собранной программой — свой
+/// (`programs` — по номерам [`UiDraw::effects`]). Живой фон без программы остаётся в общем
+/// куске: там он пустой; буква без программы — обычная буква.
 fn runs(draw: &UiDraw, programs: &[Option<vk::Pipeline>]) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     for (i, q) in draw.quads.iter().enumerate() {
         let pipeline = match q.kind {
-            QuadKind::Effect { effect, .. } => programs.get(effect as usize).copied().flatten(),
+            QuadKind::Effect { effect, .. }
+            | QuadKind::Glyph {
+                effect: Some(effect),
+                ..
+            } => programs.get(effect as usize).copied().flatten(),
             _ => None,
         };
         match out.last_mut() {
@@ -1245,6 +1253,8 @@ mod tests {
                         grow: 0.0,
                         soft: 0.0,
                         skew: [0.0; 2],
+                        effect: None,
+                        index: 0,
                     },
                 },
             ],
@@ -1363,5 +1373,47 @@ mod tests {
         let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!((f(28 + 10), f(28 + 11), f(28 + 14)), (1.0, 1.0, 4.0));
+    }
+
+    /// Буква со своим эффектом (ТК.7б) идёт программой эффекта, номер буквы — в `w`;
+    /// без программы — в общем куске как обычная буква.
+    #[test]
+    fn letter_effects_use_their_program() {
+        use vk::Handle;
+        let glyph = |effect, index| UiQuad {
+            clip: reyvec_ui::NO_CLIP,
+            turn: reyvec_ui::NO_TURN,
+            rect: [0.0; 4],
+            color: [1.0; 4],
+            kind: QuadKind::Glyph {
+                uv: [0.0; 4],
+                grow: 0.0,
+                soft: 0.0,
+                skew: [0.0; 2],
+                effect,
+                index,
+            },
+        };
+        let draw = UiDraw {
+            quads: vec![
+                glyph(None, 0),
+                glyph(Some(0), 1),
+                glyph(Some(0), 2),
+                glyph(Some(1), 3),
+            ],
+            ..UiDraw::default()
+        };
+        let p = vk::Pipeline::from_raw(9);
+        let got = runs(&draw, &[Some(p), None]);
+        let run = |first, count, pipeline| Run {
+            first,
+            count,
+            pipeline,
+        };
+        assert_eq!(got, [run(0, 1, None), run(1, 2, Some(p)), run(3, 1, None)]);
+        let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
+        let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        // Вторая буква: вид 1 (буква), номер 2 — в `params.w`.
+        assert_eq!((f(2 * 28 + 14), f(2 * 28 + 15)), (1.0, 2.0));
     }
 }

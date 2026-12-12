@@ -808,10 +808,40 @@ impl UiScreens {
                                     ui.close();
                                 }
                             }
+                            // Свои эффекты букв шейдером (ТК.7б): файлы `fx/*.slang` с
+                            // функцией `letter`. Читаются, только пока меню открыто.
+                            let own = letter_shaders(&open.dir);
+                            ui.separator();
+                            if own.is_empty() {
+                                ui.label(
+                                    RichText::new("свои: файл fx/имя.slang с функцией letter")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            for name in own {
+                                if ui.button(format!("Свой: {name}")).clicked() {
+                                    let pick = open
+                                        .text_pick
+                                        .as_ref()
+                                        .filter(|(p, _)| *p == path)
+                                        .map(|(_, r)| r.clone());
+                                    card.edits.push((
+                                        Edit::Text(wrap_in_tag(
+                                            &now,
+                                            pick,
+                                            &format!("{{fx={name}}}"),
+                                            "{/fx}",
+                                        )),
+                                        true,
+                                    ));
+                                    ui.close();
+                                }
+                            }
                         })
                         .response
                         .on_hover_text(
-                            "Буквы двигаются или переливаются: {wave}…{/wave} и др. Сила — числом: {wave=2}. Выделите часть текста — эффект встанет вокруг неё",
+                            "Буквы двигаются или переливаются: {wave}…{/wave} и др. Сила — числом: {wave=2}. Свой эффект — шейдер fx/имя.slang с функцией letter: {fx=имя}. Выделите часть текста — эффект встанет вокруг неё",
                         );
                     });
                 }
@@ -1988,6 +2018,28 @@ fn inline_pictures(dir: &std::path::Path) -> Vec<String> {
     out
 }
 
+/// Свои эффекты букв (ТК.7б): имена файлов `fx/*.slang` рядом с экраном, в которых есть
+/// функция `letter(` (живые фоны с `effect(` сюда не попадают).
+fn letter_shaders(dir: &std::path::Path) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(dir.join("fx")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = read
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = p.file_stem()?.to_str()?.to_owned();
+            let ok = p
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("slang"))
+                && std::fs::read_to_string(&p).is_ok_and(|t| t.contains("letter("));
+            ok.then_some(name)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// Строки и буквы (ТК.4) в разделе «Текст»: интервал, расстояние букв, отступ абзаца,
 /// «не больше N строк», регистр и перенос.
 fn text_lines_rows(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card<'_>) {
@@ -2509,7 +2561,17 @@ mod tests {
         assert_eq!(tags, all);
         let dir = std::env::temp_dir().join(format!("reyvec-letter-fx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("ui/fx")).unwrap();
+        std::fs::write(
+            dir.join("ui/fx/blesk.slang"),
+            "float4 letter(float4 c, float2 p, float i, float t) { return c; }",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/fx/fon.slang"),
+            "float4 effect(float2 uv, float2 s, float t) { return 1; }",
+        )
+        .unwrap();
         std::fs::create_dir_all(dir.join("scenes")).unwrap();
         let scene = dir.join("scenes/empty.ron");
         let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
@@ -2528,6 +2590,17 @@ mod tests {
         bot.settle();
         assert!(read().contains("\"{wave}"), "{}", read());
         assert!(read().contains("{/wave}\""), "{}", read());
+        // ТК.7б: свой эффект — файл с `letter`, живой фон в списке не нужен.
+        bot.click("Эффект ▾");
+        assert!(!bot.all("Свой: blesk").is_empty());
+        assert!(
+            bot.all("Свой: fon").is_empty(),
+            "живой фон — не эффект букв"
+        );
+        bot.click("Свой: blesk");
+        bot.settle();
+        assert!(read().contains("{fx=blesk}{wave}"), "{}", read());
+        assert!(read().contains("{/wave}{/fx}"), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
         let _ = std::fs::remove_dir_all(&dir);

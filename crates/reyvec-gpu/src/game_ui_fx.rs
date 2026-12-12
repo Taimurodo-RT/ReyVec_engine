@@ -13,8 +13,23 @@ use crate::slangc;
 
 const COMMON: &str = include_str!("../shaders/include/game_ui_common.slang");
 const FX_MAIN: &str = include_str!("../shaders/include/game_ui_fx.slang");
+const LETTER_MAIN: &str = include_str!("../shaders/include/game_ui_letter.slang");
 
-/// Полный текст программы живого фона: общая часть, файл игры, пиксельный шейдер.
+/// Файл игры — эффект букв (ТК.7б, `{fx=имя}`), а не живой фон: в нём своя функция
+/// `letter(…)` и нет `effect(…)`.
+pub(crate) fn is_letter(user: &str) -> bool {
+    let has = |name: &str| {
+        user.match_indices(name).any(|(at, _)| {
+            let before = user[..at].chars().next_back();
+            let after = user[at + name.len()..].trim_start().starts_with('(');
+            after && before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        })
+    };
+    has("letter") && !has("effect")
+}
+
+/// Полный текст программы живого фона или эффекта букв ([`is_letter`]): общая часть,
+/// файл игры, пиксельный шейдер.
 pub(crate) fn source(path: &str, user: &str) -> String {
     // В `#line` имя файла в кавычках: без кавычек и обратных косых черт внутри.
     let name: String = path
@@ -22,7 +37,12 @@ pub(crate) fn source(path: &str, user: &str) -> String {
         .map(|c| if c == '\\' { '/' } else { c })
         .filter(|&c| c != '"')
         .collect();
-    format!("{COMMON}\n#line 1 \"{name}\"\n{user}\n#line 1 \"game_ui_fx.slang\"\n{FX_MAIN}")
+    let (main, main_name) = if is_letter(user) {
+        (LETTER_MAIN, "game_ui_letter.slang")
+    } else {
+        (FX_MAIN, "game_ui_fx.slang")
+    };
+    format!("{COMMON}\n#line 1 \"{name}\"\n{user}\n#line 1 \"{main_name}\"\n{main}")
 }
 
 /// SPIR-V вершинного и пиксельного шейдера живого фона или текст ошибки.
@@ -64,6 +84,23 @@ mod tests {
             .expect("метка строк");
         assert!(text[..at].contains("struct Quad"), "общая часть раньше");
         assert!(text[at..].contains("fs_main"), "пиксельный шейдер после");
+    }
+
+    /// Эффект букв (`letter`) получает свой пиксельный шейдер, живой фон — свой.
+    #[test]
+    fn letter_effects_get_their_own_pixel_shader() {
+        let letter = "float4 letter(float4 c, float2 p, float i, float t) { return c; }";
+        assert!(is_letter(letter));
+        assert!(source("fx/blesk.slang", letter).contains("glyph_cover(input.local"));
+        let fx = "float4 effect(float2 uv, float2 s, float t) { return 1; }";
+        assert!(!is_letter(fx));
+        assert!(!source("fx/a.slang", fx).contains("#line 1 \"game_ui_letter.slang\""));
+        assert!(source("fx/a.slang", fx).contains("#line 1 \"game_ui_fx.slang\""));
+        // Слово внутри другого имени — не функция.
+        assert!(!is_letter(
+            "float4 effect(float2 uv) { float my_letter (1); }"
+        ));
+        assert!(!is_letter("float newsletter(float x) { return x; }"));
     }
 
     /// `Quad` и `Push` одни на оба шейдера интерфейса: общая часть подключена и в

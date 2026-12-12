@@ -134,6 +134,11 @@ pub enum QuadKind {
         /// Наклон `{i}` (ТК.3): сдвиг вправо на пиксель высоты над строкой и где строка
         /// (y окна). Без наклона `[0, 0]`.
         skew: [f32; 2],
+        /// Свой эффект шейдером `{fx=имя}` (ТК.7б): номер в [`UiDraw::effects`]; `None` —
+        /// обычная буква.
+        effect: Option<u32>,
+        /// Номер буквы в блоке: эффекту, чтобы буквы двигались не все разом.
+        index: u32,
     },
 }
 
@@ -639,6 +644,8 @@ pub struct UiScreen {
     text_time: f32,
     /// В последней раскладке видны буквы с эффектом: рисунок новый каждый кадр.
     fx_live: std::cell::Cell<bool>,
+    /// Видны буквы со своим шейдером (ТК.7б): раскладка та же, но кадр нужен каждый раз.
+    gpu_live: std::cell::Cell<bool>,
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
@@ -1515,6 +1522,7 @@ impl UiScreen {
             atoms_loaded: std::collections::HashSet::new(),
             text_time: 0.0,
             fx_live: std::cell::Cell::new(false),
+            gpu_live: std::cell::Cell::new(false),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
             icons: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -2510,7 +2518,7 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving || edge || fx || self.typing.is_some()
+        moving || edge || fx || self.gpu_live.get() || self.typing.is_some()
     }
 
     /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
@@ -3349,6 +3357,7 @@ impl UiScreen {
 
     fn lay_out(&mut self, viewport: [f32; 2]) -> UiDraw {
         self.fx_live.set(false);
+        self.gpu_live.set(false);
         let mut out = UiDraw {
             quads: Vec::new(),
             targets: Vec::new(),
@@ -4127,7 +4136,40 @@ impl UiScreen {
                         // растёт или меняет цвет; обводка и тень идут за ней.
                         let mut paint = g.paint;
                         let mut grown = 0.0;
-                        if let Some(fx) = g.paint.fx {
+                        // Свой эффект шейдером (ТК.7б): у самой буквы — программа из
+                        // `ui/fx`, её считает видеокарта по времени и номеру буквы.
+                        let mut effect = None;
+                        if let Some(reyvec_text::fx::LetterFx {
+                            kind: reyvec_text::fx::FxKind::Shader(id),
+                            ..
+                        }) = g.paint.fx
+                        {
+                            self.gpu_live.set(true);
+                            if n == fill
+                                && let Some(name) = reyvec_text::fx::shader_name(id)
+                            {
+                                let path = reyvec_text::fx::shader_path(&name);
+                                match self.effects.get(&image::intern(&path)) {
+                                    Some(fx) => {
+                                        let i = match out
+                                            .effects
+                                            .iter()
+                                            .position(|e| e.key == fx.key)
+                                        {
+                                            Some(i) => i,
+                                            None => {
+                                                out.effects.push(fx.clone());
+                                                out.effects.len() - 1
+                                            }
+                                        };
+                                        effect = Some(i as u32);
+                                    }
+                                    None => {
+                                        self.want_atom(&reyvec_text::markup::AtomKind::Image(path))
+                                    }
+                                }
+                            }
+                        } else if let Some(fx) = g.paint.fx {
                             self.fx_live.set(true);
                             let em = g.em.max(1e-3);
                             let now = fx.at(l / em, g.seq, self.text_time);
@@ -4166,6 +4208,8 @@ impl UiScreen {
                                 grow,
                                 soft,
                                 skew: [g.skew, (top - g.baseline + dy) * scale],
+                                effect,
+                                index: g.seq,
                             },
                         });
                     }
@@ -5595,6 +5639,64 @@ mod tests {
         let mut plain = UiScreen::parse(r#"screen S { Text("ab") }"#).unwrap();
         plain.draw([1920.0, 1080.0]);
         assert!(!plain.advance(0.2));
+    }
+
+    /// Свой эффект букв шейдером (ТК.7б): `{fx=blesk}` дочитывает `fx/blesk.slang`,
+    /// у своих букв — программа эффекта и номер буквы; раскладка каждый кадр не нужна,
+    /// но кадр новый. Файла нет — буквы обычные и ошибки нет.
+    #[test]
+    fn letter_shader_effect_is_read_and_drawn() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-letter-fx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fx")).unwrap();
+        std::fs::write(
+            dir.join("fx/blesk.slang"),
+            "float4 letter(float4 c, float2 p, float i, float t) { return c; }",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S { Text("ab {fx=blesk}cd{/fx} {fx=netu}e{/fx}").text_outline(#000000, 2) }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let fill = |d: &UiDraw| -> Vec<(Option<u32>, u32)> {
+            d.quads
+                .iter()
+                .filter_map(|q| match q.kind {
+                    QuadKind::Glyph {
+                        effect,
+                        index,
+                        grow: 0.0,
+                        ..
+                    } => Some((effect, index)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let first = ui.draw([1920.0, 1080.0]);
+        assert!(
+            fill(first).iter().all(|g| g.0.is_none()),
+            "файл ещё не прочитан"
+        );
+        let d = ui.draw([1920.0, 1080.0]).clone();
+        assert!(ui.problem().is_none(), "нет файла — не ошибка");
+        let got = fill(&d);
+        assert_eq!(got.len(), 5);
+        assert_eq!(got[0].0, None);
+        assert_eq!(got[2], (Some(0), got[2].1));
+        assert_eq!(got[3].0, Some(0));
+        assert_ne!(got[2].1, got[3].1, "у букв свои номера");
+        assert_eq!(got[4].0, None, "нет файла — обычная буква");
+        assert_eq!(d.effects.len(), 1);
+        assert_eq!(d.effects[0].path, "fx/blesk.slang");
+        // Обводка — обычными буквами: эффект только у самой буквы.
+        assert!(d.quads.iter().all(|q| !matches!(
+            q.kind,
+            QuadKind::Glyph { effect: Some(_), grow, .. } if grow > 0.0
+        )));
+        assert!(ui.advance(0.1), "эффект идёт по времени — кадр новый");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Обводка, тень и свечение букв (ТК.2): слои под буквами снизу вверх — свечение,
