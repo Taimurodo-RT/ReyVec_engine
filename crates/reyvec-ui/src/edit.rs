@@ -652,6 +652,148 @@ pub fn block_text(src: &str, line: u32, column: u32) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// Условие или повтор вокруг блока (СВ.6): `if game.hero.dead { … }`,
+/// `for heart in game.hero.hp_max { … }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wrap {
+    /// `if` или `for`.
+    pub kind: String,
+    /// Что после слова до `{`: условие или `heart in game.hero.hp_max`.
+    pub head: String,
+    /// Место слова `if`/`for`.
+    pub at: usize,
+    /// От слова до `{` включительно.
+    head_span: Range<usize>,
+    /// Закрывающая `}`.
+    close: usize,
+    /// Сразу после `}` идёт `else`.
+    pub has_else: bool,
+}
+
+/// Условия и повторы, внутри которых стоит блок на `line`, `column`: от внешнего к
+/// внутреннему.
+pub fn wraps(src: &str, line: u32, column: u32) -> Vec<Wrap> {
+    let Some(at) = offset(src, line, column) else {
+        return Vec::new();
+    };
+    let s = Scan { src };
+    let mut out = Vec::new();
+    let mut ls = 0;
+    while ls < src.len() {
+        let le = line_end(src, ls);
+        let t = src[ls..le].trim_start();
+        let kw = ls + (le - ls - t.len());
+        let kind = ["if ", "for "].into_iter().find(|k| t.starts_with(k));
+        if let Some(k) = kind
+            && kw < at
+        {
+            // `{` заголовка: первая вне строк.
+            let mut k2 = kw + k.len();
+            let mut open = None;
+            while k2 < src.len() {
+                match s.at(k2) {
+                    Some('"') => {
+                        let Some(e) = s.string_end(k2) else { break };
+                        k2 = e;
+                        continue;
+                    }
+                    Some('{') => {
+                        open = Some(k2);
+                        break;
+                    }
+                    Some('\n') | None => break,
+                    Some(c) => k2 += c.len_utf8(),
+                }
+            }
+            if let Some(open) = open
+                && let Some(close) = s.matching(open, '{', '}')
+                && open < at
+                && at < close
+            {
+                let after = s.skip_space(close + 1);
+                out.push(Wrap {
+                    kind: k.trim().to_owned(),
+                    head: src[kw + k.len()..open].trim().to_owned(),
+                    at: kw,
+                    head_span: kw..open + 1,
+                    close,
+                    has_else: src[after..].starts_with("else"),
+                });
+            }
+        }
+        ls = le + 1;
+    }
+    out
+}
+
+/// Оборачивает блок в `head { … }` (`if game.hero.dead`, `for item in 3`): блок уходит
+/// на шаг вправо.
+pub fn wrap_block(src: &str, line: u32, column: u32, head: &str) -> Result<String, String> {
+    let start = offset(src, line, column).ok_or_else(not_found)?;
+    let b = block_at(src, line, column).ok_or_else(not_found)?;
+    let r = block_range(src, line, column).ok_or_else(not_found)?;
+    if r.start == start {
+        return Err("блок стоит в строке с другими: оберни его в файле".into());
+    }
+    let body = src[r.clone()].trim_end_matches('\n');
+    let shifted: String = body
+        .split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                String::new()
+            } else {
+                format!("{STEP}{l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = src.to_owned();
+    out.replace_range(
+        r.clone(),
+        &format!("{ind}{head} {{\n{shifted}\n{ind}}}\n", ind = b.indent),
+    );
+    Ok(out)
+}
+
+/// Убирает условие или повтор `wrap` (из [`wraps`]): что было внутри, остаётся на шаг
+/// левее. Условие с `else` так не снимается.
+pub fn unwrap_block(src: &str, wrap: &Wrap) -> Result<String, String> {
+    if wrap.has_else {
+        return Err("у условия есть else: его правят в файле".into());
+    }
+    let head_ls = line_start(src, wrap.at);
+    let head_le = line_end(src, wrap.head_span.end);
+    let close_ls = line_start(src, wrap.close);
+    let close_le = line_end(src, wrap.close);
+    if src[wrap.head_span.end..head_le].trim().is_empty()
+        && src[close_ls..wrap.close].trim().is_empty()
+        && src[wrap.close + 1..close_le].trim().is_empty()
+        && head_le < close_ls
+    {
+        let inner = &src[head_le + 1..close_ls];
+        let left: String = inner
+            .split_inclusive('\n')
+            .map(|l| l.strip_prefix(STEP).unwrap_or(l).to_owned())
+            .collect();
+        let mut out = src.to_owned();
+        out.replace_range(head_ls..(close_le + 1).min(src.len()), &left);
+        return Ok(out);
+    }
+    // В одну строку: просто убрать заголовок и скобку.
+    let mut out = src.to_owned();
+    out.replace_range(wrap.close..wrap.close + 1, "");
+    out.replace_range(wrap.head_span.clone(), "");
+    Ok(out)
+}
+
+/// Новое условие или повтор у `wrap`: `head` — то, что после слова до `{`.
+pub fn set_wrap_head(src: &str, wrap: &Wrap, head: &str) -> String {
+    let mut out = src.to_owned();
+    let from = wrap.at + wrap.kind.len();
+    out.replace_range(from..wrap.head_span.end, &format!(" {head} {{"));
+    out
+}
+
 /// Текст с отступом `indent` у всех строк, кроме первой (пустые строки — пустые).
 fn reindent(text: &str, indent: &str) -> String {
     text.split('\n')
@@ -1118,6 +1260,31 @@ mod tests {
         if let Err(e) = crate::UiScreen::parse(&four) {
             panic!("{e:?}\n{four}");
         }
+    }
+
+    #[test]
+    fn blocks_are_wrapped_and_unwrapped() {
+        let src = "screen M {\n    Column {\n        Text(\"a\")\n            .font(20)\n        Text(\"b\")\n    }\n}\n";
+        let one = wrap_block(src, 3, 9, "if game.hero.dead").unwrap();
+        assert!(
+            one.contains("        if game.hero.dead {\n            Text(\"a\")\n                .font(20)\n        }\n        Text(\"b\")"),
+            "{one}"
+        );
+        crate::UiScreen::parse(&one).unwrap();
+        let w = wraps(&one, 4, 13);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(
+            (w[0].kind.as_str(), w[0].head.as_str()),
+            ("if", "game.hero.dead")
+        );
+        assert!(wraps(&one, 7, 9).is_empty(), "b не внутри");
+        let two = set_wrap_head(&one, &w[0], "game.hero.hp < 2");
+        assert!(two.contains("if game.hero.hp < 2 {\n"), "{two}");
+        let w = wraps(&two, 4, 13);
+        assert_eq!(unwrap_block(&two, &w[0]).unwrap(), src);
+        let rep = wrap_block(src, 3, 9, "for heart in 3").unwrap();
+        crate::UiScreen::parse(&rep).unwrap();
+        assert_eq!(wraps(&rep, 4, 13)[0].head, "heart in 3");
     }
 
     #[test]

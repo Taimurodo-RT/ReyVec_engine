@@ -273,3 +273,102 @@ impl Card<'_> {
         });
     }
 }
+
+impl Card<'_> {
+    /// Раздел «Показ и повтор» (СВ.6): условия `if` и повторы `for` вокруг блока —
+    /// правятся полем и убираются; «+ Если…» и «+ Повтор…» оборачивают блок.
+    pub(super) fn wraps_section(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        wraps: &[reyvec_ui::edit::Wrap],
+    ) {
+        const KEYS: [&str; 4] = ["wrap0", "wrap1", "wrap2", "wrap3"];
+        Card::section(ui, "Показ и повтор", |ui| {
+            for (i, w) in wraps.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let repeat = w.kind == "for";
+                    Card::label(
+                        ui,
+                        if repeat {
+                            "Для каждого"
+                        } else {
+                            "Если"
+                        },
+                    );
+                    if let Some(t) = typed(
+                        ui,
+                        typing,
+                        path,
+                        KEYS[i.min(3)],
+                        &w.head,
+                        if repeat {
+                            "item in game.bag.items"
+                        } else {
+                            "game.hero.hp < 2"
+                        },
+                        if repeat {
+                            "Повтор вокруг блока"
+                        } else {
+                            "Условие вокруг блока"
+                        },
+                        170.0,
+                    ) && !t.is_empty()
+                    {
+                        self.edits.push((Edit::WrapHead(i, t), true));
+                    }
+                    let r = ui.add_enabled(!w.has_else, egui::Button::new("Убрать").small());
+                    let r = if w.has_else {
+                        r.on_disabled_hover_text("У условия есть else: правится в файле")
+                    } else {
+                        r.on_hover_text(if repeat {
+                            "Блок будет один, без повтора"
+                        } else {
+                            "Блок будет виден всегда"
+                        })
+                    };
+                    let what = if repeat {
+                        "Убрать повтор"
+                    } else {
+                        "Убрать условие"
+                    };
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, !w.has_else, what)
+                    });
+                    if r.clicked() {
+                        self.edits.push((Edit::Unwrap(i), true));
+                    }
+                });
+            }
+            if wraps.iter().any(|w| w.kind == "for") {
+                ui.label(
+                    RichText::new("В повторе: имя.index — номер с 0, имя.поле — поле элемента")
+                        .small()
+                        .color(MUTED),
+                );
+            }
+            ui.horizontal(|ui| {
+                Card::label(ui, "");
+                if ui
+                    .button("+ Если…")
+                    .on_hover_text("Блок есть в игре, только когда условие верно: if … { блок }")
+                    .clicked()
+                {
+                    self.edits
+                        .push((Edit::Wrap("if game.hero.hp < 2".into()), true));
+                }
+                if ui
+                    .button("+ Повтор…")
+                    .on_hover_text(
+                        "Блок повторяется для каждого элемента списка или столько раз, сколько в числе: for … { блок }",
+                    )
+                    .clicked()
+                {
+                    self.edits
+                        .push((Edit::Wrap("for item in 3".into()), true));
+                }
+            });
+        });
+    }
+}
