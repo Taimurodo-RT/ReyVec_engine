@@ -111,6 +111,23 @@ pub fn is_live(v: &Value) -> bool {
 /// сравнения — в `true`/`false`, выбор — в один из вариантов. Пока игра не дала ни
 /// одного значения, путь считается нулём: экран можно смотреть и без игры.
 pub fn compute(v: &Value, pos: Pos, data: &UiData) -> Result<Value, UiError> {
+    // Формат числа во вставке (ТК.3б): число — строкой по формату.
+    if let Value::Call(f, args) = v
+        && f == FORMAT
+        && let [
+            value,
+            Arg {
+                value: Value::Text(spec),
+                ..
+            },
+        ] = &args[..]
+    {
+        let n = compute(&value.value, value.pos, data)?;
+        return Ok(match (n, NumberFormat::parse(spec)) {
+            (Value::Number(n), Ok(fmt)) => Value::Text(fmt.show(f64::from(n))),
+            (other, _) => Value::Text(show(&other)),
+        });
+    }
     if !is_live(v) {
         return Ok(v.clone());
     }
@@ -234,6 +251,126 @@ fn operate(a: &Value, op: char, b: &Value, pos: Pos) -> Result<Value, UiError> {
 }
 
 /// Значение как текст для вставки в строку: целые без точки.
+/// Имя вызова «формат числа» во вставке `\(значение, формат)` (ТК.3б).
+pub const FORMAT: &str = "format";
+
+/// Формат числа во вставке (ТК.3б): `000` — не меньше трёх цифр (007), `0.00` — два
+/// знака после точки, `+0` — всегда со знаком, `0 000` — тысячи через пробел, `0%` —
+/// доля как проценты (0.25 → 25%), `m:ss` и `h:mm:ss` — секунды как часы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NumberFormat {
+    pub digits: u8,
+    pub decimals: u8,
+    pub sign: bool,
+    pub groups: bool,
+    pub percent: bool,
+    /// Часы: 0 — нет; 2 — `m:ss`, 3 — `h:mm:ss`.
+    pub clock: u8,
+}
+
+impl NumberFormat {
+    pub const HELP: &'static str = "000 (не меньше трёх цифр), 0.00 (два знака после точки), +0 (со знаком), 0 000 (тысячи через пробел), 0% (проценты), m:ss или h:mm:ss (секунды как часы)";
+
+    pub fn parse(spec: &str) -> Result<Self, String> {
+        let mut f = Self {
+            digits: 1,
+            decimals: 0,
+            sign: false,
+            groups: false,
+            percent: false,
+            clock: 0,
+        };
+        match spec {
+            "m:ss" | "mm:ss" => {
+                f.clock = 2;
+                f.digits = if spec.starts_with("mm") { 2 } else { 1 };
+                return Ok(f);
+            }
+            "h:mm:ss" | "hh:mm:ss" => {
+                f.clock = 3;
+                f.digits = if spec.starts_with("hh") { 2 } else { 1 };
+                return Ok(f);
+            }
+            _ => {}
+        }
+        let mut rest = spec;
+        if let Some(r) = rest.strip_prefix('+') {
+            f.sign = true;
+            rest = r;
+        }
+        if let Some(r) = rest.strip_suffix('%') {
+            f.percent = true;
+            rest = r;
+        }
+        let (int, frac) = rest.split_once('.').unwrap_or((rest, ""));
+        let ok = |s: &str| s.chars().all(|c| c == '0' || c == ' ');
+        if int.is_empty() || !ok(int) || !frac.chars().all(|c| c == '0') {
+            return Err(format!("непонятный формат «{spec}»; бывает {}", Self::HELP));
+        }
+        f.groups = int.contains(' ');
+        if !f.groups {
+            f.digits = int.len().min(20) as u8;
+        }
+        f.decimals = frac.len().min(6) as u8;
+        Ok(f)
+    }
+
+    /// Число строкой по формату.
+    pub fn show(self, n: f64) -> String {
+        if self.clock > 0 {
+            let neg = n < 0.0;
+            let s = n.abs().floor() as u64;
+            let body = if self.clock == 3 {
+                format!(
+                    "{:0w$}:{:02}:{:02}",
+                    s / 3600,
+                    s / 60 % 60,
+                    s % 60,
+                    w = self.digits as usize
+                )
+            } else {
+                format!("{:0w$}:{:02}", s / 60, s % 60, w = self.digits as usize)
+            };
+            return if neg { format!("-{body}") } else { body };
+        }
+        let v = if self.percent { n * 100.0 } else { n };
+        let text = format!("{:.*}", self.decimals as usize, v.abs());
+        let (int, frac) = text.split_once('.').unwrap_or((&text, ""));
+        let mut int = format!("{int:0>w$}", w = self.digits as usize);
+        if self.groups {
+            let digits: Vec<char> = int.chars().collect();
+            // Группы по три цифры справа, через неразрывный пробел.
+            let n = digits.len();
+            let head = n % 3;
+            let mut parts = Vec::new();
+            if head > 0 {
+                parts.push(digits[..head].iter().collect::<String>());
+            }
+            for c in digits[head..].chunks(3) {
+                parts.push(c.iter().collect());
+            }
+            int = parts.join("\u{a0}");
+        }
+        let zero = v.abs() < 0.5 * 10f64.powi(-i32::from(self.decimals));
+        let sign = if v < 0.0 && !zero {
+            "-"
+        } else if self.sign && !zero {
+            "+"
+        } else {
+            ""
+        };
+        let mut out = format!("{sign}{int}");
+        if !frac.is_empty() {
+            out.push('.');
+            out.push_str(frac);
+        }
+        if self.percent {
+            out.push('%');
+        }
+        out
+    }
+}
+
 pub fn show(v: &Value) -> String {
     match v {
         Value::Number(n) if n.fract() == 0.0 && n.abs() < 1e9 => format!("{}", *n as i64),
@@ -269,6 +406,38 @@ mod tests {
         doc.screens[0].children[0].modifiers[0].args[0]
             .value
             .clone()
+    }
+
+    /// Формат числа во вставке (ТК.3б).
+    #[test]
+    fn numbers_are_shown_by_format() {
+        let f = |spec: &str, n: f64| NumberFormat::parse(spec).unwrap().show(n);
+        assert_eq!(f("000", 7.0), "007");
+        assert_eq!(f("0.00", 1.236), "1.24");
+        assert_eq!(f("+0", 5.0), "+5");
+        assert_eq!(f("+0", -5.0), "-5");
+        assert_eq!(f("+0", 0.0), "0");
+        assert_eq!(f("0 000", 1234567.0), "1\u{a0}234\u{a0}567");
+        assert_eq!(f("0 000", 12.0), "12");
+        assert_eq!(f("0%", 0.256), "26%");
+        assert_eq!(f("m:ss", 125.9), "2:05");
+        assert_eq!(f("h:mm:ss", 3725.0), "1:02:05");
+        assert!(NumberFormat::parse("abc").unwrap_err().contains("000"));
+        let doc = parse(r#"screen S { Text("Счёт: \(game.score, 00000) за \(game.time, m:ss)") }"#)
+            .unwrap();
+        let mut data = UiData::default();
+        data.set_number("game.score", 42.0);
+        data.set_number("game.time", 61.0);
+        let text = &doc.screens[0].children[0].args[0].value;
+        let Value::Call(_, parts) = text else {
+            panic!("{text:?}")
+        };
+        let shown: String = parts
+            .iter()
+            .map(|p| show(&compute(&p.value, p.pos, &data).unwrap()))
+            .collect();
+        assert_eq!(shown, "Счёт: 00042 за 1:01");
+        assert!(parse(r#"screen S { Text("\(game.x, abc)") }"#).is_err());
     }
 
     #[test]
