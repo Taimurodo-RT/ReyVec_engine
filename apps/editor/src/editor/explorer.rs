@@ -346,6 +346,20 @@ impl Explorer {
         }
     }
 
+    /// Показать файл: его папка открыта, он выбран и прокручен в список (без поиска,
+    /// меток и корзины). Так «Показать в «Ассетах»» из меню любой вкладки (КМ.3).
+    pub(crate) fn show_file(&mut self, file: &Path) {
+        let Some(parent) = file.parent() else {
+            return;
+        };
+        self.in_bin = false;
+        self.label_view = None;
+        self.search.clear();
+        self.go(parent.to_path_buf());
+        self.selected = vec![file.to_path_buf()];
+        self.scroll_to = true;
+    }
+
     pub(crate) fn project(&self) -> Option<&Path> {
         self.project.as_deref()
     }

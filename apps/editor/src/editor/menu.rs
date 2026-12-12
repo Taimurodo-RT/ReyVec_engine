@@ -21,10 +21,13 @@
 //! - пункты одного вида: значок Lucide слева, текст, клавиша справа, подсказка при
 //!   наведении; опасные — красным; лишние черты-разделители не рисуются.
 
+use std::path::Path;
+
 use egui::{Color32, Response, RichText, Ui};
 
 use super::icons;
 use super::theme::*;
+use super::tool::Request;
 
 /// Наименьшая ширина меню: пункты не прыгают по ширине от меню к меню.
 pub(crate) const MIN_WIDTH: f32 = 220.0;
@@ -49,6 +52,31 @@ pub(crate) fn show(r: &Response, items: impl FnOnce(&mut Menu<'_>)) {
             m.ui.close();
         }
     });
+}
+
+/// Общие пункты любого файла проекта (КМ.3): одинаковые во всех вкладках и в одном
+/// порядке, всегда в конце меню. `in_assets` — меню нарисовано в самих «Ассетах»:
+/// пункта «Показать в «Ассетах»» там нет.
+pub(crate) fn file_items(m: &mut Menu<'_>, file: &Path, out: &mut Vec<Request>, in_assets: bool) {
+    m.separator();
+    if !in_assets
+        && m.item("folder-tree", "Показать в «Ассетах»")
+            .hint("Файл выбран в проводнике редактора; там же видно, где он используется")
+            .clicked()
+    {
+        out.push(Request::ShowInAssets(file.to_path_buf()));
+    }
+    if m.item("clipboard-copy", "Копировать путь")
+        .hint(file.display().to_string())
+        .clicked()
+    {
+        m.ui.ctx().copy_text(file.display().to_string());
+    }
+    if m.item("folder-search", "Показать в проводнике Windows")
+        .clicked()
+    {
+        out.push(Request::Reveal(file.to_path_buf()));
+    }
 }
 
 /// Открытое меню: пункты добавляются по одному.

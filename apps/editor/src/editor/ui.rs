@@ -584,6 +584,10 @@ impl EditorUi {
             match r {
                 Request::Log(c, t) => logs.push((c, t)),
                 Request::Reveal(path) => super::open_in_system(&path, true),
+                Request::ShowInAssets(path) => {
+                    self.open_workspace(ASSETS_WORKSPACE);
+                    self.explorer.show_file(&path);
+                }
                 Request::Go(link) => {
                     if let Some(e) = self.open_link(&link) {
                         logs.push((BAD, e));
@@ -3350,6 +3354,20 @@ mod tests {
         let model = root.join("scenes/3d/models/завод/стеллаж.rshape");
         ui.handle_requests_for_test(vec![Request::Go(Link::file(model.clone()))]);
         assert_eq!(ui.take_actions(), vec![Action::OpenShape(model)]);
+    }
+
+    /// КМ.3: общий пункт меню «Показать в «Ассетах»» из любой вкладки открывает «Ассеты»
+    /// с выбранным файлом.
+    #[test]
+    fn show_in_assets_selects_the_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut ui = EditorUi::new(Some(&root));
+        ui.open_workspace(LOGIC_WORKSPACE);
+        let script = root.join("scenes/scripts/coin.luau");
+        ui.handle_requests_for_test(vec![Request::ShowInAssets(script.clone())]);
+        assert_eq!(ui.workspace_name(), ASSETS_WORKSPACE);
+        assert_eq!(ui.explorer.selected, vec![script.clone()]);
+        assert_eq!(ui.explorer.dir(), script.parent().unwrap());
     }
 
     /// ЛК.1: у «Логики» три страницы; «Поведения» и «Журнал игры» — без сцены, «Играть»
