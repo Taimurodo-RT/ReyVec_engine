@@ -33,6 +33,7 @@ pub mod colors;
 pub mod data;
 pub mod edit;
 pub mod facts;
+pub mod fonts;
 pub mod image;
 pub mod lang;
 pub mod model;
@@ -530,6 +531,8 @@ pub struct UiScreen {
     /// Запасные шрифты (И.10б): из них берутся буквы, которых нет в шрифте текста.
     /// Библиотека текста новая при каждой сборке, шрифты добавляются в неё заново.
     fallback_fonts: Vec<std::sync::Arc<Vec<u8>>>,
+    /// Свои шрифты игры из `ui/fonts` (ТК.1): `.font(32, "Pixel")`.
+    project_fonts: Vec<std::sync::Arc<fonts::ProjectFont>>,
     /// Перенесённые тексты (И.10б): ширина переноса и ширина текста в одну строку,
     /// пиксели экрана 1920×1080.
     wraps: std::collections::HashMap<TextId, (f32, f32)>,
@@ -712,6 +715,8 @@ impl UiScreen {
         screen.files.push(main);
         screen.files.extend(read);
         screen.dir = Some(dir.to_path_buf());
+        // Шрифты нужны уже при сборке: тексты раскладываются ими.
+        screen.project_fonts = fonts::read_dir(dir);
         screen.build_before(before)?;
         // Картинки читаются сразу: тогда их файлы тоже в `files()`, и правку картинки
         // видно, как правку экрана.
@@ -1289,6 +1294,7 @@ impl UiScreen {
             // Настоящая библиотека — при первой сборке (или прежнего экрана).
             text: TextLibrary::placeholder(),
             fallback_fonts: Vec::new(),
+            project_fonts: Vec::new(),
             wraps: std::collections::HashMap::new(),
             text_ids: Vec::new(),
             draw: UiDraw::default(),
@@ -1390,18 +1396,29 @@ impl UiScreen {
         // Шрифты и готовые буквы атласа прежней сборки остаются: подготовка букв —
         // самое долгое в сборке, а после правки или смены языка буквы почти те же.
         let mut text = std::mem::replace(&mut self.text, TextLibrary::placeholder());
-        if !text.is_placeholder() && text.fallback_count() == self.fallback_fonts.len() {
+        // Шрифты те же, если их столько же: встроенные, свои и запасные.
+        let same_fonts = text.fallback_count() == self.fallback_fonts.len()
+            && text.font_count()
+                == BUILT_IN_FONT_FILES + self.project_fonts.len() + self.fallback_fonts.len();
+        if !text.is_placeholder() && same_fonts {
             text.clear_blocks();
         } else {
             text = TextLibrary::new();
+            for f in &self.project_fonts {
+                // Файл прочитан в fonts::read_dir.
+                let _ = text.add_font_shared(f.data.clone());
+            }
             for f in &self.fallback_fonts {
                 // Файл проверен в add_fallback_font.
                 let _ = text.add_fallback_font(f.clone());
             }
         }
+        for s in &screens {
+            check_fonts(&s.root, &self.project_fonts)?;
+        }
         let mut text_ids = Vec::new();
         for s in &screens {
-            collect_text(&s.root, &mut text, &mut text_ids);
+            collect_text(&s.root, &mut text, &mut text_ids, &self.project_fonts);
         }
         self.screens = screens;
         self.text = text;
@@ -2636,6 +2653,7 @@ impl UiScreen {
             &self.text_ids,
             &mut self.wraps,
             &mut next,
+            &self.project_fonts,
         );
         self.fresh = false;
     }
@@ -4475,12 +4493,17 @@ fn faded(c: Color, opacity: f32) -> [f32; 4] {
 
 // Цвет букв берётся из элемента при рисовании, поэтому в блоке текста его нет: смена
 // цвета при наведении не раскладывает текст заново.
-fn collect_text(el: &Element, text: &mut TextLibrary, ids: &mut Vec<TextId>) {
+fn collect_text(
+    el: &Element,
+    text: &mut TextLibrary,
+    ids: &mut Vec<TextId>,
+    fonts: &[std::sync::Arc<fonts::ProjectFont>],
+) {
     if let Kind::Text(spec) = &el.kind {
-        ids.push(text.add(text_block(el, spec)));
+        ids.push(text.add(text_block(el, spec, fonts)));
     }
     for c in &el.children {
-        collect_text(c, text, ids);
+        collect_text(c, text, ids, fonts);
     }
 }
 
@@ -4491,6 +4514,7 @@ fn sync_text(
     ids: &[TextId],
     wraps: &mut std::collections::HashMap<TextId, (f32, f32)>,
     next: &mut usize,
+    fonts: &[std::sync::Arc<fonts::ProjectFont>],
 ) {
     if let Kind::Text(spec) = &el.kind {
         if let Some(id) = ids.get(*next) {
@@ -4499,7 +4523,7 @@ fn sync_text(
             });
             // Перенос (И.10б) остаётся, пока текст тот же; новый текст — снова в одну
             // строку, раскладка перенесёт его заново, если не влезет.
-            let block = text_block(el, spec);
+            let block = text_block(el, spec, fonts);
             let block = match wraps.get(id) {
                 Some((w, _)) if same => block.width(*w),
                 _ => {
@@ -4512,20 +4536,50 @@ fn sync_text(
         *next += 1;
     }
     for c in &el.children {
-        sync_text(c, text, ids, wraps, next);
+        sync_text(c, text, ids, wraps, next, fonts);
     }
 }
 
 /// Блок текста для библиотеки: у поля ввода — с местами курсора.
-fn text_block(el: &Element, spec: &model::TextSpec) -> TextBlock {
-    let block = TextBlock::new(spec.text.clone(), spec.size)
+fn text_block(
+    el: &Element,
+    spec: &model::TextSpec,
+    fonts: &[std::sync::Arc<fonts::ProjectFont>],
+) -> TextBlock {
+    let mut block = TextBlock::new(spec.text.clone(), spec.size)
         .weight(spec.weight)
         .align(spec.align);
+    if let Some(f) = spec
+        .family
+        .and_then(|f| fonts::family_of(fonts, &fonts::name(f)))
+    {
+        block = block.family(f);
+    }
     if el.field.is_some() {
         block.with_carets()
     } else {
         block
     }
+}
+
+/// Файлов встроенных шрифтов в новой библиотеке текста: Inter обычный и полужирный.
+const BUILT_IN_FONT_FILES: usize = 2;
+
+/// Каждый свой шрифт текстов (`.font(32, "Pixel")`) есть: встроенный или в `ui/fonts`.
+fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Result<(), UiError> {
+    if let Some(f) = el.family {
+        let wanted = fonts::name(f);
+        if fonts::family_of(fonts, &wanted).is_none() {
+            return Err(UiError::Meaning {
+                pos: el.pos,
+                message: format!(
+                    "шрифта «{wanted}» нет: есть {} (свои шрифты — файлы .ttf и .otf в папке ui/fonts)",
+                    fonts::names(fonts).join(", ")
+                ),
+            });
+        }
+    }
+    el.children.iter().try_for_each(|c| check_fonts(c, fonts))
 }
 
 /// Курсор не дальше конца текста и на границе буквы.
@@ -6151,6 +6205,47 @@ mod tests {
         assert!(UiScreen::load_before(&dir, "a.rui", Some(bad), before).is_err());
         assert_eq!(kept.text.atlas().len(), letters);
         assert!(!kept.text.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ТК.1: свой шрифт из `ui/fonts` зовут по имени файла; моноширинный шрифт делает
+    /// строку узких букв шире, чем встроенный Inter; неизвестное имя — ошибка со списком.
+    #[test]
+    fn project_fonts_are_called_by_file_name() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-fonts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fonts")).unwrap();
+        let mono = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine-content/fonts/JetBrainsMono-Regular.ttf"
+        );
+        std::fs::copy(mono, dir.join("fonts/Mono.ttf")).unwrap();
+        let src = r#"screen S {
+            Column {
+                Text("iiiiiiii").font(30)
+                Text("iiiiiiii").font(30, "Mono")
+                Column { Text("iiiiiiii").font(30) }.font("mono")
+            }.align(top_left)
+        }"#;
+        std::fs::write(dir.join("s.rui"), src).unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        ui.draw([1920.0, 1080.0]);
+        let w = |ui: &UiScreen, p: &[usize]| {
+            let r = ui.block_rect(p).unwrap();
+            r[2] - r[0]
+        };
+        let (inter, mono, inherited) = (w(&ui, &[0, 0]), w(&ui, &[0, 1]), w(&ui, &[0, 2, 0]));
+        assert!(mono > inter * 1.5, "Mono {mono} против Inter {inter}");
+        assert!(
+            (inherited - mono).abs() < 1.0,
+            "шрифт берётся у предка: {inherited}"
+        );
+        let bad = src.replace("\"Mono\"", "\"Pixel\"");
+        let err = UiScreen::load_text(&dir, "s.rui", &bad)
+            .err()
+            .expect("ошибка")
+            .to_string();
+        assert!(err.contains("Pixel") && err.contains("Mono"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
