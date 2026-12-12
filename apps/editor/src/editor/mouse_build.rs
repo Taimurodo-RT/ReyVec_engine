@@ -143,6 +143,9 @@ impl Bot {
         if self.mods != Modifiers::NONE {
             events.insert(0, Event::ModifiersChanged(self.mods));
         }
+        // Правка текста из меню и кнопок «Отменить/Вернуть» — событием, как в окне (mod.rs).
+        let cmds = super::menu::take_text_cmds(&self.ctx);
+        events.extend(super::menu::text_events(&cmds, || None));
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(W, H))),
             events,
@@ -635,6 +638,46 @@ mod tests {
             "-- дверь открыта\n"
         );
         assert!(!bot.ui.code.as_ref().unwrap().dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// «Отменить» и «Вернуть» в полосе окна — одни на все вкладки (Роман, 2026-12-12): в
+    /// скрипте «Логики» отменяют правку текста, а не сцену; своих кнопок у вкладок нет.
+    #[test]
+    fn undo_and_redo_buttons_follow_the_visible_tab() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        let scene = dir.join("scenes/empty.rscene");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let script = dir.join("scripts/door.luau");
+        std::fs::write(&script, "-- дверь\n").unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        let enabled = |bot: &Bot, name: &str| !bot.find(name).disabled;
+        assert!(!enabled(&bot, "Отменить"), "в пустой сцене отменять нечего");
+        bot.ui.show_script(&script);
+        bot.settle();
+        let field = bot.find("-- дверь\n").rect;
+        bot.click_at(field.center());
+        bot.type_text("-- открыта");
+        let typed = bot.ui.code.as_ref().unwrap().text.clone();
+        assert_ne!(typed, "-- дверь\n");
+        assert!(enabled(&bot, "Отменить"));
+        for _ in 0..5 {
+            if !enabled(&bot, "Отменить") {
+                break;
+            }
+            bot.click("Отменить");
+        }
+        assert_eq!(bot.ui.code.as_ref().unwrap().text, "-- дверь\n");
+        assert!(bot.ui.take_actions().is_empty(), "сцену не трогали");
+        assert!(enabled(&bot, "Вернуть"));
+        while enabled(&bot, "Вернуть") {
+            bot.click("Вернуть");
+        }
+        assert_eq!(bot.ui.code.as_ref().unwrap().text, typed);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1238,9 +1281,11 @@ mod tests {
         bot.drag_with(knob, pos2(center.x + r, center.y), Modifiers::SHIFT);
         let src = read();
         assert!(src.contains(".rotate(90)"), "{src}");
-        // «Отменить» на панели убирает поворот.
-        bot.click("Отменить правку");
+        // Общая «Отменить» в верхней полосе убирает поворот, «Вернуть» — ставит обратно.
+        bot.click("Отменить");
         assert!(!read().contains(".rotate("), "{}", read());
+        bot.click("Вернуть");
+        assert!(read().contains(".rotate(90)"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

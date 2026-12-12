@@ -331,11 +331,6 @@ impl UiScreens {
         }
     }
 
-    /// «Отменить»: файл, каким он был до последней правки отсюда.
-    pub(super) fn undo(&mut self) {
-        self.step_back(true);
-    }
-
     /// Отменить (`back`) или повторить отменённое: нынешний текст файла уходит в другой
     /// список.
     pub(super) fn step_back(&mut self, back: bool) {

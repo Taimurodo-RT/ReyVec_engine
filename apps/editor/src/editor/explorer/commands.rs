@@ -54,27 +54,7 @@ impl Explorer {
             {
                 self.delete(busy);
             }
-            sep(ui);
-            if icon(
-                ui,
-                Glyph::Undo,
-                "Отменить последнее действие с файлами (Ctrl+Z)",
-                !self.undo.is_empty(),
-            )
-            .clicked()
-            {
-                self.undo();
-            }
-            if icon(
-                ui,
-                Glyph::Redo,
-                "Повторить отменённое (Ctrl+Y)",
-                !self.redo.is_empty(),
-            )
-            .clicked()
-            {
-                self.redo();
-            }
+            // «Отменить» и «Вернуть» — общие кнопки в верхней полосе окна.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP_XS;
                 let reveal = self.selected.last().cloned().unwrap_or(self.dir.clone());

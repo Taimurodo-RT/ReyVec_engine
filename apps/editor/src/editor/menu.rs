@@ -144,6 +144,10 @@ pub(crate) enum TextCmd {
     Copy,
     Paste,
     SelectAll,
+    /// Отменить правку поля (как Ctrl+Z в нём).
+    Undo,
+    /// Вернуть отменённое (как Ctrl+Y в нём).
+    Redo,
 }
 
 /// Пункты правки текста: «Вырезать», «Копировать», «Вставить», «Выделить всё».
@@ -218,15 +222,22 @@ pub(crate) fn text_events(
             TextCmd::Cut => Some(egui::Event::Cut),
             TextCmd::Copy => Some(egui::Event::Copy),
             TextCmd::Paste => clipboard().map(egui::Event::Paste),
-            TextCmd::SelectAll => Some(egui::Event::Key {
-                key: egui::Key::A,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::COMMAND,
-            }),
+            TextCmd::SelectAll => Some(command_key(egui::Key::A)),
+            TextCmd::Undo => Some(command_key(egui::Key::Z)),
+            TextCmd::Redo => Some(command_key(egui::Key::Y)),
         })
         .collect()
+}
+
+/// Нажатие Ctrl+`key` — так поле само делает «выделить всё», «отменить», «вернуть».
+fn command_key(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }
 }
 
 /// Открытое меню: пункты добавляются по одному.

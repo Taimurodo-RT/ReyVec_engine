@@ -329,6 +329,40 @@ const LOGIC_3D: &[(&str, &str)] = &[
 static NO_PREVIEW: std::collections::BTreeMap<String, f32> = std::collections::BTreeMap::new();
 
 /// Что интерфейсу показать в этом кадре.
+/// Чью историю отменяют кнопки «Отменить» / «Вернуть» и меню «Правка».
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UndoTarget {
+    /// Переносы и удаления файлов в «Ассетах».
+    Files,
+    /// Своя история вкладки («Данные», «Сюжет», «Интерфейс»).
+    Tab,
+    /// Текст скрипта в «Логике».
+    Script,
+    /// Сцена или уровень «Мира» (и модель «Форм»).
+    Scene,
+}
+
+impl UndoTarget {
+    /// Подсказка: что именно отменится.
+    fn whose(self) -> &'static str {
+        match self {
+            Self::Files => "Действия с файлами",
+            Self::Tab => "Правки открытого файла этой вкладки",
+            Self::Script => "Правки текста скрипта",
+            Self::Scene => "Правки сцены",
+        }
+    }
+}
+
+/// Что сейчас сделают «Отменить» и «Вернуть».
+struct UndoNow {
+    target: UndoTarget,
+    undo: Option<String>,
+    redo: Option<String>,
+    can_undo: bool,
+    can_redo: bool,
+}
+
 pub(crate) struct Info<'a> {
     pub play: PlayState,
     /// Окно развёрнуто на весь экран.
@@ -437,6 +471,9 @@ pub(crate) struct EditorUi {
     frames: VecDeque<f32>,
     /// Ширина вкладок пространств в прошлом кадре: по ней они ставятся в середину полосы.
     tabs_width: f32,
+    /// «Отменить» (`true`) или «Вернуть» для текста скрипта — в начале следующего кадра:
+    /// в кадре щелчка по кнопке поле само отдаёт фокус («щелчок мимо»).
+    script_step: Option<bool>,
     /// Спросить, сохранить ли правки перед закрытием.
     asking_close: bool,
     /// Открыть этот уровень, когда ответят, что делать с правками сцены (Р.12).
@@ -512,6 +549,7 @@ impl EditorUi {
             actions: Vec::new(),
             status: [true; STATUS_ITEMS.len()],
             tabs_width: 0.0,
+            script_step: None,
             frames: VecDeque::new(),
             asking_close: false,
             asking_open: None,
@@ -1066,6 +1104,16 @@ impl EditorUi {
     /// Раскладывает и рисует весь интерфейс.
     pub(crate) fn draw(&mut self, ui: &mut Ui, info: &Info) {
         let ctx = ui.ctx().clone();
+        if let Some(back) = self.script_step.take()
+            && let Some(code) = &self.code
+        {
+            let cmd = if back {
+                menu::TextCmd::Undo
+            } else {
+                menu::TextCmd::Redo
+            };
+            menu::text_cmd(&ctx, code.text_id(), cmd);
+        }
         self.play_now = info.play;
         self.level_now = info.level.map(Path::to_path_buf);
         // Указатель ссылок проекта пересобирается сам, когда в папках что-то поменялось.
@@ -1812,7 +1860,7 @@ impl EditorUi {
             ui.spacing_mut().item_spacing.x = GAP_S;
             logo(ui);
             ui.scope(|ui| self.menus(ui, info));
-            self.nav_buttons(ui);
+            self.nav_buttons(ui, info);
             left = ui.min_rect().right();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1852,22 +1900,9 @@ impl EditorUi {
         w.inactive.weak_bg_fill = Color32::TRANSPARENT;
         w.inactive.bg_stroke = Stroke::NONE;
         let mut pick = None;
-        // Меню «Правка» — про вкладку, которую видно (К.3б): у вкладок со своей историей
-        // своя, иначе — сцена «Мира».
-        // Проводник «Ассетов» — со своей историей переносов файлов.
-        let explorer = self.files_mode();
-        let own = {
-            let t: Option<&dyn tab::Tool> = if explorer {
-                Some(&self.explorer)
-            } else {
-                self.tool(WORKSPACES[self.workspace].name)
-            };
-            t.map(|t| {
-                let h = t.history();
-                (h.undo.map(str::to_owned), h.redo.map(str::to_owned))
-            })
-        };
-        let mut own_step = None;
+        // Меню «Правка» — про вкладку, которую видно (К.3б), как и кнопки в полосе.
+        let now = self.undo_now(ui.ctx(), info);
+        let mut step = None;
         let actions = &mut self.actions;
         let current = self.workspace;
         let status = &mut self.status;
@@ -1962,33 +1997,16 @@ impl EditorUi {
                 }
             });
             ui.menu_button("Правка", |ui| {
-                let (undo_label, redo_label, can_undo, can_redo) = match &own {
-                    Some((u, r)) => (u.as_deref(), r.as_deref(), u.is_some(), r.is_some()),
-                    None => (
-                        info.undo_label,
-                        info.redo_label,
-                        info.can_undo,
-                        info.can_redo,
-                    ),
-                };
-                let undo_text = super::history::menu_text("Отменить", undo_label);
+                let undo_text = super::history::menu_text("Отменить", now.undo.as_deref());
                 let undo = egui::Button::new(undo_text).shortcut_text("Ctrl+Z");
-                if ui.add_enabled(can_undo, undo).clicked() {
-                    if own.is_some() {
-                        own_step = Some(true);
-                    } else {
-                        actions.push(Action::Undo);
-                    }
+                if ui.add_enabled(now.can_undo, undo).clicked() {
+                    step = Some(true);
                     ui.close();
                 }
-                let redo_text = super::history::menu_text("Повторить", redo_label);
+                let redo_text = super::history::menu_text("Повторить", now.redo.as_deref());
                 let redo = egui::Button::new(redo_text).shortcut_text("Ctrl+Y");
-                if ui.add_enabled(can_redo, redo).clicked() {
-                    if own.is_some() {
-                        own_step = Some(false);
-                    } else {
-                        actions.push(Action::Redo);
-                    }
+                if ui.add_enabled(now.can_redo, redo).clicked() {
+                    step = Some(false);
                     ui.close();
                 }
             });
@@ -2028,13 +2046,8 @@ impl EditorUi {
                 ui.label("Двойной щелчок по верхней полосе — окно меньше или больше");
             });
         });
-        if let Some(back) = own_step {
-            if explorer {
-                // Просьбы («файлы поменялись») проводник отдаст в следующем кадре.
-                tab::Tool::step(&mut self.explorer, back);
-            } else if let Some(t) = self.tool_mut(WORKSPACES[current].name) {
-                t.step(back);
-            }
+        if let Some(back) = step {
+            self.undo_step(ui.ctx(), now.target, back);
         }
         if let Some(i) = pick {
             self.workspace = i;
@@ -2042,7 +2055,7 @@ impl EditorUi {
     }
 
     /// Кнопки «назад / вперёд» за меню (К.4).
-    fn nav_buttons(&mut self, ui: &mut Ui) {
+    fn nav_buttons(&mut self, ui: &mut Ui, info: &Info) {
         let back = super::icons::button(
             ui,
             "arrow-left",
@@ -2088,6 +2101,95 @@ impl EditorUi {
         );
         if all.clicked() {
             self.actions.push(Action::SaveAll);
+        }
+        // «Отменить» и «Вернуть» — одни на все вкладки, про то, что видно сейчас: своих
+        // кнопок отмены во вкладках нет (Роман, 2026-12-12).
+        ui.add_space(GAP_M);
+        let now = self.undo_now(ui.ctx(), info);
+        let undo_hint = format!(
+            "{} (Ctrl+Z). {}",
+            super::history::menu_text("Отменить", now.undo.as_deref()),
+            now.target.whose()
+        );
+        let undo =
+            super::icons::button(ui, "undo-2", NAV_ICON, "Отменить", &undo_hint, now.can_undo);
+        let redo_hint = format!(
+            "{} (Ctrl+Y). {}",
+            super::history::menu_text("Вернуть", now.redo.as_deref()),
+            now.target.whose()
+        );
+        let redo =
+            super::icons::button(ui, "redo-2", NAV_ICON, "Вернуть", &redo_hint, now.can_redo);
+        if undo.clicked() {
+            self.undo_step(ui.ctx(), now.target, true);
+        } else if redo.clicked() {
+            self.undo_step(ui.ctx(), now.target, false);
+        }
+    }
+
+    /// Чья история сейчас у «Отменить» и «Вернуть» и что они сделают.
+    fn undo_now(&self, ctx: &egui::Context, info: &Info) -> UndoNow {
+        let from = |target, h: tab::Undo<'_>| UndoNow {
+            target,
+            can_undo: h.undo.is_some(),
+            can_redo: h.redo.is_some(),
+            undo: h.undo.map(str::to_owned),
+            redo: h.redo.map(str::to_owned),
+        };
+        if self.files_mode() {
+            return from(UndoTarget::Files, tab::Tool::history(&self.explorer));
+        }
+        if self.script_shown()
+            && let Some(code) = &self.code
+        {
+            // У текста скрипта своя история в самом поле, без подписей.
+            let (can_undo, can_redo) = egui::TextEdit::load_state(ctx, code.text_id())
+                .map(|st| {
+                    let now = (
+                        st.cursor.char_range().unwrap_or_default(),
+                        code.text.clone(),
+                    );
+                    let steps = st.undoer();
+                    (steps.has_undo(&now), steps.has_redo(&now))
+                })
+                .unwrap_or_default();
+            return UndoNow {
+                target: UndoTarget::Script,
+                undo: None,
+                redo: None,
+                can_undo,
+                can_redo,
+            };
+        }
+        if let Some(t) = self.tool(WORKSPACES[self.workspace].name) {
+            return from(UndoTarget::Tab, t.history());
+        }
+        UndoNow {
+            target: UndoTarget::Scene,
+            undo: info.undo_label.map(str::to_owned),
+            redo: info.redo_label.map(str::to_owned),
+            can_undo: info.can_undo,
+            can_redo: info.can_redo,
+        }
+    }
+
+    /// Шаг назад (`back`) или вперёд по истории `target`.
+    fn undo_step(&mut self, ctx: &egui::Context, target: UndoTarget, back: bool) {
+        match target {
+            // Просьбы («файлы поменялись») проводник отдаст в следующем кадре.
+            UndoTarget::Files => tab::Tool::step(&mut self.explorer, back),
+            UndoTarget::Tab => {
+                if let Some(t) = self.tool_mut(WORKSPACES[self.workspace].name) {
+                    t.step(back);
+                }
+            }
+            UndoTarget::Script => {
+                self.script_step = Some(back);
+                ctx.request_repaint();
+            }
+            UndoTarget::Scene => self
+                .actions
+                .push(if back { Action::Undo } else { Action::Redo }),
         }
     }
 
