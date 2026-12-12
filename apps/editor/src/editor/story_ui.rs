@@ -20,6 +20,7 @@ use reyvec_story::{Character, Dialog, LineSettings, Node, Problem, Quest, Story,
 
 use super::dialog_graph::{Around, DialogGraph, KINDS as NODE_KINDS, Speaker, change_row};
 use super::link::Link;
+use super::menu;
 use super::story_play::Player;
 use super::story_refs::{self, Rename, RenameAnswer, Script};
 use super::theme::*;
@@ -259,6 +260,9 @@ pub(crate) struct StoryUi {
     story: Story,
     problems: Vec<Problem>,
     tabs: Vec<Item>,
+    /// Где нарисованы вкладки (для тестов мышью).
+    #[cfg(test)]
+    tab_rects: Vec<Rect>,
     active: usize,
     dirty: BTreeSet<Item>,
     last_edit: f64,
@@ -387,6 +391,8 @@ impl Default for StoryUi {
             story: Story::default(),
             problems: Vec::new(),
             tabs: Vec::new(),
+            #[cfg(test)]
+            tab_rects: Vec::new(),
             active: 0,
             dirty: BTreeSet::new(),
             last_edit: 0.0,
@@ -1044,6 +1050,16 @@ impl StoryUi {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) && !self.tabs.is_empty() {
             self.close_tab(self.active);
+        }
+    }
+
+    /// Оставить одну вкладку `i`, остальные закрыть (правки сохраняются).
+    fn close_others(&mut self, i: usize) {
+        self.save_dirty();
+        if i < self.tabs.len() {
+            let keep = self.tabs.swap_remove(i);
+            self.tabs = vec![keep];
+            self.active = 0;
         }
     }
 
@@ -1808,6 +1824,10 @@ impl StoryUi {
         let mut close = None;
         let mut pick = None;
         let mut beside = None;
+        let mut others = None;
+        let count = self.tabs.len();
+        #[cfg(test)]
+        let mut tab_rects = Vec::new();
         for (i, item) in self.tabs.iter().enumerate() {
             let title = item_title(&self.story, item);
             let font = FontId::proportional(FONT_BODY);
@@ -1815,6 +1835,8 @@ impl StoryUi {
             let w = (galley.size().x + 44.0).clamp(110.0, 220.0);
             let rect = Rect::from_min_size(Pos2::new(x, bar.min.y + 6.0), vec2(w, TAB_HEIGHT));
             let r = ui.interact(rect, Id::unique(("story-tab", i)), Sense::click());
+            #[cfg(test)]
+            tab_rects.push(rect);
             let on = i == self.active;
             if on {
                 ui.painter().rect_filled(
@@ -1860,18 +1882,32 @@ impl StoryUi {
             if r.middle_clicked() {
                 close = Some(i);
             }
-            if !on {
-                r.context_menu(|ui| {
-                    if ui
-                        .button("Открыть рядом")
-                        .on_hover_text("Справа от открытой заметки: две заметки сразу")
+            // Меню у каждой вкладки, и у открытой тоже (КМ.2).
+            menu::show(&r, |m| {
+                if !on
+                    && m.item("columns-2", "Открыть рядом")
+                        .hint("Справа от открытой заметки: две заметки сразу")
                         .clicked()
-                    {
-                        beside = Some(item.clone());
-                        ui.close();
-                    }
-                });
-            }
+                {
+                    beside = Some(item.clone());
+                }
+                m.separator();
+                let close_item = m.item("x", "Закрыть");
+                let close_item = if on {
+                    close_item.key("Ctrl+W")
+                } else {
+                    close_item
+                };
+                if close_item.clicked() {
+                    close = Some(i);
+                }
+                if m.item("x", "Закрыть остальные")
+                    .enabled(count > 1)
+                    .clicked()
+                {
+                    others = Some(i);
+                }
+            });
             x += w + 2.0;
         }
         // «+» — открыть ещё одну заметку рядом, в новой вкладке.
@@ -1913,8 +1949,14 @@ impl StoryUi {
         {
             self.test_dialog(&id);
         }
+        #[cfg(test)]
+        {
+            self.tab_rects = tab_rects;
+        }
         if let Some(i) = close {
             self.close_tab(i);
+        } else if let Some(i) = others {
+            self.close_others(i);
         } else if let Some(i) = pick {
             self.active = i;
         } else if let Some(item) = beside {
@@ -3494,6 +3536,82 @@ mod tests {
         frame(&mut ui);
         assert!(ui.ui_layer_rect().is_none());
         assert!(ui.ui_layer([1280.0, 720.0]).is_none());
+    }
+
+    /// КМ.2: у открытой вкладки заметки тоже есть меню; «Закрыть остальные» оставляет её одну.
+    #[test]
+    fn open_tab_has_a_menu_and_closes_the_others() {
+        let mut ui = StoryUi::default();
+        ui.story = Story::from_texts(reyvec_story::EXAMPLE).0;
+        ui.open(Item::Character("kuznec".into()), false);
+        ui.open(Item::Dialog("kuznec.privet".into()), true);
+        assert_eq!(ui.tabs.len(), 2);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(reyvec_app::for_editor::fonts());
+        ctx.enable_accesskit();
+        let mut t = 0.0;
+        let mut frame = |ui: &mut StoryUi, events: Vec<egui::Event>| {
+            t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| {
+                ui.draw(u);
+            });
+            out.textures_delta.clear();
+            out.platform_output
+                .accesskit_update
+                .map(|u| {
+                    u.nodes
+                        .iter()
+                        .filter_map(|(_, n)| {
+                            let b = n.bounds()?;
+                            let r = Rect::from_min_max(
+                                Pos2::new(b.x0 as f32, b.y0 as f32),
+                                Pos2::new(b.x1 as f32, b.y1 as f32),
+                            );
+                            Some((n.label()?.to_owned(), r))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        frame(&mut ui, vec![]);
+        frame(&mut ui, vec![]);
+        let open = ui.tab_rects[ui.active].center();
+        let click = |button, pressed| egui::Event::PointerButton {
+            pos: open,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut ui, vec![egui::Event::PointerMoved(open)]);
+        frame(&mut ui, vec![click(egui::PointerButton::Secondary, true)]);
+        frame(&mut ui, vec![click(egui::PointerButton::Secondary, false)]);
+        let mut labels = Vec::new();
+        for _ in 0..3 {
+            labels = frame(&mut ui, vec![]);
+        }
+        let item = labels
+            .iter()
+            .find(|(l, _)| l.starts_with("Закрыть остальные"))
+            .unwrap_or_else(|| panic!("у открытой вкладки нет меню: {labels:?}"))
+            .1
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: item,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut ui, vec![egui::Event::PointerMoved(item)]);
+        frame(&mut ui, vec![press(true)]);
+        frame(&mut ui, vec![press(false)]);
+        assert_eq!(ui.tabs, vec![Item::Dialog("kuznec.privet".into())]);
+        assert_eq!(ui.active, 0);
     }
 
     /// Сю.34: новый персонаж — пустая страница; лист кузнеца собирается из его блоков;

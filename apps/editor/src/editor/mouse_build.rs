@@ -209,6 +209,15 @@ impl Bot {
             .collect()
     }
 
+    /// Все виджеты, надпись которых начинается с `text` (пункты меню: «Вставить Ctrl+V»).
+    pub fn all_starting(&self, text: &str) -> Vec<Widget> {
+        self.widgets
+            .iter()
+            .filter(|w| w.label.starts_with(text))
+            .cloned()
+            .collect()
+    }
+
     /// Единственный (или первый сверху) виджет с надписью `text`.
     pub fn find(&self, text: &str) -> Widget {
         let mut all = self.all(text);
@@ -276,6 +285,11 @@ impl Bot {
     /// Щелчок правой кнопкой по виджету с надписью `text` (открывает его меню).
     pub fn right_click(&mut self, text: &str) {
         let at = self.find(text).rect.center();
+        self.right_click_at(at);
+    }
+
+    /// Щелчок правой кнопкой в точке `at`.
+    pub fn right_click_at(&mut self, at: Pos2) {
         self.frame(vec![Event::PointerMoved(at)]);
         for pressed in [true, false] {
             self.frame(vec![Event::PointerButton {
@@ -542,6 +556,30 @@ mod tests {
         } else {
             format!("{}({})", el.type_name, kids.join(" "))
         }
+    }
+
+    /// КМ.2: правый щелчок по пустому месту сцены снимает выбор и показывает меню сцены,
+    /// а не меню предмета, выбранного раньше.
+    #[test]
+    fn right_click_on_empty_scene_shows_scene_menu_not_old_selection() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/one.rscene");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [(name: \"ящик\")])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.ui.select(Some(vec![0]));
+        bot.settle();
+        let at = bot.ui.viewport().expect("окно сцены").center();
+        bot.right_click_at(at);
+        assert!(bot.ui.selection().is_empty(), "выбор снят");
+        assert!(
+            bot.all_starting("Дублировать").is_empty(),
+            "меню прошлого предмета"
+        );
+        assert!(!bot.all_starting("Вставить").is_empty(), "меню сцены");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// К.1б: файл уровня поменяли в другом месте при своих правках — над сценой плашка,

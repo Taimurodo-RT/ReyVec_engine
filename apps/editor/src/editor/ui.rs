@@ -28,6 +28,7 @@ use super::layout::{
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::logic_ui::pages::{self, Page};
+use super::menu::{self, Menu};
 use super::model_params;
 use super::outline::{self, Kind};
 use super::overlay::{self, Overlay, ViewMode};
