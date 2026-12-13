@@ -1,6 +1,7 @@
-//! Окно выбора значка (И.14в2, раунд 10, Зн.1, Зн.2 — поиск по-русски): поиск, «Недавние» и «Избранное»
-//! сверху, категории слева, сетка справа. Его открывают быстрая панель у
-//! `Icon("…")` и «▾» у значка кнопки.
+//! Окно выбора значка (И.14в2, раунд 10, Зн.1, Зн.2 — поиск по-русски, Зн.5 — без
+//! категорий): поиск, строка «Избранное» и базовые значки; набрали слово — сетка
+//! найденного. Его открывают быстрая панель у `Icon("…")` и «▾» у значка кнопки.
+//! Категории, «Недавние» и все наборы — в библиотеке значков внизу окна.
 //!
 //! «Недавние» и «Избранное» — привычки человека, а не проекта: общие для всех
 //! проектов, файл `settings/icons.ron` рядом с программой (как список проектов).
@@ -36,6 +37,10 @@ pub(crate) struct IconPick {
 pub(crate) enum Shelf {
     #[default]
     All,
+    /// «Избранное» (Зн.5: полка библиотеки).
+    Favourites,
+    /// «Недавние».
+    Recent,
     Own,
     /// Коллекция (Зн.4) по номеру в [`IconPick::kol`].
     Kol(usize),
@@ -46,12 +51,69 @@ pub(crate) enum Shelf {
 pub(crate) const RECENT: usize = 16;
 /// Клетка сетки.
 const CELL: f32 = 30.0;
-/// Высота сетки и списка категорий.
-const GRID_HEIGHT: f32 = 300.0;
-/// Ширина списка категорий.
-const SHELF_WIDTH: f32 = 128.0;
+/// Высота сетки.
+const GRID_HEIGHT: f32 = 260.0;
 /// Ширина всего окна выбора.
-pub(crate) const PICK_WIDTH: f32 = 480.0;
+pub(crate) const PICK_WIDTH: f32 = 400.0;
+
+/// Базовые значки окна выбора (Зн.5): то, что чаще всего нужно в меню и HUD игры,
+/// видно сразу, без поиска.
+pub(crate) const BASE_ICONS: &[&str] = &[
+    "heart",
+    "star",
+    "coins",
+    "gem",
+    "sword",
+    "shield",
+    "crown",
+    "key",
+    "lock",
+    "lock-open",
+    "trophy",
+    "gift",
+    "backpack",
+    "scroll",
+    "skull",
+    "flame",
+    "zap",
+    "droplet",
+    "sun",
+    "moon",
+    "clock",
+    "hourglass",
+    "map",
+    "flag",
+    "house",
+    "user",
+    "users",
+    "gamepad-2",
+    "play",
+    "pause",
+    "settings",
+    "volume-2",
+    "volume-x",
+    "headphones",
+    "save",
+    "folder-open",
+    "log-out",
+    "refresh-cw",
+    "search",
+    "eye",
+    "info",
+    "circle-question-mark",
+    "triangle-exclamation-point",
+    "check",
+    "x",
+    "plus",
+    "minus",
+    "menu",
+    "arrow-left",
+    "arrow-right",
+    "arrow-up",
+    "arrow-down",
+    "chevron-left",
+    "chevron-right",
+];
 
 /// Свои значки игры: `ui/icons/*.svg`, имена без `.svg`, по алфавиту.
 pub(crate) fn own_icons(ui_dir: Option<&Path>) -> Vec<String> {
@@ -254,6 +316,23 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
         Shelf::Category(c) => reyvec_icons::CATEGORY_LIST.get(c),
         _ => None,
     };
+    // Привычки: свои, из коллекций и из наборов вперемешку, в своём порядке.
+    if matches!(i.shelf, Shelf::Favourites | Shelf::Recent) {
+        let h = habits_now();
+        let list = if i.shelf == Shelf::Favourites {
+            h.favourites
+        } else {
+            h.recent
+        };
+        return list
+            .into_iter()
+            .filter(|n| n.contains(&q) && i.exists(n))
+            .map(|n| {
+                let own = i.file_of(&n).is_some();
+                (n, own)
+            })
+            .collect();
+    }
     // Свои и коллекции — по имени файла; в категориях их нет.
     let mut out: Vec<(String, bool)> = Vec::new();
     if matches!(i.shelf, Shelf::All | Shelf::Own) {
@@ -415,12 +494,10 @@ fn habit_row(
     chosen
 }
 
-/// Обе строки привычек; выбранный в них значок.
-pub(crate) fn habit_rows(ui: &mut Ui, i: &IconPick) -> Option<String> {
+/// Строка «Избранное»; выбранный в ней значок.
+fn favourite_row(ui: &mut Ui, i: &IconPick) -> Option<String> {
     let h = habits_now();
-    let a = habit_row(ui, i, "Недавние", &h.recent, &h.favourites);
-    let b = habit_row(ui, i, "Избранное", &h.favourites, &h.favourites);
-    a.or(b)
+    habit_row(ui, i, "Избранное", &h.favourites, &h.favourites)
 }
 
 /// Значок в «Избранном».
@@ -455,6 +532,9 @@ pub(crate) fn shelf_list(ui: &mut Ui, i: &mut IconPick, width: f32, height: f32)
                         i.shelf = s;
                     }
                 };
+                shelf(ui, Shelf::Favourites, "★ Избранное");
+                shelf(ui, Shelf::Recent, "Недавние");
+                ui.separator();
                 shelf(ui, Shelf::All, "Все");
                 if has_own {
                     shelf(ui, Shelf::Own, "Свои (ui/icons)");
@@ -478,17 +558,31 @@ pub(crate) fn grid(
     height: f32,
     cell_size: f32,
 ) -> Option<String> {
-    let found = icon_results(i);
+    grid_of(ui, i, &icon_results(i), width, height, cell_size)
+}
+
+/// Сетка из готового списка `found` (значок, свой ли).
+fn grid_of(
+    ui: &mut Ui,
+    i: &IconPick,
+    found: &[(String, bool)],
+    width: f32,
+    height: f32,
+    cell_size: f32,
+) -> Option<String> {
     let fav = habits_now().favourites;
     let mut chosen = None;
     ui.vertical(|ui| {
         ui.set_width(width);
         if found.is_empty() {
-            ui.label(
-                RichText::new("Ничего не нашлось: попробуйте другое слово или по-английски")
-                    .small()
-                    .color(MUTED),
-            );
+            let text = match i.shelf {
+                Shelf::Favourites => {
+                    "В избранном пусто: звёздочка у значка или правый щелчок по нему"
+                }
+                Shelf::Recent => "Недавних нет: выбранные значки появятся здесь",
+                _ => "Ничего не нашлось: попробуйте другое слово или по-английски",
+            };
+            ui.label(RichText::new(text).small().color(MUTED));
             return;
         }
         ui.label(
@@ -519,23 +613,39 @@ pub(crate) fn grid(
     chosen
 }
 
-/// Всё окно выбора под полем поиска: привычки, категории, сетка.
-/// `true` — выбрали другой значок.
+/// Базовые значки, какие есть в наборе.
+fn base_icons() -> Vec<(String, bool)> {
+    BASE_ICONS
+        .iter()
+        .filter(|n| reyvec_icons::has(n))
+        .map(|n| ((*n).to_owned(), false))
+        .collect()
+}
+
+/// Всё окно выбора под полем поиска (Зн.5): пока поиск пуст — «Избранное» и базовые
+/// значки, набрали слово — все найденные. `true` — выбрали другой значок.
 pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
-    let mut chosen = habit_rows(ui, i);
-    ui.horizontal_top(|ui| {
-        shelf_list(ui, i, SHELF_WIDTH, GRID_HEIGHT);
-        let width = PICK_WIDTH - SHELF_WIDTH - 24.0;
-        if let Some(n) = grid(ui, i, width, GRID_HEIGHT, CELL) {
+    // Полки — только в библиотеке: здесь всегда все наборы.
+    i.shelf = Shelf::All;
+    let width = PICK_WIDTH - 16.0;
+    let mut chosen = None;
+    if i.query.trim().is_empty() {
+        chosen = favourite_row(ui, i);
+        ui.label(RichText::new("Базовые").small().color(TEXT_DIM));
+        if let Some(n) = grid_of(ui, i, &base_icons(), width, GRID_HEIGHT * 0.6, CELL) {
             chosen = Some(n);
         }
-    });
+    } else if let Some(n) = grid(ui, i, width, GRID_HEIGHT, CELL) {
+        chosen = Some(n);
+    }
     if ui
         .small_button("Библиотека значков…")
-        .on_hover_text("Большое окно: крупная сетка, значок в разных толщинах, слова и лицензия")
+        .on_hover_text("Панель внизу окна: категории, все наборы, предпросмотр и настройки значка")
         .clicked()
     {
         super::icon_library::ask_open(ui.ctx());
+        // Маленькое окно закрывается: дальше выбор в панели внизу.
+        ui.close();
     }
     let Some(n) = chosen else {
         return false;
@@ -572,6 +682,15 @@ mod tests {
         h.flip_favourite("sword");
         h.flip_favourite("heart");
         assert_eq!(h.favourites, ["sword"]);
+    }
+
+    /// Базовые значки окна выбора все есть в Lucide (имена не устарели).
+    #[test]
+    fn base_icons_exist() {
+        for n in BASE_ICONS {
+            assert!(reyvec_icons::has(n), "нет значка «{n}»");
+        }
+        assert_eq!(base_icons().len(), BASE_ICONS.len());
     }
 
     #[test]

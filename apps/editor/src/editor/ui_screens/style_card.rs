@@ -2858,31 +2858,23 @@ mod tests {
         bot.click_at(icon.rect.center());
         bot.settle();
         assert!(read().contains("icon: \"heart\""), "{}", read());
-        // Зн.1: снова «▾» — heart в «Недавних», категория «Игры» сужает сетку.
+        // Зн.5: снова «▾» — без поиска базовые значки, категорий нет; корона в один щелчок.
         bot.click("▾");
-        bot.find("Недавние");
-        assert!(
-            bot.all("heart")
-                .iter()
-                .any(|w| w.role == egui::Role::Button),
-            "heart в «Недавних»"
-        );
-        bot.click("Игры");
-        bot.click("Поиск значка");
-        bot.type_only("sword");
-        let icon = bot
-            .all("sword")
+        bot.find("Базовые");
+        assert!(bot.all("Игры").is_empty(), "категорий в маленьком окне нет");
+        let crown = bot
+            .all("crown")
             .into_iter()
-            .find(|w| w.role == egui::Role::Button && w.label == "sword")
-            .expect("меч в «Играх»");
-        bot.click_at(icon.rect.center());
+            .find(|w| w.role == egui::Role::Button && w.label == "crown")
+            .expect("корона среди базовых");
+        bot.click_at(crown.rect.center());
         bot.settle();
-        assert!(read().contains("icon: \"sword\""), "{}", read());
+        assert!(read().contains("icon: \"crown\""), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Зн.3: «Библиотека значков…» из окна выбора открывает большое окно; там выбрать
-    /// значок и «Вставить в блок» — он у выбранной кнопки.
+    /// Зн.3, Зн.5: «Библиотека значков…» из окна выбора открывает панель внизу; там
+    /// выбрать значок, настроить размер и цвет и «Вставить» — значок с ними у блока.
     #[test]
     fn icon_library_puts_the_icon_into_the_button() {
         let dir = std::env::temp_dir().join(format!("reyvec-icon-lib-{}", std::process::id()));
@@ -2904,7 +2896,11 @@ mod tests {
         bot.click("▾");
         bot.click("Библиотека значков…");
         bot.settle();
-        assert!(bot.ui.icon_library().open, "окно библиотеки открыто");
+        assert!(bot.ui.icon_library().open, "панель библиотеки открыта");
+        // Панель внизу окна, на всю ширину, невысокая.
+        // Окно робота 1600×2400: панель у нижнего края.
+        let search = bot.find("Поиск значка").rect;
+        assert!(search.min.y > 1900.0, "поиск у нижнего края: {search:?}");
         bot.click("Поиск значка");
         bot.type_only("корона");
         let icon = bot
@@ -2915,9 +2911,33 @@ mod tests {
         bot.click_at(icon.rect.center());
         bot.settle();
         assert_eq!(bot.ui.icon_library().chosen(), "crown");
-        bot.click("Вставить в блок");
+        bot.click("Вставить");
         bot.settle();
         assert!(read().contains("icon: \"crown\""), "{}", read());
+        // «В избранное» — значок на полке «★ Избранное».
+        bot.click("В избранное");
+        bot.settle();
+        assert!(crate::editor::icon_pick::is_favourite("crown"));
+        // Значку — с настройкой справа: размер, толщина, свой цвет.
+        bot.click("Добавить блок");
+        bot.pick("Значок");
+        bot.settle();
+        bot.click("Толщина bold");
+        {
+            let look = bot.ui.icon_library_mut().look_mut();
+            look.size = 40.0;
+            look.color = Some([255, 0, 0]);
+        }
+        bot.click("Вставить");
+        bot.settle();
+        let t = read();
+        assert!(
+            t.contains("Icon(\"crown\")")
+                && t.contains(".font(40)")
+                && t.contains(".weight(bold)")
+                && t.contains(".color(#FF0000)"),
+            "{t}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,6 +1,9 @@
-//! Библиотека значков (Зн.3): большое окно «как на сайте». Слева наборы и
-//! категории, в середине крупная сетка с ползунком размера, справа выбранный
-//! значок в нескольких толщинах, его имя, слова, категории и лицензия.
+//! Библиотека значков (Зн.3, Зн.5 — панель внизу): выезжает снизу на всю ширину окна,
+//! невысокая, чтобы над ней был виден блок, куда встанет значок. Слева «Избранное»,
+//! «Недавние» и категории на всю высоту; в середине сверху набор (Lucide, Phosphor,
+//! свои, коллекции) и поиск, под ними сетка; справа предпросмотр, настройка (размер,
+//! толщина, цвет — так значок встанет в экран) и кнопки «вставить», «скопировать имя»,
+//! «в избранное».
 //!
 //! Открывается из окна выбора значка («Библиотека значков…»), из меню «Вид» и из
 //! «Ассетов» (меню папки `ui/icons` и её файлов). «Вставить в блок» ставит значок
@@ -11,7 +14,7 @@ use std::path::{Path, PathBuf};
 use egui::{RichText, Ui, vec2};
 
 use super::icon_collection;
-use super::icon_pick::{self, IconPick};
+use super::icon_pick::{self, IconPick, Shelf};
 use super::theme::*;
 
 /// Где в памяти egui лежит просьба открыть библиотеку (кнопка в окне выбора,
@@ -31,23 +34,78 @@ pub(crate) fn take_ask(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
-/// Толщины Lucide для просмотра справа.
-const LUCIDE_WEIGHTS: [(f32, &str); 4] = [(1.0, "1"), (1.5, "1.5"), (2.0, "2"), (2.5, "2.5")];
-/// Веса Phosphor для просмотра справа (толщина → вес, `icons::image_sized`).
-const PHOSPHOR_WEIGHTS: [(f32, &str); 6] = [
-    (1.0, "thin"),
-    (1.5, "light"),
-    (2.0, "regular"),
-    (2.5, "bold"),
-    (10.0, "fill"),
-    (11.0, "duotone"),
+/// Толщины Lucide в настройке справа (имя для `.weight`, толщина линий).
+const LUCIDE_WEIGHTS: [(&str, f32); 4] = [
+    ("thin", 1.0),
+    ("light", 1.5),
+    ("regular", 2.0),
+    ("bold", 2.5),
 ];
-/// Ширина правой части.
-const INFO_WIDTH: f32 = 250.0;
-/// Ширина полок слева.
-const SHELF_WIDTH: f32 = 150.0;
+/// Веса Phosphor в настройке справа.
+const PHOSPHOR_WEIGHTS: [(&str, f32); 6] = [
+    ("thin", 1.0),
+    ("light", 1.5),
+    ("regular", 2.0),
+    ("bold", 2.5),
+    ("fill", 10.0),
+    ("duotone", 11.0),
+];
+/// Ширина правой части: предпросмотр и настройки.
+const INFO_WIDTH: f32 = 270.0;
+/// Ширина категорий слева.
+const SHELF_WIDTH: f32 = 160.0;
+/// Высота панели при открытии: невысокая, чтобы над ней был виден блок, куда встанет
+/// значок (Зн.5). Тянется за верхний край.
+const PANEL_HEIGHT: f32 = 250.0;
+/// Самая низкая панель.
+const PANEL_MIN: f32 = 190.0;
 
-/// Окно библиотеки.
+/// Как значок встанет в экран (настройка справа, Зн.5): размер `.font`, толщина
+/// `.weight` и цвет `.color` (`None` — как у темы, не трогать).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct IconLook {
+    pub(crate) size: f32,
+    /// Имя веса из [`reyvec_ui::model::WEIGHTS`].
+    pub(crate) weight: &'static str,
+    pub(crate) color: Option<[u8; 3]>,
+}
+
+impl Default for IconLook {
+    fn default() -> Self {
+        Self {
+            size: 24.0,
+            weight: "regular",
+            color: None,
+        }
+    }
+}
+
+impl IconLook {
+    /// Толщина линий для предпросмотра.
+    fn stroke(&self) -> f32 {
+        reyvec_ui::model::WEIGHTS
+            .iter()
+            .find(|(n, _)| *n == self.weight)
+            .map_or(2.0, |(_, w)| *w)
+    }
+
+    /// Цвет предпросмотра.
+    fn tint(&self) -> egui::Color32 {
+        self.color
+            .map_or(TEXT, |[r, g, b]| egui::Color32::from_rgb(r, g, b))
+    }
+}
+
+/// Набор в выпадающем списке сверху.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Set {
+    Lucide,
+    Phosphor,
+    Own,
+    Kol(usize),
+}
+
+/// Библиотека значков: панель внизу окна редактора.
 pub(crate) struct IconLibrary {
     pub(crate) open: bool,
     pick: IconPick,
@@ -59,6 +117,8 @@ pub(crate) struct IconLibrary {
     coll: String,
     /// Что вышло с последним действием (строка под кнопками).
     note: Option<(bool, String)>,
+    /// Как значок встанет в экран.
+    look: IconLook,
 }
 
 impl Default for IconLibrary {
@@ -66,10 +126,11 @@ impl Default for IconLibrary {
         Self {
             open: false,
             pick: IconPick::new("heart", None),
-            cell: 48.0,
+            cell: 40.0,
             dir: None,
             coll: icon_collection::DEFAULT.to_owned(),
             note: None,
+            look: IconLook::default(),
         }
     }
 }
@@ -77,8 +138,8 @@ impl Default for IconLibrary {
 /// Что попросили в окне.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LibraryAct {
-    /// Поставить значок выбранному блоку «Интерфейса».
-    Insert(String),
+    /// Поставить значок выбранному блоку «Интерфейса» с настройками справа.
+    Insert(String, IconLook),
 }
 
 impl IconLibrary {
@@ -130,7 +191,7 @@ impl IconLibrary {
         let errors: Vec<String> = got.into_iter().filter_map(Result::err).collect();
         if let Some(first) = names.first() {
             self.pick.name = first.clone();
-            self.pick.shelf = icon_pick::Shelf::Own;
+            self.pick.shelf = Shelf::Own;
         }
         let ok = errors.is_empty();
         let mut text = format!("В ui/icons добавлено значков: {}", names.len());
@@ -147,85 +208,152 @@ impl IconLibrary {
         self.pick.name()
     }
 
-    /// Кадр окна (если открыто).
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<LibraryAct> {
-        if !self.open {
-            return None;
-        }
-        let mut open = true;
+    /// Настройки значка справа (для тестов).
+    #[cfg(test)]
+    pub(crate) fn look_mut(&mut self) -> &mut IconLook {
+        &mut self.look
+    }
+
+    /// Панель внизу окна (Зн.5): выезжает снизу вверх, на всю ширину. Рисовать до
+    /// середины окна, чтобы холст ужался над ней.
+    pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<LibraryAct> {
+        let max = (ui.ctx().content_rect().height() * 0.7).max(PANEL_MIN + 10.0);
+        let mut open = self.open;
         let mut act = None;
-        egui::Window::new("Библиотека значков")
-            .open(&mut open)
-            .default_size(vec2(920.0, 600.0))
-            .min_size(vec2(640.0, 400.0))
+        egui::Panel::bottom("icon-library")
             .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| act = self.body(ui));
+            .drag_to_open(false)
+            .default_size(PANEL_HEIGHT)
+            .size_range(PANEL_MIN..=max)
+            .frame(
+                egui::Frame::NONE
+                    .fill(PANEL)
+                    .inner_margin(PAD_CARD)
+                    .stroke(egui::Stroke::new(LINE, BORDER_STRONG)),
+            )
+            .show_collapsible(ui, &mut open, |ui| act = self.body(ui));
         self.open = open;
         act
     }
 
+    /// Набор сейчас.
+    fn set(&self) -> Set {
+        match self.pick.shelf {
+            Shelf::Own => Set::Own,
+            Shelf::Kol(k) => Set::Kol(k),
+            _ if self.pick.phosphor() => Set::Phosphor,
+            _ => Set::Lucide,
+        }
+    }
+
+    fn set_name(&self, set: Set) -> String {
+        match set {
+            Set::Lucide => "Lucide".to_owned(),
+            Set::Phosphor => "Phosphor".to_owned(),
+            Set::Own => "Свои (ui/icons)".to_owned(),
+            Set::Kol(k) => self.pick.kol.get(k).map_or("Коллекция".to_owned(), |c| {
+                format!("Коллекция «{}»", c.name)
+            }),
+        }
+    }
+
+    /// Выбрать набор в списке сверху.
+    fn choose_set(&mut self, set: Set) {
+        let ph = reyvec_icons::phosphor::PREFIX;
+        match set {
+            Set::Lucide | Set::Phosphor => {
+                self.pick.prefer_ph = set == Set::Phosphor;
+                if !matches!(self.pick.shelf, Shelf::Category(_)) {
+                    self.pick.shelf = Shelf::All;
+                }
+                if set == Set::Lucide {
+                    let q = self.pick.query.trim().to_owned();
+                    if let Some(rest) = q.strip_prefix(ph) {
+                        self.pick.query = rest.to_owned();
+                    }
+                    if self.pick.name.starts_with(ph) {
+                        self.pick.name = "heart".to_owned();
+                    }
+                }
+            }
+            Set::Own => self.pick.shelf = Shelf::Own,
+            Set::Kol(k) => self.pick.shelf = Shelf::Kol(k),
+        }
+    }
+
     fn body(&mut self, ui: &mut Ui) -> Option<LibraryAct> {
         let mut act = None;
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 330.0).max(200.0);
-            icon_pick::search_field_wide(ui, &mut self.pick, false, width);
-            ui.separator();
-            let ph = self.pick.phosphor();
-            if ui
-                .selectable_label(!ph, "Lucide")
-                .on_hover_text("Стандарт движка и редактора: линии, толщина меняется")
-                .clicked()
-            {
-                self.pick.prefer_ph = false;
-                let q = self.pick.query.trim().to_owned();
-                if let Some(rest) = q.strip_prefix(reyvec_icons::phosphor::PREFIX) {
-                    self.pick.query = rest.to_owned();
-                }
-                if self.pick.name.starts_with(reyvec_icons::phosphor::PREFIX) {
-                    self.pick.name = "heart".to_owned();
-                }
-            }
-            if ui
-                .selectable_label(ph, "Phosphor")
-                .on_hover_text("Второй набор для игр: шесть весов, залитые и двухцветные")
-                .clicked()
-            {
-                self.pick.prefer_ph = true;
-            }
-            ui.separator();
-            ui.label(RichText::new("Размер").small().color(TEXT_DIM));
-            ui.add(egui::Slider::new(&mut self.cell, 32.0..=96.0).show_value(false));
-        });
-        ui.add_space(GAP_S);
-        if let Some(n) = icon_pick::habit_rows(ui, &self.pick) {
-            self.pick.name = n;
-        }
-        ui.label(
-            RichText::new(
-                "Свои SVG: перетащите файлы в окно редактора, пока библиотека открыта, — они лягут в ui/icons проекта",
-            )
-            .small()
-            .color(MUTED),
-        );
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
+            // Слева категории на всю высоту.
             icon_pick::shelf_list(ui, &mut self.pick, SHELF_WIDTH, height);
             ui.separator();
-            let width = (ui.available_width() - INFO_WIDTH - 16.0).max(160.0);
-            if let Some(n) = icon_pick::grid(ui, &self.pick, width, height, self.cell) {
-                self.pick.name = n;
-            }
+            // В середине: строка набора и поиска, под ней значки.
+            let width = (ui.available_width() - INFO_WIDTH - 16.0).max(200.0);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    let now = self.set();
+                    let mut sets = vec![Set::Lucide, Set::Phosphor];
+                    if !self.pick.own.is_empty() {
+                        sets.push(Set::Own);
+                    }
+                    sets.extend((0..self.pick.kol.len()).map(Set::Kol));
+                    let mut picked = None;
+                    let r = egui::ComboBox::from_id_salt("icon-library-set")
+                        .selected_text(self.set_name(now))
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for s in sets {
+                                if ui.selectable_label(s == now, self.set_name(s)).clicked() {
+                                    picked = Some(s);
+                                }
+                            }
+                        });
+                    r.response
+                        .on_hover_text("Набор значков: Lucide — стандарт движка, Phosphor — шесть весов, свои и коллекции");
+                    if let Some(s) = picked {
+                        self.choose_set(s);
+                    }
+                    let field = (ui.available_width() - 150.0).max(120.0);
+                    icon_pick::search_field_wide(ui, &mut self.pick, false, field);
+                    ui.add(
+                        egui::Slider::new(&mut self.cell, 28.0..=80.0)
+                            .show_value(false)
+                            .text(""),
+                    )
+                    .on_hover_text("Размер клеток");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if super::icons::button(ui, "x", 18.0, "Закрыть библиотеку", "", true)
+                            .clicked()
+                        {
+                            self.open = false;
+                        }
+                    });
+                });
+                ui.add_space(GAP_S);
+                let rest = ui.available_height();
+                if let Some(n) = icon_pick::grid(ui, &self.pick, width, rest, self.cell) {
+                    self.pick.name = n;
+                }
+            });
             ui.separator();
+            // Справа предпросмотр, настройка и кнопки.
             ui.vertical(|ui| {
                 ui.set_width(INFO_WIDTH);
-                act = self.info(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("icon-library-info")
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        ui.set_width(INFO_WIDTH - 12.0);
+                        act = self.info(ui);
+                    });
             });
         });
         act
     }
 
-    /// Правая часть: выбранный значок.
+    /// Правая часть: выбранный значок крупно с настройками, три кнопки, сведения.
     fn info(&mut self, ui: &mut Ui) -> Option<LibraryAct> {
         let name = self.pick.name.clone();
         let mut act = None;
@@ -236,47 +364,147 @@ impl IconLibrary {
         });
         let bare = reyvec_icons::phosphor::bare(&name);
         let shelf = reyvec_files::engine_root();
-        // Крупно.
-        let big = 96.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(INFO_WIDTH, big + 16.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, RADIUS_S, CARD);
-        let img = if let Some(f) = &file {
-            super::ui_screens::quick_thumb(ui.ctx(), f)
-                .map(|t| egui::Image::new(&t).fit_to_exact_size(vec2(big, big)))
-        } else {
-            super::icons::image_sized(ui.ctx(), &name, big, 2.0, TEXT)
-        };
-        if let Some(img) = img {
-            img.paint_at(
-                ui,
-                egui::Rect::from_center_size(rect.center(), vec2(big, big)),
+        // Предпросмотр: каким значок будет в экране (размер — до клетки).
+        ui.horizontal_top(|ui| {
+            let side = 84.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
+            ui.painter().rect_filled(rect, RADIUS_S, CARD);
+            let show = self.look.size.clamp(8.0, side - 8.0);
+            let img = if let Some(f) = &file {
+                super::ui_screens::quick_thumb(ui.ctx(), f)
+                    .map(|t| egui::Image::new(&t).fit_to_exact_size(vec2(show, show)))
+            } else {
+                super::icons::image_sized(
+                    ui.ctx(),
+                    &name,
+                    show,
+                    self.look.stroke(),
+                    self.look.tint(),
+                )
+            };
+            if let Some(img) = img {
+                img.paint_at(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), vec2(show, show)),
+                );
+            }
+            ui.vertical(|ui| {
+                let r = ui.label(RichText::new(name.as_str()).size(FONT_TITLE).color(TEXT));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Имя значка"));
+                ui.horizontal(|ui| {
+                    if super::icons::button(
+                        ui,
+                        "square-plus",
+                        22.0,
+                        "Вставить",
+                        "Выбранному во «Интерфейсе» значку (с настройками ниже) или кнопке",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        match self.pick.take(name.clone()) {
+                            Ok(n) => {
+                                icon_pick::remember(&n);
+                                self.pick.name = n.clone();
+                                act = Some(LibraryAct::Insert(n, self.look.clone()));
+                            }
+                            Err(e) => self.note = Some((false, e)),
+                        }
+                    }
+                    if super::icons::button(
+                        ui,
+                        "copy",
+                        22.0,
+                        "Скопировать имя",
+                        "Имя в кавычках — вставить в текст экрана",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        ui.ctx().copy_text(format!("\"{name}\""));
+                        self.note = Some((true, format!("Скопировано: \"{name}\"")));
+                    }
+                    let fav = icon_pick::is_favourite(&name);
+                    let (label, hint) = if fav {
+                        ("Убрать из избранного", "Сейчас в «Избранном»")
+                    } else {
+                        (
+                            "В избранное",
+                            "Строка «Избранное» в окне выбора и полка слева",
+                        )
+                    };
+                    let r = super::icons::button(ui, "star", 22.0, label, hint, true);
+                    if fav {
+                        ui.painter().rect_stroke(
+                            r.rect.shrink(1.0),
+                            RADIUS_S,
+                            egui::Stroke::new(LINE, ACCENT),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if r.clicked() {
+                        icon_pick::flip_favourite(&name);
+                    }
+                });
+            });
+        });
+        ui.add_space(GAP_M);
+        // Настройка: как значок встанет в экран.
+        ui.label(RichText::new("Как встанет в экран").small().color(TEXT_DIM));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Размер").small());
+            let r = ui.add(
+                egui::DragValue::new(&mut self.look.size)
+                    .range(8.0..=256.0)
+                    .speed(0.5)
+                    .max_decimals(0),
             );
-        }
-        let r = ui.label(RichText::new(name.as_str()).size(FONT_TITLE).color(TEXT));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Имя значка"));
-        // Толщины.
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Размер значка"));
+            r.on_hover_text(".font — сторона значка в пикселях экрана");
+        });
         if !own {
-            ui.label(RichText::new("Толщина (.weight)").small().color(TEXT_DIM));
-            let weights: &[(f32, &str)] = if bare.is_some() {
+            let weights: &[(&str, f32)] = if bare.is_some() {
                 &PHOSPHOR_WEIGHTS
             } else {
                 &LUCIDE_WEIGHTS
             };
+            if !weights.iter().any(|(n, _)| *n == self.look.weight) {
+                self.look.weight = "regular";
+            }
             ui.horizontal_wrapped(|ui| {
-                for (w, label) in weights {
-                    ui.vertical(|ui| {
-                        if let Some(img) =
-                            super::icons::image_sized(ui.ctx(), &name, 32.0, *w, TEXT)
-                        {
-                            ui.add(img);
-                        }
-                        ui.label(RichText::new(*label).small().color(MUTED));
-                    });
+                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                for (w, stroke) in weights {
+                    let on = self.look.weight == *w;
+                    let Some(img) = super::icons::image_sized(ui.ctx(), &name, 22.0, *stroke, TEXT)
+                    else {
+                        continue;
+                    };
+                    let r = ui
+                        .add(egui::Button::image(img).selected(on).frame(on))
+                        .on_hover_text(format!(".weight({w})"));
+                    let label = format!("Толщина {w}");
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                    if r.clicked() {
+                        self.look.weight = w;
+                    }
                 }
             });
         }
-        ui.add_space(GAP_S);
-        // Слова и категории.
+        ui.horizontal(|ui| {
+            let mut mine = self.look.color.is_some();
+            if ui
+                .checkbox(&mut mine, "Свой цвет")
+                .on_hover_text("Без галочки цвет берётся из стиля и темы")
+                .changed()
+            {
+                self.look.color = mine.then_some([255, 255, 255]);
+            }
+            if let Some(c) = &mut self.look.color {
+                ui.color_edit_button_srgb(c);
+            }
+        });
+        ui.add_space(GAP_M);
+        // Сведения.
         let words: Vec<String> = match bare {
             Some(b) => reyvec_icons::phosphor::words(shelf, b),
             None if own => Vec::new(),
@@ -293,19 +521,14 @@ impl IconLibrary {
             })
             .map(|c| c.name)
             .collect();
+        let small = |ui: &mut Ui, text: String, color| {
+            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+        };
         if !cats.is_empty() {
-            ui.label(
-                RichText::new(format!("Категории: {}", cats.join(", ")))
-                    .small()
-                    .color(TEXT_DIM),
-            );
+            small(ui, format!("Категории: {}", cats.join(", ")), TEXT_DIM);
         }
         if !words.is_empty() {
-            ui.label(
-                RichText::new(format!("Слова: {}", words.join(", ")))
-                    .small()
-                    .color(MUTED),
-            );
+            small(ui, format!("Слова: {}", words.join(", ")), MUTED);
         }
         let licence = if let Some(k) = &kol {
             format!(
@@ -322,45 +545,15 @@ impl IconLibrary {
         } else {
             format!("Lucide {} — лицензия ISC", reyvec_icons::LUCIDE_VERSION)
         };
-        ui.label(RichText::new(licence).small().color(MUTED));
+        small(ui, licence, MUTED);
         if let Some(f) = &file
             && std::fs::read_to_string(f).is_ok_and(|t| icon_collection::is_multicolour(&t))
         {
-            ui.label(
-                RichText::new(
-                    "Многоцветный: цвет текста (.color) перекрасит его целиком. Оставьте .color белым, чтобы были видны свои цвета",
-                )
-                .small()
-                .color(WARN),
+            small(
+                ui,
+                "Многоцветный: цвет (.color) перекрасит его целиком. Без «Свой цвет» и с белым в стиле видны свои цвета".to_owned(),
+                WARN,
             );
-        }
-        ui.add_space(GAP_M);
-        // Кнопки.
-        if ui
-            .button("Вставить в блок")
-            .on_hover_text("Выбранному во «Интерфейсе» значку или кнопке")
-            .clicked()
-        {
-            match self.pick.take(name.clone()) {
-                Ok(n) => {
-                    icon_pick::remember(&n);
-                    self.pick.name = n.clone();
-                    act = Some(LibraryAct::Insert(n));
-                }
-                Err(e) => self.note = Some((false, e)),
-            }
-        }
-        if ui.button("Скопировать имя").clicked() {
-            ui.ctx().copy_text(format!("\"{name}\""));
-        }
-        let fav = icon_pick::is_favourite(&name);
-        let text = if fav {
-            "Убрать из избранного"
-        } else {
-            "В избранное"
-        };
-        if ui.button(text).clicked() {
-            icon_pick::flip_favourite(&name);
         }
         // Свой значок проекта — в коллекцию, чтобы брать в другие проекты.
         if let (Some(f), None) = (&file, &kol) {
@@ -385,13 +578,14 @@ impl IconLibrary {
                 }
             });
         }
-        if let Some((ok, text)) = &self.note {
-            ui.label(
-                RichText::new(text.as_str())
-                    .small()
-                    .color(if *ok { GOOD } else { WARN }),
-            );
+        if let Some((ok, text)) = self.note.clone() {
+            small(ui, text, if ok { GOOD } else { WARN });
         }
+        small(
+            ui,
+            "Свои SVG: перетащите файлы в окно редактора, пока библиотека открыта, — они лягут в ui/icons проекта".to_owned(),
+            MUTED,
+        );
         act
     }
 }
