@@ -759,17 +759,19 @@ impl EditorUi {
         self.projects_dialog(ctx, info);
         self.backups_dialog(ctx, info);
         self.open_dialog(ctx, info);
-        self.icon_library_window(ctx);
     }
 
-    /// Библиотека значков (Зн.3): открыть по просьбе, нарисовать, вставить значок.
-    fn icon_library_window(&mut self, ctx: &egui::Context) {
-        if super::icon_library::take_ask(ctx) {
+    /// Библиотека значков (Зн.3, Зн.5): открыть по просьбе, нарисовать панелью внизу
+    /// окна (до середины, чтобы холст ужался над ней), вставить значок.
+    fn icon_library_panel(&mut self, ui: &mut Ui) {
+        if super::icon_library::take_ask(ui.ctx()) {
             let project = self.explorer.project().map(Path::to_path_buf);
             self.icon_library.open_for(project.as_deref());
         }
-        if let Some(super::icon_library::LibraryAct::Insert(name)) = self.icon_library.show(ctx) {
-            let line = match self.screens.put_icon(&name) {
+        if let Some(super::icon_library::LibraryAct::Insert(name, look)) =
+            self.icon_library.show(ui)
+        {
+            let line = match self.screens.put_icon(&name, Some(&look)) {
                 Ok(what) => (GOOD, format!("Значок «{name}» поставлен: {what}")),
                 Err(e) => (WARN, e),
             };
@@ -781,6 +783,12 @@ impl EditorUi {
     #[cfg(test)]
     pub(crate) fn icon_library(&self) -> &super::icon_library::IconLibrary {
         &self.icon_library
+    }
+
+    /// Библиотека значков (для тестов).
+    #[cfg(test)]
+    pub(crate) fn icon_library_mut(&mut self) -> &mut super::icon_library::IconLibrary {
+        &mut self.icon_library
     }
 
     /// Во вкладке случилась ошибка: уйти из неё на соседнюю и показать плашку.
@@ -1171,6 +1179,7 @@ impl EditorUi {
                     .inner_margin(Margin::symmetric(GAP_XL as i8, 0)),
             )
             .show(ui, |ui| status_bar(ui, info, &self.status));
+        self.icon_library_panel(ui);
         // «Играть» из «Ассетов» и «Форм» — игру видно только в «Мире».
         if (self.in_shapes() || self.files_mode())
             && self
@@ -1255,7 +1264,6 @@ impl EditorUi {
         self.projects_dialog(&ctx, info);
         self.backups_dialog(&ctx, info);
         self.open_dialog(&ctx, info);
-        self.icon_library_window(&ctx);
     }
 
     /// В открытом скрипте несохранённые правки.

@@ -393,13 +393,21 @@ enum Job {
     Render(PathBuf, PathBuf),
 }
 
+/// Сколько миниатюр держать в видеокарте (у каждой две картинки). Папка с тысячами
+/// рисунков (значки Phosphor) без предела копила картинки до потолка видеокарты (3840
+/// текстур), и редактор падал. Сверх предела выбрасываются давно не показанные.
+const MAX_KEPT: usize = 600;
+
 /// Миниатюры проводника: просит поток снять или прочитать, отдаёт готовые текстуры.
 pub(crate) struct Thumbs {
     project: Option<PathBuf>,
     jobs: Sender<Job>,
     done: Receiver<(PathBuf, Option<Picture>)>,
-    /// Готовые текстуры: целая (панель сведений) и вдвое меньше (плитки).
-    textures: HashMap<PathBuf, (egui::TextureHandle, egui::TextureHandle)>,
+    /// Готовые текстуры: целая (панель сведений) и вдвое меньше (плитки), и кадр, когда
+    /// миниатюру последний раз показывали.
+    textures: HashMap<PathBuf, (egui::TextureHandle, egui::TextureHandle, u64)>,
+    /// Номер кадра проводника (растёт в [`Thumbs::poll`]).
+    tick: u64,
     /// Уже попросили у потока.
     asked: HashSet<PathBuf>,
     /// Когда последний раз смотрели, не сохранили ли файл.
@@ -449,6 +457,7 @@ impl Thumbs {
             jobs,
             done,
             textures: HashMap::new(),
+            tick: 0,
             asked: HashSet::new(),
             checked: HashMap::new(),
         }
@@ -456,6 +465,10 @@ impl Thumbs {
 
     /// Забрать готовые картинки из потока.
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+        self.tick += 1;
+        if self.textures.len() > MAX_KEPT {
+            self.forget_oldest();
+        }
         while let Ok((file, pic)) = self.done.try_recv() {
             self.asked.remove(&file);
             if let Some(pic) = pic {
@@ -467,7 +480,7 @@ impl Thumbs {
                 };
                 let full = load(&pic, "целая");
                 let small = load(&half(&pic), "малая");
-                self.textures.insert(file, (full, small));
+                self.textures.insert(file, (full, small, self.tick));
                 ctx.request_repaint();
             }
         }
@@ -477,10 +490,11 @@ impl Thumbs {
     /// `big`: целая картинка для крупного показа, иначе уменьшенная для плиток.
     pub(crate) fn get(&mut self, file: &Path, now: f64, big: bool) -> Option<egui::TextureId> {
         let project = self.project.as_ref()?;
-        let have = self
-            .textures
-            .get(file)
-            .map(|(full, small)| if big { full.id() } else { small.id() });
+        let tick = self.tick;
+        let have = self.textures.get_mut(file).map(|(full, small, seen)| {
+            *seen = tick;
+            if big { full.id() } else { small.id() }
+        });
         let due = self.checked.get(file).is_none_or(|t| now - t > CHECK_S);
         if due && !self.asked.contains(file) {
             self.checked.insert(file.to_path_buf(), now);
@@ -513,6 +527,29 @@ impl Thumbs {
             let _ = std::fs::remove_file(thumb);
         }
         self.checked.remove(file);
+    }
+
+    /// Выбрасывает четверть миниатюр, которые дольше всех не показывали (кроме видимых
+    /// в последних кадрах). Их картинки остаются на диске и читаются снова, если папку
+    /// откроют опять.
+    fn forget_oldest(&mut self) {
+        let mut old: Vec<(PathBuf, u64)> = self
+            .textures
+            .iter()
+            .filter(|(_, (_, _, seen))| seen + 2 < self.tick)
+            .map(|(f, (_, _, seen))| (f.clone(), *seen))
+            .collect();
+        old.sort_by_key(|(_, seen)| *seen);
+        for (f, _) in old.into_iter().take(MAX_KEPT / 4) {
+            self.textures.remove(&f);
+            self.checked.remove(&f);
+        }
+    }
+
+    /// Сколько миниатюр сейчас в видеокарте (для теста предела).
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        self.textures.len()
     }
 
     /// Файл переименовали или перенесли: старую картинку забыть.
@@ -568,6 +605,34 @@ mod tests {
         assert_eq!(small.size, 2);
         assert_eq!(&small.rgba[..4], &[200, 0, 0, 64]);
         assert_eq!(small.rgba[4 * 3 + 3], 0);
+    }
+
+    /// Листание папки с тысячами рисунков не копит миниатюры сверх предела: давно не
+    /// показанные выбрасываются, видимые остаются (раньше редактор падал на 3840 текстурах).
+    #[test]
+    fn thumbnails_stay_under_the_limit() {
+        let ctx = egui::Context::default();
+        let mut thumbs = Thumbs::new(None);
+        let tex = |i: usize| {
+            let img = egui::ColorImage::filled([2, 2], egui::Color32::WHITE);
+            ctx.load_texture(format!("t{i}"), img, egui::TextureOptions::LINEAR)
+        };
+        for i in 0..3000 {
+            if i % 100 == 0 {
+                thumbs.poll(&ctx);
+                assert!(
+                    thumbs.kept() <= MAX_KEPT + 100,
+                    "миниатюр {}",
+                    thumbs.kept()
+                );
+            }
+            let file = PathBuf::from(format!("ph/{i}.svg"));
+            thumbs.textures.insert(file, (tex(i), tex(i), thumbs.tick));
+        }
+        thumbs.poll(&ctx);
+        // Последние показанные на месте.
+        assert!(thumbs.textures.contains_key(Path::new("ph/2999.svg")));
+        assert!(!thumbs.textures.contains_key(Path::new("ph/0.svg")));
     }
 
     /// Старая миниатюра другого размера считается несвежей и снимается заново.

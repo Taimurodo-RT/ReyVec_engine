@@ -264,7 +264,11 @@ impl UiScreens {
 
     /// Библиотека значков (Зн.3): поставить значок `name` выбранному блоку — значку
     /// `Icon` или кнопке. Ответ — словами, кому поставили; ошибка — почему нет.
-    pub(crate) fn put_icon(&mut self, name: &str) -> Result<String, String> {
+    pub(crate) fn put_icon(
+        &mut self,
+        name: &str,
+        look: Option<&crate::editor::icon_library::IconLook>,
+    ) -> Result<String, String> {
         let open = self
             .open
             .as_ref()
@@ -279,9 +283,25 @@ impl UiScreens {
             .and_then(|p| screen.element(p))
             .ok_or("Во «Интерфейсе» не выбран блок: выберите значок или кнопку")?;
         let quoted = reyvec_ui::edit::quote(name);
-        let (edit, what) = match el.type_name.as_str() {
-            "Icon" => (Edit::First(quoted), "значку"),
-            "Button" => (Edit::Arg("icon", Some(quoted)), "кнопке"),
+        let (edits, what) = match el.type_name.as_str() {
+            // Значку — и настройки из библиотеки (Зн.5): размер, толщина, цвет.
+            "Icon" => {
+                let mut edits = vec![Edit::First(quoted)];
+                if let Some(l) = look {
+                    edits.push(Edit::Set("font", reyvec_ui::edit::number(l.size.round())));
+                    let file = name.starts_with(crate::editor::icon_collection::PREFIX)
+                        || screen_icon_file(Some(open.dir.as_path()), name);
+                    if !file {
+                        edits.push(Edit::Set("weight", l.weight.to_owned()));
+                    }
+                    if let Some([r, g, b]) = l.color {
+                        edits.push(Edit::Set("color", format!("#{r:02X}{g:02X}{b:02X}")));
+                    }
+                }
+                (edits, "значку")
+            }
+            // У кнопки размер и цвет общие с надписью: только значок.
+            "Button" => (vec![Edit::Arg("icon", Some(quoted))], "кнопке"),
             other => {
                 return Err(format!(
                     "Выбран блок {other}: значок ставится только значку (Icon) или кнопке"
@@ -289,7 +309,7 @@ impl UiScreens {
             }
         };
         let pos = el.pos;
-        self.apply(&edit, pos);
+        self.apply_many(&edits, pos);
         Ok(what.to_owned())
     }
 
@@ -517,4 +537,10 @@ impl UiScreens {
             self.run(vec![Op::Duplicate(path)]);
         }
     }
+}
+
+/// Свой значок экрана — картинка `ui/icons/<имя>.svg`: толщина у него не меняется.
+fn screen_icon_file(ui_dir: Option<&std::path::Path>, name: &str) -> bool {
+    reyvec_icons::phosphor::bare(name).is_none()
+        && ui_dir.is_some_and(|d| d.join(format!("icons/{name}.svg")).is_file())
 }
