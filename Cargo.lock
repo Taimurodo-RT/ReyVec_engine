@@ -4132,6 +4132,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-shape-doc"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "reyvec-sdf",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "reyvec-space"
 version = "0.1.0"
 dependencies = [
