@@ -646,6 +646,9 @@ pub struct UiScreen {
     fx_live: std::cell::Cell<bool>,
     /// Видны буквы со своим шейдером (ТК.7б): раскладка та же, но кадр нужен каждый раз.
     gpu_live: std::cell::Cell<bool>,
+    /// Во сколько раз подробнее собирать картинки SVG и значки, чем их размер в пикселях
+    /// окна (`set_detail`): редактор увеличивает экран лупой после раскладки.
+    detail: f32,
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
@@ -1167,7 +1170,7 @@ impl UiScreen {
         out: &mut UiDraw,
     ) {
         use reyvec_text::markup::AtomKind;
-        let px = |v: f32| v.round().clamp(1.0, 4096.0) as u32;
+        let px = |v: f32| (v * self.detail).round().clamp(1.0, 4096.0) as u32;
         let (pw, ph) = (px(rect[2] - rect[0]), px(rect[3] - rect[1]));
         let raster = |id: image::ImageId, v: &image::UiVector| {
             self.rasters
@@ -1225,6 +1228,20 @@ impl UiScreen {
 
     /// Текст попросил вставку, которой нет: дочитать в начале следующего кадра (один
     /// раз — чего нет на диске, то и дальше пропускается).
+    /// Картинки SVG и значки собираются в `k` раз подробнее своего места в окне (от 1 до
+    /// 8): редактор, увеличивая экран лупой, просит чёткие, а не растянутые. Игре не нужно.
+    pub fn set_detail(&mut self, k: f32) {
+        let k = if k.is_finite() {
+            k.clamp(1.0, 8.0)
+        } else {
+            1.0
+        };
+        if k != self.detail {
+            self.detail = k;
+            self.fresh = false;
+        }
+    }
+
     fn want_atom(&self, kind: &reyvec_text::markup::AtomKind) {
         let mut wanted = self.atoms_wanted.borrow_mut();
         if !self.atoms_seen.contains(kind) && !wanted.contains(kind) {
@@ -1523,6 +1540,7 @@ impl UiScreen {
             text_time: 0.0,
             fx_live: std::cell::Cell::new(false),
             gpu_live: std::cell::Cell::new(false),
+            detail: 1.0,
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
             icons: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3864,7 +3882,9 @@ impl UiScreen {
                 Some(i) => &i.vector,
                 None => self.vectors.get(&use_.id)?,
             };
-            let px = |v: f32| (v * scale).round().clamp(1.0, 4096.0) as u32;
+            // Рамку из девяти частей режут по пикселям картинки: её не подробнее.
+            let detail = if use_.slice > 0.0 { 1.0 } else { self.detail };
+            let px = |v: f32| (v * scale * detail).round().clamp(1.0, 4096.0) as u32;
             let key = (use_.id, px(w), px(h));
             let mut rasters = self.rasters.borrow_mut();
             Some(
@@ -4129,8 +4149,10 @@ impl UiScreen {
                         if k <= 0.0 && (layer.grow > 0.0 || layer.soft > 0.0) {
                             continue;
                         }
+                        // Обводка и свечение — внутри запаса картинки буквы: в атласе
+                        // буквы стоят вплотную, и место за запасом — уже соседняя буква
+                        // (её поле давало зазубрины обводки и полосы свечения).
                         let (grow, soft) = layer.in_atlas(k);
-                        let e = grow + soft;
                         let [mut dx, mut dy] = layer.offset;
                         // Эффект по буквам (ТК.7): разложенная буква сдвигается,
                         // растёт или меняет цвет; обводка и тень идут за ней.
@@ -4189,10 +4211,10 @@ impl UiScreen {
                             turn: NO_TURN,
                             clip,
                             rect: [
-                                (left + l - e * k - gx + dx) * scale,
-                                (top - t - e * k - gy + dy) * scale,
-                                (left + r + e * k + gx + dx) * scale,
-                                (top - b + e * k + gy + dy) * scale,
+                                (left + l - gx + dx) * scale,
+                                (top - t - gy + dy) * scale,
+                                (left + r + gx + dx) * scale,
+                                (top - b + gy + dy) * scale,
                             ],
                             // Свой цвет куска из разметки — только у самих букв; у
                             // обводки и тени своя краска, прозрачность — общая.
@@ -4204,7 +4226,7 @@ impl UiScreen {
                                 c
                             },
                             kind: QuadKind::Glyph {
-                                uv: [u0 - e, v0 - e, u1 + e, v1 + e],
+                                uv: [u0, v0, u1, v1],
                                 grow,
                                 soft,
                                 skew: [g.skew, (top - g.baseline + dy) * scale],
@@ -5641,6 +5663,58 @@ mod tests {
         assert!(!plain.advance(0.2));
     }
 
+    /// Значок под лупой редактора (Роман, 2026-12-13): `set_detail(4)` собирает его в 4
+    /// раза подробнее, место в окне то же.
+    #[test]
+    fn icons_are_rastered_finer_under_the_lens() {
+        let mut ui = UiScreen::parse(r#"screen S { Icon("settings").size(32, 32) }"#).unwrap();
+        let size = |ui: &mut UiScreen| {
+            let d = ui.draw([1920.0, 1080.0]);
+            let rect = d
+                .quads
+                .iter()
+                .find(|q| matches!(q.kind, QuadKind::Image { .. }))
+                .unwrap()
+                .rect;
+            (d.images[0].size, rect)
+        };
+        let (plain, rect) = size(&mut ui);
+        ui.set_detail(4.0);
+        let (fine, rect4) = size(&mut ui);
+        assert_eq!(rect, rect4, "место то же");
+        assert_eq!([fine[0], fine[1]], [plain[0] * 4, plain[1] * 4]);
+        ui.set_detail(100.0);
+        assert_eq!(size(&mut ui).0[0], plain[0] * 8, "не больше 8 раз");
+    }
+
+    /// Обводка и свечение букв берут поле только из картинки своей буквы: в атласе буквы
+    /// стоят вплотную, и место за картинкой — соседняя буква (зазубрины обводки и полосы
+    /// свечения на ПК Романа, 2026-12-13).
+    #[test]
+    fn letter_glow_stays_inside_its_atlas_picture() {
+        let src = r#"screen S { Text("Текст").size(120).text_glow(#FFAA00, 30).text_outline(#FF0000, 12) }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let d = ui.draw([1920.0, 1080.0]).clone();
+        let glyphs: Vec<(f32, [f32; 4], [f32; 4])> = d
+            .quads
+            .iter()
+            .filter_map(|q| match q.kind {
+                QuadKind::Glyph { uv, soft, grow, .. } => Some((soft + grow, uv, q.rect)),
+                _ => None,
+            })
+            .collect();
+        let letters: Vec<_> = glyphs.iter().filter(|g| g.0 == 0.0).collect();
+        let fx: Vec<_> = glyphs.iter().filter(|g| g.0 > 0.0).collect();
+        assert_eq!(letters.len(), 5);
+        assert_eq!(fx.len(), 10, "свечение и обводка у каждой буквы");
+        for (i, f) in fx.iter().enumerate() {
+            let own = letters[i % 5];
+            assert_eq!(f.1, own.1, "место в атласе — как у самой буквы");
+            assert_eq!(f.2, own.2, "прямоугольник — как у самой буквы");
+            assert!(f.0 <= reyvec_text::MAX_GROW, "{}", f.0);
+        }
+    }
+
     /// Свой эффект букв шейдером (ТК.7б): `{fx=blesk}` дочитывает `fx/blesk.slang`,
     /// у своих букв — программа эффекта и номер буквы; раскладка каждый кадр не нужна,
     /// но кадр новый. Файла нет — буквы обычные и ошибки нет.
@@ -5743,9 +5817,9 @@ mod tests {
         // Тень сдвинута на (4, 5): у неё та же толщина, что у толстой обводки.
         assert!((shadow.0[0] - thick.0[0] - 4.0).abs() < 1e-3);
         assert!((shadow.0[1] - thick.0[1] - 5.0).abs() < 1e-3);
-        // Обводка шире самой буквы на свою толщину с каждой стороны.
-        let wider = (fill.0[0] - thick.0[0]) - 3.0;
-        assert!(wider.abs() < 0.5, "{wider}");
+        // Обводка рисуется в том же прямоугольнике, что буква: запас картинки буквы в
+        // атласе вмещает её толщину (за ним — соседняя буква).
+        assert_eq!(fill.0, thick.0);
         ui.show_state(Some((vec![0, 2], UiScreen::state_bit("hover").unwrap())));
         let lit = glyphs(&mut ui);
         assert!(lit.iter().any(|g| g.3 > 0.0), "свечение при наведении");

@@ -593,6 +593,12 @@ impl UiScreens {
         open.drawn = Some(now);
         open.settled = !screen.advance(dt);
         open.size = Some(size);
+        // Значки и SVG под увеличение лупы — чёткие, а не растянутые (Роман, 2026-12-13).
+        screen.set_detail(if self.live.is_some() {
+            1.0
+        } else {
+            open.lens.detail()
+        });
         // В симуляции экран как в игре: «глаз» редактора ничего не прячет.
         screen.set_editor_hidden(if self.live.is_some() {
             HashSet::new()
