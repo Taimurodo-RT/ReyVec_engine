@@ -142,6 +142,7 @@ const MODIFIERS: &[(&str, &str)] = &[
         "line_break",
         ".line_break(strict | normal | loose | anywhere)",
     ),
+    ("vertical", ".vertical(true | false | длина столбца)"),
     ("shadow", ".shadow(#цвет, размытие, x: 0, y: 6)"),
     ("glow", ".glow(#цвет, размытие)"),
     (
@@ -185,6 +186,11 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("drop", ".drop(функция, значение)"),
     ("follow", ".follow(путь, behind: hide | dim)"),
     ("tip", ".tip(\"текст\")   подсказка пузырём при наведении"),
+    ("alt", ".alt(\"текст\")   что скажет озвучка"),
+    (
+        "announce",
+        ".announce()   озвучка читает, когда слова меняются",
+    ),
     (
         "passthrough",
         ".passthrough()   у слоя: плашки не ловят мышь, нажатие уходит ниже",
@@ -212,6 +218,10 @@ const MODIFIERS: &[(&str, &str)] = &[
     (
         "hotkey",
         ".hotkey(\"прыжок\")   клавиша действия игры нажимает блок",
+    ),
+    (
+        "sound",
+        ".sound(\"assets/sounds/klik.ogg\")   звук нажатия; в .hover { } — звук наведения",
     ),
     (
         "press",

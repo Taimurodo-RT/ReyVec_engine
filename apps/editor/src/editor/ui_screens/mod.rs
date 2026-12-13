@@ -965,7 +965,7 @@ mod tests {
             );
         }
         // Разные экраны — разные снимки.
-        assert_ne!(shots[0].quads.len(), shots[1].quads.len());
+        assert_ne!(shots[0].quads, shots[1].quads);
     }
 
     /// Вкладки: файлы открываются рядом, повторное открытие не плодит вкладку, закрытие

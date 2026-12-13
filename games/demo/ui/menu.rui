@@ -70,6 +70,12 @@ screen Settings {
             Spacer()
             Slider($settings.text.speed, from: 0, to: 120, step: 10).width(200)
         }.class(setting_row)
+        // Озвучка текста для незрячих (ТК.10).
+        Row(align: center) {
+            Text(tr("settings.read_aloud"))
+            Spacer()
+            Toggle($settings.text.voice)
+        }.class(setting_row)
         Row(align: center) {
             Text(tr("settings.music"))
             Spacer()

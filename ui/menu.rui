@@ -77,6 +77,13 @@ screen Settings {
             Spacer()
             Slider($settings.text.speed, from: 0, to: 120, step: 10).width(160)
         }
+        // Озвучка текста для незрячих (ТК.10): голос читает кнопку под мышью или
+        // фокусом и реплики диалогов.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.read_aloud"))
+            Spacer()
+            Toggle($settings.text.voice)
+        }
         // Музыку можно включить и клавишей O: переключатель сдвинется сам.
         Row(spacing: 16, align: center) {
             Text(tr("settings.music"))

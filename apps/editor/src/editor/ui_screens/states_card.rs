@@ -243,6 +243,7 @@ impl UiScreens {
             return;
         };
         let src = open.src.clone();
+        let sounds = super::behaviour_card::sound_choices(Some(open.dir.as_path()));
         let (l, c) = (el.pos.line, el.pos.column);
         ui.label(
             RichText::new("Как блок меняется. Выберите состояние: поля ниже пишут в его скобки.")
@@ -468,6 +469,29 @@ impl UiScreens {
                     .on_hover_text("Движение один раз, когда блок входит в состояние");
                 rows.dot(ui, "animation");
             });
+            // Звук (Вз.6): когда блок входит в состояние.
+            ui.horizontal(|ui| {
+                Card::label(ui, "Звук");
+                let now = rows.args("sound").map(super::args_card::unquoted);
+                if let Some(pick) = super::behaviour_card::sound_combo(
+                    ui,
+                    "ui-state-sound",
+                    now.as_deref(),
+                    &sounds,
+                    "Звук, когда блок входит в это состояние",
+                ) {
+                    rows.edits.push((
+                        match pick {
+                            Some(p) => {
+                                Edit::StateSet(state.clone(), "sound", super::args_card::quoted(&p))
+                            }
+                            None => Edit::StateRemove(state.clone(), "sound"),
+                        },
+                        true,
+                    ));
+                }
+                rows.dot(ui, "sound");
+            });
             if !own.iter().any(|(n, _)| n == "transition") && look.transition <= 0.0 {
                 ui.label(
                     RichText::new(
@@ -641,6 +665,53 @@ mod tests {
         let src = read();
         assert!(!src.contains(".hover"), "{src}");
         assert!(src.contains(".pressed { .opacity(0.5) }"), "{src}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вз.6: звук нажатия — в «Логика» → «Звук», звук наведения — в «Состояния».
+    #[test]
+    fn press_and_hover_sounds_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-vz6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/sounds")).unwrap();
+        std::fs::write(dir.join("assets/sounds/klik.ogg"), b"x").unwrap();
+        std::fs::write(dir.join("assets/sounds/navod.wav"), b"x").unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Кнопка");
+        bot.settle();
+        bot.ui_tab("Логика");
+        bot.settle();
+        bot.choose("Без звука", "assets/sounds/klik.ogg");
+        bot.settle();
+        assert!(
+            read().contains(".sound(\"assets/sounds/klik.ogg\")"),
+            "{}",
+            read()
+        );
+        bot.ui_tab("Стиль");
+        bot.settle();
+        bot.click("Состояния");
+        bot.settle();
+        bot.click("Наведение");
+        bot.settle();
+        bot.choose("Без звука", "assets/sounds/navod.wav");
+        bot.settle();
+        assert!(
+            read().contains(".hover { .sound(\"assets/sounds/navod.wav\") }"),
+            "{}",
+            read()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

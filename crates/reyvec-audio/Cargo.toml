@@ -15,5 +15,9 @@ hound = "3.5"
 vorbis_rs = { version = "0.5", default-features = false }
 tracing.workspace = true
 
+# Озвучка текста для незрячих (ТК.10): голос SAPI, есть в каждой Windows.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Media_Speech", "Win32_System_Com"] }
+
 [lints]
 workspace = true

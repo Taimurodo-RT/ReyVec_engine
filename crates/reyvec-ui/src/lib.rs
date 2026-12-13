@@ -310,6 +310,8 @@ pub struct UiTarget {
     pub double: Option<model::Action>,
     /// `.drag_limit(…)` (Вз.5): куда можно тащить.
     pub drag_limit: model::DragLimit,
+    /// `.sound("…")` (Вз.6): звук нажатия.
+    pub sound: Option<String>,
 }
 
 /// Ползунок или переключатель поменял значение по связи (`$settings.audio.volume`):
@@ -352,6 +354,12 @@ pub enum ScreenEvent {
         row: Option<usize>,
         value: syntax::Value,
     },
+    /// Мышь пришла на блок (Вз.7): `ui.on_hover`.
+    Hover { id: String, row: Option<usize> },
+    /// Мышь ушла с блока (Вз.7): `ui.on_leave`.
+    Leave { id: String, row: Option<usize> },
+    /// Блок держат нажатым дольше `HOLD_SECS` (Вз.7): `ui.on_hold`.
+    Hold { id: String, row: Option<usize> },
     /// В поле ввода нажали Enter: текст поля.
     Submit {
         id: String,
@@ -586,6 +594,12 @@ pub struct UiScreen {
     pressed: Option<Vec<usize>>,
     /// Сколько секунд держат нажатым `pressed` (Вз.2): с [`model::HOLD_SECS`] — удержание.
     held: f32,
+    /// О каком наведённом блоке скрипт уже знает (Вз.7): экран и путь.
+    hover_told: Option<(usize, Vec<usize>)>,
+    /// Озвучка (ТК.10): включена ли, про какой блок сказано последним и что сказать.
+    speech_on: bool,
+    spoken_at: Option<(usize, Vec<usize>)>,
+    speech: Vec<String>,
     /// Подсказка `.tip` (Вз.3б): над каким блоком мышь, сколько секунд, сколько букв было
     /// в рисунке до пузыря и разложенный текст подсказки.
     tip_at: Option<Vec<usize>>,
@@ -601,6 +615,9 @@ pub struct UiScreen {
     repeated: bool,
     /// Нажатия повтором с прошлого раза; забирает игра ([`Self::take_repeats`]).
     repeats: Vec<UiEvent>,
+    /// Звуки нажатий и входа в состояния (Вз.6) с прошлого раза: файлы; играет игра
+    /// ([`Self::take_sounds`]).
+    sounds: Vec<PathBuf>,
     /// Прошлый щелчок: кнопка и время по `clock` (для `.double`).
     last_click: Option<(Vec<usize>, f64)>,
     tip_text: Option<(String, TextId)>,
@@ -1616,6 +1633,10 @@ impl UiScreen {
             following: std::cell::Cell::new(0),
             carry: None,
             held: 0.0,
+            hover_told: None,
+            speech_on: false,
+            spoken_at: None,
+            speech: Vec::new(),
             tip_at: None,
             tip_for: 0.0,
             tip_drawn: None,
@@ -1624,6 +1645,7 @@ impl UiScreen {
             next_repeat: 0.0,
             repeated: false,
             repeats: Vec::new(),
+            sounds: Vec::new(),
             last_click: None,
             tip_text: None,
             ghost_at: std::cell::Cell::new(None),
@@ -2109,6 +2131,47 @@ impl UiScreen {
         std::mem::take(&mut self.repeats)
     }
 
+    /// Имя блока для скрипта (`.id`) и строка `for`; `None` — блок без `.id`.
+    fn script_name(&self, screen: usize, path: &[usize]) -> Option<(String, Option<usize>)> {
+        let el = element_at(&self.screens.get(screen)?.root, path)?;
+        Some((el.id.clone()?, el.row))
+    }
+
+    /// Озвучка текста для незрячих (ТК.10): экран сам говорит, на какой блок навели или
+    /// перешли клавишами, и читает блоки `.announce()`, когда их слова меняются.
+    pub fn set_speech(&mut self, on: bool) {
+        if on != self.speech_on {
+            self.speech_on = on;
+            self.spoken_at = None;
+            self.restyle = true;
+        }
+    }
+
+    /// Что озвучке сказать с прошлого раза, по порядку.
+    pub fn take_speech(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.speech)
+    }
+
+    /// Звуки (Вз.6), которые экран просит сыграть с прошлого раза: нажатия блоков с
+    /// `.sound(…)` и входы в состояния со звуком. Файлы — полные пути.
+    pub fn take_sounds(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.sounds)
+    }
+
+    /// Файл звука `path` из `.sound(…)`: от папки экрана, а если там нет — от папки
+    /// проекта (родителя `ui`), чтобы писать `assets/sounds/klik.ogg`.
+    pub fn sound_file(&self, path: &str) -> PathBuf {
+        let dir = self.dir.as_deref();
+        let near = reyvec_files::path_of(dir, path);
+        if near.exists() {
+            return near;
+        }
+        dir.and_then(Path::parent)
+            .map(|p| reyvec_files::path_of(Some(p), path))
+            .filter(|p| p.exists())
+            .unwrap_or(near)
+    }
+
     /// Нажатие кнопки `i` из `draw.targets`: значения действий считаются по данным
     /// игры, `open` и `back` выполняются здесь же.
     /// Тащимый блок `from` отпустили: если под мышью блок с `.drop`, его функция со
@@ -2157,6 +2220,10 @@ impl UiScreen {
     }
 
     fn click(&mut self, i: usize) -> Option<UiEvent> {
+        if let Some(s) = self.draw.targets.get(i).and_then(|t| t.sound.clone()) {
+            let f = self.sound_file(&s);
+            self.sounds.push(f);
+        }
         let t = self.draw.targets.get(i)?;
         if t.bind
             .as_ref()
@@ -2814,6 +2881,12 @@ impl UiScreen {
             if self.held >= model::HOLD_SECS {
                 self.restyle = true;
                 self.fresh = false;
+                // Скрипту (Вз.7): `ui.on_hold`.
+                if let Some(p) = self.pressed.clone()
+                    && let Some((id, row)) = self.script_name(self.current, &p)
+                {
+                    self.events.push(ScreenEvent::Hold { id, row });
+                }
             }
         }
         // Вз.4: кнопку держат — `.hold` ждёт своё время, `.repeat` нажимает снова.
@@ -3192,6 +3265,47 @@ impl UiScreen {
             &self.env,
         );
         self.problem = done.err();
+        // Наведение для скрипта (Вз.7): ушли с прежнего блока, пришли на новый.
+        let now = self.hover.clone().map(|p| (self.current, p));
+        if now != self.hover_told {
+            if let Some((sc, p)) = self.hover_told.take()
+                && let Some((id, row)) = self.script_name(sc, &p)
+            {
+                self.events.push(ScreenEvent::Leave { id, row });
+            }
+            if let Some((sc, p)) = &now
+                && let Some((id, row)) = self.script_name(*sc, p)
+            {
+                self.events.push(ScreenEvent::Hover { id, row });
+            }
+            self.hover_told = now;
+        }
+        // Озвучка (ТК.10): блок под фокусом или мышью и блоки `.announce()`.
+        if self.speech_on {
+            let at = self
+                .focus
+                .clone()
+                .or_else(|| self.hover.clone())
+                .map(|p| (self.current, p));
+            if at != self.spoken_at {
+                if let Some((sc, p)) = &at
+                    && let Some(el) = self.screens.get(*sc).and_then(|s| element_at(&s.root, p))
+                    && let Some(said) = model::spoken_of(el, &self.env.data)
+                {
+                    self.speech.push(said);
+                }
+                self.spoken_at = at;
+            }
+            let root = &mut self.screens[self.current].root;
+            announce(root, &self.env.data, &mut self.speech);
+        }
+        // Звуки входа в состояния (Вз.6).
+        let mut heard = Vec::new();
+        model::state_sounds(&mut self.screens[self.current].root, &mut heard);
+        for h in heard {
+            let f = self.sound_file(&h);
+            self.sounds.push(f);
+        }
         // В поле пишут: в нём текст с набираемым через IME на месте курсора.
         if let Some(t) = &mut self.typing
             && t.screen == self.current
@@ -4113,6 +4227,10 @@ impl UiScreen {
                 }
                 return;
             }
+            // Вертикальный текст (ТК.9) режет столбцы по своей длине, не по ширине.
+            if spec.lines.vertical.is_some() {
+                return;
+            }
             let room = inner.min(room).max(WRAP_MIN);
             let Some(laid) = self.text.get(id) else {
                 return;
@@ -4305,6 +4423,7 @@ impl UiScreen {
                 hold: el.hold,
                 double: el.double.clone(),
                 drag_limit: el.drag_limit,
+                sound: el.press_sound.clone(),
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
@@ -4605,6 +4724,7 @@ impl UiScreen {
                         hold: None,
                         double: None,
                         drag_limit: model::DragLimit::default(),
+                        sound: None,
                     });
                 }
                 // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
@@ -5655,6 +5775,23 @@ fn sync_text(
     }
 }
 
+/// Блоки `.announce()` (ТК.10), чьи слова поменялись с прошлого раза: в очередь озвучки.
+fn announce(el: &mut Element, data: &UiData, out: &mut Vec<String>) {
+    if !el.placement.visible {
+        return;
+    }
+    if el.announce {
+        let now = model::spoken_of(el, data);
+        if now != el.heard {
+            out.extend(now.clone());
+            el.heard = now;
+        }
+    }
+    for c in &mut el.children {
+        announce(c, data, out);
+    }
+}
+
 /// Блок текста для библиотеки: у поля ввода — с местами курсора.
 fn text_block(el: &Element, spec: &model::TextSpec, ctx: &TextCtx) -> TextBlock {
     let fonts = ctx.fonts;
@@ -5671,6 +5808,14 @@ fn text_block(el: &Element, spec: &model::TextSpec, ctx: &TextCtx) -> TextBlock 
     }
     if l.max_lines > 0 && el.field.is_none() {
         block = block.with_max_lines(l.max_lines);
+    }
+    // Вертикальный текст (ТК.9): длина столбца — из `.vertical(…)`, перенос по ширине
+    // места его не трогает.
+    if let Some(column) = l.vertical.filter(|_| el.field.is_none()) {
+        block = block.with_vertical(true);
+        if column > 0.0 {
+            block = block.width(column);
+        }
     }
     // Шрифт языка (`fonts` файла языка) вместо того, что написал экран.
     let wanted = spec
@@ -6977,6 +7122,51 @@ mod tests {
 
     /// Вз.4: зажатая кнопка с `.repeat` нажимается снова, `.hold` — только после
     /// долгого удержания, `.double` — своё действие на двойной щелчок.
+    /// Вз.6: `.sound` у блока звучит при нажатии, в состоянии — при входе в него;
+    /// путь — от папки экрана или проекта.
+    #[test]
+    fn press_and_state_sounds() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-sound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/sounds")).unwrap();
+        std::fs::write(dir.join("assets/sounds/klik.ogg"), b"x").unwrap();
+        let file = dir.join("ui/s.rui");
+        std::fs::write(
+            &file,
+            r##"style Button { .sound("assets/sounds/klik.ogg") }
+            screen A {
+                Button("A") { log("a") }
+                    .hover { .sound("navod.ogg") }
+                    .size(100, 100)
+                    .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir.join("ui"), "s.rui").unwrap();
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        assert!(ui.take_sounds().is_empty(), "при открытии тихо");
+        ui.pointer_move([50.0, 50.0]);
+        ui.draw(view);
+        assert_eq!(ui.take_sounds(), [dir.join("ui/navod.ogg")], "наведение");
+        ui.draw(view);
+        assert!(ui.take_sounds().is_empty(), "звук один раз");
+        ui.pointer_down();
+        ui.pointer_up();
+        ui.draw(view);
+        let got = ui.take_sounds();
+        assert!(got.contains(&dir.join("assets/sounds/klik.ogg")), "{got:?}");
+        ui.pointer_move([900.0, 900.0]);
+        ui.draw(view);
+        ui.take_sounds();
+        ui.pointer_move([50.0, 50.0]);
+        ui.draw(view);
+        assert_eq!(ui.take_sounds().len(), 1, "снова навели — снова звук");
+        assert!(UiScreen::parse("screen A { Text(\"a\").sound(1) }").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn repeat_hold_and_double_click() {
         let mut ui = UiScreen::parse(

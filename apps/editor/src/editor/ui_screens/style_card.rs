@@ -938,6 +938,29 @@ impl UiScreens {
                         .on_hover_text(
                             "Слова-ссылка: нажатие делает действие, как кнопка. {a=open(Settings)}…{/a} — экран, {a=back()} — назад, {a=https://…} — сайт в браузере, {a=имя} — скрипт экрана слышит ui.on_click(\"имя\", …). Выделите часть текста — ссылка встанет вокруг неё",
                         );
+                        // Фуригана (ТК.9): мелкие буквы над выделенным словом.
+                        if ui
+                            .button("Фуригана")
+                            .on_hover_text(
+                                "Мелкие буквы над словом, как чтение над иероглифами: {rb}漢字{/rb}{rt}かんじ{/rt}. Выделите слово — после него встанет {rt}чтение{/rt}, впишите своё",
+                            )
+                            .clicked()
+                        {
+                            let pick = open
+                                .text_pick
+                                .as_ref()
+                                .filter(|(p, _)| *p == path)
+                                .map(|(_, r)| r.clone());
+                            card.edits.push((
+                                Edit::Text(wrap_in_tag(
+                                    &now,
+                                    pick,
+                                    "{rb}",
+                                    "{/rb}{rt}чтение{/rt}",
+                                )),
+                                true,
+                            ));
+                        }
                     });
                 }
                 // Вставить данные игры в строку (СВ.3): `\(путь)` в конец.
@@ -2316,6 +2339,36 @@ fn text_lines_body(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card
             );
         card.chip(ui, "line_break");
     });
+    // Вертикальный текст (ТК.9): столбцы сверху вниз, справа налево.
+    ui.horizontal(|ui| {
+        Card::label(ui, "Направление");
+        let on = l.vertical.is_some();
+        if Card::pick(ui, !on, "Строками", "Строки слева направо") && on {
+            card.edits.push((Edit::Remove("vertical"), true));
+        }
+        if Card::pick(
+            ui,
+            on,
+            "Столбцами",
+            "Столбцы сверху вниз, справа налево, как в японских книгах (.vertical(true))",
+        ) && !on
+        {
+            card.edits
+                .push((Edit::Set("vertical", "true".to_owned()), true));
+        }
+        card.chip(ui, "vertical");
+    });
+    if let Some(column) = l.vertical {
+        ui.horizontal(|ui| {
+            Card::label(ui, "Столбец");
+            if let Some((v, done)) = Card::number(ui, column, 0.0..=4000.0, "") {
+                let word = if v <= 0.0 { "true".to_owned() } else { num(v) };
+                card.edits.push((Edit::Set("vertical", word), done));
+            }
+        })
+        .response
+        .on_hover_text("Длина столбца в пикселях; 0 — столбец кончается только на переносе строки");
+    }
 }
 
 /// Обводка, тень и свечение букв (ТК.2) в разделе «Текст». Меняется первая (самая
@@ -2550,9 +2603,21 @@ mod tests {
         bot.choose("строго", "где угодно");
         bot.settle();
         assert!(read().contains(".line_break(anywhere)"), "{}", read());
+        // ТК.9: столбцами и длина столбца.
+        bot.click("Столбцами");
+        bot.settle();
+        assert!(read().contains(".vertical(true)"), "{}", read());
+        let field = bot.numbers_right_of("Столбец", 0)[0].clone();
+        bot.set_number(&field, 300.0);
+        bot.settle();
+        assert!(read().contains(".vertical(300)"), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         let l = s.element(&[0]).expect("текст").text_lines;
         assert_eq!((l.max_lines, l.case), (2, reyvec_text::Case::Upper));
+        assert_eq!(l.vertical, Some(300.0));
+        bot.click("Строками");
+        bot.settle();
+        assert!(!read().contains(".vertical"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2975,6 +3040,11 @@ mod tests {
         bot.click("черта");
         bot.settle();
         assert!(read().contains(".link_line(false)"), "{}", read());
+        // ТК.9: фуригана над всем текстом (ничего не выделено).
+        bot.click("Фуригана");
+        bot.settle();
+        assert!(read().contains("{rb}"), "{}", read());
+        assert!(read().contains("{/rb}{rt}чтение{/rt}"), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
         let _ = std::fs::remove_dir_all(&dir);

@@ -119,6 +119,9 @@ pub struct TextBlock {
     pub keys: Arc<BTreeMap<String, String>>,
     /// Ширина к высоте картинок `{image=…}` по пути (ТК.5); нет — квадрат.
     pub aspects: Arc<BTreeMap<String, f32>>,
+    /// Вертикальный текст (ТК.9): строки идут столбцами сверху вниз, столбцы — справа
+    /// налево, буквы стоят прямо. `max_width` тогда — длина столбца.
+    pub vertical: bool,
 }
 
 /// Регистр букв блока (ТК.4).
@@ -179,7 +182,16 @@ impl TextBlock {
             line_break: Break::Strict,
             keys: Arc::default(),
             aspects: Arc::default(),
+            vertical: false,
         }
+    }
+
+    /// Вертикальный текст (ТК.9): столбцы сверху вниз, справа налево; ширина блока
+    /// ([`TextBlock::width`]) — длина столбца.
+    #[must_use]
+    pub fn with_vertical(mut self, on: bool) -> Self {
+        self.vertical = on;
+        self
     }
 
     /// Названия клавиш действий для `{key=…}` (ТК.5).
@@ -363,6 +375,12 @@ pub const CAP_PAD: f32 = 0.3;
 /// Первый номер вставки parley у значков и картинок; у полей рамки — следующий.
 const ATOM_IDS: u64 = 1 << 32;
 const CAP_IDS: u64 = 2 << 32;
+/// Номера пустых вставок над словами с фуриганой: они поднимают строку.
+const RUBY_IDS: u64 = 3 << 32;
+/// Размер букв фуриганы (ТК.9) в долях размера слова под ней.
+pub const RUBY_SIZE: f32 = 0.5;
+/// Высота строки над словом с фуриганой в долях размера букв: верх букв и сама фуригана.
+const RUBY_LIFT: f32 = 0.95 + RUBY_SIZE * 1.2;
 
 /// Разложенный блок.
 #[derive(Clone, Debug, PartialEq)]
@@ -678,6 +696,11 @@ impl TextLibrary {
         if block.letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(block.letter_spacing / scale));
         }
+        // Вертикальные начертания знаков (、。ー「」): шрифт сам ставит их как надо в
+        // столбце, если они у него есть.
+        if block.vertical {
+            builder.push_default(StyleProperty::FontFeatures("\"vert\" 1".into()));
+        }
         builder.push_default(StyleProperty::LineBreak(match block.line_break {
             Break::Strict => LineBreak::Strict,
             Break::Normal => LineBreak::Normal,
@@ -726,8 +749,8 @@ impl TextLibrary {
                 S::Spacing(k) => builder.push(StyleProperty::LetterSpacing(k / scale), r),
                 // Цвет, прозрачность и рамка — кистью по кускам ниже.
                 S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_) | S::Link(_) => {}
-                // Скорость печати (ТК.6) раскладку не меняет.
-                S::Speed(_) => {}
+                // Скорость печати (ТК.6) раскладку не меняет, слово фуриганы — тоже.
+                S::Speed(_) | S::RubyBase | S::NoAlt => {}
             }
         }
         for (i, (range, _)) in paints.iter().enumerate().skip(1) {
@@ -755,6 +778,20 @@ impl TextLibrary {
                 width: h * aspect.clamp(0.05, 20.0),
                 height: h,
                 baseline: Some(h * (1.0 - ATOM_DROP)),
+                vertical_align: VerticalAlign::BASELINE,
+            });
+        }
+        // Фуригана (ТК.9): пустая вставка в начале слова, высокая — строка над ним
+        // становится выше на место мелких букв.
+        for (i, ruby) in rich.rubies.iter().enumerate() {
+            let h = size_at(ruby.base.start) * RUBY_LIFT / scale;
+            builder.push_inline_box(InlineBox {
+                id: RUBY_IDS + i as u64,
+                kind: InlineBoxKind::InFlow,
+                index: ruby.base.start,
+                width: 0.0,
+                height: h,
+                baseline: Some(h),
                 vertical_align: VerticalAlign::BASELINE,
             });
         }
@@ -969,8 +1006,53 @@ impl TextLibrary {
                 }
             }
         }
+        // Фуригана (ТК.9): мелкие буквы по центру над словом, в поднятой части строки.
+        // Цвет и печать — как у последней буквы слова: фуригана видна, когда слово
+        // допечатано.
+        for ruby in &rich.rubies {
+            let at = |index: usize, affinity| {
+                Cursor::from_byte_index(&layout, index, affinity).geometry(&layout, 0.0)
+            };
+            let a = at(ruby.base.start, Affinity::Downstream);
+            let b = at(ruby.base.end, Affinity::Upstream);
+            let x0 = a.x0 as f32 * scale;
+            let x1 = if (b.y0 - a.y0).abs() < 1e-3 {
+                b.x0 as f32 * scale
+            } else {
+                x0
+            };
+            let last = rich.text[..ruby.base.end]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(i, _)| i);
+            let paint = paints
+                .iter()
+                .skip(1)
+                .find(|(r, _)| r.start <= last && last < r.end)
+                .map_or(Paint::PLAIN, |p| Paint { cap: false, ..p.1 });
+            let mut sub = TextBlock::new(
+                ruby.text.clone(),
+                size_at_end(&rich, block, last) * RUBY_SIZE,
+            );
+            sub.family = block.family.clone();
+            sub.weight = block.weight;
+            let small = self.lay_out(&sub);
+            let w = small.bounds[2] - small.bounds[0];
+            let dx = (x0 + x1) / 2.0 - w / 2.0;
+            let dy = -(a.y0 as f32) * scale;
+            for g in small.glyphs {
+                let [l, t, r, bt] = g.rect;
+                glyphs.push(GlyphQuad {
+                    rect: [l + dx, t + dy, r + dx, bt + dy],
+                    paint,
+                    baseline: g.baseline + dy,
+                    seq: glyphs.len() as u32,
+                    ..g
+                });
+            }
+        }
         let mut carets = Vec::new();
-        if block.carets {
+        if block.carets && !block.vertical {
             // Границы букв: курсор не встаёт внутрь буквы из нескольких байт.
             let stops = text
                 .char_indices()
@@ -998,22 +1080,109 @@ impl TextLibrary {
         }
         // Атлас мог вырасти: блокам нужна новая загрузка, даже если этот пуст.
         self.revision += 1;
+        // Слово длиннее ширины блока не переносится: блок шире, чтобы это было видно.
+        let mut bounds = [
+            0.0,
+            -layout.height() * scale,
+            width.max(layout.width()) * scale,
+            0.0,
+        ];
+        if block.vertical {
+            bounds = vertical(&mut glyphs, &mut rules, &mut atoms, bounds);
+        }
         LaidOutText {
             carets,
             glyphs,
             rules,
             atoms,
-            // Слово длиннее ширины блока не переносится: блок шире, чтобы это было видно.
-            bounds: [
-                0.0,
-                -layout.height() * scale,
-                width.max(layout.width()) * scale,
-                0.0,
-            ],
+            bounds,
             lines: layout.len(),
             color: block.color,
         }
     }
+}
+
+/// Поворачивает разложенные строки в столбцы (ТК.9): строка идёт сверху вниз, следующая
+/// встаёт левее, буквы и вставки не поворачиваются — переезжают их середины. Фуригана
+/// над строкой оказывается справа от столбца, как в японских книгах. Буквы, которые
+/// выше своего шага (латиница стоит прямо), раздвигаются, чтобы не налезать друг на
+/// друга. Возвращает новую рамку блока.
+fn vertical(
+    glyphs: &mut [GlyphQuad],
+    rules: &mut [Rule],
+    atoms: &mut [AtomBox],
+    bounds: [f32; 4],
+) -> [f32; 4] {
+    // (x, y) строки — (y + H, −x) столбца: по строке вправо — по столбцу вниз, к
+    // следующей строке вниз — к следующему столбцу влево.
+    let h = bounds[3] - bounds[1];
+    let turn = |x: f32, y: f32| (y + h, -x);
+    let move_box = |r: &mut [f32; 4]| {
+        let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+        let (nx, ny) = turn(cx, cy);
+        let (dx, dy) = (nx - cx, ny - cy);
+        (r[0], r[2], r[1], r[3]) = (r[0] + dx, r[2] + dx, r[1] + dy, r[3] + dy);
+        dy
+    };
+    // Буквы одной строки (одной высоты строки) по порядку: раздвинуть налезающие.
+    let mut lines: Vec<(f32, Vec<usize>)> = Vec::new();
+    for (i, g) in glyphs.iter().enumerate() {
+        match lines
+            .iter_mut()
+            .find(|(b, _)| (b - g.baseline).abs() < 1e-5)
+        {
+            Some((_, all)) => all.push(i),
+            None => lines.push((g.baseline, vec![i])),
+        }
+    }
+    for g in glyphs.iter_mut() {
+        let dy = move_box(&mut g.rect);
+        g.baseline += dy;
+        g.skew = 0.0;
+    }
+    let mut length = bounds[2] - bounds[0];
+    for (_, all) in &lines {
+        let mut push = 0.0;
+        let mut floor = f32::MAX;
+        for &i in all {
+            let g = &mut glyphs[i];
+            g.rect[1] -= push;
+            g.rect[3] -= push;
+            g.baseline -= push;
+            let gap = g.em * 0.08;
+            if g.rect[1] > floor - gap {
+                let d = g.rect[1] - (floor - gap);
+                g.rect[1] -= d;
+                g.rect[3] -= d;
+                g.baseline -= d;
+                push += d;
+            }
+            floor = g.rect[3];
+            length = length.max(-g.rect[3]);
+        }
+    }
+    for r in rules.iter_mut() {
+        let (a, b) = (turn(r.rect[0], r.rect[1]), turn(r.rect[2], r.rect[3]));
+        r.rect = [a.0.min(b.0), a.1.max(b.1), a.0.max(b.0), a.1.min(b.1)];
+    }
+    for a in atoms.iter_mut() {
+        move_box(&mut a.rect);
+    }
+    [0.0, -length, h, 0.0]
+}
+
+/// Размер букв у байта `at`: самый внутренний `{size=…}` вокруг него.
+fn size_at_end(rich: &markup::Rich, block: &TextBlock, at: usize) -> f32 {
+    let mut size = block.size;
+    for s in &rich.spans {
+        if let markup::SpanStyle::Size(change) = s.style
+            && s.range.start <= at
+            && at < s.range.end
+        {
+            size = change.apply(size);
+        }
+    }
+    size
 }
 
 /// Строка `rich` до байта `cut` (без пробелов в конце) и многоточие (ТК.4).
@@ -1032,6 +1201,13 @@ fn truncated(rich: &markup::Rich, cut: usize) -> markup::Rich {
             })
             .collect(),
         atoms: rich.atoms.iter().filter(|a| a.at < end).cloned().collect(),
+        rubies: rich
+            .rubies
+            .iter()
+            .filter(|r| r.base.end <= end)
+            .cloned()
+            .collect(),
+        alts: rich.alts.iter().filter(|a| a.0 <= end).cloned().collect(),
     }
 }
 
@@ -1065,6 +1241,19 @@ fn recase(rich: &markup::Rich, case: Case) -> markup::Rich {
                 at: moved[a.at],
                 kind: a.kind.clone(),
             })
+            .collect(),
+        rubies: rich
+            .rubies
+            .iter()
+            .map(|r| markup::Ruby {
+                base: moved[r.base.start]..moved[r.base.end],
+                text: r.text.clone(),
+            })
+            .collect(),
+        alts: rich
+            .alts
+            .iter()
+            .map(|(at, a)| (moved[*at], a.clone()))
             .collect(),
         text,
     }
@@ -1100,6 +1289,19 @@ fn with_keys(mut rich: markup::Rich, keys: &BTreeMap<String, String>) -> markup:
         for (j, a) in rich.atoms.iter_mut().enumerate() {
             if a.at > at || (a.at == at && j >= i) {
                 a.at += len;
+            }
+        }
+        for a in &mut rich.alts {
+            if a.0 > at {
+                a.0 += len;
+            }
+        }
+        for r in &mut rich.rubies {
+            if r.base.start >= at {
+                r.base.start += len;
+            }
+            if r.base.end > at {
+                r.base.end += len;
             }
         }
         rich.spans.push(markup::Span {
@@ -1258,6 +1460,66 @@ mod tests {
         lib.clear_blocks();
         let id = lib.add(a);
         assert_eq!(lib.get(id), Some(&laid));
+    }
+
+    /// Фуригана (ТК.9): мелкие буквы над словом по его середине, строка выше, а
+    /// печать до конца слова фуригану не показывает.
+    #[test]
+    fn ruby_sits_small_over_its_word() {
+        let mut lib = TextLibrary::new();
+        let plain = lib.add(TextBlock::new("Иди домой", 0.1).with_markup());
+        let ruby = lib.add(TextBlock::new("Иди {rb}домой{/rb}{rt}ab{/rt}", 0.1).with_markup());
+        let (plain, ruby) = (
+            lib.get(plain).unwrap().clone(),
+            lib.get(ruby).unwrap().clone(),
+        );
+        assert_eq!(ruby.glyphs.len(), plain.glyphs.len() + 2);
+        assert!(ruby.size().1 > plain.size().1 * 1.3, "строка выше");
+        let word = &ruby.glyphs[3..8];
+        let small = &ruby.glyphs[8..];
+        let left = word[0].rect[0];
+        let right = word[4].rect[2];
+        let mid = (small[0].rect[0] + small[1].rect[2]) / 2.0;
+        assert!(
+            (mid - (left + right) / 2.0).abs() < 0.02,
+            "по середине слова"
+        );
+        let word_top = word.iter().map(|g| g.rect[1]).fold(f32::MIN, f32::max);
+        for g in small {
+            assert!(g.rect[3] >= word_top - 1e-4, "над словом");
+            assert!(g.em < word[0].em * 0.6, "мельче");
+        }
+        let half =
+            lib.add(TextBlock::new("Иди {rb}до{typed}мой{/rb}{rt}ab{/rt}", 0.1).with_markup());
+        let half = lib.get(half).unwrap();
+        assert!(half.glyphs[8..].iter().all(|g| g.paint.alpha == 0.0));
+    }
+
+    /// Вертикальный текст (ТК.9): первая строка — правый столбец сверху вниз, вторая —
+    /// левее; блок высокий и узкий; буквы не налезают друг на друга.
+    #[test]
+    fn vertical_text_goes_in_columns_right_to_left() {
+        let mut lib = TextLibrary::new();
+        let id = lib.add(TextBlock::new("АБВ\nГД", 0.1).with_vertical(true));
+        let laid = lib.get(id).unwrap();
+        let (w, h) = laid.size();
+        assert!(h > w, "высокий: {w} × {h}");
+        let g = &laid.glyphs;
+        let mid = |i: usize| (g[i].rect[0] + g[i].rect[2]) / 2.0;
+        // А, Б, В — один столбец, сверху вниз.
+        assert!((mid(0) - mid(1)).abs() < 1e-3 && (mid(1) - mid(2)).abs() < 1e-3);
+        for i in 0..2 {
+            assert!(
+                g[i + 1].rect[1] <= g[i].rect[3] + 1e-4,
+                "ниже и не налезает"
+            );
+        }
+        // Г, Д — левее.
+        assert!(mid(3) < mid(0) - 0.05);
+        assert!(
+            g.iter()
+                .all(|q| q.rect[0] >= -1e-4 && q.rect[2] <= w + 1e-4)
+        );
     }
 
     #[test]

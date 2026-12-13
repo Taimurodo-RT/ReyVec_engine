@@ -55,6 +55,13 @@ impl Timeline {
             };
             let body = rest[1..end].trim();
             rest = &rest[end + 1..];
+            // Фуригана (ТК.9) появляется вместе со словом: её буквы не печатаются.
+            if body == "rt" {
+                rest = rest
+                    .find("{/rt}")
+                    .map_or("", |j| &rest[j + "{/rt}".len()..]);
+                continue;
+            }
             let (name, value) = match body.split_once('=') {
                 Some((n, v)) => (n.trim(), Some(v.trim())),
                 None => (body, None),
@@ -157,6 +164,14 @@ fn next_piece(rest: &str) -> Option<(usize, usize)> {
         Some(end) => {
             let body = rest[1..end].trim();
             let name = body.split_once('=').map_or(body, |(n, _)| n.trim());
+            if name == "rt" || name == "alt" {
+                // Фуригана и текст для озвучки целиком, без букв печати.
+                let close = if name == "rt" { "{/rt}" } else { "{/alt}" };
+                let len = rest[end + 1..]
+                    .find(close)
+                    .map_or(rest.len(), |j| end + 1 + j + close.len());
+                return Some((0, len));
+            }
             Some((usize::from(name == "p"), end + 1))
         }
         None => Some((1, 1)),
@@ -180,6 +195,16 @@ mod tests {
     }
 
     /// `{w}` делит реплику на отрезки, `{w=0.5}` — пауза, `{p}` — отрезок и перенос.
+    /// Фуригана не печатается по буквам и встаёт целиком сразу за своим словом.
+    #[test]
+    fn ruby_comes_whole_with_its_word() {
+        let line = "{rb}漢字{/rb}{rt}かんじ{/rt}だ";
+        let t = Timeline::new(line, 10.0);
+        assert_eq!(t.len(), 3);
+        assert_eq!(prefix(line, 1), "{rb}漢");
+        assert_eq!(prefix(line, 2), "{rb}漢字{/rb}{rt}かんじ{/rt}");
+    }
+
     #[test]
     fn waits_split_the_line() {
         let t = Timeline::new("Ну{w=0.5} и{w} вот{p}всё", 10.0);

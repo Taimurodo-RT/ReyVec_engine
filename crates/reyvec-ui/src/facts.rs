@@ -125,6 +125,11 @@ fn events_of(n: &Node) -> Vec<&'static str> {
     if has("drop") {
         out.push("drop");
     }
+    // Мышь над блоком и удержание (Вз.7) — у всего, что ловит мышь.
+    let pointer = ["drag", "hotkey", "repeat", "hold", "double", "focusable"];
+    if !out.is_empty() || pointer.iter().any(|m| has(m)) {
+        out.extend(["hover", "leave", "hold"]);
+    }
     out
 }
 

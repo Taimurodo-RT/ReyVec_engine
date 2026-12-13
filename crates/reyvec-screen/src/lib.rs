@@ -222,6 +222,9 @@ fn call_of(ev: ScreenEvent) -> ScreenCall {
         ScreenEvent::Change { id, row, value } => ("change", id, row, to_script(&value)),
         ScreenEvent::Submit { id, row, text } => ("submit", id, row, Some(Value::Text(text))),
         ScreenEvent::Drop { id, row, what } => ("drop", id, row, to_script(&what)),
+        ScreenEvent::Hover { id, row } => ("hover", id, row, None),
+        ScreenEvent::Leave { id, row } => ("leave", id, row, None),
+        ScreenEvent::Hold { id, row } => ("hold", id, row, None),
     };
     ScreenCall {
         kind,

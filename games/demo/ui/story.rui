@@ -28,7 +28,7 @@ screen Say {
             Column(spacing: 10, align: stretch) {
                 Text("\(story.say.name)").class(talk_name).color(story.say.color)
                     .visible(story.say.name != "")
-                Text("\(story.say.shown)").class(talk_text)
+                Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().class(talk_text)
                 Rect().height(2)
                 for choice in story.choices {
                     Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
@@ -87,7 +87,7 @@ screen Bubble {
         Column(spacing: 2, align: start) {
             Text("\(story.say.name)").font(16).weight(bold).color(#A0601E)
                 .visible(story.say.name != "")
-            Text("\(story.say.shown)").font(18).color(#1B1E24)
+            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(18).color(#1B1E24)
         }
         .padding(10, 14)
         .background(#F2EEE4)
@@ -100,7 +100,7 @@ screen Bubble {
 // Голос за кадром: только текст, как субтитр.
 screen Voiceover {
     if story.talking == true {
-        Text("\(story.say.shown)").font(24).color(var(text))
+        Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(24).color(var(text))
             .padding(8, 18)
             .background(#000000A8)
             .radius(6)

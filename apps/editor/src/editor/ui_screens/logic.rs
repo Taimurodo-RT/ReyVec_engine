@@ -100,17 +100,41 @@ impl UiScreens {
             Card::section(ui, "Подсказка", |ui| {
                 card.tip_rows(ui, &mut o.typing_arg, &path, &own_mods);
             });
+            Card::section(ui, "Озвучка", |ui| {
+                card.speech_rows(ui, &mut o.typing_arg, &path, &own_mods);
+            });
         }
         if presses && let Some(o) = self.open.as_mut() {
             Card::section(ui, "Нажатие", |ui| {
                 card.press_rows(ui, &mut o.typing_arg, &path, &own_mods);
             });
         }
+        let sounds =
+            super::behaviour_card::sound_choices(self.open.as_ref().map(|o| o.dir.as_path()));
+        Card::section(ui, "Звук", |ui| card.sound_rows(ui, &own_mods, &sounds));
         if let Some(o) = self.open.as_mut() {
             Card::section(ui, "Мышь", |ui| {
                 card.mouse_rows(ui, &mut o.typing_arg, &path, &own_mods, id.as_deref());
             });
         }
+        // Что блок шлёт скрипту экрана (Вз.7): строки Luau, которые можно скопировать.
+        let heard: Vec<&'static str> = id
+            .as_deref()
+            .and_then(|i| {
+                self.open
+                    .as_ref()?
+                    .screen
+                    .as_ref()?
+                    .facts()
+                    .elements
+                    .into_iter()
+                    .find(|e| e.id == i)
+                    .map(|e| e.events)
+            })
+            .unwrap_or_default();
+        Card::section(ui, "Скрипту слышно", |ui| {
+            heard_rows(ui, id.as_deref(), &heard)
+        });
         Card::section(ui, "Доступ", |ui| {
             let mut off = disabled;
             if ui
@@ -372,5 +396,51 @@ impl UiScreens {
             }
             open.selected = Some(p);
         }
+    }
+}
+
+/// Строки «Скрипту слышно» (Вз.7): что блок с `.id` шлёт скрипту экрана и как это
+/// поймать в Luau; щелчок копирует строку.
+fn heard_rows(ui: &mut Ui, id: Option<&str>, events: &[&str]) {
+    let Some(id) = id else {
+        ui.label(
+            RichText::new("Скрипт слышит только блоки с именем: впишите «Имя» в «Что делает».")
+                .small()
+                .color(MUTED),
+        );
+        return;
+    };
+    if events.is_empty() {
+        ui.label(
+            RichText::new("Блок не ловит мышь: скрипту от него ничего не приходит.")
+                .small()
+                .color(MUTED),
+        );
+        return;
+    }
+    for ev in events {
+        let (args, about) = match *ev {
+            "click" => ("row", "нажали"),
+            "change" => ("value, row", "значение поменялось"),
+            "submit" => ("text, row", "в поле нажали Enter"),
+            "drop" => ("what, row", "на блок бросили"),
+            "hover" => ("row", "мышь пришла на блок"),
+            "leave" => ("row", "мышь ушла с блока"),
+            "hold" => ("row", "держат нажатым полсекунды"),
+            _ => ("row", ""),
+        };
+        let line = format!("ui.on_{ev}(\"{id}\", function({args}) end)");
+        ui.horizontal(|ui| {
+            let r = ui
+                .add(
+                    egui::Button::new(RichText::new(line.as_str()).monospace().small())
+                        .frame(false),
+                )
+                .on_hover_text("Щелчок — скопировать строку для скрипта экрана");
+            if r.clicked() {
+                ui.ctx().copy_text(line.clone());
+            }
+            ui.label(RichText::new(about).small().color(MUTED));
+        });
     }
 }

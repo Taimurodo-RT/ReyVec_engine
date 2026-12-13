@@ -185,11 +185,36 @@ fn facts_list_screens_named_blocks_and_screen_keys() {
     assert_eq!(
         got,
         [
-            ("buy", "Shop", &["click"][..], true),
-            ("music", "Shop", &["change"][..], false),
-            ("promo", "Shop", &["submit"][..], false),
-            ("next", "Shop", &["click"][..], false),
-            ("back_btn", "Done", &["click"][..], false),
+            (
+                "buy",
+                "Shop",
+                &["click", "hover", "leave", "hold"][..],
+                true
+            ),
+            (
+                "music",
+                "Shop",
+                &["change", "hover", "leave", "hold"][..],
+                false
+            ),
+            (
+                "promo",
+                "Shop",
+                &["submit", "hover", "leave", "hold"][..],
+                false
+            ),
+            (
+                "next",
+                "Shop",
+                &["click", "hover", "leave", "hold"][..],
+                false
+            ),
+            (
+                "back_btn",
+                "Done",
+                &["click", "hover", "leave", "hold"][..],
+                false
+            ),
         ]
     );
     assert_eq!(f.reads, ["screen.coins", "screen.promo", "screen.ready"]);
@@ -247,12 +272,115 @@ fn an_empty_drop_needs_an_id_and_only_tells_the_script() {
     ui.pointer_move([(to[0] + to[2]) / 2.0, (to[1] + to[3]) / 2.0]);
     ui.draw([1920.0, 1080.0]);
     assert_eq!(ui.pointer_up(), None, "игре нечего звать");
+    let events: Vec<ScreenEvent> = ui
+        .take_events()
+        .into_iter()
+        .filter(|e| matches!(e, ScreenEvent::Drop { .. }))
+        .collect();
     assert_eq!(
-        ui.take_events(),
+        events,
         [ScreenEvent::Drop {
             id: "cell".into(),
             row: None,
             what: syntax::Value::Text("sword".into()),
         }]
     );
+}
+
+/// Вз.7: мышь пришла на блок с `.id` и ушла — `Hover` и `Leave`; держат нажатым дольше
+/// 0,5 с — `Hold`. Блок без `.id` скрипту ничего не шлёт.
+#[test]
+fn hover_leave_and_hold_reach_the_script() {
+    let mut ui = UiScreen::parse(
+        r#"screen M {
+            Column {
+                Button("Карта") { log("x") }.id(card).size(200, 100)
+                Button("Безымянная") { log("y") }.size(200, 100)
+            }.align(top_left)
+        }"#,
+    )
+    .unwrap();
+    let view = [1920.0, 1080.0];
+    ui.draw(view);
+    let card = ui.draw.targets[target(&ui, "card", None)].rect;
+    let mid = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    ui.pointer_move(mid(card));
+    ui.draw(view);
+    let hov = ScreenEvent::Hover {
+        id: "card".into(),
+        row: None,
+    };
+    assert_eq!(ui.take_events(), [hov]);
+    ui.draw(view);
+    assert!(ui.take_events().is_empty(), "один раз");
+    ui.pointer_down();
+    for _ in 0..6 {
+        ui.advance(0.1);
+    }
+    ui.draw(view);
+    assert_eq!(
+        ui.take_events(),
+        [ScreenEvent::Hold {
+            id: "card".into(),
+            row: None,
+        }]
+    );
+    ui.pointer_up();
+    ui.take_events();
+    // На безымянную — только «ушла» с карты.
+    let other = ui
+        .draw
+        .targets
+        .iter()
+        .find(|t| t.id.is_none())
+        .unwrap()
+        .rect;
+    ui.pointer_move(mid(other));
+    ui.draw(view);
+    assert_eq!(
+        ui.take_events(),
+        [ScreenEvent::Leave {
+            id: "card".into(),
+            row: None,
+        }]
+    );
+}
+
+/// Озвучка (ТК.10): наведённый блок читается своими словами или `.alt`, блок
+/// `.announce()` — каждый раз, когда его слова меняются; выключенная озвучка молчит.
+#[test]
+fn speech_reads_what_is_pointed_at_and_what_is_announced() {
+    let mut ui = UiScreen::parse(
+        r#"screen M {
+            Column {
+                Button("Играть") { log("x") }.id(play).size(200, 100)
+                Button(icon: "settings") { log("y") }.id(gear).alt("Настройки").size(200, 100)
+                Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce()
+            }.align(top_left)
+        }"#,
+    )
+    .unwrap();
+    let view = [1920.0, 1080.0];
+    ui.set_text("story.say.name", "Лесник");
+    ui.set_text("story.say.text", "{b}Привет{/b}, путник.");
+    ui.set_text("story.say.shown", "При");
+    ui.draw(view);
+    let mid = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    let play = ui.draw.targets[target(&ui, "play", None)].rect;
+    ui.pointer_move(mid(play));
+    ui.draw(view);
+    assert!(ui.take_speech().is_empty(), "выключена — молчит");
+    ui.set_speech(true);
+    ui.draw(view);
+    assert_eq!(ui.take_speech(), ["Играть", "Лесник Привет, путник."]);
+    ui.set_text("story.say.shown", "Привет");
+    ui.draw(view);
+    assert!(ui.take_speech().is_empty(), "печать реплику не повторяет");
+    let gear = ui.draw.targets[target(&ui, "gear", None)].rect;
+    ui.pointer_move(mid(gear));
+    ui.draw(view);
+    assert_eq!(ui.take_speech(), ["Настройки"]);
+    ui.set_text("story.say.text", "Иди домой.");
+    ui.draw(view);
+    assert_eq!(ui.take_speech(), ["Лесник Иди домой."]);
 }

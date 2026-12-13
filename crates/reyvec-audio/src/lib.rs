@@ -11,6 +11,7 @@
 
 pub mod files;
 pub mod mixer;
+pub mod speech;
 pub mod stream;
 pub mod synth;
 
