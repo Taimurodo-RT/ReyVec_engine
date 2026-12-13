@@ -3173,6 +3173,51 @@ fn key_opens_the_locked_door() {
     assert!(!w.save().to_text().contains("keys"));
 }
 
+/// Дм.8б: монета подбирается касанием один раз (событие `Pickup`), прячется, и
+/// спрятанная остаётся спрятанной после загрузки сохранения (гибель, «Продолжить»).
+#[test]
+fn coin_is_taken_once_and_stays_taken_after_load() {
+    use reyvec_game::Action::Right;
+    use reyvec_game::InputFrame;
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "монета", at: (0.4, -0.7), coin: true, bob: (by: (0.0, 0.02), period: 1.0),
+        shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let mut t = steps(&mut w, 0, 20);
+    w.set_input(InputFrame::new(&[Right], &[Right]));
+    let (mut pickups, mut seen) = (0, 0);
+    for _ in 0..60 {
+        t = steps(&mut w, t, 1);
+        for (s, e) in w.snapshot().events {
+            if s > seen && matches!(e, GameEvent::Pickup { .. }) {
+                pickups += 1;
+            }
+            seen = seen.max(s);
+        }
+    }
+    assert_eq!(pickups, 1, "монета подобрана один раз");
+    let coin = w.find("монета").unwrap();
+    assert!(w.world_mut().get::<crate::world::Hidden>(coin).is_some());
+    // Сохранение и загрузка в новый мир того же уровня: монета так и спрятана.
+    let save = w.save().to_text();
+    let mut w2 = world(&text);
+    w2.load(&crate::SaveState::parse(&save).unwrap()).unwrap();
+    let coin = w2.find("монета").unwrap();
+    assert!(
+        w2.world_mut().get::<crate::world::Hidden>(coin).is_some(),
+        "монета вернулась после загрузки"
+    );
+    // Монета — не ключ.
+    steps(&mut w2, 0, 1);
+    assert_eq!(w2.snapshot().player.unwrap().keys, 0);
+}
+
 /// Дм.4: падающая платформа дрожит под героем, падает вместе с ним и потом
 /// появляется снова на месте.
 #[test]
@@ -3427,7 +3472,7 @@ fn demo_levels_can_be_walked_through() {
                 (feet(n, 0.3), 0.05, 0.0, "выход или флажок")
             } else if n.key || n.talk.is_some() {
                 (feet(n, 0.0), tuning.jump * 0.8, 0.0, "ключ или собеседник")
-            } else if n.name.starts_with("монета") {
+            } else if n.coin {
                 let side = agent.reach(0.0).unwrap() * 0.5;
                 (feet(n, 0.0), tuning.jump * 1.6, side, "монета")
             } else {

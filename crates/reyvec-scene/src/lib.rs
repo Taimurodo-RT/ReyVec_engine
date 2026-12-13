@@ -438,6 +438,11 @@ pub struct NodeDesc {
     /// (`door` с `needs_key: true`) открывается, когда герой с ключом её коснётся.
     #[serde(default)]
     pub key: bool,
+    /// Монета (Дм.8б): герой подбирает касанием — предмет прячется, монета в счёт
+    /// (событие `Pickup`). Спрятанная монета в сохранении: после гибели и «Продолжить»
+    /// подобранные до флажка не возвращаются.
+    #[serde(default)]
+    pub coin: bool,
     /// Падающая платформа (Дм.4): герой встал на её твёрдое — через `after` секунд она
     /// дрожит и падает, через `back` секунд после падения появляется снова на месте.
     #[serde(default)]
@@ -1457,6 +1462,7 @@ impl NodeDesc {
             path: None,
             checkpoint: None,
             key: false,
+            coin: false,
             crumble: None,
             exit: None,
             sound: None,
@@ -1584,6 +1590,9 @@ impl NodeDesc {
         }
         if self.key && self.door.is_some() {
             return Err("key и door — у разных предметов".into());
+        }
+        if self.coin && (self.key || self.door.is_some()) {
+            return Err("coin — без key и door у того же предмета".into());
         }
         if let Some(t) = self.timer
             && !(t.every.is_finite() && (0.05..=3600.0).contains(&t.every))

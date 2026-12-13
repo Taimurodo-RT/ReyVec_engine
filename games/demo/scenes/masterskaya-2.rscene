@@ -2,7 +2,7 @@
 // Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
 // Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
 // Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
-// Уровень длинный (Дм.6б): камера идёт за героем. Монеты не возвращаются; флажки сохраняют игру.
+// Уровень длинный (Дм.6б): камера идёт за героем. Монеты (`coin: true`) не возвращаются, и после гибели тоже; флажки сохраняют игру.
 (
     format: "reyvec-scene",
     version: 1,
@@ -164,7 +164,7 @@
                 Polygon(points: [(0.15, -0.06), (0.25, 0.06), (0.35, -0.06)], color: "#b8b8c4"),
             ],
         ),
-        (name: "монета 1", at: (-1.75, -0.3), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 1", at: (-1.75, -0.3), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Стрелок (Дм.3): стоит, поворачивается к герою и стреляет искрами.
         (
             name: "стрелок на левой полке",
@@ -209,9 +209,9 @@
                 Circle(at: (0.015, 0.008), r: 0.008, color: "#ff5040"),
             ],
         ),
-        (name: "монета 2", at: (4.1, 0.1), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 3", at: (4.7, 0.1), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 4", at: (7.3, -0.45), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 2", at: (4.1, 0.1), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 3", at: (4.7, 0.1), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 4", at: (7.3, -0.45), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» и гибель вернут сюда.
         (
             name: "флажок 2",
@@ -252,11 +252,11 @@
                 Polygon(points: [(0.15, -0.06), (0.25, 0.06), (0.35, -0.06)], color: "#b8b8c4"),
             ],
         ),
-        (name: "монета 5", at: (10.85, -0.3), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 6", at: (12.25, -0.3), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 7", at: (15.5, -0.3), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 8", at: (16.3, -0.17), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 9", at: (17.05, -0.3), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 5", at: (10.85, -0.3), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 6", at: (12.25, -0.3), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 7", at: (15.5, -0.3), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 8", at: (16.3, -0.17), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 9", at: (17.05, -0.3), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (
             name: "летун над ямой",
             at: (16.2, 0.4),
@@ -294,9 +294,9 @@
                 Circle(at: (0.0, 0.03), r: 0.025, color: "#ff8a3a"),
             ],
         ),
-        (name: "монета 10", at: (22.0, 0.1), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 11", at: (22.6, 0.1), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        (name: "монета 12", at: (23.4, 0.4), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 10", at: (22.0, 0.1), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 11", at: (22.6, 0.1), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 12", at: (23.4, 0.4), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (
             name: "жук у горна",
             at: (25.0, -0.7),
@@ -311,7 +311,7 @@
                 Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
             ],
         ),
-        (name: "монета 13", at: (26.5, -0.45), depth: 2, touch: (0.1, 0.1), behaviours: [(file: "../scripts/moneta.luau")], shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 13", at: (26.5, -0.45), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Разговор (Дм.6): старый мастер заговаривает сам, когда герой подходит (зона и провод Talk),
         // и снова — по E рядом. Диалог — story/dialogs/master.proshchanie.rdlg.
         (
