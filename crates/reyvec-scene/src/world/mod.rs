@@ -279,6 +279,7 @@ impl SceneWorld {
             path: None,
             checkpoint: None,
             key: false,
+            coin: false,
             crumble: None,
             exit: None,
             sound: None,
