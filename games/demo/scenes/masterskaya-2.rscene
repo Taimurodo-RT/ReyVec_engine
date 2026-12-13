@@ -1,4 +1,4 @@
-// Мастерская 2: кузня (Дм.6б). Шипы по часам, летуны, стрелки; у выхода на волю — старый мастер.
+// Мастерская 2: кузня (Дм.6б). Шипы по часам, летуны, стрелки; хозяин горна за последним флажком; у выхода на волю — старый мастер.
 // Демо «Лес и мастерская»: games/demo/project.ron. Запуск: run.bat --project games\demo
 // Двери ведут на соседние уровни; пути в exit — от папки проекта (games/demo).
 // Герой из прошлого уровня встаёт у двери, через которую вошёл; этот герой — для запуска уровня отдельно.
@@ -297,21 +297,45 @@
         (name: "монета 10", at: (22.0, 0.1), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 11", at: (22.6, 0.1), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 12", at: (23.4, 0.4), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» и гибель вернут сюда. Взятый флажок поднят (Дм.8г): провода прячут серое полотнище внизу и показывают красное наверху.
         (
-            name: "жук у горна",
-            at: (25.0, -0.7),
+            name: "флажок 4",
+            at: (24.8, -0.48),
+            checkpoint: (size: (0.3, 0.6)),
+            wires: [(on: Reached, to: "флажок 4: опущен", do: Hide), (on: Reached, to: "флажок 4: поднят", do: Show)],
+            shapes: [Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0")],
+        ),
+        (name: "флажок 4: опущен", at: (24.8, -0.48), shapes: [Rect(at: (0.03, -0.18), size: (0.14, 0.1), corner: 0.01, color: "#7a7f88")]),
+        (name: "флажок 4: поднят", at: (24.8, -0.48), props: {"hidden": true}, shapes: [Rect(at: (0.03, 0.22), size: (0.16, 0.12), corner: 0.01, color: "#e05a3a"), Circle(at: (0.03, 0.22), r: 0.025, color: "#ffd860")]),
+        // Хозяин горна (Дм.8е): спит, пока герой не войдёт в зал; бег, прыжок, залп искр веером; на половине здоровья злее. Разбит — провод Broken открывает решётку.
+        (
+            name: "хозяин горна",
+            at: (27.2, -0.55),
             depth: 2,
             shadow: true,
-            dummy: (size: (0.22, 0.14), hp: 2, respawn: 60.0, contact: 1),
-            behaviours: [(file: "../scripts/vrag-patrul.luau")],
+            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll),
+            behaviours: [(file: "../scripts/vrag-hozyain.luau", params: {"see": 2.0})],
+            wires: [(on: Broken, to: "решётка к мастеру", do: Open)],
             shapes: [
-                Rect(at: (0.0, 0.0), size: (0.22, 0.12), corner: 0.05, color: "#6a5a48"),
-                Rect(at: (-0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
-                Rect(at: (0.07, -0.06), size: (0.03, 0.03), color: "#2e2620"),
-                Circle(at: (0.09, 0.02), r: 0.015, color: "#ffd84a"),
+                Rect(at: (0.0, -0.02), size: (0.36, 0.4), corner: 0.06, color: "#4a3a34"),
+                Rect(at: (0.0, 0.06), size: (0.26, 0.12), corner: 0.03, color: "#2a2020"),
+                Circle(at: (-0.06, 0.07), r: 0.03, color: "#ff7a2a"),
+                Circle(at: (0.06, 0.07), r: 0.03, color: "#ff7a2a"),
+                Rect(at: (0.0, -0.12), size: (0.2, 0.05), corner: 0.02, color: "#ffb060"),
+            ],
+            lights: [Point(at: (0.0, 0.07), color: "#ff8a3a", power: 0.6, reach: 0.8, size: 0.03)],
+        ),
+        // Решётка к мастеру: открывает её только провод от хозяина горна.
+        (
+            name: "решётка к мастеру",
+            at: (28.9, 0.22),
+            depth: 1,
+            door: (by: (0.0, 1.9), time: 0.8),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.12, 2.0), color: "#3a3640", solid: true),
+                Rect(at: (0.0, 0.0), size: (0.03, 2.0), color: "#6a6470"),
             ],
         ),
-        (name: "монета 13", at: (26.5, -0.45), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         // Разговор (Дм.6): старый мастер заговаривает сам, когда герой подходит (зона и провод Talk),
         // и снова — по E рядом. Диалог — story/dialogs/master.proshchanie.rdlg.
         (
