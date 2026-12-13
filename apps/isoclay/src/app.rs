@@ -199,6 +199,29 @@ impl IsoClay {
         }
     }
 
+    /// Новая модель с одним шаром: файл в папке `isoclay` первой папки моделей.
+    fn new_model(&mut self) {
+        let base = self.config.roots.first().cloned().unwrap_or_else(|| {
+            std::env::current_dir()
+                .unwrap_or_default()
+                .join("scenes")
+                .join("3d")
+                .join("models")
+        });
+        match crate::model::create_new(&base.join("isoclay")) {
+            Ok(path) => {
+                self.open(path);
+                if let Some(m) = &self.model {
+                    self.orbit = Orbit::fit(m.at.center, m.at.radius.max(0.6));
+                }
+            }
+            Err(e) => {
+                tracing::error!("{e}");
+                self.message = Some((true, e));
+            }
+        }
+    }
+
     /// Записать модель. `false` — не записалось (тогда закрывать или открывать другую
     /// нельзя: правки пропадут).
     fn save(&mut self) -> bool {
@@ -280,6 +303,10 @@ impl IsoClay {
                 }
                 Action::Then(After::Quit) => return self.close(event_loop),
                 Action::Then(After::Open(p)) => self.open(p),
+                Action::New if self.model.as_ref().is_some_and(|m| m.doc.dirty) => {
+                    self.ui.ask = Some(After::New);
+                }
+                Action::New | Action::Then(After::New) => self.new_model(),
             }
         }
         self.send_stand();

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use egui::{Color32, Frame, Key, KeyboardShortcut, Margin, Modifiers, PointerButton, Sense};
 use reyvec_sdf::shape_model::ModelStyle;
+use reyvec_sdf::shape3d::Axis;
 use reyvec_sdf::{Edit, EditOp, Shape3};
 use reyvec_shape_doc::{Command, kind_name, pick};
 
@@ -20,6 +21,8 @@ const ROW_HEIGHT: f32 = 22.0;
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Open(PathBuf),
+    /// Новая модель: файл с одним шаром рядом с другими моделями.
+    New,
     Save,
     /// Вписать модель в окно (новое место на подставке и камера).
     Fit,
@@ -32,6 +35,7 @@ pub enum Action {
 pub enum After {
     Quit,
     Open(PathBuf),
+    New,
 }
 
 /// Что интерфейс знает о кадре.
@@ -57,6 +61,9 @@ pub struct Ui {
     /// Заготовка с полки: щелчок по модели добавляет её (Alt — вырезает). `None` — щелчок
     /// выбирает слой.
     pub tool: Option<usize>,
+    /// Шов меняют колесом с Shift: когда колесо крутили в последний раз (все щелчки
+    /// колеса подряд — одна отмена).
+    wheel_group: Option<std::time::Instant>,
 }
 
 /// Знак операции в списке слоёв.
@@ -80,7 +87,7 @@ fn op_name(op: EditOp) -> &'static str {
 pub fn position(shape: &Shape3) -> Option<[f32; 3]> {
     match shape {
         Shape3::Move { at, .. } => Some(*at),
-        Shape3::Paint { shape, .. } => position(shape),
+        Shape3::Paint { shape, .. } | Shape3::Mirror { shape, .. } => position(shape),
         _ => None,
     }
 }
@@ -100,7 +107,45 @@ pub fn with_position(shape: &Shape3, at: [f32; 3]) -> Shape3 {
             material: *material,
             shape: Box::new(with_position(shape, at)),
         },
+        Shape3::Mirror {
+            axis,
+            smooth,
+            shape,
+        } => Shape3::Mirror {
+            axis: *axis,
+            smooth: *smooth,
+            shape: Box::new(with_position(shape, at)),
+        },
         other => other.clone().placed(at, [0.0; 3]),
+    }
+}
+
+/// Отражена ли форма зеркалом по X (снаружи, можно под `Paint`).
+pub fn mirrored_x(shape: &Shape3) -> bool {
+    match shape {
+        Shape3::Mirror { axis: Axis::X, .. } => true,
+        Shape3::Paint { shape, .. } => mirrored_x(shape),
+        _ => false,
+    }
+}
+
+/// Включить или снять зеркало по X (плоскость x = 0 модели). Цвет остаётся снаружи.
+pub fn toggle_mirror_x(shape: &Shape3) -> Shape3 {
+    match shape {
+        Shape3::Mirror {
+            axis: Axis::X,
+            shape,
+            ..
+        } => shape.as_ref().clone(),
+        Shape3::Paint { material, shape } => Shape3::Paint {
+            material: *material,
+            shape: Box::new(toggle_mirror_x(shape)),
+        },
+        other => Shape3::Mirror {
+            axis: Axis::X,
+            smooth: 0.0,
+            shape: Box::new(other.clone()),
+        },
     }
 }
 
@@ -214,11 +259,19 @@ impl Ui {
                 orbit.pan(d.x, d.y);
             }
             if resp.hovered() {
-                let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+                let (wheel, shift) = ui.input(|i| {
+                    // С Shift egui отдаёт колесо по горизонтали.
+                    let d = i.smooth_scroll_delta;
+                    (d.y + d.x, i.modifiers.shift)
+                });
                 if wheel != 0.0 {
-                    orbit.zoom(wheel / 50.0);
+                    match (shift, model.as_deref_mut()) {
+                        (true, Some(m)) => self.wheel_smooth(m, wheel),
+                        _ => orbit.zoom(wheel / 50.0),
+                    }
                 }
             }
+            self.end_wheel(model.as_deref_mut());
         });
         self.open_window(ui.ctx(), &mut out);
         self.close_window(ui.ctx(), model.as_deref(), &mut out);
@@ -232,6 +285,9 @@ impl Ui {
         };
         if key(Modifiers::COMMAND, Key::O) {
             self.show_open();
+        }
+        if key(Modifiers::COMMAND, Key::N) {
+            out.push(Action::New);
         }
         let Some(m) = model else {
             return;
@@ -272,6 +328,13 @@ impl Ui {
 
     fn bar(&mut self, ui: &mut egui::Ui, model: Option<&mut Model>, out: &mut Vec<Action>) {
         ui.horizontal(|ui| {
+            if ui
+                .button("Новая")
+                .on_hover_text("Ctrl+N: модель с одним шаром")
+                .clicked()
+            {
+                out.push(Action::New);
+            }
             if ui.button("Открыть…").on_hover_text("Ctrl+O").clicked() {
                 self.show_open();
             }
@@ -416,6 +479,33 @@ impl Ui {
         }
         if let Some((id, hidden)) = hide {
             m.apply(Command::SetHidden { id, hidden }).ok();
+        }
+    }
+
+    /// Колесо с Shift: шов выбранного слоя шире или уже.
+    fn wheel_smooth(&mut self, m: &mut Model, wheel: f32) {
+        let Some(i) = self.selected.and_then(|id| m.doc.index_of(id)) else {
+            return;
+        };
+        let e = &m.doc.edits()[i];
+        let id = e.id;
+        let step = (m.at.radius * 0.002).max(0.0005);
+        let smooth = (e.smooth + wheel.signum() * step * (wheel.abs() / 10.0).max(1.0)).max(0.0);
+        if self.wheel_group.is_none() {
+            m.doc.begin_group();
+        }
+        self.wheel_group = Some(std::time::Instant::now());
+        m.apply(Command::SetSmooth { id, smooth }).ok();
+    }
+
+    /// Колесо стоит дольше полсекунды — шов колесом закончен (одна отмена).
+    fn end_wheel(&mut self, m: Option<&mut Model>) {
+        let done = self
+            .wheel_group
+            .is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(500));
+        if let (true, Some(m)) = (done, m) {
+            m.doc.end_group();
+            self.wheel_group = None;
         }
     }
 
@@ -580,6 +670,16 @@ impl Ui {
                 shape: with_position(&e.shape, at),
             };
             drag_group(m, &r, cmd, changed);
+        }
+        ui.add_space(6.0);
+        let mut mirror = mirrored_x(&e.shape);
+        if ui
+            .checkbox(&mut mirror, "Зеркало по X")
+            .on_hover_text("Вторая половина отражена через середину модели (x = 0)")
+            .changed()
+        {
+            let shape = toggle_mirror_x(&e.shape);
+            m.apply(Command::SetShape { id, shape }).ok();
         }
         ui.add_space(10.0);
 
@@ -825,5 +925,43 @@ mod tests {
         let y = position(&last.shape).unwrap()[1];
         assert!((y + m.at.shift.y).abs() < 1e-3, "y = {y}");
         assert_eq!(m.doc.edits().len(), n + 3);
+    }
+
+    #[test]
+    fn mirror_toggles_and_keeps_colour_and_place() {
+        let s = Shape3::Paint {
+            material: 1,
+            shape: Box::new(Shape3::Sphere { radius: 0.1 }.placed([0.4, 0.2, 0.0], [0.0; 3])),
+        };
+        assert!(!mirrored_x(&s));
+        let m = toggle_mirror_x(&s);
+        assert!(mirrored_x(&m));
+        assert!(matches!(m, Shape3::Paint { material: 1, .. }));
+        // Отражённая половина — на другой стороне.
+        assert!(m.distance(glam::Vec3::new(-0.4, 0.2, 0.0)) < -0.09);
+        assert_eq!(position(&m), Some([0.4, 0.2, 0.0]));
+        let moved = with_position(&m, [0.5, 0.2, 0.0]);
+        assert!(mirrored_x(&moved), "сдвиг не снимает зеркало");
+        assert_eq!(toggle_mirror_x(&m), s);
+    }
+
+    #[test]
+    fn shift_wheel_widens_the_seam_in_one_undo() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/models/кузница/ведро.rshape");
+        let mut m = Model::open(&path).unwrap();
+        let mut state = Ui::default();
+        let id = m.doc.edits()[1].id;
+        state.selected = Some(id);
+        let before = m.doc.edits()[1].smooth;
+        for _ in 0..5 {
+            state.wheel_smooth(&mut m, 10.0);
+        }
+        assert!(m.doc.edits()[1].smooth > before);
+        state.wheel_group = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        state.end_wheel(Some(&mut m));
+        assert!(m.doc.undo());
+        assert_eq!(m.doc.edits()[1].smooth, before);
+        assert!(!m.doc.can_undo(), "пять щелчков колеса — одна отмена");
     }
 }

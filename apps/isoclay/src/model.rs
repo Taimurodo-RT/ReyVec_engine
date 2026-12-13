@@ -152,6 +152,31 @@ pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("не записать «{}»: {e}", path.display()))
 }
 
+/// Текст новой модели: один шар на подставке.
+pub const NEW_MODEL: &str = r#"// Модель IsoClay.
+(
+    format: "reyvec-shape",
+    version: 2,
+    style: Smooth,
+    next_id: 2,
+    shape: Stack(edits: [
+        (id: 1, name: "Шар", shape: Move(at: (0.0, 0.3, 0.0), shape: Sphere(radius: 0.3))),
+    ]),
+)
+"#;
+
+/// Записать новую модель в папку `dir` под первым свободным именем «модель-N».
+pub fn create_new(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("не создать папку «{}»: {e}", dir.display()))?;
+    let path = (1..10_000)
+        .map(|n| dir.join(format!("модель-{n}{}", reyvec_sdf::shape_model::EXTENSION)))
+        .find(|p| !p.exists())
+        .ok_or("нет свободного имени")?;
+    write_file(&path, NEW_MODEL)?;
+    Ok(path)
+}
+
 /// Модели в папках `models` (для окна «Открыть»): путь и имя от папки `models`.
 pub fn list_models(roots: &[PathBuf]) -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
@@ -227,6 +252,20 @@ mod tests {
         m.save().unwrap();
         let bak2 = std::fs::read_to_string(dir.join("models/ведро.rshape.bak")).unwrap();
         assert_eq!(bak2, bak);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn new_model_gets_a_free_name_and_opens() {
+        let dir = std::env::temp_dir().join(format!("isoclay-new-{}", std::process::id()));
+        let a = create_new(&dir).unwrap();
+        let b = create_new(&dir).unwrap();
+        assert_ne!(a, b);
+        assert!(a.ends_with("модель-1.rshape"));
+        let m = Model::open(&b).unwrap();
+        assert_eq!(m.doc.edits().len(), 1);
+        assert_eq!(m.doc.state().next_id, 2);
+        assert!(m.cost.error.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
