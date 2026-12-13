@@ -1,0 +1,26 @@
+(
+    format: "reyvec-replay",
+    version: 1,
+    scene: "level-yard.rscene",
+    start: 0.0,
+    steps: 180,
+    fingerprint: 1821908440587670297,
+    changes: [
+        (21, Input((
+            held: 2,
+            pressed: 0,
+            aimed: 0,
+            aim: None,
+            game_held: 0,
+            game_pressed: 0,
+        ))),
+    ],
+    outcome: Some((
+        travel: Some((
+            level: "scenes/level-cellar.rscene",
+            point: "дверь во двор",
+            finish: false,
+        )),
+        alive: true,
+    )),
+)
