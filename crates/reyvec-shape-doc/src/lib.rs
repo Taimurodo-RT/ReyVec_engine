@@ -15,6 +15,8 @@
 //! - **Запись** — файл целиком в одном виде (слой на строку), комментарии в начале файла
 //!   сохраняются.
 
+pub mod pick;
+
 use std::sync::Arc;
 
 use reyvec_sdf::material_file::{Color3, MaterialEntry};

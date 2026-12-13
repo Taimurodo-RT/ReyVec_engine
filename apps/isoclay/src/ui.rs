@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use egui::{Color32, Frame, Key, KeyboardShortcut, Margin, Modifiers, PointerButton, Sense};
 use reyvec_sdf::shape_model::ModelStyle;
 use reyvec_sdf::{Edit, EditOp, Shape3};
-use reyvec_shape_doc::{Command, kind_name};
+use reyvec_shape_doc::{Command, kind_name, pick};
 
 use crate::model::Model;
 use crate::view::Orbit;
@@ -54,6 +54,9 @@ pub struct Ui {
     name_edit: Option<(u32, String)>,
     /// Прямоугольник окна просмотра (точки интерфейса).
     pub viewport: Option<egui::Rect>,
+    /// Заготовка с полки: щелчок по модели добавляет её (Alt — вырезает). `None` — щелчок
+    /// выбирает слой.
+    pub tool: Option<usize>,
 }
 
 /// Знак операции в списке слоёв.
@@ -196,6 +199,12 @@ impl Ui {
                     DIM,
                 );
             }
+            if resp.clicked()
+                && let (Some(m), Some(pos)) = (model.as_deref_mut(), resp.interact_pointer_pos())
+            {
+                let alt = ui.input(|i| i.modifiers.alt);
+                self.click(m, orbit, rect, pos, alt);
+            }
             let d = resp.drag_delta();
             if resp.dragged_by(PointerButton::Primary) {
                 orbit.orbit(d.x, d.y);
@@ -240,6 +249,9 @@ impl Ui {
         }
         if key(Modifiers::NONE, Key::F) {
             out.push(Action::Fit);
+        }
+        if key(Modifiers::NONE, Key::Escape) {
+            self.tool = None;
         }
         if let Some(id) = self.selected {
             if key(Modifiers::NONE, Key::Delete) {
@@ -317,6 +329,23 @@ impl Ui {
             {
                 out.push(Action::Fit);
             }
+            ui.separator();
+            if ui
+                .selectable_label(self.tool.is_none(), "Выбор")
+                .on_hover_text("Щелчок по модели выбирает слой (Esc)")
+                .clicked()
+            {
+                self.tool = None;
+            }
+            for (k, (name, _)) in new_shapes(1.0).iter().enumerate() {
+                if ui
+                    .selectable_label(self.tool == Some(k), *name)
+                    .on_hover_text("Щелчок по модели добавляет, с Alt — вырезает")
+                    .clicked()
+                {
+                    self.tool = Some(k);
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let dirty = if m.doc.dirty { " •" } else { "" };
                 ui.label(format!("{}{dirty}", m.name()))
@@ -390,22 +419,76 @@ impl Ui {
         }
     }
 
-    fn insert(&mut self, m: &mut Model, shape: Shape3) {
-        let at = m.at.center - m.at.shift;
+    /// Щелчок в окне просмотра: луч из камеры в модель. С заготовкой — новая правка там,
+    /// куда попал луч (мимо модели — на уровне её низа), без неё — выбор слоя под мышью.
+    fn click(
+        &mut self,
+        m: &mut Model,
+        orbit: &Orbit,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        alt: bool,
+    ) {
+        let screen = [
+            (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
+            1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+        ];
+        let camera = orbit.camera();
+        let (origin, dir) = camera.ray(screen, rect.width() / rect.height().max(1.0));
+        // Модель стоит на подставке со сдвигом: луч — в её собственные координаты.
+        let origin = origin - m.at.shift;
+        let hit = pick::ray(m.doc.edits(), origin, dir, camera.far);
+        let Some(tool) = self.tool else {
+            self.selected = hit.map(|h| h.id);
+            self.name_edit = None;
+            return;
+        };
+        let at = match hit {
+            Some(h) => h.point,
+            None => {
+                // Плоскость низа модели (верх подставки).
+                let floor = -m.at.shift.y;
+                if dir.y.abs() < 1e-4 {
+                    return;
+                }
+                let t = (floor - origin.y) / dir.y;
+                if t <= 0.0 {
+                    return;
+                }
+                origin + dir * t
+            }
+        };
+        let r = (m.at.radius * 0.15).max(0.02);
+        let shape = new_shapes(r)
+            .into_iter()
+            .nth(tool)
+            .map_or(Shape3::Sphere { radius: r }, |(_, s)| s);
+        let op = if alt { EditOp::Cut } else { EditOp::Add };
+        let place = m.doc.edits().len();
+        self.add_edit(m, op, shape.placed(at.to_array(), [0.0; 3]), place);
+    }
+
+    /// Новая правка на место `place` с умолчанием шва по стилю модели; она же выбрана.
+    fn add_edit(&mut self, m: &mut Model, op: EditOp, shape: Shape3, place: usize) {
         let smooth = match m.doc.state().style {
             ModelStyle::Smooth => (m.at.radius * 0.05).max(0.005),
             ModelStyle::Faceted => 0.0,
         };
-        let mut edit = Edit::with(EditOp::Add, smooth, shape.placed(at.to_array(), [0.0; 3]));
+        let mut edit = Edit::with(op, smooth, shape);
         edit.name = kind_name(&edit.shape).to_string();
-        let place = self
-            .selected
-            .and_then(|id| m.doc.index_of(id))
-            .map_or(m.doc.edits().len(), |i| i + 1);
         if let Ok(id) = m.apply(Command::Insert { at: place, edit }) {
             self.selected = Some(id);
             self.name_edit = None;
         }
+    }
+
+    fn insert(&mut self, m: &mut Model, shape: Shape3) {
+        let at = m.at.center - m.at.shift;
+        let place = self
+            .selected
+            .and_then(|id| m.doc.index_of(id))
+            .map_or(m.doc.edits().len(), |i| i + 1);
+        self.add_edit(m, EditOp::Add, shape.placed(at.to_array(), [0.0; 3]), place);
     }
 
     fn remove(&mut self, m: &mut Model, id: u32) {
@@ -696,5 +779,51 @@ mod tests {
         let view = state.viewport.expect("окно просмотра есть");
         assert!(view.width() > 400.0 && view.height() > 400.0);
         assert!(!model.doc.dirty);
+    }
+
+    /// Щелчок в середину окна: без заготовки выбирает слой под мышью, с заготовкой —
+    /// добавляет правку на поверхность, с Alt — вырезание. Мимо модели — на пол подставки.
+    #[test]
+    fn click_selects_and_adds() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/models/кузница/наковальня.rshape");
+        let mut m = Model::open(&path).unwrap();
+        let orbit = Orbit::fit(m.at.center, m.at.radius);
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 600.0));
+        let mut state = Ui::default();
+        state.click(&mut m, &orbit, rect, rect.center(), false);
+        let picked = state.selected.expect("в середине окна — модель");
+        assert!(m.doc.index_of(picked).is_some());
+        assert!(!m.doc.dirty);
+
+        let n = m.doc.edits().len();
+        state.tool = Some(0);
+        state.click(&mut m, &orbit, rect, rect.center(), false);
+        assert_eq!(m.doc.edits().len(), n + 1);
+        let added = m.doc.edits().last().unwrap();
+        assert_eq!(added.op, EditOp::Add);
+        assert_eq!(state.selected, Some(added.id));
+        // Новая правка стоит на поверхности модели.
+        let at = glam::Vec3::from(position(&added.shape).unwrap());
+        let before = Shape3::Stack {
+            edits: m.doc.edits()[..n].to_vec(),
+        };
+        assert!(before.distance(at).abs() < 1e-3);
+
+        state.click(&mut m, &orbit, rect, rect.center(), true);
+        assert_eq!(m.doc.edits().last().unwrap().op, EditOp::Cut);
+
+        // Угол окна смотрит мимо модели вниз, на пол: правка встаёт на уровень низа.
+        state.click(
+            &mut m,
+            &orbit,
+            rect,
+            rect.left_bottom() + egui::vec2(5.0, -5.0),
+            false,
+        );
+        let last = m.doc.edits().last().unwrap();
+        let y = position(&last.shape).unwrap()[1];
+        assert!((y + m.at.shift.y).abs() < 1e-3, "y = {y}");
+        assert_eq!(m.doc.edits().len(), n + 3);
     }
 }
