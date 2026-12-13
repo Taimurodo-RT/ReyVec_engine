@@ -410,10 +410,14 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                 physics.advance(STEP);
                 now += step;
                 stepped = true;
-                shared.steps.fetch_add(1, Ordering::AcqRel);
                 let snap = snapshot(&physics, now);
-                let mut snaps = lock(&shared.snaps);
-                snaps.0 = std::mem::replace(&mut snaps.1, snap);
+                {
+                    let mut snaps = lock(&shared.snaps);
+                    snaps.0 = std::mem::replace(&mut snaps.1, snap);
+                }
+                // Счёт шагов — после снимка: кто увидел шаг, тот видит и его снимок
+                // (иначе проверка, дождавшись шага, читала прошлый снимок).
+                shared.steps.fetch_add(1, Ordering::AcqRel);
             }
             sim = Some(now);
             shared.seen.store(clock.to_bits(), Ordering::Release);
@@ -564,6 +568,28 @@ mod tests {
         logic.set_clock(f64::from(STEP));
         wait_steps(&logic, 1);
         assert_eq!(logic.steps(), 1);
+    }
+
+    /// Дождавшись шага, видишь и его снимок: счёт шагов растёт после снимка. Раньше
+    /// счёт рос до снимка, и проверка, дождавшаяся шага, изредка читала прошлый
+    /// (так падал places_between_snapshots_are_blended на Windows).
+    #[test]
+    fn a_seen_step_has_its_snapshot() {
+        let s = scene();
+        let logic = SpaceLogic::start(SpacePhysics::new(&s).unwrap().unwrap());
+        set_clock_seen(&logic, 0.0);
+        let step = f64::from(STEP);
+        for k in 1..=300u32 {
+            logic.set_clock(f64::from(k) * step);
+            while logic.steps() < u64::from(k) {
+                std::hint::spin_loop();
+            }
+            let t = logic.time();
+            assert!(
+                (t - f64::from(k) * step).abs() < 1e-9,
+                "шаг {k} виден, а снимок от {t}"
+            );
+        }
     }
 
     #[test]
