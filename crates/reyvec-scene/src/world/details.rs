@@ -258,3 +258,51 @@ pub(super) fn crumble(
         };
     }
 }
+
+/// Батут (Дм.8ц): кто встал на него сверху, взлетает на `height`.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Spring {
+    pub(super) center: [f64; 2],
+    pub(super) half: [f64; 2],
+    pub(super) height: f64,
+}
+
+/// Батуты подбрасывают героев, стоящих на них (после шага героя: стоит — значит,
+/// приземлился или пришёл на батут на этом шаге).
+pub(super) fn springs(
+    mut events: ResMut<Events>,
+    mut players: Query<&mut Player>,
+    springs: Query<(&Spring, &GlobalPlacement), Without<Hidden>>,
+) {
+    let step = events.step;
+    for (s, g) in &springs {
+        if g.hidden {
+            continue;
+        }
+        let area = props::area_in(g, s.center, s.half);
+        for mut p in &mut players {
+            let b = p.body.bounds(&p.tuning);
+            let on_top = p.body.on_ground
+                && (b.min[1] - area.max[1]).abs() < 0.03
+                && b.max[0] > area.min[0]
+                && b.min[0] < area.max[0];
+            if !on_top {
+                continue;
+            }
+            let tuning = p.tuning;
+            p.body.launch(&tuning, s.height);
+            let at = [((b.min[0] + b.max[0]) * 0.5) as f32, b.min[1] as f32];
+            events.list.push_back((
+                step,
+                GameEvent::Cue {
+                    at,
+                    cue: crate::Cue::Jump,
+                    power: 1.0,
+                    dir: 0.0,
+                    sound: true,
+                    burst: true,
+                },
+            ));
+        }
+    }
+}

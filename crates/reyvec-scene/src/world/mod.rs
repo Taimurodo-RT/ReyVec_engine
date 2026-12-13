@@ -281,6 +281,7 @@ impl SceneWorld {
             key: false,
             coin: false,
             heal: 0,
+            spring: None,
             parallax: None,
             crumble: None,
             exit: None,
@@ -346,6 +347,7 @@ impl SceneWorld {
                     shots::fly_shots,
                     details::keys_and_locks,
                     details::crumble,
+                    details::springs,
                 )
                     .chain(),
                 signals,

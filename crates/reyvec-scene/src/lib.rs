@@ -448,6 +448,10 @@ pub struct NodeDesc {
     /// сердце.
     #[serde(default)]
     pub heal: u32,
+    /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
+    /// единиц (0,3–5), нажат прыжок или нет.
+    #[serde(default)]
+    pub spring: Option<f64>,
     /// Дальность (Дм.8ж, параллакс): какую долю движения камеры повторяет предмет с детьми,
     /// по x и y. `(1, 1)` — как все (нет поля — так же), `(0, 0)` — стоит на экране,
     /// `(0.3, 0.9)` — далёкие горы. Только для декораций: твёрдого, героя и врагов у
@@ -1487,6 +1491,7 @@ impl NodeDesc {
             key: false,
             coin: false,
             heal: 0,
+            spring: None,
             parallax: None,
             crumble: None,
             exit: None,
@@ -1625,6 +1630,19 @@ impl NodeDesc {
         }
         if self.heal > 0 && (self.key || self.coin || self.door.is_some()) {
             return Err("heal — без key, coin и door у того же предмета".into());
+        }
+        if let Some(h) = self.spring {
+            if !(h.is_finite() && (0.3..=5.0).contains(&h)) {
+                return Err(format!("spring {h} — нужно от 0,3 до 5"));
+            }
+            let solid = !self.solids.is_empty()
+                || self
+                    .shapes
+                    .iter()
+                    .any(|s| s.solid_flags() != (false, false));
+            if !solid {
+                return Err("spring: у батута нет твёрдого (solids)".into());
+            }
         }
         if let Some(h) = &self.hint
             && (h.trim().is_empty() || h.chars().count() > 200)

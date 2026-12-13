@@ -349,6 +349,14 @@ impl Spawner<'_> {
                 Dynamic,
             ));
         }
+        if let Some(height) = n.spring {
+            let (center, half) = super::props::touch_box(n);
+            self.world.entity_mut(me).insert(super::details::Spring {
+                center,
+                half,
+                height,
+            });
+        }
         if let Some(c) = n.crumble {
             self.world
                 .entity_mut(me)

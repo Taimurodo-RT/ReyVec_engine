@@ -384,6 +384,25 @@ def sign(lv, name, x, text, comment=None):
     )
 
 
+def spring(lv, name, x, height, comment=None):
+    """Батут (Дм.8ц): встал сверху — взлетаешь на `height`, кнопка не нужна."""
+    lv.node(
+        f"""(
+            name: "{name}",
+            at: {p(x, FT + 0.04)},
+            depth: 1,
+            spring: {f(height)},
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.36, 0.08), corner: 0.02, color: "#c0503a", solid: true),
+                Rect(at: (0.0, 0.03), size: (0.3, 0.02), color: "#ffb070"),
+                Rect(at: (-0.14, -0.035), size: (0.04, 0.03), color: "#5a4028"),
+                Rect(at: (0.14, -0.035), size: (0.04, 0.03), color: "#5a4028"),
+            ],
+        ),""",
+        comment,
+    )
+
+
 def mover(lv, name, x, top, points, speed, wait, color, w=0.6, comment=None):
     pts = ", ".join(p(a, b) for a, b in points)
     lv.node(
@@ -562,6 +581,9 @@ def les2():
     lv.secret(12.0)
     sign(lv, "табличка: доски", -1.6, "Гнилые доски падают, если на них стоять. Не задерживайся!", "Табличка с подсказкой (Дм.8с).")
     lv.heart(28.4, 1)
+    spring(lv, "батут под дубом", 27.0, 1.6, "Батут (Дм.8ц): подбрасывает на высокую ветку с монетами.")
+    lv.plat(27.95, FT + 1.4, 0.8)
+    lv.coins_over(27.7, 28.2, FT + 1.58, 3)
     top = [HERO]
     top += door("вход с опушки", -4.5, "scenes/les-1.rscene", "выход в лес", ("#6a5232", "#15171c"),
                 ("#ffe0a0", "1.0", "1.2"))

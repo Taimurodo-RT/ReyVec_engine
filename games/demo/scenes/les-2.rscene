@@ -204,6 +204,7 @@
                 (at: (34.5, -0.6), size: (0.8, 0.36)),
                 (at: (35.6, -0.15), size: (0.8, 0.1)),
                 (at: (12.0, 0.02), size: (0.6, 0.1)),
+                (at: (27.95, 0.57), size: (0.8, 0.1)),
             ],
             shapes: [
                 Rect(at: (-2.8, -1.08), size: (4.4, 0.6), color: "#2f4a28"),
@@ -228,6 +229,7 @@
                 Rect(at: (34.5, -0.6), size: (0.8, 0.36), color: "#2f4a28"),
                 Rect(at: (35.6, -0.15), size: (0.8, 0.1), color: "#2f4a28"),
                 Rect(at: (12.0, 0.02), size: (0.6, 0.1), color: "#2f4a28"),
+                Rect(at: (27.95, 0.57), size: (0.8, 0.1), color: "#2f4a28"),
             ],
         ),
         // Колючки на дне ямы: ранят и отбрасывают, из ямы можно выпрыгнуть.
@@ -566,5 +568,21 @@
         ),
         // Сердце (Дм.8у): лечит раненого героя, здоровому не даётся.
         (name: "сердце 1", at: (28.4, -0.62), depth: 2, heal: 1, touch: (0.14, 0.14), bob: (by: (0.0, 0.025), period: 1.6), shapes: [Circle(at: (-0.025, 0.012), r: 0.032, color: "#e0473f"), Circle(at: (0.025, 0.012), r: 0.032, color: "#e0473f"), Polygon(points: [(-0.056, 0.0), (0.056, 0.0), (0.0, -0.06)], color: "#e0473f"), Circle(at: (-0.03, 0.022), r: 0.01, color: "#ffb0a8")], lights: [Point(at: (0.0, 0.0), color: "#ff5a4a", power: 0.25, reach: 0.4, size: 0.02)]),
+        // Батут (Дм.8ц): подбрасывает на высокую ветку с монетами.
+        (
+            name: "батут под дубом",
+            at: (27.0, -0.74),
+            depth: 1,
+            spring: 1.6,
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.36, 0.08), corner: 0.02, color: "#c0503a", solid: true),
+                Rect(at: (0.0, 0.03), size: (0.3, 0.02), color: "#ffb070"),
+                Rect(at: (-0.14, -0.035), size: (0.04, 0.03), color: "#5a4028"),
+                Rect(at: (0.14, -0.035), size: (0.04, 0.03), color: "#5a4028"),
+            ],
+        ),
+        (name: "монета 23", at: (27.7, 0.8), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 24", at: (27.95, 0.8), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 25", at: (28.2, 0.8), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
     ],
 )
