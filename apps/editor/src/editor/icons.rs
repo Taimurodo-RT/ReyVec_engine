@@ -31,9 +31,12 @@ fn texture(ctx: &egui::Context, name: &str, px: u32, weight: f32) -> Option<Text
     }
     // `ph:имя` — Phosphor с полки движка (И.14в2б): для поиска значков игры.
     let svg = match reyvec_icons::phosphor::bare(name) {
-        Some(bare) => {
-            reyvec_icons::phosphor::svg(reyvec_files::engine_root(), bare, "regular", "#FFFFFF")?
-        }
+        Some(bare) => reyvec_icons::phosphor::svg(
+            reyvec_files::engine_root(),
+            bare,
+            reyvec_icons::phosphor::weight_name(weight),
+            "#FFFFFF",
+        )?,
         None => reyvec_icons::svg(name, weight, "#FFFFFF")?,
     };
     let vector = reyvec_ui::image::UiVector::parse(svg.as_bytes()).ok()?;
@@ -49,6 +52,20 @@ fn texture(ctx: &egui::Context, name: &str, px: u32, weight: f32) -> Option<Text
     );
     map.insert(key, t.clone());
     Some(t)
+}
+
+/// Значок `name` стороной `size` и толщиной `weight` (у Phosphor — вес по толщине:
+/// 1 тонкий … 2.5 жирный, 10 залитый, 11 двухцветный) для просмотра в библиотеке.
+pub(crate) fn image_sized(
+    ctx: &egui::Context,
+    name: &str,
+    size: f32,
+    weight: f32,
+    color: Color32,
+) -> Option<egui::Image<'static>> {
+    let px = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
+    let t = texture(ctx, name, px, weight)?;
+    Some(egui::Image::new((t.id(), vec2(size, size))).tint(color))
 }
 
 /// Значок `name` стороной `size` с серединой в `c`, цветом `color`.

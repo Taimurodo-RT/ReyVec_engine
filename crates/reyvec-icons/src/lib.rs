@@ -370,6 +370,18 @@ pub mod phosphor {
         ))
     }
 
+    /// Слова для поиска значка `name` (без приставки).
+    pub fn words(shelf: &Path, name: &str) -> Vec<String> {
+        table(shelf, "tags.txt")
+            .and_then(|t| t.get(name))
+            .map_or(Vec::new(), |t| {
+                t.split(',')
+                    .filter(|w| !w.is_empty() && !w.starts_with('*'))
+                    .map(str::to_owned)
+                    .collect()
+            })
+    }
+
     /// Значок `name` (без приставки) входит в категорию `c` (нет полки — нет).
     pub fn in_category(shelf: &Path, name: &str, c: &super::Category) -> bool {
         table(shelf, "categories.txt")

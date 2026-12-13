@@ -1007,13 +1007,13 @@ impl UiScreens {
                     let mut chosen = false;
                     egui::Popup::from_toggle_button_response(&arrow)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .width(super::icon_pick::PICK_WIDTH)
+                        .width(crate::editor::icon_pick::PICK_WIDTH)
                         .show(|ui| {
                             let (_, pick) = open.icon_pick.get_or_insert_with(|| {
                                 (path.clone(), quick::IconPick::new(&now, Some(ui_dir)))
                             });
-                            super::icon_pick::search_field(ui, pick, false);
-                            if super::icon_pick::icon_grid(ui, pick) {
+                            crate::editor::icon_pick::search_field(ui, pick, false);
+                            if crate::editor::icon_pick::icon_grid(ui, pick) {
                                 let t = pick.name().to_owned();
                                 card.edits
                                     .push((Edit::Arg("icon", Some(format!("\"{t}\""))), true));
@@ -2813,6 +2813,46 @@ mod tests {
         bot.click_at(icon.rect.center());
         bot.settle();
         assert!(read().contains("icon: \"sword\""), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Зн.3: «Библиотека значков…» из окна выбора открывает большое окно; там выбрать
+    /// значок и «Вставить в блок» — он у выбранной кнопки.
+    #[test]
+    fn icon_library_puts_the_icon_into_the_button() {
+        let dir = std::env::temp_dir().join(format!("reyvec-icon-lib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Кнопка");
+        bot.settle();
+        bot.click("▾");
+        bot.click("Библиотека значков…");
+        bot.settle();
+        assert!(bot.ui.icon_library().open, "окно библиотеки открыто");
+        bot.click("Поиск значка");
+        bot.type_only("корона");
+        let icon = bot
+            .all("crown")
+            .into_iter()
+            .find(|w| w.role == egui::Role::Button && w.label == "crown")
+            .expect("корона в сетке библиотеки");
+        bot.click_at(icon.rect.center());
+        bot.settle();
+        assert_eq!(bot.ui.icon_library().chosen(), "crown");
+        bot.click("Вставить в блок");
+        bot.settle();
+        assert!(read().contains("icon: \"crown\""), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -62,7 +62,6 @@ mod dialogs;
 mod edit;
 mod elements;
 mod files;
-mod icon_pick;
 mod langs;
 mod layers_card;
 mod lens;
@@ -74,6 +73,7 @@ mod screen_card;
 #[allow(dead_code)]
 pub(crate) mod preview;
 mod quick;
+pub(crate) use quick::thumb as quick_thumb;
 mod quick_more;
 mod sample;
 #[cfg(test)]

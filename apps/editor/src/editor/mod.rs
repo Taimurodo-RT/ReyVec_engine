@@ -37,6 +37,8 @@ mod ext;
 pub(crate) mod files;
 mod geom;
 mod history;
+mod icon_library;
+mod icon_pick;
 mod icons;
 pub(crate) mod journal;
 mod labels;

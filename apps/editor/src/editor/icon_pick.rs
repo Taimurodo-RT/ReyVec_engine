@@ -7,29 +7,30 @@
 //! Сетка рисует только видимые строки: значков больше трёх тысяч.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 
 use egui::{RichText, Ui, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::editor::theme::*;
+use super::theme::*;
 
 /// Значок и поиск по библиотеке.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct IconPick {
-    pub(super) name: String,
+    pub(crate) name: String,
     /// Что набрано в поиске (англ. слова Lucide: «sword», «heart», «settings»).
-    pub(super) query: String,
+    pub(crate) query: String,
     /// Свои значки игры: имена файлов `ui/icons/*.svg` без `.svg`.
-    pub(super) own: Vec<String>,
-    pub(super) ui_dir: Option<PathBuf>,
+    pub(crate) own: Vec<String>,
+    pub(crate) ui_dir: Option<PathBuf>,
     /// Что выбрано слева.
-    pub(super) shelf: Shelf,
+    pub(crate) shelf: Shelf,
+    /// Показывать Phosphor и без `ph:` в поиске (переключатель библиотеки).
+    pub(crate) prefer_ph: bool,
 }
 
 /// Полка слева: все, свои или категория из [`reyvec_icons::CATEGORY_LIST`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(super) enum Shelf {
+pub(crate) enum Shelf {
     #[default]
     All,
     Own,
@@ -37,7 +38,7 @@ pub(super) enum Shelf {
 }
 
 /// Сколько значков помнят «Недавние».
-pub(super) const RECENT: usize = 16;
+pub(crate) const RECENT: usize = 16;
 /// Клетка сетки.
 const CELL: f32 = 30.0;
 /// Высота сетки и списка категорий.
@@ -45,10 +46,10 @@ const GRID_HEIGHT: f32 = 300.0;
 /// Ширина списка категорий.
 const SHELF_WIDTH: f32 = 128.0;
 /// Ширина всего окна выбора.
-pub(super) const PICK_WIDTH: f32 = 480.0;
+pub(crate) const PICK_WIDTH: f32 = 480.0;
 
 /// Свои значки игры: `ui/icons/*.svg`, имена без `.svg`, по алфавиту.
-pub(super) fn own_icons(ui_dir: Option<&Path>) -> Vec<String> {
+pub(crate) fn own_icons(ui_dir: Option<&Path>) -> Vec<String> {
     let Some(Ok(rd)) = ui_dir.map(|d| std::fs::read_dir(d.join("icons"))) else {
         return Vec::new();
     };
@@ -75,6 +76,7 @@ impl IconPick {
             own,
             ui_dir,
             shelf: Shelf::All,
+            prefer_ph: false,
         }
     }
 
@@ -84,14 +86,20 @@ impl IconPick {
     }
 
     /// Набор сейчас Phosphor: `ph:` в поиске или у выбранного значка.
-    fn phosphor(&self) -> bool {
+    pub(crate) fn phosphor(&self) -> bool {
         let ph = reyvec_icons::phosphor::PREFIX;
         let q = self.query.trim();
-        q.starts_with(ph) || (q.is_empty() && self.name.starts_with(ph))
+        q.starts_with(ph) || (q.is_empty() && self.name.starts_with(ph)) || self.prefer_ph
+    }
+
+    /// Свои значки берутся из `ui_dir/icons`.
+    pub(crate) fn set_dir(&mut self, ui_dir: Option<PathBuf>) {
+        self.own = own_icons(ui_dir.as_deref());
+        self.ui_dir = ui_dir;
     }
 
     /// Значок можно показать: свой из этого проекта или есть в наборе.
-    fn exists(&self, name: &str) -> bool {
+    pub(crate) fn exists(&self, name: &str) -> bool {
         match reyvec_icons::phosphor::bare(name) {
             Some(b) => reyvec_icons::phosphor::has(reyvec_files::engine_root(), b),
             None => self.own.iter().any(|o| o == name) || reyvec_icons::has(name),
@@ -102,23 +110,23 @@ impl IconPick {
 // ---- Привычки: «Недавние» и «Избранное» ----
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(super) struct Habits {
+pub(crate) struct Habits {
     #[serde(default)]
-    pub(super) recent: Vec<String>,
+    pub(crate) recent: Vec<String>,
     #[serde(default)]
-    pub(super) favourites: Vec<String>,
+    pub(crate) favourites: Vec<String>,
 }
 
 impl Habits {
     /// Значок выбран: в начало «Недавних», без повторов.
-    pub(super) fn used(&mut self, name: &str) {
+    pub(crate) fn used(&mut self, name: &str) {
         self.recent.retain(|n| n != name);
         self.recent.insert(0, name.to_owned());
         self.recent.truncate(RECENT);
     }
 
     /// Добавить в «Избранное» или убрать оттуда.
-    pub(super) fn flip_favourite(&mut self, name: &str) {
+    pub(crate) fn flip_favourite(&mut self, name: &str) {
         if let Some(i) = self.favourites.iter().position(|n| n == name) {
             self.favourites.remove(i);
         } else {
@@ -136,25 +144,40 @@ fn habits_path() -> Option<PathBuf> {
     Some(exe.parent()?.join("settings").join("icons.ron"))
 }
 
-fn habits() -> &'static Mutex<Habits> {
+#[cfg(not(test))]
+fn with_habits<R>(f: impl FnOnce(&mut Habits) -> R) -> R {
+    use std::sync::{Mutex, OnceLock};
     static H: OnceLock<Mutex<Habits>> = OnceLock::new();
-    H.get_or_init(|| {
+    let h = H.get_or_init(|| {
         let h = habits_path()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| ron::from_str(&t).ok())
             .unwrap_or_default();
         Mutex::new(h)
-    })
+    });
+    f(&mut h.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// В тестах у каждого потока свои привычки: тесты идут разом, и чужие «Недавние»
+/// сдвигали бы окно под мышью робота.
+#[cfg(test)]
+fn with_habits<R>(f: impl FnOnce(&mut Habits) -> R) -> R {
+    thread_local! {
+        static H: std::cell::RefCell<Habits> = std::cell::RefCell::default();
+    }
+    H.with(|h| f(&mut h.borrow_mut()))
 }
 
 /// Поменять привычки и записать файл.
 fn change_habits(f: impl FnOnce(&mut Habits)) {
-    let mut h = habits().lock().unwrap_or_else(|e| e.into_inner());
-    f(&mut h);
+    let h = with_habits(|h| {
+        f(h);
+        h.clone()
+    });
     let Some(path) = habits_path() else {
         return;
     };
-    let text = match ron::ser::to_string_pretty(&*h, ron::ser::PrettyConfig::default()) {
+    let text = match ron::ser::to_string_pretty(&h, ron::ser::PrettyConfig::default()) {
         Ok(t) => t,
         Err(e) => {
             tracing::warn!("Привычки значков не записаны: {e}");
@@ -171,13 +194,13 @@ fn change_habits(f: impl FnOnce(&mut Habits)) {
 }
 
 fn habits_now() -> Habits {
-    habits().lock().unwrap_or_else(|e| e.into_inner()).clone()
+    with_habits(|h| h.clone())
 }
 
 // ---- Поиск ----
 
 /// Значки по поиску и полке: свои (имя содержит набранное), потом набор.
-pub(super) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
+pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
     let q = i.query.trim().to_lowercase();
     let ph = reyvec_icons::phosphor::PREFIX;
     let shelf_dir = reyvec_files::engine_root();
@@ -240,10 +263,15 @@ fn shelves(i: &IconPick) -> Vec<usize> {
 
 /// Поле поиска значка; `focus` — поставить в него курсор.
 pub(crate) fn search_field(ui: &mut Ui, i: &mut IconPick, focus: bool) {
+    search_field_wide(ui, i, focus, PICK_WIDTH - 16.0);
+}
+
+/// Поле поиска шириной `width`.
+pub(crate) fn search_field_wide(ui: &mut Ui, i: &mut IconPick, focus: bool, width: f32) {
     let r = ui.add(
         egui::TextEdit::singleline(&mut i.query)
             .hint_text("Поиск: меч, сердце, sword; ph:меч — Phosphor")
-            .desired_width(PICK_WIDTH - 16.0),
+            .desired_width(width),
     );
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Поиск значка"));
     if focus {
@@ -265,10 +293,9 @@ fn cell(ui: &mut Ui, i: &IconPick, name: &str, own: bool, size: f32, star: bool)
         ui.painter().rect_filled(rect, RADIUS_S, SELECT_BG);
     }
     let r = if own {
-        let tex = i
-            .ui_dir
-            .as_ref()
-            .and_then(|d| super::quick::thumb(ui.ctx(), &d.join(format!("icons/{name}.svg"))));
+        let tex = i.ui_dir.as_ref().and_then(|d| {
+            super::ui_screens::quick_thumb(ui.ctx(), &d.join(format!("icons/{name}.svg")))
+        });
         match tex {
             Some(t) => ui.add(
                 egui::Button::image(
@@ -329,80 +356,127 @@ fn habit_row(
     chosen
 }
 
-/// Всё окно выбора под полем поиска: привычки, категории, сетка.
-/// `true` — выбрали другой значок.
-pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
-    let habits = habits_now();
-    let mut chosen: Option<String> = None;
-    chosen = habit_row(ui, i, "Недавние", &habits.recent, &habits.favourites).or(chosen);
-    chosen = habit_row(ui, i, "Избранное", &habits.favourites, &habits.favourites).or(chosen);
+/// Обе строки привычек; выбранный в них значок.
+pub(crate) fn habit_rows(ui: &mut Ui, i: &IconPick) -> Option<String> {
+    let h = habits_now();
+    let a = habit_row(ui, i, "Недавние", &h.recent, &h.favourites);
+    let b = habit_row(ui, i, "Избранное", &h.favourites, &h.favourites);
+    a.or(b)
+}
+
+/// Значок в «Избранном».
+pub(crate) fn is_favourite(name: &str) -> bool {
+    habits_now().favourites.iter().any(|n| n == name)
+}
+
+/// Добавить в «Избранное» или убрать.
+pub(crate) fn flip_favourite(name: &str) {
+    change_habits(|h| h.flip_favourite(name));
+}
+
+/// Значок выбран: в «Недавние».
+pub(crate) fn remember(name: &str) {
+    change_habits(|h| h.used(name));
+}
+
+/// Список полок слева шириной `width`, высотой `height`.
+pub(crate) fn shelf_list(ui: &mut Ui, i: &mut IconPick, width: f32, height: f32) {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        egui::ScrollArea::vertical()
+            .id_salt("icon-shelves")
+            .max_height(height)
+            .show(ui, |ui| {
+                ui.set_width(width - 10.0);
+                let cats = shelves(i);
+                let has_own = !i.own.is_empty();
+                let mut shelf = |ui: &mut Ui, s: Shelf, text: &str| {
+                    if ui.selectable_label(i.shelf == s, text).clicked() {
+                        i.shelf = s;
+                    }
+                };
+                shelf(ui, Shelf::All, "Все");
+                if has_own {
+                    shelf(ui, Shelf::Own, "Свои (ui/icons)");
+                }
+                for c in cats {
+                    shelf(ui, Shelf::Category(c), reyvec_icons::CATEGORY_LIST[c].name);
+                }
+            });
+    });
+}
+
+/// Сетка найденного шириной `width`, высотой `height`, клетка `cell_size`: рисуются
+/// только видимые строки. Щёлкнутый значок.
+pub(crate) fn grid(
+    ui: &mut Ui,
+    i: &IconPick,
+    width: f32,
+    height: f32,
+    cell_size: f32,
+) -> Option<String> {
     let found = icon_results(i);
-    ui.horizontal_top(|ui| {
-        // Полки слева.
-        ui.vertical(|ui| {
-            ui.set_width(SHELF_WIDTH);
-            egui::ScrollArea::vertical()
-                .id_salt("icon-shelves")
-                .max_height(GRID_HEIGHT)
-                .show(ui, |ui| {
-                    ui.set_width(SHELF_WIDTH - 10.0);
-                    let cats = shelves(i);
-                    let has_own = !i.own.is_empty();
-                    let mut shelf = |ui: &mut Ui, s: Shelf, text: &str| {
-                        if ui.selectable_label(i.shelf == s, text).clicked() {
-                            i.shelf = s;
-                        }
-                    };
-                    shelf(ui, Shelf::All, "Все");
-                    if has_own {
-                        shelf(ui, Shelf::Own, "Свои (ui/icons)");
-                    }
-                    for c in cats {
-                        shelf(ui, Shelf::Category(c), reyvec_icons::CATEGORY_LIST[c].name);
-                    }
-                });
-        });
-        // Сетка справа: только видимые строки.
-        ui.vertical(|ui| {
-            let width = PICK_WIDTH - SHELF_WIDTH - 24.0;
-            ui.set_width(width);
-            if found.is_empty() {
-                ui.label(
-                    RichText::new("Ничего не нашлось: попробуйте другое слово или по-английски")
-                        .small()
-                        .color(MUTED),
-                );
-                return;
-            }
+    let fav = habits_now().favourites;
+    let mut chosen = None;
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        if found.is_empty() {
             ui.label(
-                RichText::new(format!("{} шт.", found.len()))
+                RichText::new("Ничего не нашлось: попробуйте другое слово или по-английски")
                     .small()
                     .color(MUTED),
             );
-            let cols = ((width - 12.0) / (CELL + 2.0)).floor().max(1.0) as usize;
-            let rows = found.len().div_ceil(cols);
-            egui::ScrollArea::vertical()
-                .id_salt("icon-grid")
-                .max_height(GRID_HEIGHT - 18.0)
-                .auto_shrink([false, true])
-                .show_rows(ui, CELL + 2.0, rows, |ui, range| {
-                    for row in range {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                            for (n, own) in found.iter().skip(row * cols).take(cols) {
-                                let star = habits.favourites.contains(n);
-                                if cell(ui, i, n, *own, CELL - 2.0, star).clicked() {
-                                    chosen = Some(n.clone());
-                                }
+            return;
+        }
+        ui.label(
+            RichText::new(format!("{} шт.", found.len()))
+                .small()
+                .color(MUTED),
+        );
+        let cols = ((width - 12.0) / (cell_size + 2.0)).floor().max(1.0) as usize;
+        let rows = found.len().div_ceil(cols);
+        egui::ScrollArea::vertical()
+            .id_salt("icon-grid")
+            .max_height(height - 18.0)
+            .auto_shrink([false, true])
+            .show_rows(ui, cell_size + 2.0, rows, |ui, range| {
+                for row in range {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                        for (n, own) in found.iter().skip(row * cols).take(cols) {
+                            let star = fav.contains(n);
+                            if cell(ui, i, n, *own, cell_size - 2.0, star).clicked() {
+                                chosen = Some(n.clone());
                             }
-                        });
-                    }
-                });
-        });
+                        }
+                    });
+                }
+            });
     });
+    chosen
+}
+
+/// Всё окно выбора под полем поиска: привычки, категории, сетка.
+/// `true` — выбрали другой значок.
+pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
+    let mut chosen = habit_rows(ui, i);
+    ui.horizontal_top(|ui| {
+        shelf_list(ui, i, SHELF_WIDTH, GRID_HEIGHT);
+        let width = PICK_WIDTH - SHELF_WIDTH - 24.0;
+        if let Some(n) = grid(ui, i, width, GRID_HEIGHT, CELL) {
+            chosen = Some(n);
+        }
+    });
+    if ui
+        .small_button("Библиотека значков…")
+        .on_hover_text("Большое окно: крупная сетка, значок в разных толщинах, слова и лицензия")
+        .clicked()
+    {
+        super::icon_library::ask_open(ui.ctx());
+    }
     match chosen {
         Some(n) if n != i.name => {
-            change_habits(|h| h.used(&n));
+            remember(&n);
             i.name = n;
             true
         }

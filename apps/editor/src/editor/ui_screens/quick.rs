@@ -19,9 +19,9 @@ use std::ops::Range;
 
 use egui::{Color32, Pos2, RichText, Ui, vec2};
 
-pub(crate) use super::icon_pick::IconPick;
-use super::icon_pick::{PICK_WIDTH, icon_grid, own_icons, search_field};
 use super::text::{Tok, tokens};
+pub(crate) use crate::editor::icon_pick::IconPick;
+use crate::editor::icon_pick::{PICK_WIDTH, icon_grid, own_icons, search_field};
 use crate::editor::theme::*;
 
 /// Ширина места под квадратик цвета перед `#RRGGBB` (доля высоты строки).
@@ -482,6 +482,7 @@ fn call_value(name: &str, inside: &str) -> Option<Value> {
                     own: Vec::new(),
                     ui_dir: None,
                     shelf: Default::default(),
+                    prefer_ph: false,
                 })
             })
         }
@@ -713,7 +714,7 @@ fn images(ui_dir: Option<&std::path::Path>, ext: &str) -> Vec<String> {
 }
 
 /// Миниатюра картинки проекта (одна на файл, хранится в памяти egui).
-pub(super) fn thumb(ctx: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
+pub(crate) fn thumb(ctx: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
     let id = egui::Id::unique(("rui-quick-thumb", file));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
@@ -1504,13 +1505,13 @@ mod tests {
         let Value::Icon(mut i) = v else { panic!() };
         assert_eq!(i.own, ["sword-gold"]);
         i.query = "sword".into();
-        let found = super::super::icon_pick::icon_results(&i);
+        let found = crate::editor::icon_pick::icon_results(&i);
         assert_eq!(found[0], ("sword-gold".to_owned(), true), "свои — первыми");
         assert!(found.iter().any(|(n, own)| n == "sword" && !own));
         // «ph:» — поиск по Phosphor с полки движка.
         i.query = "ph:dagger".into();
         assert!(
-            super::super::icon_pick::icon_results(&i)
+            crate::editor::icon_pick::icon_results(&i)
                 .iter()
                 .any(|(n, _)| n == "ph:sword")
         );
