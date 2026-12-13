@@ -335,7 +335,16 @@ impl Card<'_> {
             .hline(line.x_range(), line.center().y, Stroke::new(1.0, BORDER));
         ui.add_space(GAP_S);
         let id = egui::Id::unique(("ui-card-section", title));
-        let closed = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        // Раздел, которого ещё не открывали, свёрнут (Роман, 2026-12-13): в панели видны
+        // только заголовки. Робот тестов открывает их сразу (`SECTIONS_OPEN`).
+        let open_first = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(egui::Id::unique(SECTIONS_OPEN)))
+            .unwrap_or(false);
+        let closed = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(id))
+            .unwrap_or(!open_first);
         let (row, r) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
         let r = r.on_hover_text(if closed {
@@ -1966,6 +1975,10 @@ fn insert_at(text: &str, at: Option<usize>, tag: &str) -> String {
 
 /// Значки для «+ Вставить» (ТК.5): частые из Lucide; любой другой пишется текстом.
 /// Эффекты по буквам (ТК.7) в меню «Эффект ▾»: тег и надпись.
+/// Ключ в данных egui: `true` — разделы панели сначала развёрнуты (так их видит робот
+/// тестов), иначе свёрнуты.
+pub(crate) const SECTIONS_OPEN: &str = "ui-card-sections-open";
+
 const LETTER_FX: &[(&str, &str)] = &[
     ("wave", "Волна"),
     ("shake", "Дрожь"),
@@ -2513,6 +2526,30 @@ mod tests {
         bot.click("Добавить прямоугольник");
         bot.settle();
         assert!(bot.all("+ Тень").is_empty(), "свёрнутое запомнилось");
+        bot.click("Эффекты");
+        bot.find("+ Тень");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Роман, 2026-12-13: разделы панели по умолчанию свёрнуты, видны заголовки.
+    #[test]
+    fn panel_sections_start_folded() {
+        let dir = std::env::temp_dir().join(format!("reyvec-fold0-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.fold_sections_like_a_person();
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        bot.click("Добавить прямоугольник");
+        bot.settle();
+        bot.find("Эффекты");
+        assert!(bot.all("+ Тень").is_empty(), "раздел свёрнут сразу");
         bot.click("Эффекты");
         bot.find("+ Тень");
         let _ = std::fs::remove_dir_all(&dir);

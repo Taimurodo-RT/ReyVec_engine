@@ -70,6 +70,9 @@ impl Bot {
         ctx.set_fonts(reyvec_app::for_editor::fonts());
         super::theme::apply(&ctx);
         ctx.enable_accesskit();
+        // Разделы панели «Интерфейс» в тестах сразу развёрнуты: тесты щёлкают по полям
+        // внутри. Свёрнутые по умолчанию проверяет `panel_sections_start_folded`.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(super::ui_screens::SECTIONS_OPEN), true));
         let doc = SceneDoc::new(Some(scene), text);
         let mut ui = EditorUi::new(Some(root));
         ui.scene_changed(doc.file());
@@ -484,6 +487,12 @@ impl Bot {
     }
 
     /// Новый пустой предмет из «+» с именем `name`.
+    /// Разделы панели «Интерфейс» сначала свёрнуты, как у человека.
+    pub fn fold_sections_like_a_person(&mut self) {
+        self.ctx
+            .data_mut(|d| d.insert_temp(egui::Id::unique(super::ui_screens::SECTIONS_OPEN), false));
+    }
+
     pub fn new_empty(&mut self, name: &str) {
         self.click("+");
         self.pick("Пустой предмет");
