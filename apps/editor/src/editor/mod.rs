@@ -58,6 +58,7 @@ mod luau_tree;
 mod menu;
 mod model_params;
 mod node_canvas;
+mod notes;
 mod project_check;
 mod select;
 
