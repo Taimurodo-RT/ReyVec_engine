@@ -2,6 +2,7 @@
 //!
 //! - `key: true` — [`KeyItem`]: герой касается, предмет прячется (метка `Hidden`), у героя
 //!   на ключ больше (`Player::keys`, в сохранении — у героя).
+//! - `coin: true` — тот же [`KeyItem`] с `coin`: прячется, монета в счёт (`Pickup`).
 //! - `door: (needs_key: true)` — [`Lock`]: закрытая дверь открывается, когда герой с
 //!   ключом коснётся её прямоугольника (с запасом [`LOCK_REACH`]); ключ тратится. Провод
 //!   `Open` открывает и запертую.
@@ -27,6 +28,8 @@ const SHAKE_RATE: f64 = 70.0;
 pub(super) struct KeyItem {
     pub(super) center: [f64; 2],
     pub(super) half: [f64; 2],
+    /// Монета (Дм.8б), а не ключ: в счёт монет, ключей у героя не прибавляется.
+    pub(super) coin: bool,
 }
 
 /// Замок двери: открыть может только герой с ключом.
@@ -105,14 +108,19 @@ pub(super) fn keys_and_locks(
             .iter_mut()
             .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
         {
-            p.keys += 1;
             commands.entity(e).insert((Hidden, Dynamic));
-            // Звон и блёстки, но не монета (`Pickup` считается в монеты).
             let c = area.center();
+            let at = [c[0] as f32, c[1] as f32];
+            if k.coin {
+                events.list.push_back((step, GameEvent::Pickup { at }));
+                continue;
+            }
+            p.keys += 1;
+            // Звон и блёстки, но не монета (`Pickup` считается в монеты).
             events.list.push_back((
                 step,
                 GameEvent::Cue {
-                    at: [c[0] as f32, c[1] as f32],
+                    at,
                     cue: crate::Cue::Pickup,
                     power: 1.0,
                     dir: 0.0,
