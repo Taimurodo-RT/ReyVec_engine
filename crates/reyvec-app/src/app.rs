@@ -1456,9 +1456,17 @@ impl App {
         // Разговор сюжета (МС.2): ключи story.* для экрана ui/story.rui.
         self.rui_demo
             .set_story(in_game.then(|| self.game_ui.story_slots()).flatten());
+        // Монеты уровня (Дм.8): если в уровне есть предметы-монеты, счёт ведёт мир
+        // (верен и после загрузки с флажка), иначе — подобранные с входа на уровень.
+        let [coins_taken, coins_total] = renderer.file_coins();
         self.rui_demo.set_level(crate::rui_demo::LevelData {
             name: self.level_name.clone(),
-            coins: self.game_ui.coins().saturating_sub(self.level_coins_from),
+            coins: if coins_total > 0 {
+                coins_taken
+            } else {
+                self.game_ui.coins().saturating_sub(self.level_coins_from)
+            },
+            coins_total,
             done: self.level_done.is_some() && !self.level_go,
             finished: self.game_finished,
         });

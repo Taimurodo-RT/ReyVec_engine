@@ -36,6 +36,9 @@ type Talkers<'w, 's> = Query<
     Without<Hidden>,
 >;
 
+/// Монеты уровня (Дм.8): взятая монета спрятана (метка `Hidden`).
+type Coins<'w, 's> = Query<'w, 's, (&'static super::details::KeyItem, Has<Hidden>)>;
+
 type Pictures<'w, 's> = Query<'w, 's, (&'static SvgPicture, &'static GlobalPlacement)>;
 type Sprites<'w, 's> = Query<'w, 's, (&'static super::HeroSprite, &'static GlobalPlacement)>;
 /// События, звуки, переход, музыка, картинки и снаряды мира.
@@ -58,7 +61,7 @@ pub(super) fn collect(
     settings: Res<Settings>,
     time: Res<SceneTime>,
     players: Query<&Player>,
-    (targets, talkers): (Query<&Target>, Talkers),
+    (targets, talkers, coins): (Query<&Target>, Talkers, Coins),
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
@@ -247,6 +250,12 @@ pub(super) fn collect(
                 }
             })
             .collect(),
+        coins: coins
+            .iter()
+            .filter(|(k, _)| k.coin)
+            .fold([0, 0], |[taken, all], (_, hidden)| {
+                [taken + u32::from(hidden), all + 1]
+            }),
         input_stamp: press.0,
         shake: if combat.shake_time > 0.0 {
             (combat.shake * combat.shake_left / combat.shake_time) as f32

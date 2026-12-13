@@ -267,6 +267,11 @@ impl Demo {
         &self.scene.targets
     }
 
+    /// Монеты уровня сцены из файла (Дм.8): взято и всего.
+    pub fn file_coins(&self) -> [u32; 2] {
+        self.scene.coins
+    }
+
     /// Файлы звука сцены из файла (Зв.1): на них ссылаются события `Sound`.
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.scene.sounds.clone()

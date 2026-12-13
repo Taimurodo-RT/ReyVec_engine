@@ -214,6 +214,9 @@ pub(crate) struct LevelData {
     pub name: String,
     /// Монеты, собранные на этом уровне.
     pub coins: u32,
+    /// Сколько монет на уровне всего (Дм.8, предметы с `coin: true`); 0 — уровень
+    /// монет не считает (монеты только из скриптов).
+    pub coins_total: u32,
     /// Герой дошёл до финиша (выход с `finish: true`): мир стоит, ждёт «Дальше»
     /// (`game.next_level()`).
     pub done: bool,
@@ -2007,6 +2010,7 @@ impl RuiDemo {
             s.set_flag("game.hero.dead", hero.dead);
             s.set_text("game.level.name", &self.level.name);
             s.set_number("game.level.coins", f64::from(self.level.coins));
+            s.set_number("game.level.coins_total", f64::from(self.level.coins_total));
             s.set_flag("game.level.done", self.level.done);
             s.set_flag("game.finished", self.level.finished);
             s.set_flag("game.travel", self.curtain);
@@ -3325,6 +3329,7 @@ mod tests {
         demo.set_level(LevelData {
             name: "Лес".to_owned(),
             coins: 4,
+            coins_total: 6,
             done: true,
             finished: false,
         });

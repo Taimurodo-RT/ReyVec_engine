@@ -3224,6 +3224,11 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
     );
     let mut w = world(&text);
     let mut t = steps(&mut w, 0, 20);
+    assert_eq!(
+        w.snapshot().coins,
+        [0, 1],
+        "на уровне одна монета, не взята"
+    );
     w.set_input(InputFrame::new(&[Right], &[Right]));
     let (mut pickups, mut seen) = (0, 0);
     for _ in 0..60 {
@@ -3236,6 +3241,7 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
         }
     }
     assert_eq!(pickups, 1, "монета подобрана один раз");
+    assert_eq!(w.snapshot().coins, [1, 1], "счёт монет уровня");
     let coin = w.find("монета").unwrap();
     assert!(w.world_mut().get::<crate::world::Hidden>(coin).is_some());
     // Сохранение и загрузка в новый мир того же уровня: монета так и спрятана.
@@ -3247,9 +3253,10 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
         w2.world_mut().get::<crate::world::Hidden>(coin).is_some(),
         "монета вернулась после загрузки"
     );
-    // Монета — не ключ.
+    // Монета — не ключ; счёт монет уровня пережил загрузку.
     steps(&mut w2, 0, 1);
     assert_eq!(w2.snapshot().player.unwrap().keys, 0);
+    assert_eq!(w2.snapshot().coins, [1, 1]);
 }
 
 /// Дм.4: падающая платформа дрожит под героем, падает вместе с ним и потом
