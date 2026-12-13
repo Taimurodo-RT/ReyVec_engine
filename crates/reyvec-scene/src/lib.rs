@@ -485,6 +485,11 @@ pub struct NodeDesc {
     /// («вошёл в комнату — NPC заговорил»).
     #[serde(default)]
     pub talk: Option<String>,
+    /// Подсказка (Дм.8с): текст, который игра показывает, пока управляемый герой в
+    /// прямоугольнике касания предмета (`touch`, без него — по фигурам). Имя действия в
+    /// фигурных скобках (`{прыжок}`, `{удар}`) окно заменяет нынешней клавишей.
+    #[serde(default)]
+    pub hint: Option<String>,
     /// Насос (10.12): переносит воду из точки `from` в точку `to` (сдвиги от места
     /// предмета), `rate` м² в секунду. Без `from` — источник (вода берётся ниоткуда),
     /// без `to` — сток (вода уходит). Провода `Start` и `Stop`.
@@ -1485,6 +1490,7 @@ impl NodeDesc {
             part: None,
             story: Vec::new(),
             talk: None,
+            hint: None,
             pump: None,
             sensor: None,
         }
@@ -1607,6 +1613,14 @@ impl NodeDesc {
         }
         if self.coin && (self.key || self.door.is_some()) {
             return Err("coin — без key и door у того же предмета".into());
+        }
+        if let Some(h) = &self.hint
+            && (h.trim().is_empty() || h.chars().count() > 200)
+        {
+            return Err(format!(
+                "hint: {} букв — нужно от 1 до 200",
+                h.chars().count()
+            ));
         }
         if let Some((x, y)) = self.parallax {
             if !(x.is_finite()

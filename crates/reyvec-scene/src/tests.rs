@@ -4155,3 +4155,30 @@ fn demo_secret_shelf_needs_a_double_jump() {
     assert_eq!(run(false), 0, "тайник взят одним прыжком");
     assert!(run(true) >= 2, "двойным прыжком тайник не взять");
 }
+
+/// Дм.8с: подсказка таблички видна, пока герой в её касании.
+#[test]
+fn hint_shows_while_the_hero_stands_at_the_sign() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "табличка", at: (0.1, -0.6), touch: (0.6, 0.6), hint: "{прыжок} — прыжок",
+        shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.15), color: "#8a6a40")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let t = steps(&mut w, 0, 5);
+    assert_eq!(w.snapshot().hint.as_deref(), Some("{прыжок} — прыжок"));
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([2.0, -0.7]);
+    steps(&mut w, t, 5);
+    assert_eq!(w.snapshot().hint, None, "отошёл — подсказки нет");
+    // Пустая подсказка — ошибка файла.
+    let bad = text.replace("\"{прыжок} — прыжок\"", "\" \"");
+    assert!(SceneFile::parse(&bad).is_err());
+}

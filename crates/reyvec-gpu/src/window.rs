@@ -631,6 +631,11 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(Demo::file_boss)
     }
 
+    /// Подсказка сцены из файла (Дм.8с).
+    pub fn file_hint(&self) -> Option<&str> {
+        self.demo.as_ref().and_then(Demo::file_hint)
+    }
+
     /// Монеты уровня сцены из файла (Дм.8): взято и всего.
     pub fn file_coins(&self) -> [u32; 2] {
         self.demo.as_ref().map_or([0, 0], Demo::file_coins)

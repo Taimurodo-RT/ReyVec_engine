@@ -551,5 +551,19 @@
         (name: "монета 18", at: (27.22, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 19", at: (27.4, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 20", at: (27.58, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        // Табличка с подсказкой (Дм.8с).
+        (
+            name: "табличка: шипы",
+            at: (-2.5, -0.56),
+            depth: -1,
+            touch: (0.7, 0.6),
+            hint: "Шипы выходят по часам: проходи, когда спрятались",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#5a4028"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#8a6a40"),
+                Rect(at: (-0.02, 0.05), size: (0.2, 0.02), color: "#5a4028"),
+                Rect(at: (0.02, -0.01), size: (0.18, 0.02), color: "#5a4028"),
+            ],
+        ),
     ],
 )

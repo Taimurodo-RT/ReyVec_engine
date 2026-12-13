@@ -225,6 +225,8 @@ pub(crate) struct LevelData {
     pub finished: bool,
     /// Хозяин уровня рядом с экраном и цел (Дм.8, `game.boss.*`): большая полоска.
     pub boss: Option<BossData>,
+    /// Подсказка таблички, у которой стоит герой (Дм.8с, `game.hint.*`), с клавишами.
+    pub hint: Option<String>,
 }
 
 /// Хозяин уровня для экранов (Дм.8): имя предмета и здоровье.
@@ -2024,6 +2026,8 @@ impl RuiDemo {
             s.set_flag("game.level.done", self.level.done);
             s.set_flag("game.finished", self.level.finished);
             let boss = self.level.boss.clone().unwrap_or_default();
+            s.set_flag("game.hint.shown", self.level.hint.is_some());
+            s.set_text("game.hint.text", self.level.hint.as_deref().unwrap_or(""));
             s.set_flag("game.boss.shown", self.level.boss.is_some());
             s.set_text("game.boss.name", &boss.name);
             s.set_number("game.boss.hp", f64::from(boss.hp));
@@ -3348,6 +3352,7 @@ mod tests {
             done: true,
             finished: false,
             boss: None,
+            hint: None,
         });
         assert_eq!(press(&mut demo, hero, "next"), vec![Request::NextLevel]);
         // С клавиатуры, как в hud_event: Enter без выбранной кнопки жмёт первую.

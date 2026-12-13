@@ -54,6 +54,12 @@ style Bar.health {
     .fill(var(health))
 }
 
+// Подсказка таблички (Дм.8с).
+style hint_text {
+    .font(22)
+    .color(#FFFFFF)
+}
+
 // Хозяин уровня (Дм.8): имя и большая полоска сверху.
 style boss_name {
     .font(20)

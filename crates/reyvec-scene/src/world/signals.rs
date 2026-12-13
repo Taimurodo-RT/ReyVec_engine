@@ -957,6 +957,10 @@ pub(super) fn check_story_links(world: &mut World) -> Result<(), SceneError> {
     Ok(())
 }
 
+/// Подсказка предмета (Дм.8с): текст из поля `hint`, виден, пока герой в касании.
+#[derive(Component, Clone)]
+pub(super) struct Hint(pub(super) String);
+
 /// Разговор предмета (Л.4): имя диалога из поля `talk`.
 #[derive(Component, Clone)]
 pub(super) struct Talker(pub(super) String);

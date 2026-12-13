@@ -289,6 +289,7 @@ impl SceneWorld {
             part: None,
             story: Vec::new(),
             talk: None,
+            hint: None,
             pump: None,
             sensor: None,
         };

@@ -1467,6 +1467,10 @@ impl App {
                 self.game_ui.coins().saturating_sub(self.level_coins_from)
             },
             coins_total,
+            hint: renderer
+                .file_hint()
+                .filter(|_| in_game)
+                .map(|h| self.game_ui.controls().with_keys(h)),
             boss: boss_data(renderer.file_boss(), |at| {
                 renderer
                     .level_point(at, picture[0] / picture[1].max(1.0))

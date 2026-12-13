@@ -18,6 +18,7 @@
 //   game.level.name, game.level.coins, game.level.done — уровень (Дм.5);
 //   game.level.coins_total — сколько монет на уровне всего (Дм.8)
 //   game.boss.shown, .name, .hp, .hp_max — хозяин уровня рядом и цел (Дм.8)
+//   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -72,6 +73,17 @@ layer Hud {
         }
         .follow(target)
         .offset(0, -8)
+    }
+
+    // Подсказка таблички (Дм.8с): внизу посередине, пока герой стоит у таблички.
+    // Клавиши в тексте игра уже подставила из настроек управления.
+    if game.hint.shown {
+        Column(align: center) {
+            Text("\(game.hint.text)").class(hint_text)
+        }
+        .class(hud)
+        .anchor(bottom, margin: 70)
+        .enter(fade, 0.2)
     }
 
     // Хозяин уровня (Дм.8): большая полоска сверху посередине, пока он цел и рядом с
