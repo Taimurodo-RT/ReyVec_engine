@@ -571,6 +571,12 @@ pub struct UiScreen {
     pressed: Option<Vec<usize>>,
     /// Сколько секунд держат нажатым `pressed` (Вз.2): с [`model::HOLD_SECS`] — удержание.
     held: f32,
+    /// Подсказка `.tip` (Вз.3б): над каким блоком мышь, сколько секунд, сколько букв было
+    /// в рисунке до пузыря и разложенный текст подсказки.
+    tip_at: Option<Vec<usize>>,
+    tip_for: f32,
+    tip_drawn: Option<usize>,
+    tip_text: Option<(String, TextId)>,
     /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
     shown_state: Option<(Vec<usize>, u16)>,
     /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
@@ -866,6 +872,7 @@ impl UiScreen {
     fn text_ctx(&self) -> TextCtx<'_> {
         TextCtx {
             fonts: &self.project_fonts,
+            swap: self.texts.fonts_of(&self.env.lang),
             keys: &self.key_names,
             images: &self.images,
             vectors: &self.vectors,
@@ -1364,6 +1371,13 @@ impl UiScreen {
             return Err(UiError::Empty);
         }
         let mut styles = style::StyleSet::default();
+        // Типы текста движка (`Text("…").look(h1)`): слабее всего, что ниже.
+        {
+            let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
+            names.push("system:text-types".to_owned());
+            let part = syntax::parse_file(SYSTEM_TEXT_TYPES, id)?;
+            styles.add_system_rules(&part.styles, "system:text-types");
+        }
         for inc in &doc.head {
             let file = with_rui(&inc.path);
             if names.contains(&file) {
@@ -1564,6 +1578,10 @@ impl UiScreen {
             following: std::cell::Cell::new(0),
             carry: None,
             held: 0.0,
+            tip_at: None,
+            tip_for: 0.0,
+            tip_drawn: None,
+            tip_text: None,
             ghost_at: std::cell::Cell::new(None),
             overflow: std::cell::RefCell::new(Vec::new()),
             scroll: std::collections::HashMap::new(),
@@ -1729,6 +1747,40 @@ impl UiScreen {
         Ok(())
     }
 
+    /// Все буквы текстов нынешнего языка (из файла языка): по ним редактор отбирает
+    /// шрифты, в которых есть буквы языка.
+    pub fn lang_letters(&self) -> String {
+        self.texts.letters(&self.env.lang)
+    }
+
+    /// Шрифты нынешнего языка вместо общих (`fonts` файла языка).
+    pub fn lang_fonts(&self) -> std::collections::BTreeMap<String, String> {
+        self.texts.fonts_of(&self.env.lang)
+    }
+
+    /// Шрифты, которые называет включённая тема (`.font("…")` в её стилях), по порядку,
+    /// каждый один раз; встроенный Inter — первым.
+    pub fn theme_fonts(&self) -> Vec<String> {
+        let mut out = vec![reyvec_text::DEFAULT_FAMILY.to_owned()];
+        for r in self
+            .styles
+            .rules
+            .iter()
+            .filter(|r| r.theme.is_some() && r.theme == self.styles.active)
+        {
+            for m in r.modifiers.iter().filter(|m| m.name == "font") {
+                for a in &m.args {
+                    if let syntax::Value::Text(t) = &a.value
+                        && !out.iter().any(|o| o.eq_ignore_ascii_case(t.trim()))
+                    {
+                        out.push(t.trim().to_owned());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Языки из [`Self::set_texts`]: код и имя для игрока.
     pub fn languages(&self) -> impl Iterator<Item = (&str, &str)> {
         self.texts.languages()
@@ -1783,6 +1835,11 @@ impl UiScreen {
                 return true;
             }
         }
+        let tip = self.tip_under(p);
+        if tip != self.tip_at {
+            self.tip_at = tip;
+            self.tip_for = 0.0;
+        }
         let hit = self.hit(p);
         if hit != self.hover {
             // Как в меню игр: наведённая мышью кнопка становится и выбранной. Пока пишут
@@ -1821,6 +1878,7 @@ impl UiScreen {
     /// Мышь ушла из окна.
     pub fn pointer_leave(&mut self) {
         self.pointer_out = true;
+        self.tip_at = None;
         if self.carry.take().is_some_and(|c| c.moving) {
             self.fresh = false;
         }
@@ -1832,6 +1890,8 @@ impl UiScreen {
 
     /// Кнопка мыши нажата. `true` — над кнопкой интерфейса: нажатие его, не игры.
     pub fn pointer_down(&mut self) -> bool {
+        // Нажали — подсказка (Вз.3б) уходит.
+        self.tip_at = None;
         if let Some(t) = &self.typing {
             if self.hover.as_ref() == Some(&t.path) {
                 let path = t.path.clone();
@@ -2589,6 +2649,11 @@ impl UiScreen {
             }
         }
         let holding = holding && self.held < model::HOLD_SECS;
+        // Подсказка (Вз.3б) появляется, когда мышь задержалась над блоком с `.tip`.
+        let tip_wait = self.tip_at.is_some() && self.tip_for < TIP_SECS;
+        if tip_wait {
+            self.tip_for += dt;
+        }
         // Эффекты по буквам (ТК.7): буквы двигаются, пока их видно.
         self.text_time = (self.text_time + dt) % FX_PERIOD;
         let fx = self.fx_live.get();
@@ -2613,7 +2678,7 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving || edge || fx || holding || self.gpu_live.get() || self.typing.is_some()
+        moving || edge || fx || holding || tip_wait || self.gpu_live.get() || self.typing.is_some()
     }
 
     /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
@@ -3353,6 +3418,10 @@ impl UiScreen {
     /// Список рисования под окно `viewport` (пиксели). Раскладка считается заново,
     /// только если размер окна поменялся.
     pub fn draw(&mut self, viewport: [f32; 2]) -> &UiDraw {
+        // Пузырь подсказки дописан в конец прошлого рисунка: рисунок — снова без него.
+        if let Some(n) = self.tip_drawn.take() {
+            self.draw.quads.truncate(n);
+        }
         if self.env.width != viewport[0] || self.env.height != viewport[1] {
             self.env.width = viewport[0];
             self.env.height = viewport[1];
@@ -3417,7 +3486,109 @@ impl UiScreen {
             self.rehit = false;
             self.recheck_pointer();
         }
+        if self.tip_at.is_some() && self.tip_for >= TIP_SECS {
+            self.paint_tip();
+        }
         &self.draw
+    }
+
+    /// Блок с `.tip` под точкой `p` (Вз.3б): верхний из видимых; пока тащат или игрок не
+    /// у мыши — нет.
+    fn tip_under(&self, p: [f32; 2]) -> Option<Vec<usize>> {
+        if self.carrying() || self.env.input != "mouse" {
+            return None;
+        }
+        let root = &self.screens.get(self.current)?.root;
+        self.draw
+            .blocks
+            .iter()
+            .rev()
+            .filter(|b| inside_turned(b.turn, b.rect, p, false))
+            .find(|b| element_at(root, &b.path).is_some_and(|e| e.tip.is_some()))
+            .map(|b| b.path.clone())
+    }
+
+    /// Пузырь подсказки (Вз.3б) под блоком (не влезает — над ним) поверх всего рисунка.
+    fn paint_tip(&mut self) {
+        let Some(path) = self.tip_at.clone() else {
+            return;
+        };
+        let Some(text) = self
+            .screens
+            .get(self.current)
+            .and_then(|s| element_at(&s.root, &path))
+            .and_then(|e| e.tip.clone())
+        else {
+            return;
+        };
+        let Some(rect) = self
+            .draw
+            .blocks
+            .iter()
+            .find(|b| b.path == path)
+            .map(|b| b.rect)
+        else {
+            return;
+        };
+        let id = match &self.tip_text {
+            Some((t, id)) if *t == text && self.text.block(*id).is_some_and(|b| b.text == text) => {
+                *id
+            }
+            _ => {
+                let block = TextBlock::new(text.clone(), TIP_FONT)
+                    .width(TIP_WIDTH)
+                    .with_markup();
+                let id = self.text.add(block);
+                self.tip_text = Some((text, id));
+                id
+            }
+        };
+        let Some(laid) = self.text.get(id) else {
+            return;
+        };
+        let vp = self.draw.viewport;
+        let s = self.scale_for(vp);
+        let (w, h) = (laid.bounds[2] - laid.bounds[0], -laid.bounds[1]);
+        let (bw, bh) = ((w + 2.0 * TIP_PAD) * s, (h + 2.0 * TIP_PAD) * s);
+        let mut x = rect[0].min(vp[0] - bw).max(0.0);
+        let mut y = rect[3] + TIP_GAP * s;
+        if y + bh > vp[1] {
+            y = (rect[1] - TIP_GAP * s - bh).max(0.0);
+        }
+        x = x.round();
+        y = y.round();
+        let n = self.draw.quads.len();
+        self.draw.quads.push(UiQuad {
+            rect: [x, y, x + bw, y + bh],
+            color: TIP_BACK,
+            kind: QuadKind::Block {
+                radius: TIP_RADIUS * s,
+                border: 0.0,
+                border_color: [0.0; 4],
+                gradient: None,
+            },
+            clip: NO_CLIP,
+            turn: NO_TURN,
+        });
+        let (ox, oy) = (x + TIP_PAD * s, y + TIP_PAD * s);
+        for g in laid.glyphs.iter().filter(|g| g.paint.alpha > 0.0) {
+            let [l, t, r, b] = g.rect;
+            self.draw.quads.push(UiQuad {
+                rect: [ox + l * s, oy - t * s, ox + r * s, oy - b * s],
+                color: painted([1.0, 1.0, 1.0, 1.0], g.paint),
+                kind: QuadKind::Glyph {
+                    uv: g.uv,
+                    grow: 0.0,
+                    soft: 0.0,
+                    skew: [g.skew, oy - g.baseline * s],
+                    effect: None,
+                    index: g.seq,
+                },
+                clip: NO_CLIP,
+                turn: NO_TURN,
+            });
+        }
+        self.tip_drawn = Some(n);
     }
 
     /// Блоки сдвинулись (набор поменялся у `for` и `if`, прокрутили): наведение — заново
@@ -4421,6 +4592,16 @@ impl UiScreen {
     }
 }
 
+/// Подсказка `.tip` (Вз.3б): через сколько секунд наведения появляется, размер букв,
+/// наибольшая ширина, поля, скругление, зазор до блока (пиксели экрана 1920×1080) и фон.
+const TIP_SECS: f32 = 0.6;
+const TIP_FONT: f32 = 18.0;
+const TIP_WIDTH: f32 = 360.0;
+const TIP_PAD: f32 = 8.0;
+const TIP_RADIUS: f32 = 6.0;
+const TIP_GAP: f32 = 6.0;
+const TIP_BACK: [f32; 4] = [0.02, 0.02, 0.03, 0.92];
+
 /// Полоса у края прокрутки, где тащимый блок её крутит, и наибольшая скорость
 /// (пиксели экрана 1920×1080 и в секунду).
 const EDGE_BAND: f32 = 60.0;
@@ -4834,6 +5015,17 @@ pub const SYSTEM: &str = "system:";
 pub const SYSTEM_LIBRARY: &str = include_str!("../../../engine-content/ui/library.rui");
 /// Готовые движения движка (АН.1): `animation pulse`, `shake`, `float`, `swing`.
 pub const SYSTEM_MOTIONS: &str = include_str!("../../../engine-content/ui/motions.rui");
+/// Типы текста движка (H1, H2, H3, абзац, мелкий, подпись): `Text("…").look(h1)`.
+pub const SYSTEM_TEXT_TYPES: &str = include_str!("../../../engine-content/ui/text-types.rui");
+/// Слова типов текста по порядку и их подписи.
+pub const TEXT_TYPES: [(&str, &str); 6] = [
+    ("h1", "Заголовок 1"),
+    ("h2", "Заголовок 2"),
+    ("h3", "Заголовок 3"),
+    ("p", "Текст"),
+    ("small", "Мелкий"),
+    ("caption", "Подпись"),
+];
 /// Имена готовых движений: для панели «Движение» редактора.
 pub const MOTION_PRESETS: [&str; 4] = ["pulse", "shake", "float", "swing"];
 
@@ -5166,6 +5358,8 @@ fn collect_text(el: &Element, text: &mut TextLibrary, ids: &mut Vec<TextId>, ctx
 /// Что нужно блоку текста кроме самого текста (ТК.1, ТК.5).
 struct TextCtx<'a> {
     fonts: &'a [std::sync::Arc<fonts::ProjectFont>],
+    /// Шрифты языка вместо общих (`fonts` файла языка): имя → имя.
+    swap: std::collections::BTreeMap<String, String>,
     keys: &'a std::sync::Arc<std::collections::BTreeMap<String, String>>,
     images: &'a std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiImage>>,
     vectors: &'a std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiVector>>,
@@ -5244,9 +5438,18 @@ fn text_block(el: &Element, spec: &model::TextSpec, ctx: &TextCtx) -> TextBlock 
     if l.max_lines > 0 && el.field.is_none() {
         block = block.with_max_lines(l.max_lines);
     }
-    if let Some(f) = spec
+    // Шрифт языка (`fonts` файла языка) вместо того, что написал экран.
+    let wanted = spec
         .family
-        .and_then(|f| fonts::family_of(fonts, &fonts::name(f)))
+        .map_or_else(|| reyvec_text::DEFAULT_FAMILY.to_owned(), fonts::name);
+    let swapped = ctx
+        .swap
+        .iter()
+        .find(|(from, _)| from.eq_ignore_ascii_case(&wanted))
+        .map(|(_, to)| to.clone());
+    if let Some(f) = swapped
+        .or_else(|| spec.family.map(|_| wanted))
+        .and_then(|w| fonts::family_of(fonts, &w))
     {
         block = block.family(f);
     }
@@ -6442,6 +6645,75 @@ mod tests {
         assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
     }
 
+    /// Типы текста: `.look(h1)` берёт размер из стилей движка; тема или файл стилей с
+    /// тем же `Text.h1` сильнее; без типа — как раньше.
+    #[test]
+    fn text_types_come_from_the_engine_and_yield_to_themes() {
+        let font = |src: &str| {
+            let ui = UiScreen::parse(src).unwrap();
+            let el = ui.element(&[0]).unwrap().clone();
+            (el.font, el.weight)
+        };
+        assert_eq!(font(r#"screen A { Text("Глава").look(h1) }"#), (64.0, 700));
+        assert_eq!(font(r#"screen A { Text("Мелко").look(small) }"#).0, 20.0);
+        let plain = font(r#"screen A { Text("Просто") }"#).0;
+        assert!(plain != 64.0);
+        assert_eq!(
+            font(
+                r#"theme T { style Text.h1 { .font(80) } }
+                screen A { Text("Глава").look(h1) }"#
+            )
+            .0,
+            80.0,
+            "тема сильнее движка"
+        );
+        assert_eq!(
+            font(r#"screen A { Text("Глава").look(h1).font(30) }"#).0,
+            30.0,
+            "своё у блока сильнее"
+        );
+        for (word, _) in TEXT_TYPES {
+            UiScreen::parse(&format!("screen A {{ Text(\"x\").look({word}) }}")).unwrap();
+        }
+    }
+
+    /// Вз.3б: `.tip("…")` — пузырь под блоком после задержки мыши, уходит с мышью и
+    /// при нажатии.
+    #[test]
+    fn tip_shows_after_the_mouse_rests() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Icon("heart").size(40, 40).tip("Здоровье героя")
+                    .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        let base = ui.draw(view).quads.len();
+        ui.pointer_move([20.0, 20.0]);
+        assert!(ui.advance(0.3), "ждёт подсказку");
+        assert_eq!(ui.draw(view).quads.len(), base, "ещё рано");
+        ui.advance(0.4);
+        let draw = ui.draw(view).clone();
+        let glyphs = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .count();
+        assert!(glyphs >= 10, "буквы подсказки: {glyphs}");
+        let bubble = &draw.quads[base];
+        assert!(bubble.rect[1] >= 40.0, "под блоком: {:?}", bubble.rect);
+        assert_eq!(ui.draw(view).quads.len(), draw.quads.len(), "не копится");
+        ui.pointer_move([600.0, 600.0]);
+        assert_eq!(ui.draw(view).quads.len(), base, "мышь ушла");
+        ui.pointer_move([20.0, 20.0]);
+        ui.advance(0.7);
+        assert!(ui.draw(view).quads.len() > base);
+        ui.pointer_down();
+        assert_eq!(ui.draw(view).quads.len(), base, "нажали");
+        assert!(UiScreen::parse("screen A { Text(\"x\").tip(1) }").is_err());
+    }
+
     /// Вз.3: `.hotkey(действие)` — клавиша действия нажимает верхний видимый блок;
     /// выключенный и чужое действие клавишу не съедают.
     #[test]
@@ -7571,6 +7843,51 @@ mod tests {
             .expect("ошибка")
             .to_string();
         assert!(err.contains("Pixel") && err.contains("Mono"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Шрифт языка: `fonts: { "Inter": "Mono" }` в файле языка — при этом языке тексты,
+    /// где написан Inter или ничего, берут Mono; при другом языке — снова Inter.
+    #[test]
+    fn a_language_can_swap_the_font() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-langfont-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fonts")).unwrap();
+        std::fs::create_dir_all(dir.join("lang")).unwrap();
+        let mono = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine-content/fonts/JetBrainsMono-Regular.ttf"
+        );
+        std::fs::copy(mono, dir.join("fonts/Mono.ttf")).unwrap();
+        std::fs::write(
+            dir.join("lang/ru.ron"),
+            r#"( name: "Русский", texts: { "w": "iiiiiiii" } )"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("lang/en.ron"),
+            r#"( name: "English", texts: { "w": "iiiiiiii" }, fonts: { "Inter": "Mono" } )"#,
+        )
+        .unwrap();
+        let src = r#"screen S { Text(tr("w")).font(30).align(top_left) }"#;
+        std::fs::write(dir.join("s.rui"), src).unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        ui.set_texts(Texts::load(&dir.join("lang"), "ru").unwrap())
+            .unwrap();
+        let w = |ui: &mut UiScreen| {
+            ui.draw([1920.0, 1080.0]);
+            let r = ui.block_rect(&[0]).unwrap();
+            r[2] - r[0]
+        };
+        let inter = w(&mut ui);
+        ui.set_lang("en").unwrap();
+        let mono = w(&mut ui);
+        assert!(mono > inter * 1.5, "en берёт Mono: {mono} против {inter}");
+        ui.set_lang("ru").unwrap();
+        assert!((w(&mut ui) - inter).abs() < 1.0, "ru — снова Inter");
+        let mono_data = std::fs::read(dir.join("fonts/Mono.ttf")).unwrap();
+        assert!(reyvec_text::font_covers(&mono_data, "Hello"));
+        assert!(!reyvec_text::font_covers(&mono_data, "日本"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

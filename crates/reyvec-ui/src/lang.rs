@@ -42,6 +42,7 @@ struct Lang {
     name: String,
     file: String,
     words: HashMap<String, String>,
+    fonts: BTreeMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -49,6 +50,10 @@ struct Lang {
 struct LangFile {
     name: String,
     texts: BTreeMap<String, String>,
+    /// Шрифты этого языка вместо общих: `fonts: { "Inter": "NotoSansJP" }` — где экран
+    /// пишет Inter (или ничего), при этом языке берётся NotoSansJP.
+    #[serde(default)]
+    fonts: BTreeMap<String, String>,
 }
 
 /// Расширение файла языка: `ui/lang/ru.rlang`. Старые `ru.ron` читаются, как раньше.
@@ -146,8 +151,30 @@ impl Texts {
             name: parsed.name,
             file: file.to_owned(),
             words: parsed.texts.into_iter().collect(),
+            fonts: parsed.fonts,
         });
         Ok(())
+    }
+
+    /// Шрифты языка `code` вместо общих (`fonts` файла языка): имя → имя.
+    pub fn fonts_of(&self, code: &str) -> BTreeMap<String, String> {
+        self.langs
+            .iter()
+            .find(|l| l.code == code)
+            .map(|l| l.fonts.clone())
+            .unwrap_or_default()
+    }
+
+    /// Все буквы текстов языка `code`, каждая один раз: по ним видно, подходит ли шрифт.
+    pub fn letters(&self, code: &str) -> String {
+        let Some(l) = self.langs.iter().find(|l| l.code == code) else {
+            return String::new();
+        };
+        let mut seen: std::collections::BTreeSet<char> = std::collections::BTreeSet::new();
+        for w in l.words.values() {
+            seen.extend(w.chars().filter(|c| c.is_alphabetic()));
+        }
+        seen.into_iter().collect()
     }
 
     /// Нет ни одного языка.

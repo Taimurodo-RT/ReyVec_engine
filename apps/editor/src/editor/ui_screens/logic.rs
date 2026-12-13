@@ -97,6 +97,9 @@ impl UiScreens {
             Card::section(ui, "Клавиша", |ui| {
                 card.hotkey_rows(ui, &mut o.typing_arg, &path, &own_mods);
             });
+            Card::section(ui, "Подсказка", |ui| {
+                card.tip_rows(ui, &mut o.typing_arg, &path, &own_mods);
+            });
         }
         if let Some(o) = self.open.as_mut() {
             Card::section(ui, "Мышь", |ui| {

@@ -141,6 +141,62 @@ pub(crate) fn set_lang_value(src: &str, key: &str, value: &str) -> Result<String
     Ok(s)
 }
 
+/// Шрифт языка в файле языка (`fonts: { "Inter": "NotoSansJP" }`): `to` — вместо
+/// `from`, `None` — убрать замену. Нет списка `fonts` — он встаёт после `name`.
+pub(crate) fn set_lang_font(src: &str, from: &str, to: Option<&str>) -> Result<String, String> {
+    let entry = |s: &str| {
+        let open = s
+            .find("fonts:")
+            .and_then(|i| s[i..].find('{').map(|j| i + j))?;
+        let close = open + s[open..].find('}')?;
+        Some((open, close))
+    };
+    let mut s = src.to_owned();
+    if entry(&s).is_none() {
+        let Some(to) = to else {
+            return Ok(s);
+        };
+        let after_name = s
+            .find("name:")
+            .and_then(|i| s[i..].find('\n').map(|j| i + j + 1))
+            .ok_or_else(|| "в файле языка нет name: …".to_owned())?;
+        let indent = &s[s[..after_name - 1].rfind('\n').map_or(0, |n| n + 1)..]
+            .chars()
+            .take_while(|c| *c == ' ')
+            .collect::<String>();
+        s.insert_str(
+            after_name,
+            &format!("{indent}fonts: {{ {}: {} }},\n", quoted(from), quoted(to)),
+        );
+        return Ok(s);
+    }
+    let (open, close) = entry(&s).expect("есть");
+    // Пары внутри: "из": "в", через запятую.
+    let inner = &s[open + 1..close];
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut rest = inner;
+    while let Some(a) = rest.find('"') {
+        let Some(b) = string_end(rest, a) else { break };
+        let key = rest[a + 1..b - 1].to_owned();
+        rest = &rest[b..];
+        let Some(c) = rest.find('"') else { break };
+        let Some(d) = string_end(rest, c) else { break };
+        pairs.push((key, rest[c + 1..d - 1].to_owned()));
+        rest = &rest[d..];
+    }
+    pairs.retain(|(k, _)| !k.eq_ignore_ascii_case(from));
+    if let Some(to) = to {
+        pairs.push((from.to_owned(), to.to_owned()));
+    }
+    let body = pairs
+        .iter()
+        .map(|(k, v)| format!("{}: {}", quoted(k), quoted(v)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    s.replace_range(open..=close, &format!("{{ {body} }}"));
+    Ok(s)
+}
+
 /// Ключ перевода в скобках блока: `Text(tr("menu.save"))` → `menu.save`.
 pub(crate) fn tr_key(args: &str) -> Option<String> {
     let i = args.find("tr(")?;
@@ -386,6 +442,30 @@ mod tests {
     use super::*;
 
     const LANG: &str = "// русский\n(\n    name: \"Русский\",\n    texts: {\n        \"menu.save\": \"Сохранить\",   // кнопка\n        \"menu.quote\": \"Он сказал \\\"да\\\"\",\n    },\n)\n";
+
+    #[test]
+    fn lang_fonts_are_written() {
+        let src = "(\n    name: \"日本語\",\n    texts: { \"a\": \"b\" },\n)\n";
+        let one = super::set_lang_font(src, "Inter", Some("NotoSansJP")).unwrap();
+        assert!(
+            one.contains("    fonts: { \"Inter\": \"NotoSansJP\" },\n"),
+            "{one}"
+        );
+        let two = super::set_lang_font(&one, "Pixel", Some("Kana")).unwrap();
+        assert!(
+            two.contains("fonts: { \"Inter\": \"NotoSansJP\", \"Pixel\": \"Kana\" }"),
+            "{two}"
+        );
+        let three = super::set_lang_font(&two, "inter", None).unwrap();
+        assert!(three.contains("fonts: { \"Pixel\": \"Kana\" }"), "{three}");
+        let t = reyvec_ui::Texts::default();
+        let mut t = t;
+        t.add("ja", &three, "ja.ron").unwrap();
+        assert_eq!(
+            t.fonts_of("ja").get("Pixel").map(String::as_str),
+            Some("Kana")
+        );
+    }
 
     #[test]
     fn lang_keys_are_listed_in_order() {

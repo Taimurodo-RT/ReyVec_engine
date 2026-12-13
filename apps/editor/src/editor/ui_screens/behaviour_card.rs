@@ -311,6 +311,40 @@ impl Card<'_> {
         });
     }
 
+    /// Подсказка (вкладка «Логика», Вз.3б): пузырь с текстом, когда мышь задержалась
+    /// над блоком (`.tip("…")`).
+    pub(super) fn tip_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        mods: &[(String, String)],
+    ) {
+        let now = own_mod(mods, "tip").map(unquoted).unwrap_or_default();
+        ui.horizontal(|ui| {
+            Card::label(ui, "Подсказка");
+            if let Some(t) = typed(
+                ui,
+                typing,
+                path,
+                "tip",
+                &now,
+                "Сохранить игру",
+                "Текст подсказки",
+                190.0,
+            ) {
+                self.edits.push((
+                    if t.trim().is_empty() {
+                        Edit::Remove("tip")
+                    } else {
+                        Edit::Set("tip", quoted(&t))
+                    },
+                    true,
+                ));
+            }
+        });
+    }
+
     /// «Над точкой» (вкладка «Вид» → «Раскладка»): блок идёт за точкой мира — плашка над
     /// врагом, пузырь над говорящим (И.9).
     pub(super) fn follow_rows(

@@ -520,6 +520,8 @@ pub struct Element {
     /// `.hotkey(действие)` (Вз.3): клавиша действия игры (`pause`, `jump`, своё действие)
     /// нажимает блок, пока экран виден.
     pub hotkey: Option<String>,
+    /// `.tip("…")` (Вз.3б): подсказка пузырём под блоком, когда мышь задержалась над ним.
+    pub tip: Option<String>,
     /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
     /// строке товара сообщает, в какой строке её нажали.
     pub row: Option<usize>,
@@ -1019,6 +1021,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "drop",
     "follow",
     "hotkey",
+    "tip",
     "press",
     "toggle",
     "choose",
@@ -1246,6 +1249,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "drop"
                 | "follow"
                 | "hotkey"
+                | "tip"
                 | "role"
                 | crate::piece::MARK
                 | crate::repeat::ROW
@@ -2462,6 +2466,7 @@ fn run(
             | "drag"
             | "drop"
             | "hotkey"
+            | "tip"
             | "role"
             | "tone"
             | "state_layer"
@@ -2704,6 +2709,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "drop"
                     | "follow"
                     | "hotkey"
+                    | "tip"
                     | "role"
             ) || BEHAVIOURS.contains(&n) =>
             {
@@ -2758,6 +2764,29 @@ fn hotkey_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
                 return Err(meaning(
                     m.pos,
                     ".hotkey: имя действия игры — .hotkey(pause), .hotkey(jump) или своё действие; клавиша действия нажимает блок",
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `.tip("…")` (Вз.3б): текст подсказки, с разметкой.
+fn tip_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "tip") {
+        match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Text(t),
+                    ..
+                },
+            ] if m.inner.is_none() => out = (!t.trim().is_empty()).then(|| t.clone()),
+            _ => {
+                return Err(meaning(
+                    m.pos,
+                    ".tip: текст подсказки в кавычках — .tip(\"Сохранить игру\")",
                 ));
             }
         }
@@ -3693,6 +3722,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
         hotkey: hotkey_of(&node.modifiers)?,
+        tip: tip_of(&node.modifiers)?,
         row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
         layer: None,
@@ -3890,6 +3920,7 @@ pub fn screen(
         checked: false,
         id: None,
         hotkey: None,
+        tip: None,
         row: None,
         dynamic: 0,
         layer: None,

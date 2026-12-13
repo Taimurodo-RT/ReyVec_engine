@@ -995,6 +995,11 @@ mod tests {
         // Клавиша (Вз.3): действие игры нажимает блок.
         bot.choose("Нет", "Прыжок");
         assert!(read().contains(".hotkey(\"прыжок\")"), "{}", read());
+        // Подсказка (Вз.3б).
+        let w = field(&bot, "Текст подсказки");
+        bot.click_at(w.rect.center());
+        bot.type_text("Сумка героя");
+        assert!(read().contains(".tip(\"Сумка героя\")"), "{}", read());
         // «Над точкой» — в «Стиль» → «Раскладка».
         bot.click("Стиль");
         let w = field(&bot, "Точка мира");

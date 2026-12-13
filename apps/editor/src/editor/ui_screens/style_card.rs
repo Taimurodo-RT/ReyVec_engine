@@ -581,6 +581,8 @@ impl UiScreens {
             own: &own,
             edits: Vec::new(),
         };
+        // Шрифт языка: файл языка, вместо какого шрифта и какой (`None` — убрать).
+        let mut lang_font: Option<(std::path::PathBuf, String, Option<String>)> = None;
         if table {
             heading(ui, &format!("БАЗОВЫЙ СТИЛЬ: {}", el.type_name));
             ui.label(
@@ -606,6 +608,44 @@ impl UiScreens {
         };
         // Текст.
         Card::section(ui, "Текст", |ui| {
+            // Тип текста (как H1, p в вебе): стиль `Text.h1` движка или темы.
+            if !table && matches!(el.kind, Kind::Text(_)) {
+                let now = block.as_ref().and_then(|b| {
+                    let m = b.mods.iter().rev().find(|m| m.name == "look" && !m.inner)?;
+                    Some(src[m.args.clone()?].trim().to_owned())
+                });
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Тип");
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for ((word, label), short) in reyvec_ui::TEXT_TYPES
+                        .iter()
+                        .zip(["H1", "H2", "H3", "P", "S", "C"])
+                    {
+                        let on = now.as_deref() == Some(*word);
+                        let r = ui
+                            .add(egui::Button::selectable(on, short).min_size(vec2(26.0, 20.0)))
+                            .on_hover_text(format!("{label}: стиль Text.{word} темы (или движка)"));
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::Button,
+                                true,
+                                on,
+                                format!("Тип текста: {label}"),
+                            )
+                        });
+                        if r.clicked() {
+                            card.edits.push((
+                                if on {
+                                    Edit::Remove("look")
+                                } else {
+                                    Edit::Set("look", (*word).to_owned())
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                });
+            }
             let literal = block
                 .as_ref()
                 .and_then(|b| b.args.clone())
@@ -1043,17 +1083,31 @@ impl UiScreens {
                 .as_deref()
                 .map(reyvec_ui::fonts::read_dir)
                 .unwrap_or_default();
-            let names = reyvec_ui::fonts::names(&fonts);
             let now = el.family.map_or_else(
                 || reyvec_text::DEFAULT_FAMILY.to_owned(),
                 reyvec_ui::fonts::name,
             );
+            // Список: сначала шрифты темы, потом файлы ui/fonts, где есть все буквы
+            // языка просмотра; нынешний — всегда.
+            let letters = screen.lang_letters();
+            let (names, unfit) = font_choices(&screen.theme_fonts(), &fonts, &letters, &now);
             ui.horizontal(|ui| {
                 Card::label(ui, "Шрифт");
                 egui::ComboBox::from_id_salt("ui-style-family")
                     .selected_text(now.as_str())
                     .width(150.0)
                     .show_ui(ui, |ui| {
+                        if !unfit.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Без букв языка «{}»: {}",
+                                    screen.lang(),
+                                    unfit.join(", ")
+                                ))
+                                .small()
+                                .color(MUTED),
+                            );
+                        }
                         for n in &names {
                             if ui
                                 .selectable_label(n.eq_ignore_ascii_case(&now), n.as_str())
@@ -1069,9 +1123,48 @@ impl UiScreens {
                     })
                     .response
                     .on_hover_text(
-                        "Inter — встроенный; свои шрифты — файлы .ttf и .otf в папке ui/fonts",
+                        "Сначала шрифты темы, потом файлы .ttf и .otf из ui/fonts, где есть все буквы языка просмотра",
                     );
             });
+            // Шрифт языка (файл языка, `fonts: { "Inter": "…" }`): при этом языке вместо
+            // нынешнего шрифта берётся другой — у японского свои буквы.
+            let langs = self.shelf.langs(&open.dir);
+            let lang = screen.lang().to_owned();
+            if langs.len() > 1
+                && let Some((_, lang_file)) = langs.iter().find(|(c, _)| *c == lang)
+            {
+                let swap = screen.lang_fonts();
+                let mine = swap
+                    .iter()
+                    .find(|(from, _)| from.eq_ignore_ascii_case(&now))
+                    .map(|(_, to)| to.clone());
+                ui.horizontal(|ui| {
+                    Card::label(ui, &format!("Для «{lang}»"));
+                    egui::ComboBox::from_id_salt("ui-style-lang-family")
+                        .selected_text(mine.clone().unwrap_or_else(|| "как у всех".into()))
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(mine.is_none(), "как у всех").clicked()
+                                && mine.is_some()
+                            {
+                                lang_font = Some((lang_file.clone(), now.clone(), None));
+                            }
+                            for n in names.iter().filter(|n| !n.eq_ignore_ascii_case(&now)) {
+                                if ui
+                                    .selectable_label(mine.as_deref() == Some(n), n.as_str())
+                                    .clicked()
+                                {
+                                    lang_font =
+                                        Some((lang_file.clone(), now.clone(), Some(n.clone())));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(format!(
+                            "Шрифт вместо «{now}», когда в игре язык «{lang}»: пишется в файл языка"
+                        ));
+                });
+            }
             // Толщина и выравнивание букв (СП.2): у текста и для текстов внутри
             // контейнера. У значка `.weight` — толщина линий, она в файле.
             if !matches!(el.kind, Kind::Icon(_)) {
@@ -1948,6 +2041,17 @@ impl UiScreens {
         ui.add_space(GAP_L);
         let pos = el.pos;
         let edits = card.edits;
+        if let Some((file, from, to)) = lang_font {
+            let text = self.shelf.text(&file).unwrap_or_default();
+            match super::langs::set_lang_font(&text, &from, to.as_deref())
+                .and_then(|t| crate::editor::disk::write(&file, t).map_err(|e| e.to_string()))
+            {
+                Ok(()) => self.reload(),
+                Err(e) => self
+                    .said
+                    .push((BAD, format!("шрифт языка не записан: {e}"))),
+            }
+        }
         if replay && let Some(screen) = self.open.as_mut().and_then(|o| o.screen.as_mut()) {
             screen.restart_enter();
         }
@@ -1962,6 +2066,35 @@ impl UiScreens {
             }
         }
     }
+}
+
+/// Шрифты для списка «Шрифт»: шрифты темы, потом файлы `ui/fonts`, где есть все буквы
+/// `letters`; нынешний `now` — всегда. Второе — файлы без букв языка.
+fn font_choices(
+    theme: &[String],
+    fonts: &[std::sync::Arc<reyvec_ui::fonts::ProjectFont>],
+    letters: &str,
+    now: &str,
+) -> (Vec<String>, Vec<String>) {
+    let mut names: Vec<String> = Vec::new();
+    let add = |n: &str, names: &mut Vec<String>| {
+        if !names.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            names.push(n.to_owned());
+        }
+    };
+    for t in theme {
+        add(t, &mut names);
+    }
+    let mut unfit = Vec::new();
+    for f in fonts {
+        if f.name.eq_ignore_ascii_case(now) || reyvec_text::font_covers(&f.data, letters) {
+            add(&f.name, &mut names);
+        } else if !names.iter().any(|o| o.eq_ignore_ascii_case(&f.name)) {
+            unfit.push(f.name.clone());
+        }
+    }
+    add(now, &mut names);
+    (names, unfit)
 }
 
 /// Имя значка кнопки `Button(…, icon: "…")`: первый значок внутри неё.
@@ -2642,6 +2775,67 @@ mod tests {
         bot.click_at(icon.rect.center());
         bot.settle();
         assert!(read().contains("icon: \"heart\""), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Список «Шрифт»: шрифты темы первыми, файл без букв языка — в стороне, но
+    /// нынешний шрифт есть всегда.
+    #[test]
+    fn font_list_keeps_fonts_of_the_language() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine-content/fonts/JetBrainsMono-Regular.ttf"
+        ))
+        .unwrap();
+        let mono = std::sync::Arc::new(reyvec_ui::fonts::ProjectFont {
+            name: "Mono".into(),
+            families: vec!["JetBrains Mono".into()],
+            data: std::sync::Arc::new(data),
+        });
+        let fonts = vec![mono];
+        let theme = vec!["Inter".to_owned(), "Pixel".to_owned()];
+        let (names, unfit) = super::font_choices(&theme, &fonts, "Helo", "Inter");
+        assert_eq!(names, ["Inter", "Pixel", "Mono"]);
+        assert!(unfit.is_empty());
+        let (names, unfit) = super::font_choices(&theme, &fonts, "日本語", "Inter");
+        assert_eq!(names, ["Inter", "Pixel"]);
+        assert_eq!(unfit, ["Mono"]);
+        let (names, _) = super::font_choices(&theme, &fonts, "日本語", "Mono");
+        assert!(names.contains(&"Mono".to_owned()), "нынешний — всегда");
+    }
+
+    /// Тип текста: кнопки H1…C ставят `.look(h1)`, повторный щелчок снимает.
+    #[test]
+    fn text_type_buttons_set_the_look() {
+        let dir = std::env::temp_dir().join(format!("reyvec-text-type-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("Тип текста: Заголовок 1");
+        bot.settle();
+        assert!(read().contains(".look(h1)"), "{}", read());
+        bot.click("Тип текста: Подпись");
+        bot.settle();
+        assert!(
+            read().contains(".look(caption)") && !read().contains("h1"),
+            "{}",
+            read()
+        );
+        bot.click("Тип текста: Подпись");
+        bot.settle();
+        assert!(!read().contains(".look("), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
