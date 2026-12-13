@@ -37,6 +37,8 @@ pub enum Sound {
     Hit,
     /// Подобрал предмет (6.9).
     Pickup,
+    /// Взял контрольную точку (Дм.8).
+    Checkpoint,
     /// Героя ранили (6.10б).
     Hurt,
     /// Удар тел (9.6): звук материала.
@@ -261,6 +263,7 @@ impl Audio {
             Sound::Swing => bank.swing.clone(),
             Sound::Hit => bank.hit.clone(),
             Sound::Pickup => bank.pickup.clone(),
+            Sound::Checkpoint => bank.checkpoint.clone(),
             Sound::Hurt => bank.hurt.clone(),
             Sound::Knock(k) => bank.knocks[k as usize].clone(),
         };
