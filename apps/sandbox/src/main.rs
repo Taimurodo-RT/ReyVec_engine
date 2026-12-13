@@ -531,6 +531,12 @@ fn bundled_game(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
 const GAME_FOLDER: &str = "game";
 
 fn main() -> ExitCode {
+    run(false)
+}
+
+/// Запуск песочницы; `player` — программа игрока `reyvec-igra` (Дм.8а): игра из папки
+/// `game` рядом (или `--project`), без служебных клавиш, панели и консоли.
+pub(crate) fn run(player: bool) -> ExitCode {
     let given = std::env::args().len() > 1;
     let mut args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
@@ -547,6 +553,10 @@ fn main() -> ExitCode {
     {
         args.project = Some(dir.to_string_lossy().into_owned());
         // У игрока нет ни Tracy, ни исходников шейдеров.
+        args.no_tracy = true;
+        args.no_hot_reload = true;
+    }
+    if player {
         args.no_tracy = true;
         args.no_hot_reload = true;
     }
@@ -725,8 +735,15 @@ fn main() -> ExitCode {
         (_, _, Some(scene)) => format!("{scene:?}"),
         _ => "первая сцена".into(),
     };
+    if player && project.is_none() {
+        tracing::error!(
+            "Игра не найдена: рядом с программой нет папки {GAME_FOLDER} с project.ron"
+        );
+        return ExitCode::FAILURE;
+    }
     let config = reyvec_app::AppConfig {
         title: match &project {
+            Some(project) if player => project.name.clone(),
             Some(project) => format!("{} | {}", project.name, reyvec_app::engine_title()),
             None => reyvec_app::engine_title(),
         },
@@ -756,6 +773,7 @@ fn main() -> ExitCode {
         max_frames: args.frames,
         max_seconds: args.seconds,
         maximized: args.maximized,
+        player,
     };
 
     let result = reyvec_app::run_with(config, Some(Box::new(lab::SandboxLab::default())));

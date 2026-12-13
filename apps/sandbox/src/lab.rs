@@ -4,7 +4,7 @@
 
 use reyvec_app::{DemoScene, KeyCode, WindowRenderer};
 
-use crate::field_bench::{FieldBench, Step};
+use super::field_bench::{FieldBench, Step};
 
 /// Опыты песочницы.
 #[derive(Default)]

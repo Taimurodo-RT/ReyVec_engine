@@ -121,6 +121,8 @@ Write-Step "Копирую программу в папку dist"
 $dist = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 Copy-Item -Force (Join-Path $Root "target\release\reyvec-sandbox.exe") (Join-Path $dist "reyvec-sandbox.exe")
+# Программа игрока (Дм.8а): без окна консоли; из неё sobrat-igru.bat делает архив игры.
+Copy-Item -Force (Join-Path $Root "target\release\reyvec-igra.exe") (Join-Path $dist "reyvec-igra.exe")
 if ($editorBuilt) {
     Copy-Item -Force (Join-Path $Root "target\release\reyvec-editor.exe") (Join-Path $dist "reyvec-editor.exe")
 }
