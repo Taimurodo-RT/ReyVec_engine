@@ -49,6 +49,86 @@ const BEHIND: [(&str, &str); 3] = [
     ("show", "виден"),
 ];
 
+/// Звуки проекта для `.sound(…)` (Вз.6): файлы `.ogg`, `.wav`, `.mp3`, `.flac` в папке
+/// проекта (родитель ближайшей `ui` над папкой экрана `dir`), пути от проекта.
+pub(super) fn sound_choices(dir: Option<&std::path::Path>) -> Vec<String> {
+    let Some(dir) = dir else {
+        return Vec::new();
+    };
+    let project = dir
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "ui"))
+        .and_then(std::path::Path::parent)
+        .or_else(|| dir.parent());
+    let Some(project) = project else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![(project.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                if depth < 5 && !name.starts_with('.') && name != "target" {
+                    stack.push((p, depth + 1));
+                }
+            } else if p.extension().is_some_and(|x| {
+                ["ogg", "wav", "mp3", "flac"]
+                    .iter()
+                    .any(|e| x.eq_ignore_ascii_case(e))
+            }) && let Ok(rel) = p.strip_prefix(project)
+            {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Список звуков: «Без звука» и файлы проекта. Ответ — что выбрали: `Some(None)` — убрать,
+/// `Some(Some(путь))` — поставить.
+pub(super) fn sound_combo(
+    ui: &mut Ui,
+    id: &str,
+    now: Option<&str>,
+    choices: &[String],
+    hint: &str,
+) -> Option<Option<String>> {
+    let mut out = None;
+    let shown = now.map_or("Без звука".to_owned(), |n| {
+        n.rsplit('/').next().unwrap_or(n).to_owned()
+    });
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(150.0)
+        .height(320.0)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), "Без звука").clicked() && now.is_some() {
+                out = Some(None);
+            }
+            for c in choices {
+                if ui
+                    .selectable_label(now == Some(c.as_str()), c.as_str())
+                    .clicked()
+                    && now != Some(c.as_str())
+                {
+                    out = Some(Some(c.clone()));
+                }
+            }
+        })
+        .response
+        .on_hover_text(hint);
+    if choices.is_empty() {
+        ui.label(RichText::new("в проекте нет звуков").small().color(MUTED));
+    }
+    out
+}
+
 /// Свой модификатор блока по имени: текст в его скобках (последний, если их несколько).
 pub(super) fn own_mod<'m>(mods: &'m [(String, String)], name: &str) -> Option<&'m str> {
     mods.iter()
@@ -396,6 +476,39 @@ impl Card<'_> {
     }
 
     /// «Нажатие» (Вз.4): повтор при зажатии, нажатие после удержания, двойной щелчок.
+    /// «Звук» (Вз.6): звук нажатия `.sound(…)`.
+    pub(super) fn sound_rows(
+        &mut self,
+        ui: &mut Ui,
+        mods: &[(String, String)],
+        choices: &[String],
+    ) {
+        let now = own_mod(mods, "sound").map(unquoted);
+        ui.horizontal(|ui| {
+            Card::label(ui, "При нажатии");
+            if let Some(pick) = sound_combo(
+                ui,
+                "ui-press-sound",
+                now.as_deref(),
+                choices,
+                "Звук, когда блок нажимают: файл из папки проекта",
+            ) {
+                self.edits.push((
+                    match pick {
+                        Some(p) => Edit::Set("sound", quoted(&p)),
+                        None => Edit::Remove("sound"),
+                    },
+                    true,
+                ));
+            }
+        });
+        ui.label(
+            RichText::new("Звук при наведении и других состояниях — во вкладке «Состояния».")
+                .small()
+                .color(MUTED),
+        );
+    }
+
     pub(super) fn press_rows(
         &mut self,
         ui: &mut Ui,

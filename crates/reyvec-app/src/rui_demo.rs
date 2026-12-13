@@ -568,7 +568,7 @@ struct Choice {
 }
 
 /// Что интерфейс просит у игры: команды миру сцены и выход.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Request {
     World(DebugCommand),
     Quit,
@@ -589,6 +589,8 @@ pub(crate) enum Request {
     LoadGame,
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
+    /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
+    Sound(PathBuf),
     /// «Дальше» на экране «Уровень пройден» (`game.next_level()`, Дм.5).
     NextLevel,
     /// «С флажка» после «Герой повержен» (`game.load_checkpoint()`, Дм.5): загрузить
@@ -871,6 +873,22 @@ impl RuiDemo {
 
     /// Что интерфейс попросил у игры с прошлого кадра.
     pub(crate) fn take_requests(&mut self) -> Vec<Request> {
+        // Звуки экранов (Вз.6): со всех, что показаны.
+        let pages = [
+            &mut self.demo,
+            &mut self.hud,
+            &mut self.pause,
+            &mut self.story,
+            &mut self.space,
+        ];
+        let worlds = self.world.iter_mut().map(|(_, _, p)| p);
+        for page in pages.into_iter().chain(worlds) {
+            if let Some(s) = page.host.as_mut().map(ScreenHost::ui_mut) {
+                for f in s.take_sounds() {
+                    self.requests.push(Request::Sound(f));
+                }
+            }
+        }
         // Что ползунки и переключатели поменяли по связи `$settings.…`.
         if let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut) {
             for c in s.take_changes() {

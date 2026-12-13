@@ -106,6 +106,9 @@ impl UiScreens {
                 card.press_rows(ui, &mut o.typing_arg, &path, &own_mods);
             });
         }
+        let sounds =
+            super::behaviour_card::sound_choices(self.open.as_ref().map(|o| o.dir.as_path()));
+        Card::section(ui, "Звук", |ui| card.sound_rows(ui, &own_mods, &sounds));
         if let Some(o) = self.open.as_mut() {
             Card::section(ui, "Мышь", |ui| {
                 card.mouse_rows(ui, &mut o.typing_arg, &path, &own_mods, id.as_deref());

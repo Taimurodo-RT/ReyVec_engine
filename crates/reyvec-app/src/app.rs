@@ -21,6 +21,8 @@ use reyvec_scene::game::Action;
 
 /// Как часто обновлять счётчик кадров в заголовке окна.
 const TITLE_INTERVAL: Duration = Duration::from_millis(500);
+/// Громкость звуков интерфейса (Вз.6), дБ: тише звуков мира, чтобы щелчки не резали слух.
+const UI_SOUND_DECIBELS: f32 = -6.0;
 
 /// Настройки запуска окна.
 #[derive(Clone, Debug)]
@@ -1343,6 +1345,10 @@ impl App {
                     Some(left) => self.game_ui.set_coins(left),
                     None => tracing::warn!("интерфейс: game.spend({n}) — монет не хватает"),
                 },
+                crate::rui_demo::Request::Sound(path) => {
+                    self.sound_notes.tell(&mut self.audio, &path);
+                    self.audio.play_file(&path, UI_SOUND_DECIBELS, 0.0);
+                }
                 crate::rui_demo::Request::Volume(v) => self.audio.set_volume(v),
                 crate::rui_demo::Request::BusVolume(bus, v) => self.audio.set_bus_volume(bus, v),
                 crate::rui_demo::Request::Music(on) => {

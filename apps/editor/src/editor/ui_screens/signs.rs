@@ -214,6 +214,10 @@ const MODIFIERS: &[(&str, &str)] = &[
         ".hotkey(\"прыжок\")   клавиша действия игры нажимает блок",
     ),
     (
+        "sound",
+        ".sound(\"assets/sounds/klik.ogg\")   звук нажатия; в .hover { } — звук наведения",
+    ),
+    (
         "press",
         "Row { … действие() }.press()   нажимается: мышь, Enter, A",
     ),

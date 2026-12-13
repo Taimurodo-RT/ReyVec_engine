@@ -310,6 +310,8 @@ pub struct UiTarget {
     pub double: Option<model::Action>,
     /// `.drag_limit(…)` (Вз.5): куда можно тащить.
     pub drag_limit: model::DragLimit,
+    /// `.sound("…")` (Вз.6): звук нажатия.
+    pub sound: Option<String>,
 }
 
 /// Ползунок или переключатель поменял значение по связи (`$settings.audio.volume`):
@@ -601,6 +603,9 @@ pub struct UiScreen {
     repeated: bool,
     /// Нажатия повтором с прошлого раза; забирает игра ([`Self::take_repeats`]).
     repeats: Vec<UiEvent>,
+    /// Звуки нажатий и входа в состояния (Вз.6) с прошлого раза: файлы; играет игра
+    /// ([`Self::take_sounds`]).
+    sounds: Vec<PathBuf>,
     /// Прошлый щелчок: кнопка и время по `clock` (для `.double`).
     last_click: Option<(Vec<usize>, f64)>,
     tip_text: Option<(String, TextId)>,
@@ -1624,6 +1629,7 @@ impl UiScreen {
             next_repeat: 0.0,
             repeated: false,
             repeats: Vec::new(),
+            sounds: Vec::new(),
             last_click: None,
             tip_text: None,
             ghost_at: std::cell::Cell::new(None),
@@ -2109,6 +2115,26 @@ impl UiScreen {
         std::mem::take(&mut self.repeats)
     }
 
+    /// Звуки (Вз.6), которые экран просит сыграть с прошлого раза: нажатия блоков с
+    /// `.sound(…)` и входы в состояния со звуком. Файлы — полные пути.
+    pub fn take_sounds(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.sounds)
+    }
+
+    /// Файл звука `path` из `.sound(…)`: от папки экрана, а если там нет — от папки
+    /// проекта (родителя `ui`), чтобы писать `assets/sounds/klik.ogg`.
+    pub fn sound_file(&self, path: &str) -> PathBuf {
+        let dir = self.dir.as_deref();
+        let near = reyvec_files::path_of(dir, path);
+        if near.exists() {
+            return near;
+        }
+        dir.and_then(Path::parent)
+            .map(|p| reyvec_files::path_of(Some(p), path))
+            .filter(|p| p.exists())
+            .unwrap_or(near)
+    }
+
     /// Нажатие кнопки `i` из `draw.targets`: значения действий считаются по данным
     /// игры, `open` и `back` выполняются здесь же.
     /// Тащимый блок `from` отпустили: если под мышью блок с `.drop`, его функция со
@@ -2157,6 +2183,10 @@ impl UiScreen {
     }
 
     fn click(&mut self, i: usize) -> Option<UiEvent> {
+        if let Some(s) = self.draw.targets.get(i).and_then(|t| t.sound.clone()) {
+            let f = self.sound_file(&s);
+            self.sounds.push(f);
+        }
         let t = self.draw.targets.get(i)?;
         if t.bind
             .as_ref()
@@ -3192,6 +3222,13 @@ impl UiScreen {
             &self.env,
         );
         self.problem = done.err();
+        // Звуки входа в состояния (Вз.6).
+        let mut heard = Vec::new();
+        model::state_sounds(&mut self.screens[self.current].root, &mut heard);
+        for h in heard {
+            let f = self.sound_file(&h);
+            self.sounds.push(f);
+        }
         // В поле пишут: в нём текст с набираемым через IME на месте курсора.
         if let Some(t) = &mut self.typing
             && t.screen == self.current
@@ -4305,6 +4342,7 @@ impl UiScreen {
                 hold: el.hold,
                 double: el.double.clone(),
                 drag_limit: el.drag_limit,
+                sound: el.press_sound.clone(),
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
@@ -4605,6 +4643,7 @@ impl UiScreen {
                         hold: None,
                         double: None,
                         drag_limit: model::DragLimit::default(),
+                        sound: None,
                     });
                 }
                 // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
@@ -6977,6 +7016,51 @@ mod tests {
 
     /// Вз.4: зажатая кнопка с `.repeat` нажимается снова, `.hold` — только после
     /// долгого удержания, `.double` — своё действие на двойной щелчок.
+    /// Вз.6: `.sound` у блока звучит при нажатии, в состоянии — при входе в него;
+    /// путь — от папки экрана или проекта.
+    #[test]
+    fn press_and_state_sounds() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-sound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/sounds")).unwrap();
+        std::fs::write(dir.join("assets/sounds/klik.ogg"), b"x").unwrap();
+        let file = dir.join("ui/s.rui");
+        std::fs::write(
+            &file,
+            r##"style Button { .sound("assets/sounds/klik.ogg") }
+            screen A {
+                Button("A") { log("a") }
+                    .hover { .sound("navod.ogg") }
+                    .size(100, 100)
+                    .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir.join("ui"), "s.rui").unwrap();
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        assert!(ui.take_sounds().is_empty(), "при открытии тихо");
+        ui.pointer_move([50.0, 50.0]);
+        ui.draw(view);
+        assert_eq!(ui.take_sounds(), [dir.join("ui/navod.ogg")], "наведение");
+        ui.draw(view);
+        assert!(ui.take_sounds().is_empty(), "звук один раз");
+        ui.pointer_down();
+        ui.pointer_up();
+        ui.draw(view);
+        let got = ui.take_sounds();
+        assert!(got.contains(&dir.join("assets/sounds/klik.ogg")), "{got:?}");
+        ui.pointer_move([900.0, 900.0]);
+        ui.draw(view);
+        ui.take_sounds();
+        ui.pointer_move([50.0, 50.0]);
+        ui.draw(view);
+        assert_eq!(ui.take_sounds().len(), 1, "снова навели — снова звук");
+        assert!(UiScreen::parse("screen A { Text(\"a\").sound(1) }").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn repeat_hold_and_double_click() {
         let mut ui = UiScreen::parse(

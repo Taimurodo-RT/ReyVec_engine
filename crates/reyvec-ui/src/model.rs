@@ -134,6 +134,9 @@ pub struct Look {
     /// `.weight(1.5)` у значка `Icon` (И.14в2): толщина линий в клетках 24×24; 0 — как
     /// у темы (`icon_weight`) или набора.
     pub weight: f32,
+    /// `.sound("…")` внутри состояния (Вз.6): номер в [`Element::sounds`]; звучит,
+    /// когда блок входит в это состояние.
+    pub sound: Option<u8>,
 }
 
 /// Как блок играет анимацию: номер в [`Element::motions`], длина, задержка, по кругу.
@@ -267,6 +270,7 @@ impl Default for Look {
             scale: 1.0,
             motion: None,
             weight: 0.0,
+            sound: None,
         }
     }
 }
@@ -522,6 +526,13 @@ pub struct Element {
     pub hotkey: Option<String>,
     /// `.tip("…")` (Вз.3б): подсказка пузырём под блоком, когда мышь задержалась над ним.
     pub tip: Option<String>,
+    /// `.sound("…")` у самого блока или в его стиле (Вз.6): звук нажатия.
+    pub press_sound: Option<String>,
+    /// Звуки состояний блока (Вз.6): на них ссылается [`Look::sound`].
+    pub sounds: Vec<String>,
+    /// Какой звук состояния был в прошлый раз (`None` — блок ещё не смотрели: звуки
+    /// состояний, в которых блок уже стоит при открытии экрана, не играют).
+    pub sound_was: Option<Option<u8>>,
     /// `Layer("Имя") { … }` (СЛ.1): слой экрана — холст на всё окно; дети ставятся по
     /// своему `.align`. Непрозрачное в слое закрывает кнопки слоёв ниже от мыши.
     pub layer_name: Option<String>,
@@ -1040,6 +1051,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "drop",
     "follow",
     "hotkey",
+    "sound",
     "tip",
     "passthrough",
     "modal",
@@ -1641,6 +1653,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 _ => return Err(meaning(m.pos, help)),
             }
         }
+        "sound" => el.press_sound = Some(sound_path(m)?),
         "animation" => {
             let help = ".animation(Pulse, 1.5, repeat, delay: 0.2): имя анимации, секунды, по кругу ли, задержка";
             let Some(Arg {
@@ -2480,6 +2493,19 @@ fn run(
         if state_on(m, el, states, env)? {
             let from = format!("{from}, .{}", m.name);
             for i in inner {
+                // Звук в состоянии (Вз.6) — не нажатия, а входа в состояние.
+                if i.name == "sound" {
+                    let path = sound_path(i)?;
+                    let n = match el.sounds.iter().position(|x| *x == path) {
+                        Some(n) => n,
+                        None => {
+                            el.sounds.push(path);
+                            el.sounds.len() - 1
+                        }
+                    };
+                    el.look.sound = u8::try_from(n).ok();
+                    continue;
+                }
                 run(i, &from, el, states, env, origins)?;
             }
         }
@@ -2541,6 +2567,7 @@ fn run(
 fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiError> {
     el.placement = el.initial;
     el.look = Look::default();
+    el.press_sound = None;
     el.font = ink.font;
     el.color = ink.color;
     el.weight = ink.weight;
@@ -2780,6 +2807,42 @@ fn row_of(modifiers: &[Modifier]) -> Option<usize> {
     match m.args.first()?.value {
         Value::Number(n) if n >= 0.0 => Some(n as usize),
         _ => None,
+    }
+}
+
+/// `.sound("assets/sounds/klik.ogg")` (Вз.6): путь к звуку — от папки экрана или
+/// от папки проекта (её родителя), `engine:/…` — с полки движка.
+fn sound_path(m: &Modifier) -> Result<String, UiError> {
+    let help = ".sound(\"assets/sounds/klik.ogg\"): файл звука; у блока — при нажатии, в состоянии (.hover { .sound(…) }) — когда блок в него входит";
+    match &m.args[..] {
+        [
+            Arg {
+                name: None,
+                value: Value::Text(t),
+                ..
+            },
+        ] if !t.trim().is_empty() && m.inner.is_none() => Ok(t.trim().to_owned()),
+        _ => Err(meaning(m.pos, help)),
+    }
+}
+
+/// Звуки входа в состояния (Вз.6): у блоков, чей звук состояния сменился с прошлого
+/// раза, — путь в `out`. В первый раз блок только запоминается.
+pub fn state_sounds(el: &mut Element, out: &mut Vec<String>) {
+    let now = el.look.sound;
+    match el.sound_was {
+        Some(was) if was != now => {
+            if let Some(n) = now
+                && let Some(p) = el.sounds.get(n as usize)
+            {
+                out.push(p.clone());
+            }
+        }
+        _ => {}
+    }
+    el.sound_was = Some(now);
+    for c in &mut el.children {
+        state_sounds(c, out);
     }
 }
 
@@ -3911,6 +3974,9 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         id: id_of(&node.modifiers)?,
         hotkey: hotkey_of(&node.modifiers)?,
         tip: tip_of(&node.modifiers)?,
+        press_sound: None,
+        sounds: Vec::new(),
+        sound_was: None,
         passthrough: flag(&node.modifiers, "passthrough")?,
         modal: flag(&node.modifiers, "modal")?,
         repeat: seconds_of(&node.modifiers, "repeat", REPEAT_SECS)?,
@@ -4123,6 +4189,9 @@ pub fn screen(
         double: None,
         drag_limit: DragLimit::default(),
         tip: None,
+        press_sound: None,
+        sounds: Vec::new(),
+        sound_was: None,
         row: None,
         dynamic: 0,
         layer: None,
