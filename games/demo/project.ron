@@ -5,4 +5,6 @@
     name: "Лес и мастерская",
     first_scene: "scenes/les-1.rscene",
     engine: "0.1.0",
+    // Пока идёт разговор, мир стоит: враги и снаряды ждут (Дм.8д).
+    talk_pauses_world: true,
 )
