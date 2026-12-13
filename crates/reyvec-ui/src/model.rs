@@ -517,6 +517,9 @@ pub struct Element {
     pub checked: bool,
     /// `.id(имя)`: как блок назван в событиях нажатия.
     pub id: Option<String>,
+    /// `.hotkey(действие)` (Вз.3): клавиша действия игры (`pause`, `jump`, своё действие)
+    /// нажимает блок, пока экран виден.
+    pub hotkey: Option<String>,
     /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
     /// строке товара сообщает, в какой строке её нажали.
     pub row: Option<usize>,
@@ -1015,6 +1018,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "drag",
     "drop",
     "follow",
+    "hotkey",
     "press",
     "toggle",
     "choose",
@@ -1241,6 +1245,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "drag"
                 | "drop"
                 | "follow"
+                | "hotkey"
                 | "role"
                 | crate::piece::MARK
                 | crate::repeat::ROW
@@ -2456,6 +2461,7 @@ fn run(
         "follow"
             | "drag"
             | "drop"
+            | "hotkey"
             | "role"
             | "tone"
             | "state_layer"
@@ -2697,6 +2703,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "drag"
                     | "drop"
                     | "follow"
+                    | "hotkey"
                     | "role"
             ) || BEHAVIOURS.contains(&n) =>
             {
@@ -2733,6 +2740,29 @@ fn row_of(modifiers: &[Modifier]) -> Option<usize> {
         Value::Number(n) if n >= 0.0 => Some(n as usize),
         _ => None,
     }
+}
+
+/// `.hotkey(pause)` или `.hotkey("пауза")` (Вз.3): имя действия игры.
+fn hotkey_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "hotkey") {
+        match &m.args[..] {
+            [
+                Arg {
+                    name: None,
+                    value: Value::Name(n) | Value::Text(n),
+                    ..
+                },
+            ] if m.inner.is_none() => out = Some(n.clone()),
+            _ => {
+                return Err(meaning(
+                    m.pos,
+                    ".hotkey: имя действия игры — .hotkey(pause), .hotkey(jump) или своё действие; клавиша действия нажимает блок",
+                ));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `.id(play)` или `.id("play")`.
@@ -3658,10 +3688,11 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             || node
                 .modifiers
                 .iter()
-                .any(|m| matches!(m.name.as_str(), "drag" | "drop")),
+                .any(|m| matches!(m.name.as_str(), "drag" | "drop" | "hotkey")),
         disabled: flag(&node.modifiers, "disabled")?,
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
+        hotkey: hotkey_of(&node.modifiers)?,
         row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
         layer: None,
@@ -3858,6 +3889,7 @@ pub fn screen(
         disabled: false,
         checked: false,
         id: None,
+        hotkey: None,
         row: None,
         dynamic: 0,
         layer: None,

@@ -180,6 +180,10 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("drop", ".drop(функция, значение)"),
     ("follow", ".follow(путь, behind: hide | dim)"),
     (
+        "hotkey",
+        ".hotkey(\"прыжок\")   клавиша действия игры нажимает блок",
+    ),
+    (
         "press",
         "Row { … действие() }.press()   нажимается: мышь, Enter, A",
     ),

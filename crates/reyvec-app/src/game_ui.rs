@@ -628,6 +628,22 @@ impl GameUi {
         out
     }
 
+    /// Имена действия, которому назначен источник `input` (Вз.3, для `.hotkey`): как у
+    /// [`Self::key_names`] — из настроек (`прыжок`), по-английски (`jump`) и свои.
+    pub(crate) fn action_names_of(&self, input: Input) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(a) = self.controls.action_of(input) {
+            out.push(a.key().to_owned());
+            out.push(format!("{a:?}").to_lowercase());
+        }
+        for (name, inputs) in self.controls.own_actions() {
+            if inputs.contains(&input) {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+
     /// Что показывает меню паузы из файла: клавиши, настройки, строки под ними.
     pub(crate) fn pause_data(&self) -> PauseData {
         let actions = Action::ALL

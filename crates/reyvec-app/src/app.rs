@@ -2150,6 +2150,17 @@ impl ApplicationHandler for App {
             {
                 return;
             }
+            // Клавиша действия игры нажимает блок с `.hotkey(действие)` (Вз.3).
+            if in_game
+                && !self.game_ui.capturing()
+                && let Some((input, true, false)) = input_of(&event)
+                && !input.is_mouse()
+                && self
+                    .rui_demo
+                    .hotkey(&self.game_ui.action_names_of(input), pause)
+            {
+                return;
+            }
         }
         // Управление (6.12): клавиши, кнопки мыши и колесо в сцене с героем идут через
         // схемы (консоль, меню, игра, песочница) — нажатие получает верхняя схема, у
