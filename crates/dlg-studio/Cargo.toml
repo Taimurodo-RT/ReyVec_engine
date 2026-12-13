@@ -1,0 +1,19 @@
+[package]
+name = "dlg-studio"
+description = "Сервисы редактора диалогов без интерфейса: превью, проверка правил, словарь, дыры, синонимы"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlg-types.workspace = true
+dlg-lang.workspace = true
+dlg-core.workspace = true
+dlg-build.workspace = true
+dlg-testkit = { path = "../dlg-testkit" }
+
+[lints]
+workspace = true

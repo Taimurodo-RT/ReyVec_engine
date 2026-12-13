@@ -1,0 +1,31 @@
+// Test world for the English content set (what the engine answers through WorldView).
+(
+    hero: "demo.hero",
+    day: 100,
+    hour: 10,
+    characters: [
+        (id: "demo.hero", settlement: "demo.village"),
+        (id: "demo.guard", settlement: "demo.village",
+         traits: (caution: 100, pride: 60, honesty: 70, sociability: 60, intelligence: 45, wisdom: 50),
+         acquaintances: ["demo.smith", "demo.merchant"]),
+        (id: "demo.merchant", settlement: "demo.village",
+         traits: (greed: 85, honesty: 20, sociability: 80, intelligence: 60, wisdom: 55, caution: 40),
+         deception: 70, acquaintances: ["demo.guard", "demo.smith"]),
+        (id: "demo.smith", settlement: "demo.village",
+         traits: (honesty: 80, sociability: 40, intelligence: 40, wisdom: 45),
+         acquaintances: ["demo.guard", "demo.merchant"]),
+        (id: "demo.baron", settlement: "demo.village", traits: (pride: 90)),
+    ],
+    trust: [
+        ("demo.guard", "demo.hero", 10),
+        ("demo.merchant", "demo.hero", 15),
+        ("demo.smith", "demo.hero", 30),
+    ],
+    truth: [
+        ("demo.baron", "core.located", "demo.capital"),
+        ("demo.guard", "core.serves", "demo.baron"),
+        ("demo.amulet", "core.stolen_by", "demo.merchant"),
+        ("demo.bandits", "core.located", "demo.mill"),
+    ],
+    vars: [],
+)

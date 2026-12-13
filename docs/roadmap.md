@@ -45,5 +45,6 @@
 | Видео: ролики AV1 (Вд) | [roadmap/video.md](roadmap/video.md) |
 | Демо-платформер (Дм) — главная цель | [roadmap/demo.md](roadmap/demo.md) |
 | Текст: разметка, шрифты, печать, эффекты (ТК) | [roadmap/tekst.md](roadmap/tekst.md) |
+| Речь: диалоговая система с живыми NPC (Рч) | [roadmap/rech.md](roadmap/rech.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.

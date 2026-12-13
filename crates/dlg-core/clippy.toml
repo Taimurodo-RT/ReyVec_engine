@@ -1,0 +1,4 @@
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "порядок обхода не детерминирован, берите BTreeMap" },
+  { path = "std::collections::HashSet", reason = "порядок обхода не детерминирован, берите BTreeSet" },
+]

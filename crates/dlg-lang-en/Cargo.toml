@@ -1,0 +1,15 @@
+[package]
+name = "dlg-lang-en"
+description = "Заготовка английского языка: проверка, что ядро не привязано к русской грамматике"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlg-lang.workspace = true
+
+[lints]
+workspace = true

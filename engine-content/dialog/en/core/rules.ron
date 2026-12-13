@@ -1,0 +1,13 @@
+// Base rules: one answer per act, decided by the numeric model.
+(
+    rules: [
+        (key: "core.ask", act: Ask, do: Answer),
+        (key: "core.tell", act: Tell, do: Answer),
+        (key: "core.request", act: Request, do: Answer),
+        (key: "core.offer", act: Offer, do: Answer),
+        (key: "core.threaten", act: Threaten, do: Answer),
+        (key: "core.promise", act: Promise, do: Answer),
+        (key: "core.greet", act: Greet, do: Greet),
+        (key: "core.farewell", act: Farewell, do: Farewell),
+    ],
+)

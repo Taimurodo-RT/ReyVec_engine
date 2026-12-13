@@ -1,0 +1,23 @@
+[package]
+name = "dlg-testkit"
+description = "Тестовый мир, консоль `dlg` и сквозные сценарии диалоговой системы"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlg-types.workspace = true
+dlg-core.workspace = true
+dlg-build.workspace = true
+serde.workspace = true
+ron.workspace = true
+
+[[bin]]
+name = "dlg"
+path = "src/main.rs"
+
+[lints]
+workspace = true
