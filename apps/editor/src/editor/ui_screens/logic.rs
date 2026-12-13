@@ -101,6 +101,11 @@ impl UiScreens {
                 card.tip_rows(ui, &mut o.typing_arg, &path, &own_mods);
             });
         }
+        if presses && let Some(o) = self.open.as_mut() {
+            Card::section(ui, "Нажатие", |ui| {
+                card.press_rows(ui, &mut o.typing_arg, &path, &own_mods);
+            });
+        }
         if let Some(o) = self.open.as_mut() {
             Card::section(ui, "Мышь", |ui| {
                 card.mouse_rows(ui, &mut o.typing_arg, &path, &own_mods, id.as_deref());

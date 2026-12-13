@@ -1326,6 +1326,37 @@ impl RuiDemo {
         false
     }
 
+    /// Нажатия повтором (Вз.4, `.repeat`): зажатая кнопка любого экрана нажимается
+    /// снова; выполняются, как нажатия мышью.
+    fn run_repeats(&mut self) {
+        for page in [
+            InputPage::Demo,
+            InputPage::Pause,
+            InputPage::Story,
+            InputPage::Hud,
+        ] {
+            let host = match page {
+                InputPage::Demo => self.demo.host.as_mut(),
+                InputPage::Pause => self.pause.host.as_mut(),
+                InputPage::Story => self.story.host.as_mut(),
+                InputPage::Hud => self.hud.host.as_mut(),
+                InputPage::World => None,
+            };
+            let Some(screen) = host.map(ScreenHost::ui_mut) else {
+                continue;
+            };
+            for UiEvent::Click { actions, .. } in screen.take_repeats() {
+                match page {
+                    InputPage::Demo => self.run(&actions, None),
+                    InputPage::Pause => self.run_pause(&actions),
+                    InputPage::Story => self.run_story(&actions),
+                    InputPage::Hud => self.run_hud(&actions),
+                    InputPage::World => {}
+                }
+            }
+        }
+    }
+
     /// Меню F3 показано (тогда геймпад — его, а не героя).
     pub(crate) fn shown(&self) -> bool {
         self.shown
@@ -1869,6 +1900,7 @@ impl RuiDemo {
         sound: SoundSettings,
         pause: Option<&PauseData>,
     ) -> Vec<Layer<'_>> {
+        self.run_repeats();
         if self.shown
             && let Some(s) = self.demo.host.as_mut().map(ScreenHost::ui_mut)
         {
