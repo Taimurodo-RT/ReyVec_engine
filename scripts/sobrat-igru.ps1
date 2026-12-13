@@ -6,9 +6,10 @@
 # Параметры:
 #   -Game <папка>     папка проекта игры (с project.ron), по умолчанию games\demo.
 #   -ExeName <имя>    имя программы и архива латиницей, по умолчанию les-i-masterskaya.
-#   -NoBuild          не собирать заново, взять dist\reyvec-sandbox.exe (проверка в CI).
+#   -NoBuild          не собирать заново, взять dist\reyvec-igra.exe (проверка в CI).
 #
-# Программа собирается отдельно от update.bat (папка target\igra) и без внешних
+# Программа игрока (reyvec-igra, Дм.8а): без окна консоли, панели счётчиков и служебных
+# клавиш песочницы. Она собирается отдельно от update.bat (папка target\igra) и без внешних
 # библиотек Visual C++: на чистом Windows их может не быть. Первый раз — несколько минут.
 
 param(
@@ -38,8 +39,8 @@ if ($ExeName -notmatch '^[A-Za-z0-9_-]+$') {
 }
 
 if ($NoBuild) {
-    $built = Join-Path $Root "dist\reyvec-sandbox.exe"
-    if (-not (Test-Path $built)) { Stop-WithError "нет dist\reyvec-sandbox.exe: сначала update.bat." }
+    $built = Join-Path $Root "dist\reyvec-igra.exe"
+    if (-not (Test-Path $built)) { Stop-WithError "нет dist\reyvec-igra.exe: сначала update.bat." }
 } else {
     Write-Step "Собираю программу игры (первый раз это может занять несколько минут)"
     $savedFlags = $env:RUSTFLAGS
@@ -47,14 +48,14 @@ if ($NoBuild) {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & cargo build --release -p reyvec-sandbox --target-dir (Join-Path $Root "target\igra")
+        & cargo build --release -p reyvec-sandbox --bin reyvec-igra --target-dir (Join-Path $Root "target\igra")
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $saved
         $env:RUSTFLAGS = $savedFlags
     }
     if ($code -ne 0) { Stop-WithError "сборка не удалась (код $code). Пришли этот текст разработчику." }
-    $built = Join-Path $Root "target\igra\release\reyvec-sandbox.exe"
+    $built = Join-Path $Root "target\igra\release\reyvec-igra.exe"
 }
 
 Write-Step "Складываю папку игры"

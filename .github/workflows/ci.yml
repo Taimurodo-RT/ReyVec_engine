@@ -98,8 +98,9 @@ jobs:
           foreach ($f in "les-i-masterskaya.exe", "README.txt", "game\project.ron", "game\scenes\les-1.rscene", "game\story\vars.rvars", "engine-content\ui\screen.rui") {
             if (-not (Test-Path (Join-Path $game $f))) { Write-Error "zip has no $f"; exit 1 }
           }
-          & (Join-Path $game "les-i-masterskaya.exe") --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The player program has no console (GUI subsystem): wait for it explicitly.
+          $p = Start-Process -FilePath (Join-Path $game "les-i-masterskaya.exe") -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { Write-Error "player program --version exit code $($p.ExitCode)"; exit 1 }
           # Редактор собирается отдельно и может не собраться, не ломая песочницу;
           # его сборку проверяет задача «Editor».
           if (Test-Path dist\reyvec-editor.exe) {

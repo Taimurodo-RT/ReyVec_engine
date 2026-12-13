@@ -72,6 +72,10 @@ pub struct AppConfig {
     pub max_seconds: Option<f64>,
     /// Открыть окно развёрнутым на весь экран (замер Дм.0 — в размере, как у игрока).
     pub maximized: bool,
+    /// Игра для игрока (Дм.8а): без панели счётчиков, консоли, служебных клавиш
+    /// песочницы (сцены, F1, N, M, G, Y, Q, колесо камеры) и FPS в заголовке. Остаются
+    /// клавиши игры, меню, F5/F9 (сохранить и загрузить игру) и F12 (снимок кадра).
+    pub player: bool,
 }
 
 /// Итог работы окна.
@@ -440,6 +444,12 @@ impl App {
             }
         }
         self.panel = Some(Panel::new(&window));
+        // Игроку панель счётчиков не показывается (и F1 её не откроет).
+        if self.config.player
+            && let Some(panel) = self.panel.as_mut()
+        {
+            panel.toggle();
+        }
         self.window = Some(window);
         let mut renderer = renderer;
         renderer.set_scene(self.config.scene);
@@ -1544,7 +1554,9 @@ impl App {
                     }
                     (None, None) => self.config.title.clone(),
                 };
-                if let Some(title) = self.stats.frame(now, &base) {
+                if let Some(title) = self.stats.frame(now, &base)
+                    && !self.config.player
+                {
                     window.set_title(&title);
                 }
                 if self.config.max_frames.is_some_and(|max| self.frames >= max) {
@@ -2217,6 +2229,8 @@ impl ApplicationHandler for App {
             match self.game_ui.controls().route(&stack, input) {
                 Route::Sandbox => {}
                 Route::Ui => return,
+                // У игрока консоли нет.
+                Route::OpenConsole | Route::CloseConsole if self.config.player => return,
                 Route::OpenConsole | Route::CloseConsole => {
                     if down && !repeat {
                         self.game_ui.console.toggle();
@@ -2285,6 +2299,10 @@ impl ApplicationHandler for App {
                     return;
                 }
             }
+        }
+        // Игроку служебные клавиши и колесо песочницы не достаются (Дм.8а).
+        if self.config.player && !player_may(&event) {
+            return;
         }
         // Сцена «3D» (7.1): клавиши полёта, мышь и колесо — камере.
         if self
@@ -2848,6 +2866,19 @@ impl FrameStats {
             ms,
             gpu_ms,
         ))
+    }
+}
+
+/// Событие окна, которое у игрока (Дм.8а) доходит до песочницы: всё, кроме клавиш и
+/// колеса, а из клавиш — F5, F9 (сохранить и загрузить игру) и F12 (снимок кадра).
+fn player_may(event: &WindowEvent) -> bool {
+    match event {
+        WindowEvent::KeyboardInput { event, .. } => matches!(
+            event.physical_key,
+            PhysicalKey::Code(KeyCode::F5 | KeyCode::F9 | KeyCode::F12)
+        ),
+        WindowEvent::MouseWheel { .. } => false,
+        _ => true,
     }
 }
 
