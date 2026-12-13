@@ -74,6 +74,8 @@ pub(crate) mod preview;
 mod quick;
 mod quick_more;
 mod sample;
+#[cfg(test)]
+pub(crate) use style_card::SECTIONS_OPEN;
 mod shelf;
 mod shots;
 mod signs;
