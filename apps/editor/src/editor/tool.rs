@@ -237,7 +237,12 @@ impl Tool for super::ui_screens::UiScreens {
         match tab {
             // Свойства прокручиваются сами, настройки просмотра под ними стоят на месте.
             Tab::UiProps => self.props(ui),
-            Tab::UiLogic => self.logic(ui),
+            Tab::UiLogic => {
+                egui::ScrollArea::vertical()
+                    .id_salt("ui-logic")
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.logic(ui));
+            }
             Tab::UiDebug => self.debugger(ui),
             Tab::UiScreens => {
                 egui::ScrollArea::vertical()

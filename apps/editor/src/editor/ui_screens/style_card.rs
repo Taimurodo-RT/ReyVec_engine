@@ -218,7 +218,15 @@ pub(super) struct Card<'a> {
     pub(super) edits: Edits,
 }
 
-impl Card<'_> {
+impl<'a> Card<'a> {
+    /// Карточка без правок; `own` — какие модификаторы заданы у блока своими.
+    pub(super) fn new(own: &'a HashSet<String>) -> Self {
+        Card {
+            own,
+            edits: Vec::new(),
+        }
+    }
+
     /// Точка у поля (СП.1): оранжевая — значение своё у блока (щелчок возвращает
     /// значение стиля), серая — пришло из стиля или темы.
     pub(super) fn chip(&mut self, ui: &mut Ui, name: &'static str) {
@@ -1129,18 +1137,7 @@ impl UiScreens {
         if !table && let Some(b) = block.as_ref() {
             let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
             card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
-            // Поведение (СВ.2): что блок делает сам. У холста его нет.
-            if !path.is_empty() {
-                card.behaviour_section(
-                    ui,
-                    &mut open.typing_arg,
-                    &path,
-                    &b.kind,
-                    &own_mods,
-                    el.id.as_deref(),
-                    &found,
-                );
-            }
+            // Поведение (СВ.2) — во вкладке «Логика» (И1).
             // Цвета темы (СВ.5): свой тон и свои переменные.
             card.theme_section(ui, &mut open.typing_arg, &path, &own_mods);
             // Показ и повтор (СВ.6): if и for вокруг блока.
@@ -1311,6 +1308,10 @@ impl UiScreens {
                             card.chip(ui, name);
                         });
                     }
+                }
+                // За точкой мира (И.9; из «Поведения» сюда — И1).
+                if !path.is_empty() && !table {
+                    card.follow_rows(ui, &mut open.typing_arg, &path, &own_mods);
                 }
                 card.number_row(ui, "Доля", "grow", el.placement.grow, 0.0..=20.0, "");
                 // Виден ли в игре (СП.2): `.visible(false)`; по данным — правится в файле.

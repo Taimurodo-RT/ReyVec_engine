@@ -1,4 +1,6 @@
-//! Правая вкладка «Логика»: что делает кнопка.
+//! Правая вкладка «Логика»: что делает блок — поведение, действия, мышь, доступ (И1).
+
+use super::style_card::Card;
 
 use super::*;
 
@@ -15,10 +17,10 @@ pub(super) fn action_hint(action: &str) -> String {
 }
 
 impl UiScreens {
-    /// Правая вкладка «Логика» (И.11и): что делает выбранная кнопка. Действия по порядку
-    /// (выше, ниже, убрать), «+ Действие» — команды движка (открыть экран, назад,
-    /// спрятать, выйти, язык, тема, в консоль), функции скриптов `.luau` рядом с экраном и
-    /// новая функция (дописывается в скрипт). Без выбранной кнопки — список кнопок экрана.
+    /// Правая вкладка «Логика»: что делает выбранный блок (И1). Разделы: «Что делает»
+    /// (нажимается, переключает, тянется…), «Действия» — что идёт при нажатии (И.11и:
+    /// команды движка и функции скриптов `.luau`, по порядку), «Мышь» (тащится, принимает
+    /// брошенное) и «Доступ» (выключен). Без выбранного блока — список кнопок экрана.
     pub(crate) fn logic(&mut self, ui: &mut Ui) {
         let Some(open) = self.open.as_ref() else {
             ui.label(RichText::new("Файл экрана не открыт").color(MUTED));
@@ -27,12 +29,12 @@ impl UiScreens {
         let Some(screen) = open.screen.as_ref() else {
             return;
         };
-        let button = open
+        let chosen = open
             .selected
             .clone()
             .map(|p| own_block(screen, p))
-            .filter(|p| screen.element(p).is_some_and(|e| e.type_name == "Button"));
-        let Some(path) = button else {
+            .filter(|p| !p.is_empty() && screen.element(p).is_some());
+        let Some(path) = chosen else {
             self.button_list(ui);
             return;
         };
@@ -41,9 +43,27 @@ impl UiScreens {
         };
         let pos = el.pos;
         let from_here = pos.file == 0;
-        let actions = crate::editor::ui_screens::actions::action_texts(&open.src, el);
-        let names: Vec<String> = screen.names().map(str::to_owned).collect();
-        let functions = open.functions.clone();
+        let src = open.src.clone();
+        let block = reyvec_ui::edit::block_at(&src, pos.line, pos.column);
+        let own_mods: Vec<(String, String)> = block
+            .as_ref()
+            .map(|b| {
+                b.mods
+                    .iter()
+                    .filter(|m| !m.inner)
+                    .map(|m| {
+                        let a = m.args.clone().map(|r| src[r].to_owned());
+                        (m.name.clone(), a.unwrap_or_default())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let own: HashSet<String> = own_mods.iter().map(|(n, _)| n.clone()).collect();
+        let kind = block
+            .as_ref()
+            .map_or_else(|| el.type_name.clone(), |b| b.kind.clone());
+        let presses = el.type_name == "Button" || own.contains("press");
+        let id = el.id.clone();
         let disabled = el.disabled;
         let problems: Vec<String> = self
             .problems()
@@ -57,13 +77,82 @@ impl UiScreens {
                 .color(TEXT),
         );
         if !from_here {
-            ui.label(RichText::new("Кнопка из другого файла: её правят там").color(MUTED));
+            ui.label(RichText::new("Блок из другого файла: его правят там").color(MUTED));
             return;
         }
+        let found = super::args_card::known(&src);
+        ui.add_space(GAP_M);
+        let mut card = Card::new(&own);
+        if let Some(o) = self.open.as_mut() {
+            Card::section(ui, "Что делает", |ui| {
+                card.does_rows(ui, &mut o.typing_arg, &path, &kind, &own_mods, &found);
+            });
+        }
+        if presses {
+            Card::section(ui, "Действия", |ui| {
+                self.action_rows(ui, &path, pos)
+            });
+        }
+        if let Some(o) = self.open.as_mut() {
+            Card::section(ui, "Мышь", |ui| {
+                card.mouse_rows(ui, &mut o.typing_arg, &path, &own_mods, id.as_deref());
+            });
+        }
+        Card::section(ui, "Доступ", |ui| {
+            let mut off = disabled;
+            if ui
+                .checkbox(&mut off, "Выключен")
+                .on_hover_text(".disabled(): виден бледным, не нажимается и не берёт фокус")
+                .changed()
+            {
+                card.edits.push((
+                    if off {
+                        Edit::Set("disabled", String::new())
+                    } else {
+                        Edit::Remove("disabled")
+                    },
+                    true,
+                ));
+            }
+        });
+        if !problems.is_empty() {
+            ui.add_space(GAP_L);
+            heading(ui, "ОТЛАДЧИК");
+            for p in problems {
+                ui.label(RichText::new(p).small().color(WARN));
+            }
+        }
+        for (edit, now) in card.edits {
+            if now {
+                if let Some(o) = self.open.as_mut() {
+                    o.pending = None;
+                }
+                self.apply(&edit, pos);
+            } else if let Some(o) = self.open.as_mut() {
+                o.pending = Some((edit, pos, Instant::now()));
+            }
+        }
+    }
+
+    /// Действия при нажатии (И.11и): по порядку (выше, ниже, убрать), «+ Действие» —
+    /// команды движка (открыть экран, назад, спрятать, выйти, язык, тема, в консоль),
+    /// функции скриптов `.luau` рядом с экраном и новая функция (дописывается в скрипт).
+    fn action_rows(&mut self, ui: &mut Ui, path: &[usize], pos: reyvec_ui::Pos) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(el) = open.screen.as_ref().and_then(|s| s.element(path)) else {
+            return;
+        };
+        let actions = crate::editor::ui_screens::actions::action_texts(&open.src, el);
+        let names: Vec<String> = open
+            .screen
+            .as_ref()
+            .map(|s| s.names().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let functions = open.functions.clone();
         let mut list = actions.clone();
         let mut new_fn = None;
-        ui.add_space(GAP_L);
-        heading(ui, "ПРИ НАЖАТИИ");
         if list.is_empty() {
             ui.label(RichText::new("Ничего: добавьте действие ниже").color(MUTED));
         }
@@ -199,28 +288,6 @@ impl UiScreens {
         }
         if let Some(n) = &self.logic_note {
             ui.label(RichText::new(n.as_str()).small().color(TEXT_DIM));
-        }
-        ui.add_space(GAP_L);
-        heading(ui, "КНОПКА");
-        let mut off = disabled;
-        if ui
-            .checkbox(&mut off, "Выключена")
-            .on_hover_text(".disabled(): видна бледной, не нажимается")
-            .changed()
-        {
-            let e = if off {
-                Edit::Set("disabled", String::new())
-            } else {
-                Edit::Remove("disabled")
-            };
-            self.apply(&e, pos);
-        }
-        if !problems.is_empty() {
-            ui.add_space(GAP_L);
-            heading(ui, "ОТЛАДЧИК");
-            for p in problems {
-                ui.label(RichText::new(p).small().color(WARN));
-            }
         }
         if let Some(list) = change {
             self.apply(&Edit::Actions(list), pos);
