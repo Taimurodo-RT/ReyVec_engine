@@ -253,6 +253,11 @@ impl Ui {
                 self.lead_grab(ui, m, orbit, rect, &resp);
                 return;
             }
+            if self.tool.is_some()
+                && let (Some(m), Some(pos)) = (model.as_deref(), resp.hover_pos())
+            {
+                self.ghost(ui, m, orbit, rect, pos);
+            }
             if resp.clicked()
                 && let (Some(m), Some(pos)) = (model.as_deref_mut(), resp.interact_pointer_pos())
             {
@@ -621,16 +626,14 @@ impl Ui {
         }
     }
 
-    /// Щелчок в окне просмотра: луч из камеры в модель. С заготовкой — новая правка там,
-    /// куда попал луч (мимо модели — на уровне её низа), без неё — выбор слоя под мышью.
-    fn click(
-        &mut self,
-        m: &mut Model,
+    /// Куда встанет заготовка из точки окна `pos`: точка на модели (в координатах модели) и
+    /// попал ли луч в модель; мимо — на плоскости низа модели. Плюс слой под мышью.
+    fn aim(
+        m: &Model,
         orbit: &Orbit,
         rect: egui::Rect,
         pos: egui::Pos2,
-        alt: bool,
-    ) {
+    ) -> (Option<glam::Vec3>, Option<u32>) {
         let screen = [
             (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
             1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
@@ -639,28 +642,41 @@ impl Ui {
         let (origin, dir) = camera.ray(screen, rect.width() / rect.height().max(1.0));
         // Модель стоит на подставке со сдвигом: луч — в её собственные координаты.
         let origin = origin - m.at.shift;
-        let hit = pick::ray(m.doc.edits(), origin, dir, camera.far);
+        if let Some(h) = pick::ray(m.doc.edits(), origin, dir, camera.far) {
+            return (Some(h.point), Some(h.id));
+        }
+        // Плоскость низа модели (верх подставки).
+        let floor = -m.at.shift.y;
+        let t = (floor - origin.y) / dir.y;
+        let at = (dir.y.abs() > 1e-4 && t > 0.0).then(|| origin + dir * t);
+        (at, None)
+    }
+
+    /// Размер новой заготовки: по размеру модели.
+    fn tool_size(m: &Model) -> f32 {
+        (m.at.radius * 0.15).max(0.02)
+    }
+
+    /// Щелчок в окне просмотра: с заготовкой — новая правка там, куда попал луч (мимо
+    /// модели — на уровне её низа), без неё — выбор слоя под мышью.
+    fn click(
+        &mut self,
+        m: &mut Model,
+        orbit: &Orbit,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        alt: bool,
+    ) {
+        let (at, id) = Self::aim(m, orbit, rect, pos);
         let Some(tool) = self.tool else {
-            self.selected = hit.map(|h| h.id);
+            self.selected = id;
             self.name_edit = None;
             return;
         };
-        let at = match hit {
-            Some(h) => h.point,
-            None => {
-                // Плоскость низа модели (верх подставки).
-                let floor = -m.at.shift.y;
-                if dir.y.abs() < 1e-4 {
-                    return;
-                }
-                let t = (floor - origin.y) / dir.y;
-                if t <= 0.0 {
-                    return;
-                }
-                origin + dir * t
-            }
+        let Some(at) = at else {
+            return;
         };
-        let r = (m.at.radius * 0.15).max(0.02);
+        let r = Self::tool_size(m);
         let shape = new_shapes(r)
             .into_iter()
             .nth(tool)
@@ -668,6 +684,46 @@ impl Ui {
         let op = if alt { EditOp::Cut } else { EditOp::Add };
         let place = m.doc.edits().len();
         self.add_edit(m, op, shape.placed(at.to_array(), [0.0; 3]), place);
+    }
+
+    /// Призрак заготовки под мышью: круг её размера там, куда она встанет (зелёный —
+    /// добавить, красный — вырезать с Alt).
+    fn ghost(&self, ui: &egui::Ui, m: &Model, orbit: &Orbit, rect: egui::Rect, pos: egui::Pos2) {
+        let (Some(at), _) = Self::aim(m, orbit, rect, pos) else {
+            return;
+        };
+        let camera = orbit.camera();
+        let aspect = rect.width() / rect.height().max(1.0);
+        let world = at + m.at.shift;
+        let to_screen = |p: glam::Vec3| {
+            camera.project(p, aspect).map(|c| {
+                egui::pos2(
+                    rect.left() + (c.x + 1.0) * 0.5 * rect.width(),
+                    rect.top() + (1.0 - c.y) * 0.5 * rect.height(),
+                )
+            })
+        };
+        let (Some(c), Some(edge)) = (
+            to_screen(world),
+            to_screen(world + camera.right() * Self::tool_size(m)),
+        ) else {
+            return;
+        };
+        let cut = ui.input(|i| i.modifiers.alt);
+        let color = if cut {
+            Color32::from_rgb(235, 90, 80)
+        } else {
+            Color32::from_rgb(110, 220, 140)
+        };
+        let r = (edge - c).length().max(3.0);
+        let p = ui.painter_at(rect);
+        p.circle(
+            c,
+            r,
+            color.gamma_multiply(0.18),
+            egui::Stroke::new(2.0, color),
+        );
+        p.circle_filled(c, 2.5, color);
     }
 
     /// Новая правка на место `place` с умолчанием шва по стилю модели; она же выбрана.

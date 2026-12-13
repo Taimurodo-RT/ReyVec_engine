@@ -307,7 +307,11 @@ mod tests {
             panic!("стопка");
         };
         assert_eq!(edits.len(), 1);
-        assert_eq!(edits[0].op, reyvec_sdf::EditOp::Add, "вырез соло виден формой");
+        assert_eq!(
+            edits[0].op,
+            reyvec_sdf::EditOp::Add,
+            "вырез соло виден формой"
+        );
         assert!(!m.doc.dirty);
         m.set_solo(None);
         assert_eq!(m.shown(), m.doc.shape());
