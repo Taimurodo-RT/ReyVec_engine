@@ -3,6 +3,7 @@
 //! слои слева, правка выбранного справа, камера мышью.
 
 mod app;
+mod fields;
 mod model;
 mod stand;
 mod ui;

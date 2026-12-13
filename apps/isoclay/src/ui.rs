@@ -9,6 +9,7 @@ use reyvec_sdf::shape3d::Axis;
 use reyvec_sdf::{Edit, EditOp, Shape3};
 use reyvec_shape_doc::{Command, kind_name, pick};
 
+use crate::fields;
 use crate::model::Model;
 use crate::view::Orbit;
 
@@ -672,6 +673,56 @@ impl Ui {
             drag_group(m, &r, cmd, changed);
         }
         ui.add_space(6.0);
+
+        ui.label("Поворот, °");
+        let mut t = fields::turn(&e.shape).unwrap_or([0.0; 3]);
+        if let Some((r, changed)) = number_row(ui, &["x", "y", "z"], &mut t, 1.0) {
+            let shape = fields::with_turn(&e.shape, t);
+            drag_group(m, &r, Command::SetShape { id, shape }, changed);
+        }
+        ui.add_space(6.0);
+
+        let sizes = fields::sizes(&e.shape);
+        if !sizes.is_empty() {
+            ui.label("Размер");
+            egui::Grid::new("isoclay-sizes")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (k, (name, value)) in sizes.iter().enumerate() {
+                        ui.label(*name);
+                        let mut v = [*value];
+                        if let Some((r, changed)) = number_row(ui, &[""], &mut v, speed) {
+                            let shape = fields::with_size(&e.shape, k, v[0]);
+                            drag_group(m, &r, Command::SetShape { id, shape }, changed);
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(6.0);
+        }
+
+        ui.label("Цвет");
+        let now = fields::paint(&e.shape);
+        let names: Vec<String> = m.doc.materials().iter().map(|x| x.name.clone()).collect();
+        let label = |p: Option<u32>| match p.and_then(|i| names.get(i as usize)) {
+            Some(n) => n.clone(),
+            None if p.is_some() => format!("№{}", p.unwrap_or(0)),
+            None => "как у модели".to_string(),
+        };
+        let mut pick = now;
+        egui::ComboBox::from_id_salt("isoclay-paint")
+            .selected_text(label(now))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, "как у модели");
+                for (k, n) in names.iter().enumerate() {
+                    ui.selectable_value(&mut pick, Some(k as u32), n);
+                }
+            });
+        if pick != now {
+            let shape = fields::with_paint(&e.shape, pick);
+            m.apply(Command::SetShape { id, shape }).ok();
+        }
+        ui.add_space(6.0);
         let mut mirror = mirrored_x(&e.shape);
         if ui
             .checkbox(&mut mirror, "Зеркало по X")
@@ -766,6 +817,33 @@ impl Ui {
             });
         });
     }
+}
+
+/// Ряд чисел с подписями. Ответ — ответ поля, которое трогали, и поменялось ли значение.
+fn number_row(
+    ui: &mut egui::Ui,
+    labels: &[&str],
+    values: &mut [f32],
+    speed: f32,
+) -> Option<(egui::Response, bool)> {
+    let before = values.to_vec();
+    let mut touched = None;
+    ui.horizontal(|ui| {
+        for (k, label) in labels.iter().enumerate() {
+            if !label.is_empty() {
+                ui.label(*label);
+            }
+            let r = ui.add(
+                egui::DragValue::new(&mut values[k])
+                    .speed(speed)
+                    .max_decimals(3),
+            );
+            if r.drag_started() || r.drag_stopped() || r.changed() {
+                touched = Some(r);
+            }
+        }
+    });
+    touched.map(|r| (r, values != before.as_slice()))
 }
 
 /// Правка ползунком или числом: перетаскивание — одна отмена.
