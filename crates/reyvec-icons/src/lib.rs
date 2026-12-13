@@ -23,6 +23,7 @@ pub const DEFAULT_WEIGHT: f32 = 2.0;
 const ICONS: &str = include_str!("../lucide/icons.txt");
 const TAGS: &str = include_str!("../lucide/tags.txt");
 const CATEGORIES: &str = include_str!("../lucide/categories.txt");
+const RU: &str = include_str!("../ru.txt");
 
 fn table(text: &'static str) -> HashMap<&'static str, &'static str> {
     text.lines().filter_map(|l| l.split_once('|')).collect()
@@ -125,6 +126,105 @@ pub const CATEGORY_LIST: &[Category] = &[
     cat("Эмодзи", &["emoji"], &[]),
 ];
 
+/// Русские слова поиска (Зн.2): `ru.txt` — `слово,слово|english,english`, общий для
+/// обоих наборов. Набранное по-русски ищется по английским словам строки.
+type RuRow = (Vec<&'static str>, Vec<&'static str>);
+
+fn ru_table() -> &'static [RuRow] {
+    static T: OnceLock<Vec<RuRow>> = OnceLock::new();
+    T.get_or_init(|| {
+        RU.lines()
+            .filter_map(|l| l.split_once('|'))
+            .map(|(ru, en)| (ru.split(',').collect(), en.split(',').collect()))
+            .collect()
+    })
+}
+
+/// Набрано по-русски (есть кириллица).
+pub fn is_russian(query: &str) -> bool {
+    query
+        .chars()
+        .any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'))
+}
+
+fn ru_norm(s: &str) -> String {
+    s.trim().to_lowercase().replace('ё', "е")
+}
+
+/// Русское слово `key` подходит к набранному `q`: начинается с него, или набранное —
+/// то же слово с другим окончанием («мечи» → «меч»).
+fn ru_fits(key: &str, q: &str) -> bool {
+    let key = ru_norm(key);
+    key.starts_with(q) || (key.chars().count() >= 3 && q.starts_with(&key))
+}
+
+/// Английские слова для набранного по-русски.
+pub fn ru_terms(query: &str) -> Vec<&'static str> {
+    let q = ru_norm(query);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<&'static str> = Vec::new();
+    for (ru, en) in ru_table() {
+        if ru.iter().any(|k| ru_fits(k, &q)) {
+            for e in en {
+                if !out.contains(e) {
+                    out.push(e);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Категории, чьё русское имя подходит к набранному.
+pub fn ru_categories(query: &str) -> Vec<&'static Category> {
+    let q = ru_norm(query);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    CATEGORY_LIST
+        .iter()
+        .filter(|c| ru_norm(c.name).split(' ').any(|w| ru_fits(w, &q)))
+        .collect()
+}
+
+/// Насколько значок подходит к английским словам: 0 — слово и есть имя или часть
+/// имени, 1 — среди слов значка; `None` — не подходит.
+fn term_rank<'a>(
+    name: &str,
+    mut words: impl Iterator<Item = &'a str>,
+    terms: &[&str],
+) -> Option<u8> {
+    let in_name = terms.iter().any(|t| {
+        name == *t || name.starts_with(&format!("{t}-")) || name.split('-').any(|p| p == *t)
+    });
+    if in_name {
+        return Some(0);
+    }
+    words.any(|w| terms.contains(&w)).then_some(1)
+}
+
+/// Поиск по-русски среди `names`: по словам `ru.txt`, потом по категории.
+fn search_ru<'a>(
+    query: &str,
+    names: impl Iterator<Item = &'a str>,
+    words: impl Fn(&str) -> Vec<&'a str>,
+    in_cat: impl Fn(&str, &Category) -> bool,
+) -> Vec<&'a str> {
+    let terms = ru_terms(query);
+    let cats = ru_categories(query);
+    let mut found: Vec<(u8, usize, &'a str)> = names
+        .filter_map(|n| {
+            let rank = term_rank(n, words(n).into_iter(), &terms)
+                .or_else(|| cats.iter().any(|c| in_cat(n, c)).then_some(2))?;
+            Some((rank, n.len(), n))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, _, n)| n).collect()
+}
+
 /// Значок Lucide `name` входит в категорию `c`.
 pub fn in_category(name: &str, c: &Category) -> bool {
     categories_table()
@@ -162,6 +262,11 @@ pub fn words(name: &str) -> impl Iterator<Item = &'static str> {
 /// Значки, у которых в имени или словах есть `query` (без учёта регистра): сначала
 /// совпадения по имени, потом по словам; не больше `limit`.
 pub fn search(query: &str, limit: usize) -> Vec<&'static str> {
+    if is_russian(query) {
+        let mut out = search_ru(query, names(), |n| words(n).collect(), in_category);
+        out.truncate(limit);
+        return out;
+    }
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return names().take(limit).collect();
@@ -277,6 +382,18 @@ pub mod phosphor {
         let Some(tags) = table(shelf, "tags.txt") else {
             return Vec::new();
         };
+        if super::is_russian(query) {
+            let mut names: Vec<&str> = tags.keys().map(String::as_str).collect();
+            names.sort();
+            let words = |n: &str| tags.get(n).map_or(Vec::new(), |t| t.split(',').collect());
+            let in_cat = |n: &str, c: &super::Category| in_category(shelf, n, c);
+            let mut out: Vec<String> = super::search_ru(query, names.into_iter(), words, in_cat)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            out.truncate(limit);
+            return out;
+        }
         let q = query.trim().to_lowercase();
         let mut names: Vec<&String> = tags.keys().collect();
         names.sort();
@@ -298,6 +415,27 @@ pub mod phosphor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn russian_words_find_icons() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        let first = |q: &str| search(q, 5);
+        assert!(first("меч").contains(&"sword"), "{:?}", first("меч"));
+        assert!(first("мечи").contains(&"sword"), "другое окончание");
+        assert!(search("сердце", 10).contains(&"heart"));
+        assert!(search("Настройки", 10).contains(&"settings"));
+        assert!(search("монет", 10).iter().any(|n| n.contains("coin")));
+        // Имя категории: «погода» — значки категории тоже.
+        assert!(search("погода", 400).contains(&"cloud-sun-rain"));
+        assert!(phosphor::search(&shelf, "меч", 10).contains(&"sword".to_owned()));
+        // Каждая строка словаря что-то находит.
+        for (ru, en) in ru_table() {
+            let hits = names()
+                .filter(|n| term_rank(n, words(n), en).is_some())
+                .count();
+            assert!(hits > 0, "«{}» ничего не находит", ru.join(","));
+        }
+    }
 
     #[test]
     fn every_category_has_icons_and_every_source_category_is_used() {

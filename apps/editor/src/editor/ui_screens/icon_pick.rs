@@ -1,4 +1,4 @@
-//! Окно выбора значка (И.14в2, раунд 10, Зн.1): поиск, «Недавние» и «Избранное»
+//! Окно выбора значка (И.14в2, раунд 10, Зн.1, Зн.2 — поиск по-русски): поиск, «Недавние» и «Избранное»
 //! сверху, категории слева, сетка справа. Его открывают быстрая панель у
 //! `Icon("…")` и «▾» у значка кнопки.
 //!
@@ -242,7 +242,7 @@ fn shelves(i: &IconPick) -> Vec<usize> {
 pub(crate) fn search_field(ui: &mut Ui, i: &mut IconPick, focus: bool) {
     let r = ui.add(
         egui::TextEdit::singleline(&mut i.query)
-            .hint_text("Поиск: sword, heart; ph:sword — Phosphor")
+            .hint_text("Поиск: меч, сердце, sword; ph:меч — Phosphor")
             .desired_width(PICK_WIDTH - 16.0),
     );
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Поиск значка"));
@@ -368,7 +368,7 @@ pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
             ui.set_width(width);
             if found.is_empty() {
                 ui.label(
-                    RichText::new("Ничего не нашлось: слова Lucide английские")
+                    RichText::new("Ничего не нашлось: попробуйте другое слово или по-английски")
                         .small()
                         .color(MUTED),
                 );
@@ -451,6 +451,12 @@ mod tests {
                 .all(|(n, _)| n.contains("dice")
                     || reyvec_icons::words(n).any(|w| w.contains("dice")))
         );
+        // Зн.2: по-русски, и внутри категории тоже.
+        i.query = "меч".into();
+        assert!(icon_results(&i).iter().any(|(n, _)| n == "sword"));
+        i.shelf = Shelf::All;
+        i.query = "ph:меч".into();
+        assert!(icon_results(&i).iter().any(|(n, _)| n == "ph:sword"));
         // Phosphor: свои категории, «Офис» есть только у него.
         i.query = "ph:".into();
         let office = reyvec_icons::CATEGORY_LIST
