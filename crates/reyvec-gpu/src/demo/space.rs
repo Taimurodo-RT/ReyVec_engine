@@ -92,6 +92,13 @@ impl Demo {
         self.space3d.space_triangles
     }
 
+    /// Сетки форм построены, новая постройка не идёт и не ждёт запуска.
+    pub fn space_meshes_ready(&self) -> bool {
+        self.space3d.space_meshes.is_some()
+            && self.space3d.space_meshes_job.is_none()
+            && !self.space3d.space_meshes_stale
+    }
+
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub fn set_space_triangles(&mut self, on: bool) {
         self.space3d.space_triangles = on;

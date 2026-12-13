@@ -66,6 +66,7 @@ flowchart LR
 | `--validation` | Слои валидации Vulkan (нужен Vulkan SDK) |
 | `--frames N`, `--seconds S` | Закрыть окно после N кадров / S секунд |
 | `--report файл.txt` | При закрытии дописать строку замера: сцена, видеокарта, средний FPS, обычный кадр, 1 % худших, худший и сколько кадров дольше 16,7 мс (первые 30 кадров не считаются). Этим пользуется `zamer.bat` (Дм.0) |
+| `--isoclay-bench файл.txt` | С `--space-file scenes\3d\modeller-bench.rspace`: замер стенда IsoClay (С.0) — камера сама обходит 15 моделей с четырёх точек в четырёх режимах, таблица дописывается в файл, окно закрывается (`apps/sandbox/src/isoclay_bench.rs`). Этим пользуется `zamer-isoclay.bat` |
 | `--maximized` | Открыть окно развёрнутым на весь экран |
 | `--snapshot файл.png` (+ `--time`, `--size`, `--level-view`) | Кадр без окна в файл |
 | `--no-hot-reload`, `--no-tracy`, `--version` | Служебные |

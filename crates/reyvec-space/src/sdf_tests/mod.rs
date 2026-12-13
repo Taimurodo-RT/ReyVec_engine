@@ -2,5 +2,6 @@
 
 mod field3d;
 mod grid3d;
+mod modeller_bench;
 mod shape_mesh;
 mod shape_model;
