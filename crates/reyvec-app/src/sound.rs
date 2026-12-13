@@ -91,6 +91,8 @@ pub(crate) struct SoundFile {
     pub ui_scale: f32,
     /// Скорость печати реплик, букв в секунду; 0 — сразу.
     pub text_speed: f32,
+    /// Озвучка текста для незрячих (ТК.10).
+    pub speech: bool,
 }
 
 impl Default for SoundFile {
@@ -102,13 +104,19 @@ impl Default for SoundFile {
             voice: 1.0,
             ui_scale: 1.0,
             text_speed: crate::story_screen::TYPE_SPEED,
+            speech: false,
         }
     }
 }
 
 impl SoundFile {
     /// Что сейчас: громкости из звука, размер и скорость — из интерфейса.
-    pub(crate) fn of(stats: &reyvec_audio::AudioStats, ui_scale: f32, text_speed: f32) -> Self {
+    pub(crate) fn of(
+        stats: &reyvec_audio::AudioStats,
+        ui_scale: f32,
+        text_speed: f32,
+        speech: bool,
+    ) -> Self {
         Self {
             volume: stats.volume,
             sfx: stats.buses[reyvec_audio::Bus::Sfx as usize],
@@ -116,6 +124,7 @@ impl SoundFile {
             voice: stats.buses[reyvec_audio::Bus::Voice as usize],
             ui_scale,
             text_speed,
+            speech,
         }
     }
 
@@ -375,6 +384,7 @@ mod tests {
         let slow = SoundFile {
             ui_scale: 1.25,
             text_speed: 0.0,
+            speech: true,
             ..quiet
         };
         assert!(!keeper.watch(slow, t + SAVE_AFTER * 4));

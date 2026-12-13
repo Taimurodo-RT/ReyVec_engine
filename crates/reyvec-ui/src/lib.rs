@@ -596,6 +596,10 @@ pub struct UiScreen {
     held: f32,
     /// О каком наведённом блоке скрипт уже знает (Вз.7): экран и путь.
     hover_told: Option<(usize, Vec<usize>)>,
+    /// Озвучка (ТК.10): включена ли, про какой блок сказано последним и что сказать.
+    speech_on: bool,
+    spoken_at: Option<(usize, Vec<usize>)>,
+    speech: Vec<String>,
     /// Подсказка `.tip` (Вз.3б): над каким блоком мышь, сколько секунд, сколько букв было
     /// в рисунке до пузыря и разложенный текст подсказки.
     tip_at: Option<Vec<usize>>,
@@ -1630,6 +1634,9 @@ impl UiScreen {
             carry: None,
             held: 0.0,
             hover_told: None,
+            speech_on: false,
+            spoken_at: None,
+            speech: Vec::new(),
             tip_at: None,
             tip_for: 0.0,
             tip_drawn: None,
@@ -2128,6 +2135,21 @@ impl UiScreen {
     fn script_name(&self, screen: usize, path: &[usize]) -> Option<(String, Option<usize>)> {
         let el = element_at(&self.screens.get(screen)?.root, path)?;
         Some((el.id.clone()?, el.row))
+    }
+
+    /// Озвучка текста для незрячих (ТК.10): экран сам говорит, на какой блок навели или
+    /// перешли клавишами, и читает блоки `.announce()`, когда их слова меняются.
+    pub fn set_speech(&mut self, on: bool) {
+        if on != self.speech_on {
+            self.speech_on = on;
+            self.spoken_at = None;
+            self.restyle = true;
+        }
+    }
+
+    /// Что озвучке сказать с прошлого раза, по порядку.
+    pub fn take_speech(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.speech)
     }
 
     /// Звуки (Вз.6), которые экран просит сыграть с прошлого раза: нажатия блоков с
@@ -3257,6 +3279,25 @@ impl UiScreen {
                 self.events.push(ScreenEvent::Hover { id, row });
             }
             self.hover_told = now;
+        }
+        // Озвучка (ТК.10): блок под фокусом или мышью и блоки `.announce()`.
+        if self.speech_on {
+            let at = self
+                .focus
+                .clone()
+                .or_else(|| self.hover.clone())
+                .map(|p| (self.current, p));
+            if at != self.spoken_at {
+                if let Some((sc, p)) = &at
+                    && let Some(el) = self.screens.get(*sc).and_then(|s| element_at(&s.root, p))
+                    && let Some(said) = model::spoken_of(el, &self.env.data)
+                {
+                    self.speech.push(said);
+                }
+                self.spoken_at = at;
+            }
+            let root = &mut self.screens[self.current].root;
+            announce(root, &self.env.data, &mut self.speech);
         }
         // Звуки входа в состояния (Вз.6).
         let mut heard = Vec::new();
@@ -5731,6 +5772,23 @@ fn sync_text(
     }
     for c in &el.children {
         sync_text(c, text, ids, wraps, next, ctx);
+    }
+}
+
+/// Блоки `.announce()` (ТК.10), чьи слова поменялись с прошлого раза: в очередь озвучки.
+fn announce(el: &mut Element, data: &UiData, out: &mut Vec<String>) {
+    if !el.placement.visible {
+        return;
+    }
+    if el.announce {
+        let now = model::spoken_of(el, data);
+        if now != el.heard {
+            out.extend(now.clone());
+            el.heard = now;
+        }
+    }
+    for c in &mut el.children {
+        announce(c, data, out);
     }
 }
 

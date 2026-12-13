@@ -58,7 +58,7 @@ impl std::fmt::Display for Problem {
 pub const MARKUP_TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
     "key", "w", "p", "nw", "fast", "cps", "typed", "wave", "shake", "fade", "grow", "rainbow",
-    "fx", "a", "rb", "rt",
+    "fx", "a", "rb", "rt", "alt", "noalt",
 ];
 
 /// `{…}` в реплике — тег разметки, а не переменная.

@@ -1162,6 +1162,13 @@ mod tests {
         bot.click_at(w.rect.center());
         bot.type_text("Сумка героя");
         assert!(read().contains(".tip(\"Сумка героя\")"), "{}", read());
+        // Озвучка (ТК.10): что скажет голос и читать ли самому.
+        let w = field(&bot, "Что скажет голос");
+        bot.click_at(w.rect.center());
+        bot.type_text("Сумка");
+        assert!(read().contains(".alt(\"Сумка\")"), "{}", read());
+        bot.click("читать, когда слова меняются");
+        assert!(read().contains(".announce()"), "{}", read());
         // «Над точкой» — в «Стиль» → «Раскладка».
         bot.click("Стиль");
         let w = field(&bot, "Точка мира");

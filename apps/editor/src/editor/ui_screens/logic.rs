@@ -100,6 +100,9 @@ impl UiScreens {
             Card::section(ui, "Подсказка", |ui| {
                 card.tip_rows(ui, &mut o.typing_arg, &path, &own_mods);
             });
+            Card::section(ui, "Озвучка", |ui| {
+                card.speech_rows(ui, &mut o.typing_arg, &path, &own_mods);
+            });
         }
         if presses && let Some(o) = self.open.as_mut() {
             Card::section(ui, "Нажатие", |ui| {

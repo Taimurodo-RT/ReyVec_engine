@@ -475,6 +475,64 @@ impl Card<'_> {
         });
     }
 
+    /// «Озвучка» (вкладка «Логика», ТК.10): что голос скажет про блок (`.alt("…")`)
+    /// и читать ли блок самому, когда его слова меняются (`.announce()`).
+    pub(super) fn speech_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        mods: &[(String, String)],
+    ) {
+        let now = own_mod(mods, "alt").map(unquoted).unwrap_or_default();
+        ui.horizontal(|ui| {
+            Card::label(ui, "Сказать");
+            if let Some(t) = typed(
+                ui,
+                typing,
+                path,
+                "alt",
+                &now,
+                "как написано",
+                "Что скажет голос",
+                190.0,
+            ) {
+                self.edits.push((
+                    if t.trim().is_empty() {
+                        Edit::Remove("alt")
+                    } else {
+                        Edit::Set("alt", quoted(&t))
+                    },
+                    true,
+                ));
+            }
+        })
+        .response
+        .on_hover_text(
+            "Что голос скажет вместо слов блока — для значков и картинок, где слов нет. Можно с данными: Здоровье \\(game.hero.hp). Пусто — читаются слова блока",
+        );
+        ui.horizontal(|ui| {
+            Card::label(ui, "");
+            let mut on = own_mod(mods, "announce").is_some();
+            if ui
+                .checkbox(&mut on, "читать, когда слова меняются")
+                .on_hover_text(
+                    "Голос сам читает блок каждый раз, когда его слова меняются — как реплику диалога. Иначе — только когда на блок навели мышь или перешли клавишами",
+                )
+                .changed()
+            {
+                self.edits.push((
+                    if on {
+                        Edit::Set("announce", String::new())
+                    } else {
+                        Edit::Remove("announce")
+                    },
+                    true,
+                ));
+            }
+        });
+    }
+
     /// «Нажатие» (Вз.4): повтор при зажатии, нажатие после удержания, двойной щелчок.
     /// «Звук» (Вз.6): звук нажатия `.sound(…)`.
     pub(super) fn sound_rows(

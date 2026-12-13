@@ -591,6 +591,10 @@ pub(crate) enum Request {
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
     Sound(PathBuf),
+    /// Прочитать вслух (ТК.10).
+    Speak(String),
+    /// Озвучку выключили: замолчать.
+    SpeechOff,
     /// «Дальше» на экране «Уровень пройден» (`game.next_level()`, Дм.5).
     NextLevel,
     /// «С флажка» после «Герой повержен» (`game.load_checkpoint()`, Дм.5): загрузить
@@ -681,6 +685,8 @@ pub(crate) struct RuiDemo {
     player_name: String,
     /// Скорость печати реплик из «Настроек» (ТК.6), букв в секунду; 0 — сразу.
     text_speed: f32,
+    /// Озвучка текста для незрячих (ТК.10) из «Настроек».
+    speech: bool,
 }
 
 /// Экран, которому предлагается ввод (МЭ.6): меню F3 или главное меню, экраны в мире,
@@ -735,6 +741,7 @@ impl RuiDemo {
             key_names: Default::default(),
             player_name: String::new(),
             text_speed: crate::story_screen::TYPE_SPEED,
+            speech: false,
         };
         demo.demo.load(&demo.dir, &demo.choice);
         demo.hud.load(&demo.dir, &demo.choice);
@@ -887,6 +894,12 @@ impl RuiDemo {
                 for f in s.take_sounds() {
                     self.requests.push(Request::Sound(f));
                 }
+                // Озвучка (ТК.10): каждый показанный экран говорит, что под мышью или
+                // фокусом и что объявляет сам.
+                s.set_speech(self.speech);
+                for t in s.take_speech() {
+                    self.requests.push(Request::Speak(t));
+                }
             }
         }
         // Что ползунки и переключатели поменяли по связи `$settings.…`.
@@ -916,6 +929,13 @@ impl RuiDemo {
                     ("settings.ui.scale", Value::Number(v)) => self.ui_scale = *v,
                     // Скорость печати реплик (ТК.6).
                     ("settings.text.speed", Value::Number(v)) => self.text_speed = v.max(0.0),
+                    // Озвучка текста (ТК.10).
+                    ("settings.text.voice", Value::Name(on)) => {
+                        self.speech = on == "true";
+                        if !self.speech {
+                            self.requests.push(Request::SpeechOff);
+                        }
+                    }
                     // Имя игрока из поля ввода (И.10в): по букве, в консоль — по Enter.
                     ("settings.player.name", Value::Text(t)) => t.clone_into(&mut self.player_name),
                     (path, v) => {
@@ -1889,9 +1909,15 @@ impl RuiDemo {
     }
 
     /// Размер интерфейса и скорость текста из файла настроек прошлого запуска.
-    pub(crate) fn set_player_look(&mut self, ui_scale: f32, text_speed: f32) {
+    pub(crate) fn set_player_look(&mut self, ui_scale: f32, text_speed: f32, speech: bool) {
         self.ui_scale = ui_scale.clamp(0.5, 2.0);
         self.text_speed = text_speed.max(0.0);
+        self.speech = speech;
+    }
+
+    /// Включена ли озвучка текста (ТК.10).
+    pub(crate) fn speech(&self) -> bool {
+        self.speech
     }
 
     pub(crate) fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
@@ -1939,6 +1965,7 @@ impl RuiDemo {
             s.set_flag("settings.audio.music", sound.music);
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
             s.set_number("settings.text.speed", f64::from(self.text_speed));
+            s.set_flag("settings.text.voice", self.speech);
             s.set_text("settings.player.name", &self.player_name);
             if let Some(name) = &self.main_menu {
                 s.set_text("game.name", name);
@@ -2953,6 +2980,7 @@ mod tests {
         s.set_flag("settings.audio.music", true);
         s.set_number("settings.ui.scale", 1.0);
         s.set_number("settings.text.speed", 40.0);
+        s.set_flag("settings.text.voice", false);
         // Меню уходит вниз, «Настройки» въезжают справа (И.6д).
         assert!(s.draw([1920.0, 1080.0]).targets.is_empty());
         for _ in 0..3 {
@@ -2974,6 +3002,7 @@ mod tests {
                 "settings.audio.voice",
                 "settings.ui.scale",
                 "settings.text.speed",
+                "settings.text.voice",
                 "settings.player.name",
                 "settings.audio.music"
             ]

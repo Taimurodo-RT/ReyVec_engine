@@ -137,7 +137,7 @@ pub fn run_with(
     let mut audio = reyvec_audio::Audio::new(true);
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
         crate::controls::controls_path().with_file_name("player.ron"),
-        crate::sound::SoundFile::of(&audio.stats(), 1.0, crate::story_screen::TYPE_SPEED),
+        crate::sound::SoundFile::of(&audio.stats(), 1.0, crate::story_screen::TYPE_SPEED, false),
     );
     if let Some(saved) = saved {
         saved.apply(&mut audio);
@@ -178,6 +178,7 @@ pub fn run_with(
         sound_events: reyvec_frame::EventCursor::default(),
         voice_seen: 0,
         sound_notes: crate::sound::SoundNotes::default(),
+        speech: reyvec_audio::speech::Speech::new(),
         scene_watcher: None,
         travel: None,
         travel_done: None,
@@ -196,7 +197,7 @@ pub fn run_with(
         rui_demo: {
             let mut ui = crate::rui_demo::RuiDemo::new();
             if let Some(saved) = saved {
-                ui.set_player_look(saved.ui_scale, saved.text_speed);
+                ui.set_player_look(saved.ui_scale, saved.text_speed, saved.speech);
             }
             if let Some(dir) = &project_dir {
                 ui.set_project(dir);
@@ -301,6 +302,8 @@ struct App {
     voice_seen: u64,
     /// Настройки импорта звуков (Зв.6): записки `.rset` рядом с файлами.
     sound_notes: crate::sound::SoundNotes,
+    /// Голос озвучки текста (ТК.10).
+    speech: reyvec_audio::speech::Speech,
     /// Слежка за файлом сцены (5.1) и его путь для панели.
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     /// Идущий переход между уровнями (Пр.2): куда, с какого момента и открыт ли уже
@@ -1349,6 +1352,8 @@ impl App {
                     self.sound_notes.tell(&mut self.audio, &path);
                     self.audio.play_file(&path, UI_SOUND_DECIBELS, 0.0);
                 }
+                crate::rui_demo::Request::Speak(t) => self.speech.say(&t),
+                crate::rui_demo::Request::SpeechOff => self.speech.stop(),
                 crate::rui_demo::Request::Volume(v) => self.audio.set_volume(v),
                 crate::rui_demo::Request::BusVolume(bus, v) => self.audio.set_bus_volume(bus, v),
                 crate::rui_demo::Request::Music(on) => {
@@ -1375,6 +1380,7 @@ impl App {
                 &stats,
                 self.rui_demo.ui_scale(),
                 self.rui_demo.text_speed(),
+                self.rui_demo.speech(),
             ),
             Instant::now(),
         );

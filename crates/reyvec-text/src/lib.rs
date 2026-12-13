@@ -750,7 +750,7 @@ impl TextLibrary {
                 // Цвет, прозрачность и рамка — кистью по кускам ниже.
                 S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_) | S::Link(_) => {}
                 // Скорость печати (ТК.6) раскладку не меняет, слово фуриганы — тоже.
-                S::Speed(_) | S::RubyBase => {}
+                S::Speed(_) | S::RubyBase | S::NoAlt => {}
             }
         }
         for (i, (range, _)) in paints.iter().enumerate().skip(1) {
@@ -1207,6 +1207,7 @@ fn truncated(rich: &markup::Rich, cut: usize) -> markup::Rich {
             .filter(|r| r.base.end <= end)
             .cloned()
             .collect(),
+        alts: rich.alts.iter().filter(|a| a.0 <= end).cloned().collect(),
     }
 }
 
@@ -1249,6 +1250,11 @@ fn recase(rich: &markup::Rich, case: Case) -> markup::Rich {
                 text: r.text.clone(),
             })
             .collect(),
+        alts: rich
+            .alts
+            .iter()
+            .map(|(at, a)| (moved[*at], a.clone()))
+            .collect(),
         text,
     }
 }
@@ -1283,6 +1289,11 @@ fn with_keys(mut rich: markup::Rich, keys: &BTreeMap<String, String>) -> markup:
         for (j, a) in rich.atoms.iter_mut().enumerate() {
             if a.at > at || (a.at == at && j >= i) {
                 a.at += len;
+            }
+        }
+        for a in &mut rich.alts {
+            if a.0 > at {
+                a.0 += len;
             }
         }
         for r in &mut rich.rubies {

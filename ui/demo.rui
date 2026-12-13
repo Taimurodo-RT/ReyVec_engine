@@ -130,6 +130,13 @@ screen Settings {
             Spacer()
             Slider($settings.text.speed, from: 0, to: 120, step: 10).width(160)
         }
+        // Озвучка текста для незрячих (ТК.10): голос читает кнопку под мышью или
+        // фокусом и реплики диалогов.
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.read_aloud"))
+            Spacer()
+            Toggle($settings.text.voice)
+        }
         // Поле ввода (И.10в): щёлкните или дойдите Tab и пишите. Японский и китайский —
         // через IME Windows, слово видно в поле, пока его набирают. Enter — готово.
         Row(spacing: 16, align: center) {

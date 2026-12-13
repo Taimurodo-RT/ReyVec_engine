@@ -345,3 +345,42 @@ fn hover_leave_and_hold_reach_the_script() {
         }]
     );
 }
+
+/// Озвучка (ТК.10): наведённый блок читается своими словами или `.alt`, блок
+/// `.announce()` — каждый раз, когда его слова меняются; выключенная озвучка молчит.
+#[test]
+fn speech_reads_what_is_pointed_at_and_what_is_announced() {
+    let mut ui = UiScreen::parse(
+        r#"screen M {
+            Column {
+                Button("Играть") { log("x") }.id(play).size(200, 100)
+                Button(icon: "settings") { log("y") }.id(gear).alt("Настройки").size(200, 100)
+                Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce()
+            }.align(top_left)
+        }"#,
+    )
+    .unwrap();
+    let view = [1920.0, 1080.0];
+    ui.set_text("story.say.name", "Лесник");
+    ui.set_text("story.say.text", "{b}Привет{/b}, путник.");
+    ui.set_text("story.say.shown", "При");
+    ui.draw(view);
+    let mid = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    let play = ui.draw.targets[target(&ui, "play", None)].rect;
+    ui.pointer_move(mid(play));
+    ui.draw(view);
+    assert!(ui.take_speech().is_empty(), "выключена — молчит");
+    ui.set_speech(true);
+    ui.draw(view);
+    assert_eq!(ui.take_speech(), ["Играть", "Лесник Привет, путник."]);
+    ui.set_text("story.say.shown", "Привет");
+    ui.draw(view);
+    assert!(ui.take_speech().is_empty(), "печать реплику не повторяет");
+    let gear = ui.draw.targets[target(&ui, "gear", None)].rect;
+    ui.pointer_move(mid(gear));
+    ui.draw(view);
+    assert_eq!(ui.take_speech(), ["Настройки"]);
+    ui.set_text("story.say.text", "Иди домой.");
+    ui.draw(view);
+    assert_eq!(ui.take_speech(), ["Лесник Иди домой."]);
+}

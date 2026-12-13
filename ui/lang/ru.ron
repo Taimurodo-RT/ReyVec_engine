@@ -32,6 +32,7 @@
         "pad.resume": "в игру",
         "settings.ui_scale": "Размер интерфейса: {n}%",
         "settings.text_speed": "Скорость текста: {n} букв/с",
+        "settings.read_aloud": "Озвучка текста",
         "settings.back": "Назад",
         "menu.quit": "Выход",
         "hud.stamina": "Выносливость",

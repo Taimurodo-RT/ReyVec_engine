@@ -26,6 +26,9 @@ pub struct Rich {
     pub atoms: Vec<Atom>,
     /// Фуригана (ТК.9): мелкие буквы над словом.
     pub rubies: Vec<Ruby>,
+    /// Только для озвучки (ТК.10): `{alt}…{/alt}` — что произнести перед байтом `at`;
+    /// на экране этого нет.
+    pub alts: Vec<(usize, String)>,
 }
 
 /// Фуригана `{rb}漢字{/rb}{rt}かんじ{/rt}` (ТК.9): над байтами `base` строки без тегов
@@ -96,6 +99,8 @@ pub enum SpanStyle {
     /// `{rb}…{/rb}` (ТК.9): слово, над которым пойдёт фуригана `{rt}…{/rt}`; само по
     /// себе вид не меняет.
     RubyBase,
+    /// `{noalt}…{/noalt}` (ТК.10): видно, но озвучка пропускает.
+    NoAlt,
 }
 
 /// Номер цели ссылки `{a=цель}`: одна цель — один номер на всю программу.
@@ -160,7 +165,7 @@ impl std::fmt::Display for MarkupError {
 pub const TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
     "key", "w", "p", "nw", "fast", "cps", "typed", "wave", "shake", "fade", "grow", "rainbow",
-    "fx", "a", "rb", "rt",
+    "fx", "a", "rb", "rt", "alt", "noalt",
 ];
 
 /// Теги печати по буквам (ТК.6): без закрывающего, кроме `{cps}`.
@@ -170,7 +175,7 @@ pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; ссылка {a=open(Settings)}…{/a}, {a=buy(\"меч\")}, {a=https://…}; фуригана {rb}漢字{/rb}{rt}かんじ{/rt}; скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; ссылка {a=open(Settings)}…{/a}, {a=buy(\"меч\")}, {a=https://…}; фуригана {rb}漢字{/rb}{rt}かんじ{/rt}; озвучка {alt}только вслух{/alt}, {noalt}только видно{/noalt}; скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -236,6 +241,24 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
             hide_from.get_or_insert(out.text.len());
             rest = &rest[end + 1..];
             at += end + 1;
+            continue;
+        }
+        if tag.trim() == "alt" {
+            // Только для озвучки (ТК.10): текст до `{/alt}` не показывается.
+            let after = &rest[end + 1..];
+            let (inside, skip) = match after.find("{/alt}") {
+                Some(j) => (&after[..j], end + 1 + j + "{/alt}".len()),
+                None if strict => {
+                    return Err(MarkupError {
+                        at,
+                        message: format!("{{alt}} не закрыт {{/alt}}; {HELP}"),
+                    });
+                }
+                None => (after, rest.len()),
+            };
+            out.alts.push((out.text.len(), plain_text(inside)));
+            rest = &rest[skip..];
+            at += skip;
             continue;
         }
         if tag.trim() == "rt" {
@@ -451,6 +474,11 @@ fn tag_step(
             none(value)?;
             SpanStyle::RubyBase
         }
+        "noalt" => {
+            none(value)?;
+            SpanStyle::NoAlt
+        }
+        "alt" => return Err(format!("{{/alt}} закрывает {{alt}}; {HELP}")),
         // `{rt}` разбирает сам `run`: сюда попадает только лишний.
         "rt" => {
             return Err(format!(
@@ -555,6 +583,32 @@ fn tag_step(
     Ok(())
 }
 
+/// Что произнести вслух (ТК.10): текст без тегов, без `{noalt}…{/noalt}` и фуриганы,
+/// с `{alt}…{/alt}` на своих местах.
+pub fn spoken(src: &str) -> String {
+    let rich = parse_lenient(src);
+    let quiet: Vec<&Range<usize>> = rich
+        .spans
+        .iter()
+        .filter(|s| s.style == SpanStyle::NoAlt)
+        .map(|s| &s.range)
+        .collect();
+    let mut out = String::new();
+    let mut alts = rich.alts.iter().peekable();
+    for (i, c) in rich.text.char_indices() {
+        while let Some((_, a)) = alts.next_if(|(at, _)| *at <= i) {
+            out.push_str(a);
+        }
+        if !quiet.iter().any(|r| r.contains(&i)) {
+            out.push(c);
+        }
+    }
+    for (_, a) in alts {
+        out.push_str(a);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Текст без тегов: у фуриганы своих тегов нет, `{{` — скобка.
 fn plain_text(src: &str) -> String {
     let mut out = String::new();
@@ -592,6 +646,18 @@ fn hex(v: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Озвучка (ТК.10): `{alt}` только вслух, `{noalt}` только на экране, фуригана не
+    /// читается второй раз.
+    #[test]
+    fn alt_text_is_heard_and_not_seen() {
+        let src = "{noalt}♥{/noalt}{alt}Здоровье{/alt} 3 из 5, {rb}本{/rb}{rt}ほん{/rt}";
+        let r = parse(src).unwrap();
+        assert_eq!(r.text, "♥ 3 из 5, 本");
+        assert_eq!(spoken(src), "Здоровье 3 из 5, 本");
+        assert_eq!(spoken("{b}Привет{/b}{alt}, герой{/alt}"), "Привет, герой");
+        assert!(parse("{alt}без конца").is_err());
+    }
 
     #[test]
     fn ruby_goes_over_its_word_and_not_into_the_line() {

@@ -530,6 +530,14 @@ pub struct Element {
     pub hotkey: Option<String>,
     /// `.tip("…")` (Вз.3б): подсказка пузырём под блоком, когда мышь задержалась над ним.
     pub tip: Option<String>,
+    /// `.alt("…")` (ТК.10): что сказать озвучке вместо текстов блока; со вставками
+    /// данных `\(путь)`.
+    pub alt: Option<Vec<Arg>>,
+    /// `.announce()` (ТК.10): озвучка сама читает блок, когда его слова меняются
+    /// (реплика диалога), а не только когда на него навели.
+    pub announce: bool,
+    /// Что озвучка сказала про блок `.announce()` последним.
+    pub heard: Option<String>,
     /// `.sound("…")` у самого блока или в его стиле (Вз.6): звук нажатия.
     pub press_sound: Option<String>,
     /// Звуки состояний блока (Вз.6): на них ссылается [`Look::sound`].
@@ -1058,6 +1066,8 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "hotkey",
     "sound",
     "tip",
+    "alt",
+    "announce",
     "passthrough",
     "modal",
     "repeat",
@@ -1292,6 +1302,8 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "follow"
                 | "hotkey"
                 | "tip"
+                | "alt"
+                | "announce"
                 | "passthrough"
                 | "modal"
                 | "repeat"
@@ -2538,6 +2550,8 @@ fn run(
             | "drop"
             | "hotkey"
             | "tip"
+            | "alt"
+            | "announce"
             | "passthrough"
             | "modal"
             | "role"
@@ -2784,6 +2798,8 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "follow"
                     | "hotkey"
                     | "tip"
+                    | "alt"
+                    | "announce"
                     | "passthrough"
                     | "modal"
                     | "role"
@@ -2904,6 +2920,58 @@ fn tip_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
         }
     }
     Ok(out)
+}
+
+/// `.alt("…")` (ТК.10): слова для озвучки, со вставками данных и `tr(…)`.
+fn alt_of(modifiers: &[Modifier], ctx: &Ctx<'_>) -> Result<Option<Vec<Arg>>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "alt") {
+        match &m.args[..] {
+            [a] if m.inner.is_none() && is_words(a) => out = Some(words(a, ctx)?),
+            _ => {
+                return Err(meaning(
+                    m.pos,
+                    ".alt: что сказать озвучке, в кавычках — .alt(\"Сохранить игру\") или .alt(\"Здоровье \\(game.hero.hp)\")",
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Что озвучка (ТК.10) скажет про блок: `.alt` с данными или слова видимых текстов
+/// внутри; без разметки, `{noalt}` пропущен, `{alt}` прочитан.
+pub fn spoken_of(el: &Element, data: &UiData) -> Option<String> {
+    let said = match &el.alt {
+        Some(parts) => joined(parts, data)
+            .map(|t| reyvec_text::markup::spoken(&t))
+            .unwrap_or_default(),
+        None => {
+            let mut all = Vec::new();
+            texts_heard(el, data, &mut all);
+            all.join(" ")
+        }
+    };
+    let said = said.trim().to_owned();
+    (!said.is_empty()).then_some(said)
+}
+
+fn texts_heard(el: &Element, data: &UiData, out: &mut Vec<String>) {
+    if !el.placement.visible {
+        return;
+    }
+    if let Kind::Text(spec) = &el.kind {
+        let t = reyvec_text::markup::spoken(&spec.text);
+        if !t.is_empty() {
+            out.push(t);
+        }
+    }
+    for c in &el.children {
+        match &c.alt {
+            Some(_) => out.extend(spoken_of(c, data)),
+            None => texts_heard(c, data, out),
+        }
+    }
 }
 
 /// `.id(play)` или `.id("play")`.
@@ -3988,6 +4056,9 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         id: id_of(&node.modifiers)?,
         hotkey: hotkey_of(&node.modifiers)?,
         tip: tip_of(&node.modifiers)?,
+        alt: alt_of(&node.modifiers, ctx)?,
+        announce: flag(&node.modifiers, "announce")?,
+        heard: None,
         press_sound: None,
         sounds: Vec::new(),
         sound_was: None,
@@ -4203,6 +4274,9 @@ pub fn screen(
         double: None,
         drag_limit: DragLimit::default(),
         tip: None,
+        alt: None,
+        announce: false,
+        heard: None,
         press_sound: None,
         sounds: Vec::new(),
         sound_was: None,

@@ -164,11 +164,12 @@ fn next_piece(rest: &str) -> Option<(usize, usize)> {
         Some(end) => {
             let body = rest[1..end].trim();
             let name = body.split_once('=').map_or(body, |(n, _)| n.trim());
-            if name == "rt" {
-                // Фуригана целиком, без букв печати.
+            if name == "rt" || name == "alt" {
+                // Фуригана и текст для озвучки целиком, без букв печати.
+                let close = if name == "rt" { "{/rt}" } else { "{/alt}" };
                 let len = rest[end + 1..]
-                    .find("{/rt}")
-                    .map_or(rest.len(), |j| end + 1 + j + "{/rt}".len());
+                    .find(close)
+                    .map_or(rest.len(), |j| end + 1 + j + close.len());
                 return Some((0, len));
             }
             Some((usize::from(name == "p"), end + 1))
