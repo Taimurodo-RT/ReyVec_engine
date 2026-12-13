@@ -1110,6 +1110,8 @@ impl BodyDesc {
 pub struct DummyDesc {
     pub size: P,
     pub hp: u32,
+    /// Через сколько секунд разбитый появляется снова (0,1–60); 0 — не появляется
+    /// (хозяин уровня, Дм.8е).
     pub respawn: f64,
     /// Сколько здоровья отнимает у героя касание (6.10б): 0 — безобидный манекен.
     pub contact: u32,
@@ -1152,9 +1154,9 @@ impl DummyDesc {
         if self.contact > 100 {
             return Err(format!("contact {} — нужно от 0 до 100", self.contact));
         }
-        if !(self.respawn.is_finite() && (0.1..=60.0).contains(&self.respawn)) {
+        if !(self.respawn == 0.0 || (0.1..=60.0).contains(&self.respawn)) {
             return Err(format!(
-                "respawn {} — нужно от 0,1 до 60 секунд",
+                "respawn {} — нужно от 0,1 до 60 секунд или 0 (не появляется снова)",
                 self.respawn
             ));
         }

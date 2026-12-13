@@ -3094,7 +3094,8 @@ fn demo_enemies_live_in_their_levels() {
         // Стрелок и охотник могут стоять (героя не видно); хоть кто-то ходит.
         assert!(far.iter().any(|d| *d > 0.15), "{name}: все стоят: {far:?}");
     }
-    assert_eq!(kinds.len(), 4, "четыре вида врагов: {kinds:?}");
+    // Патрульный, летун, охотник, стрелок и хозяин горна (Дм.8е).
+    assert_eq!(kinds.len(), 5, "пять видов врагов: {kinds:?}");
 }
 
 /// Дм.4: ключ подбирается касанием, запертая дверь не пускает без ключа и открывается
@@ -3561,7 +3562,8 @@ fn demo_bot_walks_every_level() {
             .unwrap()
             .god = true;
         // Разговоры держат героя, а листать их — дело окна: зоны разговоров убраны. Враги
-        // тоже: живой враг загораживает дорогу, бот не дерётся.
+        // тоже: живой враг загораживает дорогу, бот не дерётся. Враг с проводами (хозяин
+        // горна открывает решётку) разбит сразу — его провода срабатывают как в игре.
         for n in file.nodes.iter().filter(|n| {
             n.dummy.is_some()
                 || n.wires
@@ -3569,7 +3571,12 @@ fn demo_bot_walks_every_level() {
                     .any(|wire| wire.action == crate::WireAction::Talk)
         }) {
             let e = w.find(&n.name).unwrap();
-            w.world_mut().despawn(e);
+            if n.dummy.is_some() && !n.wires.is_empty() {
+                let mut target = w.world_mut().get_mut::<crate::world::Target>(e).unwrap();
+                target.dummy.hurt(1000, [0.0, 0.0]);
+            } else {
+                w.world_mut().despawn(e);
+            }
         }
         let mut t = steps(&mut w, 0, 30);
         let start = t;
@@ -3781,4 +3788,84 @@ fn demo_flag_goes_up_when_taken_and_stays_up_after_load() {
         }
     }
     assert!(flags >= 4, "флажков {flags}");
+}
+
+/// Дм.8е: хозяин горна спит, пока герой далеко; герой вошёл в зал — бегает и ранит
+/// (искрами или касанием); разбит — решётка к мастеру открывается, а сам он больше не
+/// появляется (`respawn: 0`).
+#[test]
+fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-2.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    for n in file
+        .nodes
+        .iter()
+        .filter(|n| n.dummy.is_some() && n.name != "хозяин горна")
+    {
+        let e = w.find(&n.name).unwrap();
+        w.world_mut().despawn(e);
+    }
+    let boss = w.find("хозяин горна").unwrap();
+    let grate = w.find("решётка к мастеру").unwrap();
+    let hero = w.find("герой").unwrap();
+    let boss_x = |w: &mut SceneWorld| {
+        w.world_mut()
+            .get::<crate::world::Target>(boss)
+            .unwrap()
+            .dummy
+            .body
+            .pos[0]
+    };
+    let put_hero = |w: &mut SceneWorld, x: f64| {
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([x, -0.64]);
+    };
+    let home = boss_x(&mut w);
+    // Герой далеко — спит.
+    put_hero(&mut w, 23.0);
+    let mut t = steps(&mut w, 0, 180);
+    assert!((boss_x(&mut w) - home).abs() < 0.05, "проснулся без героя");
+    // Герой в зале — бегает и ранит.
+    let hp = w.snapshot().player.unwrap().hp;
+    let mut far: f64 = 0.0;
+    for _ in 0..300 {
+        put_hero(&mut w, 25.4);
+        t = steps(&mut w, t, 1);
+        far = far.max((boss_x(&mut w) - home).abs());
+        let snap = w.snapshot();
+        assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
+    }
+    assert!(far > 0.2, "хозяин не двигался: {far}");
+    assert!(
+        w.snapshot().player.unwrap().hp < hp,
+        "хозяин ни разу не ранил героя"
+    );
+    // Разбит — решётка поднимается.
+    let grate_y = |w: &mut SceneWorld| w.world_mut().get::<Placement>(grate).unwrap().at[1];
+    let closed = grate_y(&mut w);
+    w.world_mut()
+        .get_mut::<crate::world::Target>(boss)
+        .unwrap()
+        .dummy
+        .hurt(1000, [0.0, 0.0]);
+    put_hero(&mut w, 23.0);
+    t = steps(&mut w, t, 120);
+    assert!(grate_y(&mut w) > closed + 1.0, "решётка не открылась");
+    // И не появляется снова (обычные враги демо — через 60 с).
+    steps(&mut w, t, 70 * 60);
+    let alive = w
+        .world_mut()
+        .get::<crate::world::Target>(boss)
+        .unwrap()
+        .dummy
+        .alive();
+    assert!(!alive, "хозяин горна появился снова");
 }
