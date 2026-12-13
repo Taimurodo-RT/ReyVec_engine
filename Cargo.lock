@@ -1964,6 +1964,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "isoclay"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui-winit",
+ "glam 0.30.10",
+ "reyvec-app",
+ "reyvec-gpu",
+ "reyvec-sdf",
+ "reyvec-shape-doc",
+ "reyvec-space",
+ "ron",
+ "tracing",
+ "winit",
+]
+
+[[package]]
 name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

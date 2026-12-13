@@ -132,6 +132,12 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ),
     // 4. Программы. Редактор берёт из `reyvec-app` только `for_editor` (решение 0021).
     ("reyvec-sandbox", 4, &["reyvec-app"]),
+    // IsoClay (С.1в): редактор моделей — окно движка, формы и документ модели.
+    (
+        "isoclay",
+        4,
+        &["reyvec-app", "reyvec-gpu", "reyvec-sdf", "reyvec-shape-doc"],
+    ),
     (
         "reyvec-editor",
         4,

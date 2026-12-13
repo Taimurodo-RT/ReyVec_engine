@@ -1,0 +1,408 @@
+//! Окно IsoClay: движок рисует подставку с моделью в окне просмотра, egui — панели
+//! вокруг.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use reyvec_app::for_editor::GameHost;
+use reyvec_app::{AppError, DemoScene, GpuOptions};
+use reyvec_gpu::{FrameStatus, RendererOptions, UiFrame, UserFiles, WindowRenderer};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
+
+use crate::model::Model;
+use crate::stand;
+use crate::ui::{Action, After, Info, Ui};
+use crate::view::Orbit;
+
+/// Новую сцену подставки шлём не чаще (перетаскивание ползунка — десятки правок в секунду).
+const RESEND_EVERY: Duration = Duration::from_millis(40);
+
+pub struct Config {
+    pub gpu: GpuOptions,
+    pub vsync: bool,
+    pub model: Option<PathBuf>,
+    /// Где искать модели для «Открыть».
+    pub roots: Vec<PathBuf>,
+    pub max_seconds: Option<f64>,
+    pub snapshot: Option<PathBuf>,
+    pub snapshot_after: f64,
+}
+
+struct IsoClay {
+    config: Config,
+    window: Option<Arc<Window>>,
+    renderer: Option<WindowRenderer>,
+    game: GameHost,
+    egui_ctx: egui::Context,
+    egui_state: Option<egui_winit::State>,
+    ui: Ui,
+    model: Option<Model>,
+    orbit: Orbit,
+    start: Instant,
+    sent_at: Instant,
+    /// Последнее сообщение для полосы внизу (ошибка или нет).
+    message: Option<(bool, String)>,
+    frames: u64,
+    snapshot_requested: bool,
+    error: Option<AppError>,
+}
+
+pub fn run(config: Config) -> Result<(), AppError> {
+    let event_loop = EventLoop::new().map_err(|e| AppError::Window(e.to_string()))?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut ui = Ui::default();
+    ui.roots = config.roots.clone();
+    let model = match config.model.as_deref().map(Model::open) {
+        Some(Ok(m)) => Some(m),
+        Some(Err(e)) => {
+            tracing::error!("{e}");
+            None
+        }
+        None => {
+            ui.show_open();
+            None
+        }
+    };
+    ui.selected = model
+        .as_ref()
+        .and_then(|m| m.doc.edits().first())
+        .map(|e| e.id);
+    let orbit = model
+        .as_ref()
+        .map_or(Orbit::fit(glam::Vec3::new(0.0, 0.5, 0.0), 0.6), |m| {
+            Orbit::fit(m.at.center, m.at.radius)
+        });
+    let mut app = IsoClay {
+        config,
+        window: None,
+        renderer: None,
+        game: GameHost::new(),
+        egui_ctx: egui::Context::default(),
+        egui_state: None,
+        ui,
+        model,
+        orbit,
+        start: Instant::now(),
+        sent_at: Instant::now() - RESEND_EVERY,
+        message: None,
+        frames: 0,
+        snapshot_requested: false,
+        error: None,
+    };
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| AppError::Window(e.to_string()))?;
+    match app.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+impl IsoClay {
+    fn title(&self) -> String {
+        match &self.model {
+            Some(m) => format!(
+                "{}{} — IsoClay — {}",
+                m.name(),
+                if m.doc.dirty { " •" } else { "" },
+                reyvec_app::engine_title()
+            ),
+            None => format!("IsoClay — {}", reyvec_app::engine_title()),
+        }
+    }
+
+    fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), AppError> {
+        let attributes = Window::default_attributes()
+            .with_title(self.title())
+            .with_inner_size(LogicalSize::new(1600.0, 900.0))
+            .with_min_inner_size(LogicalSize::new(960.0, 600.0))
+            .with_maximized(true);
+        let window = Arc::new(
+            event_loop
+                .create_window(attributes)
+                .map_err(|e| AppError::Window(e.to_string()))?,
+        );
+        let size = window.inner_size();
+        let mut renderer = WindowRenderer::new(
+            window.clone(),
+            [size.width, size.height],
+            &RendererOptions {
+                gpu: self.config.gpu.clone(),
+                vsync: self.config.vsync,
+                hot_reload: false,
+                files: UserFiles::default(),
+            },
+        )?;
+        self.game.start(&mut renderer);
+        let msaa = renderer.msaa_default();
+        renderer.set_msaa(msaa);
+        renderer.set_scene(DemoScene::Space);
+        // Края лучами — самый дорогой проход на подставке: сглаживаем по картинке.
+        renderer.settings_mut().post_aa = true;
+        tracing::info!(
+            "IsoClay открыт: {}×{}, {}, видеокарта {}",
+            size.width,
+            size.height,
+            renderer.present_mode_name(),
+            renderer.adapter().name
+        );
+        self.egui_ctx.set_fonts(reyvec_app::for_editor::fonts());
+        self.egui_ctx.set_visuals(egui::Visuals::dark());
+        self.egui_state = Some(egui_winit::State::new(
+            self.egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            Some(winit::window::Theme::Dark),
+            Some(4096),
+        ));
+        self.renderer = Some(renderer);
+        self.window = Some(window);
+        if let Some(m) = &mut self.model {
+            m.changed = true;
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, path: PathBuf) {
+        match Model::open(&path) {
+            Ok(m) => {
+                tracing::info!(
+                    "Модель {}: правок {}, {}",
+                    path.display(),
+                    m.doc.edits().len(),
+                    m.cost.text()
+                );
+                self.orbit = self.orbit.refit(m.at.center, m.at.radius);
+                self.ui.selected = m.doc.edits().first().map(|e| e.id);
+                self.message = None;
+                self.model = Some(m);
+            }
+            Err(e) => {
+                tracing::warn!("{e}");
+                self.message = Some((true, e));
+            }
+        }
+    }
+
+    /// Открыть другую модель; у этой несохранённые правки — сначала вопрос.
+    fn switch_to(&mut self, path: PathBuf) {
+        if self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+            self.ui.ask = Some(After::Open(path));
+        } else {
+            self.open(path);
+        }
+    }
+
+    /// Записать модель. `false` — не записалось (тогда закрывать или открывать другую
+    /// нельзя: правки пропадут).
+    fn save(&mut self) -> bool {
+        let Some(m) = &mut self.model else {
+            return true;
+        };
+        match m.save() {
+            Ok(()) => {
+                tracing::info!("Записано: {}", m.path.display());
+                self.message = Some((false, format!("записано: {}", m.name())));
+                true
+            }
+            Err(e) => {
+                tracing::error!("{e}");
+                self.message = Some((true, e));
+                false
+            }
+        }
+    }
+
+    /// Документ поменялся: новая сцена подставки (не чаще [`RESEND_EVERY`]).
+    fn send_stand(&mut self) {
+        let (Some(m), Some(r)) = (self.model.as_mut(), self.renderer.as_mut()) else {
+            return;
+        };
+        if !m.changed || self.sent_at.elapsed() < RESEND_EVERY {
+            return;
+        }
+        m.changed = false;
+        m.refresh(false);
+        let text = stand::scene_text(&m.doc.shape(), m.doc.materials(), &m.at);
+        self.game.set_space_file_in(r, &text, Some(m.root()));
+        self.sent_at = Instant::now();
+    }
+
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        event_loop.exit();
+    }
+
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        self.send_stand();
+        let (Some(window), Some(state)) = (self.window.clone(), self.egui_state.as_mut()) else {
+            return;
+        };
+        let space_error = self.game.space_error();
+        let gpu_ms = self
+            .renderer
+            .as_ref()
+            .and_then(|r| r.gpu_timings())
+            .map(|t| t.total_ms as f32);
+        let info = Info {
+            gpu_ms,
+            space_error: space_error.as_deref(),
+            message: self.message.as_ref(),
+        };
+        let input = state.take_egui_input(&window);
+        let ui = &mut self.ui;
+        let model = &mut self.model;
+        let orbit = &mut self.orbit;
+        let mut actions = Vec::new();
+        let mut out = self.egui_ctx.run_ui(input, |root| {
+            actions = ui.draw(root, model.as_mut(), orbit, &info);
+        });
+        state.handle_platform_output(&window, std::mem::take(&mut out.platform_output));
+        for a in actions {
+            match a {
+                Action::Open(p) => self.switch_to(p),
+                Action::Save => {
+                    if !self.save() {
+                        break;
+                    }
+                }
+                Action::Fit => {
+                    if let Some(m) = &mut self.model {
+                        m.refresh(true);
+                        m.changed = true;
+                        self.orbit = self.orbit.refit(m.at.center, m.at.radius);
+                    }
+                }
+                Action::Then(After::Quit) => return self.close(event_loop),
+                Action::Then(After::Open(p)) => self.open(p),
+            }
+        }
+        self.send_stand();
+        window.set_title(&self.title());
+
+        let ppp = out.pixels_per_point;
+        let view_rect = self.ui.viewport.map(|r| {
+            let px = |v: f32| (v * ppp).round().max(0.0) as u32;
+            let (x, y) = (px(r.left()), px(r.top()));
+            [
+                x,
+                y,
+                px(r.right()).saturating_sub(x).max(1),
+                px(r.bottom()).saturating_sub(y).max(1),
+            ]
+        });
+        let primitives = self.egui_ctx.tessellate(out.shapes, ppp);
+        let ui_frame = UiFrame {
+            primitives,
+            textures_delta: out.textures_delta,
+            pixels_per_point: ppp,
+        };
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        renderer.set_view_rect(view_rect);
+        renderer.set_space_camera(self.orbit.camera());
+        if let Some(path) = &self.config.snapshot
+            && !self.snapshot_requested
+            && self.start.elapsed().as_secs_f64() >= self.config.snapshot_after
+        {
+            self.snapshot_requested = true;
+            if !renderer.request_snapshot() {
+                tracing::error!(
+                    "Эта видеокарта не умеет копировать картинку окна: снимка {} не будет",
+                    path.display()
+                );
+                self.error = Some(AppError::Window("снимок окна не поддерживается".into()));
+                return self.close(event_loop);
+            }
+        }
+        let size = window.inner_size();
+        let world = self.game.feed(renderer, 0.0);
+        match renderer.render([size.width, size.height], 0.0, world, Some(ui_frame)) {
+            Ok(FrameStatus::Presented) => self.frames += 1,
+            Ok(FrameStatus::Skipped) => {}
+            Err(e) => {
+                tracing::error!("Кадр не нарисован: {e}");
+                self.error = Some(e.into());
+                return self.close(event_loop);
+            }
+        }
+        if let (Some(path), Some(image)) = (self.config.snapshot.clone(), renderer.take_snapshot())
+        {
+            match reyvec_app::snapshot::save_png(&path, &image) {
+                Ok(()) => tracing::info!(
+                    "Снимок IsoClay {}×{} сохранён: {}",
+                    image.width,
+                    image.height,
+                    path.display()
+                ),
+                Err(e) => {
+                    tracing::error!("Снимок не сохранён: {e}");
+                    self.error = Some(AppError::Window(e.to_string()));
+                }
+            }
+            return self.close(event_loop);
+        }
+        if self
+            .config
+            .max_seconds
+            .is_some_and(|s| self.start.elapsed().as_secs_f64() >= s)
+        {
+            tracing::info!("Прошло {} кадров, закрываю IsoClay", self.frames);
+            self.close(event_loop);
+        }
+    }
+}
+
+impl ApplicationHandler for IsoClay {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        if let Err(e) = self.create_window(event_loop) {
+            tracing::error!("Окно IsoClay не открылось: {e}");
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if let (Some(state), Some(window)) = (self.egui_state.as_mut(), &self.window) {
+            let _ = state.on_window_event(window, &event);
+        }
+        match event {
+            WindowEvent::CloseRequested => {
+                if self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+                    self.ui.ask = Some(After::Quit);
+                } else {
+                    self.close(event_loop);
+                }
+            }
+            WindowEvent::RedrawRequested => self.redraw(event_loop),
+            WindowEvent::Resized(_) => {
+                if let Some(r) = &mut self.renderer {
+                    r.resize();
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                if crate::model::is_model(&path) {
+                    self.switch_to(path);
+                } else {
+                    self.message = Some((true, format!("не модель: {}", path.display())));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+}

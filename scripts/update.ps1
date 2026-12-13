@@ -117,6 +117,21 @@ if (-not $editorBuilt) {
     Write-Warn "Редактор не собрался (код $editorCode). Песочница обновлена, а в dist остаётся прошлый редактор, если он там был. Пришли этот текст разработчику."
 }
 
+# Редактор моделей IsoClay (decisions/0027) — так же отдельно: его ошибка не мешает остальному.
+Write-Step "Собираю IsoClay (редактор моделей)"
+$saved = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & cargo build --release -p isoclay
+    $isoclayCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $saved
+}
+$isoclayBuilt = ($isoclayCode -eq 0)
+if (-not $isoclayBuilt) {
+    Write-Warn "IsoClay не собрался (код $isoclayCode). Песочница обновлена, а в dist остаётся прошлый IsoClay, если он там был. Пришли этот текст разработчику."
+}
+
 Write-Step "Копирую программу в папку dist"
 $dist = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
@@ -125,6 +140,9 @@ Copy-Item -Force (Join-Path $Root "target\release\reyvec-sandbox.exe") (Join-Pat
 Copy-Item -Force (Join-Path $Root "target\release\reyvec-igra.exe") (Join-Path $dist "reyvec-igra.exe")
 if ($editorBuilt) {
     Copy-Item -Force (Join-Path $Root "target\release\reyvec-editor.exe") (Join-Path $dist "reyvec-editor.exe")
+}
+if ($isoclayBuilt) {
+    Copy-Item -Force (Join-Path $Root "target\release\isoclay.exe") (Join-Path $dist "isoclay.exe")
 }
 # Полка движка (engine:/...): шрифты, пустая сцена, заготовки. Программа ищет её рядом с собой.
 # Старая копия убирается целиком, чтобы в dist не оставались файлы, которых в полке уже нет.
@@ -149,6 +167,11 @@ if ($editorBuilt) {
     Write-Ok "Готово: dist\reyvec-sandbox.exe"
     Write-Warn "Редактор в этот раз не обновлён (см. выше)."
 }
+if ($isoclayBuilt) {
+    Write-Ok "IsoClay: dist\isoclay.exe (запуск — isoclay.bat)"
+} else {
+    Write-Warn "IsoClay в этот раз не обновлён (см. выше)."
+}
 
-Write-Host "`nОбновление завершено. Запусти run.bat, чтобы открыть песочницу, или editor.bat, чтобы открыть редактор." -ForegroundColor Green
+Write-Host "`nОбновление завершено. Запусти run.bat, чтобы открыть песочницу, editor.bat — редактор, isoclay.bat — редактор моделей." -ForegroundColor Green
 exit 0

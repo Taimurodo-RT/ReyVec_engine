@@ -1,0 +1,700 @@
+//! Панели IsoClay: полоса команд сверху, слои слева, правка справа, цена внизу. Середина
+//! пустая: там движок рисует подставку, а мышь крутит камеру.
+
+use std::path::PathBuf;
+
+use egui::{Color32, Frame, Key, KeyboardShortcut, Margin, Modifiers, PointerButton, Sense};
+use reyvec_sdf::shape_model::ModelStyle;
+use reyvec_sdf::{Edit, EditOp, Shape3};
+use reyvec_shape_doc::{Command, kind_name};
+
+use crate::model::Model;
+use crate::view::Orbit;
+
+const PANEL: Color32 = Color32::from_rgb(30, 31, 34);
+const DIM: Color32 = Color32::from_rgb(130, 132, 138);
+const BAD: Color32 = Color32::from_rgb(235, 110, 100);
+const ROW_HEIGHT: f32 = 22.0;
+
+/// Что просит интерфейс у программы.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    Open(PathBuf),
+    Save,
+    /// Вписать модель в окно (новое место на подставке и камера).
+    Fit,
+    /// Сделать без вопроса (после ответа о несохранённом).
+    Then(After),
+}
+
+/// Что сделать после вопроса «Сохранить?».
+#[derive(Clone, Debug, PartialEq)]
+pub enum After {
+    Quit,
+    Open(PathBuf),
+}
+
+/// Что интерфейс знает о кадре.
+pub struct Info<'a> {
+    pub gpu_ms: Option<f32>,
+    pub space_error: Option<&'a str>,
+    pub message: Option<&'a (bool, String)>,
+}
+
+#[derive(Default)]
+pub struct Ui {
+    pub selected: Option<u32>,
+    /// Окно «Открыть»: список моделей.
+    pub open_list: Option<Vec<(PathBuf, String)>>,
+    /// Где искать модели для «Открыть».
+    pub roots: Vec<PathBuf>,
+    /// Спросить, сохранить ли, а потом сделать это.
+    pub ask: Option<After>,
+    /// Текст имени правки, пока его печатают.
+    name_edit: Option<(u32, String)>,
+    /// Прямоугольник окна просмотра (точки интерфейса).
+    pub viewport: Option<egui::Rect>,
+}
+
+/// Знак операции в списке слоёв.
+fn op_sign(op: EditOp) -> &'static str {
+    match op {
+        EditOp::Add => "+",
+        EditOp::Cut => "−",
+        EditOp::Keep => "∩",
+    }
+}
+
+fn op_name(op: EditOp) -> &'static str {
+    match op {
+        EditOp::Add => "Добавить",
+        EditOp::Cut => "Вырезать",
+        EditOp::Keep => "Оставить общее",
+    }
+}
+
+/// Положение формы правки (её верхний `Move`, можно под `Paint`).
+pub fn position(shape: &Shape3) -> Option<[f32; 3]> {
+    match shape {
+        Shape3::Move { at, .. } => Some(*at),
+        Shape3::Paint { shape, .. } => position(shape),
+        _ => None,
+    }
+}
+
+/// Форма, поставленная в `at`: у верхнего `Move` меняется место, без него — новый.
+pub fn with_position(shape: &Shape3, at: [f32; 3]) -> Shape3 {
+    match shape {
+        Shape3::Move {
+            turn, scale, shape, ..
+        } => Shape3::Move {
+            at,
+            turn: *turn,
+            scale: *scale,
+            shape: shape.clone(),
+        },
+        Shape3::Paint { material, shape } => Shape3::Paint {
+            material: *material,
+            shape: Box::new(with_position(shape, at)),
+        },
+        other => other.clone().placed(at, [0.0; 3]),
+    }
+}
+
+/// Заготовки новых правок размером `r`.
+fn new_shapes(r: f32) -> [(&'static str, Shape3); 6] {
+    [
+        ("Шар", Shape3::Sphere { radius: r }),
+        (
+            "Коробка",
+            Shape3::Box {
+                size: [r * 2.0; 3],
+                round: 0.0,
+            },
+        ),
+        (
+            "Капсула",
+            Shape3::Capsule {
+                height: r * 2.0,
+                radius: r * 0.5,
+            },
+        ),
+        (
+            "Цилиндр",
+            Shape3::Cylinder {
+                height: r * 2.0,
+                radius: r,
+                round: 0.0,
+            },
+        ),
+        (
+            "Тор",
+            Shape3::Torus {
+                radius: r,
+                thickness: r * 0.3,
+            },
+        ),
+        (
+            "Конус",
+            Shape3::Cone {
+                height: r * 2.0,
+                bottom: r,
+                top: 0.0,
+                round: 0.0,
+            },
+        ),
+    ]
+}
+
+impl Ui {
+    /// Весь интерфейс кадра. Камера крутится здесь же, мышью в окне просмотра.
+    pub fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: Option<&mut Model>,
+        orbit: &mut Orbit,
+        info: &Info,
+    ) -> Vec<Action> {
+        let mut out = Vec::new();
+        let mut model = model;
+        self.shortcuts(ui.ctx(), model.as_deref_mut(), &mut out);
+        egui::Panel::top("isoclay-bar")
+            .frame(
+                Frame::NONE
+                    .fill(PANEL)
+                    .inner_margin(Margin::symmetric(8, 6)),
+            )
+            .show(ui, |ui| self.bar(ui, model.as_deref_mut(), &mut out));
+        egui::Panel::bottom("isoclay-status")
+            .frame(
+                Frame::NONE
+                    .fill(PANEL)
+                    .inner_margin(Margin::symmetric(8, 4)),
+            )
+            .show(ui, |ui| status(ui, model.as_deref(), info));
+        if let Some(m) = model.as_deref_mut() {
+            egui::Panel::left("isoclay-layers")
+                .default_size(260.0)
+                .resizable(true)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(Margin::same(8)))
+                .show(ui, |ui| self.layers(ui, m));
+            egui::Panel::right("isoclay-edit")
+                .default_size(280.0)
+                .resizable(true)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(Margin::same(8)))
+                .show(ui, |ui| self.edit_panel(ui, m));
+        }
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+            self.viewport = Some(rect);
+            if model.is_none() {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Откройте модель: «Открыть» вверху или перетащите файл .rshape в окно",
+                    egui::FontId::proportional(18.0),
+                    DIM,
+                );
+            }
+            let d = resp.drag_delta();
+            if resp.dragged_by(PointerButton::Primary) {
+                orbit.orbit(d.x, d.y);
+            } else if resp.dragged_by(PointerButton::Secondary)
+                || resp.dragged_by(PointerButton::Middle)
+            {
+                orbit.pan(d.x, d.y);
+            }
+            if resp.hovered() {
+                let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+                if wheel != 0.0 {
+                    orbit.zoom(wheel / 50.0);
+                }
+            }
+        });
+        self.open_window(ui.ctx(), &mut out);
+        self.close_window(ui.ctx(), model.as_deref(), &mut out);
+        out
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context, model: Option<&mut Model>, out: &mut Vec<Action>) {
+        let typing = ctx.egui_wants_keyboard_input();
+        let key = |m: Modifiers, k: Key| {
+            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
+        };
+        if key(Modifiers::COMMAND, Key::O) {
+            self.show_open();
+        }
+        let Some(m) = model else {
+            return;
+        };
+        if key(Modifiers::COMMAND, Key::S) {
+            out.push(Action::Save);
+        }
+        if typing {
+            return;
+        }
+        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y) {
+            m.redo();
+        } else if key(Modifiers::COMMAND, Key::Z) {
+            m.undo();
+        }
+        if key(Modifiers::NONE, Key::F) {
+            out.push(Action::Fit);
+        }
+        if let Some(id) = self.selected {
+            if key(Modifiers::NONE, Key::Delete) {
+                self.remove(m, id);
+            }
+            if key(Modifiers::NONE, Key::H)
+                && let Some(i) = m.doc.index_of(id)
+            {
+                let hidden = !m.doc.edits()[i].hidden;
+                m.apply(Command::SetHidden { id, hidden }).ok();
+            }
+        }
+    }
+
+    pub fn show_open(&mut self) {
+        self.open_list = Some(crate::model::list_models(&self.roots));
+    }
+
+    fn bar(&mut self, ui: &mut egui::Ui, model: Option<&mut Model>, out: &mut Vec<Action>) {
+        ui.horizontal(|ui| {
+            if ui.button("Открыть…").on_hover_text("Ctrl+O").clicked() {
+                self.show_open();
+            }
+            let Some(m) = model else {
+                return;
+            };
+            if ui
+                .add_enabled(m.doc.dirty, egui::Button::new("Сохранить"))
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
+                out.push(Action::Save);
+            }
+            ui.separator();
+            if ui
+                .add_enabled(m.doc.can_undo(), egui::Button::new("Отменить"))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                m.undo();
+            }
+            if ui
+                .add_enabled(m.doc.can_redo(), egui::Button::new("Повторить"))
+                .on_hover_text("Ctrl+Y")
+                .clicked()
+            {
+                m.redo();
+            }
+            ui.separator();
+            let style = m.doc.state().style;
+            let mut pick = style;
+            egui::ComboBox::from_id_salt("isoclay-style")
+                .selected_text(style_name(style))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut pick,
+                        ModelStyle::Smooth,
+                        style_name(ModelStyle::Smooth),
+                    );
+                    ui.selectable_value(
+                        &mut pick,
+                        ModelStyle::Faceted,
+                        style_name(ModelStyle::Faceted),
+                    );
+                })
+                .response
+                .on_hover_text("Стиль модели: от него шов новой правки");
+            if pick != style {
+                m.apply(Command::SetStyle(pick)).ok();
+            }
+            if ui
+                .button("Вписать")
+                .on_hover_text("F: модель в середину окна")
+                .clicked()
+            {
+                out.push(Action::Fit);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let dirty = if m.doc.dirty { " •" } else { "" };
+                ui.label(format!("{}{dirty}", m.name()))
+                    .on_hover_text(m.path.display().to_string());
+            });
+        });
+    }
+
+    fn layers(&mut self, ui: &mut egui::Ui, m: &mut Model) {
+        ui.horizontal(|ui| {
+            ui.strong(format!("Слои ({})", m.doc.edits().len()));
+            ui.menu_button("+ Правка", |ui| {
+                let r = (m.at.radius * 0.25).max(0.02);
+                for (name, shape) in new_shapes(r) {
+                    if ui.button(name).clicked() {
+                        self.insert(m, shape);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.label(
+            egui::RichText::new("по порядку: верхняя правка первая")
+                .color(DIM)
+                .small(),
+        );
+        ui.separator();
+        let count = m.doc.edits().len();
+        let mut select = None;
+        let mut hide = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW_HEIGHT, count, |ui, rows| {
+                for i in rows {
+                    let e = &m.doc.edits()[i];
+                    ui.horizontal(|ui| {
+                        let mut visible = !e.hidden;
+                        if ui
+                            .checkbox(&mut visible, "")
+                            .on_hover_text("Видно (H)")
+                            .changed()
+                        {
+                            hide = Some((e.id, !visible));
+                        }
+                        let text = format!("{}  {}", op_sign(e.op), layer_name(e));
+                        let text = if e.hidden {
+                            egui::RichText::new(text).color(DIM)
+                        } else {
+                            egui::RichText::new(text)
+                        };
+                        // Строка во всю ширину, текст слева (пустое место растёт справа).
+                        let row = ui.add(
+                            egui::Button::selectable(
+                                self.selected == Some(e.id),
+                                (text, egui::Atom::grow()),
+                            )
+                            .min_size(egui::vec2(ui.available_width(), 0.0)),
+                        );
+                        if row.clicked() {
+                            select = Some(e.id);
+                        }
+                    });
+                }
+            });
+        if let Some(id) = select {
+            self.selected = Some(id);
+            self.name_edit = None;
+        }
+        if let Some((id, hidden)) = hide {
+            m.apply(Command::SetHidden { id, hidden }).ok();
+        }
+    }
+
+    fn insert(&mut self, m: &mut Model, shape: Shape3) {
+        let at = m.at.center - m.at.shift;
+        let smooth = match m.doc.state().style {
+            ModelStyle::Smooth => (m.at.radius * 0.05).max(0.005),
+            ModelStyle::Faceted => 0.0,
+        };
+        let mut edit = Edit::with(EditOp::Add, smooth, shape.placed(at.to_array(), [0.0; 3]));
+        edit.name = kind_name(&edit.shape).to_string();
+        let place = self
+            .selected
+            .and_then(|id| m.doc.index_of(id))
+            .map_or(m.doc.edits().len(), |i| i + 1);
+        if let Ok(id) = m.apply(Command::Insert { at: place, edit }) {
+            self.selected = Some(id);
+            self.name_edit = None;
+        }
+    }
+
+    fn remove(&mut self, m: &mut Model, id: u32) {
+        let i = m.doc.index_of(id);
+        if m.apply(Command::Remove { id }).is_ok() {
+            // Выбор переходит на соседа.
+            let edits = m.doc.edits();
+            self.selected = i
+                .and_then(|i| edits.get(i).or_else(|| edits.last()))
+                .map(|e| e.id);
+            self.name_edit = None;
+        }
+    }
+
+    fn edit_panel(&mut self, ui: &mut egui::Ui, m: &mut Model) {
+        ui.strong("Правка");
+        ui.separator();
+        let Some(id) = self.selected.filter(|&id| m.doc.index_of(id).is_some()) else {
+            ui.label(egui::RichText::new("Выберите слой слева").color(DIM));
+            return;
+        };
+        let i = m.doc.index_of(id).unwrap_or(0);
+        let e = m.doc.edits()[i].clone();
+
+        ui.label("Имя");
+        let (_, text) = self.name_edit.get_or_insert_with(|| (id, e.name.clone()));
+        let resp = ui.text_edit_singleline(text);
+        if resp.lost_focus() && *text != e.name {
+            let name = text.clone();
+            m.apply(Command::Rename { id, name }).ok();
+        }
+        if !resp.has_focus()
+            && self.name_edit.as_ref().is_some_and(|(_, t)| *t != e.name)
+            && !resp.lost_focus()
+        {
+            self.name_edit = Some((id, e.name.clone()));
+        }
+        ui.label(
+            egui::RichText::new(format!("Форма: {} · №{}", kind_name(&e.shape), e.id))
+                .color(DIM)
+                .small(),
+        );
+        ui.add_space(6.0);
+
+        ui.label("Действие");
+        let mut op = e.op;
+        for o in [EditOp::Add, EditOp::Cut, EditOp::Keep] {
+            ui.radio_value(&mut op, o, op_name(o));
+        }
+        if op != e.op {
+            m.apply(Command::SetOp { id, op }).ok();
+        }
+        ui.add_space(6.0);
+
+        ui.label("Шов");
+        let mut smooth = e.smooth;
+        let max = (m.at.radius * 0.5).max(0.05);
+        let resp = ui.add(egui::Slider::new(&mut smooth, 0.0..=max).max_decimals(3));
+        drag_group(
+            m,
+            &resp,
+            Command::SetSmooth { id, smooth },
+            smooth != e.smooth,
+        );
+        ui.add_space(6.0);
+
+        ui.label("Место");
+        let mut at = position(&e.shape).unwrap_or([0.0; 3]);
+        let before = at;
+        let speed = (m.at.radius * 0.005).max(0.001);
+        let mut drag = None;
+        ui.horizontal(|ui| {
+            for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+                ui.label(*axis);
+                let r = ui.add(
+                    egui::DragValue::new(&mut at[k])
+                        .speed(speed)
+                        .max_decimals(3),
+                );
+                if r.drag_started() || r.drag_stopped() || r.changed() {
+                    drag = Some(r);
+                }
+            }
+        });
+        if let Some(r) = drag {
+            let changed = at != before;
+            let cmd = Command::SetShape {
+                id,
+                shape: with_position(&e.shape, at),
+            };
+            drag_group(m, &r, cmd, changed);
+        }
+        ui.add_space(10.0);
+
+        ui.horizontal_wrapped(|ui| {
+            let n = m.doc.edits().len();
+            if ui.add_enabled(i > 0, egui::Button::new("Выше")).clicked() {
+                m.apply(Command::Move { id, to: i - 1 }).ok();
+            }
+            if ui
+                .add_enabled(i + 1 < n, egui::Button::new("Ниже"))
+                .clicked()
+            {
+                m.apply(Command::Move { id, to: i + 1 }).ok();
+            }
+            if ui.button("Копия").clicked() {
+                let mut copy = e.clone();
+                copy.name = format!("{} (копия)", e.name);
+                if let Ok(new) = m.apply(Command::Insert {
+                    at: i + 1,
+                    edit: copy,
+                }) {
+                    self.selected = Some(new);
+                    self.name_edit = None;
+                }
+            }
+            if ui.button("Удалить").on_hover_text("Delete").clicked() {
+                self.remove(m, id);
+            }
+        });
+    }
+
+    fn open_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
+        let Some(list) = &self.open_list else {
+            return;
+        };
+        let mut open = true;
+        let mut pick = None;
+        egui::Window::new("Открыть модель")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([420.0, 520.0])
+            .show(ctx, |ui| {
+                if list.is_empty() {
+                    ui.label("Моделей не нашлось. Перетащите файл .rshape в окно.");
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (path, name) in list {
+                        if ui.selectable_label(false, name).clicked() {
+                            pick = Some(path.clone());
+                        }
+                    }
+                });
+            });
+        if let Some(p) = pick {
+            out.push(Action::Open(p));
+            open = false;
+        }
+        if !open {
+            self.open_list = None;
+        }
+    }
+
+    fn close_window(&mut self, ctx: &egui::Context, model: Option<&Model>, out: &mut Vec<Action>) {
+        let Some(after) = self.ask.clone() else {
+            return;
+        };
+        let name = model.map(Model::name).unwrap_or_default();
+        egui::Modal::new(egui::Id::unique("isoclay-ask")).show(ctx, |ui| {
+            ui.label(format!("В «{name}» есть несохранённые правки. Сохранить?"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Сохранить").clicked() {
+                    out.push(Action::Save);
+                    out.push(Action::Then(after.clone()));
+                    self.ask = None;
+                }
+                if ui.button("Не сохранять").clicked() {
+                    out.push(Action::Then(after.clone()));
+                    self.ask = None;
+                }
+                if ui.button("Отмена").clicked() {
+                    self.ask = None;
+                }
+            });
+        });
+    }
+}
+
+/// Правка ползунком или числом: перетаскивание — одна отмена.
+fn drag_group(m: &mut Model, resp: &egui::Response, cmd: Command, changed: bool) {
+    if resp.drag_started() {
+        m.doc.begin_group();
+    }
+    if changed {
+        m.apply(cmd).ok();
+    }
+    if resp.drag_stopped() {
+        m.doc.end_group();
+    }
+}
+
+fn layer_name(e: &Edit) -> String {
+    if e.name.is_empty() {
+        kind_name(&e.shape).to_string()
+    } else {
+        e.name.clone()
+    }
+}
+
+fn style_name(s: ModelStyle) -> &'static str {
+    match s {
+        ModelStyle::Smooth => "Гладкая",
+        ModelStyle::Faceted => "Гранёная",
+    }
+}
+
+fn status(ui: &mut egui::Ui, model: Option<&Model>, info: &Info) {
+    ui.horizontal(|ui| {
+        if let Some(m) = model {
+            ui.label(format!("Правок {}", m.doc.edits().len()));
+            ui.separator();
+            let color = if m.cost.error.is_some() { BAD } else { DIM };
+            ui.label(egui::RichText::new(m.cost.text()).color(color));
+        }
+        if let Some(e) = info.space_error {
+            ui.separator();
+            ui.label(egui::RichText::new(format!("сцена: {e}")).color(BAD));
+        }
+        if let Some((bad, text)) = info.message {
+            ui.separator();
+            ui.label(egui::RichText::new(text).color(if *bad { BAD } else { DIM }));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(ms) = info.gpu_ms {
+                ui.label(egui::RichText::new(format!("кадр {ms:.2} мс")).color(DIM));
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn position_reads_and_moves_through_paint() {
+        let s = Shape3::Paint {
+            material: 2,
+            shape: Box::new(
+                Shape3::Sphere { radius: 0.1 }.placed([1.0, 2.0, 3.0], [0.0, 45.0, 0.0]),
+            ),
+        };
+        assert_eq!(position(&s), Some([1.0, 2.0, 3.0]));
+        let moved = with_position(&s, [0.0, 1.0, 0.0]);
+        assert_eq!(position(&moved), Some([0.0, 1.0, 0.0]));
+        let Shape3::Paint { shape, .. } = &moved else {
+            panic!("цвет потерялся");
+        };
+        let Shape3::Move { turn, .. } = shape.as_ref() else {
+            panic!("поворот потерялся");
+        };
+        assert_eq!(*turn, [0.0, 45.0, 0.0]);
+        let bare = with_position(&Shape3::Sphere { radius: 0.1 }, [1.0, 0.0, 0.0]);
+        assert_eq!(position(&bare), Some([1.0, 0.0, 0.0]));
+    }
+
+    /// Интерфейс рисуется без модели и с моделью, кадр за кадром (egui без окна).
+    #[test]
+    fn panels_draw_with_and_without_model() {
+        let ctx = egui::Context::default();
+        let mut state = Ui::default();
+        let mut orbit = Orbit::fit(glam::Vec3::ZERO, 1.0);
+        let info = Info {
+            gpu_ms: Some(1.5),
+            space_error: None,
+            message: None,
+        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/models/кузница/наковальня.rshape");
+        let mut model = Model::open(&path).unwrap();
+        state.selected = Some(model.doc.edits()[0].id);
+        for with in [false, true, true] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let m = with.then_some(&mut model);
+                let actions = state.draw(ui, m, &mut orbit, &info);
+                assert!(actions.is_empty());
+            });
+            out.textures_delta.clear();
+        }
+        let view = state.viewport.expect("окно просмотра есть");
+        assert!(view.width() > 400.0 && view.height() > 400.0);
+        assert!(!model.doc.dirty);
+    }
+}

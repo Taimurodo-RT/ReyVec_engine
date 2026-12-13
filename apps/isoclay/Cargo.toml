@@ -1,0 +1,33 @@
+[package]
+name = "isoclay"
+description = "IsoClay: редактор SDF-моделей для ReyVec — модель стопкой правок на подставке (docs/roadmap/isoclay.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "isoclay"
+path = "src/main.rs"
+
+[dependencies]
+egui.workspace = true
+egui-winit.workspace = true
+glam.workspace = true
+ron.workspace = true
+tracing.workspace = true
+winit.workspace = true
+reyvec-app.workspace = true
+reyvec-gpu.workspace = true
+reyvec-sdf.workspace = true
+# Документ модели: стопка правок, команды, отмена, запись файла (С.1б).
+reyvec-shape-doc.workspace = true
+
+[dev-dependencies]
+# Сцена подставки читается так же, как её прочтёт движок.
+reyvec-space.workspace = true
+
+[lints]
+workspace = true
