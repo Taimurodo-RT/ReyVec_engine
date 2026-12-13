@@ -10,6 +10,7 @@ use reyvec_sdf::{Edit, EditOp, Shape3};
 use reyvec_shape_doc::{Command, kind_name, pick};
 
 use crate::fields;
+use crate::grab::{self, Grab, Kind};
 use crate::model::Model;
 use crate::view::Orbit;
 
@@ -65,6 +66,8 @@ pub struct Ui {
     /// Шов меняют колесом с Shift: когда колесо крутили в последний раз (все щелчки
     /// колеса подряд — одна отмена).
     wheel_group: Option<std::time::Instant>,
+    /// Слой ведут мышью (G / R / S).
+    pub grab: Option<Grab>,
 }
 
 /// Знак операции в списке слоёв.
@@ -245,6 +248,10 @@ impl Ui {
                     DIM,
                 );
             }
+            if let (Some(m), true) = (model.as_deref_mut(), self.grab.is_some()) {
+                self.lead_grab(ui, m, orbit, rect, &resp);
+                return;
+            }
             if resp.clicked()
                 && let (Some(m), Some(pos)) = (model.as_deref_mut(), resp.interact_pointer_pos())
             {
@@ -307,8 +314,29 @@ impl Ui {
         if key(Modifiers::NONE, Key::F) {
             out.push(Action::Fit);
         }
+        if self.grab.is_some() {
+            if key(Modifiers::NONE, Key::Escape) {
+                self.cancel_grab(m);
+            } else if key(Modifiers::NONE, Key::Enter) {
+                self.finish_grab(m);
+            }
+            return;
+        }
         if key(Modifiers::NONE, Key::Escape) {
             self.tool = None;
+        }
+        if let Some(i) = self.selected.and_then(|id| m.doc.index_of(id)) {
+            for (k, kind) in [
+                (Key::G, Kind::Move),
+                (Key::R, Kind::Turn),
+                (Key::S, Kind::Scale),
+            ] {
+                if key(Modifiers::NONE, k) {
+                    let e = &m.doc.edits()[i];
+                    self.grab = Some(Grab::new(kind, e.id, e.shape.clone()));
+                    m.doc.begin_group();
+                }
+            }
         }
         if let Some(id) = self.selected {
             if key(Modifiers::NONE, Key::Delete) {
@@ -480,6 +508,67 @@ impl Ui {
         }
         if let Some((id, hidden)) = hide {
             m.apply(Command::SetHidden { id, hidden }).ok();
+        }
+    }
+
+    /// Ведение слоя мышью: каждый кадр форма из начальной и пройденного мышью.
+    fn lead_grab(
+        &mut self,
+        ui: &egui::Ui,
+        m: &mut Model,
+        orbit: &Orbit,
+        rect: egui::Rect,
+        resp: &egui::Response,
+    ) {
+        let Some(g) = self.grab.as_mut() else {
+            return;
+        };
+        if m.doc.index_of(g.id).is_none() {
+            self.grab = None;
+            m.doc.end_group();
+            return;
+        }
+        let d = ui.input(|i| i.pointer.delta());
+        ui.painter().text(
+            rect.left_top() + egui::vec2(12.0, 12.0),
+            egui::Align2::LEFT_TOP,
+            format!(
+                "{}: двигайте мышь, щелчок — готово, Esc — отмена",
+                g.kind.label()
+            ),
+            egui::FontId::proportional(16.0),
+            Color32::WHITE,
+        );
+        if d != egui::Vec2::ZERO {
+            g.moved += glam::Vec2::new(d.x, d.y);
+            let camera = orbit.camera();
+            let at = glam::Vec3::from(position(&g.start).unwrap_or([0.0; 3])) + m.at.shift;
+            let shape = g.shape(&camera, grab::per_point(&camera, at, rect.height()));
+            let id = g.id;
+            m.apply(Command::SetShape { id, shape }).ok();
+        }
+        if resp.clicked_by(PointerButton::Secondary) {
+            self.cancel_grab(m);
+        } else if resp.clicked() {
+            self.finish_grab(m);
+        }
+    }
+
+    fn finish_grab(&mut self, m: &mut Model) {
+        if self.grab.take().is_some() {
+            m.doc.end_group();
+        }
+    }
+
+    /// Отмена ведения: слой как был, в отмене ничего не остаётся.
+    fn cancel_grab(&mut self, m: &mut Model) {
+        if let Some(g) = self.grab.take() {
+            m.apply(Command::SetShape {
+                id: g.id,
+                shape: g.start,
+            })
+            .ok();
+            m.doc.end_group();
         }
     }
 
@@ -1041,5 +1130,37 @@ mod tests {
         assert!(m.doc.undo());
         assert_eq!(m.doc.edits()[1].smooth, before);
         assert!(!m.doc.can_undo(), "пять щелчков колеса — одна отмена");
+    }
+
+    #[test]
+    fn grab_is_one_undo_and_cancel_leaves_nothing() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/models/кузница/ведро.rshape");
+        let mut m = Model::open(&path).unwrap();
+        let start = m.doc.state().clone();
+        let mut state = Ui::default();
+        let e = m.doc.edits()[0].clone();
+        let camera = Orbit::fit(m.at.center, m.at.radius).camera();
+        for finish in [false, true] {
+            state.grab = Some(Grab::new(Kind::Move, e.id, e.shape.clone()));
+            m.doc.begin_group();
+            for k in 1..=10 {
+                let g = state.grab.as_mut().unwrap();
+                g.moved = glam::Vec2::new(k as f32 * 5.0, 0.0);
+                let shape = g.shape(&camera, 0.01);
+                m.apply(Command::SetShape { id: e.id, shape }).unwrap();
+            }
+            if finish {
+                state.finish_grab(&mut m);
+                assert_ne!(m.doc.state(), &start);
+                assert!(m.doc.undo());
+                assert_eq!(m.doc.state(), &start);
+            } else {
+                state.cancel_grab(&mut m);
+                assert_eq!(m.doc.state(), &start);
+                assert!(!m.doc.can_undo(), "отменённое ведение не оставляет отмены");
+            }
+            assert!(state.grab.is_none());
+        }
     }
 }
