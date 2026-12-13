@@ -3489,3 +3489,240 @@ fn demo_levels_can_be_walked_through() {
         assert!(goals >= 10, "{name}: целей {goals}");
     }
 }
+
+/// Дм.8в: бот проходит каждый уровень демо от места героя до финишного выхода (через
+/// ключ, если он есть) по-настоящему: мир шагает, бот жмёт клавиши героя. Путь — тот же
+/// поиск по полкам, что у врагов (`nav::Walker`), по твёрдому из снимка этого шага
+/// (ездящие платформы — где они сейчас, закрытая решётка — стена); пути нет — бот ждёт
+/// (платформа подъедет). Ямы с колючками для него — пропасть. Бот бессмертен (шипы его
+/// не сбивают), врагов и разговоров в его прогоне нет. Печатает время каждого уровня.
+#[test]
+fn demo_bot_walks_every_level() {
+    use reyvec_game::Action::{Jump, Left, Right, Up};
+    use reyvec_game::nav::{Agent, NavMap, Walker};
+    use reyvec_game::{Collider, InputFrame};
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let dir = root.join("scenes");
+    let mut total = 0.0;
+    for name in [
+        "les-1.rscene",
+        "les-2.rscene",
+        "masterskaya-1.rscene",
+        "masterskaya-2.rscene",
+    ] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+        let hero_desc = file.nodes.iter().find(|n| n.name == "герой").unwrap();
+        let agent = Agent::of(&hero_desc.player.as_ref().unwrap().tuning());
+        // Колючки на дне ям: верх их дна для бота — пропасть.
+        let spikes: Vec<(f64, f64, f64)> = file
+            .nodes
+            .iter()
+            .filter(|n| n.door.is_none() && n.props.contains_key("damage"))
+            .filter_map(|n| {
+                let xs: Vec<(f64, f64)> = n
+                    .shapes
+                    .iter()
+                    .flat_map(|s| match s {
+                        ShapeDesc::Polygon { points, at, .. } => {
+                            points.iter().map(|p| (p.0 + at.0, p.1 + at.1)).collect()
+                        }
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                let x0 = xs.iter().map(|p| p.0).reduce(f64::min)? + n.at.0;
+                let x1 = xs.iter().map(|p| p.0).reduce(f64::max)? + n.at.0;
+                let y = xs.iter().map(|p| p.1).reduce(f64::min)? + n.at.1;
+                Some((x0, x1, y))
+            })
+            .collect();
+        let pit_bottom = |c: &Collider| {
+            spikes.iter().any(|&(x0, x1, y)| {
+                (c.aabb.max[1] - y).abs() < 0.03 && c.aabb.min[0] < x1 && c.aabb.max[0] > x0
+            })
+        };
+        // Цели по порядку: ключ, потом финишный выход.
+        let mut goals: Vec<(String, [f64; 2])> = Vec::new();
+        for n in file.nodes.iter().filter(|n| n.key) {
+            goals.push((n.name.clone(), [n.at.0, n.at.1]));
+        }
+        let exit = file
+            .nodes
+            .iter()
+            .find(|n| n.exit.as_ref().is_some_and(|e| e.finish))
+            .unwrap();
+        goals.push((exit.name.clone(), [exit.at.0, exit.at.1 - 0.29]));
+
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        let hero = w.find("герой").unwrap();
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .god = true;
+        // Разговоры держат героя, а листать их — дело окна: зоны разговоров убраны. Враги
+        // тоже: живой враг загораживает дорогу, бот не дерётся.
+        for n in file.nodes.iter().filter(|n| {
+            n.dummy.is_some()
+                || n.wires
+                    .iter()
+                    .any(|wire| wire.action == crate::WireAction::Talk)
+        }) {
+            let e = w.find(&n.name).unwrap();
+            w.world_mut().despawn(e);
+        }
+        let mut t = steps(&mut w, 0, 30);
+        let start = t;
+        let mut walker = Walker::default();
+        let mut waiter = Walker::default();
+        #[derive(Clone, Copy)]
+        enum Mode {
+            Goal,
+            Wait,
+            Escape,
+        }
+        let mut mode = Mode::Goal;
+        let mut jumping = false;
+        let mut goal = 0;
+        let mut prev: Vec<Collider> = Vec::new();
+        let mut moved: Vec<bool> = Vec::new();
+        let limit = 60 * 240;
+        while goal < goals.len() {
+            assert!(
+                t - start < limit,
+                "{name}: бот не дошёл до «{}» за {} с; герой у {:?}",
+                goals[goal].0,
+                limit / 60,
+                w.snapshot()
+                    .player
+                    .map(|p| (p.at, p.vel, p.on_ground, p.hanging, p.anim))
+            );
+            let snap = w.snapshot();
+            let p = snap.player.unwrap();
+            let pos = [f64::from(p.at[0]), f64::from(p.at[1])];
+            let target = goals[goal].1;
+            let done = if goal + 1 == goals.len() {
+                p.on_ground && (pos[0] - target[0]).abs() < 0.12
+            } else {
+                // Ключ подобран — его больше нет на месте (спрятан).
+                let e = w.find(&goals[goal].0).unwrap();
+                w.world_mut().get::<crate::world::Hidden>(e).is_some()
+            };
+            if done {
+                goal += 1;
+                walker = Walker::default();
+                continue;
+            }
+            let solids: Vec<Collider> = snap
+                .solids
+                .iter()
+                .filter(|c| !pit_bottom(c))
+                .copied()
+                .collect();
+            let map = NavMap::build(&solids, &agent);
+            // Что уже ездило (плот, лифт). Рушащаяся доска тоже подвижна, но стоит на
+            // месте, пока цела, — она не довезёт.
+            if prev.len() == snap.solids.len() {
+                for (i, (c, was)) in snap.solids.iter().zip(&prev).enumerate() {
+                    if snap.solids_dynamic[i] && c.aabb != was.aabb {
+                        moved[i] = true;
+                    }
+                }
+            } else {
+                moved = vec![false; snap.solids.len()];
+            }
+            prev.clone_from(&snap.solids);
+            // В воздухе ведёт тот, кто прыгнул: ходок к цели, к промежуточной полке или
+            // прыжок из ямы.
+            let mut steer = match (p.on_ground, mode) {
+                (false, Mode::Wait) => waiter.steer(&map, &agent, pos, false, target),
+                (false, Mode::Escape) => reyvec_game::nav::Steer {
+                    move_x: (target[0] - pos[0]).signum(),
+                    jump: false,
+                },
+                _ => walker.steer(&map, &agent, pos, p.on_ground, target),
+            };
+            if p.on_ground {
+                mode = Mode::Goal;
+            }
+            if walker.going == reyvec_game::nav::Going::NoPath && p.on_ground {
+                // Пути до цели пока нет: к полке, ближайшей к цели из тех, куда дойти
+                // можно, и ждать там (ездящая платформа подъедет или довезёт).
+                let feet = [pos[0], pos[1] - agent.half[1]];
+                if let Some(from) = map.ledge_under(feet, 0.05, agent.half[0]) {
+                    let mut open = vec![false; map.ledges.len()];
+                    open[from] = true;
+                    let mut todo = vec![from];
+                    while let Some(i) = todo.pop() {
+                        for l in &map.links[i] {
+                            if !std::mem::replace(&mut open[l.to()], true) {
+                                todo.push(l.to());
+                            }
+                        }
+                    }
+                    let near = |l: &reyvec_game::nav::Ledge| {
+                        let x = target[0].clamp(l.x0, l.x1);
+                        [x, l.y + 0.01]
+                    };
+                    // Ездящая полка (плот, лифт) довезёт туда, куда пешком нельзя: если до
+                    // такой дойти можно, ждать на ней, иначе — на полке ближе всего к цели.
+                    let rides = |l: &reyvec_game::nav::Ledge| {
+                        snap.solids.iter().zip(&moved).any(|(c, &moving)| {
+                            moving
+                                && (c.aabb.max[1] - l.y).abs() < 0.03
+                                && c.aabb.min[0] < l.x1
+                                && c.aabb.max[0] > l.x0
+                        })
+                    };
+                    let d = |q: &[f64; 2]| (q[0] - target[0]).abs() + (q[1] - target[1]).abs();
+                    let pick = |want_ride: bool| {
+                        (0..map.ledges.len())
+                            .filter(|&i| open[i] && rides(&map.ledges[i]) == want_ride)
+                            .map(|i| near(&map.ledges[i]))
+                            .min_by(|a, b| d(a).total_cmp(&d(b)))
+                    };
+                    let best = pick(true).or_else(|| pick(false));
+                    if let Some(stop) = best {
+                        steer = waiter.steer(&map, &agent, pos, p.on_ground, stop);
+                        mode = Mode::Wait;
+                    }
+                } else {
+                    // Не на полке — упал в яму: выпрыгнуть в сторону цели.
+                    steer = reyvec_game::nav::Steer {
+                        move_x: (target[0] - pos[0]).signum(),
+                        jump: true,
+                    };
+                    mode = Mode::Escape;
+                }
+            } else if p.on_ground {
+                waiter = Walker::default();
+            }
+            // Прыжок держится, пока герой летит вверх: полная высота.
+            if steer.jump {
+                jumping = true;
+            } else if p.vel[1] <= 0.0 {
+                jumping = false;
+            }
+            let mut held = Vec::new();
+            if steer.move_x > 0.3 {
+                held.push(Right);
+            } else if steer.move_x < -0.3 {
+                held.push(Left);
+            }
+            if jumping {
+                held.push(Jump);
+            }
+            // Схватился за край — забраться наверх.
+            if p.hanging {
+                held.push(Up);
+            }
+            let pressed: Vec<_> = if steer.jump { vec![Jump] } else { Vec::new() };
+            w.set_input(InputFrame::new(&held, &pressed));
+            t = steps(&mut w, t, 1);
+        }
+        let seconds = (t - start) as f64 / 60.0;
+        total += seconds;
+        println!("Бот: {name} пройден за {seconds:.1} с");
+    }
+    println!("Бот: все уровни за {total:.1} с");
+}
