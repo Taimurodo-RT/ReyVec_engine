@@ -4323,3 +4323,38 @@ fn demo_spring_reaches_the_high_branch() {
         snap.player.unwrap().at
     );
 }
+
+/// Дм.8ч: пресс перед дверью в кузню бьёт стоящего под ним, а рядом — нет.
+#[test]
+fn demo_press_hurts_only_under_it() {
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let press = file.nodes.iter().find(|n| n.name == "пресс 1").unwrap();
+    let hp_after = |x: f64| {
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+            let e = w.find(&n.name).unwrap();
+            w.world_mut().despawn(e);
+        }
+        let hero = w.find("герой").unwrap();
+        let mut t = 0;
+        for _ in 0..180 {
+            w.world_mut()
+                .get_mut::<crate::world::Player>(hero)
+                .unwrap()
+                .body = reyvec_game::Body::new([x, -0.64]);
+            t = steps(&mut w, t, 1);
+        }
+        let p = w.snapshot().player.unwrap();
+        (p.hp, p.max_hp)
+    };
+    let (hp, max) = hp_after(press.at.0);
+    assert!(hp < max, "пресс не ударил стоящего под ним");
+    let (hp, max) = hp_after(press.at.0 - 0.4);
+    assert_eq!(hp, max, "пресс ударил стоящего рядом");
+}

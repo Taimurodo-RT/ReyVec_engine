@@ -403,6 +403,37 @@ def spring(lv, name, x, height, comment=None):
     )
 
 
+def press(lv, name, x, every, comment=None):
+    """Пресс (Дм.8ч): тяжёлая колодка под потолком падает и поднимается по часам
+    (дверь, ездящая вниз, со свойством `damage`). Ранит только колодка внизу."""
+    lv.node(
+        f"""(
+            name: "часы: {name}",
+            at: {p(x, 1.0)},
+            timer: (every: {f(every)}),
+            wires: [(on: Timer, to: "{name}", do: Toggle)],
+        ),""",
+        comment,
+    )
+    lv.node(
+        f"""(
+            name: "{name}",
+            at: {p(x, FT + 0.72)},
+            depth: 1,
+            door: (by: (0.0, -0.56), time: 0.12),
+            props: {{ "damage": 1 }},
+            touch: (0.34, 0.12),
+            sound: (file: "sounds/shipy.wav", power: 0.3),
+            wires: [(on: Opened, to: "{name}", do: Play)],
+            shapes: [
+                Rect(at: (0.0, 0.6), size: (0.06, 1.1), color: "#4a4650"),
+                Rect(at: (0.0, 0.0), size: (0.36, 0.14), corner: 0.02, color: "#6a6470"),
+                Rect(at: (0.0, -0.06), size: (0.32, 0.03), color: "#2a2830"),
+            ],
+        ),"""
+    )
+
+
 def mover(lv, name, x, top, points, speed, wait, color, w=0.6, comment=None):
     pts = ", ".join(p(a, b) for a, b in points)
     lv.node(
@@ -676,6 +707,8 @@ def mas1():
     lv.secret(23.0)
     sign(lv, "табличка: ключ", 21.8, "Решётку впереди открывает ключ с башни у лифта", "Табличка с подсказкой (Дм.8с).")
     lv.heart(27.8, 1)
+    press(lv, "пресс 1", 36.2, 0.9, "Прессы перед дверью в кузню (Дм.8ч): падают по своим часам, проходить между ударами.")
+    press(lv, "пресс 2", 37.0, 1.3)
     top = [HERO]
     top += door("лестница из леса", -4.5, "scenes/les-2.rscene", "люк в мастерскую", ("#5a5a60", "#15171c"),
                 ("#ffb060", "1.0", "1.2"))
