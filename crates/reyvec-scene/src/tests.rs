@@ -658,8 +658,41 @@ fn marks(items: &[SceneItem]) -> String {
             SceneItem::EndMask => "]",
             SceneItem::BeginDynamic => "D{",
             SceneItem::EndDynamic => "}",
+            SceneItem::Parallax(_) => "P",
         })
         .collect()
+}
+
+/// Дм.8ж: дальний фон и его дети помечены дальностью, после них — снова `[1, 1]`;
+/// дальность у предмета с твёрдым — ошибка файла.
+#[test]
+fn parallax_marks_far_things_and_their_children() {
+    let text = minimal(
+        r##"nodes: [
+            (name: "небо", depth: -3.0, parallax: (0.0, 0.0), shapes: [Rect(at: (0.0, 0.0), size: (9.0, 4.0), color: "#468")]),
+            (name: "горы", depth: -2.0, parallax: (0.3, 0.8), children: [
+                (shapes: [Circle(at: (1.0, 0.0), r: 0.5, color: "#246")])]),
+            (depth: 0.0, shapes: [Rect(at: (0.0, -1.0), size: (9.0, 0.2), color: "#fff")]),
+        ]"##,
+    );
+    let mut w = world(&text);
+    w.update_at(0.1);
+    let scene = w.snapshot();
+    assert_eq!(marks(&scene.items), "PSPSPS");
+    let far: Vec<[f32; 2]> = scene
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            SceneItem::Parallax(f) => Some(*f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(far, [[0.0, 0.0], [0.3, 0.8], [1.0, 1.0]]);
+    let bad = minimal(
+        r##"nodes: [(parallax: (0.5, 1.0), solids: [(at: (0.0, 0.0), size: (1.0, 0.2))])]"##,
+    );
+    let err = SceneFile::parse(&bad).unwrap_err().to_string();
+    assert!(err.contains("parallax"), "{err}");
 }
 
 #[test]

@@ -54,7 +54,14 @@ pub struct GlobalPlacement {
     /// Сущность или её предок спрятан проводом или свойством `hidden` (9.9): не виден
     /// и не твёрдый.
     pub hidden: bool,
+    /// Дальность (Дм.8ж): своя [`Parallax`] или ближайшего предка с ней, иначе `[1, 1]`.
+    pub parallax: [f32; 2],
 }
+
+/// Дальность предмета с детьми (Дм.8ж, поле `parallax`): какую долю движения камеры он
+/// повторяет. В снимке перед его фигурами стоит `SceneItem::Parallax`.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Parallax(pub [f32; 2]);
 
 /// Метка: предмет спрятан (9.9) — вместе с детьми не виден, не твёрдый и не ранит.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -77,6 +84,7 @@ impl GlobalPlacement {
         flash: 0.0,
         dynamic: false,
         hidden: false,
+        parallax: [1.0, 1.0],
     };
 
     pub(super) fn then(&self, p: &Placement, me: Entity, dynamic: bool, hidden: bool) -> Self {
@@ -99,6 +107,7 @@ impl GlobalPlacement {
             flash: self.flash.max(p.flash),
             dynamic: self.dynamic || dynamic,
             hidden,
+            parallax: self.parallax,
         }
     }
 
