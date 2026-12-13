@@ -3513,6 +3513,10 @@ fn demo_levels_can_be_walked_through() {
                 (feet(n, 0.3), 0.05, 0.0, "выход или флажок")
             } else if n.key || n.talk.is_some() {
                 (feet(n, 0.0), tuning.jump * 0.8, 0.0, "ключ или собеседник")
+            } else if n.coin && n.props.contains_key("secret") {
+                // Тайник (Дм.8р): полка выше обычного прыжка, берётся двойным.
+                let side = agent.reach(0.0).unwrap() * 0.5;
+                (feet(n, 0.0), tuning.jump * 1.9, side, "монета тайника")
             } else if n.coin {
                 let side = agent.reach(0.0).unwrap() * 0.5;
                 (feet(n, 0.0), tuning.jump * 1.6, side, "монета")
@@ -3981,4 +3985,59 @@ fn demo_details_make_sounds() {
         }
     }
     assert_eq!(wood, [false, true], "скрип, потом треск с обломками");
+}
+
+/// Дм.8р: тайник Опушки берётся двойным прыжком сбоку, а одним — нет. Герой стоит
+/// левее полки: прыжок и вправо; на высоте — второй прыжок; монеты тайника взяты.
+#[test]
+fn demo_secret_shelf_needs_a_double_jump() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("les-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let secret: Vec<&NodeDesc> = file
+        .nodes
+        .iter()
+        .filter(|n| n.coin && n.props.contains_key("secret"))
+        .collect();
+    assert_eq!(secret.len(), 3, "в тайнике три монеты");
+    let shelf_x = secret.iter().map(|n| n.at.0).sum::<f64>() / 3.0;
+    let run = |double: bool| {
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+            let e = w.find(&n.name).unwrap();
+            w.world_mut().despawn(e);
+        }
+        let hero = w.find("герой").unwrap();
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([shelf_x - 0.75, -0.64]);
+        let mut t = steps(&mut w, 0, 30);
+        w.set_input(InputFrame::new(&[], &[Action::Jump]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 18);
+        if double {
+            w.set_input(InputFrame::new(&[Action::Right], &[Action::Jump]));
+            t = steps(&mut w, t, 1);
+        }
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 30);
+        w.set_input(InputFrame::new(&[], &[]));
+        steps(&mut w, t, 60);
+        secret
+            .iter()
+            .filter(|n| {
+                let e = w.find(&n.name).unwrap();
+                w.world_mut().get::<crate::world::Hidden>(e).is_some()
+            })
+            .count()
+    };
+    assert_eq!(run(false), 0, "тайник взят одним прыжком");
+    assert!(run(true) >= 2, "двойным прыжком тайник не взять");
 }
