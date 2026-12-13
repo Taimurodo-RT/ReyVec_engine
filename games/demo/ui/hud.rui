@@ -19,6 +19,7 @@
 //   game.level.coins_total — сколько монет на уровне всего (Дм.8)
 //   game.level.time_text — время уровня «1:05» (Дм.8т; game.level.time — секунды)
 //   game.boss.shown, .name, .hp, .hp_max — хозяин уровня рядом и цел (Дм.8)
+//   game.level.intro   — первые 2,5 с уровня: показать его название (Дм.8ф)
 //   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
@@ -99,6 +100,16 @@ layer Hud {
         .anchor(top, margin: 20)
         .enter(fade, 0.3)
     }
+
+    // Название уровня в первые секунды (Дм.8ф): game.level.intro стоит 2,5 с с начала
+    // уровня, надпись плавно появляется и так же уходит.
+    Column(align: center) {
+        Text("\(game.level.name)").class(end_title)
+    }
+    .anchor(top, margin: 110)
+    .opacity(0)
+    .transition(opacity, 0.5)
+    .when(game.level.intro) { .opacity(1) }
 
     // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
     // прямоугольник во весь экран плавно проявляется, потом так же уходит.

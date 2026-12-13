@@ -232,6 +232,9 @@ pub(crate) struct LevelData {
     pub hint: Option<String>,
 }
 
+/// Сколько секунд в начале уровня стоит `game.level.intro` (Дм.8ф).
+const LEVEL_INTRO: f64 = 2.5;
+
 /// Время для экрана (Дм.8т): «1:05» — минуты и секунды, дробь отброшена.
 fn minutes(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
@@ -2036,6 +2039,8 @@ impl RuiDemo {
             s.set_flag("game.finished", self.level.finished);
             let boss = self.level.boss.clone().unwrap_or_default();
             s.set_number("game.level.time", self.level.time);
+            // Первые секунды уровня (Дм.8ф): экран может показать его название.
+            s.set_flag("game.level.intro", self.level.time < LEVEL_INTRO);
             s.set_text("game.level.time_text", &minutes(self.level.time));
             s.set_flag("game.hint.shown", self.level.hint.is_some());
             s.set_text("game.hint.text", self.level.hint.as_deref().unwrap_or(""));
