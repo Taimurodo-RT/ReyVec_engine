@@ -605,6 +605,19 @@ impl UiScreens {
         } else {
             open.hidden.clone()
         });
+        // СЛ.4: выбран блок в слое — остальные слои бледнее (в симуляции — как в игре).
+        let focus = open
+            .selected
+            .as_ref()
+            .and_then(|p| p.first().copied())
+            .filter(|&i| {
+                self.live.is_none()
+                    && screen
+                        .root()
+                        .and_then(|r| r.children.get(i))
+                        .is_some_and(|c| c.layer_name.is_some())
+            });
+        screen.set_focus_layer(focus);
         let (draw, atlas) = screen.draw_with_atlas(size);
         // Ключ атласа — отметка его пикселей, а не сборка экрана: после правки блока
         // буквы те же, и видеокарта не загружает атлас заново (это и был рывок при

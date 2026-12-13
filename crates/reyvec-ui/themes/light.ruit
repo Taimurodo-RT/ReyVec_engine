@@ -43,6 +43,7 @@ theme Light {
     style Row { .spacing(var(gap)) }
     style Grid { .spacing(var(gap)) }
     style Stack { }
+    style Layer { }
     style Scroll { .spacing(var(gap)) }
     style Rect { .background(var(button)) .radius(var(radius)) }
     style Spacer { }

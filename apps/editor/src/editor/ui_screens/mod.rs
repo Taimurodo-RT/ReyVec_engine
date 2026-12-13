@@ -111,8 +111,8 @@ const SETTLE: Duration = Duration::from_millis(150);
 const UNDO: usize = 100;
 
 /// Блоки, в которые кладут другие блоки (и сам экран).
-const CONTAINERS: [&str; 8] = [
-    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "screen", "layer",
+const CONTAINERS: [&str; 9] = [
+    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "Layer", "screen", "layer",
 ];
 
 /// Библиотека: название, подсказка, текст блока для файла.

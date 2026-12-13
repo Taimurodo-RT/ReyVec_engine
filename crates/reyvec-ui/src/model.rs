@@ -522,6 +522,12 @@ pub struct Element {
     pub hotkey: Option<String>,
     /// `.tip("…")` (Вз.3б): подсказка пузырём под блоком, когда мышь задержалась над ним.
     pub tip: Option<String>,
+    /// `Layer("Имя") { … }` (СЛ.1): слой экрана — холст на всё окно; дети ставятся по
+    /// своему `.align`. Непрозрачное в слое закрывает кнопки слоёв ниже от мыши.
+    pub layer_name: Option<String>,
+    /// `.passthrough()` у слоя (СЛ.1): его плашки не ловят мышь — нажатие уходит к
+    /// слоям ниже и в игру. Кнопки самого слоя нажимаются как обычно.
+    pub passthrough: bool,
     /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
     /// строке товара сообщает, в какой строке её нажали.
     pub row: Option<usize>,
@@ -959,6 +965,7 @@ pub(crate) const KINDS: &[&str] = &[
     "Scroll",
     "Stack",
     "Rect",
+    "Layer",
     "Text",
     "Spacer",
     "Button",
@@ -1022,6 +1029,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "follow",
     "hotkey",
     "tip",
+    "passthrough",
     "press",
     "toggle",
     "choose",
@@ -1250,6 +1258,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "follow"
                 | "hotkey"
                 | "tip"
+                | "passthrough"
                 | "role"
                 | crate::piece::MARK
                 | crate::repeat::ROW
@@ -2467,6 +2476,7 @@ fn run(
             | "drop"
             | "hotkey"
             | "tip"
+            | "passthrough"
             | "role"
             | "tone"
             | "state_layer"
@@ -2710,6 +2720,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "follow"
                     | "hotkey"
                     | "tip"
+                    | "passthrough"
                     | "role"
             ) || BEHAVIOURS.contains(&n) =>
             {
@@ -3431,6 +3442,15 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
     }
     let mut initial = Placement::default();
     let mut patched: Option<Node> = None;
+    let mut layer_name = None;
+    if kind_name != "Layer"
+        && let Some(m) = node.modifiers.iter().find(|m| m.name == "passthrough")
+    {
+        return Err(meaning(
+            m.pos,
+            ".passthrough() — у слоя: Layer(\"Подсказки\") { … }.passthrough()",
+        ));
+    }
     let mut bind: Option<Bind> = None;
     let mut field: Option<Field> = None;
     // В фигурных скобках блоки пишутся с большой буквы, действия кнопки — с маленькой:
@@ -3498,6 +3518,32 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             if let Some(k) = button_parts(node, kids.is_some())? {
                 kids = Some(k);
             }
+            Kind::Stack
+        }
+        "Layer" => {
+            match &node.args[..] {
+                [
+                    Arg {
+                        name: None,
+                        value: Value::Text(t),
+                        ..
+                    },
+                ] if !t.trim().is_empty() => layer_name = Some(t.clone()),
+                _ => {
+                    return Err(meaning(
+                        node.pos,
+                        "Layer: имя слоя в кавычках, Layer(\"Интерфейс\") { … }",
+                    ));
+                }
+            }
+            if ctx.ancestors.len() > 1 {
+                return Err(meaning(
+                    node.pos,
+                    "слой лежит прямо в экране: screen Hud { Layer(\"Интерфейс\") { … } }",
+                ));
+            }
+            initial.width = Len::Percent(100.0);
+            initial.height = Len::Percent(100.0);
             Kind::Stack
         }
         "Stack" | "Rect" => {
@@ -3723,6 +3769,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         id: id_of(&node.modifiers)?,
         hotkey: hotkey_of(&node.modifiers)?,
         tip: tip_of(&node.modifiers)?,
+        passthrough: flag(&node.modifiers, "passthrough")?,
+        layer_name,
         row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
         layer: None,
@@ -3920,6 +3968,8 @@ pub fn screen(
         checked: false,
         id: None,
         hotkey: None,
+        layer_name: None,
+        passthrough: false,
         tip: None,
         row: None,
         dynamic: 0,

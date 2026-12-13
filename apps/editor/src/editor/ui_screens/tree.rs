@@ -412,6 +412,7 @@ pub(super) fn paint_kind(p: &egui::Painter, c: egui::Pos2, el: &Element, color: 
     let shape = match el.type_name.as_str() {
         "Button" => "Button",
         "Rect" => "Rect",
+        "Layer" => "Layer",
         "Image" | "Icon" => "Image",
         _ => match &el.kind {
             Kind::Column => "Column",
@@ -434,6 +435,7 @@ pub(super) fn paint_shape(p: &egui::Painter, c: egui::Pos2, shape: &str, color: 
     let name = match shape {
         "Button" => "rectangle-horizontal",
         "Rect" => "square",
+        "Layer" => "layers",
         "Image" => "image",
         "Column" => "rows-3",
         "Scroll" => "gallery-vertical-end",
@@ -450,6 +452,10 @@ pub(super) fn paint_shape(p: &egui::Painter, c: egui::Pos2, shape: &str, color: 
 
 /// Строка блока: вид, классы и надпись — `Button.danger «Выйти»`.
 pub(super) fn title(el: &Element, s: &UiScreen, path: &[usize]) -> String {
+    // СЛ.2: слой зовётся своим именем.
+    if let Some(name) = &el.layer_name {
+        return format!("Слой «{name}»");
+    }
     let classes: String = el.classes.iter().map(|c| format!(".{c}")).collect();
     let text = match &el.kind {
         Kind::Text(_) => s.text_inside(path),

@@ -456,6 +456,9 @@ const CARET_BLINK: f32 = 0.53;
 /// и дрожаний, так что круг не виден, а точность `f32` не тает.
 const FX_PERIOD: f32 = 60.0;
 
+/// Насколько видны чужие слои, пока в редакторе правят один (СЛ.4).
+const LAYER_PALE: f32 = 0.35;
+
 /// Список рисования экрана: в порядке «снизу вверх».
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiDraw {
@@ -465,6 +468,9 @@ pub struct UiDraw {
     /// Где у экрана есть фон или рамка (окна, плашки): нажатие туда забирает интерфейс,
     /// а не игра или камера за ним, даже мимо кнопок.
     pub solid: Vec<[f32; 4]>,
+    /// Непрозрачное в слоях (СЛ.1): прямоугольник и номер слоя среди детей экрана.
+    /// Кнопку слоя ниже под ним мышь не нажимает.
+    pub covers: Vec<([f32; 4], usize)>,
     /// Размер окна, под который разложен экран.
     pub viewport: [f32; 2],
     /// Все видимые блоки с путями в дереве, родитель раньше детей (И.5: редактор выбирает
@@ -659,6 +665,8 @@ pub struct UiScreen {
     /// Во сколько раз подробнее собирать картинки SVG и значки, чем их размер в пикселях
     /// окна (`set_detail`): редактор увеличивает экран лупой после раскладки.
     detail: f32,
+    /// Слой, который правят в редакторе (СЛ.4): остальные слои рисуются бледно.
+    focus_layer: Option<usize>,
     /// Разобранные цели ссылок `{a=…}` (ТК.8).
     links: std::cell::RefCell<std::collections::HashMap<String, Vec<model::Action>>>,
     rasters: std::cell::RefCell<
@@ -1255,6 +1263,15 @@ impl UiScreen {
         }
     }
 
+    /// Редактор правит слой `i` (СЛ.4, номер среди детей экрана): остальные слои
+    /// рисуются бледно, чтобы было видно, что чьё. `None` — все как в игре.
+    pub fn set_focus_layer(&mut self, i: Option<usize>) {
+        if i != self.focus_layer {
+            self.focus_layer = i;
+            self.fresh = false;
+        }
+    }
+
     /// Действия ссылки `{a=цель}` (ТК.8): `open(Settings)`, `buy("меч")` — как в скобках
     /// кнопки; адрес `https://…` — действие `url("…")`, его открывает игра. Цель, которую
     /// не разобрать, — ссылка без действий. Разобранное помнится.
@@ -1606,6 +1623,7 @@ impl UiScreen {
             fx_live: std::cell::Cell::new(false),
             gpu_live: std::cell::Cell::new(false),
             detail: 1.0,
+            focus_layer: None,
             links: std::cell::RefCell::new(std::collections::HashMap::new()),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
@@ -1859,14 +1877,38 @@ impl UiScreen {
             .targets
             .iter()
             .rev()
-            .find(|t| !t.disabled && inside_turned(t.turn, t.rect, p, false))
+            .find(|t| {
+                !t.disabled && inside_turned(t.turn, t.rect, p, false) && !self.covered(&t.path, p)
+            })
             .map(|t| t.path.clone())
+    }
+
+    /// Закрыта ли кнопка слоя (СЛ.1) в точке `p` непрозрачным из слоя выше.
+    fn covered(&self, path: &[usize], p: [f32; 2]) -> bool {
+        let Some(&i) = path.first() else {
+            return false;
+        };
+        let shown = self.leaving.unwrap_or(self.current);
+        let in_layer = self
+            .screens
+            .get(shown)
+            .and_then(|s| s.root.children.get(i))
+            .is_some_and(|c| c.layer_name.is_some());
+        in_layer
+            && self
+                .draw
+                .covers
+                .iter()
+                .any(|(r, j)| *j > i && p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3])
     }
 
     /// Блок с `.drop` под точкой `p` (номер в целях последней раскладки).
     fn drop_at(&self, p: [f32; 2]) -> Option<usize> {
         self.draw.targets.iter().rposition(|t| {
-            t.drop.is_some() && !t.disabled && inside_turned(t.turn, t.rect, p, false)
+            t.drop.is_some()
+                && !t.disabled
+                && inside_turned(t.turn, t.rect, p, false)
+                && !self.covered(&t.path, p)
         })
     }
 
@@ -3638,6 +3680,7 @@ impl UiScreen {
             quads: Vec::new(),
             targets: Vec::new(),
             solid: Vec::new(),
+            covers: Vec::new(),
             viewport,
             blocks: Vec::new(),
             images: Vec::new(),
@@ -3773,6 +3816,30 @@ impl UiScreen {
             out.blocks.len(),
             out.solid.len(),
         );
+        if el.layer_name.is_some() && !ghost && path.len() == 1 {
+            let f0 = out.follows.len();
+            let opacity = match self.focus_layer {
+                Some(f) if f != path[0] => opacity * LAYER_PALE,
+                _ => opacity,
+            };
+            self.paint_inner(
+                tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
+            );
+            turn_since(el, path, out, (q0, t0, b0, s0));
+            if el.passthrough {
+                // Плашки слоя-насквозь мышь не ловят: ни интерфейс, ни игра за ним.
+                // Если в слое есть плашки над точками мира, их места в списке
+                // сдвигать нельзя — тогда плашки остаются.
+                if out.follows.len() == f0 {
+                    out.solid.truncate(s0);
+                }
+            } else {
+                let i = path[0];
+                let covers: Vec<_> = out.solid[s0..].iter().map(|r| (*r, i)).collect();
+                out.covers.extend(covers);
+            }
+            return;
+        }
         let Some(follow) = el
             .follow
             .as_ref()
@@ -6739,6 +6806,70 @@ mod tests {
         assert!(took);
         assert_eq!(ui.current(), "B", "open(B) сделал сам экран");
         assert!(UiScreen::parse("screen A { Button(\"x\").hotkey(1, 2) }").is_err());
+    }
+
+    /// СЛ.1: слой — холст на весь экран; непрозрачное в слое выше закрывает кнопки
+    /// слоёв ниже от мыши, а слой `.passthrough()` пропускает нажатия насквозь.
+    #[test]
+    fn layers_cover_buttons_below_unless_passthrough() {
+        let screen = |upper: &str| {
+            format!(
+                r##"screen A {{
+                    Layer("Низ") {{
+                        Button("Играть") {{ log("играть") }}.size(200, 100).align(top_left)
+                    }}
+                    Layer("Окно") {{
+                        Rect().size(300, 300).background(#000000).align(top_left)
+                        Button("Закрыть") {{ log("закрыть") }}.size(100, 50).align(bottom_right)
+                    }}{upper}
+                }}"##
+            )
+        };
+        let view = [1920.0, 1080.0];
+        let mut ui = UiScreen::parse(&screen("")).unwrap();
+        ui.draw(view);
+        assert!(
+            !ui.pointer_move([50.0, 50.0]),
+            "кнопку нижнего слоя закрыла плашка"
+        );
+        assert!(
+            ui.covers([50.0, 50.0]),
+            "нажатие забирает интерфейс, не игра"
+        );
+        assert!(
+            ui.pointer_move([1870.0, 1050.0]),
+            "кнопка верхнего слоя в углу"
+        );
+        let mut ui = UiScreen::parse(&screen(".passthrough()")).unwrap();
+        ui.draw(view);
+        assert!(
+            ui.pointer_move([50.0, 50.0]),
+            "слой насквозь: кнопка ниже нажимается"
+        );
+        assert!(
+            ui.pointer_move([1870.0, 1050.0]),
+            "свои кнопки слоя — как обычно"
+        );
+        assert!(
+            !ui.covers([250.0, 250.0]),
+            "плашка слоя насквозь не мешает игре"
+        );
+        // СЛ.4: редактор правит нижний слой — плашка окна бледнеет.
+        let black = |ui: &mut UiScreen| {
+            ui.draw(view)
+                .quads
+                .iter()
+                .find(|q| q.color[0] < 0.01 && q.color[1] < 0.01 && q.color[2] < 0.01)
+                .map(|q| q.color[3])
+        };
+        assert!(black(&mut ui).is_some_and(|a| a > 0.99));
+        ui.set_focus_layer(Some(0));
+        assert!(black(&mut ui).is_some_and(|a| (a - LAYER_PALE).abs() < 0.01));
+        ui.set_focus_layer(Some(1));
+        assert!(black(&mut ui).is_some_and(|a| a > 0.99));
+        assert!(UiScreen::parse("screen A { Column { Layer(\"x\") { } } }").is_err());
+        assert!(UiScreen::parse("screen A { Layer() { } }").is_err());
+        assert!(UiScreen::parse("screen A { Rect().passthrough() }").is_err());
     }
 
     /// Вз.2: движение в состоянии играет один раз при входе в него и заново при
