@@ -12,6 +12,12 @@ publish.workspace = true
 name = "reyvec-sandbox"
 path = "src/main.rs"
 
+# Программа игрока (Дм.8а): без окна консоли на Windows; тесты — у песочницы.
+[[bin]]
+name = "reyvec-igra"
+path = "src/bin/igra.rs"
+test = false
+
 [dependencies]
 reyvec-app.workspace = true
 tracing.workspace = true
