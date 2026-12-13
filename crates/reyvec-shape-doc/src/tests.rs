@@ -30,7 +30,8 @@ impl Rng {
     }
 }
 
-/// Все модели репозитория (`scenes/3d/models`, вместе со стендом IsoClay).
+/// Все модели репозитория (`scenes/3d/models`, вместе со стендом IsoClay) и образцы
+/// старых форматов редактора (`apps/editor/testdata/formats`).
 fn repo_models() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(list) = std::fs::read_dir(dir) else {
@@ -40,14 +41,17 @@ fn repo_models() -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rshape") {
+            } else if path.to_string_lossy().ends_with(".rshape")
+                || path.to_string_lossy().ends_with(".shape.ron")
+            {
                 out.push(path);
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/models");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut out = Vec::new();
-    walk(&root, &mut out);
+    walk(&repo.join("scenes/3d/models"), &mut out);
+    walk(&repo.join("apps/editor/testdata/formats"), &mut out);
     out.sort();
     out
 }
