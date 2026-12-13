@@ -571,6 +571,12 @@ pub struct UiScreen {
     pressed: Option<Vec<usize>>,
     /// Сколько секунд держат нажатым `pressed` (Вз.2): с [`model::HOLD_SECS`] — удержание.
     held: f32,
+    /// Подсказка `.tip` (Вз.3б): над каким блоком мышь, сколько секунд, сколько букв было
+    /// в рисунке до пузыря и разложенный текст подсказки.
+    tip_at: Option<Vec<usize>>,
+    tip_for: f32,
+    tip_drawn: Option<usize>,
+    tip_text: Option<(String, TextId)>,
     /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
     shown_state: Option<(Vec<usize>, u16)>,
     /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
@@ -1564,6 +1570,10 @@ impl UiScreen {
             following: std::cell::Cell::new(0),
             carry: None,
             held: 0.0,
+            tip_at: None,
+            tip_for: 0.0,
+            tip_drawn: None,
+            tip_text: None,
             ghost_at: std::cell::Cell::new(None),
             overflow: std::cell::RefCell::new(Vec::new()),
             scroll: std::collections::HashMap::new(),
@@ -1783,6 +1793,11 @@ impl UiScreen {
                 return true;
             }
         }
+        let tip = self.tip_under(p);
+        if tip != self.tip_at {
+            self.tip_at = tip;
+            self.tip_for = 0.0;
+        }
         let hit = self.hit(p);
         if hit != self.hover {
             // Как в меню игр: наведённая мышью кнопка становится и выбранной. Пока пишут
@@ -1821,6 +1836,7 @@ impl UiScreen {
     /// Мышь ушла из окна.
     pub fn pointer_leave(&mut self) {
         self.pointer_out = true;
+        self.tip_at = None;
         if self.carry.take().is_some_and(|c| c.moving) {
             self.fresh = false;
         }
@@ -1832,6 +1848,8 @@ impl UiScreen {
 
     /// Кнопка мыши нажата. `true` — над кнопкой интерфейса: нажатие его, не игры.
     pub fn pointer_down(&mut self) -> bool {
+        // Нажали — подсказка (Вз.3б) уходит.
+        self.tip_at = None;
         if let Some(t) = &self.typing {
             if self.hover.as_ref() == Some(&t.path) {
                 let path = t.path.clone();
@@ -2589,6 +2607,11 @@ impl UiScreen {
             }
         }
         let holding = holding && self.held < model::HOLD_SECS;
+        // Подсказка (Вз.3б) появляется, когда мышь задержалась над блоком с `.tip`.
+        let tip_wait = self.tip_at.is_some() && self.tip_for < TIP_SECS;
+        if tip_wait {
+            self.tip_for += dt;
+        }
         // Эффекты по буквам (ТК.7): буквы двигаются, пока их видно.
         self.text_time = (self.text_time + dt) % FX_PERIOD;
         let fx = self.fx_live.get();
@@ -2613,7 +2636,7 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving || edge || fx || holding || self.gpu_live.get() || self.typing.is_some()
+        moving || edge || fx || holding || tip_wait || self.gpu_live.get() || self.typing.is_some()
     }
 
     /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
@@ -3353,6 +3376,10 @@ impl UiScreen {
     /// Список рисования под окно `viewport` (пиксели). Раскладка считается заново,
     /// только если размер окна поменялся.
     pub fn draw(&mut self, viewport: [f32; 2]) -> &UiDraw {
+        // Пузырь подсказки дописан в конец прошлого рисунка: рисунок — снова без него.
+        if let Some(n) = self.tip_drawn.take() {
+            self.draw.quads.truncate(n);
+        }
         if self.env.width != viewport[0] || self.env.height != viewport[1] {
             self.env.width = viewport[0];
             self.env.height = viewport[1];
@@ -3417,7 +3444,109 @@ impl UiScreen {
             self.rehit = false;
             self.recheck_pointer();
         }
+        if self.tip_at.is_some() && self.tip_for >= TIP_SECS {
+            self.paint_tip();
+        }
         &self.draw
+    }
+
+    /// Блок с `.tip` под точкой `p` (Вз.3б): верхний из видимых; пока тащат или игрок не
+    /// у мыши — нет.
+    fn tip_under(&self, p: [f32; 2]) -> Option<Vec<usize>> {
+        if self.carrying() || self.env.input != "mouse" {
+            return None;
+        }
+        let root = &self.screens.get(self.current)?.root;
+        self.draw
+            .blocks
+            .iter()
+            .rev()
+            .filter(|b| inside_turned(b.turn, b.rect, p, false))
+            .find(|b| element_at(root, &b.path).is_some_and(|e| e.tip.is_some()))
+            .map(|b| b.path.clone())
+    }
+
+    /// Пузырь подсказки (Вз.3б) под блоком (не влезает — над ним) поверх всего рисунка.
+    fn paint_tip(&mut self) {
+        let Some(path) = self.tip_at.clone() else {
+            return;
+        };
+        let Some(text) = self
+            .screens
+            .get(self.current)
+            .and_then(|s| element_at(&s.root, &path))
+            .and_then(|e| e.tip.clone())
+        else {
+            return;
+        };
+        let Some(rect) = self
+            .draw
+            .blocks
+            .iter()
+            .find(|b| b.path == path)
+            .map(|b| b.rect)
+        else {
+            return;
+        };
+        let id = match &self.tip_text {
+            Some((t, id)) if *t == text && self.text.block(*id).is_some_and(|b| b.text == text) => {
+                *id
+            }
+            _ => {
+                let block = TextBlock::new(text.clone(), TIP_FONT)
+                    .width(TIP_WIDTH)
+                    .with_markup();
+                let id = self.text.add(block);
+                self.tip_text = Some((text, id));
+                id
+            }
+        };
+        let Some(laid) = self.text.get(id) else {
+            return;
+        };
+        let vp = self.draw.viewport;
+        let s = self.scale_for(vp);
+        let (w, h) = (laid.bounds[2] - laid.bounds[0], -laid.bounds[1]);
+        let (bw, bh) = ((w + 2.0 * TIP_PAD) * s, (h + 2.0 * TIP_PAD) * s);
+        let mut x = rect[0].min(vp[0] - bw).max(0.0);
+        let mut y = rect[3] + TIP_GAP * s;
+        if y + bh > vp[1] {
+            y = (rect[1] - TIP_GAP * s - bh).max(0.0);
+        }
+        x = x.round();
+        y = y.round();
+        let n = self.draw.quads.len();
+        self.draw.quads.push(UiQuad {
+            rect: [x, y, x + bw, y + bh],
+            color: TIP_BACK,
+            kind: QuadKind::Block {
+                radius: TIP_RADIUS * s,
+                border: 0.0,
+                border_color: [0.0; 4],
+                gradient: None,
+            },
+            clip: NO_CLIP,
+            turn: NO_TURN,
+        });
+        let (ox, oy) = (x + TIP_PAD * s, y + TIP_PAD * s);
+        for g in laid.glyphs.iter().filter(|g| g.paint.alpha > 0.0) {
+            let [l, t, r, b] = g.rect;
+            self.draw.quads.push(UiQuad {
+                rect: [ox + l * s, oy - t * s, ox + r * s, oy - b * s],
+                color: painted([1.0, 1.0, 1.0, 1.0], g.paint),
+                kind: QuadKind::Glyph {
+                    uv: g.uv,
+                    grow: 0.0,
+                    soft: 0.0,
+                    skew: [g.skew, oy - g.baseline * s],
+                    effect: None,
+                    index: g.seq,
+                },
+                clip: NO_CLIP,
+                turn: NO_TURN,
+            });
+        }
+        self.tip_drawn = Some(n);
     }
 
     /// Блоки сдвинулись (набор поменялся у `for` и `if`, прокрутили): наведение — заново
@@ -4420,6 +4549,16 @@ impl UiScreen {
         }
     }
 }
+
+/// Подсказка `.tip` (Вз.3б): через сколько секунд наведения появляется, размер букв,
+/// наибольшая ширина, поля, скругление, зазор до блока (пиксели экрана 1920×1080) и фон.
+const TIP_SECS: f32 = 0.6;
+const TIP_FONT: f32 = 18.0;
+const TIP_WIDTH: f32 = 360.0;
+const TIP_PAD: f32 = 8.0;
+const TIP_RADIUS: f32 = 6.0;
+const TIP_GAP: f32 = 6.0;
+const TIP_BACK: [f32; 4] = [0.02, 0.02, 0.03, 0.92];
 
 /// Полоса у края прокрутки, где тащимый блок её крутит, и наибольшая скорость
 /// (пиксели экрана 1920×1080 и в секунду).
@@ -6440,6 +6579,43 @@ mod tests {
         ui.key(UiKey::Prev);
         let draw = ui.draw(view).clone();
         assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
+    }
+
+    /// Вз.3б: `.tip("…")` — пузырь под блоком после задержки мыши, уходит с мышью и
+    /// при нажатии.
+    #[test]
+    fn tip_shows_after_the_mouse_rests() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Icon("heart").size(40, 40).tip("Здоровье героя")
+                    .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        let base = ui.draw(view).quads.len();
+        ui.pointer_move([20.0, 20.0]);
+        assert!(ui.advance(0.3), "ждёт подсказку");
+        assert_eq!(ui.draw(view).quads.len(), base, "ещё рано");
+        ui.advance(0.4);
+        let draw = ui.draw(view).clone();
+        let glyphs = draw
+            .quads
+            .iter()
+            .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+            .count();
+        assert!(glyphs >= 10, "буквы подсказки: {glyphs}");
+        let bubble = &draw.quads[base];
+        assert!(bubble.rect[1] >= 40.0, "под блоком: {:?}", bubble.rect);
+        assert_eq!(ui.draw(view).quads.len(), draw.quads.len(), "не копится");
+        ui.pointer_move([600.0, 600.0]);
+        assert_eq!(ui.draw(view).quads.len(), base, "мышь ушла");
+        ui.pointer_move([20.0, 20.0]);
+        ui.advance(0.7);
+        assert!(ui.draw(view).quads.len() > base);
+        ui.pointer_down();
+        assert_eq!(ui.draw(view).quads.len(), base, "нажали");
+        assert!(UiScreen::parse("screen A { Text(\"x\").tip(1) }").is_err());
     }
 
     /// Вз.3: `.hotkey(действие)` — клавиша действия нажимает верхний видимый блок;
