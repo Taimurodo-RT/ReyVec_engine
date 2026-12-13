@@ -1220,6 +1220,8 @@ mod tests {
     #[test]
     fn quads_pack_like_the_shader() {
         let draw = UiDraw {
+            covers: Vec::new(),
+            modal_layer: None,
             quads: vec![
                 UiQuad {
                     clip: reyvec_ui::NO_CLIP,
@@ -1352,6 +1354,8 @@ mod tests {
             radius: 0.0,
         };
         let draw = UiDraw {
+            covers: Vec::new(),
+            modal_layer: None,
             quads: vec![
                 quad(block),
                 quad(fx(0)),
@@ -1395,6 +1399,8 @@ mod tests {
             },
         };
         let draw = UiDraw {
+            covers: Vec::new(),
+            modal_layer: None,
             quads: vec![
                 glyph(None, 0),
                 glyph(Some(0), 1),

@@ -950,6 +950,87 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// СЛ.2: слой в дереве зовётся своим именем, глаз прячет его только в редакторе, а
+    /// новый блок ложится в выбранный слой.
+    #[test]
+    fn layers_show_in_the_tree() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-layers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let file = dir.join("ui/sloi.rui");
+        let src =
+            "screen Main {\n    Layer(\"Низ\") { }\n    Layer(\"Окно\") { }.passthrough()\n}\n";
+        std::fs::write(&file, src).unwrap();
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.find("Слой «Низ»");
+        bot.click("Спрятать: Слой «Окно»");
+        bot.find("Показать: Слой «Окно»");
+        assert_eq!(read(), src, "глаз файл не меняет");
+        bot.select_ui("Слой «Низ»");
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        let mut s = reyvec_ui::UiScreen::parse(&read()).unwrap();
+        s.show("Main");
+        assert_eq!(
+            shape(s.root().unwrap()),
+            "Main(Layer(Text) Layer)",
+            "{}",
+            read()
+        );
+        // СЛ.3: текст — в слой «Окно» из меню строки дерева.
+        let row = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::Button && w.label == "Text «Текст»")
+            .expect("строка текста в дереве")
+            .rect
+            .center();
+        bot.right_click_at(row);
+        bot.click("В слой");
+        bot.click("Окно");
+        bot.settle();
+        let mut s = reyvec_ui::UiScreen::parse(&read()).unwrap();
+        s.show("Main");
+        assert_eq!(
+            shape(s.root().unwrap()),
+            "Main(Layer Layer(Text))",
+            "{}",
+            read()
+        );
+        // «+ Слой» у холста, имя и «Мышь насквозь» у слоя.
+        bot.select_ui("Холст «Main»");
+        bot.click("+ Слой");
+        bot.settle();
+        assert!(read().contains("Layer(\"Слой 1\")"), "{}", read());
+        bot.select_ui("Слой «Слой 1»");
+        let w = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.label == "Имя слоя")
+            .expect("поле имени слоя")
+            .clone();
+        bot.click_at(w.rect.center());
+        bot.type_text("Подсказки");
+        assert!(read().contains("Layer(\"Подсказки\")"), "{}", read());
+        bot.select_ui("Слой «Подсказки»");
+        bot.click("Мышь насквозь");
+        bot.settle();
+        assert_eq!(read().matches(".passthrough()").count(), 2, "{}", read());
+        // СЛ.5: «Окно».
+        bot.click("Окно");
+        bot.settle();
+        assert!(read().contains(".modal()"), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// СВ.2: поведение блока мышью — плашка переключает да/нет в данных игры, тащится
     /// и висит над точкой мира.
     #[test]

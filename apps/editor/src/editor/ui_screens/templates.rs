@@ -17,7 +17,7 @@ use super::*;
 pub(crate) const PIECES: &str = "library";
 
 /// Готовый экран: название, подсказка, имя файла, текст.
-pub(crate) const SCREENS: [(&str, &str, &str, &str); 7] = [
+pub(crate) const SCREENS: [(&str, &str, &str, &str); 8] = [
     (
         "Главное меню",
         "Название, «Новая игра», «Продолжить», «Настройки» с громкостью и музыкой, «Выход»",
@@ -61,6 +61,12 @@ pub(crate) const SCREENS: [(&str, &str, &str, &str); 7] = [
          перекрашивать",
         "story",
         include_str!("../../../../../engine-content/ui/story.rui"),
+    ),
+    (
+        "Экран игры слоями",
+        "Слои: полоса игры, подсказки сквозь мышь и окно «Сумка», которое закрывает всё под собой",
+        "layers",
+        include_str!("templates/layers.rui"),
     ),
 ];
 
@@ -346,6 +352,39 @@ mod tests {
 
     /// Каждый готовый экран читается, у его кнопок нет мёртвых действий и функций без
     /// скрипта, тексты влезают, а с примером данных нет ошибок путей.
+    /// СЛ.6: в экране слоями «Сумка» открывает окно, которое закрывает кнопки под собой,
+    /// а «Закрыть» убирает его.
+    #[test]
+    fn layers_screen_opens_its_bag_window() {
+        let src = include_str!("templates/layers.rui");
+        let mut s = reyvec_ui::UiScreen::parse(src).unwrap();
+        // Данные игры, как в примере редактора: без них полоска здоровья не считается.
+        s.set_number("game.hero.hp", 3.0);
+        s.set_number("game.hero.hp_max", 5.0);
+        let view = [1920.0, 1080.0];
+        let center = |s: &mut reyvec_ui::UiScreen, name: &str| {
+            let t = s
+                .draw(view)
+                .targets
+                .iter()
+                .find(|t| t.name == name)
+                .cloned();
+            t.map(|t| [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5])
+        };
+        let click = |s: &mut reyvec_ui::UiScreen, at: [f32; 2]| {
+            s.pointer_move(at);
+            s.pointer_down();
+            s.pointer_up();
+        };
+        assert!(center(&mut s, "Закрыть").is_none(), "окно спрятано");
+        let bag = center(&mut s, "Сумка").unwrap();
+        click(&mut s, bag);
+        let close = center(&mut s, "Закрыть").expect("окно открылось");
+        assert!(!s.pointer_move(bag), "под окном «Сумка» не нажимается");
+        click(&mut s, close);
+        assert!(center(&mut s, "Закрыть").is_none(), "окно закрылось");
+    }
+
     #[test]
     fn every_ready_screen_reads_without_problems() {
         let dir = std::env::temp_dir().join(format!("reyvec-templates-{}", std::process::id()));

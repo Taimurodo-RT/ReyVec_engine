@@ -89,6 +89,8 @@ const BY_MOUSE: &[(&str, &str)] = &[
     ("var", "Вид → Цвета темы → свои переменные"),
     ("role", "Холст → Роль"),
     ("layer", "Холст → Слой"),
+    ("passthrough", "Слой → Мышь насквозь"),
+    ("modal", "Слой → Окно"),
 ];
 
 /// Только в тексте файла: имя и почему.
@@ -109,6 +111,7 @@ mod tests {
         include_str!("args_card.rs"),
         include_str!("behaviour_card.rs"),
         include_str!("screen_card.rs"),
+        include_str!("layers_card.rs"),
     ];
 
     #[test]

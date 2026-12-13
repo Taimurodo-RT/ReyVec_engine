@@ -1,0 +1,53 @@
+// Экран игры слоями (готовый экран из библиотеки редактора, СЛ.6).
+// Слой ниже в файле рисуется поверх. «Полоса игры» — здоровье и кнопка «Сумка»,
+// «Подсказки» — надпись, сквозь которую мышь проходит в игру (.passthrough()),
+// «Сумка» — окно (.modal()): пока оно открыто, кнопки ниже не нажимаются.
+// Окно открывает и закрывает данное screen.bag (кнопки .toggle или скрипт экрана).
+
+style plate {
+    .padding(10, 18)
+    .background(#00000080)
+    .radius(10)
+    .color(#E8ECF2)
+}
+
+screen Hud {
+    Layer("Полоса игры") {
+        Row(spacing: 12, align: center) {
+            Text("Здоровье").font(20)
+            Bar(game.hero.hp / game.hero.hp_max)
+                .size(260, 16)
+                .background(#00000099)
+                .fill(#E0473F)
+                .radius(8)
+        }
+        .class(plate)
+        .align(top_left)
+        Button("Сумка")
+            .toggle($screen.bag)
+            .align(top_right)
+    }
+    .padding(24)
+    Layer("Подсказки") {
+        Text("Подойдите к двери и нажмите E")
+            .font(22)
+            .class(plate)
+            .align(bottom)
+    }
+    .padding(40)
+    .passthrough()
+    Layer("Сумка") {
+        Rect().background(#00000099)
+        Column(spacing: 16) {
+            Text("Сумка").font(32)
+            Text("Пока пусто").font(20).opacity(0.7)
+            Button("Закрыть").toggle($screen.bag)
+        }
+        .class(plate)
+        .padding(32)
+        .align(center)
+    }
+    .modal()
+    .visible(false)
+    .when(screen.bag) { .visible(true) }
+}
