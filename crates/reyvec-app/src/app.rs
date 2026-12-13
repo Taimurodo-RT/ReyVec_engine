@@ -1112,8 +1112,9 @@ impl App {
         if let Some(on) = self.game_ui.console.take_physics() {
             toggle_debug(&mut self.debug_on, &mut self.game_ui, on);
         }
-        // «запись» в консоли (Дт.2): игра с открытия сцены — в файл.
-        if self.game_ui.console.take_record() {
+        // «запись» в консоли (Дт.2): игра с открытия сцены — в файл; «запись тест» — в папку
+        // тестов проекта (Дт.7).
+        if let Some(to) = self.game_ui.console.take_record() {
             match (
                 self.scene_watcher.as_ref().map(|w| w.path().to_path_buf()),
                 self.game.logic(),
@@ -1123,7 +1124,7 @@ impl App {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    self.replay_reply = Some(logic.save_replay(&replay_path(&scene), &name));
+                    self.replay_reply = Some(logic.save_replay(&replay_path(&scene, to), &name));
                 }
                 _ => self
                     .game_ui
@@ -2112,13 +2113,25 @@ fn save_path(scene: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Свободный файл записи игры для сцены `scene` (Дт.2):
-/// `settings/replays/<имя без окончания>-<N>.rreplay`.
-fn replay_path(scene: &std::path::Path) -> std::path::PathBuf {
+/// `settings/replays/<имя без окончания>-<N>.rreplay`; для тестов (Дт.7) —
+/// `tests/replays` папки проекта, где лежит `project.ron` (без проекта — рядом со сценой).
+fn replay_path(scene: &std::path::Path, to: crate::console::RecordTo) -> std::path::PathBuf {
     let stem = scene
         .file_stem()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "сцена".into());
-    let dir = crate::controls::controls_path().with_file_name("replays");
+    let dir = match to {
+        crate::console::RecordTo::Settings => {
+            crate::controls::controls_path().with_file_name("replays")
+        }
+        crate::console::RecordTo::Tests => {
+            let full = std::path::absolute(scene).unwrap_or_else(|_| scene.to_path_buf());
+            project_root(Some(&full))
+                .unwrap_or_default()
+                .join("tests")
+                .join("replays")
+        }
+    };
     (1u32..)
         .map(|n| dir.join(format!("{stem}-{n}.{}", reyvec_scene::replay::REPLAY_EXT)))
         .find(|p| !p.exists())
@@ -3084,6 +3097,32 @@ fn space_file_name(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// «запись тест» (Дт.7): файл ложится в `tests/replays` папки проекта, где
+    /// `project.ron`, и не затирает прошлые записи уровня.
+    #[test]
+    fn test_recording_goes_to_the_project_tests_folder() {
+        let root = std::env::temp_dir().join(format!("reyvec-rec-{}", std::process::id()));
+        let scenes = root.join("scenes");
+        std::fs::create_dir_all(&scenes).unwrap();
+        std::fs::write(root.join("project.ron"), "(name: \"проба\")").unwrap();
+        let scene = scenes.join("les-1.rscene");
+        std::fs::write(&scene, "()").unwrap();
+        let path = replay_path(&scene, crate::console::RecordTo::Tests);
+        let want = std::path::absolute(&root)
+            .unwrap()
+            .join("tests/replays/les-1-1.rreplay");
+        assert_eq!(path, want);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "").unwrap();
+        let next = replay_path(&scene, crate::console::RecordTo::Tests);
+        assert!(
+            next.ends_with("tests/replays/les-1-2.rreplay"),
+            "{}",
+            next.display()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn plate_points_go_from_screen_to_pixels() {

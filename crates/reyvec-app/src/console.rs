@@ -49,8 +49,19 @@ pub(crate) enum Command {
     Physics(Option<bool>),
     /// События игры в журнал.
     Events(Option<bool>),
-    /// Записать игру с открытия сцены в файл (Дт.2).
-    Record,
+    /// Записать игру с открытия сцены в файл (Дт.2); «запись тест» — в папку тестов проекта
+    /// (Дт.7).
+    Record(RecordTo),
+}
+
+/// Куда «запись» кладёт файл.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordTo {
+    /// `settings/replays` — посмотреть или прислать.
+    Settings,
+    /// `tests/replays` папки проекта (Дт.7): `cargo test` и `run.bat --replay` проверяют,
+    /// что запись по-прежнему проходится.
+    Tests,
 }
 
 /// Что выполнить окну: команда для логики сцены.
@@ -96,7 +107,11 @@ const HELP: &[(&str, &str)] = &[
     ("события [вкл|выкл]", "события игры в журнал (events)"),
     (
         "запись",
-        "игра с открытия сцены — в файл settings/replays (record); проверка: run.bat --replay файл",
+        "игра с открытия сцены до выхода с уровня — в файл settings/replays (record); проверка: run.bat --replay файл",
+    ),
+    (
+        "запись тест",
+        "то же — в tests/replays проекта: с этих пор проверка следит, что уровень проходится (record test)",
     ),
     ("очистить", "очистить журнал (clear)"),
 ];
@@ -175,7 +190,13 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "события" | "events" => Ok(Command::Events(toggle(&args)?)),
         "физика" | "physics" => Ok(Command::Physics(toggle(&args)?)),
         "сигналы" | "signals" => none(&args, Command::World(DebugCommand::Signals)),
-        "запись" | "record" => none(&args, Command::Record),
+        "запись" | "record" => match args.as_slice() {
+            [] => Ok(Command::Record(RecordTo::Settings)),
+            [a] if matches!(a.to_lowercase().as_str(), "тест" | "test") => {
+                Ok(Command::Record(RecordTo::Tests))
+            }
+            _ => Err("запись — без слов, или «запись тест»".into()),
+        },
         _ => Err(format!("нет команды «{name}». Список — «помощь»")),
     }
 }
@@ -288,7 +309,7 @@ pub(crate) struct Console {
     /// «физика»: включить, выключить или переключить показ (забирает окно).
     physics: Option<Option<bool>>,
     /// Набрана «запись»: окно пишет запись игры в файл.
-    record: bool,
+    record: Option<RecordTo>,
 }
 
 /// Что консоли нужно в кадре: камера, герой и твёрдое для рамок.
@@ -312,7 +333,7 @@ impl Console {
             events: false,
             orders: Vec::new(),
             physics: None,
-            record: false,
+            record: None,
         };
         c.print(
             Kind::Info,
@@ -342,9 +363,9 @@ impl Console {
         self.physics.take()
     }
 
-    /// Набрана ли «запись» с прошлого вызова.
-    pub(crate) fn take_record(&mut self) -> bool {
-        std::mem::take(&mut self.record)
+    /// Набрана ли «запись» с прошлого вызова и куда класть файл.
+    pub(crate) fn take_record(&mut self) -> Option<RecordTo> {
+        self.record.take()
     }
 
     /// Команды для логики сцены, набранные с прошлого вызова.
@@ -426,7 +447,7 @@ impl Console {
                 self.say(text);
             }
             Command::Physics(on) => self.physics = Some(on),
-            Command::Record => self.record = true,
+            Command::Record(to) => self.record = Some(to),
             Command::Events(on) => {
                 self.events = on.unwrap_or(!self.events);
                 let text = if self.events {
@@ -614,7 +635,10 @@ mod tests {
         assert_eq!(parse("медленно 1"), Ok(Command::Slow(1.0)));
         assert_eq!(parse("столкновения"), Ok(Command::Colliders(None)));
         assert_eq!(parse("физика вкл"), Ok(Command::Physics(Some(true))));
-        assert_eq!(parse("запись"), Ok(Command::Record));
+        assert_eq!(parse("запись"), Ok(Command::Record(RecordTo::Settings)));
+        assert_eq!(parse("запись тест"), Ok(Command::Record(RecordTo::Tests)));
+        assert_eq!(parse("record test"), Ok(Command::Record(RecordTo::Tests)));
+        assert!(parse("запись куда-то").is_err());
         assert!(parse("запись лишнее").is_err());
         assert_eq!(parse("сигналы"), Ok(Command::World(DebugCommand::Signals)));
         assert_eq!(parse("вначало"), Ok(Command::World(DebugCommand::Respawn)));
