@@ -2263,6 +2263,25 @@ fn text_fx_rows(ui: &mut Ui, fx: &reyvec_ui::model::TextFx, card: &mut Card<'_>)
         }
         card.chip(ui, "text_glow");
     });
+    // Вид ссылок `{a=…}` (ТК.8): цвет и черта, по наследству от контейнера.
+    ui.horizontal(|ui| {
+        Card::label(ui, "Ссылки");
+        if let Some(hex) = Card::color_button(ui, fx.link_color) {
+            card.edits.push((Edit::Set("link_color", hex), true));
+        }
+        let mut line = !fx.link_plain;
+        if ui
+            .checkbox(&mut line, "черта")
+            .on_hover_text("Черта под ссылками; без неё ссылку выделяет только цвет")
+            .changed()
+        {
+            card.edits
+                .push((Edit::Set("link_line", line.to_string()), true));
+        }
+        card.chip(ui, "link_color");
+    })
+    .response
+    .on_hover_text("Цвет ссылок {a=…} в тексте и черта под ними");
 }
 
 #[cfg(test)]
@@ -2679,6 +2698,10 @@ mod tests {
         bot.click("Назад");
         bot.settle();
         assert!(read().contains("{a=back()}{fx=blesk}"), "{}", read());
+        // Ссылки без черты — галочкой «черта» в разделе «Текст».
+        bot.click("черта");
+        bot.settle();
+        assert!(read().contains(".link_line(false)"), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
         let _ = std::fs::remove_dir_all(&dir);

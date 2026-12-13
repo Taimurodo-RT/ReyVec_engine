@@ -4156,9 +4156,18 @@ impl UiScreen {
                         drop: None,
                     });
                 }
+                // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
+                // наведённая — светлее.
+                let link_color = el.text_fx.link_color;
                 let lit = |paint: reyvec_text::Paint, c: [f32; 4]| match paint.link {
-                    Some(l) if hovered.contains(&l) => lighter(c),
-                    _ => c,
+                    Some(l) => {
+                        let c = match link_color {
+                            Some(k) if paint.color.is_none() => [k.r, k.g, k.b, k.a * c[3]],
+                            _ => c,
+                        };
+                        if hovered.contains(&l) { lighter(c) } else { c }
+                    }
+                    None => c,
                 };
                 // Под буквами — свечение, тень и обводки (ТК.2), слой за слоем по всей
                 // строке, чтобы обводка следующей буквы не ложилась на предыдущую.
@@ -4174,7 +4183,11 @@ impl UiScreen {
                     // Подчёркивание и зачёркивание — вместе с самими буквами.
                     if n == fill {
                         // Ненапечатанное (`{typed}`, ТК.6) разложено, но не рисуется.
-                        for rule in laid.rules.iter().filter(|r| r.paint.alpha > 0.0) {
+                        for rule in laid.rules.iter().filter(|r| {
+                            // `.link_line(false)`: черты под ссылками нет.
+                            r.paint.alpha > 0.0
+                                && !(el.text_fx.link_plain && r.paint.link.is_some())
+                        }) {
                             let [l, t, r, b] = rule.rect;
                             let c = lit(rule.paint, painted(layer.color, rule.paint));
                             // Рамка `{cap}` (ТК.5): обводка цветом букв, внутри чуть темнее.
@@ -5834,6 +5847,38 @@ mod tests {
             assert_eq!(f.2, own.2, "прямоугольник — как у самой буквы");
             assert!(f.0 <= reyvec_text::MAX_GROW, "{}", f.0);
         }
+    }
+
+    /// Вид ссылок (ТК.8, просьба Романа): `.link_color` красит ссылки, `.link_line(false)`
+    /// убирает черту; по наследству от контейнера.
+    #[test]
+    fn link_look_is_set_on_the_text() {
+        let quads = |src: &str| {
+            let mut ui = UiScreen::parse(src).unwrap();
+            let d = ui.draw([1920.0, 1080.0]).clone();
+            let glyphs: Vec<[f32; 4]> = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .map(|q| q.color)
+                .collect();
+            let rules = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
+                .count();
+            (glyphs, rules)
+        };
+        let (plain, lines) = quads(r#"screen S { Text("a {a=back()}b{/a}").color(#FFFFFF) }"#);
+        assert_eq!(lines, 1, "по умолчанию черта");
+        assert_eq!(plain[1], [1.0, 1.0, 1.0, 1.0]);
+        let (blue, lines) = quads(
+            r#"screen S { Column { Text("a {a=back()}b{/a}").color(#FFFFFF) }.link_color(#0000FF).link_line(false) }"#,
+        );
+        assert_eq!(lines, 0, "без черты");
+        assert_eq!(blue[0], [1.0, 1.0, 1.0, 1.0], "обычные буквы своего цвета");
+        assert_eq!(blue[1], [0.0, 0.0, 1.0, 1.0], "ссылка — цветом ссылок");
+        assert!(UiScreen::parse(r#"screen S { Text("a").link_line(2) }"#).is_err());
     }
 
     /// Ссылки в тексте (ТК.8): буквы ссылки — место для мыши, наведённая ссылка светлее,
