@@ -492,6 +492,8 @@ pub(crate) struct EditorUi {
     data: super::data_ui::DataUi,
     /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
     screens: super::ui_screens::UiScreens,
+    /// Библиотека значков (Зн.3): окно поверх любой вкладки.
+    icon_library: super::icon_library::IconLibrary,
     /// «Мир»: выбор, ручки, камера окна сцены, дерево, модель (К.2д2, `world.rs`).
     world: world::World,
 }
@@ -560,6 +562,7 @@ impl EditorUi {
             story: super::story_ui::StoryUi::default(),
             data: super::data_ui::DataUi::default(),
             screens: super::ui_screens::UiScreens::default(),
+            icon_library: Default::default(),
             failed: None,
             last_crash: None,
             world: world::World::new(),
@@ -756,6 +759,28 @@ impl EditorUi {
         self.projects_dialog(ctx, info);
         self.backups_dialog(ctx, info);
         self.open_dialog(ctx, info);
+        self.icon_library_window(ctx);
+    }
+
+    /// Библиотека значков (Зн.3): открыть по просьбе, нарисовать, вставить значок.
+    fn icon_library_window(&mut self, ctx: &egui::Context) {
+        if super::icon_library::take_ask(ctx) {
+            let project = self.explorer.project().map(Path::to_path_buf);
+            self.icon_library.open_for(project.as_deref());
+        }
+        if let Some(super::icon_library::LibraryAct::Insert(name)) = self.icon_library.show(ctx) {
+            let line = match self.screens.put_icon(&name) {
+                Ok(what) => (GOOD, format!("Значок «{name}» поставлен: {what}")),
+                Err(e) => (WARN, e),
+            };
+            self.push_log(vec![line]);
+        }
+    }
+
+    /// Библиотека значков (для тестов).
+    #[cfg(test)]
+    pub(crate) fn icon_library(&self) -> &super::icon_library::IconLibrary {
+        &self.icon_library
     }
 
     /// Во вкладке случилась ошибка: уйти из неё на соседнюю и показать плашку.
@@ -1155,6 +1180,10 @@ impl EditorUi {
         {
             self.open_workspace("Мир");
         }
+        // Библиотека значков открыта: брошенные SVG — ей (Зн.4), до «Ассетов».
+        if let Some((ok, text)) = self.icon_library.take_drops(&ctx) {
+            self.push_log(vec![(if ok { GOOD } else { WARN }, text)]);
+        }
         let ws = &WORKSPACES[self.workspace];
         // Вкладки на всё окно (К.2, `tool.rs`): видимая рисуется, остальные только
         // записывают свои правки.
@@ -1226,6 +1255,7 @@ impl EditorUi {
         self.projects_dialog(&ctx, info);
         self.backups_dialog(&ctx, info);
         self.open_dialog(&ctx, info);
+        self.icon_library_window(&ctx);
     }
 
     /// В открытом скрипте несохранённые правки.
@@ -2027,6 +2057,10 @@ impl EditorUi {
                         ui.checkbox(on, name);
                     }
                 });
+                if ui.button("Библиотека значков").clicked() {
+                    super::icon_library::ask_open(ui.ctx());
+                    ui.close();
+                }
                 if ui.button("Камера в начало сцены").clicked() {
                     actions.push(Action::ResetCamera);
                     ui.close();

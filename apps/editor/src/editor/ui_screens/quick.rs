@@ -20,6 +20,8 @@ use std::ops::Range;
 use egui::{Color32, Pos2, RichText, Ui, vec2};
 
 use super::text::{Tok, tokens};
+pub(crate) use crate::editor::icon_pick::IconPick;
+use crate::editor::icon_pick::{PICK_WIDTH, icon_grid, search_field};
 use crate::editor::theme::*;
 
 /// Ширина места под квадратик цвета перед `#RRGGBB` (доля высоты строки).
@@ -59,20 +61,6 @@ pub(crate) enum Value {
     /// `Icon("имя")` (№16, И.14в2): поиск значка Lucide и свои `ui/icons/*.svg`.
     Icon(IconPick),
 }
-
-/// Значок и поиск по библиотеке.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct IconPick {
-    name: String,
-    /// Что набрано в поиске (англ. слова Lucide: «sword», «heart», «settings»).
-    query: String,
-    /// Свои значки игры: имена файлов `ui/icons/*.svg` без `.svg`.
-    own: Vec<String>,
-    ui_dir: Option<std::path::PathBuf>,
-}
-
-/// Сколько значков панель показывает за раз.
-const ICON_RESULTS: usize = 60;
 
 /// Функция кнопки и что есть рядом.
 #[derive(Clone, Debug, PartialEq)]
@@ -493,6 +481,9 @@ fn call_value(name: &str, inside: &str) -> Option<Value> {
                     query: String::new(),
                     own: Vec::new(),
                     ui_dir: None,
+                    shelf: Default::default(),
+                    prefer_ph: false,
+                    kol: Vec::new(),
                 })
             })
         }
@@ -609,136 +600,6 @@ pub(crate) fn write(v: &Value) -> String {
     }
 }
 
-/// Свои значки игры: `ui/icons/*.svg`, имена без `.svg`, по алфавиту.
-fn own_icons(ui_dir: Option<&std::path::Path>) -> Vec<String> {
-    let Some(Ok(rd)) = ui_dir.map(|d| std::fs::read_dir(d.join("icons"))) else {
-        return Vec::new();
-    };
-    let mut out: Vec<String> = rd
-        .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            p.extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("svg"))
-                .then(|| p.file_stem()?.to_str().map(str::to_owned))?
-        })
-        .collect();
-    out.sort();
-    out
-}
-
-impl IconPick {
-    /// Окно выбора для значка `name` у экрана из папки `ui_dir` (свои значки — оттуда).
-    pub(crate) fn new(name: &str, ui_dir: Option<std::path::PathBuf>) -> Self {
-        let own = own_icons(ui_dir.as_deref());
-        Self {
-            name: name.to_owned(),
-            query: String::new(),
-            own,
-            ui_dir,
-        }
-    }
-
-    /// Выбранный значок.
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Поиск.
-    pub(crate) fn query_mut(&mut self) -> &mut String {
-        &mut self.query
-    }
-}
-
-/// Сетка значков по поиску (быстрая панель и значок кнопки): свои, потом набор.
-/// `true` — выбрали другой.
-pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
-    let mut changed = false;
-    let found = icon_results(i);
-    if found.is_empty() {
-        ui.label(
-            RichText::new("Ничего не нашлось: слова Lucide английские")
-                .small()
-                .color(MUTED),
-        );
-    }
-    egui::ScrollArea::vertical()
-        .max_height(220.0)
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (n, own) in found {
-                    let on = n == i.name;
-                    let label = if own {
-                        format!("{n} (свой, ui/icons)")
-                    } else {
-                        n.clone()
-                    };
-                    let r = if own {
-                        let tex = i
-                            .ui_dir
-                            .as_ref()
-                            .and_then(|d| thumb(ui.ctx(), &d.join(format!("icons/{n}.svg"))));
-                        match tex {
-                            Some(t) => ui.add(
-                                egui::Button::image(
-                                    egui::Image::new(&t).fit_to_exact_size(vec2(22.0, 22.0)),
-                                )
-                                .selected(on),
-                            ),
-                            None => ui.add(egui::Button::selectable(on, n.as_str())),
-                        }
-                    } else {
-                        if on {
-                            let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(28.0, 28.0));
-                            ui.painter().rect_filled(rect, RADIUS_S, SELECT_BG);
-                        }
-                        crate::editor::icons::button(ui, &n, 28.0, &n, "", true)
-                    };
-                    let r = r.on_hover_text(label.as_str());
-                    if own {
-                        r.widget_info(move || {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, &label)
-                        });
-                    }
-                    if r.clicked() && !on {
-                        i.name = n;
-                        changed = true;
-                    }
-                }
-            });
-        });
-    changed
-}
-
-/// Значки по поиску: свои (имя содержит набранное), потом Lucide.
-fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
-    let q = i.query.trim().to_lowercase();
-    let own = i
-        .own
-        .iter()
-        .filter(|n| n.contains(&q))
-        .map(|n| (n.clone(), true));
-    // Набор — как у значка сейчас; `ph:` в начале поиска переключает на Phosphor.
-    let ph = reyvec_icons::phosphor::PREFIX;
-    let phosphor = q.starts_with(ph) || (q.is_empty() && i.name.starts_with(ph));
-    let set: Vec<String> = if phosphor {
-        let q = q.strip_prefix(ph).unwrap_or(&q);
-        reyvec_icons::phosphor::search(reyvec_files::engine_root(), q, ICON_RESULTS)
-            .into_iter()
-            .map(|n| format!("{ph}{n}"))
-            .collect()
-    } else {
-        reyvec_icons::search(&q, ICON_RESULTS)
-            .into_iter()
-            .filter(|n| !i.own.iter().any(|o| o == n))
-            .map(str::to_owned)
-            .collect()
-    };
-    own.chain(set.into_iter().map(|n| (n, false)))
-        .take(ICON_RESULTS)
-        .collect()
-}
-
 /// Папка `ui/` проекта, где лежит файл `path` (ближайшая вверх).
 fn ui_dir_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
     path.ancestors()
@@ -795,10 +656,7 @@ pub(crate) fn fill(v: &mut Value, path: &std::path::Path, text: &str) {
             f.choices = super::quick_more::functions_near(dir);
             f.screen = path.to_path_buf();
         }
-        Value::Icon(i) => {
-            i.ui_dir = ui_dir_of(path);
-            i.own = own_icons(i.ui_dir.as_deref());
-        }
+        Value::Icon(i) => i.set_dir(ui_dir_of(path)),
         Value::Tr(t) => {
             if let Some(ui) = ui_dir_of(path) {
                 t.langs = super::quick_more::tr_values(&ui, &t.key);
@@ -854,7 +712,7 @@ fn images(ui_dir: Option<&std::path::Path>, ext: &str) -> Vec<String> {
 }
 
 /// Миниатюра картинки проекта (одна на файл, хранится в памяти egui).
-fn thumb(ctx: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
+pub(crate) fn thumb(ctx: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
     let id = egui::Id::unique(("rui-quick-thumb", file));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
@@ -938,7 +796,8 @@ impl Quick {
             .constrain(true)
             .show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(260.0);
+                    let wide = matches!(self.value, Value::Icon(_));
+                    ui.set_max_width(if wide { PICK_WIDTH } else { 260.0 });
                     let r = ui.label(RichText::new(title).small().color(TEXT_DIM));
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
                     match &mut self.value {
@@ -1451,21 +1310,7 @@ impl Quick {
                             }
                         }
                         Value::Icon(i) => {
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut i.query)
-                                    .hint_text("Поиск: sword, heart; ph:sword — Phosphor")
-                                    .desired_width(240.0),
-                            );
-                            r.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::TextInput,
-                                    true,
-                                    "Поиск значка",
-                                )
-                            });
-                            if self.opened + 1 >= ctx.cumulative_pass_nr() {
-                                r.request_focus();
-                            }
+                            search_field(ui, i, self.opened + 1 >= ctx.cumulative_pass_nr());
                             if icon_grid(ui, i) {
                                 changed = true;
                             }
@@ -1658,12 +1503,16 @@ mod tests {
         let Value::Icon(mut i) = v else { panic!() };
         assert_eq!(i.own, ["sword-gold"]);
         i.query = "sword".into();
-        let found = icon_results(&i);
+        let found = crate::editor::icon_pick::icon_results(&i);
         assert_eq!(found[0], ("sword-gold".to_owned(), true), "свои — первыми");
         assert!(found.iter().any(|(n, own)| n == "sword" && !own));
         // «ph:» — поиск по Phosphor с полки движка.
         i.query = "ph:dagger".into();
-        assert!(icon_results(&i).iter().any(|(n, _)| n == "ph:sword"));
+        assert!(
+            crate::editor::icon_pick::icon_results(&i)
+                .iter()
+                .any(|(n, _)| n == "ph:sword")
+        );
         i.name = "sword".into();
         assert_eq!(write(&Value::Icon(i)), "\"sword\"");
         let _ = std::fs::remove_dir_all(&dir);

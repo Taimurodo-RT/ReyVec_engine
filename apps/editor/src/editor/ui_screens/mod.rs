@@ -73,6 +73,7 @@ mod screen_card;
 #[allow(dead_code)]
 pub(crate) mod preview;
 mod quick;
+pub(crate) use quick::thumb as quick_thumb;
 mod quick_more;
 mod sample;
 #[cfg(test)]

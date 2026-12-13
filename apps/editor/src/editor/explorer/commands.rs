@@ -235,6 +235,13 @@ impl Explorer {
         {
             self.ask_convert();
         }
+        if crate::editor::icon_library::is_icons_place(&item.path)
+            && m.item("library", "Библиотека значков")
+                .hint("Все значки наборов и свои из ui/icons, крупно, с поиском")
+                .clicked()
+        {
+            crate::editor::icon_library::ask_open(&m.ctx());
+        }
         m.sub("tag", "Метки", |m| self.label_menu(m));
         if m.item("folder-search", "Показать в проводнике Windows")
             .clicked()
@@ -265,6 +272,11 @@ impl Explorer {
             .clicked()
         {
             self.undo();
+        }
+        if crate::editor::icon_library::is_icons_place(&self.dir)
+            && m.item("library", "Библиотека значков").clicked()
+        {
+            crate::editor::icon_library::ask_open(&m.ctx());
         }
         m.separator();
         if m.item("refresh-cw", "Перечитать папку").clicked() {

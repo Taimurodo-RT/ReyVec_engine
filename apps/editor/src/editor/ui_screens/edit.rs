@@ -262,6 +262,37 @@ impl UiScreens {
         Ok(())
     }
 
+    /// Библиотека значков (Зн.3): поставить значок `name` выбранному блоку — значку
+    /// `Icon` или кнопке. Ответ — словами, кому поставили; ошибка — почему нет.
+    pub(crate) fn put_icon(&mut self, name: &str) -> Result<String, String> {
+        let open = self
+            .open
+            .as_ref()
+            .ok_or("Откройте экран во вкладке «Интерфейс» и выберите значок или кнопку")?;
+        let screen = open
+            .screen
+            .as_ref()
+            .ok_or("Экран не прочитан: в файле ошибка")?;
+        let el = open
+            .selected
+            .as_ref()
+            .and_then(|p| screen.element(p))
+            .ok_or("Во «Интерфейсе» не выбран блок: выберите значок или кнопку")?;
+        let quoted = reyvec_ui::edit::quote(name);
+        let (edit, what) = match el.type_name.as_str() {
+            "Icon" => (Edit::First(quoted), "значку"),
+            "Button" => (Edit::Arg("icon", Some(quoted)), "кнопке"),
+            other => {
+                return Err(format!(
+                    "Выбран блок {other}: значок ставится только значку (Icon) или кнопке"
+                ));
+            }
+        };
+        let pos = el.pos;
+        self.apply(&edit, pos);
+        Ok(what.to_owned())
+    }
+
     /// Записать правку выбранного блока в файл и сразу перечитать его.
     pub(super) fn apply(&mut self, edit: &Edit, pos: reyvec_ui::Pos) {
         self.apply_many(std::slice::from_ref(edit), pos);

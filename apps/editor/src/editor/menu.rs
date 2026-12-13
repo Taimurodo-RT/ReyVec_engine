@@ -250,6 +250,11 @@ pub(crate) struct Menu<'u> {
 }
 
 impl<'u> Menu<'u> {
+    /// Окно редактора, где открыто меню (просьбы на следующий кадр).
+    pub(crate) fn ctx(&self) -> egui::Context {
+        self.ui.ctx().clone()
+    }
+
     pub(crate) fn new(ui: &'u mut Ui) -> Self {
         Self {
             ui,
