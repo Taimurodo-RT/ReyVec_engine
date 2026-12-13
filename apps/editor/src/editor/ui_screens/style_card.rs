@@ -1007,24 +1007,13 @@ impl UiScreens {
                     let mut chosen = false;
                     egui::Popup::from_toggle_button_response(&arrow)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .width(260.0)
+                        .width(super::icon_pick::PICK_WIDTH)
                         .show(|ui| {
                             let (_, pick) = open.icon_pick.get_or_insert_with(|| {
                                 (path.clone(), quick::IconPick::new(&now, Some(ui_dir)))
                             });
-                            let q = ui.add(
-                                egui::TextEdit::singleline(pick.query_mut())
-                                    .hint_text("Поиск: play, heart; ph:gear — Phosphor")
-                                    .desired_width(240.0),
-                            );
-                            q.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::TextInput,
-                                    true,
-                                    "Поиск значка",
-                                )
-                            });
-                            if quick::icon_grid(ui, pick) {
+                            super::icon_pick::search_field(ui, pick, false);
+                            if super::icon_pick::icon_grid(ui, pick) {
                                 let t = pick.name().to_owned();
                                 card.edits
                                     .push((Edit::Arg("icon", Some(format!("\"{t}\""))), true));
@@ -2804,6 +2793,26 @@ mod tests {
         bot.click_at(icon.rect.center());
         bot.settle();
         assert!(read().contains("icon: \"heart\""), "{}", read());
+        // Зн.1: снова «▾» — heart в «Недавних», категория «Игры» сужает сетку.
+        bot.click("▾");
+        bot.find("Недавние");
+        assert!(
+            bot.all("heart")
+                .iter()
+                .any(|w| w.role == egui::Role::Button),
+            "heart в «Недавних»"
+        );
+        bot.click("Игры");
+        bot.click("Поиск значка");
+        bot.type_only("sword");
+        let icon = bot
+            .all("sword")
+            .into_iter()
+            .find(|w| w.role == egui::Role::Button && w.label == "sword")
+            .expect("меч в «Играх»");
+        bot.click_at(icon.rect.center());
+        bot.settle();
+        assert!(read().contains("icon: \"sword\""), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

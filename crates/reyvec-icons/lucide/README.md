@@ -2,9 +2,10 @@
 
 Значки [Lucide](https://lucide.dev), версия в `src/lib.rs` (`LUCIDE_VERSION`). Лицензия — `LICENSE` (ISC; значки из Feather — MIT).
 
-Как обновить: скачать пакет `lucide-static` с npm, взять из него `icon-nodes.json`, `tags.json` и `LICENSE`, пересобрать два файла:
+Как обновить: скачать пакет `lucide-static` с npm, взять из него `icon-nodes.json`, `tags.json` и `LICENSE`, пересобрать файлы:
 
 - `icons.txt` — строка на значок: `имя|<элементы SVG>` (атрибуты из `icon-nodes.json` без `key`);
-- `tags.txt` — `имя|слово,слово`.
+- `tags.txt` — `имя|слово,слово`;
+- `categories.txt` — `имя|категория,категория` из файлов `icons/<имя>.json` репозитория Lucide (поле `categories`; `$extends:<имя>` — взять категории того значка). Новая категория Lucide — строкой в `CATEGORY_LIST` (`src/lib.rs`), иначе тест упадёт.
 
 Потом поменять `LUCIDE_VERSION` и прогнать `cargo test -p reyvec-icons`.

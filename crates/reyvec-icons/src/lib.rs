@@ -7,7 +7,8 @@
 //! Вторым набором для интерфейсов игры будет Phosphor (с весами thin…bold, fill, duotone).
 //!
 //! Данные лежат текстом внутри программы: `lucide/icons.txt` — строка на значок,
-//! `имя|<элементы SVG>`; `lucide/tags.txt` — `имя|слово,слово` для поиска. Оба файла
+//! `имя|<элементы SVG>`; `lucide/tags.txt` — `имя|слово,слово` для поиска;
+//! `lucide/categories.txt` — категории (по-русски их сводит [`CATEGORY_LIST`]). Файлы
 //! собраны из пакета `lucide-static` (версия в [`LUCIDE_VERSION`]); обновить — тем же
 //! способом, что в `lucide/README.md`.
 
@@ -21,6 +22,7 @@ pub const DEFAULT_WEIGHT: f32 = 2.0;
 
 const ICONS: &str = include_str!("../lucide/icons.txt");
 const TAGS: &str = include_str!("../lucide/tags.txt");
+const CATEGORIES: &str = include_str!("../lucide/categories.txt");
 
 fn table(text: &'static str) -> HashMap<&'static str, &'static str> {
     text.lines().filter_map(|l| l.split_once('|')).collect()
@@ -34,6 +36,100 @@ fn icons() -> &'static HashMap<&'static str, &'static str> {
 fn tags() -> &'static HashMap<&'static str, &'static str> {
     static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     T.get_or_init(|| table(TAGS))
+}
+
+fn categories_table() -> &'static HashMap<&'static str, &'static str> {
+    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    T.get_or_init(|| table(CATEGORIES))
+}
+
+/// Категория значков по-русски (Зн.1): одна на оба набора. `lucide` и `phosphor` —
+/// названия категорий в исходниках наборов (`lucide/categories.txt`,
+/// `icons/phosphor/categories.txt` на полке), пусто — у набора такой нет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Category {
+    /// Как называется в окне выбора.
+    pub name: &'static str,
+    /// Категории Lucide, которые сюда входят.
+    pub lucide: &'static [&'static str],
+    /// Категории Phosphor, которые сюда входят.
+    pub phosphor: &'static [&'static str],
+}
+
+const fn cat(
+    name: &'static str,
+    lucide: &'static [&'static str],
+    phosphor: &'static [&'static str],
+) -> Category {
+    Category {
+        name,
+        lucide,
+        phosphor,
+    }
+}
+
+/// Все категории по алфавиту; «Игры» первой — движок для игр.
+pub const CATEGORY_LIST: &[Category] = &[
+    cat("Игры", &["gaming"], &["games"]),
+    cat("Безопасность", &["security"], &[]),
+    cat("Бренды", &[], &["brands"]),
+    cat("Буквы и цифры", &["letters-digits"], &[]),
+    cat("Время", &["time"], &[]),
+    cat("Графики", &["charts"], &[]),
+    cat("Деньги", &["finance"], &["finances"]),
+    cat("Дизайн", &["design"], &["design"]),
+    cat("Дом", &["home"], &[]),
+    cat("Доставка", &["logistics"], &[]),
+    cat("Доступность", &["accessibility"], &[]),
+    cat("Еда и напитки", &["food-beverage"], &[]),
+    cat("Животные", &["animals"], &[]),
+    cat("Здания", &["buildings"], &[]),
+    cat("ИИ", &["ai"], &[]),
+    cat("Инструменты", &["tools"], &[]),
+    cat("Курсоры", &["cursors"], &[]),
+    cat("Люди", &["people"], &["people"]),
+    cat("Математика", &["math"], &[]),
+    cat("Медиа", &["multimedia"], &["media"]),
+    cat("Медицина", &["medical"], &["health & wellness"]),
+    cat("Навигация", &["navigation"], &[]),
+    cat("Наука", &["science"], &[]),
+    cat("Общение", &["communication"], &["communications"]),
+    cat("Офис", &[], &["office"]),
+    cat("Погода", &["weather"], &["weather"]),
+    cat("Почта", &["mail"], &[]),
+    cat("Предметы", &[], &["objects"]),
+    cat("Природа", &["nature"], &["nature"]),
+    cat("Путешествия", &["travel"], &["maps & travel"]),
+    cat("Раскладка", &["layout"], &[]),
+    cat(
+        "Разработка",
+        &["development"],
+        &["technology & development"],
+    ),
+    cat("Связь", &["connectivity"], &[]),
+    cat("Система", &[], &["system"]),
+    cat("Соцсети", &["social"], &[]),
+    cat("Спорт", &["sports"], &[]),
+    cat("Стрелки", &["arrows"], &["arrows"]),
+    cat("Текст", &["text"], &["editor"]),
+    cat("Транспорт", &["transportation"], &[]),
+    cat("Уведомления", &["notifications"], &[]),
+    cat("Устройства", &["devices"], &[]),
+    cat("Учёба", &["education"], &[]),
+    cat("Учётная запись", &["account"], &[]),
+    cat("Файлы", &["files"], &[]),
+    cat("Фигуры", &["shapes"], &[]),
+    cat("Фото", &["photography"], &[]),
+    cat("Покупки", &["shopping"], &["commerce"]),
+    cat("Экология", &["sustainability"], &[]),
+    cat("Эмодзи", &["emoji"], &[]),
+];
+
+/// Значок Lucide `name` входит в категорию `c`.
+pub fn in_category(name: &str, c: &Category) -> bool {
+    categories_table()
+        .get(bare(name))
+        .is_some_and(|cs| cs.split(',').any(|x| c.lucide.contains(&x)))
 }
 
 /// Имя без приставки набора: `lucide:settings` и `settings` — один значок.
@@ -97,6 +193,7 @@ pub fn svg(name: &str, weight: f32, color: &str) -> Option<String> {
 /// Он в шесть раз больше Lucide (1512 значков × 6 весов, около 4 МБ текста), поэтому не
 /// вшит в программу, а лежит на полке движка: `engine-content/icons/phosphor/<вес>.txt`
 /// (строка на значок, `имя|<элементы SVG 256×256>`), `tags.txt` — слова для поиска,
+/// `categories.txt` — категории (пакет `@phosphor-icons/core`, поле `categories`),
 /// `LICENSE` — MIT. Папку полки даёт вызывающий (`reyvec_files::engine_root`), так
 /// крейт остаётся без зависимостей. Файл веса читается один раз, при первом значке.
 pub mod phosphor {
@@ -168,6 +265,13 @@ pub mod phosphor {
         ))
     }
 
+    /// Значок `name` (без приставки) входит в категорию `c` (нет полки — нет).
+    pub fn in_category(shelf: &Path, name: &str, c: &super::Category) -> bool {
+        table(shelf, "categories.txt")
+            .and_then(|t| t.get(name))
+            .is_some_and(|cs| cs.split(',').any(|x| c.phosphor.contains(&x)))
+    }
+
     /// Значки, у которых в имени или словах есть `query`: сначала по имени.
     pub fn search(shelf: &Path, query: &str, limit: usize) -> Vec<String> {
         let Some(tags) = table(shelf, "tags.txt") else {
@@ -194,6 +298,48 @@ pub mod phosphor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_category_has_icons_and_every_source_category_is_used() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        for c in CATEGORY_LIST {
+            let lucide = names().filter(|n| in_category(n, c)).count();
+            let ph = phosphor::search(&shelf, "", 5000)
+                .iter()
+                .filter(|n| phosphor::in_category(&shelf, n, c))
+                .count();
+            assert!(lucide + ph > 0, "пустая категория «{}»", c.name);
+            assert_eq!(lucide > 0, !c.lucide.is_empty(), "{}", c.name);
+            assert_eq!(ph > 0, !c.phosphor.is_empty(), "{}", c.name);
+        }
+        // Каждая категория исходников попала в какую-то нашу.
+        let used = |x: &str, ph: bool| {
+            CATEGORY_LIST
+                .iter()
+                .any(|c| if ph { c.phosphor } else { c.lucide }.contains(&x))
+        };
+        for cs in CATEGORIES
+            .lines()
+            .filter_map(|l| l.split_once('|'))
+            .map(|(_, c)| c)
+        {
+            for x in cs.split(',') {
+                assert!(used(x, false), "категория Lucide «{x}» без русской");
+            }
+        }
+        let text = std::fs::read_to_string(shelf.join("icons/phosphor/categories.txt")).unwrap();
+        for cs in text
+            .lines()
+            .filter_map(|l| l.split_once('|'))
+            .map(|(_, c)| c)
+        {
+            for x in cs.split(',').filter(|x| !x.is_empty()) {
+                assert!(used(x, true), "категория Phosphor «{x}» без русской");
+            }
+        }
+        assert!(in_category("heart", &CATEGORY_LIST[0]));
+        assert!(phosphor::in_category(&shelf, "sword", &CATEGORY_LIST[0]));
+    }
 
     #[test]
     fn phosphor_is_read_from_the_shelf() {

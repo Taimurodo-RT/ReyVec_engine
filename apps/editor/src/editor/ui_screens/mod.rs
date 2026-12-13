@@ -62,6 +62,7 @@ mod dialogs;
 mod edit;
 mod elements;
 mod files;
+mod icon_pick;
 mod langs;
 mod layers_card;
 mod lens;
