@@ -12,9 +12,18 @@ use super::style_card::{Card, hex_of, num};
 use super::*;
 
 /// Состояния: слово в файле, подпись, когда бывает.
-const STATES: [(&str, &str, &str); 12] = [
+const STATES: [(&str, &str, &str); 14] = [
     ("hover", "Наведение", "Мышь над блоком"),
-    ("pressed", "Нажатие", "Кнопку мыши держат на блоке"),
+    (
+        "pressed",
+        "Нажатие",
+        "Блок зажат: кнопку мыши держат на нём",
+    ),
+    (
+        "held",
+        "Удерживают",
+        "Кнопку мыши держат на блоке дольше полсекунды",
+    ),
     ("focus", "Фокус", "Блок выбран клавишами или геймпадом"),
     (
         "disabled",
@@ -29,6 +38,11 @@ const STATES: [(&str, &str, &str); 12] = [
         "Ползунок или блок с .drag, пока его тянут",
     ),
     ("open", "Открыт", "Раскрытый блок, .expand"),
+    (
+        "drop_hover",
+        "Над ним несут",
+        "Над блоком с «принимает брошенное» несут то, что тащится",
+    ),
     ("first", "Первый", "Первый среди соседей"),
     ("last", "Последний", "Последний среди соседей"),
     (
@@ -411,6 +425,49 @@ impl UiScreens {
                 }
                 rows.dot(ui, "offset");
             });
+            // Проиграть движение (Вз.2): один раз, когда блок входит в состояние.
+            ui.horizontal(|ui| {
+                Card::label(ui, "Проиграть");
+                let now = rows
+                    .args("animation")
+                    .and_then(|a| a.split(',').next())
+                    .map(|n| n.trim().to_owned());
+                let shown = match now.as_deref() {
+                    None => "Нет".to_owned(),
+                    Some(n) => super::style_card::ATTENTION
+                        .iter()
+                        .find(|a| a.0 == n)
+                        .map_or_else(|| n.to_owned(), |a| a.1.to_owned()),
+                };
+                egui::ComboBox::from_id_salt("ui-state-motion")
+                    .selected_text(shown)
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(now.is_none(), "Нет").clicked() && now.is_some() {
+                            rows.edits
+                                .push((Edit::StateRemove(state.clone(), "animation"), true));
+                        }
+                        for (name, label) in super::style_card::ATTENTION {
+                            if ui
+                                .selectable_label(now.as_deref() == Some(name), label)
+                                .clicked()
+                                && now.as_deref() != Some(name)
+                            {
+                                rows.edits.push((
+                                    Edit::StateSet(
+                                        state.clone(),
+                                        "animation",
+                                        format!("{name}, 0.6"),
+                                    ),
+                                    true,
+                                ));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Движение один раз, когда блок входит в состояние");
+                rows.dot(ui, "animation");
+            });
             if !own.iter().any(|(n, _)| n == "transition") && look.transition <= 0.0 {
                 ui.label(
                     RichText::new(
@@ -421,13 +478,79 @@ impl UiScreens {
                 );
             }
         });
+        // Показать часть (Вз.2): дочерний блок виден, только пока родитель в состоянии —
+        // у него `.opacity(0)` и `.<состояние> { .opacity(1) }` (состояния наследуются).
+        let mut parts_edits: Vec<(Edit, reyvec_ui::Pos)> = Vec::new();
+        if UiScreen::state_bit(&state).is_some() {
+            let parts: Vec<(String, reyvec_ui::Pos, bool)> = el
+                .children
+                .iter()
+                .enumerate()
+                .filter(|(_, ch)| ch.pos.file == 0 && ch.pos != el.pos)
+                .filter_map(|(i, ch)| {
+                    let b = reyvec_ui::edit::block_at(&src, ch.pos.line, ch.pos.column)?;
+                    let hidden = b
+                        .mods
+                        .iter()
+                        .rev()
+                        .find(|m| m.name == "opacity" && !m.inner)
+                        .and_then(|m| m.args.clone())
+                        .is_some_and(|r| src[r].trim() == "0");
+                    let shown =
+                        reyvec_ui::edit::state_modifiers(&src, ch.pos.line, ch.pos.column, &state)
+                            .iter()
+                            .any(|(n, a)| n == "opacity" && a.trim() == "1");
+                    let mut p = path.clone();
+                    p.push(i);
+                    Some((title(ch, screen, &p), ch.pos, hidden && shown))
+                })
+                .collect();
+            if !parts.is_empty() {
+                Card::section(ui, "Показать часть", |ui| {
+                    ui.label(
+                        RichText::new("Отмеченные части видны, только пока блок в этом состоянии")
+                            .small()
+                            .color(MUTED),
+                    );
+                    for (name, pos, on) in parts {
+                        let mut now = on;
+                        if ui
+                            .checkbox(&mut now, name)
+                            .on_hover_text(format!(
+                                "Часть прозрачна, а в .{state} — видна (.opacity)"
+                            ))
+                            .changed()
+                        {
+                            if now {
+                                parts_edits.push((Edit::Set("opacity", "0".into()), pos));
+                                parts_edits.push((
+                                    Edit::StateSet(state.clone(), "opacity", "1".into()),
+                                    pos,
+                                ));
+                            } else {
+                                parts_edits
+                                    .push((Edit::StateRemove(state.clone(), "opacity"), pos));
+                                parts_edits.push((Edit::Remove("opacity"), pos));
+                            }
+                        }
+                    }
+                });
+            }
+        }
         // Что в состоянии задано, но мышью здесь не правится: остаётся в файле.
         let other: Vec<String> = own
             .iter()
             .filter(|(n, _)| {
                 !matches!(
                     n.as_str(),
-                    "color" | "background" | "opacity" | "border" | "rotate" | "scale" | "offset"
+                    "color"
+                        | "background"
+                        | "opacity"
+                        | "border"
+                        | "rotate"
+                        | "scale"
+                        | "offset"
+                        | "animation"
                 )
             })
             .map(|(n, a)| format!(".{n}({a})"))
@@ -454,6 +577,9 @@ impl UiScreens {
         if drop {
             edits.push((Edit::StateDrop(state.clone()), true));
             self.style_state = String::new();
+        }
+        for (edit, at) in parts_edits {
+            self.apply(&edit, at);
         }
         for (edit, now) in edits {
             if now {
@@ -515,6 +641,71 @@ mod tests {
         let src = read();
         assert!(!src.contains(".hover"), "{src}");
         assert!(src.contains(".pressed { .opacity(0.5) }"), "{src}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вз.2: «Удерживают» и «Над ним несут» в списке; «Проиграть» пишет движение в
+    /// состояние, «Показать часть» прячет дочерний блок до наведения.
+    #[test]
+    fn state_motion_and_parts_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-vz2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить столбец");
+        bot.settle();
+        bot.click("Добавить текст");
+        bot.settle();
+        assert!(read().contains("Column"), "{}", read());
+        bot.select_ui("Column");
+        bot.settle();
+        bot.click("Состояния");
+        bot.settle();
+        bot.find("Удерживают");
+        bot.find("Над ним несут");
+        bot.click("Наведение");
+        bot.settle();
+        bot.choose("Нет", "Пульс");
+        bot.settle();
+        assert!(
+            read().contains(".hover { .animation(pulse, 0.6) }"),
+            "{}",
+            read()
+        );
+        let part = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == egui::accesskit::Role::CheckBox && w.label.starts_with("Text"))
+            .expect("часть «Text» в «Показать часть»")
+            .clone();
+        bot.click_at(part.rect.center());
+        bot.settle();
+        let src = read();
+        assert!(
+            src.contains(".opacity(0)") && src.contains(".hover { .opacity(1) }"),
+            "{src}"
+        );
+        assert!(reyvec_ui::UiScreen::parse(&src).is_ok(), "{src}");
+        // Снять галочку — часть видна всегда.
+        let part = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == egui::accesskit::Role::CheckBox && w.label.starts_with("Text"))
+            .unwrap()
+            .clone();
+        bot.click_at(part.rect.center());
+        bot.settle();
+        let src = read();
+        assert!(!src.contains(".opacity("), "{src}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

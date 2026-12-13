@@ -567,6 +567,8 @@ pub struct UiScreen {
     /// Над какой кнопкой мышь, какая нажата и какая выбрана клавиатурой (пути в дереве).
     hover: Option<Vec<usize>>,
     pressed: Option<Vec<usize>>,
+    /// Сколько секунд держат нажатым `pressed` (Вз.2): с [`model::HOLD_SECS`] — удержание.
+    held: f32,
     /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
     shown_state: Option<(Vec<usize>, u16)>,
     /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
@@ -1559,6 +1561,7 @@ impl UiScreen {
             placed: true,
             following: std::cell::Cell::new(0),
             carry: None,
+            held: 0.0,
             ghost_at: std::cell::Cell::new(None),
             overflow: std::cell::RefCell::new(Vec::new()),
             scroll: std::collections::HashMap::new(),
@@ -1840,6 +1843,7 @@ impl UiScreen {
             return self.covers(self.pointer);
         }
         self.pressed.clone_from(&self.hover);
+        self.held = 0.0;
         self.restyle = true;
         // Ползунок: значение сразу под мышью, дальше он тянется за ней.
         if let Some(path) = self.hover.clone()
@@ -2555,6 +2559,16 @@ impl UiScreen {
             return true;
         }
         let edge = self.edge_scroll(dt);
+        // Удержание (Вз.2): нажатую кнопку держат — с HOLD_SECS у неё состояние `.held`.
+        let holding = self.pressed.is_some() && !self.carrying() && self.drag.is_none();
+        if holding && self.held < model::HOLD_SECS {
+            self.held += dt;
+            if self.held >= model::HOLD_SECS {
+                self.restyle = true;
+                self.fresh = false;
+            }
+        }
+        let holding = holding && self.held < model::HOLD_SECS;
         // Эффекты по буквам (ТК.7): буквы двигаются, пока их видно.
         self.text_time = (self.text_time + dt) % FX_PERIOD;
         let fx = self.fx_live.get();
@@ -2579,7 +2593,7 @@ impl UiScreen {
             self.fresh = false;
         }
         self.animating = moving;
-        moving || edge || fx || self.gpu_live.get() || self.typing.is_some()
+        moving || edge || fx || holding || self.gpu_live.get() || self.typing.is_some()
     }
 
     /// Блок тащат к краю прокрутки (И.8в): она сама едет туда, чтобы донести его до
@@ -2854,8 +2868,18 @@ impl UiScreen {
             .iter()
             .chain(&self.preview_states)
             .map(|(p, bits)| (p, *bits));
+        // Удерживают (Вз.2): нажата дольше HOLD_SECS, и это не перетаскивание.
+        let held = self
+            .pressed
+            .clone()
+            .filter(|_| self.held >= model::HOLD_SECS && dragged.is_none());
+        // Над ним несут (Вз.2): пока тащат, «наведён» блок с `.drop` под мышью.
+        let carrying = self.carry.as_ref().is_some_and(|c| c.moving);
+        let drop_over = self.hover.clone().filter(|_| carrying);
         let marks = [
             (self.hover.as_ref(), model::HOVER),
+            (held.as_ref(), model::HELD),
+            (drop_over.as_ref(), model::DROP_HOVER),
             (self.pressed.as_ref(), model::PRESSED),
             (shown.as_ref(), model::FOCUS),
             (typing.as_ref(), model::FOCUS),
@@ -6394,6 +6418,97 @@ mod tests {
         ui.key(UiKey::Prev);
         let draw = ui.draw(view).clone();
         assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
+    }
+
+    /// Вз.2: движение в состоянии играет один раз при входе в него и заново при
+    /// следующем входе; дочерний блок с `.opacity(0)` виден, пока родитель наведён.
+    #[test]
+    fn state_motion_plays_on_entry_and_parts_show_on_hover() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Column {
+                    Rect().size(100, 50).background(#FFFFFF)
+                    Rect().size(100, 50).background(#00FF00).opacity(0)
+                        .hover { .opacity(1) }
+                }
+                .size(100, 100).background(#000000).press()
+                .hover { .animation(pulse, 0.6) }
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        let green = |ui: &mut UiScreen| {
+            ui.draw(view)
+                .quads
+                .iter()
+                .find(|q| q.color[1] > 0.9 && q.color[0] < 0.1)
+                .map_or(0.0, |q| q.color[3])
+        };
+        ui.draw(view);
+        assert!(!ui.advance(0.1), "без наведения ничего не движется");
+        assert!(green(&mut ui) < 0.01, "часть спрятана");
+        ui.pointer_move([50.0, 30.0]);
+        ui.draw(view);
+        assert!(ui.advance(0.3), "вошли в наведение — движение играет");
+        assert!(green(&mut ui) > 0.99, "часть видна при наведении");
+        ui.advance(0.4);
+        assert!(!ui.advance(0.1), "один раз, не по кругу");
+        ui.pointer_move([500.0, 500.0]);
+        ui.draw(view);
+        ui.advance(0.1);
+        ui.pointer_move([50.0, 30.0]);
+        ui.draw(view);
+        assert!(ui.advance(0.1), "снова вошли — играет заново");
+    }
+
+    /// Вз.2: `.held { }` — после полсекунды удержания, `.drop_hover { }` — у места,
+    /// над которым несут блок.
+    #[test]
+    fn held_and_drop_hover_states_follow_the_mouse() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Row(spacing: 10) {
+                    Rect().size(100, 100).background(#FFFFFF).press()
+                        .held { .background(#FF0000) }
+                    Rect().size(100, 100).background(#FFFFFF).drag(1)
+                    Rect().size(100, 100).background(#FFFFFF).drop(put, 2)
+                        .drop_hover { .background(#00FF00) }
+                }
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        let color = |ui: &mut UiScreen, x: f32| {
+            ui.draw(view)
+                .quads
+                .iter()
+                .find(|q| q.rect[0] <= x && x < q.rect[2] && q.rect[1] < 50.0)
+                .map(|q| q.color)
+                .unwrap()
+        };
+        ui.draw(view);
+        ui.pointer_move([50.0, 50.0]);
+        ui.pointer_down();
+        assert!(ui.advance(0.3), "удержание ещё ждёт кадров");
+        assert!(color(&mut ui, 50.0)[1] > 0.9, "0.3 с — ещё не удержание");
+        ui.advance(0.3);
+        let c = color(&mut ui, 50.0);
+        assert!(c[0] > 0.9 && c[1] < 0.1, "удерживают: {c:?}");
+        ui.pointer_up();
+        assert!(color(&mut ui, 50.0)[1] > 0.9, "отпустили");
+        // Несут второй блок над третьим.
+        ui.pointer_move([160.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([200.0, 50.0]);
+        ui.pointer_move([270.0, 50.0]);
+        assert!(ui.carrying());
+        ui.advance(0.6);
+        let c = color(&mut ui, 270.0);
+        assert!(c[0] < 0.1 && c[1] > 0.9, "над ним несут: {c:?}");
+        ui.pointer_up();
+        assert!(color(&mut ui, 270.0)[0] > 0.9, "бросили");
     }
 
     #[test]

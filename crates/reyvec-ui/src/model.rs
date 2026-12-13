@@ -787,6 +787,12 @@ pub const SELECTED: u16 = 32;
 pub const DRAGGED: u16 = 64;
 /// Раскрыт: `.expand` (МЭ.6).
 pub const OPEN: u16 = 128;
+/// Удерживают: кнопку мыши держат на блоке дольше [`HOLD_SECS`] (Вз.2).
+pub const HELD: u16 = 256;
+/// Над ним несут: блок с `.drop`, над которым мышь несёт блок с `.drag` (Вз.2).
+pub const DROP_HOVER: u16 = 512;
+/// Сколько секунд держать кнопку мыши, чтобы нажатие стало удержанием (Вз.2).
+pub const HOLD_SECS: f32 = 0.5;
 
 /// Экран: корень — `Stack` на весь экран.
 #[derive(Clone, Debug, PartialEq)]
@@ -1022,6 +1028,8 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "selected",
     "dragged",
     "open",
+    "held",
+    "drop_hover",
     "layer",
     "expand",
     "first",
@@ -1034,8 +1042,22 @@ pub(crate) const MODIFIERS: &[&str] = &[
 /// Модификаторы состояний и места среди соседей: `.hover { ... }` действует, только когда
 /// условие выполнено.
 const STATES: &[&str] = &[
-    "hover", "pressed", "focus", "disabled", "checked", "selected", "dragged", "open", "first",
-    "last", "odd", "even", "nth", "when",
+    "hover",
+    "pressed",
+    "focus",
+    "disabled",
+    "checked",
+    "selected",
+    "dragged",
+    "open",
+    "held",
+    "drop_hover",
+    "first",
+    "last",
+    "odd",
+    "even",
+    "nth",
+    "when",
 ];
 /// Модификатор состояния или места среди соседей (`.hover`, `.when`, `.first`…).
 pub(crate) fn is_state(name: &str) -> bool {
@@ -2271,6 +2293,8 @@ fn state_on(m: &Modifier, el: &Element, states: u16, env: &Env) -> Result<bool, 
         "selected" => states & SELECTED != 0,
         "dragged" => states & DRAGGED != 0,
         "open" => states & OPEN != 0,
+        "held" => states & HELD != 0,
+        "drop_hover" => states & DROP_HOVER != 0,
         "first" => el.index == 0,
         "last" => n == el.siblings,
         "odd" => !n.is_multiple_of(2),
@@ -2299,6 +2323,8 @@ pub(crate) fn state_bit(name: &str) -> Option<u16> {
         "selected" => SELECTED,
         "dragged" => DRAGGED,
         "open" => OPEN,
+        "held" => HELD,
+        "drop_hover" => DROP_HOVER,
         _ => return None,
     })
 }

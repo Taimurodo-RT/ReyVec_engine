@@ -59,7 +59,7 @@ const ENTERS: [(Option<Enter>, &str, &str); 7] = [
 ];
 
 /// Готовые движения «Внимание» (АН.1): имя анимации движка и подпись.
-const ATTENTION: [(&str, &str); 4] = [
+pub(super) const ATTENTION: [(&str, &str); 4] = [
     ("pulse", "Пульс"),
     ("shake", "Тряска"),
     ("float", "Парение"),
