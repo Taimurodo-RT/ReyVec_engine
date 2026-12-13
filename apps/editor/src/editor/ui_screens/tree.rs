@@ -265,6 +265,23 @@ pub(super) fn tree(
         {
             *view.renaming = Some((path.clone(), el.id.clone().unwrap_or_default()));
         }
+        // СЛ.3: перенести блок в слой экрана.
+        let layers = super::layers_card::layers_of(s);
+        if el.layer_name.is_none() && !in_button && !layers.is_empty() {
+            m.sub("layers", "В слой", |m| {
+                for (i, layer, (l, c)) in &layers {
+                    if m.item("layers", layer)
+                        .enabled(path.first() != Some(i))
+                        .clicked()
+                    {
+                        view.ops.push(Op::Move(
+                            path.clone(),
+                            reyvec_ui::edit::Place::Inside(*l, *c),
+                        ));
+                    }
+                }
+            });
+        }
         m.separator();
         let mut picked = None;
         super::view::look_items(m, !in_button, &mut picked);

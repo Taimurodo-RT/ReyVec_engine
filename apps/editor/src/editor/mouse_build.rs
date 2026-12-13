@@ -985,6 +985,45 @@ mod tests {
             "{}",
             read()
         );
+        // СЛ.3: текст — в слой «Окно» из меню строки дерева.
+        let row = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::Button && w.label == "Text «Текст»")
+            .expect("строка текста в дереве")
+            .rect
+            .center();
+        bot.right_click_at(row);
+        bot.click("В слой");
+        bot.click("Окно");
+        bot.settle();
+        let mut s = reyvec_ui::UiScreen::parse(&read()).unwrap();
+        s.show("Main");
+        assert_eq!(
+            shape(s.root().unwrap()),
+            "Main(Layer Layer(Text))",
+            "{}",
+            read()
+        );
+        // «+ Слой» у холста, имя и «Мышь насквозь» у слоя.
+        bot.select_ui("Холст «Main»");
+        bot.click("+ Слой");
+        bot.settle();
+        assert!(read().contains("Layer(\"Слой 1\")"), "{}", read());
+        bot.select_ui("Слой «Слой 1»");
+        let w = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.label == "Имя слоя")
+            .expect("поле имени слоя")
+            .clone();
+        bot.click_at(w.rect.center());
+        bot.type_text("Подсказки");
+        assert!(read().contains("Layer(\"Подсказки\")"), "{}", read());
+        bot.select_ui("Слой «Подсказки»");
+        bot.click("Мышь насквозь");
+        bot.settle();
+        assert_eq!(read().matches(".passthrough()").count(), 2, "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

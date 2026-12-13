@@ -583,6 +583,8 @@ impl UiScreens {
         };
         // Шрифт языка: файл языка, вместо какого шрифта и какой (`None` — убрать).
         let mut lang_font: Option<(std::path::PathBuf, String, Option<String>)> = None;
+        // Новый слой (СЛ.3): где и каким текстом.
+        let mut add_layer: Option<(Place, String)> = None;
         if table {
             heading(ui, &format!("БАЗОВЫЙ СТИЛЬ: {}", el.type_name));
             ui.label(
@@ -1240,6 +1242,11 @@ impl UiScreens {
             }
         }
 
+        // Слой (СЛ.3): имя и «Мышь насквозь».
+        if !table && let Some(name) = &el.layer_name {
+            card.layer_section(ui, &mut open.typing_arg, &path, name, el.passthrough);
+        }
+
         // Раскладка.
         // Холст (корень экрана): размер — всё окно игры, своё — только отступ внутри.
         let canvas = path.is_empty() && !table;
@@ -1263,6 +1270,18 @@ impl UiScreens {
                 );
                 // Экран (СВ.5): роль, слой, скрипт.
                 card.screen_rows(ui, &mut open.typing_arg, &path, &own_mods, screen.script());
+                // Слои (СЛ.3): новый — в конец экрана, поверх прежних.
+                if el.pos.file == 0
+                    && ui
+                        .button("+ Слой")
+                        .on_hover_text("Новый слой поверх прежних: холст на всё окно")
+                        .clicked()
+                {
+                    add_layer = Some((
+                        Place::Inside(el.pos.line, el.pos.column),
+                        super::layers_card::new_layer(screen),
+                    ));
+                }
             });
         } else {
             Card::section(ui, "Раскладка", |ui| {
@@ -2051,6 +2070,9 @@ impl UiScreens {
                     .said
                     .push((BAD, format!("шрифт языка не записан: {e}"))),
             }
+        }
+        if let Some((place, text)) = add_layer {
+            self.run(vec![Op::Insert(place, text)]);
         }
         if replay && let Some(screen) = self.open.as_mut().and_then(|o| o.screen.as_mut()) {
             screen.restart_enter();

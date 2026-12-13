@@ -63,6 +63,7 @@ mod edit;
 mod elements;
 mod files;
 mod langs;
+mod layers_card;
 mod lens;
 mod live;
 mod logic;
