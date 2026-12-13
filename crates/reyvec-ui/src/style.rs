@@ -42,6 +42,8 @@ pub struct FlatRule {
     pub origin: String,
     /// Базовый стиль темы с этим номером в [`StyleSet::themes`] (И.14г); `None` — обычный.
     pub theme: Option<usize>,
+    /// Стиль движка (типы текста `Text.h1`…): слабее тем и всех стилей проекта.
+    pub system: bool,
 }
 
 /// Что известно о блоке для сопоставления со стилями.
@@ -77,6 +79,15 @@ impl StyleSet {
     pub fn add_rules(&mut self, rules: &[StyleRule], file_name: &str) {
         for r in rules {
             self.flatten(r, &[], file_name, None);
+        }
+    }
+
+    /// Стили движка (типы текста): действуют при любой теме, но слабее всех остальных.
+    pub fn add_system_rules(&mut self, rules: &[StyleRule], file_name: &str) {
+        let from = self.rules.len();
+        self.add_rules(rules, file_name);
+        for r in &mut self.rules[from..] {
+            r.system = true;
         }
     }
 
@@ -128,6 +139,7 @@ impl StyleSet {
                 order: self.rules.len(),
                 origin: format!("style {name} ({file_name}, строка {})", rule.pos.line),
                 theme,
+                system: false,
             });
         }
         for n in &rule.nested {
@@ -155,8 +167,8 @@ impl StyleSet {
                     .all(|sel| up.by_ref().any(|a| matches(sel, a)))
             })
             .collect();
-        // Базовые стили темы — под всей лестницей.
-        found.sort_by_key(|r| (r.theme.is_none(), r.rung, r.order));
+        // Стили движка — ниже всех, базовые стили темы — под всей лестницей проекта.
+        found.sort_by_key(|r| (!r.system, r.theme.is_none(), r.rung, r.order));
         found
     }
 

@@ -606,6 +606,44 @@ impl UiScreens {
         };
         // Текст.
         Card::section(ui, "Текст", |ui| {
+            // Тип текста (как H1, p в вебе): стиль `Text.h1` движка или темы.
+            if !table && matches!(el.kind, Kind::Text(_)) {
+                let now = block.as_ref().and_then(|b| {
+                    let m = b.mods.iter().rev().find(|m| m.name == "look" && !m.inner)?;
+                    Some(src[m.args.clone()?].trim().to_owned())
+                });
+                ui.horizontal(|ui| {
+                    Card::label(ui, "Тип");
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for ((word, label), short) in reyvec_ui::TEXT_TYPES
+                        .iter()
+                        .zip(["H1", "H2", "H3", "P", "S", "C"])
+                    {
+                        let on = now.as_deref() == Some(*word);
+                        let r = ui
+                            .add(egui::Button::selectable(on, short).min_size(vec2(26.0, 20.0)))
+                            .on_hover_text(format!("{label}: стиль Text.{word} темы (или движка)"));
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::Button,
+                                true,
+                                on,
+                                format!("Тип текста: {label}"),
+                            )
+                        });
+                        if r.clicked() {
+                            card.edits.push((
+                                if on {
+                                    Edit::Remove("look")
+                                } else {
+                                    Edit::Set("look", (*word).to_owned())
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                });
+            }
             let literal = block
                 .as_ref()
                 .and_then(|b| b.args.clone())
@@ -2642,6 +2680,41 @@ mod tests {
         bot.click_at(icon.rect.center());
         bot.settle();
         assert!(read().contains("icon: \"heart\""), "{}", read());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Тип текста: кнопки H1…C ставят `.look(h1)`, повторный щелчок снимает.
+    #[test]
+    fn text_type_buttons_set_the_look() {
+        let dir = std::env::temp_dir().join(format!("reyvec-text-type-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.settle();
+        bot.click("Тип текста: Заголовок 1");
+        bot.settle();
+        assert!(read().contains(".look(h1)"), "{}", read());
+        bot.click("Тип текста: Подпись");
+        bot.settle();
+        assert!(
+            read().contains(".look(caption)") && !read().contains("h1"),
+            "{}",
+            read()
+        );
+        bot.click("Тип текста: Подпись");
+        bot.settle();
+        assert!(!read().contains(".look("), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

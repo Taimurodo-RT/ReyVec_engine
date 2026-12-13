@@ -1370,6 +1370,13 @@ impl UiScreen {
             return Err(UiError::Empty);
         }
         let mut styles = style::StyleSet::default();
+        // Типы текста движка (`Text("…").look(h1)`): слабее всего, что ниже.
+        {
+            let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
+            names.push("system:text-types".to_owned());
+            let part = syntax::parse_file(SYSTEM_TEXT_TYPES, id)?;
+            styles.add_system_rules(&part.styles, "system:text-types");
+        }
         for inc in &doc.head {
             let file = with_rui(&inc.path);
             if names.contains(&file) {
@@ -4973,6 +4980,17 @@ pub const SYSTEM: &str = "system:";
 pub const SYSTEM_LIBRARY: &str = include_str!("../../../engine-content/ui/library.rui");
 /// Готовые движения движка (АН.1): `animation pulse`, `shake`, `float`, `swing`.
 pub const SYSTEM_MOTIONS: &str = include_str!("../../../engine-content/ui/motions.rui");
+/// Типы текста движка (H1, H2, H3, абзац, мелкий, подпись): `Text("…").look(h1)`.
+pub const SYSTEM_TEXT_TYPES: &str = include_str!("../../../engine-content/ui/text-types.rui");
+/// Слова типов текста по порядку и их подписи.
+pub const TEXT_TYPES: [(&str, &str); 6] = [
+    ("h1", "Заголовок 1"),
+    ("h2", "Заголовок 2"),
+    ("h3", "Заголовок 3"),
+    ("p", "Текст"),
+    ("small", "Мелкий"),
+    ("caption", "Подпись"),
+];
 /// Имена готовых движений: для панели «Движение» редактора.
 pub const MOTION_PRESETS: [&str; 4] = ["pulse", "shake", "float", "swing"];
 
@@ -6579,6 +6597,38 @@ mod tests {
         ui.key(UiKey::Prev);
         let draw = ui.draw(view).clone();
         assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
+    }
+
+    /// Типы текста: `.look(h1)` берёт размер из стилей движка; тема или файл стилей с
+    /// тем же `Text.h1` сильнее; без типа — как раньше.
+    #[test]
+    fn text_types_come_from_the_engine_and_yield_to_themes() {
+        let font = |src: &str| {
+            let ui = UiScreen::parse(src).unwrap();
+            let el = ui.element(&[0]).unwrap().clone();
+            (el.font, el.weight)
+        };
+        assert_eq!(font(r#"screen A { Text("Глава").look(h1) }"#), (64.0, 700));
+        assert_eq!(font(r#"screen A { Text("Мелко").look(small) }"#).0, 20.0);
+        let plain = font(r#"screen A { Text("Просто") }"#).0;
+        assert!(plain != 64.0);
+        assert_eq!(
+            font(
+                r#"theme T { style Text.h1 { .font(80) } }
+                screen A { Text("Глава").look(h1) }"#
+            )
+            .0,
+            80.0,
+            "тема сильнее движка"
+        );
+        assert_eq!(
+            font(r#"screen A { Text("Глава").look(h1).font(30) }"#).0,
+            30.0,
+            "своё у блока сильнее"
+        );
+        for (word, _) in TEXT_TYPES {
+            UiScreen::parse(&format!("screen A {{ Text(\"x\").look({word}) }}")).unwrap();
+        }
     }
 
     /// Вз.3б: `.tip("…")` — пузырь под блоком после задержки мыши, уходит с мышью и
