@@ -207,6 +207,16 @@ impl Bot {
     }
 
     /// Все виджеты с надписью или значением `text`.
+    /// Вкладка интерфейса по имени: из одинаковых (сверху «Логика» сцены) — нижняя.
+    pub fn ui_tab(&mut self, text: &str) {
+        let tab = self
+            .all(text)
+            .into_iter()
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .unwrap_or_else(|| panic!("нет вкладки «{text}»"));
+        self.click_at(tab.rect.center());
+    }
+
     pub fn all(&self, text: &str) -> Vec<Widget> {
         self.widgets
             .iter()
@@ -959,6 +969,8 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.click("Добавить блок");
         bot.pick("Прямоугольник");
+        // Поведение — во вкладке «Логика» интерфейса (И1), нижней из двух «Логик».
+        bot.ui_tab("Логика");
         bot.click("Ничего");
         bot.click("Переключает да/нет");
         assert!(read().contains(".toggle($game.hero.dead)"), "{}", read());
@@ -980,10 +992,13 @@ mod tests {
         );
         bot.click("тащится");
         assert!(read().contains(".drag(1)"), "{}", read());
+        // «Над точкой» — в «Стиль» → «Раскладка».
+        bot.click("Стиль");
         let w = field(&bot, "Точка мира");
         bot.click_at(w.rect.center());
         bot.type_text("game.boss");
         assert!(read().contains(".follow(game.boss)"), "{}", read());
+        bot.ui_tab("Логика");
         bot.click("Переключает да/нет");
         bot.click("Ничего");
         assert!(!read().contains(".toggle("), "{}", read());

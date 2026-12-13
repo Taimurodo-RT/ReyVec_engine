@@ -49,6 +49,14 @@ const BEHIND: [(&str, &str); 3] = [
     ("show", "виден"),
 ];
 
+/// Свой модификатор блока по имени: текст в его скобках (последний, если их несколько).
+pub(super) fn own_mod<'m>(mods: &'m [(String, String)], name: &str) -> Option<&'m str> {
+    mods.iter()
+        .rev()
+        .find(|(n, _)| n == name)
+        .map(|(_, a)| a.as_str())
+}
+
 /// Первый путь данных этого вида, который экран читает, или запасной.
 fn path_like(found: &Found, want: Sort, spare: &str) -> String {
     found
@@ -71,27 +79,21 @@ fn value_text(t: &str) -> String {
 }
 
 impl Card<'_> {
-    /// Раздел «Поведение». `mods` — свои модификаторы блока (без состояний) и текст в их
-    /// скобках; `id` — имя блока (нужно, чтобы бросали в него для скрипта).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn behaviour_section(
+    /// Строка «Что делает» (вкладка «Логика»): нажимается, переключает, выбирает, тянется,
+    /// раскрывает, берёт фокус; у связанных — путь данных и пределы. `mods` — свои
+    /// модификаторы блока (без состояний) и текст в их скобках.
+    pub(super) fn does_rows(
         &mut self,
         ui: &mut Ui,
         typing: &mut Typing,
         path: &[usize],
         kind: &str,
         mods: &[(String, String)],
-        id: Option<&str>,
         found: &Found,
     ) {
-        let get = |name: &str| {
-            mods.iter()
-                .rev()
-                .find(|(n, _)| n == name)
-                .map(|(_, a)| a.as_str())
-        };
+        let get = |name: &str| own_mod(mods, name);
         let control = matches!(kind, "Slider" | "Toggle" | "TextField");
-        Card::section(ui, "Поведение", |ui| {
+        {
             if !control {
                 let now = DOES
                     .iter()
@@ -141,6 +143,21 @@ impl Card<'_> {
                     self.bound_rows(ui, typing, path, name, text, found);
                 }
             }
+        }
+    }
+
+    /// Мышь (вкладка «Логика»): тащится, принимает брошенное. `id` — имя блока
+    /// (нужно, чтобы бросали в него для скрипта).
+    pub(super) fn mouse_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        mods: &[(String, String)],
+        id: Option<&str>,
+    ) {
+        let get = |name: &str| own_mod(mods, name);
+        {
             // Перетаскивание (И.8в).
             let drag = get("drag");
             ui.horizontal(|ui| {
@@ -229,8 +246,20 @@ impl Card<'_> {
                     }
                 }
             });
-            // За точкой мира (И.9): плашка над врагом, пузырь над говорящим.
-            let follow = get("follow");
+        }
+    }
+
+    /// «Над точкой» (вкладка «Вид» → «Раскладка»): блок идёт за точкой мира — плашка над
+    /// врагом, пузырь над говорящим (И.9).
+    pub(super) fn follow_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        mods: &[(String, String)],
+    ) {
+        {
+            let follow = own_mod(mods, "follow");
             ui.horizontal(|ui| {
                 Card::label(ui, "Над точкой");
                 let args = follow.map(reyvec_ui::edit::split_args).unwrap_or_default();
@@ -295,7 +324,7 @@ impl Card<'_> {
                         });
                 }
             });
-        });
+        }
     }
 
     /// Связь поведения: путь данных и, у выбора, значение; у «тянется» — пределы.
