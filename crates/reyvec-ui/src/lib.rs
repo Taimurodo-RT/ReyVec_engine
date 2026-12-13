@@ -354,6 +354,12 @@ pub enum ScreenEvent {
         row: Option<usize>,
         value: syntax::Value,
     },
+    /// Мышь пришла на блок (Вз.7): `ui.on_hover`.
+    Hover { id: String, row: Option<usize> },
+    /// Мышь ушла с блока (Вз.7): `ui.on_leave`.
+    Leave { id: String, row: Option<usize> },
+    /// Блок держат нажатым дольше `HOLD_SECS` (Вз.7): `ui.on_hold`.
+    Hold { id: String, row: Option<usize> },
     /// В поле ввода нажали Enter: текст поля.
     Submit {
         id: String,
@@ -588,6 +594,8 @@ pub struct UiScreen {
     pressed: Option<Vec<usize>>,
     /// Сколько секунд держат нажатым `pressed` (Вз.2): с [`model::HOLD_SECS`] — удержание.
     held: f32,
+    /// О каком наведённом блоке скрипт уже знает (Вз.7): экран и путь.
+    hover_told: Option<(usize, Vec<usize>)>,
     /// Подсказка `.tip` (Вз.3б): над каким блоком мышь, сколько секунд, сколько букв было
     /// в рисунке до пузыря и разложенный текст подсказки.
     tip_at: Option<Vec<usize>>,
@@ -1621,6 +1629,7 @@ impl UiScreen {
             following: std::cell::Cell::new(0),
             carry: None,
             held: 0.0,
+            hover_told: None,
             tip_at: None,
             tip_for: 0.0,
             tip_drawn: None,
@@ -2113,6 +2122,12 @@ impl UiScreen {
     /// нажатия мышью.
     pub fn take_repeats(&mut self) -> Vec<UiEvent> {
         std::mem::take(&mut self.repeats)
+    }
+
+    /// Имя блока для скрипта (`.id`) и строка `for`; `None` — блок без `.id`.
+    fn script_name(&self, screen: usize, path: &[usize]) -> Option<(String, Option<usize>)> {
+        let el = element_at(&self.screens.get(screen)?.root, path)?;
+        Some((el.id.clone()?, el.row))
     }
 
     /// Звуки (Вз.6), которые экран просит сыграть с прошлого раза: нажатия блоков с
@@ -2844,6 +2859,12 @@ impl UiScreen {
             if self.held >= model::HOLD_SECS {
                 self.restyle = true;
                 self.fresh = false;
+                // Скрипту (Вз.7): `ui.on_hold`.
+                if let Some(p) = self.pressed.clone()
+                    && let Some((id, row)) = self.script_name(self.current, &p)
+                {
+                    self.events.push(ScreenEvent::Hold { id, row });
+                }
             }
         }
         // Вз.4: кнопку держат — `.hold` ждёт своё время, `.repeat` нажимает снова.
@@ -3222,6 +3243,21 @@ impl UiScreen {
             &self.env,
         );
         self.problem = done.err();
+        // Наведение для скрипта (Вз.7): ушли с прежнего блока, пришли на новый.
+        let now = self.hover.clone().map(|p| (self.current, p));
+        if now != self.hover_told {
+            if let Some((sc, p)) = self.hover_told.take()
+                && let Some((id, row)) = self.script_name(sc, &p)
+            {
+                self.events.push(ScreenEvent::Leave { id, row });
+            }
+            if let Some((sc, p)) = &now
+                && let Some((id, row)) = self.script_name(*sc, p)
+            {
+                self.events.push(ScreenEvent::Hover { id, row });
+            }
+            self.hover_told = now;
+        }
         // Звуки входа в состояния (Вз.6).
         let mut heard = Vec::new();
         model::state_sounds(&mut self.screens[self.current].root, &mut heard);

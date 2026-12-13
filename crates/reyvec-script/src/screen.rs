@@ -4,7 +4,10 @@
 //!
 //! - Обработчики: `ui.on_open("Shop", f)`, `ui.on_close("Shop", f)`,
 //!   `ui.on_click("buy", function(row) … end)`, `ui.on_change("music", function(value, row))`,
-//!   `ui.on_submit("promo", function(text, row))`, `ui.on_drop("slot", function(what, row))`.
+//!   `ui.on_submit("promo", function(text, row))`, `ui.on_drop("slot", function(what, row))`,
+//!   `ui.on_hover("card", function(row))`, `ui.on_leave("card", function(row))` — мышь
+//!   пришла на блок и ушла (Вз.7), `ui.on_hold("charge", function(row))` — блок держат
+//!   нажатым дольше 0,5 с.
 //!   Номер строки `for` — с 1, как индексы Luau (`screen.items[row]`); вне списка `nil`.
 //! - Данные экрана: `screen.coins = 5`, `screen.items = { {name = "Меч", price = 3}, … }`.
 //!   Список разворачивается в `screen.items.count` и `screen.items.0.name` (строки экрана
@@ -35,7 +38,9 @@ use reyvec_story::Value;
 use crate::{Actor, ScriptFile, ScriptId, Scripts};
 
 /// Какие обработчики бывают: имя в `ui.on_*` и ключ таблицы обработчиков файла.
-pub const SCREEN_HANDLERS: &[&str] = &["open", "close", "click", "change", "submit", "drop"];
+pub const SCREEN_HANDLERS: &[&str] = &[
+    "open", "close", "click", "change", "submit", "drop", "hover", "leave", "hold",
+];
 
 /// Наибольшая длина списка в `screen.*`: опечатка не повесит экран.
 pub const MAX_LIST: usize = 10_000;

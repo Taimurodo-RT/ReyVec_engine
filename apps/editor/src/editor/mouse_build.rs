@@ -952,6 +952,44 @@ mod tests {
 
     /// СЛ.2: слой в дереве зовётся своим именем, глаз прячет его только в редакторе, а
     /// новый блок ложится в выбранный слой.
+    /// Вз.7: «Логика» → «Скрипту слышно» — строки Luau для событий блока с `.id`.
+    #[test]
+    fn logic_tab_lists_what_the_script_hears() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-heard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        std::fs::write(
+            dir.join("ui/lavka.rui"),
+            "screen Main {\n    Button(\"Купить\") { log(\"x\") }.id(buy)\n}\n",
+        )
+        .unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        let rows: Vec<String> = bot
+            .widgets
+            .iter()
+            .filter(|w| w.role == Role::Button && w.label.contains("Купить"))
+            .map(|w| w.label.clone())
+            .collect();
+        let row = rows
+            .first()
+            .cloned()
+            .unwrap_or_else(|| panic!("нет строки кнопки"));
+        bot.select_ui(&row);
+        bot.settle();
+        bot.ui_tab("Логика");
+        bot.settle();
+        bot.find("ui.on_click(\"buy\", function(row) end)");
+        bot.find("ui.on_hover(\"buy\", function(row) end)");
+        bot.find("ui.on_hold(\"buy\", function(row) end)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn layers_show_in_the_tree() {
         let dir = std::env::temp_dir().join(format!("reyvec-mouse-layers-{}", std::process::id()));
