@@ -304,6 +304,10 @@ pub struct UiTarget {
     pub drop: Option<model::Action>,
     /// `.hotkey(действие)` (Вз.3): действие игры, клавиша которого нажимает блок.
     pub hotkey: Option<String>,
+    /// `.repeat`, `.hold` и `.double` блока (Вз.4).
+    pub repeat: Option<f32>,
+    pub hold: Option<f32>,
+    pub double: Option<model::Action>,
 }
 
 /// Ползунок или переключатель поменял значение по связи (`$settings.audio.volume`):
@@ -585,6 +589,18 @@ pub struct UiScreen {
     tip_at: Option<Vec<usize>>,
     tip_for: f32,
     tip_drawn: Option<usize>,
+    /// Часы экрана (Вз.4), секунды от `advance`: двойной щелчок.
+    clock: f64,
+    /// Сколько уже держат нажатую кнопку (Вз.4: `.repeat`, `.hold`).
+    pressed_for: f32,
+    /// Когда зажатая кнопка с `.repeat` нажмётся снова (по `pressed_for`), и нажималась
+    /// ли она уже повтором (тогда отпускание её не нажимает).
+    next_repeat: f32,
+    repeated: bool,
+    /// Нажатия повтором с прошлого раза; забирает игра ([`Self::take_repeats`]).
+    repeats: Vec<UiEvent>,
+    /// Прошлый щелчок: кнопка и время по `clock` (для `.double`).
+    last_click: Option<(Vec<usize>, f64)>,
     tip_text: Option<(String, TextId)>,
     /// Блок, показанный в состоянии для редактора (СП.3): путь и биты состояний.
     shown_state: Option<(Vec<usize>, u16)>,
@@ -1601,6 +1617,12 @@ impl UiScreen {
             tip_at: None,
             tip_for: 0.0,
             tip_drawn: None,
+            clock: 0.0,
+            pressed_for: 0.0,
+            next_repeat: 0.0,
+            repeated: false,
+            repeats: Vec::new(),
+            last_click: None,
             tip_text: None,
             ghost_at: std::cell::Cell::new(None),
             overflow: std::cell::RefCell::new(Vec::new()),
@@ -1963,6 +1985,9 @@ impl UiScreen {
         }
         self.pressed.clone_from(&self.hover);
         self.held = 0.0;
+        self.pressed_for = 0.0;
+        self.next_repeat = model::REPEAT_DELAY;
+        self.repeated = false;
         self.restyle = true;
         // Ползунок: значение сразу под мышью, дальше он тянется за ней.
         if let Some(path) = self.hover.clone()
@@ -2008,7 +2033,35 @@ impl UiScreen {
             return None;
         }
         let i = self.draw.targets.iter().position(|t| t.path == pressed)?;
+        // Вз.4: повтор уже нажимал кнопку; `.hold` — только если держали долго.
+        if self.repeated {
+            return None;
+        }
+        if self.draw.targets[i]
+            .hold
+            .is_some_and(|need| self.pressed_for < need)
+        {
+            return None;
+        }
+        // Двойной щелчок: второй щелчок по той же кнопке вскоре после первого.
+        let now = self.clock;
+        let double = self.draw.targets[i].double.clone().filter(|_| {
+            self.last_click
+                .as_ref()
+                .is_some_and(|(p, at)| *p == pressed && now - at <= f64::from(model::DOUBLE_SECS))
+        });
+        if let Some(a) = double {
+            self.last_click = None;
+            return self.run_actions(i, std::slice::from_ref(&a));
+        }
+        self.last_click = Some((pressed, now));
         self.click(i)
+    }
+
+    /// Нажатия кнопок повтором (`.repeat`, Вз.4) с прошлого раза: игра выполняет их, как
+    /// нажатия мышью.
+    pub fn take_repeats(&mut self) -> Vec<UiEvent> {
+        std::mem::take(&mut self.repeats)
     }
 
     /// Нажатие кнопки `i` из `draw.targets`: значения действий считаются по данным
@@ -2099,11 +2152,18 @@ impl UiScreen {
     /// Действия блока `i` из `draw.targets` со значениями по данным игры; `open` и `back`
     /// выполняются здесь же.
     fn actions_of(&mut self, i: usize) -> Option<UiEvent> {
+        let list = self.draw.targets.get(i)?.actions.clone();
+        self.run_actions(i, &list)
+    }
+
+    /// Действия `list` от имени блока `i`: значения по данным игры, `open` и `back`
+    /// выполняются здесь же.
+    fn run_actions(&mut self, i: usize, list: &[model::Action]) -> Option<UiEvent> {
         let t = self.draw.targets.get(i)?;
         let name = t.name.clone();
         let (id, row) = (t.id.clone(), t.row);
         let mut actions = Vec::new();
-        for a in &t.actions {
+        for a in list {
             let mut args = Vec::new();
             for arg in &a.args {
                 match data::compute(&arg.value, arg.pos, &self.env.data) {
@@ -2711,7 +2771,33 @@ impl UiScreen {
                 self.fresh = false;
             }
         }
-        let holding = holding && self.held < model::HOLD_SECS;
+        // Вз.4: кнопку держат — `.hold` ждёт своё время, `.repeat` нажимает снова.
+        let mut repeating = false;
+        if holding {
+            self.pressed_for += dt;
+            let over = self.hover == self.pressed;
+            let at = self
+                .pressed
+                .as_ref()
+                .and_then(|p| self.draw.targets.iter().position(|t| &t.path == p));
+            if let Some(i) = at {
+                let t = &self.draw.targets[i];
+                let (every, hold) = (t.repeat.filter(|_| over && !t.disabled), t.hold);
+                if let Some(every) = every {
+                    repeating = true;
+                    while self.pressed_for >= self.next_repeat {
+                        self.next_repeat += every;
+                        self.repeated = true;
+                        if let Some(e) = self.click(i) {
+                            self.repeats.push(e);
+                        }
+                    }
+                }
+                repeating |= hold.is_some_and(|h| self.pressed_for < h);
+            }
+        }
+        self.clock += f64::from(dt);
+        let holding = (holding && self.held < model::HOLD_SECS) || repeating;
         // Подсказка (Вз.3б) появляется, когда мышь задержалась над блоком с `.tip`.
         let tip_wait = self.tip_at.is_some() && self.tip_for < TIP_SECS;
         if tip_wait {
@@ -4169,6 +4255,9 @@ impl UiScreen {
                 drag: el.drag.clone(),
                 drop: el.drop.clone(),
                 hotkey: el.hotkey.clone(),
+                repeat: el.repeat,
+                hold: el.hold,
+                double: el.double.clone(),
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
@@ -4465,6 +4554,9 @@ impl UiScreen {
                         drag: None,
                         drop: None,
                         hotkey: None,
+                        repeat: None,
+                        hold: None,
+                        double: None,
                     });
                 }
                 // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
@@ -6833,6 +6925,76 @@ mod tests {
         assert!(took);
         assert_eq!(ui.current(), "B", "open(B) сделал сам экран");
         assert!(UiScreen::parse("screen A { Button(\"x\").hotkey(1, 2) }").is_err());
+    }
+
+    /// Вз.4: зажатая кнопка с `.repeat` нажимается снова, `.hold` — только после
+    /// долгого удержания, `.double` — своё действие на двойной щелчок.
+    #[test]
+    fn repeat_hold_and_double_click() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Row {
+                    Button("+") { log("плюс") }.repeat(0.1).size(100, 100)
+                    Button("Пропустить") { log("пропуск") }.hold(0.8).size(100, 100)
+                    Button("Карта") { log("один") }.double(open, B).size(100, 100)
+                }
+                .align(top_left)
+            }
+            screen B { Text("Карта") }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        let at = |ui: &mut UiScreen, name: &str| {
+            let t = ui
+                .draw(view)
+                .targets
+                .iter()
+                .find(|t| t.name == name)
+                .cloned()
+                .unwrap();
+            [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5]
+        };
+        let logged = |e: &Option<UiEvent>| match e {
+            Some(UiEvent::Click { actions, .. }) => actions.first().map(|a| a.name.clone()),
+            _ => None,
+        };
+        // Повтор: 0,4 с ничего, потом каждые 0,1 с; отпускание уже не нажимает.
+        let plus = at(&mut ui, "+");
+        ui.pointer_move(plus);
+        ui.pointer_down();
+        for _ in 0..7 {
+            assert!(ui.advance(0.1), "пока держат, время идёт");
+        }
+        assert_eq!(ui.take_repeats().len(), 4, "0.4, 0.5, 0.6, 0.7");
+        assert_eq!(ui.pointer_up(), None);
+        // Короткий щелчок по кнопке с повтором — обычное нажатие.
+        ui.pointer_down();
+        ui.advance(0.1);
+        assert_eq!(logged(&ui.pointer_up()).as_deref(), Some("log"));
+        assert!(ui.take_repeats().is_empty());
+        // Удержание: коротко — ничего, долго — нажатие.
+        let skip = at(&mut ui, "Пропустить");
+        ui.pointer_move(skip);
+        ui.pointer_down();
+        ui.advance(0.3);
+        assert_eq!(ui.pointer_up(), None, "отпустили рано");
+        ui.pointer_down();
+        for _ in 0..9 {
+            ui.advance(0.1);
+        }
+        assert_eq!(logged(&ui.pointer_up()).as_deref(), Some("log"));
+        // Двойной щелчок: первый — обычное действие, второй вскоре — своё.
+        let map = at(&mut ui, "Карта");
+        ui.pointer_move(map);
+        ui.pointer_down();
+        assert_eq!(logged(&ui.pointer_up()).as_deref(), Some("log"));
+        ui.advance(0.1);
+        ui.pointer_down();
+        ui.pointer_up();
+        assert_eq!(ui.current(), "B", "двойной щелчок открыл карту");
+        assert!(UiScreen::parse("screen A { Button(\"x\").repeat(50) }").is_err());
+        assert!(UiScreen::parse("screen A { Button(\"x\").double() }").is_err());
     }
 
     /// СЛ.1: слой — холст на весь экран; непрозрачное в слое выше закрывает кнопки

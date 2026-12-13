@@ -531,6 +531,13 @@ pub struct Element {
     /// `.modal()` у слоя (СЛ.5): пока слой виден, мышь и клавиши достаются только ему и
     /// тому, что над ним; слои ниже не нажимаются, нажатие мимо в игру не уходит.
     pub modal: bool,
+    /// `.repeat(с)` (Вз.4): зажатый блок нажимается снова каждые `с` секунд после
+    /// `REPEAT_DELAY` — как кнопки «+» и «−» у счётчика.
+    pub repeat: Option<f32>,
+    /// `.hold(с)` (Вз.4): блок нажимается, только если его держали `с` секунд.
+    pub hold: Option<f32>,
+    /// `.double(функция, значения…)` (Вз.4): что делает двойной щелчок.
+    pub double: Option<Action>,
     /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
     /// строке товара сообщает, в какой строке её нажали.
     pub row: Option<usize>,
@@ -1034,6 +1041,9 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "tip",
     "passthrough",
     "modal",
+    "repeat",
+    "hold",
+    "double",
     "press",
     "toggle",
     "choose",
@@ -1264,6 +1274,9 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "tip"
                 | "passthrough"
                 | "modal"
+                | "repeat"
+                | "hold"
+                | "double"
                 | "role"
                 | crate::piece::MARK
                 | crate::repeat::ROW
@@ -2935,6 +2948,75 @@ fn drag_drop(
     Ok((drag, drop))
 }
 
+/// Повтор зажатого блока по умолчанию (Вз.4), секунды.
+pub const REPEAT_SECS: f32 = 0.1;
+/// Через сколько зажатый блок с `.repeat` начинает повторять (Вз.4).
+pub const REPEAT_DELAY: f32 = 0.4;
+/// Сколько держать блок с `.hold()` по умолчанию (Вз.4).
+pub const HOLD_PRESS_SECS: f32 = 0.8;
+/// Два щелчка за это время — двойной щелчок (Вз.4).
+pub const DOUBLE_SECS: f32 = 0.35;
+
+/// `.repeat(с)` и `.hold(с)` (Вз.4): секунды от 0,02 до 10; без числа — `default`.
+fn seconds_of(modifiers: &[Modifier], name: &str, default: f32) -> Result<Option<f32>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == name) {
+        let bad = || {
+            meaning(
+                m.pos,
+                format!(".{name}: секунды от 0.02 до 10 или пусто — .{name}() или .{name}(0.5)"),
+            )
+        };
+        if m.inner.is_some() {
+            return Err(bad());
+        }
+        out = Some(match &m.args[..] {
+            [] => default,
+            [
+                Arg {
+                    name: None,
+                    value: Value::Number(n),
+                    ..
+                },
+            ] if (0.02..=10.0).contains(n) => *n,
+            _ => return Err(bad()),
+        });
+    }
+    Ok(out)
+}
+
+/// `.double(функция, значения…)` (Вз.4): функция скрипта или команда (`open`, `back`…).
+fn double_of(modifiers: &[Modifier], vars: &Vars) -> Result<Option<Action>, UiError> {
+    let mut out = None;
+    for m in modifiers.iter().filter(|m| m.name == "double") {
+        let bad = || {
+            meaning(
+                m.pos,
+                ".double: что делает двойной щелчок — .double(open, Map) или .double(use_item, item.index)",
+            )
+        };
+        if m.inner.is_some() {
+            return Err(bad());
+        }
+        let args = vars.resolve_args(&m.args)?;
+        let Some((f, rest)) = args.split_first() else {
+            return Err(bad());
+        };
+        let Value::Name(name) = &f.value else {
+            return Err(bad());
+        };
+        if crate::data::is_path(name) {
+            return Err(bad());
+        }
+        out = Some(Action {
+            name: name.clone(),
+            args: rest.to_vec(),
+            pos: m.pos,
+        });
+    }
+    Ok(out)
+}
+
 /// `.disabled()` или `.checked()` без фигурных скобок — флаг блока.
 fn flag(modifiers: &[Modifier], name: &str) -> Result<bool, UiError> {
     let mut on = false;
@@ -3773,10 +3855,12 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             || acts.press
             || acts.focusable
             || bind.is_some()
-            || node
-                .modifiers
-                .iter()
-                .any(|m| matches!(m.name.as_str(), "drag" | "drop" | "hotkey")),
+            || node.modifiers.iter().any(|m| {
+                matches!(
+                    m.name.as_str(),
+                    "drag" | "drop" | "hotkey" | "repeat" | "hold" | "double"
+                )
+            }),
         disabled: flag(&node.modifiers, "disabled")?,
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
@@ -3784,6 +3868,9 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         tip: tip_of(&node.modifiers)?,
         passthrough: flag(&node.modifiers, "passthrough")?,
         modal: flag(&node.modifiers, "modal")?,
+        repeat: seconds_of(&node.modifiers, "repeat", REPEAT_SECS)?,
+        hold: seconds_of(&node.modifiers, "hold", HOLD_PRESS_SECS)?,
+        double: double_of(&node.modifiers, &ctx.vars)?,
         layer_name,
         row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
@@ -3985,6 +4072,9 @@ pub fn screen(
         layer_name: None,
         passthrough: false,
         modal: false,
+        repeat: None,
+        hold: None,
+        double: None,
         tip: None,
         row: None,
         dynamic: 0,

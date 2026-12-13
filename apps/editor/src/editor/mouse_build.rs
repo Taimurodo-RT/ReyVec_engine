@@ -1031,6 +1031,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Вз.4: у кнопки в «Логика» → «Нажатие» — повтор, удержание и двойной щелчок.
+    #[test]
+    fn press_kinds_are_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-press-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Кнопка");
+        bot.ui_tab("Логика");
+        bot.click("повторять, пока держат");
+        bot.settle();
+        assert!(read().contains(".repeat()"), "{}", read());
+        bot.click("нажимать после удержания");
+        bot.settle();
+        assert!(read().contains(".hold()"), "{}", read());
+        let w = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.label == "Двойной щелчок")
+            .expect("поле двойного щелчка")
+            .clone();
+        bot.click_at(w.rect.center());
+        bot.type_text("open, Main");
+        assert!(read().contains(".double(open, Main)"), "{}", read());
+        reyvec_ui::UiScreen::parse(&read()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// СВ.2: поведение блока мышью — плашка переключает да/нет в данных игры, тащится
     /// и висит над точкой мира.
     #[test]

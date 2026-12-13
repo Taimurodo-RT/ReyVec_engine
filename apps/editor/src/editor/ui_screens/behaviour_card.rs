@@ -345,6 +345,74 @@ impl Card<'_> {
         });
     }
 
+    /// «Нажатие» (Вз.4): повтор при зажатии, нажатие после удержания, двойной щелчок.
+    pub(super) fn press_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        mods: &[(String, String)],
+    ) {
+        for (name, label, hint) in [
+            (
+                "repeat",
+                "повторять, пока держат",
+                "Зажатая кнопка нажимается снова каждые 0,1 с — как «+» у счётчика",
+            ),
+            (
+                "hold",
+                "нажимать после удержания",
+                "Нажатие засчитывается, только если кнопку держали 0,8 с — «держите, чтобы пропустить»",
+            ),
+        ] {
+            let now = own_mod(mods, name);
+            ui.horizontal(|ui| {
+                Card::label(ui, "");
+                let mut on = now.is_some();
+                if ui.checkbox(&mut on, label).on_hover_text(hint).changed() {
+                    self.edits.push((
+                        if on {
+                            Edit::Set(name, String::new())
+                        } else {
+                            Edit::Remove(name)
+                        },
+                        true,
+                    ));
+                }
+            });
+        }
+        let now = own_mod(mods, "double").unwrap_or_default();
+        ui.horizontal(|ui| {
+            Card::label(ui, "Два щелчка");
+            if let Some(t) = typed(
+                ui,
+                typing,
+                path,
+                "double",
+                now,
+                "open, Map",
+                "Двойной щелчок",
+                150.0,
+            ) {
+                self.edits.push((
+                    if t.trim().is_empty() {
+                        Edit::Remove("double")
+                    } else {
+                        Edit::Set("double", t.trim().to_owned())
+                    },
+                    true,
+                ));
+            }
+        });
+        ui.label(
+            RichText::new(
+                "Два щелчка: функция скрипта или команда и её значения — use_item, item.index",
+            )
+            .small()
+            .color(MUTED),
+        );
+    }
+
     /// «Над точкой» (вкладка «Вид» → «Раскладка»): блок идёт за точкой мира — плашка над
     /// врагом, пузырь над говорящим (И.9).
     pub(super) fn follow_rows(
