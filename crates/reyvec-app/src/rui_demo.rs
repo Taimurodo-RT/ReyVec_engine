@@ -1011,6 +1011,11 @@ impl RuiDemo {
                 tracing::info!("интерфейс: {}", text.join(" "));
             }
             "next_lang" => self.next_lang(),
+            // Ссылка на сайт (ТК.8): `{a=https://…}` или `url("https://…")`.
+            "url" => match args.first() {
+                Some(ScriptValue::Text(url)) => open_url(url),
+                _ => tracing::warn!("интерфейс: url(\"https://…\") — нужен адрес в кавычках"),
+            },
             "next_theme" => self.cycle_theme(),
             "give" | "take" | "move" => {
                 self.bag_command(name, args);
@@ -2310,8 +2315,47 @@ fn error_screen(message: &str) -> String {
     )
 }
 
+/// Открывает адрес в браузере игрока (ТК.8). Только `http://` и `https://` без пробелов
+/// и кавычек: адрес уходит программе системы отдельным значением, не через оболочку.
+fn open_url(url: &str) {
+    if !web_address(url) {
+        tracing::warn!("интерфейс: url — не адрес сайта: {url}");
+        return;
+    }
+    #[cfg(windows)]
+    let run = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let run = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let run = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = run {
+        tracing::warn!("интерфейс: не открыть {url}: {e}");
+    }
+}
+
+/// Адрес сайта, который можно отдать браузеру: `http(s)://`, без пробелов, кавычек и
+/// управляющих знаков.
+fn web_address(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && url.len() > "https://".len()
+        && !url.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '^' | '|')
+        })
+}
 #[cfg(test)]
 mod tests {
+    /// Ссылки на сайт (ТК.8): только http(s) без пробелов и кавычек.
+    #[test]
+    fn only_web_addresses_are_opened() {
+        assert!(super::web_address("https://example.com/a?b=1"));
+        assert!(!super::web_address("file:///C:/Windows"));
+        assert!(!super::web_address("https://a b"));
+        assert!(!super::web_address("https://a\"&calc"));
+        assert!(!super::web_address("https://"));
+    }
+
     use super::*;
 
     fn built_in(file: &str) -> UiScreen {

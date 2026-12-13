@@ -165,8 +165,9 @@ pub(crate) fn functions_near(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Команды интерфейса в действиях кнопки: это не функции скриптов.
-pub(crate) const COMMANDS: [&str; 9] = [
+pub(crate) const COMMANDS: [&str; 10] = [
     "open",
+    "url",
     "back",
     "close",
     "quit",

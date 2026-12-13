@@ -853,6 +853,42 @@ impl UiScreens {
                             "Буквы двигаются или переливаются: {wave}…{/wave} и др. Сила — числом: {wave=2}. Свой эффект — шейдер fx/имя.slang с функцией letter: {fx=имя}. Выделите часть текста — эффект встанет вокруг неё",
                         );
                     });
+                    ui.horizontal(|ui| {
+                        Card::label(ui, "");
+                        // Ссылки (ТК.8): выделенное становится ссылкой, как кнопка.
+                        let screens: Vec<String> = screen.names().map(str::to_owned).collect();
+                        ui.menu_button("Ссылка ▾", |ui| {
+                            let mut targets: Vec<(String, String)> = screens
+                                .iter()
+                                .map(|n| (format!("На экран {n}"), format!("open({n})")))
+                                .collect();
+                            targets.push(("Назад".to_owned(), "back()".to_owned()));
+                            targets.push(("На сайт".to_owned(), "https://".to_owned()));
+                            for (label, target) in targets {
+                                if ui.button(label).clicked() {
+                                    let pick = open
+                                        .text_pick
+                                        .as_ref()
+                                        .filter(|(p, _)| *p == path)
+                                        .map(|(_, r)| r.clone());
+                                    card.edits.push((
+                                        Edit::Text(wrap_in_tag(
+                                            &now,
+                                            pick,
+                                            &format!("{{a={target}}}"),
+                                            "{/a}",
+                                        )),
+                                        true,
+                                    ));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Слова-ссылка: нажатие делает действие, как кнопка. {a=open(Settings)}…{/a} — экран, {a=back()} — назад, {a=https://…} — сайт в браузере, {a=имя} — скрипт экрана слышит ui.on_click(\"имя\", …). Выделите часть текста — ссылка встанет вокруг неё",
+                        );
+                    });
                 }
                 // Вставить данные игры в строку (СВ.3): `\(путь)` в конец.
                 if (literal || inserts) && !found.values.is_empty() {
@@ -895,7 +931,7 @@ impl UiScreens {
                     let r = ui.add(
                         egui::TextEdit::singleline(name)
                             .hint_text("play, ph:gear…")
-                            .desired_width(150.0),
+                            .desired_width(120.0),
                     );
                     r.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Значок кнопки")
@@ -2638,6 +2674,11 @@ mod tests {
         bot.settle();
         assert!(read().contains("{fx=blesk}{wave}"), "{}", read());
         assert!(read().contains("{/wave}{/fx}"), "{}", read());
+        // ТК.8: ссылка на экран — из «Ссылка ▾».
+        bot.click("Ссылка ▾");
+        bot.click("Назад");
+        bot.settle();
+        assert!(read().contains("{a=back()}{fx=blesk}"), "{}", read());
         let (s, ..) = super::super::load(&dir.join("ui"), "new_screen.rui").expect("читается");
         assert!(s.element(&[0]).is_some());
         let _ = std::fs::remove_dir_all(&dir);
