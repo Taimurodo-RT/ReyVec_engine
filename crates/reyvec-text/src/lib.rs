@@ -296,6 +296,8 @@ pub struct Paint {
     pub cap: bool,
     /// Эффект по буквам (`{wave}` и др., ТК.7).
     pub fx: Option<fx::LetterFx>,
+    /// Ссылка `{a=…}` (ТК.8): номер цели в [`markup::link_target`].
+    pub link: Option<u32>,
 }
 
 impl Paint {
@@ -305,6 +307,7 @@ impl Paint {
         alpha: 1.0,
         cap: false,
         fx: None,
+        link: None,
     };
 
     /// Итоговый цвет при цвете блока `base`.
@@ -709,7 +712,7 @@ impl TextLibrary {
                 }
                 S::Spacing(k) => builder.push(StyleProperty::LetterSpacing(k / scale), r),
                 // Цвет, прозрачность и рамка — кистью по кускам ниже.
-                S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_) => {}
+                S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_) | S::Link(_) => {}
                 // Скорость печати (ТК.6) раскладку не меняет.
                 S::Speed(_) => {}
             }
@@ -1101,7 +1104,12 @@ fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>,
     use markup::SpanStyle as S;
     let painted: Vec<&markup::Span> = spans
         .iter()
-        .filter(|s| matches!(s.style, S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_)))
+        .filter(|s| {
+            matches!(
+                s.style,
+                S::Color(_) | S::Alpha(_) | S::Cap | S::Fx(_) | S::Link(_)
+            )
+        })
         .collect();
     let mut out = vec![(0..0, Paint::PLAIN)];
     if painted.is_empty() {
@@ -1127,6 +1135,7 @@ fn paints_of(spans: &[markup::Span], len: usize) -> Vec<(std::ops::Range<usize>,
                 S::Alpha(k) => paint.alpha *= k,
                 S::Cap => paint.cap = true,
                 S::Fx(f) => paint.fx = Some(f),
+                S::Link(l) => paint.link = Some(l),
                 _ => {}
             }
         }

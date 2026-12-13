@@ -381,6 +381,10 @@ pub struct TextFx {
     pub shadow: Option<Shadow>,
     /// Свечение: цвет и размер.
     pub glow: Option<(Color, f32)>,
+    /// Цвет ссылок `{a=…}` (ТК.8, `.link_color`); `None` — цвет букв.
+    pub link_color: Option<Color>,
+    /// Ссылки без черты (`.link_line(false)`): тогда их выделяет только цвет.
+    pub link_plain: bool,
 }
 
 /// Сколько обводок можно дать буквам сразу, как `outlines` у Ren'Py.
@@ -756,6 +760,7 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("next_lang", 0, "следующий язык: next_lang()"),
     ("next_theme", 0, "следующая тема: next_theme()"),
     ("log", 1, "написать в консоль: log(\"текст\")"),
+    ("url", 1, "открыть сайт: url(\"https://…\")"),
 ];
 
 /// Модификаторы, у которых первое значение — цвет (его можно взять из данных игры).
@@ -992,6 +997,8 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "text_outline",
     "text_shadow",
     "text_glow",
+    "link_color",
+    "link_line",
     "line_height",
     "letter_spacing",
     "indent",
@@ -1763,6 +1770,25 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 let size = m.args.get(1).map_or(Ok(4.0), |a| number(a, help))?;
                 el.text_fx.glow = Some((color(first, help)?, size.max(0.0)));
             }
+        }
+        // Вид ссылок в тексте (ТК.8), по наследству, как обводка.
+        "link_color" => {
+            count(1..=1)?;
+            let help = ".link_color(#4FA3FF): цвет ссылок {a=…} в тексте; none — цвет букв";
+            el.text_fx.link_color = match &m.args[0].value {
+                Value::Name(n) if n == "none" => None,
+                _ => Some(color(&m.args[0], help)?),
+            };
+        }
+        "link_line" => {
+            count(1..=1)?;
+            let help =
+                ".link_line(false): ссылки без черты (выделяет только цвет), true — с чертой";
+            el.text_fx.link_plain = match &m.args[0].value {
+                Value::Name(n) if n == "false" => true,
+                Value::Name(n) if n == "true" => false,
+                _ => return Err(meaning(m.args[0].pos, help)),
+            };
         }
         "text_align" => {
             count(1..=1)?;

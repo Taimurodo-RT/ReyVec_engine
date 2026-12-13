@@ -27,6 +27,8 @@ pub(crate) const HINTS: &[(&str, &str)] = &[
     ("text_outline", "обводка букв"),
     ("text_shadow", "тень букв"),
     ("text_glow", "свечение букв"),
+    ("link_color", "цвет ссылок {a=…} в тексте"),
+    ("link_line", "черта под ссылками: true или false"),
     ("line_height", "расстояние между строками"),
     ("letter_spacing", "расстояние между буквами"),
     ("indent", "отступ первой строки абзаца"),
@@ -165,8 +167,9 @@ pub(crate) fn functions_near(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Команды интерфейса в действиях кнопки: это не функции скриптов.
-pub(crate) const COMMANDS: [&str; 9] = [
+pub(crate) const COMMANDS: [&str; 10] = [
     "open",
+    "url",
     "back",
     "close",
     "quit",

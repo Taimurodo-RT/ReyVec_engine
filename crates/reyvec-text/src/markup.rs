@@ -80,7 +80,32 @@ pub enum SpanStyle {
     /// `{wave}`, `{shake}`, `{fade}`, `{grow}`, `{rainbow}` (ТК.7): эффект по буквам;
     /// раскладка его не видит, буквы двигает интерфейс каждый кадр.
     Fx(crate::fx::LetterFx),
+    /// `{a=…}` (ТК.8): ссылка — номер цели в [`link_target`]; раскладка её не видит,
+    /// интерфейс делает из её букв место для мыши и клавиш, как у кнопки.
+    Link(u32),
 }
+
+/// Номер цели ссылки `{a=цель}`: одна цель — один номер на всю программу.
+pub fn link_id(target: &str) -> u32 {
+    let mut all = LINKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = all.iter().position(|t| t == target) {
+        return i as u32;
+    }
+    all.push(target.to_owned());
+    (all.len() - 1) as u32
+}
+
+/// Цель ссылки по номеру из [`link_id`].
+pub fn link_target(id: u32) -> Option<String> {
+    let all = LINKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.get(id as usize).cloned()
+}
+
+static LINKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Как `{size=…}` меняет размер.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,7 +147,7 @@ impl std::fmt::Display for MarkupError {
 pub const TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
     "key", "w", "p", "nw", "fast", "cps", "typed", "wave", "shake", "fade", "grow", "rainbow",
-    "fx",
+    "fx", "a",
 ];
 
 /// Теги печати по буквам (ТК.6): без закрывающего, кроме `{cps}`.
@@ -132,7 +157,7 @@ pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; ссылка {a=open(Settings)}…{/a}, {a=buy(\"меч\")}, {a=https://…}; скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -273,9 +298,13 @@ fn tag_step(
     *opened += 1;
     if let Some(name) = tag.strip_prefix('/') {
         let name = name.trim();
-        let Some(i) = open.iter().rposition(|o| o.name == name) else {
+        let Some(mut i) = open.iter().rposition(|o| o.name == name) else {
             return Err(format!("закрывающий {{/{name}}} без открывающего"));
         };
+        // Тег из нескольких кусков (`{plain}`, `{a}`) закрывается целиком.
+        while i > 0 && open[i - 1].name == name && open[i - 1].seq == open[i].seq {
+            i -= 1;
+        }
         // Закрыть и всё, что открыто внутри него (`{b}{i}…{/b}` закрывает и `{i}`).
         for o in open.drain(i..).rev() {
             close(spans, o, here);
@@ -437,6 +466,19 @@ fn tag_step(
                 amount: 1.0,
             })
         }
+        // Ссылка (ТК.8): подчёркнута, цель — действие, как у кнопки, или адрес.
+        "a" => {
+            let v = given.ok_or_else(missing)?;
+            for style in [SpanStyle::Underline(true), SpanStyle::Link(link_id(v))] {
+                open.push(Open {
+                    name: "a",
+                    from: here,
+                    style,
+                    seq,
+                });
+            }
+            return Ok(());
+        }
         _ => unreachable!("все имена TAGS разобраны"),
     };
     open.push(Open {
@@ -564,6 +606,31 @@ mod tests {
 
     /// ТК.6: теги печати раскладке не видны, `{p}` — перенос строки; `{typed}` прячет
     /// всё за собой, и закрывающие теги этого не снимают.
+    /// Ссылка (ТК.8): подчёркнутый кусок с номером цели; `{/a}` закрывает оба куска,
+    /// цель может быть действием со скобками и кавычками.
+    #[test]
+    fn links_are_underlined_spans() {
+        let r = parse(r#"Жми {a=buy("меч")}сюда{/a} и всё"#).unwrap();
+        assert_eq!(r.text, "Жми сюда и всё");
+        let id = link_id(r#"buy("меч")"#);
+        let at = "Жми ".len();
+        let span = |style: &SpanStyle| r.spans.iter().find(|s| &s.style == style).cloned();
+        assert_eq!(
+            span(&SpanStyle::Link(id)).unwrap().range,
+            at..at + "сюда".len()
+        );
+        assert_eq!(
+            span(&SpanStyle::Underline(true)).unwrap().range,
+            at..at + "сюда".len(),
+            "закрывающий тег закрыл и черту"
+        );
+        assert_eq!(link_target(id).as_deref(), Some(r#"buy("меч")"#));
+        assert!(parse("{a}x{/a}").is_err(), "без цели нельзя");
+        // `{plain}` тоже закрывается целиком.
+        let p = parse("{b}a{plain}b{/plain}c{/b}").unwrap();
+        assert!(p.spans.iter().all(|s| s.range.end <= 3), "{:?}", p.spans);
+    }
+
     #[test]
     fn letter_effects_are_spans() {
         use crate::fx::{FxKind, LetterFx};

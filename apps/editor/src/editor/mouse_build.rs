@@ -854,7 +854,22 @@ mod tests {
             "{}",
             read()
         );
-        bot.click("×");
+        // «×» в строке значка (другие «×» на панели — у других полей).
+        let field = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.label == "Значок кнопки")
+            .expect("поле значка")
+            .clone();
+        let clear = bot
+            .all("×")
+            .into_iter()
+            .min_by(|a, b| {
+                let d = |w: &Widget| (w.rect.center().y - field.rect.center().y).abs();
+                d(a).total_cmp(&d(b))
+            })
+            .expect("«×» у значка");
+        bot.click_at(clear.rect.center());
         assert!(read().contains("Button(\"Играть\") {"), "{}", read());
         bot.click("Добавить блок");
         bot.pick("Кнопка-значок");

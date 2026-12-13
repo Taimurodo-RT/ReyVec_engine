@@ -649,6 +649,8 @@ pub struct UiScreen {
     /// Во сколько раз подробнее собирать картинки SVG и значки, чем их размер в пикселях
     /// окна (`set_detail`): редактор увеличивает экран лупой после раскладки.
     detail: f32,
+    /// Разобранные цели ссылок `{a=…}` (ТК.8).
+    links: std::cell::RefCell<std::collections::HashMap<String, Vec<model::Action>>>,
     rasters: std::cell::RefCell<
         std::collections::HashMap<(image::ImageId, u32, u32), std::sync::Arc<image::UiImage>>,
     >,
@@ -1242,6 +1244,46 @@ impl UiScreen {
         }
     }
 
+    /// Действия ссылки `{a=цель}` (ТК.8): `open(Settings)`, `buy("меч")` — как в скобках
+    /// кнопки; адрес `https://…` — действие `url("…")`, его открывает игра. Цель, которую
+    /// не разобрать, — ссылка без действий. Разобранное помнится.
+    fn link_actions(&self, target: &str) -> Vec<model::Action> {
+        if let Some(a) = self.links.borrow().get(target) {
+            return a.clone();
+        }
+        let actions = if target.starts_with("https://") || target.starts_with("http://") {
+            vec![model::Action {
+                name: "url".to_owned(),
+                args: vec![syntax::Arg {
+                    name: None,
+                    value: syntax::Value::Text(target.to_owned()),
+                    pos: Pos::default(),
+                }],
+                pos: Pos::default(),
+            }]
+        } else {
+            syntax::parse(&format!("screen L {{ {target} }}"))
+                .ok()
+                .and_then(|d| d.screens.into_iter().next())
+                .map(|s| {
+                    s.children
+                        .into_iter()
+                        .filter(|c| c.children.is_none() && c.modifiers.is_empty())
+                        .map(|c| model::Action {
+                            name: c.kind,
+                            args: c.args,
+                            pos: Pos::default(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        self.links
+            .borrow_mut()
+            .insert(target.to_owned(), actions.clone());
+        actions
+    }
+
     fn want_atom(&self, kind: &reyvec_text::markup::AtomKind) {
         let mut wanted = self.atoms_wanted.borrow_mut();
         if !self.atoms_seen.contains(kind) && !wanted.contains(kind) {
@@ -1541,6 +1583,7 @@ impl UiScreen {
             fx_live: std::cell::Cell::new(false),
             gpu_live: std::cell::Cell::new(false),
             detail: 1.0,
+            links: std::cell::RefCell::new(std::collections::HashMap::new()),
             rasters: std::cell::RefCell::new(std::collections::HashMap::new()),
             icon_files: std::collections::HashMap::new(),
             icons: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4079,6 +4122,53 @@ impl UiScreen {
                         text: id,
                     });
                 }
+                // Ссылки (ТК.8): буквы одной ссылки в одной строке — место для мыши и
+                // клавиш, как у кнопки; путь — путь текста и номер цели после `LINK_PATH`.
+                let hovered = self
+                    .hover
+                    .iter()
+                    .chain(&self.pressed)
+                    .filter(|p| p.len() == path.len() + 1 && p.starts_with(path))
+                    .filter_map(|p| p.last()?.checked_sub(LINK_PATH))
+                    .map(|l| l as u32)
+                    .collect::<Vec<u32>>();
+                for (link, [l, t, r, b]) in link_rects(&laid.glyphs) {
+                    let mut at = path.clone();
+                    at.push(LINK_PATH + link as usize);
+                    let target = reyvec_text::markup::link_target(link).unwrap_or_default();
+                    out.targets.push(UiTarget {
+                        turn: NO_TURN,
+                        path: at,
+                        rect: [
+                            (left + l) * scale,
+                            (top - t) * scale,
+                            (left + r) * scale,
+                            (top - b) * scale,
+                        ],
+                        disabled: el.disabled,
+                        name: target.clone(),
+                        // Скрипт экрана слышит ссылку по её цели: `ui.on_click("меч", …)`.
+                        id: Some(target.clone()),
+                        row: el.row,
+                        actions: self.link_actions(&target),
+                        bind: None,
+                        drag: None,
+                        drop: None,
+                    });
+                }
+                // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
+                // наведённая — светлее.
+                let link_color = el.text_fx.link_color;
+                let lit = |paint: reyvec_text::Paint, c: [f32; 4]| match paint.link {
+                    Some(l) => {
+                        let c = match link_color {
+                            Some(k) if paint.color.is_none() => [k.r, k.g, k.b, k.a * c[3]],
+                            _ => c,
+                        };
+                        if hovered.contains(&l) { lighter(c) } else { c }
+                    }
+                    None => c,
+                };
                 // Под буквами — свечение, тень и обводки (ТК.2), слой за слоем по всей
                 // строке, чтобы обводка следующей буквы не ложилась на предыдущую.
                 let mut layers = text_layers(&el.text_fx, opacity);
@@ -4093,9 +4183,13 @@ impl UiScreen {
                     // Подчёркивание и зачёркивание — вместе с самими буквами.
                     if n == fill {
                         // Ненапечатанное (`{typed}`, ТК.6) разложено, но не рисуется.
-                        for rule in laid.rules.iter().filter(|r| r.paint.alpha > 0.0) {
+                        for rule in laid.rules.iter().filter(|r| {
+                            // `.link_line(false)`: черты под ссылками нет.
+                            r.paint.alpha > 0.0
+                                && !(el.text_fx.link_plain && r.paint.link.is_some())
+                        }) {
                             let [l, t, r, b] = rule.rect;
-                            let c = painted(layer.color, rule.paint);
+                            let c = lit(rule.paint, painted(layer.color, rule.paint));
                             // Рамка `{cap}` (ТК.5): обводка цветом букв, внутри чуть темнее.
                             let kind = if rule.paint.cap {
                                 QuadKind::Block {
@@ -4219,7 +4313,7 @@ impl UiScreen {
                             // Свой цвет куска из разметки — только у самих букв; у
                             // обводки и тени своя краска, прозрачность — общая.
                             color: if n == fill {
-                                painted(layer.color, paint)
+                                lit(paint, painted(layer.color, paint))
                             } else {
                                 let mut c = layer.color;
                                 c[3] *= paint.alpha;
@@ -4968,6 +5062,46 @@ fn painted(base: [f32; 4], paint: reyvec_text::Paint) -> [f32; 4] {
     }
 }
 
+/// Наведённая ссылка (ТК.8): цвет на треть ближе к белому.
+fn lighter(c: [f32; 4]) -> [f32; 4] {
+    let k = LINK_HOVER_LIGHT;
+    [
+        c[0] + (1.0 - c[0]) * k,
+        c[1] + (1.0 - c[1]) * k,
+        c[2] + (1.0 - c[2]) * k,
+        c[3],
+    ]
+}
+
+/// Наведённая ссылка светлее на эту долю пути к белому.
+const LINK_HOVER_LIGHT: f32 = 0.35;
+
+/// Номер в пути цели ссылки (ТК.8): путь текста, потом `LINK_PATH` + номер цели. Таких
+/// детей у блока не бывает, поэтому поиск блока по этому пути ничего не находит.
+pub const LINK_PATH: usize = 1 << 30;
+
+/// Места ссылок в разложенном тексте (единицы блока, как у букв): буквы одной ссылки
+/// подряд на одной строке — один прямоугольник.
+fn link_rects(glyphs: &[reyvec_text::GlyphQuad]) -> Vec<(u32, [f32; 4])> {
+    let mut out: Vec<(u32, f32, [f32; 4])> = Vec::new();
+    for g in glyphs.iter().filter(|g| g.paint.alpha > 0.0) {
+        let Some(link) = g.paint.link else {
+            continue;
+        };
+        let [l, t, r, b] = g.rect;
+        match out.last_mut() {
+            Some((k, base, rect)) if *k == link && (*base - g.baseline).abs() < 0.5 => {
+                rect[0] = rect[0].min(l);
+                rect[1] = rect[1].max(t);
+                rect[2] = rect[2].max(r);
+                rect[3] = rect[3].min(b);
+            }
+            _ => out.push((link, g.baseline, [l, t, r, b])),
+        }
+    }
+    out.into_iter().map(|(k, _, r)| (k, r)).collect()
+}
+
 fn faded(c: Color, opacity: f32) -> [f32; 4] {
     [c.r, c.g, c.b, c.a * opacity]
 }
@@ -5713,6 +5847,83 @@ mod tests {
             assert_eq!(f.2, own.2, "прямоугольник — как у самой буквы");
             assert!(f.0 <= reyvec_text::MAX_GROW, "{}", f.0);
         }
+    }
+
+    /// Вид ссылок (ТК.8, просьба Романа): `.link_color` красит ссылки, `.link_line(false)`
+    /// убирает черту; по наследству от контейнера.
+    #[test]
+    fn link_look_is_set_on_the_text() {
+        let quads = |src: &str| {
+            let mut ui = UiScreen::parse(src).unwrap();
+            let d = ui.draw([1920.0, 1080.0]).clone();
+            let glyphs: Vec<[f32; 4]> = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .map(|q| q.color)
+                .collect();
+            let rules = d
+                .quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Block { .. }))
+                .count();
+            (glyphs, rules)
+        };
+        let (plain, lines) = quads(r#"screen S { Text("a {a=back()}b{/a}").color(#FFFFFF) }"#);
+        assert_eq!(lines, 1, "по умолчанию черта");
+        assert_eq!(plain[1], [1.0, 1.0, 1.0, 1.0]);
+        let (blue, lines) = quads(
+            r#"screen S { Column { Text("a {a=back()}b{/a}").color(#FFFFFF) }.link_color(#0000FF).link_line(false) }"#,
+        );
+        assert_eq!(lines, 0, "без черты");
+        assert_eq!(blue[0], [1.0, 1.0, 1.0, 1.0], "обычные буквы своего цвета");
+        assert_eq!(blue[1], [0.0, 0.0, 1.0, 1.0], "ссылка — цветом ссылок");
+        assert!(UiScreen::parse(r#"screen S { Text("a").link_line(2) }"#).is_err());
+    }
+
+    /// Ссылки в тексте (ТК.8): буквы ссылки — место для мыши, наведённая ссылка светлее,
+    /// нажатие делает действие, как у кнопки; адрес сайта — команда `url`.
+    #[test]
+    fn links_in_text_work_like_buttons() {
+        let src = r#"screen A {
+            Text("Открыть {a=open(B)}настройки{/a} или {a=https://example.com}сайт{/a}").color(#808080)
+        }
+        screen B { Text("Б") }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        let d = ui.draw([1920.0, 1080.0]).clone();
+        let links: Vec<&UiTarget> = d
+            .targets
+            .iter()
+            .filter(|t| t.path.last() >= Some(&LINK_PATH))
+            .collect();
+        assert_eq!(links.len(), 2, "{:?}", d.targets);
+        assert_eq!(links[0].actions[0].name, "open");
+        assert_eq!(links[1].actions[0].name, "url");
+        assert!(links[0].rect[2] < links[1].rect[0], "по порядку в строке");
+        let colors = |d: &UiDraw| -> Vec<[f32; 4]> {
+            d.quads
+                .iter()
+                .filter(|q| matches!(q.kind, QuadKind::Glyph { .. }))
+                .map(|q| q.color)
+                .collect()
+        };
+        let before = colors(&d);
+        let r = links[0].rect;
+        let at = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+        assert!(ui.pointer_move(at), "мышь над ссылкой");
+        let after = colors(ui.draw([1920.0, 1080.0]));
+        let first = "Открыть ".chars().filter(|c| !c.is_whitespace()).count();
+        assert_eq!(before[0], after[0], "обычные буквы те же");
+        assert!(
+            after[first][0] > before[first][0],
+            "наведённая ссылка светлее"
+        );
+        assert!(ui.pointer_down());
+        let Some(UiEvent::Click { actions, .. }) = ui.pointer_up() else {
+            panic!("нажатие ссылки");
+        };
+        assert_eq!(actions[0].name, "open");
+        assert_eq!(ui.current(), "B", "open сделан, как у кнопки");
     }
 
     /// Свой эффект букв шейдером (ТК.7б): `{fx=blesk}` дочитывает `fx/blesk.slang`,
