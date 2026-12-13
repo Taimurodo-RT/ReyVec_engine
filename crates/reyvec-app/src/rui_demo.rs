@@ -1281,6 +1281,51 @@ impl RuiDemo {
         }
     }
 
+    /// Клавиша действия игры (Вз.3): `names` — имена нажатого действия. Экраны сверху
+    /// вниз по слоям, как у мыши; блок с `.hotkey(имя)` нажимается, клавиша съедена.
+    pub(crate) fn hotkey(&mut self, names: &[String], pause: bool) -> bool {
+        if names.is_empty() {
+            return false;
+        }
+        for page in self.input_order(pause) {
+            let host = match page {
+                InputPage::Demo if self.shown && self.demo.error.is_none() => {
+                    self.demo.host.as_mut()
+                }
+                InputPage::Pause => self.pause.host.as_mut(),
+                InputPage::Story => self.story.host.as_mut(),
+                InputPage::Hud => self.hud.host.as_mut(),
+                InputPage::Demo | InputPage::World => None,
+            };
+            let Some(screen) = host.map(ScreenHost::ui_mut) else {
+                continue;
+            };
+            let modal = match page {
+                InputPage::Demo => screen.modal(),
+                InputPage::Story | InputPage::World => false,
+                InputPage::Pause | InputPage::Hud => true,
+            };
+            let (took, event) = screen.hotkey(names);
+            if let Some(UiEvent::Click { name, actions }) = event {
+                tracing::info!("интерфейс: клавиша нажала кнопку «{name}»");
+                match page {
+                    InputPage::Demo => self.run(&actions, None),
+                    InputPage::Pause => self.run_pause(&actions),
+                    InputPage::Story => self.run_story(&actions),
+                    InputPage::Hud => self.run_hud(&actions),
+                    InputPage::World => {}
+                }
+            }
+            if took {
+                return true;
+            }
+            if modal {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Меню F3 показано (тогда геймпад — его, а не героя).
     pub(crate) fn shown(&self) -> bool {
         self.shown

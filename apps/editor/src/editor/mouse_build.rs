@@ -992,6 +992,9 @@ mod tests {
         );
         bot.click("тащится");
         assert!(read().contains(".drag(1)"), "{}", read());
+        // Клавиша (Вз.3): действие игры нажимает блок.
+        bot.choose("Нет", "Прыжок");
+        assert!(read().contains(".hotkey(\"прыжок\")"), "{}", read());
         // «Над точкой» — в «Стиль» → «Раскладка».
         bot.click("Стиль");
         let w = field(&bot, "Точка мира");

@@ -249,6 +249,68 @@ impl Card<'_> {
         }
     }
 
+    /// Клавиша (вкладка «Логика», Вз.3): действие игры, клавиша которого нажимает блок,
+    /// пока экран виден (`.hotkey("прыжок")`).
+    pub(super) fn hotkey_rows(
+        &mut self,
+        ui: &mut Ui,
+        typing: &mut Typing,
+        path: &[usize],
+        mods: &[(String, String)],
+    ) {
+        let now = own_mod(mods, "hotkey").map(unquoted);
+        ui.horizontal(|ui| {
+            Card::label(ui, "Клавиша");
+            let shown = match now.as_deref() {
+                None => "Нет".to_owned(),
+                Some(n) => super::style_card::INLINE_KEYS
+                    .iter()
+                    .find(|(k, _)| *k == n)
+                    .map_or_else(|| n.to_owned(), |(_, l)| (*l).to_owned()),
+            };
+            egui::ComboBox::from_id_salt("ui-hotkey")
+                .selected_text(shown)
+                .width(120.0)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(now.is_none(), "Нет").clicked() && now.is_some() {
+                        self.edits.push((Edit::Remove("hotkey"), true));
+                    }
+                    for (name, label) in super::style_card::INLINE_KEYS {
+                        if ui
+                            .selectable_label(now.as_deref() == Some(name), *label)
+                            .clicked()
+                            && now.as_deref() != Some(name)
+                        {
+                            self.edits.push((Edit::Set("hotkey", quoted(name)), true));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Клавиша этого действия игры нажимает блок, пока экран виден");
+            if let Some(n) = &now
+                && let Some(t) = typed(
+                    ui,
+                    typing,
+                    path,
+                    "hotkey",
+                    n,
+                    "пауза, своё действие",
+                    "Действие клавиши",
+                    110.0,
+                )
+            {
+                self.edits.push((
+                    if t.is_empty() {
+                        Edit::Remove("hotkey")
+                    } else {
+                        Edit::Set("hotkey", quoted(&t))
+                    },
+                    true,
+                ));
+            }
+        });
+    }
+
     /// «Над точкой» (вкладка «Вид» → «Раскладка»): блок идёт за точкой мира — плашка над
     /// врагом, пузырь над говорящим (И.9).
     pub(super) fn follow_rows(

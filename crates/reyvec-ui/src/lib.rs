@@ -302,6 +302,8 @@ pub struct UiTarget {
     /// `.drag(…)` и `.drop(…)` блока (И.8в): что он несёт и что зовёт брошенное на него.
     pub drag: Option<syntax::Arg>,
     pub drop: Option<model::Action>,
+    /// `.hotkey(действие)` (Вз.3): действие игры, клавиша которого нажимает блок.
+    pub hotkey: Option<String>,
 }
 
 /// Ползунок или переключатель поменял значение по связи (`$settings.audio.volume`):
@@ -2280,6 +2282,24 @@ impl UiScreen {
         }
     }
 
+    /// Клавиша действия игры (Вз.3): `names` — имена нажатого действия (`pause`,
+    /// `пауза`, своё). Нажимает верхний видимый не выключенный блок с `.hotkey` одного
+    /// из этих имён. Первое — нашёлся ли такой блок (клавиша съедена).
+    pub fn hotkey(&mut self, names: &[String]) -> (bool, Option<UiEvent>) {
+        if self.typing.is_some() || names.is_empty() {
+            return (false, None);
+        }
+        let Some(i) = self
+            .draw
+            .targets
+            .iter()
+            .rposition(|t| !t.disabled && t.hotkey.as_ref().is_some_and(|h| names.contains(h)))
+        else {
+            return (false, None);
+        };
+        (true, self.click(i))
+    }
+
     /// Пишут ли сейчас в поле ввода (И.10в): тогда клавиши с буквами — его, а не игры.
     pub fn typing(&self) -> bool {
         self.typing.is_some()
@@ -3883,6 +3903,7 @@ impl UiScreen {
                 bind: el.bind.clone(),
                 drag: el.drag.clone(),
                 drop: el.drop.clone(),
+                hotkey: el.hotkey.clone(),
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
@@ -4178,6 +4199,7 @@ impl UiScreen {
                         bind: None,
                         drag: None,
                         drop: None,
+                        hotkey: None,
                     });
                 }
                 // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
@@ -6418,6 +6440,33 @@ mod tests {
         ui.key(UiKey::Prev);
         let draw = ui.draw(view).clone();
         assert_eq!(draw.targets[0].rect, [0.0, 0.0, 200.0, 100.0]);
+    }
+
+    /// Вз.3: `.hotkey(действие)` — клавиша действия нажимает верхний видимый блок;
+    /// выключенный и чужое действие клавишу не съедают.
+    #[test]
+    fn hotkey_presses_the_block() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Row {
+                    Button("Пауза") { open(B) }.hotkey(pause)
+                    Button("Карта") { log("карта") }.hotkey("карта").disabled()
+                }
+            }
+            screen B {
+                Text("Пауза")
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(ui.hotkey(&names(&["jump", "прыжок"])), (false, None));
+        assert_eq!(ui.hotkey(&names(&["карта"])), (false, None), "выключена");
+        let (took, _) = ui.hotkey(&names(&["pause", "пауза"]));
+        assert!(took);
+        assert_eq!(ui.current(), "B", "open(B) сделал сам экран");
+        assert!(UiScreen::parse("screen A { Button(\"x\").hotkey(1, 2) }").is_err());
     }
 
     /// Вз.2: движение в состоянии играет один раз при входе в него и заново при

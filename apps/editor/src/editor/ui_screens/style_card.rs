@@ -2029,7 +2029,7 @@ const INLINE_ICONS: &[&str] = &[
 ];
 
 /// Действия игрока для `{key=…}`: имя в файле и подпись.
-const INLINE_KEYS: &[(&str, &str)] = &[
+pub(super) const INLINE_KEYS: &[(&str, &str)] = &[
     ("прыжок", "Прыжок"),
     ("рывок", "Рывок"),
     ("удар", "Удар"),
