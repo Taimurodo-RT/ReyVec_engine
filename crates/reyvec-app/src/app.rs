@@ -167,6 +167,7 @@ pub fn run_with(
         pace: crate::frame_pace::FramePace::default(),
         level_name: first_level_name.clone(),
         level_coins_from: 0,
+        level_time: 0.0,
         level_done: None,
         level_go: false,
         hero_dead: false,
@@ -274,6 +275,8 @@ struct App {
     /// Нынешний уровень для экранов (Дм.5): название и сколько монет было на входе.
     level_name: String,
     level_coins_from: u32,
+    /// Сколько секунд шёл мир на этом уровне (Дм.8т, `game.level.time`).
+    level_time: f64,
     /// Герой дошёл до финиша уровня: переход ждёт «Дальше» (`game.next_level()`).
     level_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
     level_go: bool,
@@ -903,16 +906,19 @@ impl App {
         let in_file = renderer.scene() == DemoScene::File;
         let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
         let talk_pause = self.config.talk_pauses_world && talking(&self.game);
-        self.game.flat.set_paused(
-            in_file
-                && (self.game_ui.menu_open()
-                    || self.rui_demo.main_menu_shown()
-                    || self.rui_demo.modal_open()
-                    || talk_pause
-                    || self.hero_dead
-                    || self.game_finished
-                    || (self.level_done.is_some() && !self.level_go)),
-        );
+        let world_paused = self.game_ui.menu_open()
+            || self.rui_demo.main_menu_shown()
+            || self.rui_demo.modal_open()
+            || talk_pause
+            || self.hero_dead
+            || self.game_finished
+            || (self.level_done.is_some() && !self.level_go);
+        self.game.flat.set_paused(in_file && world_paused);
+        // Время уровня (Дм.8т): только пока мир идёт; гибель и «С флажка» его не
+        // сбрасывают — это честное время прохождения уровня.
+        if in_file && !world_paused {
+            self.level_time += f64::from(dt);
+        }
         let mut pad_menu = Vec::new();
         self.gamepads.poll(
             |action, down| {
@@ -1467,6 +1473,7 @@ impl App {
                 self.game_ui.coins().saturating_sub(self.level_coins_from)
             },
             coins_total,
+            time: self.level_time,
             hint: renderer
                 .file_hint()
                 .filter(|_| in_game)
@@ -1937,6 +1944,7 @@ impl App {
     /// монеты считаются с нуля.
     fn start_new_game(&mut self) {
         self.game_ui.set_coins(0);
+        self.level_time = 0.0;
         self.hero_dead = false;
         self.game_finished = false;
         self.level_done = None;
@@ -2027,6 +2035,7 @@ impl App {
         tracing::info!("Следующая сцена: {}", next.display());
         self.level_name = level_title(&next, &text);
         self.level_coins_from = self.game_ui.coins();
+        self.level_time = 0.0;
         match reyvec_scene::SceneWatcher::new(&next) {
             Ok(w) => {
                 self.scene_file_label = Some(w.path().display().to_string());

@@ -17,6 +17,7 @@
 //   game.hero.dead     — герой повержен (Дм.5)
 //   game.level.name, game.level.coins, game.level.done — уровень (Дм.5);
 //   game.level.coins_total — сколько монет на уровне всего (Дм.8)
+//   game.level.time_text — время уровня «1:05» (Дм.8т; game.level.time — секунды)
 //   game.boss.shown, .name, .hp, .hp_max — хозяин уровня рядом и цел (Дм.8)
 //   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
 //   game.finished      — игра пройдена: титры (Дм.5)
@@ -115,6 +116,10 @@ layer Hud {
             Row(spacing: 10, align: center) {
                 Icon("ph:coin").class(coin_icon).weight(fill)
                 Text("\(game.level.coins) из \(game.level.coins_total)").class(counter)
+            }
+            Row(spacing: 10, align: center) {
+                Icon("ph:clock").class(coin_icon).weight(fill)
+                Text("\(game.level.time_text)").class(counter)
             }
             Button("Дальше") { next_level() }.id(next)
         }

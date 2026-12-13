@@ -225,8 +225,17 @@ pub(crate) struct LevelData {
     pub finished: bool,
     /// Хозяин уровня рядом с экраном и цел (Дм.8, `game.boss.*`): большая полоска.
     pub boss: Option<BossData>,
+    /// Сколько секунд шёл мир на уровне (Дм.8т): `game.level.time` и «1:05» в
+    /// `game.level.time_text`.
+    pub time: f64,
     /// Подсказка таблички, у которой стоит герой (Дм.8с, `game.hint.*`), с клавишами.
     pub hint: Option<String>,
+}
+
+/// Время для экрана (Дм.8т): «1:05» — минуты и секунды, дробь отброшена.
+fn minutes(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// Хозяин уровня для экранов (Дм.8): имя предмета и здоровье.
@@ -2026,6 +2035,8 @@ impl RuiDemo {
             s.set_flag("game.level.done", self.level.done);
             s.set_flag("game.finished", self.level.finished);
             let boss = self.level.boss.clone().unwrap_or_default();
+            s.set_number("game.level.time", self.level.time);
+            s.set_text("game.level.time_text", &minutes(self.level.time));
             s.set_flag("game.hint.shown", self.level.hint.is_some());
             s.set_text("game.hint.text", self.level.hint.as_deref().unwrap_or(""));
             s.set_flag("game.boss.shown", self.level.boss.is_some());
@@ -2491,6 +2502,14 @@ fn web_address(url: &str) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    /// Время уровня (Дм.8т): минуты и секунды с нулём.
+    #[test]
+    fn level_time_reads_as_minutes() {
+        assert_eq!(super::minutes(0.0), "0:00");
+        assert_eq!(super::minutes(65.9), "1:05");
+        assert_eq!(super::minutes(600.0), "10:00");
+    }
+
     /// Ссылки на сайт (ТК.8): только http(s) без пробелов и кавычек.
     #[test]
     fn only_web_addresses_are_opened() {
@@ -3353,6 +3372,7 @@ mod tests {
             finished: false,
             boss: None,
             hint: None,
+            time: 65.4,
         });
         assert_eq!(press(&mut demo, hero, "next"), vec![Request::NextLevel]);
         // С клавиатуры, как в hud_event: Enter без выбранной кнопки жмёт первую.
