@@ -824,6 +824,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
         max_seconds: args.seconds,
         maximized: args.maximized,
         player,
+        talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
     };
 
     if args.isoclay_bench.is_some() && args.space_file.is_none() {

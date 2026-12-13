@@ -76,6 +76,9 @@ pub struct AppConfig {
     /// песочницы (сцены, F1, N, M, G, Y, Q, колесо камеры) и FPS в заголовке. Остаются
     /// клавиши игры, меню, F5/F9 (сохранить и загрузить игру) и F12 (снимок кадра).
     pub player: bool,
+    /// Разговор останавливает мир (Дм.8д, правило проекта `talk_pauses_world`): пока на
+    /// экране разговор, логика сцены на паузе, как под меню.
+    pub talk_pauses_world: bool,
 }
 
 /// Итог работы окна.
@@ -899,11 +902,13 @@ impl App {
         // Геймпад: в игру, только пока открыта сцена с героем и не открыто меню.
         let in_file = renderer.scene() == DemoScene::File;
         let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
+        let talk_pause = self.config.talk_pauses_world && talking(&self.game);
         self.game.flat.set_paused(
             in_file
                 && (self.game_ui.menu_open()
                     || self.rui_demo.main_menu_shown()
                     || self.rui_demo.modal_open()
+                    || talk_pause
                     || self.hero_dead
                     || self.game_finished
                     || (self.level_done.is_some() && !self.level_go)),
@@ -2069,6 +2074,13 @@ fn save_folder(game: &str) -> String {
 struct HeroTrace {
     keys: u64,
     said: Option<std::time::Instant>,
+}
+
+/// Идёт разговор сюжета сцены (герой стоит, клавиши у окна диалога).
+fn talking(game: &crate::GameHost) -> bool {
+    game.logic()
+        .and_then(|l| l.story())
+        .is_some_and(|s| reyvec_script::talking(&s))
 }
 
 /// Папка проекта игры: где лежит `project.ron` над сценой `current`; без файла проекта —
