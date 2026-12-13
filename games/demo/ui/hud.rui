@@ -19,6 +19,7 @@
 //   game.level.coins_total — сколько монет на уровне всего (Дм.8)
 //   game.level.time_text — время уровня «1:05» (Дм.8т; game.level.time — секунды)
 //   game.boss.shown, .name, .hp, .hp_max — хозяин уровня рядом и цел (Дм.8)
+//   game.total.coins, .coins_total, .time_text — итог игры для титров (Дм.8х)
 //   game.level.intro   — первые 2,5 с уровня: показать его название (Дм.8ф)
 //   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
 //   game.finished      — игра пройдена: титры (Дм.5)
@@ -132,6 +133,12 @@ layer Hud {
                 Icon("ph:clock").class(coin_icon).weight(fill)
                 Text("\(game.level.time_text)").class(counter)
             }
+            // Все монеты уровня собраны (Дм.8х).
+            if game.level.coins_total > 0 {
+                if game.level.coins >= game.level.coins_total {
+                    Text("Все монеты!").class(all_coins)
+                }
+            }
             Button("Дальше") { next_level() }.id(next)
         }
         .class(end_card)
@@ -169,6 +176,15 @@ layer Hud {
         Column(align: center) {
             Text("Лес и мастерская").class(credits_title)
             Text("Демо-платформер на движке ReyVec").class(credits_line)
+            Rect().height(20)
+            // Итог игры (Дм.8х): монеты за все уровни и время.
+            Row(spacing: 10, align: center) {
+                Icon("ph:coin").class(coin_icon).weight(fill)
+                Text("\(game.total.coins) из \(game.total.coins_total)").class(counter)
+                Rect().width(16)
+                Icon("ph:clock").class(coin_icon).weight(fill)
+                Text("\(game.total.time_text)").class(counter)
+            }
             Rect().height(28)
             Text("Идея и руководство").class(credits_role)
             Text("Роман").class(credits_name)

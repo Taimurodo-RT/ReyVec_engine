@@ -168,6 +168,8 @@ pub fn run_with(
         level_name: first_level_name.clone(),
         level_coins_from: 0,
         level_time: 0.0,
+        level_coins: [0, 0],
+        game_total: crate::rui_demo::GameTotal::default(),
         level_done: None,
         level_go: false,
         hero_dead: false,
@@ -277,6 +279,10 @@ struct App {
     level_coins_from: u32,
     /// Сколько секунд шёл мир на этом уровне (Дм.8т, `game.level.time`).
     level_time: f64,
+    /// Монеты нынешнего уровня [взято, всего] с прошлого кадра (Дм.8х).
+    level_coins: [u32; 2],
+    /// Итог пройденных уровней этой игры (Дм.8х): титры показывают его.
+    game_total: crate::rui_demo::GameTotal,
     /// Герой дошёл до финиша уровня: переход ждёт «Дальше» (`game.next_level()`).
     level_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
     level_go: bool,
@@ -1465,15 +1471,22 @@ impl App {
         // Монеты уровня (Дм.8): если в уровне есть предметы-монеты, счёт ведёт мир
         // (верен и после загрузки с флажка), иначе — подобранные с входа на уровень.
         let [coins_taken, coins_total] = renderer.file_coins();
+        let coins = if coins_total > 0 {
+            coins_taken
+        } else {
+            self.game_ui.coins().saturating_sub(self.level_coins_from)
+        };
+        self.level_coins = [coins, coins_total];
+        // Итог игры (Дм.8х): пройденные уровни и нынешний.
+        let total = self
+            .game_total
+            .with_level(self.level_coins, self.level_time);
         self.rui_demo.set_level(crate::rui_demo::LevelData {
             name: self.level_name.clone(),
-            coins: if coins_total > 0 {
-                coins_taken
-            } else {
-                self.game_ui.coins().saturating_sub(self.level_coins_from)
-            },
+            coins,
             coins_total,
             time: self.level_time,
+            total,
             hint: renderer
                 .file_hint()
                 .filter(|_| in_game)
@@ -1945,6 +1958,7 @@ impl App {
     fn start_new_game(&mut self) {
         self.game_ui.set_coins(0);
         self.level_time = 0.0;
+        self.game_total = crate::rui_demo::GameTotal::default();
         self.hero_dead = false;
         self.game_finished = false;
         self.level_done = None;
@@ -2037,6 +2051,10 @@ impl App {
         tracing::info!("Следующая сцена: {}", next.display());
         self.level_name = level_title(&next, &text);
         self.level_coins_from = self.game_ui.coins();
+        // Уровень пройден: его монеты и время — в итог игры (Дм.8х).
+        self.game_total = self
+            .game_total
+            .with_level(self.level_coins, self.level_time);
         self.level_time = 0.0;
         match reyvec_scene::SceneWatcher::new(&next) {
             Ok(w) => {
