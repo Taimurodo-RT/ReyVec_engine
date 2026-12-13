@@ -165,6 +165,7 @@ pub(super) fn crumble(
     solids: Query<(Entity, Option<&ChildOf>), With<Solid>>,
     mut items: Query<(Entity, &mut Crumble, &mut Placement, Has<Hidden>), Without<Player>>,
     combat: Res<Combat>,
+    mut events: ResMut<Events>,
 ) {
     if items.is_empty() || combat.hit_stop > 0.0 {
         return;
@@ -177,8 +178,10 @@ pub(super) fn crumble(
         .filter(|(e, _)| grounds.contains(&e.to_bits()))
         .map(|(e, parent)| parent.map_or(e, |p| p.parent()))
         .collect();
+    let step = events.step;
     for (e, mut c, mut place, hidden) in &mut items {
         let c = &mut *c;
+        let was = c.state;
         c.state = match c.state {
             // Спрятанная на месте (сохранение, сделанное, пока её не было) — ждёт `back`.
             CrumbleState::Still if hidden => CrumbleState::Gone(0.0),
@@ -208,6 +211,25 @@ pub(super) fn crumble(
             }
             CrumbleState::Gone(t) => CrumbleState::Gone(t + dt),
         };
+        // Звук доски (Дм.8з): скрипнула под героем, треснула и падает.
+        let crack = match (was, c.state) {
+            (CrumbleState::Still, CrumbleState::Shaking(_)) => Some((0.35, false)),
+            (CrumbleState::Shaking(_), CrumbleState::Falling { .. }) => Some((0.8, true)),
+            _ => None,
+        };
+        if let Some((power, burst)) = crack {
+            events.list.push_back((
+                step,
+                GameEvent::Cue {
+                    at: [c.base[0] as f32, c.base[1] as f32],
+                    cue: crate::Cue::Wood,
+                    power,
+                    dir: 0.0,
+                    sound: true,
+                    burst,
+                },
+            ));
+        }
         place.at = match c.state {
             CrumbleState::Shaking(t) => [c.base[0] + (t * SHAKE_RATE).sin() * SHAKE, c.base[1]],
             CrumbleState::Falling { dy, .. } => [c.base[0], c.base[1] - dy],

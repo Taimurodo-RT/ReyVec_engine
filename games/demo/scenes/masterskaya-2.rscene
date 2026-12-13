@@ -250,6 +250,8 @@
             depth: -1,
             door: (by: (0.0, -0.16), time: 0.15),
             props: { "damage": 1 },
+            sound: (file: "sounds/shipy.wav", power: 0.35),
+            wires: [(on: Closed, to: "шипы", do: Play)],
             shapes: [
                 Polygon(points: [(-0.25, -0.06), (-0.15, 0.06), (-0.05, -0.06)], color: "#b8b8c4"),
                 Polygon(points: [(-0.05, -0.06), (0.05, 0.06), (0.15, -0.06)], color: "#b8b8c4"),
@@ -326,6 +328,8 @@
             depth: -1,
             door: (by: (0.0, -0.16), time: 0.15),
             props: { "damage": 1 },
+            sound: (file: "sounds/shipy.wav", power: 0.35),
+            wires: [(on: Closed, to: "шипы 2", do: Play)],
             shapes: [
                 Polygon(points: [(-0.25, -0.06), (-0.15, 0.06), (-0.05, -0.06)], color: "#b8b8c4"),
                 Polygon(points: [(-0.05, -0.06), (0.05, 0.06), (0.15, -0.06)], color: "#b8b8c4"),
@@ -338,6 +342,8 @@
             depth: -1,
             door: (by: (0.0, -0.16), time: 0.15),
             props: { "damage": 1 },
+            sound: (file: "sounds/shipy.wav", power: 0.35),
+            wires: [(on: Closed, to: "шипы 3", do: Play)],
             shapes: [
                 Polygon(points: [(-0.25, -0.06), (-0.15, 0.06), (-0.05, -0.06)], color: "#b8b8c4"),
                 Polygon(points: [(-0.05, -0.06), (0.05, 0.06), (0.15, -0.06)], color: "#b8b8c4"),
@@ -407,7 +413,7 @@
             shadow: true,
             dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll),
             behaviours: [(file: "../scripts/vrag-hozyain.luau", params: {"see": 2.0})],
-            wires: [(on: Broken, to: "решётка к мастеру", do: Open)],
+            wires: [(on: Broken, to: "решётка к мастеру", do: Open), (on: Broken, to: "решётка к мастеру", do: Play)],
             shapes: [
                 Rect(at: (0.0, -0.02), size: (0.36, 0.4), corner: 0.06, color: "#4a3a34"),
                 Rect(at: (0.0, 0.06), size: (0.26, 0.12), corner: 0.03, color: "#2a2020"),
@@ -423,6 +429,7 @@
             at: (28.9, 0.22),
             depth: 1,
             door: (by: (0.0, 1.9), time: 0.8),
+            sound: (file: "sounds/reshetka.wav", power: 0.9),
             shapes: [
                 Rect(at: (0.0, 0.0), size: (0.12, 2.0), color: "#3a3640", solid: true),
                 Rect(at: (0.0, 0.0), size: (0.03, 2.0), color: "#6a6470"),
