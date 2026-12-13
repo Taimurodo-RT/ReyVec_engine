@@ -872,6 +872,7 @@ impl UiScreen {
     fn text_ctx(&self) -> TextCtx<'_> {
         TextCtx {
             fonts: &self.project_fonts,
+            swap: self.texts.fonts_of(&self.env.lang),
             keys: &self.key_names,
             images: &self.images,
             vectors: &self.vectors,
@@ -1744,6 +1745,40 @@ impl UiScreen {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Все буквы текстов нынешнего языка (из файла языка): по ним редактор отбирает
+    /// шрифты, в которых есть буквы языка.
+    pub fn lang_letters(&self) -> String {
+        self.texts.letters(&self.env.lang)
+    }
+
+    /// Шрифты нынешнего языка вместо общих (`fonts` файла языка).
+    pub fn lang_fonts(&self) -> std::collections::BTreeMap<String, String> {
+        self.texts.fonts_of(&self.env.lang)
+    }
+
+    /// Шрифты, которые называет включённая тема (`.font("…")` в её стилях), по порядку,
+    /// каждый один раз; встроенный Inter — первым.
+    pub fn theme_fonts(&self) -> Vec<String> {
+        let mut out = vec![reyvec_text::DEFAULT_FAMILY.to_owned()];
+        for r in self
+            .styles
+            .rules
+            .iter()
+            .filter(|r| r.theme.is_some() && r.theme == self.styles.active)
+        {
+            for m in r.modifiers.iter().filter(|m| m.name == "font") {
+                for a in &m.args {
+                    if let syntax::Value::Text(t) = &a.value
+                        && !out.iter().any(|o| o.eq_ignore_ascii_case(t.trim()))
+                    {
+                        out.push(t.trim().to_owned());
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Языки из [`Self::set_texts`]: код и имя для игрока.
@@ -5323,6 +5358,8 @@ fn collect_text(el: &Element, text: &mut TextLibrary, ids: &mut Vec<TextId>, ctx
 /// Что нужно блоку текста кроме самого текста (ТК.1, ТК.5).
 struct TextCtx<'a> {
     fonts: &'a [std::sync::Arc<fonts::ProjectFont>],
+    /// Шрифты языка вместо общих (`fonts` файла языка): имя → имя.
+    swap: std::collections::BTreeMap<String, String>,
     keys: &'a std::sync::Arc<std::collections::BTreeMap<String, String>>,
     images: &'a std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiImage>>,
     vectors: &'a std::collections::HashMap<image::ImageId, std::sync::Arc<image::UiVector>>,
@@ -5401,9 +5438,18 @@ fn text_block(el: &Element, spec: &model::TextSpec, ctx: &TextCtx) -> TextBlock 
     if l.max_lines > 0 && el.field.is_none() {
         block = block.with_max_lines(l.max_lines);
     }
-    if let Some(f) = spec
+    // Шрифт языка (`fonts` файла языка) вместо того, что написал экран.
+    let wanted = spec
         .family
-        .and_then(|f| fonts::family_of(fonts, &fonts::name(f)))
+        .map_or_else(|| reyvec_text::DEFAULT_FAMILY.to_owned(), fonts::name);
+    let swapped = ctx
+        .swap
+        .iter()
+        .find(|(from, _)| from.eq_ignore_ascii_case(&wanted))
+        .map(|(_, to)| to.clone());
+    if let Some(f) = swapped
+        .or_else(|| spec.family.map(|_| wanted))
+        .and_then(|w| fonts::family_of(fonts, &w))
     {
         block = block.family(f);
     }
@@ -7797,6 +7843,51 @@ mod tests {
             .expect("ошибка")
             .to_string();
         assert!(err.contains("Pixel") && err.contains("Mono"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Шрифт языка: `fonts: { "Inter": "Mono" }` в файле языка — при этом языке тексты,
+    /// где написан Inter или ничего, берут Mono; при другом языке — снова Inter.
+    #[test]
+    fn a_language_can_swap_the_font() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-langfont-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fonts")).unwrap();
+        std::fs::create_dir_all(dir.join("lang")).unwrap();
+        let mono = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine-content/fonts/JetBrainsMono-Regular.ttf"
+        );
+        std::fs::copy(mono, dir.join("fonts/Mono.ttf")).unwrap();
+        std::fs::write(
+            dir.join("lang/ru.ron"),
+            r#"( name: "Русский", texts: { "w": "iiiiiiii" } )"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("lang/en.ron"),
+            r#"( name: "English", texts: { "w": "iiiiiiii" }, fonts: { "Inter": "Mono" } )"#,
+        )
+        .unwrap();
+        let src = r#"screen S { Text(tr("w")).font(30).align(top_left) }"#;
+        std::fs::write(dir.join("s.rui"), src).unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        ui.set_texts(Texts::load(&dir.join("lang"), "ru").unwrap())
+            .unwrap();
+        let w = |ui: &mut UiScreen| {
+            ui.draw([1920.0, 1080.0]);
+            let r = ui.block_rect(&[0]).unwrap();
+            r[2] - r[0]
+        };
+        let inter = w(&mut ui);
+        ui.set_lang("en").unwrap();
+        let mono = w(&mut ui);
+        assert!(mono > inter * 1.5, "en берёт Mono: {mono} против {inter}");
+        ui.set_lang("ru").unwrap();
+        assert!((w(&mut ui) - inter).abs() < 1.0, "ru — снова Inter");
+        let mono_data = std::fs::read(dir.join("fonts/Mono.ttf")).unwrap();
+        assert!(reyvec_text::font_covers(&mono_data, "Hello"));
+        assert!(!reyvec_text::font_covers(&mono_data, "日本"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

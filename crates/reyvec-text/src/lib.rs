@@ -142,6 +142,19 @@ pub enum Break {
     Anywhere,
 }
 
+/// Есть ли в файле шрифта (у `.ttc` — в первом шрифте) все буквы `text`: пробелы, цифры
+/// и знаки не считаются. Для списка шрифтов, подходящих языку.
+pub fn font_covers(data: &[u8], text: &str) -> bool {
+    use skrifa::MetadataProvider;
+    let Ok(font) = skrifa::FontRef::from_index(data, 0) else {
+        return false;
+    };
+    let map = font.charmap();
+    text.chars()
+        .filter(|c| c.is_alphabetic())
+        .all(|c| map.map(c).is_some())
+}
+
 /// Многоточие вместо того, что не влезло в `max_lines`.
 pub const ELLIPSIS: &str = "…";
 
