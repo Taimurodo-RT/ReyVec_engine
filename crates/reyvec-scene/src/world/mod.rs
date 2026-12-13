@@ -596,27 +596,46 @@ impl SceneWorld {
 
     /// Команда консоли разработчика (6.11): что сделано или почему нельзя.
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
-        if *command == DebugCommand::Signals {
-            return Ok(self.signals_text());
+        match command {
+            DebugCommand::Signals => return Ok(self.signals_text()),
+            DebugCommand::Samples => {
+                let names = self.world.resource::<PhysicsRes>().extra.spawners();
+                return if names.is_empty() {
+                    Err("в сцене нет образцов: предмет с body и spawn".into())
+                } else {
+                    Ok(format!("образцы: {}", names.join(", ")))
+                };
+            }
+            DebugCommand::Spawn { name, at } => {
+                let mut res = self.world.resource_mut::<PhysicsRes>();
+                if !res.extra.spawners().contains(name) {
+                    return Err(format!(
+                        "нет образца «{name}» (список — «создать» без слов)"
+                    ));
+                }
+                res.extra.request(name, *at, [0.0, 0.0]);
+                return Ok(format!("«{name}» в ({:.2}, {:.2})", at[0], at[1]));
+            }
+            _ => {}
         }
         let mut q = self.world.query::<(&mut Player, &mut Placement)>();
         let Some((mut p, mut place)) = q.iter_mut(&mut self.world).find(|(p, _)| p.controlled)
         else {
             return Err("в сцене нет героя".into());
         };
-        let text = match *command {
-            DebugCommand::Teleport(at) => {
+        let text = match command {
+            &DebugCommand::Teleport(at) => {
                 let facing = p.body.facing;
                 p.body = Body::new(at);
                 p.body.facing = facing;
                 format!("герой в ({:.2}, {:.2})", at[0], at[1])
             }
-            DebugCommand::Health(hp) => {
+            &DebugCommand::Health(hp) => {
                 let hp = hp.clamp(1, p.health.max);
                 p.health.hp = hp;
                 format!("здоровье {hp} из {}", p.health.max)
             }
-            DebugCommand::God(on) => {
+            &DebugCommand::God(on) => {
                 p.god = on.unwrap_or(!p.god);
                 if p.god {
                     "бессмертие включено".into()
@@ -629,7 +648,9 @@ impl SceneWorld {
                 p.health.restore();
                 "герой в начале уровня".into()
             }
-            DebugCommand::Signals => unreachable!("ответ выше"),
+            DebugCommand::Signals | DebugCommand::Samples | DebugCommand::Spawn { .. } => {
+                unreachable!("ответ выше")
+            }
             DebugCommand::Where => format!(
                 "герой в ({:.2}, {:.2}), скорость ({:.2}, {:.2}), начало в ({:.2}, {:.2})",
                 p.body.pos[0], p.body.pos[1], p.body.vel[0], p.body.vel[1], p.spawn[0], p.spawn[1]
