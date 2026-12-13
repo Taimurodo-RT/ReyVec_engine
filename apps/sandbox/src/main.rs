@@ -812,6 +812,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
         max_seconds: args.seconds,
         maximized: args.maximized,
         player,
+        talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
     };
 
     let result = reyvec_app::run_with(config, Some(Box::new(lab::SandboxLab::default())));

@@ -24,6 +24,9 @@ pub struct ProjectFile {
     pub first_scene: Option<String>,
     /// Версией какого движка создан.
     pub engine: String,
+    /// Правило игры (Дм.8д): пока идёт разговор, мир стоит — враги, снаряды, платформы
+    /// и скрипты ждут, пока игрок дочитает. Нет в файле — мир идёт, как раньше.
+    pub talk_pauses_world: bool,
 }
 
 /// Какой файл открывает игру.
@@ -59,6 +62,8 @@ pub struct Project {
     pub name: String,
     /// Первая сцена: полный путь и вид.
     pub first: (PathBuf, SceneKind),
+    /// Разговор останавливает мир ([`ProjectFile::talk_pauses_world`]).
+    pub talk_pauses_world: bool,
 }
 
 impl Project {
@@ -93,6 +98,7 @@ impl Project {
             dir: dir.to_owned(),
             name,
             first,
+            talk_pauses_world: file.talk_pauses_world,
         })
     }
 }
@@ -164,6 +170,14 @@ mod tests {
         dir
     }
 
+    /// Дм.8д: демо просит останавливать мир на время разговора.
+    #[test]
+    fn demo_project_pauses_world_in_talk() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+        let p = Project::open(dir).unwrap();
+        assert!(p.talk_pauses_world);
+    }
+
     #[test]
     fn project_names_the_game_and_its_first_scene() {
         let dir = temp("named");
@@ -177,6 +191,7 @@ mod tests {
             std::fs::write(dir.join(FILE), text).unwrap();
             let p = Project::open(&dir).unwrap();
             assert_eq!(p.name, "Кузнец");
+            assert!(!p.talk_pauses_world, "без правила мир в разговоре идёт");
             assert_eq!(
                 p.first,
                 (dir.join("scenes/3d/hall.rspace"), SceneKind::Volume)
