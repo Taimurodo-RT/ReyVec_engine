@@ -63,6 +63,14 @@ impl Default for Lens {
 }
 
 impl Lens {
+    /// Во сколько раз подробнее рисовать картинки SVG и значки под эту лупу: увеличение,
+    /// округлённое вверх до степени двойки (картинка пересобирается только на шаге), от 1
+    /// до 8.
+    pub(super) fn detail(&self) -> f32 {
+        let z = self.scale.max(1.0);
+        z.log2().ceil().exp2().clamp(1.0, 8.0)
+    }
+
     /// Экран как есть: во всё окно.
     pub(super) fn is_plain(&self) -> bool {
         *self == Self::default()
@@ -172,6 +180,23 @@ mod tests {
 
     fn view() -> Rect {
         Rect::from_min_size(pos2(100.0, 50.0), egui::vec2(800.0, 450.0))
+    }
+
+    /// Картинки под лупой подробнее по степеням двойки, от 1 до 8.
+    #[test]
+    fn detail_follows_the_zoom_in_steps() {
+        let at = |scale| {
+            Lens {
+                scale,
+                ..Lens::default()
+            }
+            .detail()
+        };
+        assert_eq!(at(0.5), 1.0);
+        assert_eq!(at(1.0), 1.0);
+        assert_eq!(at(1.3), 2.0);
+        assert_eq!(at(3.0), 4.0);
+        assert_eq!(at(40.0), 8.0);
     }
 
     #[test]
