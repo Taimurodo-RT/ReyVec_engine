@@ -42,6 +42,7 @@ mod debug;
 mod details;
 mod draw;
 mod earth;
+pub(crate) mod live;
 pub use earth::ShapeMail;
 mod parts;
 mod physics;
@@ -184,42 +185,35 @@ impl SceneWorld {
             taken: Vec::new(),
         });
         let mut scripts = reyvec_script::Scripts::new();
+        // Папки проекта, которые мир перечитывает на лету (Д.15).
+        let mut live = live::LiveFiles {
+            until_check: live::CHECK_STEPS,
+            ..Default::default()
+        };
         // Сюжет проекта (Сю.5): папка `story/` рядом со сценой или выше.
         if let Some(story_dir) = file.dir.as_deref().and_then(find_story_dir) {
-            let (story, problems) = reyvec_story::Story::load_dir(&story_dir);
-            for p in &problems {
-                tracing::warn!("сюжет: {} {}: {}", p.file, p.place, p.text);
-            }
-            let ears: Vec<(String, String)> = story
-                .scene_ears()
-                .into_iter()
-                .map(|e| (e.signal.clone(), e.from.clone()))
-                .collect();
+            let (story, ears, wrong) = live::load_story(&story_dir);
             scripts.set_story(story);
             if let Some(host) = scripts.story() {
                 let mut h = reyvec_script::lock_story(host);
-                for (signal, _) in &ears {
-                    if crate::Signal::parse(signal).is_none() {
-                        let all: Vec<&str> = crate::Signal::ALL.iter().map(|s| s.name()).collect();
-                        h.problem(format!(
-                            "в заданиях сигнал «{signal}» — такого нет; есть: {}",
-                            all.join(", ")
-                        ));
-                    }
+                for p in wrong {
+                    h.problem(p);
                 }
             }
-            world.insert_resource(StoryEars(ears.into_iter().map(|(_, from)| from).collect()));
+            world.insert_resource(StoryEars(ears.into_iter().collect()));
+            live.story = Some(live::FolderWatch::new(&story_dir, live::is_story_file));
         } else {
             world.init_resource::<StoryEars>();
         }
         // Таблицы данных игры (Д.3): папка `data/` рядом со сценой или выше.
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
-            let (data, problems) = reyvec_data::Data::load_dir(&data_dir);
-            for p in &problems {
-                tracing::warn!("данные: {} {}: {}", p.file, p.place, p.text);
-            }
-            scripts.set_data(&data);
+            live::load_data(&mut scripts, &data_dir);
+            live.data = Some(live::FolderWatch::new(
+                &data_dir,
+                reyvec_data::is_table_file,
+            ));
         }
+        world.insert_resource(live);
         world.insert_resource(ScriptRes {
             scripts,
             until_check: SCRIPT_CHECK_STEPS,
@@ -355,7 +349,7 @@ impl SceneWorld {
                 physics_step,
                 water_step,
                 script_view,
-                run_scripts,
+                (live::live_files, run_scripts).chain(),
                 script_commands,
                 drive_story,
                 story_links,
