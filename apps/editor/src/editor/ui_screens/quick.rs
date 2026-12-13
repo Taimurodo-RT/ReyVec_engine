@@ -21,7 +21,7 @@ use egui::{Color32, Pos2, RichText, Ui, vec2};
 
 use super::text::{Tok, tokens};
 pub(crate) use crate::editor::icon_pick::IconPick;
-use crate::editor::icon_pick::{PICK_WIDTH, icon_grid, own_icons, search_field};
+use crate::editor::icon_pick::{PICK_WIDTH, icon_grid, search_field};
 use crate::editor::theme::*;
 
 /// Ширина места под квадратик цвета перед `#RRGGBB` (доля высоты строки).
@@ -483,6 +483,7 @@ fn call_value(name: &str, inside: &str) -> Option<Value> {
                     ui_dir: None,
                     shelf: Default::default(),
                     prefer_ph: false,
+                    kol: Vec::new(),
                 })
             })
         }
@@ -655,10 +656,7 @@ pub(crate) fn fill(v: &mut Value, path: &std::path::Path, text: &str) {
             f.choices = super::quick_more::functions_near(dir);
             f.screen = path.to_path_buf();
         }
-        Value::Icon(i) => {
-            i.ui_dir = ui_dir_of(path);
-            i.own = own_icons(i.ui_dir.as_deref());
-        }
+        Value::Icon(i) => i.set_dir(ui_dir_of(path)),
         Value::Tr(t) => {
             if let Some(ui) = ui_dir_of(path) {
                 t.langs = super::quick_more::tr_values(&ui, &t.key);

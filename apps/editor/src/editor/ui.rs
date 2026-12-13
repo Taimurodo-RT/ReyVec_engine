@@ -1180,6 +1180,10 @@ impl EditorUi {
         {
             self.open_workspace("Мир");
         }
+        // Библиотека значков открыта: брошенные SVG — ей (Зн.4), до «Ассетов».
+        if let Some((ok, text)) = self.icon_library.take_drops(&ctx) {
+            self.push_log(vec![(if ok { GOOD } else { WARN }, text)]);
+        }
         let ws = &WORKSPACES[self.workspace];
         // Вкладки на всё окно (К.2, `tool.rs`): видимая рисуется, остальные только
         // записывают свои правки.

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use egui::{RichText, Ui, vec2};
 use serde::{Deserialize, Serialize};
 
+use super::icon_collection::{self, Collection};
 use super::theme::*;
 
 /// Значок и поиск по библиотеке.
@@ -26,6 +27,8 @@ pub(crate) struct IconPick {
     pub(crate) shelf: Shelf,
     /// Показывать Phosphor и без `ph:` в поиске (переключатель библиотеки).
     pub(crate) prefer_ph: bool,
+    /// Своя коллекция (Зн.4): папки `settings/icons` рядом с редактором.
+    pub(crate) kol: Vec<Collection>,
 }
 
 /// Полка слева: все, свои или категория из [`reyvec_icons::CATEGORY_LIST`].
@@ -34,6 +37,8 @@ pub(crate) enum Shelf {
     #[default]
     All,
     Own,
+    /// Коллекция (Зн.4) по номеру в [`IconPick::kol`].
+    Kol(usize),
     Category(usize),
 }
 
@@ -77,6 +82,7 @@ impl IconPick {
             ui_dir,
             shelf: Shelf::All,
             prefer_ph: false,
+            kol: icon_collection::list(),
         }
     }
 
@@ -96,12 +102,52 @@ impl IconPick {
     pub(crate) fn set_dir(&mut self, ui_dir: Option<PathBuf>) {
         self.own = own_icons(ui_dir.as_deref());
         self.ui_dir = ui_dir;
+        self.kol = icon_collection::list();
+    }
+
+    /// Перечитать свои значки и коллекции (после копирования файлов).
+    pub(crate) fn refresh(&mut self) {
+        self.own = own_icons(self.ui_dir.as_deref());
+        self.kol = icon_collection::list();
+        if let Shelf::Kol(k) = self.shelf
+            && k >= self.kol.len()
+        {
+            self.shelf = Shelf::All;
+        }
+    }
+
+    /// Файл значка, который рисуется картинкой: свой из `ui/icons` или из коллекции.
+    pub(crate) fn file_of(&self, name: &str) -> Option<PathBuf> {
+        if name.starts_with(icon_collection::PREFIX) {
+            return icon_collection::file_of(name);
+        }
+        (reyvec_icons::phosphor::bare(name).is_none() && self.own.iter().any(|o| o == name)).then(
+            || {
+                self.ui_dir
+                    .as_ref()
+                    .map(|d| d.join(format!("icons/{name}.svg")))
+            },
+        )?
+    }
+
+    /// Выбрали `name`: значок из коллекции сначала копируется в проект. Ответ — имя,
+    /// которое писать в экран.
+    pub(crate) fn take(&mut self, name: String) -> Result<String, String> {
+        if !name.starts_with(icon_collection::PREFIX) {
+            return Ok(name);
+        }
+        let got = icon_collection::adopt(&name, self.ui_dir.as_deref())?;
+        self.refresh();
+        Ok(got)
     }
 
     /// Значок можно показать: свой из этого проекта или есть в наборе.
     pub(crate) fn exists(&self, name: &str) -> bool {
         match reyvec_icons::phosphor::bare(name) {
             Some(b) => reyvec_icons::phosphor::has(reyvec_files::engine_root(), b),
+            None if name.starts_with(icon_collection::PREFIX) => {
+                icon_collection::file_of(name).is_some_and(|f| f.exists())
+            }
             None => self.own.iter().any(|o| o == name) || reyvec_icons::has(name),
         }
     }
@@ -204,18 +250,34 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
     let q = i.query.trim().to_lowercase();
     let ph = reyvec_icons::phosphor::PREFIX;
     let shelf_dir = reyvec_files::engine_root();
-    let own = i
-        .own
-        .iter()
-        .filter(|n| n.contains(&q))
-        .map(|n| (n.clone(), true));
     let category = match i.shelf {
         Shelf::Category(c) => reyvec_icons::CATEGORY_LIST.get(c),
         _ => None,
     };
-    let set: Vec<String> = if i.shelf == Shelf::Own {
-        Vec::new()
-    } else if i.phosphor() {
+    // Свои и коллекции — по имени файла; в категориях их нет.
+    let mut out: Vec<(String, bool)> = Vec::new();
+    if matches!(i.shelf, Shelf::All | Shelf::Own) {
+        out.extend(
+            i.own
+                .iter()
+                .filter(|n| n.contains(&q))
+                .map(|n| (n.clone(), true)),
+        );
+    }
+    for (k, c) in i.kol.iter().enumerate() {
+        if matches!(i.shelf, Shelf::All) || i.shelf == Shelf::Kol(k) {
+            out.extend(
+                c.icons
+                    .iter()
+                    .filter(|n| icon_collection::stem_of(n).is_some_and(|s| s.contains(&q)))
+                    .map(|n| (n.clone(), true)),
+            );
+        }
+    }
+    if matches!(i.shelf, Shelf::Own | Shelf::Kol(_)) {
+        return out;
+    }
+    let set: Vec<String> = if i.phosphor() {
         let q = q.strip_prefix(ph).unwrap_or(&q);
         reyvec_icons::phosphor::search(shelf_dir, q, usize::MAX)
             .into_iter()
@@ -232,14 +294,8 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
             .map(str::to_owned)
             .collect()
     };
-    let own: Vec<(String, bool)> = if category.is_some() {
-        Vec::new()
-    } else {
-        own.collect()
-    };
-    own.into_iter()
-        .chain(set.into_iter().map(|n| (n, false)))
-        .collect()
+    out.extend(set.into_iter().map(|n| (n, false)));
+    out
 }
 
 /// Категории, где у набора сейчас есть значки.
@@ -283,19 +339,22 @@ pub(crate) fn search_field_wide(ui: &mut Ui, i: &mut IconPick, focus: bool, widt
 /// в «Избранное» или из него.
 fn cell(ui: &mut Ui, i: &IconPick, name: &str, own: bool, size: f32, star: bool) -> egui::Response {
     let on = name == i.name;
-    let label = if own {
-        format!("{name} (свой, ui/icons)")
-    } else {
-        name.to_owned()
+    let label = match icon_collection::stem_of(name) {
+        Some(stem) => format!(
+            "{stem} (из коллекции {})",
+            &name[icon_collection::PREFIX.len()..name.len() - stem.len() - 1]
+        ),
+        None if own => format!("{name} (свой, ui/icons)"),
+        None => name.to_owned(),
     };
     if on {
         let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(size, size));
         ui.painter().rect_filled(rect, RADIUS_S, SELECT_BG);
     }
     let r = if own {
-        let tex = i.ui_dir.as_ref().and_then(|d| {
-            super::ui_screens::quick_thumb(ui.ctx(), &d.join(format!("icons/{name}.svg")))
-        });
+        let tex = i
+            .file_of(name)
+            .and_then(|f| super::ui_screens::quick_thumb(ui.ctx(), &f));
         match tex {
             Some(t) => ui.add(
                 egui::Button::image(
@@ -346,7 +405,7 @@ fn habit_row(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
         for n in list {
-            let own = i.own.contains(n) && reyvec_icons::phosphor::bare(n).is_none();
+            let own = i.file_of(n).is_some();
             let r = cell(ui, i, n, own, 26.0, fav.contains(n));
             if r.clicked() {
                 chosen = Some(n.clone());
@@ -390,6 +449,7 @@ pub(crate) fn shelf_list(ui: &mut Ui, i: &mut IconPick, width: f32, height: f32)
                 ui.set_width(width - 10.0);
                 let cats = shelves(i);
                 let has_own = !i.own.is_empty();
+                let kols: Vec<String> = i.kol.iter().map(|c| c.name.clone()).collect();
                 let mut shelf = |ui: &mut Ui, s: Shelf, text: &str| {
                     if ui.selectable_label(i.shelf == s, text).clicked() {
                         i.shelf = s;
@@ -398,6 +458,9 @@ pub(crate) fn shelf_list(ui: &mut Ui, i: &mut IconPick, width: f32, height: f32)
                 shelf(ui, Shelf::All, "Все");
                 if has_own {
                     shelf(ui, Shelf::Own, "Свои (ui/icons)");
+                }
+                for (k, name) in kols.iter().enumerate() {
+                    shelf(ui, Shelf::Kol(k), &format!("Коллекция «{name}»"));
                 }
                 for c in cats {
                     shelf(ui, Shelf::Category(c), reyvec_icons::CATEGORY_LIST[c].name);
@@ -474,13 +537,20 @@ pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
     {
         super::icon_library::ask_open(ui.ctx());
     }
-    match chosen {
-        Some(n) if n != i.name => {
+    let Some(n) = chosen else {
+        return false;
+    };
+    match i.take(n) {
+        Ok(n) if n != i.name => {
             remember(&n);
             i.name = n;
             true
         }
-        _ => false,
+        Ok(_) => false,
+        Err(e) => {
+            tracing::warn!("{e}");
+            false
+        }
     }
 }
 
