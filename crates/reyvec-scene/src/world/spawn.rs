@@ -336,12 +336,18 @@ impl Spawner<'_> {
                 e.insert(super::details::Lock { center, half });
             }
         }
-        if n.key || n.coin {
+        if n.key || n.coin || n.heal > 0 {
             let (center, half) = super::props::touch_box(n);
-            let coin = n.coin;
-            self.world
-                .entity_mut(me)
-                .insert((super::details::KeyItem { center, half, coin }, Dynamic));
+            let (coin, heal) = (n.coin, n.heal);
+            self.world.entity_mut(me).insert((
+                super::details::KeyItem {
+                    center,
+                    half,
+                    coin,
+                    heal,
+                },
+                Dynamic,
+            ));
         }
         if let Some(c) = n.crumble {
             self.world

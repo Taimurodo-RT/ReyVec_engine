@@ -4182,3 +4182,37 @@ fn hint_shows_while_the_hero_stands_at_the_sign() {
     let bad = text.replace("\"{прыжок} — прыжок\"", "\" \"");
     assert!(SceneFile::parse(&bad).is_err());
 }
+
+/// Дм.8у: сердце лечит раненого героя и прячется; с полным здоровьем — лежит дальше.
+#[test]
+fn heart_heals_only_a_hurt_hero() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 5),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "сердце", at: (0.0, -0.7), heal: 2,
+        shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#e0473f")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let t = steps(&mut w, 0, 5);
+    let heart = w.find("сердце").unwrap();
+    assert!(
+        w.world_mut().get::<crate::world::Hidden>(heart).is_none(),
+        "здоровый герой взял сердце"
+    );
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .health
+        .hp = 2;
+    steps(&mut w, t, 3);
+    assert!(w.world_mut().get::<crate::world::Hidden>(heart).is_some());
+    assert_eq!(w.snapshot().player.unwrap().hp, 4);
+    // Монетой сердце не считается.
+    assert_eq!(w.snapshot().coins, [0, 0]);
+    let bad = text.replace("heal: 2,", "heal: 2, coin: true,");
+    assert!(SceneFile::parse(&bad).is_err());
+}

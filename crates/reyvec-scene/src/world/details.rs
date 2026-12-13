@@ -30,6 +30,8 @@ pub(super) struct KeyItem {
     pub(super) half: [f64; 2],
     /// Монета (Дм.8б), а не ключ: в счёт монет, ключей у героя не прибавляется.
     pub(super) coin: bool,
+    /// Сердце (Дм.8у): сколько здоровья прибавляет; 0 — не сердце.
+    pub(super) heal: u32,
 }
 
 /// Замок двери: открыть может только герой с ключом.
@@ -108,9 +110,28 @@ pub(super) fn keys_and_locks(
             .iter_mut()
             .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
         {
+            if k.heal > 0 && p.health.hp >= p.health.max {
+                // Здоровье полное: сердце лежит дальше, ещё пригодится.
+                continue;
+            }
             commands.entity(e).insert((Hidden, Dynamic));
             let c = area.center();
             let at = [c[0] as f32, c[1] as f32];
+            if k.heal > 0 {
+                p.health.hp = (p.health.hp + k.heal).min(p.health.max);
+                events.list.push_back((
+                    step,
+                    GameEvent::Cue {
+                        at,
+                        cue: crate::Cue::Pickup,
+                        power: 1.0,
+                        dir: 0.0,
+                        sound: true,
+                        burst: true,
+                    },
+                ));
+                continue;
+            }
             if k.coin {
                 events.list.push_back((step, GameEvent::Pickup { at }));
                 continue;

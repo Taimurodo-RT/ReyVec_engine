@@ -280,6 +280,7 @@ impl SceneWorld {
             checkpoint: None,
             key: false,
             coin: false,
+            heal: 0,
             parallax: None,
             crumble: None,
             exit: None,
