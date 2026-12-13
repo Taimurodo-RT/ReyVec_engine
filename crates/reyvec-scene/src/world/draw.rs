@@ -61,7 +61,7 @@ pub(super) fn collect(
     settings: Res<Settings>,
     time: Res<SceneTime>,
     players: Query<&Player>,
-    (targets, talkers, coins): (Query<&Target>, Talkers, Coins),
+    (targets, talkers, coins): (Query<(&Target, Option<&Name>)>, Talkers, Coins),
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
@@ -226,19 +226,14 @@ pub(super) fn collect(
                 god: p.god,
                 keys: p.keys,
             }),
-        targets: targets
+        targets: targets.iter().map(|(t, _)| target_view(t)).collect(),
+        boss: targets
             .iter()
-            .map(|t| {
-                let d = &t.dummy;
-                crate::TargetView {
-                    at: [d.body.pos[0] as f32, d.body.pos[1] as f32],
-                    size: [d.tuning.size[0] as f32, d.tuning.size[1] as f32],
-                    hp: d.hp,
-                    max_hp: d.max_hp,
-                    alive: d.alive(),
-                }
-            })
-            .collect(),
+            .find(|(t, _)| t.boss && t.dummy.alive())
+            .map(|(t, name)| reyvec_frame::BossView {
+                name: name.map_or("", |n| n.as_str()).to_owned(),
+                target: target_view(t),
+            }),
         talkers: talkers
             .iter()
             .map(|(name, talker, area, g)| {
@@ -341,4 +336,16 @@ pub(super) fn place_object(o: &SceneObject, g: &GlobalPlacement) -> SceneObject 
     out.k *= s;
     out.color[3] *= g.opacity;
     out
+}
+
+/// Цель для снимка сцены: где она, размер и здоровье (И.9).
+fn target_view(t: &Target) -> crate::TargetView {
+    let d = &t.dummy;
+    crate::TargetView {
+        at: [d.body.pos[0] as f32, d.body.pos[1] as f32],
+        size: [d.tuning.size[0] as f32, d.tuning.size[1] as f32],
+        hp: d.hp,
+        max_hp: d.max_hp,
+        alive: d.alive(),
+    }
 }

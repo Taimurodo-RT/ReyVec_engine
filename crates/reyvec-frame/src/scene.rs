@@ -126,6 +126,9 @@ pub struct Scene {
     pub targets: Vec<TargetView>,
     /// Предметы с разговором (поле `talk`, МС.4): над кем рисовать пузырь реплики.
     pub talkers: Vec<TalkerView>,
+    /// Хозяин уровня (Дм.8, `boss: true` у врага): первый целый — для большой полоски
+    /// здоровья; разбит или его нет — `None`.
+    pub boss: Option<BossView>,
     /// Монеты уровня (Дм.8): сколько взято и сколько всего (поле `coin` у предметов).
     /// Считает мир, поэтому после загрузки сохранения счёт верный.
     pub coins: [u32; 2],
@@ -179,6 +182,13 @@ pub struct TargetView {
     pub max_hp: u32,
     /// Цел (разбитый не виден и ждёт появления снова).
     pub alive: bool,
+}
+
+/// Хозяин уровня в снимке сцены (Дм.8): имя предмета, где он и здоровье.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BossView {
+    pub name: String,
+    pub target: TargetView,
 }
 
 /// Предмет с разговором (поле `talk` в файле сцены) для пузыря реплики над ним (МС.4).

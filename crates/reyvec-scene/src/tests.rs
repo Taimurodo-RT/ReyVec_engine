@@ -3848,12 +3848,12 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
     for n in file
         .nodes
         .iter()
-        .filter(|n| n.dummy.is_some() && n.name != "хозяин горна")
+        .filter(|n| n.dummy.is_some() && n.name != "Хозяин горна")
     {
         let e = w.find(&n.name).unwrap();
         w.world_mut().despawn(e);
     }
-    let boss = w.find("хозяин горна").unwrap();
+    let boss = w.find("Хозяин горна").unwrap();
     let grate = w.find("решётка к мастеру").unwrap();
     let hero = w.find("герой").unwrap();
     let boss_x = |w: &mut SceneWorld| {
@@ -3890,6 +3890,10 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
         w.snapshot().player.unwrap().hp < hp,
         "хозяин ни разу не ранил героя"
     );
+    // Хозяин уровня в снимке (Дм.8): имя и здоровье для большой полоски.
+    let view = w.snapshot().boss.expect("хозяина нет в снимке");
+    assert_eq!(view.name, "Хозяин горна");
+    assert_eq!(view.target.max_hp, 8);
     // Разбит — решётка поднимается.
     let grate_y = |w: &mut SceneWorld| w.world_mut().get::<Placement>(grate).unwrap().at[1];
     let closed = grate_y(&mut w);
@@ -3901,6 +3905,7 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
     put_hero(&mut w, 23.0);
     t = steps(&mut w, t, 120);
     assert!(grate_y(&mut w) > closed + 1.0, "решётка не открылась");
+    assert!(w.snapshot().boss.is_none(), "разбитый хозяин в снимке");
     // И не появляется снова (обычные враги демо — через 60 с).
     steps(&mut w, t, 70 * 60);
     let alive = w

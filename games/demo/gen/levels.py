@@ -695,11 +695,11 @@ def mas2():
     # 6. Зал хозяина горна (Дм.8е): решётка к мастеру откроется, когда он разбит.
     lv.node(
         f"""(
-            name: "хозяин горна",
+            name: "Хозяин горна",
             at: {p(27.2, FT + 0.23)},
             depth: 2,
             shadow: true,
-            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll),
+            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll, boss: true),
             behaviours: [(file: "../scripts/vrag-hozyain.luau", params: {{"see": 2.0}})],
             wires: [(on: Broken, to: "решётка к мастеру", do: Open), (on: Broken, to: "решётка к мастеру", do: Play)],
             shapes: [

@@ -1467,6 +1467,11 @@ impl App {
                 self.game_ui.coins().saturating_sub(self.level_coins_from)
             },
             coins_total,
+            boss: boss_data(renderer.file_boss(), |at| {
+                renderer
+                    .level_point(at, picture[0] / picture[1].max(1.0))
+                    .and_then(|p| plate_point(p, picture))
+            }),
             done: self.level_done.is_some() && !self.level_go,
             finished: self.game_finished,
         });
@@ -1602,6 +1607,21 @@ const ZOOM_STEP: f64 = 1.2;
 /// `-aspect` до `aspect`. Возвращается вектором от центра окна.
 /// Точка экрана `ndc` (x, y от -1 до 1, y вверх) в пикселях картинки размера `size`
 /// (y вниз) для плашек над целями (И.9). Далеко за краем картинки — `None`.
+/// Хозяин уровня для экранов (Дм.8): полоска видна, пока он цел и его середина на
+/// экране или рядом (`seen` — точка на картинке, как у плашек).
+fn boss_data(
+    boss: Option<&reyvec_frame::BossView>,
+    seen: impl FnOnce([f32; 2]) -> Option<[f32; 2]>,
+) -> Option<crate::rui_demo::BossData> {
+    let b = boss?;
+    seen(b.target.at)?;
+    Some(crate::rui_demo::BossData {
+        name: b.name.clone(),
+        hp: b.target.hp,
+        hp_max: b.target.max_hp,
+    })
+}
+
 pub(crate) fn plate_point(ndc: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
     let p = [
         (ndc[0] + 1.0) * 0.5 * size[0],

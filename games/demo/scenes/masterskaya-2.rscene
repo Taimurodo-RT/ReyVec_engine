@@ -407,11 +407,11 @@
         (name: "флажок 4: поднят", at: (24.8, -0.48), props: {"hidden": true}, shapes: [Rect(at: (0.03, 0.22), size: (0.16, 0.12), corner: 0.01, color: "#e05a3a"), Circle(at: (0.03, 0.22), r: 0.025, color: "#ffd860")]),
         // Хозяин горна (Дм.8е): спит, пока герой не войдёт в зал; бег, прыжок, залп искр веером; на половине здоровья злее. Разбит — провод Broken открывает решётку.
         (
-            name: "хозяин горна",
+            name: "Хозяин горна",
             at: (27.2, -0.55),
             depth: 2,
             shadow: true,
-            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll),
+            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll, boss: true),
             behaviours: [(file: "../scripts/vrag-hozyain.luau", params: {"see": 2.0})],
             wires: [(on: Broken, to: "решётка к мастеру", do: Open), (on: Broken, to: "решётка к мастеру", do: Play)],
             shapes: [
