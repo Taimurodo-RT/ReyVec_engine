@@ -309,6 +309,9 @@ pub struct TextLines {
     pub case: reyvec_text::Case,
     /// `.line_break(anywhere)`.
     pub line_break: reyvec_text::Break,
+    /// `.vertical(true)` или `.vertical(400)` (ТК.9): столбцы сверху вниз, справа
+    /// налево; число — длина столбца в пикселях, 0 — столбцы только по переносам.
+    pub vertical: Option<f32>,
 }
 
 impl Default for TextLines {
@@ -320,6 +323,7 @@ impl Default for TextLines {
             max_lines: 0,
             case: reyvec_text::Case::AsIs,
             line_break: reyvec_text::Break::Strict,
+            vertical: None,
         }
     }
 }
@@ -1046,6 +1050,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "max_lines",
     "text_case",
     "line_break",
+    "vertical",
     "id",
     "drag",
     "drop",
@@ -1853,6 +1858,15 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             el.text_fx.link_color = match &m.args[0].value {
                 Value::Name(n) if n == "none" => None,
                 _ => Some(color(&m.args[0], help)?),
+            };
+        }
+        "vertical" => {
+            count(1..=1)?;
+            let help = ".vertical(true): текст столбцами сверху вниз, справа налево; .vertical(400) — столбец не длиннее 400 пикселей; false — обычные строки";
+            el.text_lines.vertical = match &m.args[0].value {
+                Value::Name(n) if n == "true" => Some(0.0),
+                Value::Name(n) if n == "false" => None,
+                _ => Some(number(&m.args[0], help)?.clamp(0.0, 10000.0)),
             };
         }
         "link_line" => {
@@ -2741,7 +2755,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                 ));
             }
             "text_align" | "line_height" | "letter_spacing" | "indent" | "max_lines"
-            | "text_case" | "line_break" => {
+            | "text_case" | "line_break" | "vertical" => {
                 return Err(meaning(
                     i.pos,
                     format!(

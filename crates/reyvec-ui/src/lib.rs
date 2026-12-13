@@ -4186,6 +4186,10 @@ impl UiScreen {
                 }
                 return;
             }
+            // Вертикальный текст (ТК.9) режет столбцы по своей длине, не по ширине.
+            if spec.lines.vertical.is_some() {
+                return;
+            }
             let room = inner.min(room).max(WRAP_MIN);
             let Some(laid) = self.text.get(id) else {
                 return;
@@ -5746,6 +5750,14 @@ fn text_block(el: &Element, spec: &model::TextSpec, ctx: &TextCtx) -> TextBlock 
     }
     if l.max_lines > 0 && el.field.is_none() {
         block = block.with_max_lines(l.max_lines);
+    }
+    // Вертикальный текст (ТК.9): длина столбца — из `.vertical(…)`, перенос по ширине
+    // места его не трогает.
+    if let Some(column) = l.vertical.filter(|_| el.field.is_none()) {
+        block = block.with_vertical(true);
+        if column > 0.0 {
+            block = block.width(column);
+        }
     }
     // Шрифт языка (`fonts` файла языка) вместо того, что написал экран.
     let wanted = spec

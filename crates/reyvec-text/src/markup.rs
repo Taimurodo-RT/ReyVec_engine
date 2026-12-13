@@ -24,6 +24,16 @@ pub struct Rich {
     pub spans: Vec<Span>,
     /// Вставки в строку (ТК.5) по порядку.
     pub atoms: Vec<Atom>,
+    /// Фуригана (ТК.9): мелкие буквы над словом.
+    pub rubies: Vec<Ruby>,
+}
+
+/// Фуригана `{rb}漢字{/rb}{rt}かんじ{/rt}` (ТК.9): над байтами `base` строки без тегов
+/// мелко пишется `text`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ruby {
+    pub base: Range<usize>,
+    pub text: String,
 }
 
 /// Вставка в строку (ТК.5): стоит перед байтом `at` строки без тегов.
@@ -83,6 +93,9 @@ pub enum SpanStyle {
     /// `{a=…}` (ТК.8): ссылка — номер цели в [`link_target`]; раскладка её не видит,
     /// интерфейс делает из её букв место для мыши и клавиш, как у кнопки.
     Link(u32),
+    /// `{rb}…{/rb}` (ТК.9): слово, над которым пойдёт фуригана `{rt}…{/rt}`; само по
+    /// себе вид не меняет.
+    RubyBase,
 }
 
 /// Номер цели ссылки `{a=цель}`: одна цель — один номер на всю программу.
@@ -147,7 +160,7 @@ impl std::fmt::Display for MarkupError {
 pub const TAGS: &[&str] = &[
     "b", "i", "u", "s", "plain", "color", "alpha", "size", "font", "k", "cap", "icon", "image",
     "key", "w", "p", "nw", "fast", "cps", "typed", "wave", "shake", "fade", "grow", "rainbow",
-    "fx", "a",
+    "fx", "a", "rb", "rt",
 ];
 
 /// Теги печати по буквам (ТК.6): без закрывающего, кроме `{cps}`.
@@ -157,7 +170,7 @@ pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
 /// Подсказка: как пишутся теги.
-pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; ссылка {a=open(Settings)}…{/a}, {a=buy(\"меч\")}, {a=https://…}; скобка — {{";
+pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; ссылка {a=open(Settings)}…{/a}, {a=buy(\"меч\")}, {a=https://…}; фуригана {rb}漢字{/rb}{rt}かんじ{/rt}; скобка — {{";
 
 /// Есть ли в строке что разбирать: без `{` разметки нет.
 pub fn has_markup(src: &str) -> bool {
@@ -223,6 +236,48 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
             hide_from.get_or_insert(out.text.len());
             rest = &rest[end + 1..];
             at += end + 1;
+            continue;
+        }
+        if tag.trim() == "rt" {
+            // Фуригана (ТК.9): текст до `{/rt}` — не в строку, а над словом `{rb}`.
+            let after = &rest[end + 1..];
+            let (inside, skip) = match after.find("{/rt}") {
+                Some(j) => (&after[..j], end + 1 + j + "{/rt}".len()),
+                None if strict => {
+                    return Err(MarkupError {
+                        at,
+                        message: format!("{{rt}} не закрыт {{/rt}}; {HELP}"),
+                    });
+                }
+                None => (after, rest.len()),
+            };
+            let base = spans
+                .iter()
+                .rev()
+                .find(|(_, s)| s.style == SpanStyle::RubyBase)
+                .map(|(_, s)| s.range.clone())
+                .filter(|r| r.end == out.text.len());
+            match base {
+                Some(base) => {
+                    out.rubies.push(Ruby {
+                        base,
+                        text: plain_text(inside),
+                    });
+                    rest = &rest[skip..];
+                    at += skip;
+                }
+                None if strict => {
+                    return Err(MarkupError {
+                        at,
+                        message: format!("{{rt}} пишется сразу за словом {{rb}}…{{/rb}}; {HELP}"),
+                    });
+                }
+                None => {
+                    out.text.push_str(&rest[..skip]);
+                    rest = &rest[skip..];
+                    at += skip;
+                }
+            }
             continue;
         }
         if tag.trim() == "p" || tag.trim().starts_with("p=") {
@@ -392,6 +447,16 @@ fn tag_step(
             none(value)?;
             SpanStyle::Cap
         }
+        "rb" => {
+            none(value)?;
+            SpanStyle::RubyBase
+        }
+        // `{rt}` разбирает сам `run`: сюда попадает только лишний.
+        "rt" => {
+            return Err(format!(
+                "{{rt}} пишется сразу за словом {{rb}}…{{/rb}}; {HELP}"
+            ));
+        }
         "icon" | "image" | "key" => {
             let v = given.ok_or_else(missing)?.trim_matches('"').to_owned();
             atoms.push(Atom {
@@ -490,6 +555,26 @@ fn tag_step(
     Ok(())
 }
 
+/// Текст без тегов: у фуриганы своих тегов нет, `{{` — скобка.
+fn plain_text(src: &str) -> String {
+    let mut out = String::new();
+    let mut rest = src;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if let Some(after) = rest.strip_prefix("{{") {
+            out.push('{');
+            rest = after;
+        } else if let Some(end) = rest.find('}') {
+            rest = &rest[end + 1..];
+        } else {
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `#RRGGBB` или `#RRGGBBAA` (sRGB) — линейный цвет.
 fn hex(v: &str) -> Option<Color> {
     let h = v.strip_prefix('#')?;
@@ -507,6 +592,21 @@ fn hex(v: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ruby_goes_over_its_word_and_not_into_the_line() {
+        let r = parse("Это {rb}漢字{/rb}{rt}かんじ{/rt} и {rb}本{/rb}{rt}ほ{{ん{/rt}.").unwrap();
+        assert_eq!(r.text, "Это 漢字 и 本.");
+        assert_eq!(r.rubies.len(), 2);
+        assert_eq!(&r.text[r.rubies[0].base.clone()], "漢字");
+        assert_eq!(r.rubies[0].text, "かんじ");
+        assert_eq!(&r.text[r.rubies[1].base.clone()], "本");
+        assert_eq!(r.rubies[1].text, "ほ{ん");
+        // Без слова перед ним и без закрывающего — ошибка, мягкий разбор оставляет текст.
+        assert!(parse("{rt}かんじ{/rt}").is_err());
+        assert!(parse("{rb}漢字{/rb}{rt}かんじ").is_err());
+        assert_eq!(parse_lenient("а {rt}б{/rt}").text, "а {rt}б{/rt}");
+    }
 
     #[test]
     fn tags_become_spans_of_plain_text() {

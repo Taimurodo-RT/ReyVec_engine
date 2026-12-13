@@ -142,6 +142,7 @@ const MODIFIERS: &[(&str, &str)] = &[
         "line_break",
         ".line_break(strict | normal | loose | anywhere)",
     ),
+    ("vertical", ".vertical(true | false | длина столбца)"),
     ("shadow", ".shadow(#цвет, размытие, x: 0, y: 6)"),
     ("glow", ".glow(#цвет, размытие)"),
     (
