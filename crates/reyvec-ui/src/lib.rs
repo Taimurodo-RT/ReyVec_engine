@@ -308,6 +308,8 @@ pub struct UiTarget {
     pub repeat: Option<f32>,
     pub hold: Option<f32>,
     pub double: Option<model::Action>,
+    /// `.drag_limit(…)` (Вз.5): куда можно тащить.
+    pub drag_limit: model::DragLimit,
 }
 
 /// Ползунок или переключатель поменял значение по связи (`$settings.audio.volume`):
@@ -1870,7 +1872,9 @@ impl UiScreen {
                 // Блок едет за мышью: рисунок новый каждый раз.
                 self.fresh = false;
                 // Подсвечено то, куда бросят: блок с `.drop` под мышью.
-                let to = self.drop_at(p).map(|i| self.draw.targets[i].path.clone());
+                let to = self
+                    .drop_at(self.carry_point())
+                    .map(|i| self.draw.targets[i].path.clone());
                 if to != self.hover {
                     self.hover = to;
                     self.restyle = true;
@@ -1949,6 +1953,46 @@ impl UiScreen {
         })
     }
 
+    /// Где сейчас «рука» с тащимым блоком (Вз.5): мышь, но по `.drag_limit` — только по
+    /// оси и так, чтобы блок не вышел из родителя. Без тащимого — мышь.
+    fn carry_point(&self) -> [f32; 2] {
+        let p = self.pointer;
+        let Some(c) = &self.carry else {
+            return p;
+        };
+        let Some(limit) = self
+            .draw
+            .targets
+            .iter()
+            .find(|t| t.path == c.path)
+            .map(|t| t.drag_limit)
+        else {
+            return p;
+        };
+        let mut d = [p[0] - c.start[0], p[1] - c.start[1]];
+        if let Some(axis) = limit.axis {
+            d[1 - axis] = 0.0;
+        }
+        if limit.parent
+            && let Some((_, parent)) = c.path.split_last()
+        {
+            let rect = |path: &[usize]| {
+                self.draw
+                    .blocks
+                    .iter()
+                    .find(|b| b.path == path)
+                    .map(|b| b.rect)
+            };
+            if let (Some(own), Some(par)) = (rect(&c.path), rect(parent)) {
+                for k in 0..2 {
+                    let (lo, hi) = (par[k] - own[k], par[k + 2] - own[k + 2]);
+                    d[k] = if lo <= hi { d[k].clamp(lo, hi) } else { 0.0 };
+                }
+            }
+        }
+        [c.start[0] + d[0], c.start[1] + d[1]]
+    }
+
     /// Тащат ли сейчас что-то мышью (И.8в): тогда колесо и щелчки — интерфейса.
     pub fn carrying(&self) -> bool {
         self.carry.as_ref().is_some_and(|c| c.moving)
@@ -2015,6 +2059,7 @@ impl UiScreen {
 
     /// Кнопка мыши отпущена: если над той же кнопкой, что была нажата, — это нажатие.
     pub fn pointer_up(&mut self) -> Option<UiEvent> {
+        let hand = self.carry_point();
         if let Some(c) = self.carry.take()
             && c.moving
         {
@@ -2022,7 +2067,7 @@ impl UiScreen {
             self.restyle = true;
             self.fresh = false;
             self.rehit = true;
-            return self.dropped(&c.path);
+            return self.dropped(&c.path, hand);
         }
         let pressed = self.pressed.take()?;
         self.restyle = true;
@@ -2068,7 +2113,7 @@ impl UiScreen {
     /// игры, `open` и `back` выполняются здесь же.
     /// Тащимый блок `from` отпустили: если под мышью блок с `.drop`, его функция со
     /// значениями «что несли» и «куда бросили». Мимо — ничего: блок на месте.
-    fn dropped(&mut self, from: &[usize]) -> Option<UiEvent> {
+    fn dropped(&mut self, from: &[usize], hand: [f32; 2]) -> Option<UiEvent> {
         let carry = self
             .draw
             .targets
@@ -2076,7 +2121,7 @@ impl UiScreen {
             .find(|t| t.path == from)?
             .drag
             .clone()?;
-        let t = &self.draw.targets[self.drop_at(self.pointer)?];
+        let t = &self.draw.targets[self.drop_at(hand)?];
         let drop = t.drop.clone()?;
         let name = t.name.clone();
         let (id, row) = (t.id.clone(), t.row);
@@ -3867,9 +3912,10 @@ impl UiScreen {
         if let (Some(c), Some((at, parent, text))) = (&self.carry, self.ghost_at.take())
             && let Some(el) = element_at(root, &c.path)
         {
+            let hand = self.carry_point();
             let parent = [
-                parent[0] + (self.pointer[0] - c.start[0]) / scale,
-                parent[1] + (self.pointer[1] - c.start[1]) / scale,
+                parent[0] + (hand[0] - c.start[0]) / scale,
+                parent[1] + (hand[1] - c.start[1]) / scale,
             ];
             let (t0, b0, s0, sc0) = (
                 out.targets.len(),
@@ -4258,6 +4304,7 @@ impl UiScreen {
                 repeat: el.repeat,
                 hold: el.hold,
                 double: el.double.clone(),
+                drag_limit: el.drag_limit,
             });
         }
         // Ползунок и переключатель без своих цветов всё равно видны.
@@ -4557,6 +4604,7 @@ impl UiScreen {
                         repeat: None,
                         hold: None,
                         double: None,
+                        drag_limit: model::DragLimit::default(),
                     });
                 }
                 // Цвет ссылок (`.link_color`), если у куска нет своего `{color}`;
@@ -7192,6 +7240,40 @@ mod tests {
         assert!(c[0] < 0.1 && c[1] > 0.9, "над ним несут: {c:?}");
         ui.pointer_up();
         assert!(color(&mut ui, 270.0)[0] > 0.9, "бросили");
+    }
+
+    /// Вз.5: `.drag_limit(x)` — блок едет только по горизонтали, `parent` — не выходит
+    /// из родителя; бросают туда, где «рука», а не мышь.
+    #[test]
+    fn drag_limit_keeps_the_block_on_its_rail() {
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Row {
+                    Rect().size(100, 100).background(#FFFFFF).drag(1).drag_limit(x, parent)
+                    Rect().size(100, 100).background(#FF0000).drop(put, "место")
+                }
+                .size(400, 100)
+                .align(top_left)
+            }"##,
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        ui.pointer_move([50.0, 50.0]);
+        ui.pointer_down();
+        ui.pointer_move([60.0, 60.0]);
+        // Мышь ушла вниз и далеко вправо: блок — по рельсу, у правого края родителя.
+        ui.pointer_move([900.0, 500.0]);
+        let ghost = ui.draw(view).quads.last().unwrap().rect;
+        assert_eq!(ghost, [300.0, 0.0, 400.0, 100.0]);
+        // Мышь над красным только по x, но ниже него: рука на рельсе — над ним.
+        ui.pointer_move([150.0, 400.0]);
+        let Some(UiEvent::Click { actions, .. }) = ui.pointer_up() else {
+            panic!("брошено на место по рельсу");
+        };
+        assert_eq!(actions[0].name, "put");
+        assert!(UiScreen::parse("screen A { Rect().drag_limit(x) }").is_err());
+        assert!(UiScreen::parse("screen A { Rect().drag(1).drag_limit(z) }").is_err());
     }
 
     #[test]

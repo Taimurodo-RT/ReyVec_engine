@@ -538,6 +538,8 @@ pub struct Element {
     pub hold: Option<f32>,
     /// `.double(функция, значения…)` (Вз.4): что делает двойной щелчок.
     pub double: Option<Action>,
+    /// `.drag_limit(x | y | parent)` (Вз.5): куда можно тащить блок.
+    pub drag_limit: DragLimit,
     /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
     /// строке товара сообщает, в какой строке её нажали.
     pub row: Option<usize>,
@@ -1044,6 +1046,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "repeat",
     "hold",
     "double",
+    "drag_limit",
     "press",
     "toggle",
     "choose",
@@ -1277,6 +1280,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "repeat"
                 | "hold"
                 | "double"
+                | "drag_limit"
                 | "role"
                 | crate::piece::MARK
                 | crate::repeat::ROW
@@ -2948,6 +2952,47 @@ fn drag_drop(
     Ok((drag, drop))
 }
 
+/// Куда можно тащить блок с `.drag` (Вз.5): только по одной оси и (или) только внутри
+/// родителя. Мимо места, которое принимает, блок и так возвращается на место.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DragLimit {
+    /// `Some(0)` — только по горизонтали, `Some(1)` — только по вертикали.
+    pub axis: Option<usize>,
+    pub parent: bool,
+}
+
+/// `.drag_limit(x)`, `.drag_limit(y)`, `.drag_limit(parent)`, `.drag_limit(x, parent)`.
+fn drag_limit_of(modifiers: &[Modifier]) -> Result<DragLimit, UiError> {
+    let mut out = DragLimit::default();
+    for m in modifiers.iter().filter(|m| m.name == "drag_limit") {
+        let bad = || {
+            meaning(
+                m.pos,
+                ".drag_limit: x, y или parent — .drag_limit(x), .drag_limit(y, parent)",
+            )
+        };
+        if m.inner.is_some() || m.args.is_empty() {
+            return Err(bad());
+        }
+        if !modifiers.iter().any(|d| d.name == "drag") {
+            return Err(meaning(
+                m.pos,
+                ".drag_limit — у блока, который тащится: .drag(…)",
+            ));
+        }
+        out = DragLimit::default();
+        for a in &m.args {
+            match (&a.name, &a.value) {
+                (None, Value::Name(w)) if w == "x" => out.axis = Some(0),
+                (None, Value::Name(w)) if w == "y" => out.axis = Some(1),
+                (None, Value::Name(w)) if w == "parent" => out.parent = true,
+                _ => return Err(bad()),
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Повтор зажатого блока по умолчанию (Вз.4), секунды.
 pub const REPEAT_SECS: f32 = 0.1;
 /// Через сколько зажатый блок с `.repeat` начинает повторять (Вз.4).
@@ -3871,6 +3916,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         repeat: seconds_of(&node.modifiers, "repeat", REPEAT_SECS)?,
         hold: seconds_of(&node.modifiers, "hold", HOLD_PRESS_SECS)?,
         double: double_of(&node.modifiers, &ctx.vars)?,
+        drag_limit: drag_limit_of(&node.modifiers)?,
         layer_name,
         row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
@@ -4075,6 +4121,7 @@ pub fn screen(
         repeat: None,
         hold: None,
         double: None,
+        drag_limit: DragLimit::default(),
         tip: None,
         row: None,
         dynamic: 0,

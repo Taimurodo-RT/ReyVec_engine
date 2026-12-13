@@ -193,6 +193,56 @@ impl Card<'_> {
                     self.edits.push((Edit::Set("drag", value_text(&t)), true));
                 }
             });
+            // Вз.5: куда можно тащить.
+            if drag.is_some() {
+                let limit = get("drag_limit").unwrap_or_default();
+                let words: Vec<&str> = limit.split(',').map(str::trim).collect();
+                let axis = ["x", "y"].into_iter().find(|w| words.contains(w));
+                let mut parent = words.contains(&"parent");
+                let mut new_axis = axis;
+                ui.horizontal(|ui| {
+                    Card::label(ui, "");
+                    egui::ComboBox::from_id_salt("ui-drag-axis")
+                        .selected_text(match axis {
+                            Some("x") => "только вбок",
+                            Some("y") => "только вверх-вниз",
+                            _ => "куда угодно",
+                        })
+                        .show_ui(ui, |ui| {
+                            for (w, label) in [
+                                (None, "куда угодно"),
+                                (Some("x"), "только вбок"),
+                                (Some("y"), "только вверх-вниз"),
+                            ] {
+                                ui.selectable_value(&mut new_axis, w, label);
+                            }
+                        })
+                        .response
+                        .on_hover_text("По какой оси тащится блок");
+                });
+                let mut changed = new_axis != axis;
+                ui.horizontal(|ui| {
+                    Card::label(ui, "");
+                    changed |= ui
+                        .checkbox(&mut parent, "не выходит из родителя")
+                        .on_hover_text("Блок можно тащить только внутри того, в ком он лежит")
+                        .changed();
+                });
+                if changed {
+                    let mut out: Vec<&str> = new_axis.into_iter().collect();
+                    if parent {
+                        out.push("parent");
+                    }
+                    self.edits.push((
+                        if out.is_empty() {
+                            Edit::Remove("drag_limit")
+                        } else {
+                            Edit::Set("drag_limit", out.join(", "))
+                        },
+                        true,
+                    ));
+                }
+            }
             let drop = get("drop");
             ui.horizontal(|ui| {
                 Card::label(ui, "");

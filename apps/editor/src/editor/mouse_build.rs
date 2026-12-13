@@ -1111,6 +1111,11 @@ mod tests {
         );
         bot.click("тащится");
         assert!(read().contains(".drag(1)"), "{}", read());
+        // Вз.5: куда тащится.
+        bot.click("не выходит из родителя");
+        assert!(read().contains(".drag_limit(parent)"), "{}", read());
+        bot.choose("куда угодно", "только вбок");
+        assert!(read().contains(".drag_limit(x, parent)"), "{}", read());
         // Клавиша (Вз.3): действие игры нажимает блок.
         bot.choose("Нет", "Прыжок");
         assert!(read().contains(".hotkey(\"прыжок\")"), "{}", read());
