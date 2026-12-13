@@ -1024,6 +1024,10 @@ mod tests {
         bot.click("Мышь насквозь");
         bot.settle();
         assert_eq!(read().matches(".passthrough()").count(), 2, "{}", read());
+        // СЛ.5: «Окно».
+        bot.click("Окно");
+        bot.settle();
+        assert!(read().contains(".modal()"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

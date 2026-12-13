@@ -528,6 +528,9 @@ pub struct Element {
     /// `.passthrough()` у слоя (СЛ.1): его плашки не ловят мышь — нажатие уходит к
     /// слоям ниже и в игру. Кнопки самого слоя нажимаются как обычно.
     pub passthrough: bool,
+    /// `.modal()` у слоя (СЛ.5): пока слой виден, мышь и клавиши достаются только ему и
+    /// тому, что над ним; слои ниже не нажимаются, нажатие мимо в игру не уходит.
+    pub modal: bool,
     /// Номер строки ближайшего повтора `for` вокруг блока (ЛЭ.1): кнопка «Купить» в
     /// строке товара сообщает, в какой строке её нажали.
     pub row: Option<usize>,
@@ -1030,6 +1033,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "hotkey",
     "tip",
     "passthrough",
+    "modal",
     "press",
     "toggle",
     "choose",
@@ -1259,6 +1263,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "hotkey"
                 | "tip"
                 | "passthrough"
+                | "modal"
                 | "role"
                 | crate::piece::MARK
                 | crate::repeat::ROW
@@ -2477,6 +2482,7 @@ fn run(
             | "hotkey"
             | "tip"
             | "passthrough"
+            | "modal"
             | "role"
             | "tone"
             | "state_layer"
@@ -2721,6 +2727,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "hotkey"
                     | "tip"
                     | "passthrough"
+                    | "modal"
                     | "role"
             ) || BEHAVIOURS.contains(&n) =>
             {
@@ -3444,11 +3451,17 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
     let mut patched: Option<Node> = None;
     let mut layer_name = None;
     if kind_name != "Layer"
-        && let Some(m) = node.modifiers.iter().find(|m| m.name == "passthrough")
+        && let Some(m) = node
+            .modifiers
+            .iter()
+            .find(|m| m.name == "passthrough" || m.name == "modal")
     {
         return Err(meaning(
             m.pos,
-            ".passthrough() — у слоя: Layer(\"Подсказки\") { … }.passthrough()",
+            format!(
+                ".{}() — у слоя: Layer(\"Окно\") {{ … }}.{}()",
+                m.name, m.name
+            ),
         ));
     }
     let mut bind: Option<Bind> = None;
@@ -3770,6 +3783,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         hotkey: hotkey_of(&node.modifiers)?,
         tip: tip_of(&node.modifiers)?,
         passthrough: flag(&node.modifiers, "passthrough")?,
+        modal: flag(&node.modifiers, "modal")?,
         layer_name,
         row: row_of(&node.modifiers).or(ctx.row),
         dynamic: 0,
@@ -3970,6 +3984,7 @@ pub fn screen(
         hotkey: None,
         layer_name: None,
         passthrough: false,
+        modal: false,
         tip: None,
         row: None,
         dynamic: 0,

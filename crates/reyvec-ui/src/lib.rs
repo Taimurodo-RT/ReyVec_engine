@@ -471,6 +471,9 @@ pub struct UiDraw {
     /// Непрозрачное в слоях (СЛ.1): прямоугольник и номер слоя среди детей экрана.
     /// Кнопку слоя ниже под ним мышь не нажимает.
     pub covers: Vec<([f32; 4], usize)>,
+    /// Верхний видимый слой-окно (СЛ.5, номер среди детей экрана): кнопки до него не
+    /// нажимаются ни мышью, ни клавишами.
+    pub modal_layer: Option<usize>,
     /// Размер окна, под который разложен экран.
     pub viewport: [f32; 2],
     /// Все видимые блоки с путями в дереве, родитель раньше детей (И.5: редактор выбирает
@@ -1883,8 +1886,20 @@ impl UiScreen {
             .map(|t| t.path.clone())
     }
 
-    /// Закрыта ли кнопка слоя (СЛ.1) в точке `p` непрозрачным из слоя выше.
+    /// Под слоем-окном ли кнопка (СЛ.5): всё, что в экране раньше него.
+    fn under_modal(&self, path: &[usize]) -> bool {
+        match (self.draw.modal_layer, path.first()) {
+            (Some(m), Some(&i)) => i < m,
+            _ => false,
+        }
+    }
+
+    /// Закрыта ли кнопка слоя (СЛ.1) в точке `p` непрозрачным из слоя выше или лежит
+    /// под слоем-окном (СЛ.5).
     fn covered(&self, path: &[usize], p: [f32; 2]) -> bool {
+        if self.under_modal(path) {
+            return true;
+        }
         let Some(&i) = path.first() else {
             return false;
         };
@@ -2188,6 +2203,7 @@ impl UiScreen {
             .iter()
             .filter(|t| {
                 !t.disabled
+                    && !self.under_modal(&t.path)
                     && (!t.actions.is_empty()
                         || t.bind.is_some()
                         || t.drag.is_none() && t.drop.is_none())
@@ -2215,7 +2231,10 @@ impl UiScreen {
                     self.changes.len(),
                     self.current,
                 );
-        (did || self.modal(), event)
+        (
+            did || self.modal() || self.draw.modal_layer.is_some(),
+            event,
+        )
     }
 
     /// То же для кнопок геймпада.
@@ -2235,7 +2254,10 @@ impl UiScreen {
                     self.changes.len(),
                     self.current,
                 );
-        (did || self.modal(), event)
+        (
+            did || self.modal() || self.draw.modal_layer.is_some(),
+            event,
+        )
     }
 
     /// Слой экрана, который сейчас рисуется (МЭ.6): `.layer(…)` или по роли.
@@ -2391,12 +2413,11 @@ impl UiScreen {
         if self.typing.is_some() || names.is_empty() {
             return (false, None);
         }
-        let Some(i) = self
-            .draw
-            .targets
-            .iter()
-            .rposition(|t| !t.disabled && t.hotkey.as_ref().is_some_and(|h| names.contains(h)))
-        else {
+        let Some(i) = self.draw.targets.iter().rposition(|t| {
+            !t.disabled
+                && !self.under_modal(&t.path)
+                && t.hotkey.as_ref().is_some_and(|h| names.contains(h))
+        }) else {
             return (false, None);
         };
         (true, self.click(i))
@@ -3681,6 +3702,7 @@ impl UiScreen {
             targets: Vec::new(),
             solid: Vec::new(),
             covers: Vec::new(),
+            modal_layer: None,
             viewport,
             blocks: Vec::new(),
             images: Vec::new(),
@@ -3826,6 +3848,11 @@ impl UiScreen {
                 tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
             );
             turn_since(el, path, out, (q0, t0, b0, s0));
+            // Слой-окно (СЛ.5): видимый — забирает мышь со всего окна.
+            if el.modal && out.blocks.len() > b0 {
+                out.modal_layer = Some(path[0]);
+                out.solid.push([0.0, 0.0, out.viewport[0], out.viewport[1]]);
+            }
             if el.passthrough {
                 // Плашки слоя-насквозь мышь не ловят: ни интерфейс, ни игра за ним.
                 // Если в слое есть плашки над точками мира, их места в списке
@@ -6867,6 +6894,48 @@ mod tests {
         assert!(black(&mut ui).is_some_and(|a| (a - LAYER_PALE).abs() < 0.01));
         ui.set_focus_layer(Some(1));
         assert!(black(&mut ui).is_some_and(|a| a > 0.99));
+        // СЛ.5: слой-окно — кнопки ниже не нажимаются ни мышью, ни клавишами.
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Layer("Низ") {
+                    Button("Играть") { log("играть") }.size(200, 100).align(top_left)
+                }
+                Layer("Окно") {
+                    Button("Закрыть") { log("закрыть") }.size(100, 50).align(bottom_right)
+                }.modal()
+            }"##,
+        )
+        .unwrap();
+        ui.draw(view);
+        assert!(!ui.pointer_move([50.0, 50.0]), "под окном не нажимается");
+        assert!(ui.covers([900.0, 500.0]), "окно забирает мышь у игры везде");
+        assert!(ui.pointer_move([1870.0, 1050.0]));
+        assert_eq!(ui.focusable().len(), 1, "клавишами — только кнопки окна");
+        assert!(ui.take_key(UiKey::Home).0, "окно съедает и пустые клавиши");
+        assert!(UiScreen::parse("screen A { Rect().modal() }").is_err());
+        // Окно, спрятанное до данных (скрипт пишет `screen.okno = true`), не мешает.
+        let mut ui = UiScreen::parse(
+            r##"screen A {
+                Layer("Низ") {
+                    Button("Играть") { log("играть") }.size(200, 100).align(top_left)
+                }
+                Layer("Окно") {
+                    Button("Закрыть") { log("закрыть") }.size(100, 50).align(bottom_right)
+                }.modal().visible(false).when(screen.okno) { .visible(true) }
+            }"##,
+        )
+        .unwrap();
+        ui.draw(view);
+        assert!(
+            ui.pointer_move([50.0, 50.0]),
+            "окно спрятано — кнопка ниже нажимается"
+        );
+        ui.set_flag("screen.okno", true);
+        ui.draw(view);
+        assert!(
+            !ui.pointer_move([60.0, 60.0]),
+            "окно показали — под ним не нажимается"
+        );
         assert!(UiScreen::parse("screen A { Column { Layer(\"x\") { } } }").is_err());
         assert!(UiScreen::parse("screen A { Layer() { } }").is_err());
         assert!(UiScreen::parse("screen A { Rect().passthrough() }").is_err());

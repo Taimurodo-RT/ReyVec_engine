@@ -1244,7 +1244,14 @@ impl UiScreens {
 
         // Слой (СЛ.3): имя и «Мышь насквозь».
         if !table && let Some(name) = &el.layer_name {
-            card.layer_section(ui, &mut open.typing_arg, &path, name, el.passthrough);
+            card.layer_section(
+                ui,
+                &mut open.typing_arg,
+                &path,
+                name,
+                el.passthrough,
+                el.modal,
+            );
         }
 
         // Раскладка.

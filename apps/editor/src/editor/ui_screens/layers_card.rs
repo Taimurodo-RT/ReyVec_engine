@@ -41,6 +41,7 @@ impl Card<'_> {
         path: &[usize],
         name: &str,
         passthrough: bool,
+        modal: bool,
     ) {
         Card::section(ui, "Слой", |ui| {
             ui.horizontal(|ui| {
@@ -73,6 +74,24 @@ impl Card<'_> {
                         Edit::Set("passthrough", String::new())
                     } else {
                         Edit::Remove("passthrough")
+                    },
+                    true,
+                ));
+            }
+            let mut on = modal;
+            if ui
+                .checkbox(&mut on, "Окно")
+                .on_hover_text(
+                    "Пока слой виден, мышь и клавиши — только его: слои ниже и игра не \
+                     отвечают. Спрятать до нужного — «Показ» по данным, скрипт пишет screen.…",
+                )
+                .changed()
+            {
+                self.edits.push((
+                    if on {
+                        Edit::Set("modal", String::new())
+                    } else {
+                        Edit::Remove("modal")
                     },
                     true,
                 ));
