@@ -3726,3 +3726,59 @@ fn demo_bot_walks_every_level() {
     }
     println!("Бот: все уровни за {total:.1} с");
 }
+
+/// Дм.8г: взятый флажок поднят. На каждом уровне демо у каждого флажка серое полотнище
+/// внизу видно, красное наверху спрятано; герой коснулся — наоборот, и так же после
+/// сохранения и загрузки (гибель, «Продолжить»).
+#[test]
+fn demo_flag_goes_up_when_taken_and_stays_up_after_load() {
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let mut flags = 0;
+    for level in [
+        "les-1.rscene",
+        "les-2.rscene",
+        "masterskaya-1.rscene",
+        "masterskaya-2.rscene",
+    ] {
+        let text = std::fs::read_to_string(dir.join(level)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+        for flag in file.nodes.iter().filter(|n| n.checkpoint.is_some()) {
+            flags += 1;
+            let make = || {
+                let mut lib = library();
+                SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap()
+            };
+            let hidden = |w: &mut SceneWorld, part: &str| {
+                let e = w
+                    .find(&format!("{}: {part}", flag.name))
+                    .unwrap_or_else(|| panic!("{level}: нет «{}: {part}»", flag.name));
+                w.world_mut().get::<crate::world::Hidden>(e).is_some()
+            };
+            let mut w = make();
+            steps(&mut w, 0, 2);
+            assert!(!hidden(&mut w, "опущен") && hidden(&mut w, "поднят"));
+            let mut body = w.player_body().unwrap();
+            body.pos = [flag.at.0, flag.at.1 - 0.15];
+            body.vel = [0.0, 0.0];
+            w.set_player_body(body);
+            steps(&mut w, 2, 5);
+            assert!(
+                hidden(&mut w, "опущен") && !hidden(&mut w, "поднят"),
+                "{level}: «{}» не поднялся",
+                flag.name
+            );
+            let save = w.save().to_text();
+            let mut w2 = make();
+            w2.load(&crate::SaveState::parse(&save).unwrap()).unwrap();
+            assert!(
+                hidden(&mut w2, "опущен") && !hidden(&mut w2, "поднят"),
+                "{level}: «{}» опустился после загрузки",
+                flag.name
+            );
+        }
+    }
+    assert!(flags >= 4, "флажков {flags}");
+}

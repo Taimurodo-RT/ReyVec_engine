@@ -207,16 +207,16 @@
         (name: "монета 7", at: (9.6, -0.2), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 8", at: (10.1, -0.2), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 9", at: (11.6, 0.15), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
-        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» и гибель вернут сюда.
+        // Флажок (Пр.5): коснулся — игра сохранилась, «Продолжить» и гибель вернут сюда. Взятый флажок поднят (Дм.8г): провода прячут серое полотнище внизу и показывают красное наверху.
         (
             name: "флажок",
             at: (12.9, -0.48),
             checkpoint: (size: (0.3, 0.6)),
-            shapes: [
-                Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0"),
-                Rect(at: (0.03, 0.2), size: (0.16, 0.12), corner: 0.01, color: "#d0503a"),
-            ],
+            wires: [(on: Reached, to: "флажок: опущен", do: Hide), (on: Reached, to: "флажок: поднят", do: Show)],
+            shapes: [Rect(at: (-0.06, 0.0), size: (0.02, 0.6), color: "#c0c8d0")],
         ),
+        (name: "флажок: опущен", at: (12.9, -0.48), shapes: [Rect(at: (0.03, -0.18), size: (0.14, 0.1), corner: 0.01, color: "#7a7f88")]),
+        (name: "флажок: поднят", at: (12.9, -0.48), props: {"hidden": true}, shapes: [Rect(at: (0.03, 0.22), size: (0.16, 0.12), corner: 0.01, color: "#e05a3a"), Circle(at: (0.03, 0.22), r: 0.025, color: "#ffd860")]),
         (name: "монета 10", at: (14.4, -0.35), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 11", at: (15.3, -0.25), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 12", at: (16.1, -0.35), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
