@@ -33,6 +33,8 @@ pub struct State {
     pub edits: Arc<Vec<Edit>>,
     pub style: ModelStyle,
     pub next_id: u32,
+    /// Цвета модели (номера — у `Paint`).
+    pub materials: Arc<Vec<MaterialEntry>>,
 }
 
 /// Команда правки.
@@ -72,6 +74,13 @@ pub enum Command {
         name: String,
     },
     SetStyle(ModelStyle),
+    /// Новый цвет в конец списка; ответ — его номер.
+    AddMaterial(MaterialEntry),
+    /// Поменять цвет номер `index` (имя, оттенок, блеск…).
+    SetMaterial {
+        index: u32,
+        material: MaterialEntry,
+    },
 }
 
 /// Почему команда не выполнилась.
@@ -79,6 +88,7 @@ pub enum Command {
 pub enum DocError {
     NoEdit(u32),
     BadPlace(usize),
+    NoMaterial(u32),
 }
 
 impl std::fmt::Display for DocError {
@@ -86,6 +96,7 @@ impl std::fmt::Display for DocError {
         match self {
             Self::NoEdit(id) => write!(f, "нет правки №{id}"),
             Self::BadPlace(at) => write!(f, "нет места {at} в стопке"),
+            Self::NoMaterial(i) => write!(f, "нет цвета №{i}"),
         }
     }
 }
@@ -93,7 +104,6 @@ impl std::fmt::Display for DocError {
 /// Документ модели.
 pub struct ShapeDoc {
     state: State,
-    materials: Vec<MaterialEntry>,
     params: Vec<ModelParam>,
     /// Комментарии в начале файла.
     header: String,
@@ -121,8 +131,8 @@ impl ShapeDoc {
                 edits: Arc::new(edits),
                 style: file.style,
                 next_id,
+                materials: Arc::new(file.materials),
             },
-            materials: file.materials,
             params: file.params,
             header,
             undo: Vec::new(),
@@ -141,7 +151,7 @@ impl ShapeDoc {
     }
 
     pub fn materials(&self) -> &[MaterialEntry] {
-        &self.materials
+        &self.state.materials
     }
 
     /// Форма модели целиком.
@@ -223,9 +233,9 @@ impl ShapeDoc {
         out.push_str(&format!("    format: \"{FORMAT}\",\n    version: 2,\n"));
         out.push_str(&format!("    style: {:?},\n", self.state.style));
         out.push_str(&format!("    next_id: {},\n", self.state.next_id));
-        if !self.materials.is_empty() {
+        if !self.state.materials.is_empty() {
             out.push_str("    materials: [\n");
-            for m in &self.materials {
+            for m in self.state.materials.iter() {
                 out.push_str(&format!("        {},\n", material_text(m)));
             }
             out.push_str("    ],\n");
@@ -314,6 +324,19 @@ fn apply_to(state: &mut State, cmd: Command) -> Result<u32, DocError> {
         Command::SetStyle(style) => {
             state.style = style;
             Ok(0)
+        }
+        Command::AddMaterial(m) => {
+            let list = Arc::make_mut(&mut state.materials);
+            list.push(m);
+            Ok(list.len() as u32 - 1)
+        }
+        Command::SetMaterial { index, material } => {
+            let list = Arc::make_mut(&mut state.materials);
+            let slot = list
+                .get_mut(index as usize)
+                .ok_or(DocError::NoMaterial(index))?;
+            *slot = material;
+            Ok(index)
         }
     }
 }

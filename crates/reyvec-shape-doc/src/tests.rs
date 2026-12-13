@@ -379,3 +379,39 @@ fn chain_opens_as_layers_with_names() {
     );
     same_field("цепочка", &tree, &Shape3::Stack { edits });
 }
+
+#[test]
+fn colours_are_commands_with_undo() {
+    use reyvec_sdf::material_file::{Color3, MaterialEntry};
+    let mut doc = plain_doc();
+    let copper = MaterialEntry {
+        name: "медь".into(),
+        color: Color3::Hex("#b87333".into()),
+        glow: 0.0,
+        grid: false,
+        shine: 0.5,
+        rough: 0.3,
+    };
+    let i = doc.apply(Command::AddMaterial(copper.clone())).unwrap();
+    assert_eq!(i, 1);
+    let mut darker = copper.clone();
+    darker.color = Color3::Hex("#8a5530".into());
+    doc.apply(Command::SetMaterial {
+        index: 1,
+        material: darker.clone(),
+    })
+    .unwrap();
+    assert_eq!(
+        doc.apply(Command::SetMaterial {
+            index: 9,
+            material: darker.clone(),
+        }),
+        Err(DocError::NoMaterial(9))
+    );
+    let read = ShapeDoc::parse(&doc.text()).unwrap();
+    assert_eq!(read.materials()[1], darker);
+    assert!(doc.undo());
+    assert_eq!(doc.materials()[1], copper);
+    assert!(doc.undo());
+    assert_eq!(doc.materials().len(), 1);
+}

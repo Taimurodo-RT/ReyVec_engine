@@ -57,6 +57,8 @@ pub struct Model {
     pub changed: bool,
     /// Копия файла до первой записи уже сделана.
     backup_done: bool,
+    /// «Соло»: на подставке только этот слой (в файл не пишется).
+    pub solo: Option<u32>,
 }
 
 impl Model {
@@ -72,6 +74,7 @@ impl Model {
             doc,
             changed: true,
             backup_done: false,
+            solo: None,
         })
     }
 
@@ -97,6 +100,29 @@ impl Model {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_default()
+    }
+
+    pub fn set_solo(&mut self, solo: Option<u32>) {
+        if self.solo != solo {
+            self.solo = solo;
+            self.changed = true;
+        }
+    }
+
+    /// Форма для подставки: вся модель или один слой «соло» (видимый, как добавление).
+    pub fn shown(&self) -> reyvec_sdf::Shape3 {
+        let one = self
+            .solo
+            .and_then(|id| self.doc.index_of(id))
+            .map(|i| self.doc.edits()[i].clone());
+        match one {
+            Some(mut e) => {
+                e.op = reyvec_sdf::EditOp::Add;
+                e.hidden = false;
+                reyvec_sdf::Shape3::Stack { edits: vec![e] }
+            }
+            None => self.doc.shape(),
+        }
     }
 
     pub fn apply(&mut self, cmd: Command) -> Result<u32, DocError> {
@@ -267,6 +293,24 @@ mod tests {
         assert_eq!(m.doc.state().next_id, 2);
         assert!(m.cost.error.is_none());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn solo_shows_one_layer_and_is_not_saved() {
+        let mut m = Model::open(&models_dir().join("кузница/ведро.rshape")).unwrap();
+        m.changed = false;
+        let cut = m.doc.edits()[1].clone();
+        assert_eq!(cut.op, reyvec_sdf::EditOp::Cut);
+        m.set_solo(Some(cut.id));
+        assert!(m.changed);
+        let reyvec_sdf::Shape3::Stack { edits } = m.shown() else {
+            panic!("стопка");
+        };
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].op, reyvec_sdf::EditOp::Add, "вырез соло виден формой");
+        assert!(!m.doc.dirty);
+        m.set_solo(None);
+        assert_eq!(m.shown(), m.doc.shape());
     }
 
     #[test]

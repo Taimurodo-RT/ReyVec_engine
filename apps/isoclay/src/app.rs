@@ -252,7 +252,7 @@ impl IsoClay {
         }
         m.changed = false;
         m.refresh(false);
-        let text = stand::scene_text(&m.doc.shape(), m.doc.materials(), &m.at);
+        let text = stand::scene_text(&m.shown(), m.doc.materials(), &m.at);
         self.game.set_space_file_in(r, &text, Some(m.root()));
         self.sent_at = Instant::now();
     }

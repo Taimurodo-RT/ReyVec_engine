@@ -9,6 +9,7 @@ use reyvec_sdf::shape3d::Axis;
 use reyvec_sdf::{Edit, EditOp, Shape3};
 use reyvec_shape_doc::{Command, kind_name, pick};
 
+use crate::colors;
 use crate::fields;
 use crate::grab::{self, Grab, Kind};
 use crate::model::Model;
@@ -337,6 +338,27 @@ impl Ui {
                     m.doc.begin_group();
                 }
             }
+        }
+        // Стрелки — соседний слой, с Alt — переставить слой.
+        let up = key(Modifiers::NONE, Key::ArrowUp);
+        let down = key(Modifiers::NONE, Key::ArrowDown);
+        let move_up = key(Modifiers::ALT, Key::ArrowUp);
+        let move_down = key(Modifiers::ALT, Key::ArrowDown);
+        let n = m.doc.edits().len();
+        if let Some(i) = self.selected.and_then(|id| m.doc.index_of(id)) {
+            let id = m.doc.edits()[i].id;
+            if up && i > 0 {
+                self.selected = Some(m.doc.edits()[i - 1].id);
+            } else if down && i + 1 < n {
+                self.selected = Some(m.doc.edits()[i + 1].id);
+            } else if move_up && i > 0 {
+                m.apply(Command::Move { id, to: i - 1 }).ok();
+            } else if move_down && i + 1 < n {
+                m.apply(Command::Move { id, to: i + 1 }).ok();
+            }
+            self.name_edit = None;
+        } else if (up || down) && n > 0 {
+            self.selected = Some(m.doc.edits()[0].id);
         }
         if let Some(id) = self.selected {
             if key(Modifiers::NONE, Key::Delete) {
@@ -799,17 +821,51 @@ impl Ui {
             None => "как у модели".to_string(),
         };
         let mut pick = now;
-        egui::ComboBox::from_id_salt("isoclay-paint")
-            .selected_text(label(now))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut pick, None, "как у модели");
-                for (k, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut pick, Some(k as u32), n);
+        let mut add = false;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("isoclay-paint")
+                .selected_text(label(now))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut pick, None, "как у модели");
+                    for (k, n) in names.iter().enumerate() {
+                        ui.selectable_value(&mut pick, Some(k as u32), n);
+                    }
+                });
+            add = ui
+                .button("Новый цвет")
+                .on_hover_text("Добавить цвет в модель и покрасить слой")
+                .clicked();
+            // Оттенок выбранного цвета: квадрат, по щелчку — выбор.
+            if let Some(i) = now
+                && let Some(mat) = m.doc.materials().get(i as usize).cloned()
+            {
+                let mut rgb = colors::srgb(&mat.color);
+                let r = egui::color_picker::color_edit_button_srgb(ui, &mut rgb);
+                if r.changed() {
+                    let mut material = mat;
+                    material.color = colors::hex(rgb);
+                    m.apply(Command::SetMaterial { index: i, material }).ok();
                 }
-            });
+            }
+        });
+        if add {
+            let k = m.doc.materials().len();
+            let material = colors::fresh(k);
+            if let Ok(index) = m.apply(Command::AddMaterial(material)) {
+                pick = Some(index);
+            }
+        }
         if pick != now {
             let shape = fields::with_paint(&e.shape, pick);
             m.apply(Command::SetShape { id, shape }).ok();
+        }
+        let mut solo = m.solo == Some(id);
+        if ui
+            .checkbox(&mut solo, "Соло")
+            .on_hover_text("Показать только этот слой (в файл не пишется)")
+            .changed()
+        {
+            m.set_solo(solo.then_some(id));
         }
         ui.add_space(6.0);
         let mut mirror = mirrored_x(&e.shape);
