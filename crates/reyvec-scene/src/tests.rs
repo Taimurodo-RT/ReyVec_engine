@@ -3872,14 +3872,14 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
     };
     let home = boss_x(&mut w);
     // Герой далеко — спит.
-    put_hero(&mut w, 23.0);
+    put_hero(&mut w, home - 4.2);
     let mut t = steps(&mut w, 0, 180);
     assert!((boss_x(&mut w) - home).abs() < 0.05, "проснулся без героя");
     // Герой в зале — бегает и ранит.
     let hp = w.snapshot().player.unwrap().hp;
     let mut far: f64 = 0.0;
     for _ in 0..300 {
-        put_hero(&mut w, 25.4);
+        put_hero(&mut w, home - 1.8);
         t = steps(&mut w, t, 1);
         far = far.max((boss_x(&mut w) - home).abs());
         let snap = w.snapshot();
@@ -3902,7 +3902,7 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
         .unwrap()
         .dummy
         .hurt(1000, [0.0, 0.0]);
-    put_hero(&mut w, 23.0);
+    put_hero(&mut w, home - 4.2);
     t = steps(&mut w, t, 120);
     assert!(grate_y(&mut w) > closed + 1.0, "решётка не открылась");
     assert!(w.snapshot().boss.is_none(), "разбитый хозяин в снимке");
