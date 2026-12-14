@@ -544,6 +544,20 @@ impl Demo {
         self.space3d.space_field.skip();
     }
 
+    /// Замер пересчёта поля (IsoClay, С.0г): кубики у шара пересчитываются каждый кадр.
+    pub fn set_space_field_stress(&mut self, sphere: Option<(glam::Vec3, f32)>) {
+        self.space3d.space_field.stress = sphere;
+    }
+
+    /// Кубиков поля в последнем кадре: всего и с формами рядом (второе — только при
+    /// замере пересчёта).
+    pub fn space_field_bricks(&self) -> (usize, usize) {
+        (
+            self.space3d.space_field.last_bricks,
+            self.space3d.space_field.last_busy,
+        )
+    }
+
     /// Затенение в углах из поля (7.10г): включено ли и можно ли (поле включено).
     pub fn space_ao_field(&self) -> (bool, bool) {
         let (on, can) = self.space_field();
