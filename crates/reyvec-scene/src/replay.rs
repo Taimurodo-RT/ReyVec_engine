@@ -39,7 +39,7 @@ pub const PART_OF_WORLD: &str = "мир из листов и объёма пок
 pub const MAX_CHANGES: usize = 2_000_000;
 
 /// Что случилось перед шагом.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Change {
     /// Ввод с этого шага такой (пока не сменится).
     Input(InputFrame),
@@ -472,7 +472,7 @@ mod tests {
         for i in 1..=400u64 {
             if i == 200 {
                 let c = DebugCommand::Teleport([0.5, 0.0]);
-                rec.debug(c);
+                rec.debug(c.clone());
                 world.debug(&c).unwrap();
                 world.refresh();
             }
