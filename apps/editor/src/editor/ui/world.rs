@@ -7,6 +7,7 @@
 //! `selection`, `scene_changed`, `structure_changed`). Этим же пользуется «Логика».
 
 pub(crate) mod level;
+pub(crate) mod notes;
 pub(crate) mod shape;
 
 use super::*;
@@ -67,6 +68,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) space: space::SceneUi,
     /// Лепка глины (М.9б).
     pub(in crate::editor::ui) clay: clay::ClayUi,
+    /// Заметки на карте уровня (тред «режим бога»).
+    pub(in crate::editor::ui) notes: notes::NotesUi,
 }
 
 impl World {
@@ -99,6 +102,7 @@ impl World {
             shape_menu: None,
             space: space::SceneUi::default(),
             clay: clay::ClayUi::default(),
+            notes: notes::NotesUi::default(),
         }
     }
 }

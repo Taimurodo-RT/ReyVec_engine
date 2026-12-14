@@ -708,6 +708,7 @@ impl EditorUi {
                 text: None,
             });
         }
+        self.notes_menu_item(m, info);
     }
 
     pub(in crate::editor::ui) fn inspector(&mut self, ui: &mut Ui, info: &Info) {
@@ -847,6 +848,10 @@ impl EditorUi {
         ui.painter()
             .hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(LINE, BORDER));
         let mut focus = false;
+        self.notes_sync();
+        let note_level = self.notes_current(info);
+        let mut note_pick = None;
+        let notes = &self.world.notes.notes;
         let vp = &mut self.world.vp;
         let actions = &mut self.actions;
         if let Some(note) = info.travel_note {
@@ -886,6 +891,7 @@ impl EditorUi {
                         ui.menu_button(RichText::new("Камера").size(FONT_CHIP), |ui| {
                             camera_menu(ui, ov, info, actions);
                         });
+                        note_pick = super::notes::list_button(ui, notes, note_level.as_deref());
                     } else {
                         play_controls(ui, info, actions);
                     }
@@ -923,6 +929,9 @@ impl EditorUi {
         );
         if focus {
             self.focus_selected(info);
+        }
+        if let Some(pick) = note_pick {
+            self.notes_go(pick, info);
         }
 
         let response = ui.interact(
@@ -1161,6 +1170,7 @@ impl EditorUi {
             if menu::right_clicked(&response)
                 && let Some(m) = response.interact_pointer_pos()
             {
+                self.world.notes.menu_at = Some(view.to_scene(m));
                 match geom::pick(&placed, view.to_scene(m), false) {
                     Some(path) if self.selection().contains(&path) => {}
                     picked => self.select(picked),
@@ -1170,6 +1180,9 @@ impl EditorUi {
                 Some(path) => self.node_menu(m, &path, file, info),
                 None => self.empty_menu(m, info),
             });
+        }
+        if editing {
+            self.notes_view(ui, rect, info);
         }
         if (editing || info.ejected) && !busy && self.world.vp.drag.is_none() {
             let pan = response.dragged_by(egui::PointerButton::Primary)
