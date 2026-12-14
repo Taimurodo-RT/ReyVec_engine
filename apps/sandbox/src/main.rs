@@ -52,6 +52,7 @@
 use std::process::ExitCode;
 
 mod field_bench;
+mod isoclay_bench;
 mod lab;
 mod video_check;
 
@@ -116,6 +117,10 @@ const HELP: &str = "\
   --maximized            открыть окно развёрнутым на весь экран
   --report <файл.txt>    при закрытии дописать в файл строку замера: сцена, видеокарта,
                          средний FPS, обычный, 1 % худших и худший кадр (так работает zamer.bat)
+  --isoclay-bench <файл.txt>  замер стенда IsoClay (этап С.0) вместе с --space-file
+                         scenes\\3d\\modeller-bench.rspace: камера сама обходит модели,
+                         таблица дописывается в файл, окно закрывается (так работает
+                         zamer-isoclay.bat)
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -142,6 +147,7 @@ struct Args {
     no_menu: bool,
     validation: bool,
     report: Option<String>,
+    isoclay_bench: Option<String>,
     maximized: bool,
     frames: Option<u64>,
     seconds: Option<f64>,
@@ -240,6 +246,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--report" => {
                 out.report = Some(it.next().ok_or("после --report нужен путь к файлу")?);
+            }
+            "--isoclay-bench" => {
+                out.isoclay_bench = Some(
+                    it.next()
+                        .ok_or("после --isoclay-bench нужен путь к файлу")?,
+                );
             }
             "--scene-file" => {
                 out.scene_file = Some(
@@ -815,7 +827,17 @@ pub(crate) fn run(player: bool) -> ExitCode {
         talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
     };
 
-    let result = reyvec_app::run_with(config, Some(Box::new(lab::SandboxLab::default())));
+    if args.isoclay_bench.is_some() && args.space_file.is_none() {
+        tracing::error!(
+            "--isoclay-bench меряет стенд: нужен ещё --space-file scenes\\3d\\modeller-bench.rspace"
+        );
+        return ExitCode::FAILURE;
+    }
+    let lab = match args.isoclay_bench.clone() {
+        Some(path) => lab::SandboxLab::with_isoclay_bench(path),
+        None => lab::SandboxLab::default(),
+    };
+    let result = reyvec_app::run_with(config, Some(Box::new(lab)));
     let errors = reyvec_app::validation_error_count();
     match result {
         Ok(summary) => {
@@ -893,6 +915,14 @@ mod tests {
     #[test]
     fn empty_args() {
         assert_eq!(parse(""), Ok(Args::default()));
+    }
+
+    #[test]
+    fn isoclay_bench_flag() {
+        let a = parse("--isoclay-bench dist/iso.txt --space-file scenes/3d/modeller-bench.rspace")
+            .unwrap();
+        assert_eq!(a.isoclay_bench.as_deref(), Some("dist/iso.txt"));
+        assert!(parse("--isoclay-bench").is_err());
     }
 
     #[test]

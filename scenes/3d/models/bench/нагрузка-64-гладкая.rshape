@@ -1,0 +1,82 @@
+// Нагрузочная модель: 64 правок, 4 сгустков по 16 правок на оболочке-яйце.
+// Тестовый набор IsoClay, этап С.0 (docs/roadmap/isoclay.md): нагрузка, гладкий; правок 64, примитивов 64.
+// Файл собран скриптом scenes/3d/modeller-bench.py — правь скрипт, а не файл.
+// Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "охра", color: "#c08a3e"),
+        (name: "сизый", color: "#5d7891"),
+        (name: "мох", color: "#6f8f4e"),
+    ],
+    shape: Union(shapes: [
+Paint(material: 0, shape: Subtract(smooth: 0.043, base: Union(smooth: 0.108, shapes: [
+Move(at: (0.261, 1.055, 0.0), shape: Sphere(radius: 0.304)),
+Move(at: (0.338, 0.976, 0.185), shape: Sphere(radius: 0.167)),
+Move(at: (0.293, 1.018, 0.185), shape: Sphere(radius: 0.138)),
+Move(at: (0.353, 0.985, -0.141), shape: Sphere(radius: 0.156)),
+Move(at: (0.181, 1.106, -0.179), shape: Sphere(radius: 0.151)),
+Move(at: (0.345, 0.956, -0.138), shape: Sphere(radius: 0.181)),
+Move(at: (0.121, 1.190, -0.069), shape: Sphere(radius: 0.154)),
+Move(at: (0.409, 0.933, -0.100), shape: Sphere(radius: 0.133)),
+Move(at: (0.220, 1.183, -0.071), turn: (40.976, 153.385, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.374, 1.108, -0.086), turn: (98.218, -34.043, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.232, 1.169, 0.096), turn: (102.454, 73.925, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.233, 0.952, -0.108), turn: (65.667, 173.379, 0.0), shape: Capsule(height: 0.260, radius: 0.061))]), cut: [
+Move(at: (0.452, 1.176, 0.088), shape: Sphere(radius: 0.078)),
+Move(at: (0.390, 1.190, -0.104), shape: Sphere(radius: 0.078)),
+Move(at: (0.379, 1.167, 0.092), shape: Sphere(radius: 0.078)),
+Move(at: (0.333, 1.202, 0.080), shape: Sphere(radius: 0.078))])),
+Paint(material: 1, shape: Subtract(smooth: 0.043, base: Union(smooth: 0.108, shapes: [
+Move(at: (-0.282, 0.878, 0.258), shape: Sphere(radius: 0.304)),
+Move(at: (-0.181, 0.791, 0.433), shape: Sphere(radius: 0.152)),
+Move(at: (-0.247, 0.694, 0.365), shape: Sphere(radius: 0.166)),
+Move(at: (-0.145, 0.996, 0.392), shape: Sphere(radius: 0.173)),
+Move(at: (-0.128, 0.839, 0.453), shape: Sphere(radius: 0.162)),
+Move(at: (-0.357, 0.992, 0.124), shape: Sphere(radius: 0.136)),
+Move(at: (-0.419, 0.854, 0.077), shape: Sphere(radius: 0.167)),
+Move(at: (-0.241, 1.107, 0.225), shape: Sphere(radius: 0.144)),
+Move(at: (-0.344, 0.952, 0.141), turn: (60.331, -12.588, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (-0.169, 0.805, 0.330), turn: (89.522, 3.200, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (-0.242, 0.845, 0.401), turn: (85.088, 128.086, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (-0.278, 1.026, 0.290), turn: (78.151, -20.759, 0.0), shape: Capsule(height: 0.260, radius: 0.061))]), cut: [
+Move(at: (-0.495, 0.842, 0.385), shape: Sphere(radius: 0.078)),
+Move(at: (-0.510, 1.008, 0.425), shape: Sphere(radius: 0.078)),
+Move(at: (-0.525, 0.870, 0.387), shape: Sphere(radius: 0.078)),
+Move(at: (-0.464, 0.927, 0.505), shape: Sphere(radius: 0.078))])),
+Paint(material: 2, shape: Subtract(smooth: 0.043, base: Union(smooth: 0.108, shapes: [
+Move(at: (0.033, 0.700, -0.380), shape: Sphere(radius: 0.304)),
+Move(at: (0.054, 0.475, -0.331), shape: Sphere(radius: 0.140)),
+Move(at: (-0.130, 0.835, -0.435), shape: Sphere(radius: 0.135)),
+Move(at: (-0.134, 0.770, -0.410), shape: Sphere(radius: 0.166)),
+Move(at: (0.250, 0.831, -0.392), shape: Sphere(radius: 0.155)),
+Move(at: (0.244, 0.632, -0.348), shape: Sphere(radius: 0.162)),
+Move(at: (-0.169, 0.781, -0.422), shape: Sphere(radius: 0.165)),
+Move(at: (0.022, 0.522, -0.331), shape: Sphere(radius: 0.147)),
+Move(at: (0.180, 0.711, -0.417), turn: (108.978, 32.251, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.103, 0.567, -0.398), turn: (110.177, 164.608, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.152, 0.774, -0.322), turn: (47.336, 5.276, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.138, 0.719, -0.272), turn: (138.256, 161.756, 0.0), shape: Capsule(height: 0.260, radius: 0.061))]), cut: [
+Move(at: (0.119, 0.712, -0.536), shape: Sphere(radius: 0.078)),
+Move(at: (0.098, 0.548, -0.601), shape: Sphere(radius: 0.078)),
+Move(at: (0.059, 0.691, -0.491), shape: Sphere(radius: 0.078)),
+Move(at: (-0.010, 0.582, -0.528), shape: Sphere(radius: 0.078))])),
+Paint(material: 0, shape: Subtract(smooth: 0.043, base: Union(smooth: 0.108, shapes: [
+Move(at: (0.159, 0.523, 0.207), shape: Sphere(radius: 0.304)),
+Move(at: (0.358, 0.646, 0.239), shape: Sphere(radius: 0.177)),
+Move(at: (-0.052, 0.491, 0.291), shape: Sphere(radius: 0.148)),
+Move(at: (0.264, 0.436, 0.035), shape: Sphere(radius: 0.175)),
+Move(at: (-0.017, 0.491, 0.315), shape: Sphere(radius: 0.159)),
+Move(at: (0.270, 0.460, -0.003), shape: Sphere(radius: 0.160)),
+Move(at: (0.310, 0.632, 0.271), shape: Sphere(radius: 0.141)),
+Move(at: (0.087, 0.402, 0.082), shape: Sphere(radius: 0.174)),
+Move(at: (0.100, 0.400, 0.138), turn: (108.615, 49.478, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.137, 0.374, 0.182), turn: (60.244, 47.642, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.256, 0.631, 0.250), turn: (144.494, -95.939, 0.0), shape: Capsule(height: 0.260, radius: 0.061)),
+Move(at: (0.289, 0.582, 0.157), turn: (40.636, -14.198, 0.0), shape: Capsule(height: 0.260, radius: 0.061))]), cut: [
+Move(at: (0.177, 0.314, 0.391), shape: Sphere(radius: 0.078)),
+Move(at: (0.273, 0.319, 0.224), shape: Sphere(radius: 0.078)),
+Move(at: (0.343, 0.384, 0.363), shape: Sphere(radius: 0.078)),
+Move(at: (0.222, 0.330, 0.422), shape: Sphere(radius: 0.078))]))]),
+)
