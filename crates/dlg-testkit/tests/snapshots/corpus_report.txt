@@ -1,0 +1,358 @@
+Корпус фраз игрока: 881 фраз, целиком верно 87%, акт 96%, предмет 94%, отношение 94%, объект 96%, отрицание 98%
+
+По группам (фраз, целиком верно):
+  вопрос: где: 177 — 89% (предмет 98%, отрицание 91%)
+  вопрос: где живёт: 75 — 98% (предмет 98%)
+  вопрос: кому служит: 45 — 66% (отношение 66%)
+  вопрос: кто там: 16 — 50% (предмет 50%, отношение 50%, объект 50%)
+  вопрос: кто украл: 6 — 100%
+  вопрос: расскажи: 133 — 99% (предмет 99%)
+  вопрос: у кого: 10 — 0% (предмет 0%, отношение 0%, объект 0%)
+  вопрос: что продаёт: 36 — 91% (отношение 91%)
+  местоимения: 60 — 100%
+  мусор: 30 — 96% (акт 96%, предмет 96%, отношение 96%, объект 96%, отрицание 96%)
+  на «ты»: 15 — 46% (предмет 46%, объект 46%)
+  обещание: 6 — 83% (акт 83%)
+  опечатки: 30 — 96% (предмет 96%)
+  отрицание: 23 — 65% (предмет 65%, объект 65%)
+  порядок слов: 45 — 100%
+  предложение: 8 — 87% (акт 87%)
+  приветствие: 8 — 87% (акт 87%)
+  просьба: 26 — 65% (акт 65%)
+  прощание: 7 — 71% (акт 71%, предмет 85%)
+  разговорная: 21 — 90% (предмет 90%)
+  регистр и знаки: 45 — 97% (предмет 97%)
+  сообщить: 51 — 70% (акт 70%, отношение 70%)
+  угроза: 8 — 50% (акт 50%)
+
+Промахи:
+  [вопрос: где] не подскажешь, где воевода?
+      ждали: Ask gr.voevoda core.located - -
+      вышло: Ask gr.voevoda core.located - не
+  [вопрос: где] не подскажешь, где староста?
+      ждали: Ask gr.elder core.located - -
+      вышло: Ask gr.elder core.located - не
+  [вопрос: где] не подскажешь, где судья?
+      ждали: Ask gr.judge core.located - -
+      вышло: Ask gr.judge core.located - не
+  [вопрос: где] не подскажешь, где юноша?
+      ждали: Ask gr.youth core.located - -
+      вышло: Ask gr.youth core.located - не
+  [вопрос: где] не подскажешь, где слуга?
+      ждали: Ask gr.servant core.located - -
+      вышло: Ask gr.servant core.located - не
+  [вопрос: где] не подскажешь, где купец?
+      ждали: Ask gr.merchant core.located - -
+      вышло: Ask gr.merchant core.located - не
+  [вопрос: где] где Петрова?
+      ждали: Ask gr.merchantwife core.located - -
+      вышло: Ask gr.merchant core.located - -
+  [вопрос: где] Петрова где?
+      ждали: Ask gr.merchantwife core.located - -
+      вышло: Ask gr.merchant core.located - -
+  [вопрос: где] не подскажешь, где купчиха?
+      ждали: Ask gr.merchantwife core.located - -
+      вышло: Ask gr.merchantwife core.located - не
+  [вопрос: где] где найти Петрову?
+      ждали: Ask gr.merchantwife core.located - -
+      вышло: Ask gr.merchant core.located - -
+  [вопрос: где] не подскажешь, где дьяк?
+      ждали: Ask gr.clerk core.located - -
+      вышло: Ask gr.clerk core.located - не
+  [вопрос: где] не подскажешь, где вдова?
+      ждали: Ask gr.widow core.located - -
+      вышло: Ask gr.widow core.located - не
+  [вопрос: где] не подскажешь, где мать?
+      ждали: Ask gr.mother core.located - -
+      вышло: Ask gr.mother core.located - не
+  [вопрос: где] не подскажешь, где дочь?
+      ждали: Ask gr.daughter core.located - -
+      вышло: Ask gr.daughter core.located - не
+  [вопрос: где] не подскажешь, где гостья?
+      ждали: Ask gr.guest core.located - -
+      вышло: Ask gr.guest core.located - не
+  [вопрос: где] не подскажешь, где корчмарь?
+      ждали: Ask gr.innkeeper core.located - -
+      вышло: Ask gr.innkeeper core.located - не
+  [вопрос: где] не подскажешь, где перевозчик?
+      ждали: Ask gr.ferryman core.located - -
+      вышло: Ask gr.ferryman core.located - не
+  [вопрос: где] не подскажешь, где ловчий?
+      ждали: Ask gr.hunter core.located - -
+      вышло: Ask gr.hunter core.located - не
+  [вопрос: где живёт] где живёт Петрова
+      ждали: Ask gr.merchantwife core.lives - -
+      вышло: Ask gr.merchant core.lives - -
+  [вопрос: кому служит] на кого работает воевода
+      ждали: Ask gr.voevoda core.serves - -
+      вышло: Ask gr.voevoda - - -
+  [вопрос: кому служит] на кого работает староста
+      ждали: Ask gr.elder core.serves - -
+      вышло: Ask gr.elder - - -
+  [вопрос: кому служит] на кого работает судья
+      ждали: Ask gr.judge core.serves - -
+      вышло: Ask gr.judge - - -
+  [вопрос: кому служит] на кого работает юноша
+      ждали: Ask gr.youth core.serves - -
+      вышло: Ask gr.youth - - -
+  [вопрос: кому служит] на кого работает слуга
+      ждали: Ask gr.servant core.serves - -
+      вышло: Ask gr.servant - - -
+  [вопрос: кому служит] на кого работает купец
+      ждали: Ask gr.merchant core.serves - -
+      вышло: Ask gr.merchant - - -
+  [вопрос: кому служит] на кого работает купчиха
+      ждали: Ask gr.merchantwife core.serves - -
+      вышло: Ask gr.merchantwife - - -
+  [вопрос: кому служит] на кого работает дьяк
+      ждали: Ask gr.clerk core.serves - -
+      вышло: Ask gr.clerk - - -
+  [вопрос: кому служит] на кого работает вдова
+      ждали: Ask gr.widow core.serves - -
+      вышло: Ask gr.widow - - -
+  [вопрос: кому служит] на кого работает мать
+      ждали: Ask gr.mother core.serves - -
+      вышло: Ask gr.mother - - -
+  [вопрос: кому служит] на кого работает дочь
+      ждали: Ask gr.daughter core.serves - -
+      вышло: Ask gr.daughter - - -
+  [вопрос: кому служит] на кого работает гостья
+      ждали: Ask gr.guest core.serves - -
+      вышло: Ask gr.guest - - -
+  [вопрос: кому служит] на кого работает корчмарь
+      ждали: Ask gr.innkeeper core.serves - -
+      вышло: Ask gr.innkeeper - - -
+  [вопрос: кому служит] на кого работает перевозчик
+      ждали: Ask gr.ferryman core.serves - -
+      вышло: Ask gr.ferryman - - -
+  [вопрос: кому служит] на кого работает ловчий
+      ждали: Ask gr.hunter core.serves - -
+      вышло: Ask gr.hunter - - -
+  [вопрос: что продаёт] что можно купить у купца?
+      ждали: Ask gr.merchant core.sells - -
+      вышло: Ask gr.merchant - - -
+  [вопрос: что продаёт] что можно купить у купчихи?
+      ждали: Ask gr.merchantwife core.sells - -
+      вышло: Ask gr.merchantwife - - -
+  [вопрос: что продаёт] что можно купить у корчмаря?
+      ждали: Ask gr.innkeeper core.sells - -
+      вышло: Ask gr.innkeeper - - -
+  [вопрос: расскажи] расскажи про Петрову
+      ждали: Ask gr.merchantwife - - -
+      вышло: Ask gr.merchant - - -
+  [вопрос: у кого] у кого знамя?
+      ждали: Ask - core.has gr.banner -
+      вышло: Ask gr.banner - - -
+  [вопрос: у кого] у кого сейчас знамя
+      ждали: Ask - core.has gr.banner -
+      вышло: Ask gr.banner - - -
+  [вопрос: у кого] у кого ключ?
+      ждали: Ask - core.has gr.key -
+      вышло: Ask gr.key - - -
+  [вопрос: у кого] у кого сейчас ключ
+      ждали: Ask - core.has gr.key -
+      вышло: Ask gr.key - - -
+  [вопрос: у кого] у кого кофе?
+      ждали: Ask - core.has gr.coffee -
+      вышло: Ask gr.coffee - - -
+  [вопрос: у кого] у кого сейчас кофе
+      ждали: Ask - core.has gr.coffee -
+      вышло: Ask gr.coffee - - -
+  [вопрос: у кого] у кого зелье?
+      ждали: Ask - core.has gr.potion -
+      вышло: Ask gr.potion - - -
+  [вопрос: у кого] у кого сейчас зелье
+      ждали: Ask - core.has gr.potion -
+      вышло: Ask gr.potion - - -
+  [вопрос: у кого] у кого мёд?
+      ждали: Ask - core.has gr.honey -
+      вышло: Ask gr.honey - - -
+  [вопрос: у кого] у кого сейчас мёд
+      ждали: Ask - core.has gr.honey -
+      вышло: Ask gr.honey - - -
+  [вопрос: кто там] кто сейчас в сенях
+      ждали: Ask - core.located gr.porch -
+      вышло: Ask gr.porch - - -
+  [вопрос: кто там] кто сейчас в бору
+      ждали: Ask - core.located gr.pine -
+      вышло: Ask gr.pine - - -
+  [вопрос: кто там] кто сейчас на берегу
+      ждали: Ask - core.located gr.shore -
+      вышло: Ask gr.shore - - -
+  [вопрос: кто там] кто сейчас на пристани
+      ждали: Ask - core.located gr.pier -
+      вышло: Ask gr.pier - - -
+  [вопрос: кто там] кто сейчас в Подгорье
+      ждали: Ask - core.located gr.podgorye -
+      вышло: Ask gr.podgorye - - -
+  [вопрос: кто там] кто сейчас в избе
+      ждали: Ask - core.located gr.hut -
+      вышло: Ask gr.hut - - -
+  [вопрос: кто там] кто сейчас на погосте
+      ждали: Ask - core.located gr.graveyard -
+      вышло: Ask gr.graveyard - - -
+  [вопрос: кто там] кто сейчас в степи
+      ждали: Ask - core.located gr.steppe -
+      вышло: Ask gr.steppe - - -
+  [на «ты»] ты видел воеводу?
+      ждали: Ask gr.ferryman core.saw gr.voevoda -
+      вышло: Ask gr.voevoda core.saw - -
+  [отрицание] ты не видел воеводы?
+      ждали: Ask gr.ferryman core.saw gr.voevoda не
+      вышло: Ask gr.voevoda core.saw - не
+  [на «ты»] ты видел старосту?
+      ждали: Ask gr.ferryman core.saw gr.elder -
+      вышло: Ask gr.elder core.saw - -
+  [отрицание] ты не видел старосты?
+      ждали: Ask gr.ferryman core.saw gr.elder не
+      вышло: Ask gr.elder core.saw - не
+  [на «ты»] ты видел судью?
+      ждали: Ask gr.ferryman core.saw gr.judge -
+      вышло: Ask gr.judge core.saw - -
+  [отрицание] ты не видел судьи?
+      ждали: Ask gr.ferryman core.saw gr.judge не
+      вышло: Ask gr.judge core.saw - не
+  [на «ты»] ты видел юношу?
+      ждали: Ask gr.ferryman core.saw gr.youth -
+      вышло: Ask gr.youth core.saw - -
+  [отрицание] ты не видел юноши?
+      ждали: Ask gr.ferryman core.saw gr.youth не
+      вышло: Ask gr.youth core.saw - не
+  [на «ты»] ты видел слугу?
+      ждали: Ask gr.ferryman core.saw gr.servant -
+      вышло: Ask gr.servant core.saw - -
+  [отрицание] ты не видел слуги?
+      ждали: Ask gr.ferryman core.saw gr.servant не
+      вышло: Ask gr.servant core.saw - не
+  [на «ты»] ты видел купца?
+      ждали: Ask gr.ferryman core.saw gr.merchant -
+      вышло: Ask gr.merchant core.saw - -
+  [отрицание] ты не видел купца?
+      ждали: Ask gr.ferryman core.saw gr.merchant не
+      вышло: Ask gr.merchant core.saw - не
+  [на «ты»] ты видел купчиху?
+      ждали: Ask gr.ferryman core.saw gr.merchantwife -
+      вышло: Ask gr.merchantwife core.saw - -
+  [отрицание] ты не видел купчихи?
+      ждали: Ask gr.ferryman core.saw gr.merchantwife не
+      вышло: Ask gr.merchantwife core.saw - не
+  [на «ты»] ты видел дьяка?
+      ждали: Ask gr.ferryman core.saw gr.clerk -
+      вышло: Ask gr.clerk core.saw - -
+  [отрицание] ты не видел дьяка?
+      ждали: Ask gr.ferryman core.saw gr.clerk не
+      вышло: Ask gr.clerk core.saw - не
+  [сообщить] воевода сейчас в сенях
+      ждали: Tell gr.voevoda core.located gr.porch -
+      вышло: Ask gr.voevoda - gr.porch -
+  [сообщить] староста сейчас в бору
+      ждали: Tell gr.elder core.located gr.pine -
+      вышло: Ask gr.elder - gr.pine -
+  [сообщить] судья сейчас на берегу
+      ждали: Tell gr.judge core.located gr.shore -
+      вышло: Ask gr.judge - gr.shore -
+  [сообщить] юноша сейчас на пристани
+      ждали: Tell gr.youth core.located gr.pier -
+      вышло: Ask gr.youth - gr.pier -
+  [сообщить] слуга сейчас в Подгорье
+      ждали: Tell gr.servant core.located gr.podgorye -
+      вышло: Ask gr.servant - gr.podgorye -
+  [сообщить] купец сейчас в избе
+      ждали: Tell gr.merchant core.located gr.hut -
+      вышло: Ask gr.merchant - gr.hut -
+  [сообщить] купчиха сейчас на погосте
+      ждали: Tell gr.merchantwife core.located gr.graveyard -
+      вышло: Ask gr.merchantwife - gr.graveyard -
+  [сообщить] дьяк сейчас в степи
+      ждали: Tell gr.clerk core.located gr.steppe -
+      вышло: Ask gr.clerk - gr.steppe -
+  [сообщить] вдова сейчас в сенях
+      ждали: Tell gr.widow core.located gr.porch -
+      вышло: Ask gr.widow - gr.porch -
+  [сообщить] мать сейчас в бору
+      ждали: Tell gr.mother core.located gr.pine -
+      вышло: Ask gr.mother - gr.pine -
+  [сообщить] дочь сейчас на берегу
+      ждали: Tell gr.daughter core.located gr.shore -
+      вышло: Ask gr.daughter - gr.shore -
+  [сообщить] гостья сейчас на пристани
+      ждали: Tell gr.guest core.located gr.pier -
+      вышло: Ask gr.guest - gr.pier -
+  [сообщить] корчмарь сейчас в Подгорье
+      ждали: Tell gr.innkeeper core.located gr.podgorye -
+      вышло: Ask gr.innkeeper - gr.podgorye -
+  [сообщить] перевозчик сейчас в избе
+      ждали: Tell gr.ferryman core.located gr.hut -
+      вышло: Ask gr.ferryman - gr.hut -
+  [сообщить] ловчий сейчас на погосте
+      ждали: Tell gr.hunter core.located gr.graveyard -
+      вышло: Ask gr.hunter - gr.graveyard -
+  [просьба] отдай знамя
+      ждали: Request gr.banner - - -
+      вышло: Ask gr.banner - - -
+  [просьба] отдай ключ
+      ждали: Request gr.key - - -
+      вышло: Ask gr.key - - -
+  [просьба] отдай кофе
+      ждали: Request gr.coffee - - -
+      вышло: Ask gr.coffee - - -
+  [просьба] отдай зелье
+      ждали: Request gr.potion - - -
+      вышло: Ask gr.potion - - -
+  [просьба] отдай мёд
+      ждали: Request gr.honey - - -
+      вышло: Ask gr.honey - - -
+  [просьба] отдай ворота
+      ждали: Request gr.gate - - -
+      вышло: Ask gr.gate - - -
+  [просьба] выручи
+      ждали: Request - - - -
+      вышло: - - - - -
+  [просьба] подсоби, а?
+      ждали: Request - - - -
+      вышло: - - - - -
+  [просьба] мне нужна помощь
+      ждали: Request - - - -
+      вышло: - - - - -
+  [предложение] дам денег
+      ждали: Offer fantasy.coin - - -
+      вышло: Ask fantasy.coin - - -
+  [угроза] смотри у меня
+      ждали: Threaten - - - -
+      вышло: - - - - -
+  [угроза] сейчас получишь
+      ждали: Threaten - - - -
+      вышло: - - - - -
+  [угроза] я тебе устрою
+      ждали: Threaten - - - -
+      вышло: - - - - -
+  [угроза] шкуру спущу
+      ждали: Threaten - - - -
+      вышло: - - - - -
+  [обещание] даю слово
+      ждали: Promise - - - -
+      вышло: - - - - -
+  [приветствие] доброе утро
+      ждали: Greet - - - -
+      вышло: - - - - -
+  [прощание] мне пора
+      ждали: Farewell - - - -
+      вышло: Ask gr.pine - - -
+  [прощание] до встречи
+      ждали: Farewell - - - -
+      вышло: - - - - -
+  [разговорная] а юноша-то где?
+      ждали: Ask gr.youth core.located - -
+      вышло: Ask - core.located - -
+  [разговорная] а гостья-то где?
+      ждали: Ask gr.guest core.located - -
+      вышло: Ask - core.located - -
+  [регистр и знаки] Где Петрова
+      ждали: Ask gr.merchantwife core.located - -
+      вышло: Ask gr.merchant core.located - -
+  [опечатки] где маь?
+      ждали: Ask gr.mother core.located - -
+      вышло: Ask - core.located - -
+  [мусор] ну и погодка
+      ждали: - - - - -
+      вышло: Ask gr.graveyard - - -
