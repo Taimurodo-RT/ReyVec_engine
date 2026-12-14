@@ -3469,6 +3469,73 @@ mod tests {
         ctx
     }
 
+    /// Заметки на карте (тред «режим бога»): значок заметки открытого уровня открывает
+    /// окошко правки; выбор заметки другого уровня в списке открывает тот уровень, а
+    /// когда он открылся — камера встаёт на заметку.
+    #[test]
+    fn notes_open_from_the_map_and_from_the_list() {
+        let root = std::env::temp_dir().join(format!("reyvec-notes-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scenes")).unwrap();
+        let mut notes = crate::editor::notes::Notes::load(&root);
+        let here = notes.add("scenes/a.rscene".into(), [0.5, 0.25], "прыжок".into());
+        let there = notes.add("scenes/b.rscene".into(), [3.0, -1.0], "сундук".into());
+        notes.save();
+
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(Some(&root));
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let level_a = root.join("scenes/a.rscene");
+        let mut info = info(Some(&file), PlayState::Edit);
+        info.level = Some(&level_a);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert_eq!(
+            ui.world.notes.notes.list.len(),
+            2,
+            "заметки проекта прочитаны"
+        );
+        let pin = info.view.unwrap().to_ui([0.5, 0.25]);
+        let click = |at: Pos2, pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, &mut ui, &info, vec![egui::Event::PointerMoved(pin)]);
+        frame(
+            &ctx,
+            &mut ui,
+            &info,
+            vec![click(pin, true), click(pin, false)],
+        );
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert_eq!(ui.world.notes.editing, Some(here), "окошко правки открыто");
+        assert_eq!(
+            ui.world.selected, None,
+            "щелчок по значку не выбирает предмет"
+        );
+
+        let _ = ui.take_actions();
+        let pick = world::notes::Pick::for_test("scenes/b.rscene", [3.0, -1.0], there);
+        ui.notes_go(pick, &info);
+        assert_eq!(
+            ui.take_actions(),
+            vec![Action::OpenScene(root.join("scenes/b.rscene"))]
+        );
+        let level_b = root.join("scenes/b.rscene");
+        info.level = Some(&level_b);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let actions = ui.take_actions();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::SetCamera { .. })),
+            "камера на заметку: {actions:?}"
+        );
+        assert!(ui.world.notes.jump.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Роман (2026-12-01): свёрнутое окно редактора падало — у крошечного окна вкладкам
     /// пространств негде встать (`clamp` с минимумом больше максимума).
     #[test]
