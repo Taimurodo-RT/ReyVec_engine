@@ -50,34 +50,51 @@ pub struct Mode {
     pub split_parts: bool,
     /// Модели сеткой треугольников (как на слабой видеокарте).
     pub triangles: bool,
+    /// Пересчёт запечённого поля у модели каждый кадр (С.0г): время прохода «поле» на
+    /// кубик 8³.
+    pub field: bool,
 }
 
-pub const MODES: [Mode; 4] = [
+pub const MODES: [Mode; 5] = [
     Mode {
         label: "сейчас",
         part_bounds: true,
         split_parts: true,
         triangles: false,
+        field: false,
     },
     Mode {
         label: "без границ частей",
         part_bounds: false,
         split_parts: true,
         triangles: false,
+        field: false,
     },
     Mode {
         label: "без деталей-предметов",
         part_bounds: true,
         split_parts: false,
         triangles: false,
+        field: false,
     },
     Mode {
         label: "треугольники",
         part_bounds: true,
         split_parts: true,
         triangles: true,
+        field: false,
+    },
+    Mode {
+        label: "пересчёт поля",
+        part_bounds: true,
+        split_parts: true,
+        triangles: false,
+        field: true,
     },
 ];
+
+/// Радиус шара пересчёта поля вокруг модели: коробка 2×2×2 м целиком.
+pub const FIELD_STRESS_RADIUS: f32 = 1.8;
 
 /// Кадров после перестановки камеры, которые не считаются (замеры видеокарты приходят с
 /// опозданием на кадры в полёте).
@@ -87,11 +104,16 @@ const WARMUP_MODE: u32 = 60;
 /// Кадров замера с каждой точки.
 const MEASURE: u32 = 40;
 
+/// Середина коробки модели на подставке `station`.
+pub fn station_center(station: usize) -> Vec3 {
+    Vec3::new(station as f32 * STATION_STEP, BOX_MIDDLE_Y, 0.0)
+}
+
 /// Камера у подставки `station` с точки `view`.
 pub fn camera(station: usize, view: usize) -> Camera3D {
     let (_, az, el, share) = VIEWS[view];
     let (az, el) = (az.to_radians(), el.to_radians());
-    let target = Vec3::new(station as f32 * STATION_STEP, BOX_MIDDLE_Y, 0.0);
+    let target = station_center(station);
     let dir = Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos());
     Camera3D::looking_at(target + dir * DISTANCE * share, target)
 }
@@ -101,14 +123,18 @@ pub fn camera(station: usize, view: usize) -> Camera3D {
 struct Sample {
     frame: f64,
     march: f64,
+    /// Проход «поле», мс, и кубиков за кадр: всего и с формами рядом.
+    field: f64,
+    bricks: f64,
+    busy: f64,
 }
 
 /// Что делать после кадра.
 #[derive(Debug, PartialEq)]
 pub enum Step {
     Continue,
-    /// Поставить режим и камеру (режим мог не поменяться).
-    Set(Mode, Camera3D),
+    /// Поставить режим и камеру у подставки (режим мог не поменяться).
+    Set(Mode, usize, Camera3D),
     /// Готово: отчёт.
     Done(String),
 }
@@ -141,8 +167,8 @@ impl IsoclayBench {
         }
     }
 
-    pub fn first() -> (Mode, Camera3D) {
-        (MODES[0], camera(0, 0))
+    pub fn first() -> (Mode, usize, Camera3D) {
+        (MODES[0], 0, camera(0, 0))
     }
 
     /// Строка для панели.
@@ -170,20 +196,24 @@ impl IsoclayBench {
         self.counted = 0;
     }
 
-    /// Учитывает кадр.
-    pub fn add(&mut self, timings: Option<&GpuFrameTimings>) -> Step {
+    /// Учитывает кадр; `bricks` — кубиков поля за кадр, всего и с формами рядом.
+    pub fn add(&mut self, timings: Option<&GpuFrameTimings>, bricks: (usize, usize)) -> Step {
         self.frames += 1;
         if self.frames > self.warmup
             && let Some(t) = timings
         {
-            let march = t
-                .passes
-                .iter()
-                .filter(|p| p.name == "реймарчинг")
-                .map(|p| p.ms)
-                .sum::<f64>();
+            let pass = |name: &str| {
+                t.passes
+                    .iter()
+                    .filter(|p| p.name == name)
+                    .map(|p| p.ms)
+                    .sum::<f64>()
+            };
             self.sum.frame += t.total_ms;
-            self.sum.march += march;
+            self.sum.march += pass("реймарчинг");
+            self.sum.field += pass("поле");
+            self.sum.bricks += bricks.0 as f64;
+            self.sum.busy += bricks.1 as f64;
             self.counted += 1;
         }
         if self.frames < self.warmup + MEASURE {
@@ -193,6 +223,9 @@ impl IsoclayBench {
         self.results[self.mode][self.station][self.view] = (self.counted > 0).then(|| Sample {
             frame: self.sum.frame / n,
             march: self.sum.march / n,
+            field: self.sum.field / n,
+            bricks: self.sum.bricks / n,
+            busy: self.sum.busy / n,
         });
         self.sum = Sample::default();
         self.counted = 0;
@@ -211,7 +244,11 @@ impl IsoclayBench {
         if self.mode == MODES.len() {
             return Step::Done(self.report());
         }
-        Step::Set(MODES[self.mode], camera(self.station, self.view))
+        Step::Set(
+            MODES[self.mode],
+            self.station,
+            camera(self.station, self.view),
+        )
     }
 
     /// Таблица: строка на модель, столбцы — режимы; в клетке среднее по четырём точкам и
@@ -220,17 +257,18 @@ impl IsoclayBench {
         let mut out = String::from(
             "Замер IsoClay (С.0): весь кадр видеокарты, мс — среднее по 4 точкам / худшая точка\n",
         );
+        let draw = MODES.iter().filter(|m| !m.field).count();
         out.push_str("| Модель | сейчас | реймарчинг сейчас |");
-        for m in &MODES[1..] {
+        for m in &MODES[1..draw] {
             out.push_str(&format!(" {} |", m.label));
         }
         out.push_str("\n|---|---|---|");
-        for _ in &MODES[1..] {
+        for _ in &MODES[1..draw] {
             out.push_str("---|");
         }
         for (s, name) in MODELS.iter().enumerate() {
             out.push_str(&format!("\n| {name} |"));
-            for (m, _) in MODES.iter().enumerate() {
+            for m in 0..draw {
                 let samples: Vec<Sample> = self.results[m][s].iter().flatten().copied().collect();
                 let cell = if samples.is_empty() {
                     "нет замера".to_string()
@@ -252,8 +290,35 @@ impl IsoclayBench {
                 }
             }
         }
+        if let Some(m) = MODES.iter().position(|m| m.field) {
+            out.push_str(
+                "\n\nПересчёт запечённого поля у модели каждый кадр (кубик 8×8×8 точек), \
+                 среднее по 4 точкам:\n\
+                 | Модель | кубиков за кадр | из них с формами | проход «поле», мс | мкс на кубик с формами |\n\
+                 |---|---|---|---|---|",
+            );
+            for (s, name) in MODELS.iter().enumerate() {
+                let samples: Vec<Sample> = self.results[m][s].iter().flatten().copied().collect();
+                if samples.is_empty() {
+                    out.push_str(&format!("\n| {name} | нет замера | | | |"));
+                    continue;
+                }
+                let n = samples.len() as f64;
+                let mean = |f: fn(&Sample) -> f64| samples.iter().map(f).sum::<f64>() / n;
+                let (bricks, busy, field) =
+                    (mean(|x| x.bricks), mean(|x| x.busy), mean(|x| x.field));
+                let per = if busy > 0.0 {
+                    format!("{:.2}", field * 1000.0 / busy)
+                } else {
+                    "—".into()
+                };
+                out.push_str(&format!(
+                    "\n| {name} | {bricks:.0} | {busy:.0} | {field:.3} | {per} |"
+                ));
+            }
+        }
         out.push_str(
-            "\nМодели на 1 024 и 4 096 правок в режиме «без деталей-предметов» не собираются \
+            "\n\nМодели на 1 024 и 4 096 правок в режиме «без деталей-предметов» не собираются \
              (больше 16 384 слов программы): там пустая подставка.\n",
         );
         out
@@ -268,10 +333,16 @@ mod tests {
     fn frame(ms: f64) -> GpuFrameTimings {
         GpuFrameTimings {
             total_ms: ms,
-            passes: vec![PassTiming {
-                name: "реймарчинг",
-                ms: ms / 2.0,
-            }],
+            passes: vec![
+                PassTiming {
+                    name: "реймарчинг",
+                    ms: ms / 2.0,
+                },
+                PassTiming {
+                    name: "поле",
+                    ms: ms / 10.0,
+                },
+            ],
         }
     }
 
@@ -283,7 +354,7 @@ mod tests {
         for _ in 0..1_000_000 {
             // Время кадра растёт с номером подставки: 1 мс у первой, 15 у последней.
             let t = frame(bench.station as f64 + 1.0);
-            match bench.add(Some(&t)) {
+            match bench.add(Some(&t), (10, 4)) {
                 Step::Continue => {}
                 Step::Set(..) => sets += 1,
                 Step::Done(text) => {
@@ -302,19 +373,24 @@ mod tests {
             report.contains("| нагрузка-4096-гранёная | 15.00 / 15.00 | 7.50 |"),
             "{report}"
         );
+        // Поле: 0,1 мс на 4 кубика с формами — 25 мкс на кубик.
+        assert!(
+            report.contains("| бочка | 10 | 4 | 0.100 | 25.00 |"),
+            "{report}"
+        );
     }
 
     #[test]
     fn hold_restarts_the_warmup() {
         let mut bench = IsoclayBench::new();
         for _ in 0..WARMUP_MODE + MEASURE - 1 {
-            assert_eq!(bench.add(Some(&frame(100.0))), Step::Continue);
+            assert_eq!(bench.add(Some(&frame(100.0)), (0, 0)), Step::Continue);
         }
         bench.hold();
         let mut steps = 0;
         loop {
             steps += 1;
-            if let Step::Set(..) = bench.add(Some(&frame(1.0))) {
+            if let Step::Set(..) = bench.add(Some(&frame(1.0)), (0, 0)) {
                 break;
             }
         }
@@ -325,7 +401,7 @@ mod tests {
     fn no_timings_means_no_measurement_not_zero() {
         let mut bench = IsoclayBench::new();
         let report = loop {
-            if let Step::Done(text) = bench.add(None) {
+            if let Step::Done(text) = bench.add(None, (0, 0)) {
                 break text;
             }
         };

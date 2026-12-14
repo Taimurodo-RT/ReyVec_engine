@@ -135,3 +135,92 @@ fn bench_scene_has_one_stand_per_model() {
         );
     }
 }
+
+/// Кирпичи 8³ стенда (С.0в): сколько кирпичей задевает одна правка, сколько деталей в
+/// списке кирпича, сколько стоит кирпич на процессоре, и выигрыш списков правок по
+/// тайлам 16×16 (кадр 1920×1080, те же четыре точки камеры, что у замера в песочнице).
+/// Долго; цифры для `docs/roadmap/isoclay.md`:
+/// `cargo test --release -p reyvec-space bench_bricks -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn bench_bricks_table() {
+    use glam::Vec3;
+    use reyvec_sdf::Camera3D;
+    use reyvec_sdf::model_bricks::{bake_brick, brick_stats, edit_boxes, tile_lists};
+    // Шаг решётки: 256 точек на 2 м коробки модели, кирпич — 7 клеток ≈ 5,5 см.
+    let voxel = 2.0 / 256.0;
+    let views = [
+        (35.0f32, 20.0f32, 1.0f32),
+        (125.0, 8.0, 1.0),
+        (240.0, 60.0, 1.0),
+        (320.0, 15.0, 0.5),
+    ];
+    let cameras: Vec<Camera3D> = views
+        .iter()
+        .map(|&(az, el, share)| {
+            let (az, el) = (az.to_radians(), el.to_radians());
+            let target = Vec3::new(0.0, 1.0, 0.0);
+            let dir = Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos());
+            Camera3D::looking_at(target + dir * 3.4 * share, target)
+        })
+        .collect();
+    let mut table = String::from(
+        "\nмодель | правок | кирпичей | на правку ср. / макс | деталей в кирпиче | кирпич на ЦП, мкс | правок на тайл | примитивов на шаг сейчас\n",
+    );
+    for name in MODELS {
+        let (_, file) = read(name);
+        let (stats, model, grid, bricks) = brick_stats(&file.shape, voxel).unwrap();
+        // Время кирпича: каждый 1 из N, чтобы взять около 300 кирпичей.
+        let step = (bricks.len() / 300).max(1);
+        let started = std::time::Instant::now();
+        let mut baked = 0usize;
+        let mut sum = 0u64;
+        for b in bricks.iter().step_by(step) {
+            sum += bake_brick(&model, &grid, b)
+                .iter()
+                .map(|&v| u64::from(v))
+                .sum::<u64>();
+            baked += 1;
+        }
+        let us = started.elapsed().as_secs_f64() * 1e6 / baked.max(1) as f64;
+        std::hint::black_box(sum);
+        let boxes = edit_boxes(&file.shape);
+        let tiles: f64 = cameras
+            .iter()
+            .map(|c| tile_lists(&boxes, c, 1920, 1080, 16).0)
+            .sum::<f64>()
+            / cameras.len() as f64;
+        // Примитивов на шаг луча сейчас (с границами частей), если модель собирается
+        // одной программой: лучи 96×54 с каждой точки.
+        let now = match compile_with(&file.shape, true) {
+            Ok(p) => {
+                let (mut prims, mut steps) = (0usize, 0usize);
+                for c in &cameras {
+                    for y in 0..54 {
+                        for x in 0..96 {
+                            let s = [(x as f32 + 0.5) / 48.0 - 1.0, (y as f32 + 0.5) / 27.0 - 1.0];
+                            let (o, d) = c.ray(s, 16.0 / 9.0);
+                            let mut t = 0.0;
+                            for _ in 0..96 {
+                                let ((dist, _), n) = p.distance_counted(o + d * t);
+                                prims += n;
+                                steps += 1;
+                                if dist < 1e-3 || t > 8.0 {
+                                    break;
+                                }
+                                t += dist;
+                            }
+                        }
+                    }
+                }
+                format!("{:.1}", prims as f64 / steps.max(1) as f64)
+            }
+            Err(_) => "не собирается".into(),
+        };
+        table.push_str(&format!(
+            "{name} | {} | {} | {:.1} / {} | {:.1} | {us:.0} | {tiles:.1} | {now}\n",
+            stats.edits, stats.surface, stats.per_edit_mean, stats.per_edit_max, stats.list_mean
+        ));
+    }
+    println!("{table}");
+}
