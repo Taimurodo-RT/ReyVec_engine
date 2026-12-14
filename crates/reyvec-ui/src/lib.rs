@@ -30,6 +30,7 @@
 
 pub mod bake;
 pub mod colors;
+pub mod cost;
 pub mod data;
 pub mod edit;
 pub mod facts;
@@ -51,6 +52,7 @@ use reyvec_text::{GlyphAtlas, TextBlock, TextLibrary};
 use reyvec_vector::{Color, TextId};
 use taffy::prelude::*;
 
+pub use cost::UiCost;
 pub use data::UiData;
 pub use facts::{ElementFact, ScreenFacts};
 pub use lang::Texts;
@@ -730,6 +732,8 @@ pub struct UiScreen {
     script: Option<(String, Pos)>,
     /// События для логики экрана с прошлого [`Self::take_events`].
     events: Vec<ScreenEvent>,
+    /// Время процессора на экран (стабилизация UI, шаг 1): [`Self::take_cost`].
+    cost: cost::CostMeter,
 }
 
 impl UiScreen {
@@ -1598,6 +1602,7 @@ impl UiScreen {
             d.children = pieces.expand(&d.children)?;
         }
         let ui = Self {
+            cost: cost::CostMeter::default(),
             pieces,
             decls: doc.screens,
             styles,
@@ -2856,6 +2861,20 @@ impl UiScreen {
     /// появление блоков (`.enter`). Звать каждый кадр перед [`Self::draw`]. `true` —
     /// что-то ещё движется.
     pub fn advance(&mut self, dt: f32) -> bool {
+        self.cost.next_frame();
+        let started = std::time::Instant::now();
+        let moving = self.advance_inner(dt);
+        self.cost.spent(started);
+        moving
+    }
+
+    /// Время процессора на экран с прошлого вызова (кадры, худший кадр, сборка, стили,
+    /// раскладка): панель F1 и замер забирают его раз в секунду.
+    pub fn take_cost(&mut self) -> UiCost {
+        self.cost.take()
+    }
+
+    fn advance_inner(&mut self, dt: f32) -> bool {
         // Уход быстрее въезда в полтора раза: игрок ждёт новый экран, а не старый.
         if let Some(old) = self.leaving {
             let gone = self
@@ -3726,6 +3745,7 @@ impl UiScreen {
     /// Список рисования под окно `viewport` (пиксели). Раскладка считается заново,
     /// только если размер окна поменялся.
     pub fn draw(&mut self, viewport: [f32; 2]) -> &UiDraw {
+        let started = std::time::Instant::now();
         // Пузырь подсказки дописан в конец прошлого рисунка: рисунок — снова без него.
         if let Some(n) = self.tip_drawn.take() {
             self.draw.quads.truncate(n);
@@ -3744,11 +3764,15 @@ impl UiScreen {
             self.rehit = true;
             // Ошибка сборки (например, `for` по не тому пути) — плашкой, как ошибка
             // пересчёта; экраны остаются прежними.
+            let t = std::time::Instant::now();
             self.built_problem = self.rebuild_keep_theme().err();
+            self.cost.part(cost::Part::Rebuild, t);
         }
         if self.restyle {
             self.restyle = false;
+            let t = std::time::Instant::now();
             self.apply_states();
+            self.cost.part(cost::Part::Restyle, t);
         }
         // После смены темы или языка в экранах могут быть новые картинки.
         if self.images_checked != Some(self.generation)
@@ -3772,7 +3796,9 @@ impl UiScreen {
             if self.rasters.borrow().len() > 64 {
                 self.rasters.borrow_mut().clear();
             }
+            let t = std::time::Instant::now();
             let laid = self.lay_out(viewport);
+            self.cost.part(cost::Part::Layout, t);
             self.fresh = true;
             if laid.follows.is_empty() {
                 self.draw = laid;
@@ -3797,6 +3823,7 @@ impl UiScreen {
         if self.tip_at.is_some() && self.tip_for >= TIP_SECS {
             self.paint_tip();
         }
+        self.cost.spent(started);
         &self.draw
     }
 

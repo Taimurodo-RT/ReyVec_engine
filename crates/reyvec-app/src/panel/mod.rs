@@ -281,6 +281,8 @@ pub(crate) struct PanelInfo<'a> {
     pub particles: Option<reyvec_gpu::ParticleStats>,
     /// Звук (6.7).
     pub audio: Option<reyvec_audio::AudioStats>,
+    /// Время процессора на экраны `.rui` за полсекунды (стабилизация UI, шаг 1).
+    pub ui_cost: Option<reyvec_ui::UiCost>,
     /// Загрузка в фоне (5.4).
     pub loading: reyvec_gpu::LoadStats,
     /// Свет и SDF-объекты: сколько в сцене и сколько на экране (5.5в).
@@ -508,6 +510,15 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
         "Окно {}×{}   {:.0} FPS, {:.2} мс",
         info.extent[0], info.extent[1], info.fps, info.frame_ms
     )));
+    // Экраны видны во всех сценах: строка рядом с FPS, за бюджетом — оранжевая.
+    if let Some(c) = info.ui_cost.filter(|c| c.frames > 0) {
+        let line = mono(c.line());
+        ui.label(if c.worst_ms() > reyvec_ui::cost::BUDGET_MS {
+            line.color(Color32::from_rgb(255, 170, 60))
+        } else {
+            line
+        });
+    }
     // Ошибки видны всегда, даже со свёрнутыми разделами.
     if info.validation && info.validation_errors > 0 {
         ui.label(
@@ -1160,6 +1171,14 @@ mod tests {
             space: Some("Камера 3D: перспектива".into()),
             gamepad: Some("Xbox Controller"),
             follow: true,
+            ui_cost: Some(reyvec_ui::UiCost {
+                frames: 30,
+                total: std::time::Duration::from_micros(4_500),
+                worst: std::time::Duration::from_micros(700),
+                restyles: 2,
+                layouts: 2,
+                ..reyvec_ui::UiCost::default()
+            }),
             audio: Some(reyvec_audio::AudioStats {
                 device: Some("Динамики, 48000 Гц, каналов 2".into()),
                 error: None,
