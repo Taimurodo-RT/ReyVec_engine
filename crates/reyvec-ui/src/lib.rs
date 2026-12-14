@@ -630,6 +630,13 @@ pub struct UiScreen {
     focus: Option<Vec<usize>>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
+    /// Ст.3: пути данных, поменявшиеся с прошлого пересчёта вида, — пересчитываются только
+    /// блоки, которые их читают.
+    restyle_paths: Vec<String>,
+    /// Ст.3: пересчитать вид всех блоков (другой экран).
+    restyle_all: bool,
+    /// Ст.3: окно, язык, ввод и «данных нет» при прошлом пересчёте: другое — всё заново.
+    restyle_env: Option<(f32, f32, String, String, bool)>,
     /// Поменялось число элементов списка у `for` или значение в условии `if` (И.8а):
     /// экраны собираются заново перед следующим рисованием.
     reshape: bool,
@@ -1633,6 +1640,9 @@ impl UiScreen {
             preview_states: Vec::new(),
             focus: None,
             restyle: false,
+            restyle_paths: Vec::new(),
+            restyle_all: false,
+            restyle_env: None,
             reshape: false,
             rehit: false,
             pointer_out: true,
@@ -3280,13 +3290,34 @@ impl UiScreen {
                 el.dynamic |= bit;
             }
         }
+        // Поле, в которое пишут, показывает набираемое поверх данных: считается всегда.
+        if let Some(p) = &typing
+            && let Some(el) = element_at_mut(&mut screen.root, p)
+        {
+            el.memo.forget();
+        }
+        // Ст.3: пересчитываются только блоки, у которых что-то поменялось.
+        let sig = (
+            self.env.width,
+            self.env.height,
+            self.env.lang.clone(),
+            self.env.input.clone(),
+            self.env.data.is_empty(),
+        );
+        let all = std::mem::take(&mut self.restyle_all) || self.restyle_env.as_ref() != Some(&sig);
+        self.restyle_env = Some(sig);
+        let paths = std::mem::take(&mut self.restyle_paths);
+        let mut blocks = 0;
         // Модификаторы проверены при сборке; ошибка бывает только от данных игры.
-        let done = model::restyle(
+        let done = model::restyle_changed(
             &mut screen.root,
             model::Ink::base(screen.base_font, screen.base_color),
             0,
             &self.env,
+            model::Changed { all, paths: &paths },
+            &mut blocks,
         );
+        self.cost.blocks(blocks);
         self.problem = done.err();
         // Наведение для скрипта (Вз.7): ушли с прежнего блока, пришли на новый.
         let now = self.hover.clone().map(|p| (self.current, p));
@@ -3446,6 +3477,9 @@ impl UiScreen {
     /// блоков (`for`, `if`), — собрать экраны заново.
     fn changed(&mut self, path: &str) {
         self.restyle = true;
+        if !self.restyle_paths.iter().any(|p| p == path) {
+            self.restyle_paths.push(path.to_owned());
+        }
         if self
             .screens
             .iter()
@@ -3736,6 +3770,8 @@ impl UiScreen {
         self.drag = None;
         self.carry = None;
         self.restyle = true;
+        // Блоки того экрана пересчитывались давно: данные с тех пор могли поменяться.
+        self.restyle_all = true;
         // Новый экран: кнопки найдутся после раскладки.
         self.draw.targets.clear();
     }
@@ -7758,6 +7794,84 @@ mod tests {
             .map(|b| b.rect[2] - b.rect[0])
             .collect();
         assert!(widths.contains(&50.0), "второй блок вырос: {widths:?}");
+    }
+
+    #[test]
+    fn a_number_restyles_only_the_blocks_that_read_it() {
+        // Ст.3: новое число пересчитывает вид только у блоков, которые его читают; условие
+        // другого блока всё равно срабатывает, когда меняется его путь.
+        let mut ui = UiScreen::parse(
+            "screen S { Column { \
+             Text(\"Монет: \\(game.a)\") \
+             Rect().size(10, 10).background(#000000).when(game.b) { .size(50, 50) } \
+             Rect().size(10, 10).background(#000000) \
+             Text(\"просто текст\") \
+             } }",
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.set_number("game.a", 1.0);
+        ui.set_flag("game.b", false);
+        ui.draw(view);
+        ui.take_cost();
+        ui.set_number("game.a", 7.0);
+        ui.draw(view);
+        assert_eq!(ui.take_cost().restyled_blocks, 1);
+        assert_eq!(ui.text_inside(&[0, 0]).as_deref(), Some("Монет: 7"));
+        ui.set_flag("game.b", true);
+        let draw = ui.draw(view).clone();
+        assert_eq!(ui.take_cost().restyled_blocks, 1);
+        let widths: Vec<f32> = blocks(&draw)
+            .iter()
+            .map(|b| b.rect[2] - b.rect[0])
+            .collect();
+        assert!(widths.contains(&50.0), "блок с условием вырос: {widths:?}");
+        // Ничего не поменялось — никто не пересчитан.
+        ui.set_number("game.a", 7.0);
+        ui.draw(view);
+        assert_eq!(ui.take_cost().restyled_blocks, 0);
+    }
+
+    #[test]
+    fn a_screen_shown_again_sees_data_changed_while_away() {
+        // Ст.3: данные поменялись, пока был открыт другой экран, — вернувшийся экран
+        // показывает новое, а не то, что запомнил.
+        let mut ui =
+            UiScreen::parse("screen A { Text(\"\\(game.a)\") } screen B { Text(\"b\") }").unwrap();
+        let view = [1920.0, 1080.0];
+        ui.set_number("game.a", 1.0);
+        ui.draw(view);
+        assert_eq!(ui.text_inside(&[0]).as_deref(), Some("1"));
+        assert!(ui.show("B"));
+        ui.draw(view);
+        ui.set_number("game.a", 5.0);
+        ui.draw(view);
+        assert!(ui.show("A"));
+        ui.draw(view);
+        assert_eq!(ui.text_inside(&[0]).as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn a_missing_path_stays_reported_until_it_appears() {
+        // Ст.3: блок с ошибкой данных не пересчитывается каждый кадр, но ошибка видна,
+        // пока путь не появится; появился — блок пересчитан, ошибки нет.
+        let mut ui =
+            UiScreen::parse("screen S { Column { Text(\"\\(game.nety)\") Text(\"\\(game.a)\") } }")
+                .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.set_number("game.a", 1.0);
+        ui.draw(view);
+        ui.set_number("game.a", 2.0);
+        ui.draw(view);
+        assert!(
+            ui.problem()
+                .is_some_and(|e| e.to_string().contains("game.nety"))
+        );
+        assert_eq!(ui.text_inside(&[0, 1]).as_deref(), Some("2"));
+        ui.set_number("game.nety", 3.0);
+        ui.draw(view);
+        assert!(ui.problem().is_none());
+        assert_eq!(ui.text_inside(&[0, 0]).as_deref(), Some("3"));
     }
 
     #[test]

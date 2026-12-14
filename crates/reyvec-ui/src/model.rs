@@ -593,6 +593,134 @@ pub struct Element {
     pub motions: Vec<Motion>,
     /// Кадры играющей анимации, посчитанные от нынешнего вида: доля, вид, цвет текста.
     pub frames: Vec<(f32, Look, Color)>,
+    /// С чем блок пересчитан в последний раз (Ст.3): пересчёт пропускает блок, если
+    /// ничего из этого не поменялось.
+    pub memo: StyleMemo,
+}
+
+/// Память пересчёта вида блока (стабилизация UI, Ст.3). Вид блока — чистое следствие
+/// его модификаторов, того, что дал предок (`Ink`), состояний и данных игры, которые он
+/// читает. Если ни одно не поменялось, пересчитывать его незачем.
+#[derive(Clone, Debug, Default)]
+pub struct StyleMemo {
+    /// Предок и состояния при прошлом пересчёте; `None` — ещё не считался.
+    styled: Option<(Ink, u16)>,
+    /// Ошибка данных прошлого пересчёта: пока блок не пересчитан, она та же (путь
+    /// появится — он среди читаемых, и блок пересчитается).
+    failed: Option<UiError>,
+    /// Пути данных игры, которые блок читает (из модификаторов, текста, связи).
+    reads: Option<Vec<String>>,
+}
+
+impl StyleMemo {
+    /// Забыть: блок пересчитается в следующий раз в любом случае.
+    pub fn forget(&mut self) {
+        self.styled = None;
+    }
+}
+
+// Память не часть смысла блока: два одинаковых блока равны, что бы они ни помнили.
+impl PartialEq for StyleMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Что поменялось с прошлого пересчёта вида (Ст.3): `all` — всё (окно, язык, ввод,
+/// другой экран), иначе только данные игры по путям `paths`.
+#[derive(Clone, Copy, Debug)]
+pub struct Changed<'a> {
+    pub all: bool,
+    pub paths: &'a [String],
+}
+
+impl Changed<'_> {
+    /// Пересчитать всё.
+    pub const ALL: Changed<'static> = Changed {
+        all: true,
+        paths: &[],
+    };
+}
+
+/// Пути связаны: один и тот же или один внутри другого (`game.bag` и `game.bag.3.name`).
+fn related(a: &str, b: &str) -> bool {
+    let inside = |long: &str, short: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+    };
+    inside(a, b) || inside(b, a)
+}
+
+/// Пути данных игры в значении.
+fn value_paths(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Name(n) if crate::data::is_path(n) => {
+            if !out.iter().any(|o| o == n) {
+                out.push(n.clone());
+            }
+        }
+        Value::Call(_, args) => {
+            for a in args {
+                value_paths(&a.value, out);
+            }
+        }
+        Value::Op(a, _, b) => {
+            value_paths(a, out);
+            value_paths(b, out);
+        }
+        Value::If(c, a, b) => {
+            value_paths(c, out);
+            value_paths(a, out);
+            value_paths(b, out);
+        }
+        _ => {}
+    }
+}
+
+fn modifier_paths(m: &Modifier, out: &mut Vec<String>) {
+    for a in &m.args {
+        value_paths(&a.value, out);
+    }
+    for i in m.inner.iter().flatten() {
+        modifier_paths(i, out);
+    }
+}
+
+/// Какие пути данных читает пересчёт вида блока: модификаторы (с состояниями и
+/// условиями), аргументы, кадры анимаций, вставки в тексте, связь поля или ползунка.
+fn reads_of(el: &Element) -> Vec<String> {
+    let mut out = Vec::new();
+    for step in &el.script {
+        match step {
+            Step::Mod(m, _) => modifier_paths(m, &mut out),
+            Step::Args(args, _) => {
+                for a in args {
+                    value_paths(&a.value, &mut out);
+                }
+            }
+        }
+    }
+    for m in &el.motions {
+        for (_, mods) in &m.keys {
+            for x in mods {
+                modifier_paths(x, &mut out);
+            }
+        }
+    }
+    if let Kind::Text(spec) = &el.kind {
+        for a in spec.parts.iter().flatten() {
+            value_paths(&a.value, &mut out);
+        }
+    }
+    if let Some(b) = &el.bind {
+        if !out.contains(&b.path) {
+            out.push(b.path.clone());
+        }
+        if let Some(c) = &b.choice {
+            value_paths(c, &mut out);
+        }
+    }
+    out
 }
 
 /// Куда смотрит `.follow` (И.9) и что делать блоку, когда предмет за стеной.
@@ -2766,11 +2894,40 @@ fn states_of(el: &Element, inherited: u16) -> u16 {
 /// Ошибка в одном блоке не останавливает пересчёт остальных (Ст.2): дерево
 /// пересчитывается целиком, возвращается первая ошибка.
 pub fn restyle(el: &mut Element, ink: Ink, inherited: u16, env: &Env) -> Result<(), UiError> {
+    restyle_changed(el, ink, inherited, env, Changed::ALL, &mut 0)
+}
+
+/// Пересчёт вида только там, где он может стать другим (Ст.3): у блока поменялись
+/// состояния или то, что дал предок, он читает поменявшиеся данные или в прошлый раз
+/// споткнулся об ошибку. Остальные блоки остаются, как были; их дети проверяются так же.
+/// `count` растёт на число пересчитанных блоков.
+pub fn restyle_changed(
+    el: &mut Element,
+    ink: Ink,
+    inherited: u16,
+    env: &Env,
+    changed: Changed<'_>,
+    count: &mut u32,
+) -> Result<(), UiError> {
     let states = states_of(el, inherited);
-    let mut first = replay(el, ink, states, env).err();
+    if el.memo.reads.is_none() {
+        el.memo.reads = Some(reads_of(el));
+    }
+    let reads = el.memo.reads.as_deref().unwrap_or_default();
+    let need = changed.all
+        || el.memo.styled != Some((ink, states))
+        || reads
+            .iter()
+            .any(|r| changed.paths.iter().any(|p| related(r, p)));
+    if need {
+        *count += 1;
+        el.memo.failed = replay(el, ink, states, env).err();
+        el.memo.styled = Some((ink, states));
+    }
+    let mut first = el.memo.failed.clone();
     let ink = el.ink();
     for c in &mut el.children {
-        if let Err(e) = restyle(c, ink, states, env) {
+        if let Err(e) = restyle_changed(c, ink, states, env, changed, count) {
             first.get_or_insert(e);
         }
     }
@@ -4115,6 +4272,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),
+        memo: StyleMemo::default(),
     };
     let (from_styles, own) = styled(ctx, &me, &node.modifiers)?;
     if let Some((m, from)) = from_styles
@@ -4326,6 +4484,7 @@ pub fn screen(
         anim: Anim::default(),
         motions: Vec::new(),
         frames: Vec::new(),
+        memo: StyleMemo::default(),
     };
     let (from_styles, own) = styled(&root_ctx, &me, &decl.modifiers)?;
     let vars = own_vars(
