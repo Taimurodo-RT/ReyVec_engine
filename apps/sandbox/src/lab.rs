@@ -22,6 +22,11 @@ pub struct SandboxLab {
 struct IsoclayRun {
     /// Файл, куда дописать отчёт.
     path: String,
+    /// Что было в файле до замера (шапка скрипта): отчёт по ходу замера пишется после
+    /// неё заново.
+    header: String,
+    /// Часы замера: на медленной видеокарте точки ограничены по времени.
+    clock: std::time::Instant,
     /// Кадров сцены «3D» до начала: сцена читает модели и собирает программы.
     wait: u32,
     bench: Option<IsoclayBench>,
@@ -43,7 +48,9 @@ impl SandboxLab {
     pub fn with_isoclay_bench(path: String) -> Self {
         SandboxLab {
             isoclay: Some(IsoclayRun {
+                header: std::fs::read_to_string(&path).unwrap_or_default(),
                 path,
+                clock: std::time::Instant::now(),
                 wait: ISOCLAY_WAIT,
                 bench: None,
                 saved: None,
@@ -101,20 +108,25 @@ impl IsoclayRun {
             bench.hold();
             return;
         }
-        match bench.add(renderer.gpu_timings(), renderer.space_field_bricks()) {
+        let now = self.clock.elapsed().as_secs_f64();
+        let station = bench.station();
+        match bench.add(renderer.gpu_timings(), renderer.space_field_bricks(), now) {
             iso::Step::Continue => {}
-            iso::Step::Set(mode, station, camera) => {
-                apply_mode(renderer, mode, Some(station));
+            iso::Step::Set(mode, next, camera) => {
+                apply_mode(renderer, mode, Some(next));
                 renderer.set_space_camera(camera);
+                // Модель домерена: что успели — в файл, вдруг окно закроют раньше конца.
+                if next != station {
+                    let text = bench.report_so_far();
+                    self.write(&text);
+                }
             }
             iso::Step::Done(report) => {
                 if let Some(saved) = self.saved {
                     apply_mode(renderer, saved, None);
                 }
                 tracing::info!("{report}");
-                if let Err(e) = append(&self.path, &report) {
-                    tracing::error!("Не удалось дописать замер в «{}»: {e}", self.path);
-                }
+                self.write(&report);
                 self.bench = None;
                 self.done = true;
             }
@@ -122,18 +134,30 @@ impl IsoclayRun {
     }
 }
 
-/// Дописать текст в конец файла (папку создать, если её нет).
-fn append(path: &str, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
+impl IsoclayRun {
+    /// Файл замера заново: шапка, как была до замера, и отчёт.
+    fn write(&self, report: &str) {
+        if let Err(e) = write_report(&self.path, &self.header, report) {
+            tracing::error!("Не удалось записать замер в «{}»: {e}", self.path);
+        }
+    }
+}
+
+/// Записать файл замера: `header` и после него `report` (папку создать, если её нет).
+fn write_report(path: &str, header: &str, report: &str) -> std::io::Result<()> {
     let path = std::path::Path::new(path);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    writeln!(file, "{text}")
+    let mut text = header.to_string();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(report);
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    std::fs::write(path, text)
 }
 
 impl reyvec_app::Lab for SandboxLab {
@@ -233,5 +257,19 @@ mod tests {
         assert_eq!(lab.scene_for_key(KeyCode::KeyI), None);
         assert!(!lab.bench_running());
         assert_eq!(lab.bench_text(), None);
+    }
+
+    #[test]
+    fn report_is_rewritten_after_the_header() {
+        let dir = std::env::temp_dir().join(format!("reyvec-iso-{}", std::process::id()));
+        let path = dir.join("dist").join("zamer.txt");
+        let path = path.to_str().unwrap();
+        write_report(path, "Замер IsoClay\nкоммит 1", "часть").unwrap();
+        write_report(path, "Замер IsoClay\nкоммит 1", "всё\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "Замер IsoClay\nкоммит 1\nвсё\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

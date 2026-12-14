@@ -2,6 +2,8 @@
 //! Сам SPIR-V берётся из библиотеки шейдеров (`shaders.rs`).
 
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use ash::vk;
 
@@ -51,6 +53,30 @@ pub(crate) enum StencilUse {
 pub(crate) struct Stencil {
     pub format: vk::Format,
     pub usage: StencilUse,
+}
+
+/// Сборка конвейеров с запуска программы: сколько штук, сколько всего микросекунд и
+/// самая долгая. При сборке видеодрайвер переводит шейдеры в код видеокарты; без его
+/// кэша (первый запуск после обновления шейдеров) это секунды до появления окна.
+static BUILT: AtomicU64 = AtomicU64::new(0);
+static BUILD_MICROS: AtomicU64 = AtomicU64::new(0);
+static SLOWEST_MICROS: AtomicU64 = AtomicU64::new(0);
+
+/// Учесть сборку одного конвейера, начатую в `start`.
+fn note_build(start: Instant) {
+    let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    BUILT.fetch_add(1, Ordering::Relaxed);
+    BUILD_MICROS.fetch_add(micros, Ordering::Relaxed);
+    SLOWEST_MICROS.fetch_max(micros, Ordering::Relaxed);
+}
+
+/// Сборка конвейеров с запуска: штук, всего мс, самая долгая мс.
+pub(crate) fn build_stats() -> (u64, f64, f64) {
+    (
+        BUILT.load(Ordering::Relaxed),
+        BUILD_MICROS.load(Ordering::Relaxed) as f64 / 1000.0,
+        SLOWEST_MICROS.load(Ordering::Relaxed) as f64 / 1000.0,
+    )
 }
 
 /// Собирает графический конвейер: вершинный и пиксельный шейдер, вывод в одну картинку `format`.
@@ -245,8 +271,10 @@ pub(crate) fn graphics_pipeline_targets(
         .push_next(&mut rendering);
 
     // SAFETY: все структуры живут до конца вызова, модули шейдеров валидны.
+    let start = Instant::now();
     let result =
         unsafe { device.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    note_build(start);
     // SAFETY: после создания конвейера модули шейдеров не нужны.
     unsafe {
         device.destroy_shader_module(vert, None);
@@ -276,8 +304,10 @@ pub(crate) fn compute_pipeline(
         .stage(stage)
         .layout(layout);
     // SAFETY: структуры живут до конца вызова, модуль шейдера валиден.
+    let start = Instant::now();
     let result =
         unsafe { device.create_compute_pipelines(vk::PipelineCache::null(), &[info], None) };
+    note_build(start);
     // SAFETY: после создания конвейера модуль не нужен.
     unsafe { device.destroy_shader_module(module, None) };
     match result {
