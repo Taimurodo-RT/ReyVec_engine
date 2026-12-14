@@ -1,0 +1,1 @@
+(name: "grammar", version: 1, level: 2, requires: ["core@1", "fantasy@1"])

@@ -1,6 +1,6 @@
 ﻿# Разговор с жителями диалоговой системы (Рч.1) в окне консоли.
 # Собирает консоль dlg (первый раз около минуты) и запускает её на демо-деревнях.
-# Параметры: -Lang en — английский набор содержимого.
+# Параметры: -Lang en — английский набор содержимого; -Lang ru-test — Слобода, мир для грамматики.
 
 param([string]$Lang = "ru")
 
@@ -11,7 +11,7 @@ Set-Location $Root
 
 $content = Join-Path $Root "engine-content\dialog\$Lang"
 if (-not (Test-Path (Join-Path $content "layers.ron"))) {
-    Write-Host "Нет набора содержимого $content. Есть: ru, en." -ForegroundColor Yellow
+    Write-Host "Нет набора содержимого $content. Есть: ru, en, ru-test." -ForegroundColor Yellow
     exit 1
 }
 
