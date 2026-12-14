@@ -106,6 +106,44 @@ fn spawned_bodies_land_on_a_shelf() {
     }
 }
 
+/// Консоль «создать» (тред «режим бога»): тело образца появляется там, где просили, и
+/// ложится на полку; чужое имя — понятная ошибка, а не тишина.
+#[test]
+fn console_spawns_a_sample_where_asked() {
+    let mut w = small(
+        r##"
+        (name: "пол", solids: [(at: (0.0, -0.88), size: (8.0, 0.2))]),
+        (name: "полка", at: (-1.0, -0.25), body: (size: (0.5, 0.04)),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.04), color: "#fff")],
+            joints: [(kind: Weld, to: World, at: (-0.25, 0.0))]),
+        (name: "песок", at: (0.4, 0.55), body: (size: (0.045, 0.045), density: 3.0),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.045, 0.045), color: "#fff")],
+            spawn: (every: 100.0, life: 30.0, max: 4)),
+    "##,
+    );
+    assert_eq!(
+        w.debug(&crate::DebugCommand::Samples),
+        Ok("образцы: песок".to_owned())
+    );
+    let wrong = crate::DebugCommand::Spawn {
+        name: "камень".into(),
+        at: [0.0, 0.0],
+    };
+    assert!(w.debug(&wrong).unwrap_err().contains("камень"));
+    let ask = crate::DebugCommand::Spawn {
+        name: "песок".into(),
+        at: [-1.0, 0.1],
+    };
+    w.debug(&ask).unwrap();
+    run(&mut w, 0.0, 1.0);
+    let p = place(&mut w, "песок ~1");
+    assert!(
+        (p.at[0] + 1.0).abs() < 0.2 && p.at[1] > -0.25 && p.at[1] < -0.1,
+        "песок не на полке под точкой: {:?}",
+        p.at
+    );
+}
+
 #[test]
 fn joint_to_a_missing_body_is_an_error() {
     let text = r##"(format: "reyvec-scene", version: 1, nodes: [

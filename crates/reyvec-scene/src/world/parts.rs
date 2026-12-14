@@ -215,7 +215,7 @@ impl Solid {
 
 /// Персонаж игрока (6.1): настройки, состояние и место появления; удар (6.5).
 /// Команда консоли разработчика для мира сцены (6.11). Попадает и в запись игры (Дт.2).
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DebugCommand {
     /// Поставить героя в точку сцены.
     Teleport([f64; 2]),
@@ -229,6 +229,11 @@ pub enum DebugCommand {
     Where,
     /// Последние сигналы предметов (9.19).
     Signals,
+    /// Тело образца выброса (предмета с `body` и `spawn`, как `scene.spawn` в скрипте) в
+    /// точку сцены: проверить ловушку или полку, не правя уровень.
+    Spawn { name: String, at: [f64; 2] },
+    /// Какие образцы есть в сцене.
+    Samples,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]

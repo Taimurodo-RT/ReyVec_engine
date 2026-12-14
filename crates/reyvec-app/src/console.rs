@@ -29,7 +29,7 @@ const GREEN: Color32 = Color32::from_rgb(110, 220, 120);
 const BLUE: Color32 = Color32::from_rgb(120, 180, 255);
 
 /// Команда консоли.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Command {
     Help,
     Clear,
@@ -37,6 +37,8 @@ pub(crate) enum Command {
     World(DebugCommand),
     /// Телепорт без координат: туда, где сейчас мышь (точку подставляет консоль).
     TeleportMouse,
+    /// Тело образца туда, где мышь.
+    SpawnMouse(String),
     /// Пауза логики: вкл, выкл или переключить.
     Pause(Option<bool>),
     /// На паузе сделать столько шагов (если паузы нет, она включается).
@@ -65,7 +67,7 @@ pub(crate) enum RecordTo {
 }
 
 /// Что выполнить окну: команда для логики сцены.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Order {
     World(DebugCommand),
     Pause(Option<bool>),
@@ -104,6 +106,10 @@ const HELP: &[(&str, &str)] = &[
         "формы тел, касания, провода и сигналы, как F6 (physics)",
     ),
     ("сигналы", "последние сигналы предметов (signals)"),
+    (
+        "создать [образец] [x y]",
+        "тело образца (предмет с body и spawn) к мыши или в точку; без слов — список (spawn)",
+    ),
     ("события [вкл|выкл]", "события игры в журнал (events)"),
     (
         "запись",
@@ -190,6 +196,15 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "события" | "events" => Ok(Command::Events(toggle(&args)?)),
         "физика" | "physics" => Ok(Command::Physics(toggle(&args)?)),
         "сигналы" | "signals" => none(&args, Command::World(DebugCommand::Signals)),
+        "создать" | "spawn" => match args.as_slice() {
+            [] => Ok(Command::World(DebugCommand::Samples)),
+            [n] => Ok(Command::SpawnMouse((*n).to_owned())),
+            [n, x, y] => Ok(Command::World(DebugCommand::Spawn {
+                name: (*n).to_owned(),
+                at: [number(x)?, number(y)?],
+            })),
+            _ => Err("создать образец — к мыши, или «создать образец x y»".into()),
+        },
         "запись" | "record" => match args.as_slice() {
             [] => Ok(Command::Record(RecordTo::Settings)),
             [a] if matches!(a.to_lowercase().as_str(), "тест" | "test") => {
@@ -432,6 +447,12 @@ impl Console {
                 Some(at) => self.orders.push(Order::World(DebugCommand::Teleport(at))),
                 None => self.print(Kind::Error, "мышь не над окном: телепорт x y"),
             },
+            Command::SpawnMouse(name) => match mouse {
+                Some(at) => self
+                    .orders
+                    .push(Order::World(DebugCommand::Spawn { name, at })),
+                None => self.print(Kind::Error, "мышь не над окном: создать образец x y"),
+            },
             Command::Pause(on) => self.orders.push(Order::Pause(on)),
             Command::Step(n) => self.orders.push(Order::Step(n)),
             Command::Slow(k) => self
@@ -615,6 +636,16 @@ mod tests {
             parse("телепорт 1,5 -0.25"),
             Ok(Command::World(DebugCommand::Teleport([1.5, -0.25])))
         );
+        assert_eq!(parse("создать"), Ok(Command::World(DebugCommand::Samples)));
+        assert_eq!(parse("spawn ящик"), Ok(Command::SpawnMouse("ящик".into())));
+        assert_eq!(
+            parse("создать ящик 1 -0,5"),
+            Ok(Command::World(DebugCommand::Spawn {
+                name: "ящик".into(),
+                at: [1.0, -0.5]
+            }))
+        );
+        assert!(parse("создать ящик 1").is_err());
         assert_eq!(parse("tp"), Ok(Command::TeleportMouse));
         assert_eq!(
             parse("здоровье 3"),

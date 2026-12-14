@@ -553,8 +553,9 @@ fn run(
                     }
                 }
                 Command::Debug(c) => {
+                    let reply = world.debug(&c);
                     recorder.debug(c);
-                    let _ = replies.send(world.debug(&c));
+                    let _ = replies.send(reply);
                     changed = true;
                 }
                 Command::Level(level) => levels.fresh(&level),
