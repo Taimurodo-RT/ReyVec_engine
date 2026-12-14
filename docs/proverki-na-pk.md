@@ -210,6 +210,7 @@ N до сцены «комната-головоломка».
 ## Режим разработчика: тесты из записей и прочее (тред «режим бога»)
 
 - [ ] Дт.7 Тест из записи. `run.bat --replay tests\replays` — в окне консоли «Проигрываю запись …dvor-do-pogreba.rreplay», строка «герой дошёл: выход на «scenes/level-cellar.rscene», жив» и «Все записи проходятся (1)». Свой тест: `run.bat --scene-file scenes\level-yard.rscene`, дойти до двери справа (откроется погреб), ~ → `запись тест` — ответ «запись: … «scenes/level-yard.rscene» до: выход на «scenes/level-cellar.rscene» — …\tests\replays\level-yard-1.rreplay». Снова `run.bat --replay tests\replays` — проходятся обе. Удалить свой файл `tests\replays\level-yard-1.rreplay`, чтобы он не попал в обновление.
+- [ ] Д.15 Сюжет и таблицы на лету. `run.bat --project games\demo`, начать игру и, пока герой ещё не дошёл до лесника, не закрывая игру, открыть в блокноте `games\demo\story\dialogs\lesnik.vstrecha.rdlg`, поменять слова первой реплики и сохранить. Подойти к леснику — он говорит новыми словами, монеты и место героя не сбросились. Таблицы «Данные» перечитываются так же, но в демо их пока ничто не показывает — это проверяет тест `data_tables_and_story_are_read_again_while_playing`.
 
 ## Сеанс 8. IsoClay: замеры моделей (С.0)
 
