@@ -53,6 +53,9 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-story", 1, &["reyvec-data"]),
     ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
     ("reyvec-sdf", 1, &[]),
+    // Документ модели для IsoClay (С.1б): стопка правок, команды, отмена, запись файла.
+    // Только формы; окно редактора — отдельная программа поверх него.
+    ("reyvec-shape-doc", 1, &["reyvec-sdf"]),
     // Сцена «3D»: файл сцены и кадр из форм и земли (Д.7в).
     (
         "reyvec-space",
@@ -129,6 +132,19 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ),
     // 4. Программы. Редактор берёт из `reyvec-app` только `for_editor` (решение 0021).
     ("reyvec-sandbox", 4, &["reyvec-app"]),
+    // IsoClay (С.1в): редактор моделей — окно движка, формы и документ модели; звук —
+    // отклик лепки (С.2ж).
+    (
+        "isoclay",
+        4,
+        &[
+            "reyvec-app",
+            "reyvec-audio",
+            "reyvec-gpu",
+            "reyvec-sdf",
+            "reyvec-shape-doc",
+        ],
+    ),
     (
         "reyvec-editor",
         4,

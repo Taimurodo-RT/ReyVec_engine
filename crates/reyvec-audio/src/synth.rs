@@ -136,6 +136,38 @@ pub fn hit(rate: f32) -> Vec<f32> {
     })
 }
 
+/// Налепили кусок глины (С.2ж): мягкий низкий шлепок — тон, быстро падающий вниз, и
+/// глухой шум без верхов.
+pub fn clay_add(rate: f32) -> Vec<f32> {
+    let mut noise = Noise::new(101);
+    let mut lp = LowPass { y: 0.0 };
+    let mut phase = 0.0f32;
+    render(0.14, rate, |t| {
+        let freq = 260.0 * (-t * 30.0).exp() + 90.0;
+        phase += TAU * freq / rate;
+        let body = phase.sin() * envelope(t, 0.003, 0.035);
+        let squish = lp.step(noise.next(), 900.0, rate) * envelope(t, 0.002, 0.03);
+        0.55 * body + 0.9 * squish
+    })
+}
+
+/// Вырезали (С.2ж): короткий шорох стеки — шум, у которого верхи уходят вниз.
+pub fn clay_cut(rate: f32) -> Vec<f32> {
+    let mut noise = Noise::new(103);
+    let mut lp = LowPass { y: 0.0 };
+    render(0.12, rate, |t| {
+        let cutoff = 4200.0 - 26_000.0 * t;
+        lp.step(noise.next(), cutoff.max(500.0), rate) * envelope(t, 0.012, 0.03) * 0.8
+    })
+}
+
+/// Тихий щелчок (С.2ж): отмена, выбор слоя, ручка взята.
+pub fn clay_tick(rate: f32) -> Vec<f32> {
+    render(0.06, rate, |t| {
+        (TAU * 1800.0 * t).sin() * envelope(t, 0.0005, 0.008) * 0.3
+    })
+}
+
 /// Подобрал: две высокие ноты колокольчиком (ми и си), вторая чуть позже.
 pub fn pickup(rate: f32) -> Vec<f32> {
     render(0.32, rate, |t| {
@@ -299,6 +331,8 @@ pub struct Bank {
     pub hurt: Arc<[f32]>,
     /// Удары по материалам в порядке [`crate::Knock`].
     pub knocks: [Arc<[f32]>; 4],
+    /// Звуки лепки в порядке [`crate::Clay`].
+    pub clay: [Arc<[f32]>; 3],
     pub music: Arc<[f32]>,
 }
 
@@ -323,6 +357,7 @@ impl Bank {
                 knock_stone(r).into(),
                 knock_rubber(r).into(),
             ],
+            clay: [clay_add(r).into(), clay_cut(r).into(), clay_tick(r).into()],
             music: music(r).into(),
         }
     }
@@ -348,6 +383,9 @@ mod tests {
             ("попадание", hit(rate)),
             ("подобрал", pickup(rate)),
             ("ранен", hurt(rate)),
+            ("лепка", clay_add(rate)),
+            ("вырез", clay_cut(rate)),
+            ("щелчок", clay_tick(rate)),
         ];
         for (name, s) in &all {
             let seconds = s.len() as f32 / rate;

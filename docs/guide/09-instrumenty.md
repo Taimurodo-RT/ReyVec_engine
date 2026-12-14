@@ -45,7 +45,7 @@ flowchart LR
 
 > ⚠️ У робота нет настоящей видеокарты. Он ловит **ошибки и изменения картинки**, но **скорость** честно меряется только на твоём ПК.
 
-**🔁 `update.bat` и `run.bat`.** `update.bat` скачивает свежий код, собирает песочницу и редактор и кладёт в `dist`. С `-Branch имя` — берёт ветку PR, чтобы проверить до слияния. `run.bat` запускает песочницу, `editor.bat` — редактор. Если упало — пришли `dist\reyvec.log`.
+**🔁 `update.bat` и `run.bat`.** `update.bat` скачивает свежий код, собирает песочницу и редактор и кладёт в `dist`. С `-Branch имя` — берёт ветку PR, чтобы проверить до слияния. `run.bat` запускает песочницу, `editor.bat` — редактор, `isoclay.bat` — редактор моделей IsoClay (отдельная программа, решение 0027). Если упало — пришли `dist\reyvec.log` (у IsoClay — `dist\isoclay.log`).
 
 ## Технические детали
 
@@ -90,13 +90,14 @@ flowchart LR
 | --- | --- |
 | Windows | `fmt`, `clippy -D warnings`, тесты, `update.ps1` под Windows PowerShell 5.1, обновление поверх правленого файла |
 | Linux, программный Vulkan | Тесты видеокарты с валидацией, перезагрузка шейдеров, эталоны, SVG против `resvg`, окно песочницы 7 с, снимки, окно редактора, растягивание окна (оба пути swapchain) |
+| Editor | Редактор и IsoClay отдельно от движка: `clippy`, тесты, окна с валидацией и снимки в лог (`editor`, `editor-shape`, `isoclay`…) |
 | Лицензии | `cargo-deny` |
 
 Slang и cargo-deny кешируются в Actions по версии.
 
 ### Скрипты
 
-`update.bat` → `scripts/update.ps1` (`-Branch`, `-NoPull`), `run.bat` → `scripts/run.ps1`, `editor.bat` → `scripts/editor.ps1`. Правила: `.ps1` в UTF-8 с BOM, `.bat` и `.ps1` с CRLF, комментарии в `.bat` латиницей.
+`update.bat` → `scripts/update.ps1` (`-Branch`, `-NoPull`), `run.bat` → `scripts/run.ps1`, `editor.bat` → `scripts/editor.ps1`, `isoclay.bat` → `scripts/isoclay.ps1` (запускает `dist\isoclay.exe` из папки репозитория, чтобы «Открыть» видело `scenes\3d\models`). `update.ps1` собирает редактор и IsoClay отдельными шагами: если один не собрался — жёлтое предупреждение, остальное обновлено. Правила: `.ps1` в UTF-8 с BOM, `.bat` и `.ps1` с CRLF, комментарии в `.bat` латиницей.
 
 Консоль: `crates/reyvec-app/src/console.rs`; журнал помнит последние строки, история команд — стрелки вверх и вниз. Многострочный ответ мира (`сигналы`) разбивается на строки журнала.
 
@@ -120,6 +121,7 @@ Slang и cargo-deny кешируются в Actions по версии.
 
 - [0007. Замеры и Tracy](../decisions/0007-profiling.md)
 - [0008. Снимки и эталонные картинки](../decisions/0008-reference-images.md)
+- [0027. IsoClay: редактор моделей](../decisions/0027-isoclay.md)
 - [Установка на Windows](../setup-windows.md)
 
 ## Заметки Романа
