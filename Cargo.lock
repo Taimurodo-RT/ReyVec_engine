@@ -4058,6 +4058,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-cook"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "reyvec-sdf",
+]
+
+[[package]]
 name = "reyvec-data"
 version = "0.1.0"
 dependencies = [
