@@ -1983,6 +1983,7 @@ impl Editor {
                 cost: s.cost.result(),
                 scene: s.scene,
                 root: &s.root,
+                live: s.live.as_deref(),
             }),
             shapes_side: self.shapes_side,
             controls: Some(&self.controls),
