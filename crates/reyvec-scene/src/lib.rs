@@ -443,6 +443,15 @@ pub struct NodeDesc {
     /// подобранные до флажка не возвращаются.
     #[serde(default)]
     pub coin: bool,
+    /// Сердце (Дм.8у): герой касается — здоровье прибавляется на `heal` (не выше
+    /// полного), предмет прячется. С полным здоровьем сердце остаётся лежать. 0 — не
+    /// сердце.
+    #[serde(default)]
+    pub heal: u32,
+    /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
+    /// единиц (0,3–5), нажат прыжок или нет.
+    #[serde(default)]
+    pub spring: Option<f64>,
     /// Дальность (Дм.8ж, параллакс): какую долю движения камеры повторяет предмет с детьми,
     /// по x и y. `(1, 1)` — как все (нет поля — так же), `(0, 0)` — стоит на экране,
     /// `(0.3, 0.9)` — далёкие горы. Только для декораций: твёрдого, героя и врагов у
@@ -485,6 +494,11 @@ pub struct NodeDesc {
     /// («вошёл в комнату — NPC заговорил»).
     #[serde(default)]
     pub talk: Option<String>,
+    /// Подсказка (Дм.8с): текст, который игра показывает, пока управляемый герой в
+    /// прямоугольнике касания предмета (`touch`, без него — по фигурам). Имя действия в
+    /// фигурных скобках (`{прыжок}`, `{удар}`) окно заменяет нынешней клавишей.
+    #[serde(default)]
+    pub hint: Option<String>,
     /// Насос (10.12): переносит воду из точки `from` в точку `to` (сдвиги от места
     /// предмета), `rate` м² в секунду. Без `from` — источник (вода берётся ниоткуда),
     /// без `to` — сток (вода уходит). Провода `Start` и `Stop`.
@@ -1476,6 +1490,8 @@ impl NodeDesc {
             checkpoint: None,
             key: false,
             coin: false,
+            heal: 0,
+            spring: None,
             parallax: None,
             crumble: None,
             exit: None,
@@ -1485,6 +1501,7 @@ impl NodeDesc {
             part: None,
             story: Vec::new(),
             talk: None,
+            hint: None,
             pump: None,
             sensor: None,
         }
@@ -1607,6 +1624,33 @@ impl NodeDesc {
         }
         if self.coin && (self.key || self.door.is_some()) {
             return Err("coin — без key и door у того же предмета".into());
+        }
+        if self.heal > 20 {
+            return Err(format!("heal {} — нужно от 0 до 20", self.heal));
+        }
+        if self.heal > 0 && (self.key || self.coin || self.door.is_some()) {
+            return Err("heal — без key, coin и door у того же предмета".into());
+        }
+        if let Some(h) = self.spring {
+            if !(h.is_finite() && (0.3..=5.0).contains(&h)) {
+                return Err(format!("spring {h} — нужно от 0,3 до 5"));
+            }
+            let solid = !self.solids.is_empty()
+                || self
+                    .shapes
+                    .iter()
+                    .any(|s| s.solid_flags() != (false, false));
+            if !solid {
+                return Err("spring: у батута нет твёрдого (solids)".into());
+            }
+        }
+        if let Some(h) = &self.hint
+            && (h.trim().is_empty() || h.chars().count() > 200)
+        {
+            return Err(format!(
+                "hint: {} букв — нужно от 1 до 200",
+                h.chars().count()
+            ));
         }
         if let Some((x, y)) = self.parallax {
             if !(x.is_finite()

@@ -439,6 +439,25 @@ impl Controls {
             .unwrap_or(&[])
     }
 
+    /// Текст подсказки (Дм.8с) с клавишами: `{прыжок}`, `{удар}` и другие имена
+    /// действий из файла управления заменяются первой назначенной кнопкой («Space»,
+    /// «Левая кнопка мыши»); у действия без кнопок — его название.
+    pub(crate) fn with_keys(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for a in Action::ALL {
+            let mark = format!("{{{}}}", a.key());
+            if out.contains(&mark) {
+                let name = self
+                    .inputs(a)
+                    .iter()
+                    .find_map(|i| i.label())
+                    .unwrap_or(a.label());
+                out = out.replace(&mark, name);
+            }
+        }
+        out
+    }
+
     /// Клавиши действия (без мыши).
     #[cfg(test)]
     pub(crate) fn keys(&self, a: Action) -> Vec<KeyCode> {
@@ -814,6 +833,18 @@ mod tests {
         assert_eq!(c.action(KeyCode::KeyA), Some(Action::Attack));
         assert_eq!(c.action(KeyCode::KeyQ), None);
         assert!(c.unbound().is_empty());
+    }
+
+    #[test]
+    fn hints_name_the_current_keys() {
+        let mut c = Controls::default();
+        assert_eq!(
+            c.with_keys("{прыжок} дважды — двойной прыжок, {удар} — удар"),
+            "Пробел дважды — двойной прыжок, Левый Ctrl — удар"
+        );
+        assert!(c.bind(Action::Jump, Input::Key(KeyCode::KeyK), true));
+        assert_eq!(c.with_keys("{прыжок}"), "K");
+        assert_eq!(c.with_keys("{нет такого}"), "{нет такого}");
     }
 
     #[test]

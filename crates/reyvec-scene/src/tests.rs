@@ -3598,17 +3598,58 @@ fn demo_levels_can_be_walked_through() {
         let from = map
             .ledge_under(feet(hero, agent.half[1]), 0.05, hw)
             .unwrap_or_else(|| panic!("{name}: герой не на полке"));
-        // Куда можно дойти, не наступая на колючки.
+        // Куда можно дойти, не наступая на колючки. Батут (Дм.8ц) — ещё один путь: с
+        // него достаются полки до его высоты (с запасом 0,9) на прыжок вбок.
+        let springs: Vec<(usize, f64)> = file
+            .nodes
+            .iter()
+            .filter_map(|n| {
+                let h = n.spring?;
+                let top = n
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match s {
+                        ShapeDesc::Rect { at, size, .. } => Some(n.at.1 + at.1 + size.1 * 0.5),
+                        _ => None,
+                    })
+                    .fold(f64::MIN, f64::max);
+                map.ledge_under([n.at.0, top + 0.01], 0.05, hw)
+                    .map(|i| (i, top + h * 0.9))
+            })
+            .collect();
         let mut open = vec![false; map.ledges.len()];
         let mut todo = vec![from];
         open[from] = true;
-        while let Some(i) = todo.pop() {
-            for l in &map.links[i] {
-                let j = l.to();
-                if !open[j] && !bad(&map.ledges[j]) {
-                    open[j] = true;
-                    todo.push(j);
+        loop {
+            while let Some(i) = todo.pop() {
+                for l in &map.links[i] {
+                    let j = l.to();
+                    if !open[j] && !bad(&map.ledges[j]) {
+                        open[j] = true;
+                        todo.push(j);
+                    }
                 }
+            }
+            let side = agent.reach(0.0).unwrap();
+            for &(i, up) in &springs {
+                if !open[i] {
+                    continue;
+                }
+                let s = &map.ledges[i];
+                for (j, l) in map.ledges.iter().enumerate() {
+                    if !open[j]
+                        && !bad(l)
+                        && l.y <= up
+                        && l.x1 >= s.x0 - side
+                        && l.x0 <= s.x1 + side
+                    {
+                        open[j] = true;
+                        todo.push(j);
+                    }
+                }
+            }
+            if todo.is_empty() {
+                break;
             }
         }
         // `side` — насколько вбок от полки (монета над ямой берётся в прыжке).
@@ -4154,4 +4195,166 @@ fn demo_secret_shelf_needs_a_double_jump() {
     };
     assert_eq!(run(false), 0, "тайник взят одним прыжком");
     assert!(run(true) >= 2, "двойным прыжком тайник не взять");
+}
+
+/// Дм.8с: подсказка таблички видна, пока герой в её касании.
+#[test]
+fn hint_shows_while_the_hero_stands_at_the_sign() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "табличка", at: (0.1, -0.6), touch: (0.6, 0.6), hint: "{прыжок} — прыжок",
+        shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.15), color: "#8a6a40")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let t = steps(&mut w, 0, 5);
+    assert_eq!(w.snapshot().hint.as_deref(), Some("{прыжок} — прыжок"));
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([2.0, -0.7]);
+    steps(&mut w, t, 5);
+    assert_eq!(w.snapshot().hint, None, "отошёл — подсказки нет");
+    // Пустая подсказка — ошибка файла.
+    let bad = text.replace("\"{прыжок} — прыжок\"", "\" \"");
+    assert!(SceneFile::parse(&bad).is_err());
+}
+
+/// Дм.8у: сердце лечит раненого героя и прячется; с полным здоровьем — лежит дальше.
+#[test]
+fn heart_heals_only_a_hurt_hero() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2), hp: 5),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "сердце", at: (0.0, -0.7), heal: 2,
+        shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#e0473f")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let t = steps(&mut w, 0, 5);
+    let heart = w.find("сердце").unwrap();
+    assert!(
+        w.world_mut().get::<crate::world::Hidden>(heart).is_none(),
+        "здоровый герой взял сердце"
+    );
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .health
+        .hp = 2;
+    steps(&mut w, t, 3);
+    assert!(w.world_mut().get::<crate::world::Hidden>(heart).is_some());
+    assert_eq!(w.snapshot().player.unwrap().hp, 4);
+    // Монетой сердце не считается.
+    assert_eq!(w.snapshot().coins, [0, 0]);
+    let bad = text.replace("heal: 2,", "heal: 2, coin: true,");
+    assert!(SceneFile::parse(&bad).is_err());
+}
+
+/// Дм.8ц: батут подбрасывает вставшего на него героя на свою высоту, без кнопки.
+#[test]
+fn spring_throws_the_hero_up() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.4), player: (size: (0.1, 0.2), hp: 3, jump: 0.6, jump_time: 0.36),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "батут", at: (0.0, -0.75), spring: 1.5,
+        shapes: [Rect(at: (0.0, 0.0), size: (0.4, 0.1), color: "#c05030", solid: true)]),
+]"##,
+    );
+    let mut w = world(&text);
+    let mut top = f32::MIN;
+    let mut t = 0;
+    for _ in 0..120 {
+        t = steps(&mut w, t, 1);
+        top = top.max(w.snapshot().player.unwrap().at[1]);
+    }
+    // Верх батута -0.7, середина героя на нём -0.6: взлёт на 1,5 → около 0,9.
+    assert!((top - 0.9).abs() < 0.08, "взлетел до {top}");
+    let bad = text.replace("color: \"#c05030\", solid: true", "color: \"#c05030\"");
+    assert!(SceneFile::parse(&bad).is_err(), "батут без твёрдого");
+}
+
+/// Дм.8ц: батут Чащи забрасывает героя на высокую ветку — монеты над ней взяты.
+#[test]
+fn demo_spring_reaches_the_high_branch() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("les-2.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let pad = file.nodes.iter().find(|n| n.spring.is_some()).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+        let e = w.find(&n.name).unwrap();
+        w.world_mut().despawn(e);
+    }
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([pad.at.0, pad.at.1 + 0.4]);
+    let coins_before = {
+        steps(&mut w, 0, 1);
+        w.snapshot().coins[0]
+    };
+    // Взлёт без кнопок; в полёте вверх — вправо, на ветку.
+    let mut t = steps(&mut w, 1, 22);
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    t = steps(&mut w, t, 40);
+    w.set_input(InputFrame::new(&[], &[]));
+    steps(&mut w, t, 60);
+    let snap = w.snapshot();
+    assert!(
+        snap.coins[0] >= coins_before + 2,
+        "монеты на ветке не взяты: {:?}, герой у {:?}",
+        snap.coins,
+        snap.player.unwrap().at
+    );
+}
+
+/// Дм.8ч: пресс перед дверью в кузню бьёт стоящего под ним, а рядом — нет.
+#[test]
+fn demo_press_hurts_only_under_it() {
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let press = file.nodes.iter().find(|n| n.name == "пресс 1").unwrap();
+    let hp_after = |x: f64| {
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+            let e = w.find(&n.name).unwrap();
+            w.world_mut().despawn(e);
+        }
+        let hero = w.find("герой").unwrap();
+        let mut t = 0;
+        for _ in 0..180 {
+            w.world_mut()
+                .get_mut::<crate::world::Player>(hero)
+                .unwrap()
+                .body = reyvec_game::Body::new([x, -0.64]);
+            t = steps(&mut w, t, 1);
+        }
+        let p = w.snapshot().player.unwrap();
+        (p.hp, p.max_hp)
+    };
+    let (hp, max) = hp_after(press.at.0);
+    assert!(hp < max, "пресс не ударил стоящего под ним");
+    let (hp, max) = hp_after(press.at.0 - 0.4);
+    assert_eq!(hp, max, "пресс ударил стоящего рядом");
 }

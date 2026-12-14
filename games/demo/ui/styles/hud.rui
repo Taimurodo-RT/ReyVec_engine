@@ -54,6 +54,19 @@ style Bar.health {
     .fill(var(health))
 }
 
+// «Все монеты!» на экране «Уровень пройден» (Дм.8х).
+style all_coins {
+    .font(22)
+    .weight(bold)
+    .color(var(coin))
+}
+
+// Подсказка таблички (Дм.8с).
+style hint_text {
+    .font(22)
+    .color(#FFFFFF)
+}
+
 // Хозяин уровня (Дм.8): имя и большая полоска сверху.
 style boss_name {
     .font(20)

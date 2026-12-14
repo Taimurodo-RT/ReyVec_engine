@@ -294,6 +294,11 @@ impl Spawner<'_> {
         }
         let (center, half) = super::props::touch_box(n);
         self.world.entity_mut(me).insert(TouchArea(center, half));
+        if let Some(text) = &n.hint {
+            self.world
+                .entity_mut(me)
+                .insert(super::signals::Hint(text.clone()));
+        }
         if let Some(dialog) = &n.talk {
             self.world
                 .entity_mut(me)
@@ -331,12 +336,26 @@ impl Spawner<'_> {
                 e.insert(super::details::Lock { center, half });
             }
         }
-        if n.key || n.coin {
+        if n.key || n.coin || n.heal > 0 {
             let (center, half) = super::props::touch_box(n);
-            let coin = n.coin;
-            self.world
-                .entity_mut(me)
-                .insert((super::details::KeyItem { center, half, coin }, Dynamic));
+            let (coin, heal) = (n.coin, n.heal);
+            self.world.entity_mut(me).insert((
+                super::details::KeyItem {
+                    center,
+                    half,
+                    coin,
+                    heal,
+                },
+                Dynamic,
+            ));
+        }
+        if let Some(height) = n.spring {
+            let (center, half) = super::props::touch_box(n);
+            self.world.entity_mut(me).insert(super::details::Spring {
+                center,
+                half,
+                height,
+            });
         }
         if let Some(c) = n.crumble {
             self.world

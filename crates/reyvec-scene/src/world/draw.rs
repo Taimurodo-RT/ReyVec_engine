@@ -39,6 +39,21 @@ type Talkers<'w, 's> = Query<
 /// Монеты уровня (Дм.8): взятая монета спрятана (метка `Hidden`).
 type Coins<'w, 's> = Query<'w, 's, (&'static super::details::KeyItem, Has<Hidden>)>;
 
+/// Цели и враги с именами (И.9; имя — для полоски хозяина уровня, Дм.8).
+type Targets<'w, 's> = Query<'w, 's, (&'static Target, Option<&'static Name>)>;
+
+/// Подсказки, которые видно (Дм.8с): текст и где касание.
+type Hints<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static super::signals::Hint,
+        &'static TouchArea,
+        &'static GlobalPlacement,
+    ),
+    Without<Hidden>,
+>;
+
 type Pictures<'w, 's> = Query<'w, 's, (&'static SvgPicture, &'static GlobalPlacement)>;
 type Sprites<'w, 's> = Query<'w, 's, (&'static super::HeroSprite, &'static GlobalPlacement)>;
 /// События, звуки, переход, музыка, картинки и снаряды мира.
@@ -61,7 +76,7 @@ pub(super) fn collect(
     settings: Res<Settings>,
     time: Res<SceneTime>,
     players: Query<&Player>,
-    (targets, talkers, coins): (Query<(&Target, Option<&Name>)>, Talkers, Coins),
+    (targets, talkers, coins, hints): (Targets, Talkers, Coins, Hints),
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
@@ -245,6 +260,14 @@ pub(super) fn collect(
                 }
             })
             .collect(),
+        hint: players.iter().max_by_key(|p| p.controlled).and_then(|p| {
+            let body = p.body.bounds(&p.tuning);
+            hints.iter().find_map(|(h, area, g)| {
+                super::props::area_in(g, area.0, area.1)
+                    .overlaps(&body)
+                    .then(|| h.0.clone())
+            })
+        }),
         coins: coins
             .iter()
             .filter(|(k, _)| k.coin)
