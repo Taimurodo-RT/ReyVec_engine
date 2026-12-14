@@ -17,7 +17,7 @@ use reyvec_sdf::brick3d::{Brick, BrickRef};
 pub use reyvec_sdf::material_file::{Color3, MaterialEntry};
 use reyvec_sdf::mesh3d::{MAX_TRIANGLES, Mesh3};
 use reyvec_sdf::shape3d::{
-    Bob, Circle, Lamp3, MAX_MATERIALS, Material3, Shape3, compile, motion_offset, rotation,
+    Bob, Circle, Lamp3, MAX_MATERIALS, Material3, Shape3, compile_parts, motion_offset, rotation,
 };
 
 /// Встроенный пример: тот же текст, что `scenes/3d/space.rspace` в папке проекта.
@@ -1118,7 +1118,10 @@ impl SpaceScene {
                 ));
             };
             object_materials.push(index as u32);
-            compile(&o.shape).map_err(|e| format!("{label}: {e}"))?;
+            // Проверка — так, как форму соберёт кадр: тяжёлая модель из жёстко сложенных
+            // деталей (нагрузочные модели IsoClay, С.0) целиком больше предела слов, но
+            // рисуется деталями-предметами.
+            compile_parts(&o.shape).map_err(|e| format!("{label}: {e}"))?;
             if let Some(b) = o.body {
                 if !(b.density.is_finite() && (1.0..=50_000.0).contains(&b.density)) {
                     return Err(format!(
@@ -1949,6 +1952,7 @@ fn collect_bricks(shape: &Shape3, out: &mut Vec<BrickRef>) {
         | Shape3::Animate { shape, .. }
         | Shape3::Mirror { shape, .. }
         | Shape3::Repeat { shape, .. } => collect_bricks(shape, out),
+        Shape3::Stack { edits } => edits.iter().for_each(|e| collect_bricks(&e.shape, out)),
         _ => {}
     }
 }
@@ -1977,7 +1981,7 @@ mod tests {
         assert_ne!(a.lamps[0].at, b.lamps[0].at, "тёплая лампа летает по кругу");
         assert_eq!(a.lamps[1].at, b.lamps[1].at, "холодная висит");
         for s in &b.shapes {
-            assert!(compile(s).is_ok());
+            assert!(reyvec_sdf::shape3d::compile(s).is_ok());
         }
     }
 
@@ -2486,7 +2490,7 @@ mod tests {
         // Стеллаж делится на 59 деталей-предметов: наименьшее из деталей — то же
         // расстояние и тот же материал, что у целой формы; каждая деталь внутри своих шара
         // и коробки (по ним сетка отсева решает, где деталь не нужна).
-        use reyvec_sdf::shape3d::{compile_parts, compile_with};
+        use reyvec_sdf::shape3d::compile_with;
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/warehouse.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();

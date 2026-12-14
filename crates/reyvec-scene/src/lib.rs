@@ -443,6 +443,13 @@ pub struct NodeDesc {
     /// подобранные до флажка не возвращаются.
     #[serde(default)]
     pub coin: bool,
+    /// Дальность (Дм.8ж, параллакс): какую долю движения камеры повторяет предмет с детьми,
+    /// по x и y. `(1, 1)` — как все (нет поля — так же), `(0, 0)` — стоит на экране,
+    /// `(0.3, 0.9)` — далёкие горы. Только для декораций: твёрдого, героя и врагов у
+    /// такого предмета быть не может — касания считаются по месту в мире, а нарисован он
+    /// в другом месте.
+    #[serde(default)]
+    pub parallax: Option<P>,
     /// Падающая платформа (Дм.4): герой встал на её твёрдое — через `after` секунд она
     /// дрожит и падает, через `back` секунд после падения появляется снова на месте.
     #[serde(default)]
@@ -1465,6 +1472,7 @@ impl NodeDesc {
             checkpoint: None,
             key: false,
             coin: false,
+            parallax: None,
             crumble: None,
             exit: None,
             sound: None,
@@ -1595,6 +1603,33 @@ impl NodeDesc {
         }
         if self.coin && (self.key || self.door.is_some()) {
             return Err("coin — без key и door у того же предмета".into());
+        }
+        if let Some((x, y)) = self.parallax {
+            if !(x.is_finite()
+                && y.is_finite()
+                && (0.0..=2.0).contains(&x)
+                && (0.0..=2.0).contains(&y))
+            {
+                return Err(format!(
+                    "parallax ({x}, {y}) — нужно от 0 до 2 по каждой оси"
+                ));
+            }
+            let busy = !self.solids.is_empty()
+                || self.shapes.iter().any(|s| {
+                    let (solid, oneway) = s.solid_flags();
+                    solid || oneway
+                })
+                || self.player.is_some()
+                || self.dummy.is_some()
+                || self.body.is_some()
+                || self.touch.is_some()
+                || self.zone.is_some();
+            if busy {
+                return Err(
+                    "parallax — только у декораций: без твёрдого, героя, врагов, тел, касаний и зон"
+                        .into(),
+                );
+            }
         }
         if let Some(t) = self.timer
             && !(t.every.is_finite() && (0.05..=3600.0).contains(&t.every))

@@ -35,6 +35,9 @@ mod ui_video;
 
 pub use app::{AppConfig, AppError, RunSummary, run, run_with};
 pub use frame_pace::PaceSummary;
+/// Для замера стенда IsoClay в песочнице (С.0): камера сцены «3D» и переключатели
+/// границ частей и деталей-предметов, как флажки на панели.
+pub use glam::Vec3;
 pub use logging::{LogGuard, init_logging, init_logging_to};
 pub use reyvec_gpu::{
     AdapterInfo, CLEAR_COLOR, DemoScene, FillMode, FrameImage, GpuOptions, HeadlessImage,
@@ -45,6 +48,8 @@ pub use reyvec_gpu::{
 pub use reyvec_gpu::{
     GpuFrameTimings, GpuTimingAverage, PassTiming, RenderSettings, WindowRenderer,
 };
+pub use reyvec_sdf::Camera3D;
+pub use reyvec_sdf::shape3d::{PART_BOUNDS, SPLIT_PARTS};
 /// Клавиши (для [`Lab::scene_for_key`]).
 pub use winit::keyboard::KeyCode;
 

@@ -330,6 +330,7 @@ fn child_mut(node: &mut Shape3, i: usize) -> Option<&mut Shape3> {
         {
             Some(shape)
         }
+        Shape3::Stack { edits } => edits.get_mut(i).map(|e| &mut e.shape),
         _ => None,
     }
 }

@@ -514,6 +514,7 @@ mod tests {
                 SceneItem::EndMask => "]",
                 SceneItem::BeginDynamic => "D{",
                 SceneItem::EndDynamic => "}",
+                SceneItem::Parallax(_) => "P",
             })
             .collect()
     }
