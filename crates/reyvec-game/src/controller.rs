@@ -194,6 +194,9 @@ pub struct Body {
     drop_left: f64,
     /// Сколько прыжков в воздухе ещё осталось (Дм.1б).
     air_left: u32,
+    /// Подброшен (Дм.8ц, батут): пока летит вверх, тяжесть как с зажатым прыжком —
+    /// высота подброса не зависит от кнопки.
+    launched: bool,
 }
 
 /// Что случилось за шаг (для звука, частиц и анимации в следующих задачах).
@@ -299,7 +302,18 @@ impl Body {
             wall_lock: 0.0,
             drop_left: 0.0,
             air_left: 0,
+            launched: false,
         }
+    }
+
+    /// Подбросить вверх (Дм.8ц, батут) так, чтобы взлететь на `height` над нынешним
+    /// местом при обычной тяжести, нажат прыжок или нет.
+    pub fn launch(&mut self, tuning: &Tuning, height: f64) {
+        self.vel[1] = (2.0 * tuning.gravity() * height.max(0.0)).sqrt();
+        self.on_ground = false;
+        self.coyote_left = 0.0;
+        self.buffer_left = 0.0;
+        self.launched = true;
     }
 
     /// Прямоугольник столкновений сейчас.
@@ -512,7 +526,10 @@ impl Body {
 
         if !self.dashing {
             // Тяжесть: вверх с зажатой кнопкой слабее, при падении сильнее.
-            let rising = self.vel[1] > 0.0 && intent.jump_held;
+            if self.vel[1] <= 0.0 {
+                self.launched = false;
+            }
+            let rising = self.vel[1] > 0.0 && (intent.jump_held || self.launched);
             let g = tuning.gravity() * if rising { 1.0 } else { tuning.fall };
             self.vel[1] = (self.vel[1] - g * dt).max(-tuning.max_fall);
             // Прижатый к стене скользит по ней медленно.
@@ -1139,6 +1156,29 @@ mod tests {
         run(&mut b, t, &floor(), 60, Intent::default());
         assert!(b.on_ground);
         b
+    }
+
+    /// Дм.8ц: подброс на заданную высоту, нажат прыжок или нет; потом обычное падение.
+    #[test]
+    fn launch_reaches_its_height_without_the_jump_button() {
+        let t = Tuning {
+            fall: 2.0,
+            ..Tuning::default()
+        };
+        let mut b = standing(&t);
+        let start = b.pos[1];
+        b.launch(&t, 1.2);
+        let mut top = start;
+        for _ in 0..240 {
+            b.step(&t, Intent::default(), &Space::of(&floor()), DT);
+            top = top.max(b.pos[1]);
+        }
+        assert!(
+            (top - start - 1.2).abs() < 0.05,
+            "взлетел на {}",
+            top - start
+        );
+        assert!(b.on_ground, "не приземлился");
     }
 
     #[test]

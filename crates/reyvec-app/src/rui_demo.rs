@@ -225,6 +225,40 @@ pub(crate) struct LevelData {
     pub finished: bool,
     /// Хозяин уровня рядом с экраном и цел (Дм.8, `game.boss.*`): большая полоска.
     pub boss: Option<BossData>,
+    /// Сколько секунд шёл мир на уровне (Дм.8т): `game.level.time` и «1:05» в
+    /// `game.level.time_text`.
+    pub time: f64,
+    /// Итог игры с этим уровнем (Дм.8х, `game.total.*`): для титров.
+    pub total: GameTotal,
+    /// Подсказка таблички, у которой стоит герой (Дм.8с, `game.hint.*`), с клавишами.
+    pub hint: Option<String>,
+}
+
+/// Итог игры (Дм.8х): монеты [взято, всего] и время пройденных уровней. В сохранение
+/// не пишется: после «Продолжить» итог считается с уровня, с которого продолжили.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct GameTotal {
+    pub coins: [u32; 2],
+    pub time: f64,
+}
+
+impl GameTotal {
+    /// Итог вместе с уровнем: его монеты [взято, всего] и время.
+    pub(crate) fn with_level(self, coins: [u32; 2], time: f64) -> Self {
+        Self {
+            coins: [self.coins[0] + coins[0], self.coins[1] + coins[1]],
+            time: self.time + time,
+        }
+    }
+}
+
+/// Сколько секунд в начале уровня стоит `game.level.intro` (Дм.8ф).
+const LEVEL_INTRO: f64 = 2.5;
+
+/// Время для экрана (Дм.8т): «1:05» — минуты и секунды, дробь отброшена.
+fn minutes(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// Хозяин уровня для экранов (Дм.8): имя предмета и здоровье.
@@ -2024,6 +2058,16 @@ impl RuiDemo {
             s.set_flag("game.level.done", self.level.done);
             s.set_flag("game.finished", self.level.finished);
             let boss = self.level.boss.clone().unwrap_or_default();
+            s.set_number("game.level.time", self.level.time);
+            let total = self.level.total;
+            s.set_number("game.total.coins", f64::from(total.coins[0]));
+            s.set_number("game.total.coins_total", f64::from(total.coins[1]));
+            s.set_text("game.total.time_text", &minutes(total.time));
+            // Первые секунды уровня (Дм.8ф): экран может показать его название.
+            s.set_flag("game.level.intro", self.level.time < LEVEL_INTRO);
+            s.set_text("game.level.time_text", &minutes(self.level.time));
+            s.set_flag("game.hint.shown", self.level.hint.is_some());
+            s.set_text("game.hint.text", self.level.hint.as_deref().unwrap_or(""));
             s.set_flag("game.boss.shown", self.level.boss.is_some());
             s.set_text("game.boss.name", &boss.name);
             s.set_number("game.boss.hp", f64::from(boss.hp));
@@ -2487,6 +2531,24 @@ fn web_address(url: &str) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    /// Итог игры (Дм.8х): уровни складываются.
+    #[test]
+    fn game_total_adds_levels() {
+        let t = super::GameTotal::default()
+            .with_level([3, 7], 60.0)
+            .with_level([5, 5], 30.5);
+        assert_eq!(t.coins, [8, 12]);
+        assert_eq!(super::minutes(t.time), "1:30");
+    }
+
+    /// Время уровня (Дм.8т): минуты и секунды с нулём.
+    #[test]
+    fn level_time_reads_as_minutes() {
+        assert_eq!(super::minutes(0.0), "0:00");
+        assert_eq!(super::minutes(65.9), "1:05");
+        assert_eq!(super::minutes(600.0), "10:00");
+    }
+
     /// Ссылки на сайт (ТК.8): только http(s) без пробелов и кавычек.
     #[test]
     fn only_web_addresses_are_opened() {
@@ -3348,6 +3410,9 @@ mod tests {
             done: true,
             finished: false,
             boss: None,
+            hint: None,
+            time: 65.4,
+            total: GameTotal::default(),
         });
         assert_eq!(press(&mut demo, hero, "next"), vec![Request::NextLevel]);
         // С клавиатуры, как в hud_event: Enter без выбранной кнопки жмёт первую.

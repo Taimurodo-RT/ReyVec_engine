@@ -17,7 +17,11 @@
 //   game.hero.dead     — герой повержен (Дм.5)
 //   game.level.name, game.level.coins, game.level.done — уровень (Дм.5);
 //   game.level.coins_total — сколько монет на уровне всего (Дм.8)
+//   game.level.time_text — время уровня «1:05» (Дм.8т; game.level.time — секунды)
 //   game.boss.shown, .name, .hp, .hp_max — хозяин уровня рядом и цел (Дм.8)
+//   game.total.coins, .coins_total, .time_text — итог игры для титров (Дм.8х)
+//   game.level.intro   — первые 2,5 с уровня: показать его название (Дм.8ф)
+//   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -74,6 +78,17 @@ layer Hud {
         .offset(0, -8)
     }
 
+    // Подсказка таблички (Дм.8с): внизу посередине, пока герой стоит у таблички.
+    // Клавиши в тексте игра уже подставила из настроек управления.
+    if game.hint.shown {
+        Column(align: center) {
+            Text("\(game.hint.text)").class(hint_text)
+        }
+        .class(hud)
+        .anchor(bottom, margin: 70)
+        .enter(fade, 0.2)
+    }
+
     // Хозяин уровня (Дм.8): большая полоска сверху посередине, пока он цел и рядом с
     // экраном. На половине здоровья полоска краснеет — хозяин злее.
     if game.boss.shown {
@@ -86,6 +101,16 @@ layer Hud {
         .anchor(top, margin: 20)
         .enter(fade, 0.3)
     }
+
+    // Название уровня в первые секунды (Дм.8ф): game.level.intro стоит 2,5 с с начала
+    // уровня, надпись плавно появляется и так же уходит.
+    Column(align: center) {
+        Text("\(game.level.name)").class(end_title)
+    }
+    .anchor(top, margin: 110)
+    .opacity(0)
+    .transition(opacity, 0.5)
+    .when(game.level.intro) { .opacity(1) }
 
     // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
     // прямоугольник во весь экран плавно проявляется, потом так же уходит.
@@ -103,6 +128,16 @@ layer Hud {
             Row(spacing: 10, align: center) {
                 Icon("ph:coin").class(coin_icon).weight(fill)
                 Text("\(game.level.coins) из \(game.level.coins_total)").class(counter)
+            }
+            Row(spacing: 10, align: center) {
+                Icon("ph:clock").class(coin_icon).weight(fill)
+                Text("\(game.level.time_text)").class(counter)
+            }
+            // Все монеты уровня собраны (Дм.8х).
+            if game.level.coins_total > 0 {
+                if game.level.coins >= game.level.coins_total {
+                    Text("Все монеты!").class(all_coins)
+                }
             }
             Button("Дальше") { next_level() }.id(next)
         }
@@ -141,6 +176,15 @@ layer Hud {
         Column(align: center) {
             Text("Лес и мастерская").class(credits_title)
             Text("Демо-платформер на движке ReyVec").class(credits_line)
+            Rect().height(20)
+            // Итог игры (Дм.8х): монеты за все уровни и время.
+            Row(spacing: 10, align: center) {
+                Icon("ph:coin").class(coin_icon).weight(fill)
+                Text("\(game.total.coins) из \(game.total.coins_total)").class(counter)
+                Rect().width(16)
+                Icon("ph:clock").class(coin_icon).weight(fill)
+                Text("\(game.total.time_text)").class(counter)
+            }
             Rect().height(28)
             Text("Идея и руководство").class(credits_role)
             Text("Роман").class(credits_name)

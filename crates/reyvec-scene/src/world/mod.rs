@@ -280,6 +280,8 @@ impl SceneWorld {
             checkpoint: None,
             key: false,
             coin: false,
+            heal: 0,
+            spring: None,
             parallax: None,
             crumble: None,
             exit: None,
@@ -289,6 +291,7 @@ impl SceneWorld {
             part: None,
             story: Vec::new(),
             talk: None,
+            hint: None,
             pump: None,
             sensor: None,
         };
@@ -344,6 +347,7 @@ impl SceneWorld {
                     shots::fly_shots,
                     details::keys_and_locks,
                     details::crumble,
+                    details::springs,
                 )
                     .chain(),
                 signals,

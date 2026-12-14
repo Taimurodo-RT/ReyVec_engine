@@ -439,5 +439,64 @@
         (name: "монета 17", at: (22.82, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 18", at: (23.0, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 19", at: (23.18, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        // Табличка с подсказкой (Дм.8с).
+        (
+            name: "табличка: ключ",
+            at: (21.8, -0.56),
+            depth: -1,
+            touch: (0.7, 0.6),
+            hint: "Решётку впереди открывает ключ с башни у лифта",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#5a4028"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#8a6a40"),
+                Rect(at: (-0.02, 0.05), size: (0.2, 0.02), color: "#5a4028"),
+                Rect(at: (0.02, -0.01), size: (0.18, 0.02), color: "#5a4028"),
+            ],
+        ),
+        // Сердце (Дм.8у): лечит раненого героя, здоровому не даётся.
+        (name: "сердце 1", at: (27.8, -0.62), depth: 2, heal: 1, touch: (0.14, 0.14), bob: (by: (0.0, 0.025), period: 1.6), shapes: [Circle(at: (-0.025, 0.012), r: 0.032, color: "#e0473f"), Circle(at: (0.025, 0.012), r: 0.032, color: "#e0473f"), Polygon(points: [(-0.056, 0.0), (0.056, 0.0), (0.0, -0.06)], color: "#e0473f"), Circle(at: (-0.03, 0.022), r: 0.01, color: "#ffb0a8")], lights: [Point(at: (0.0, 0.0), color: "#ff5a4a", power: 0.25, reach: 0.4, size: 0.02)]),
+        // Прессы перед дверью в кузню (Дм.8ч): падают по своим часам, проходить между ударами.
+        (
+            name: "часы: пресс 1",
+            at: (36.2, 1.0),
+            timer: (every: 0.9),
+            wires: [(on: Timer, to: "пресс 1", do: Toggle)],
+        ),
+        (
+            name: "пресс 1",
+            at: (36.2, -0.06),
+            depth: 1,
+            door: (by: (0.0, -0.56), time: 0.12),
+            props: { "damage": 1 },
+            touch: (0.34, 0.12),
+            sound: (file: "sounds/shipy.wav", power: 0.3),
+            wires: [(on: Opened, to: "пресс 1", do: Play)],
+            shapes: [
+                Rect(at: (0.0, 0.6), size: (0.06, 1.1), color: "#4a4650"),
+                Rect(at: (0.0, 0.0), size: (0.36, 0.14), corner: 0.02, color: "#6a6470"),
+                Rect(at: (0.0, -0.06), size: (0.32, 0.03), color: "#2a2830"),
+            ],
+        ),
+        (
+            name: "часы: пресс 2",
+            at: (37.0, 1.0),
+            timer: (every: 1.3),
+            wires: [(on: Timer, to: "пресс 2", do: Toggle)],
+        ),
+        (
+            name: "пресс 2",
+            at: (37.0, -0.06),
+            depth: 1,
+            door: (by: (0.0, -0.56), time: 0.12),
+            props: { "damage": 1 },
+            touch: (0.34, 0.12),
+            sound: (file: "sounds/shipy.wav", power: 0.3),
+            wires: [(on: Opened, to: "пресс 2", do: Play)],
+            shapes: [
+                Rect(at: (0.0, 0.6), size: (0.06, 1.1), color: "#4a4650"),
+                Rect(at: (0.0, 0.0), size: (0.36, 0.14), corner: 0.02, color: "#6a6470"),
+                Rect(at: (0.0, -0.06), size: (0.32, 0.03), color: "#2a2830"),
+            ],
+        ),
     ],
 )

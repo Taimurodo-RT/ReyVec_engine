@@ -272,6 +272,11 @@ impl Demo {
         self.scene.boss.as_ref()
     }
 
+    /// Подсказка сцены из файла (Дм.8с): текст у предмета, рядом с которым герой.
+    pub fn file_hint(&self) -> Option<&str> {
+        self.scene.hint.as_deref()
+    }
+
     /// Монеты уровня сцены из файла (Дм.8): взято и всего.
     pub fn file_coins(&self) -> [u32; 2] {
         self.scene.coins
