@@ -103,6 +103,15 @@ const WARMUP: u32 = 12;
 const WARMUP_MODE: u32 = 60;
 /// Кадров замера с каждой точки.
 const MEASURE: u32 = 40;
+/// На медленной видеокарте кадры ждутся не дольше, чем столько секунд: разгон после
+/// перестановки камеры, после смены режима и сам замер. Иначе 300 точек замера идут
+/// час и больше. Кадров при этом не меньше [`MIN_WARMUP`] и [`MIN_MEASURE`].
+const WARMUP_SECONDS: f64 = 0.5;
+const WARMUP_MODE_SECONDS: f64 = 2.0;
+const MEASURE_SECONDS: f64 = 1.0;
+/// Кадров разгона хотя бы столько: замеры видеокарты опаздывают на кадры в полёте.
+const MIN_WARMUP: u32 = 4;
+const MIN_MEASURE: u32 = 3;
 
 /// Середина коробки модели на подставке `station`.
 pub fn station_center(station: usize) -> Vec3 {
@@ -146,6 +155,14 @@ pub struct IsoclayBench {
     view: usize,
     frames: u32,
     warmup: u32,
+    /// Секунды разгона на этой точке (меньше после перестановки камеры, больше после
+    /// смены режима).
+    warmup_seconds: f64,
+    /// Когда начался разгон и когда замер на этой точке (секунды часов [`Self::add`]).
+    started: Option<f64>,
+    measuring: Option<f64>,
+    /// Кадров замера на этой точке (и без времён видеокарты).
+    measured: u32,
     sum: Sample,
     counted: u32,
     /// [режим][подставка][точка].
@@ -161,6 +178,10 @@ impl IsoclayBench {
             view: 0,
             frames: 0,
             warmup: WARMUP_MODE,
+            warmup_seconds: WARMUP_MODE_SECONDS,
+            started: None,
+            measuring: None,
+            measured: 0,
             sum: Sample::default(),
             counted: 0,
             results: vec![vec![vec![None; VIEWS.len()]; MODELS.len()]; MODES.len()],
@@ -171,10 +192,15 @@ impl IsoclayBench {
         (MODES[0], 0, camera(0, 0))
     }
 
+    /// Точек замера готово и всего.
+    fn progress(&self) -> (usize, usize) {
+        let done = (self.mode * MODELS.len() + self.station) * VIEWS.len() + self.view;
+        (done, MODES.len() * MODELS.len() * VIEWS.len())
+    }
+
     /// Строка для панели.
     pub fn status(&self) -> String {
-        let done = (self.mode * MODELS.len() + self.station) * VIEWS.len() + self.view;
-        let total = MODES.len() * MODELS.len() * VIEWS.len();
+        let (done, total) = self.progress();
         format!(
             "Замер IsoClay: {} из {total} ({}, {}, {}), не трогайте камеру",
             done + 1,
@@ -182,6 +208,11 @@ impl IsoclayBench {
             MODELS[self.station],
             VIEWS[self.view].0
         )
+    }
+
+    /// Подставка, у которой камера сейчас.
+    pub fn station(&self) -> usize {
+        self.station
     }
 
     /// Режим замера сейчас.
@@ -192,16 +223,35 @@ impl IsoclayBench {
     /// Кадр не годится для замера (сетки «треугольников» ещё строятся): разгон заново.
     pub fn hold(&mut self) {
         self.frames = 0;
+        self.started = None;
+        self.measuring = None;
+        self.measured = 0;
         self.sum = Sample::default();
         self.counted = 0;
     }
 
-    /// Учитывает кадр; `bricks` — кубиков поля за кадр, всего и с формами рядом.
-    pub fn add(&mut self, timings: Option<&GpuFrameTimings>, bricks: (usize, usize)) -> Step {
+    /// Учитывает кадр; `bricks` — кубиков поля за кадр, всего и с формами рядом; `now` —
+    /// секунды по любым часам, которые идут вперёд (разгон и замер на медленной
+    /// видеокарте ограничены по времени).
+    pub fn add(
+        &mut self,
+        timings: Option<&GpuFrameTimings>,
+        bricks: (usize, usize),
+        now: f64,
+    ) -> Step {
         self.frames += 1;
-        if self.frames > self.warmup
-            && let Some(t) = timings
+        let started = *self.started.get_or_insert(now);
+        if self.measuring.is_none()
+            && (self.frames > self.warmup
+                || (self.frames > MIN_WARMUP && now - started >= self.warmup_seconds))
         {
+            self.measuring = Some(now);
+        }
+        let Some(measuring) = self.measuring else {
+            return Step::Continue;
+        };
+        self.measured += 1;
+        if let Some(t) = timings {
             let pass = |name: &str| {
                 t.passes
                     .iter()
@@ -216,7 +266,9 @@ impl IsoclayBench {
             self.sum.busy += bricks.1 as f64;
             self.counted += 1;
         }
-        if self.frames < self.warmup + MEASURE {
+        let enough = self.measured >= MEASURE
+            || (self.measured >= MIN_MEASURE && now - measuring >= MEASURE_SECONDS);
+        if !enough {
             return Step::Continue;
         }
         let n = f64::from(self.counted.max(1));
@@ -227,10 +279,9 @@ impl IsoclayBench {
             bricks: self.sum.bricks / n,
             busy: self.sum.busy / n,
         });
-        self.sum = Sample::default();
-        self.counted = 0;
-        self.frames = 0;
+        self.hold();
         self.warmup = WARMUP;
+        self.warmup_seconds = WARMUP_SECONDS;
         self.view += 1;
         if self.view == VIEWS.len() {
             self.view = 0;
@@ -240,6 +291,7 @@ impl IsoclayBench {
             self.station = 0;
             self.mode += 1;
             self.warmup = WARMUP_MODE;
+            self.warmup_seconds = WARMUP_MODE_SECONDS;
         }
         if self.mode == MODES.len() {
             return Step::Done(self.report());
@@ -248,6 +300,17 @@ impl IsoclayBench {
             MODES[self.mode],
             self.station,
             camera(self.station, self.view),
+        )
+    }
+
+    /// Отчёт о том, что успели: та же таблица, недомеренные клетки — «нет замера», и
+    /// строка о том, сколько точек сделано. Пишется в файл по ходу замера, чтобы окно,
+    /// закрытое раньше конца, не уносило всё.
+    pub fn report_so_far(&self) -> String {
+        let (done, total) = self.progress();
+        format!(
+            "{}Замер не закончен: сделано {done} из {total} точек.\n",
+            self.report()
         )
     }
 
@@ -354,7 +417,7 @@ mod tests {
         for _ in 0..1_000_000 {
             // Время кадра растёт с номером подставки: 1 мс у первой, 15 у последней.
             let t = frame(bench.station as f64 + 1.0);
-            match bench.add(Some(&t), (10, 4)) {
+            match bench.add(Some(&t), (10, 4), 0.0) {
                 Step::Continue => {}
                 Step::Set(..) => sets += 1,
                 Step::Done(text) => {
@@ -384,13 +447,13 @@ mod tests {
     fn hold_restarts_the_warmup() {
         let mut bench = IsoclayBench::new();
         for _ in 0..WARMUP_MODE + MEASURE - 1 {
-            assert_eq!(bench.add(Some(&frame(100.0)), (0, 0)), Step::Continue);
+            assert_eq!(bench.add(Some(&frame(100.0)), (0, 0), 0.0), Step::Continue);
         }
         bench.hold();
         let mut steps = 0;
         loop {
             steps += 1;
-            if let Step::Set(..) = bench.add(Some(&frame(1.0)), (0, 0)) {
+            if let Step::Set(..) = bench.add(Some(&frame(1.0)), (0, 0), 0.0) {
                 break;
             }
         }
@@ -398,10 +461,39 @@ mod tests {
     }
 
     #[test]
+    fn slow_card_finishes_in_minutes_not_hours() {
+        // Видеокарта рисует кадр полсекунды: по кадрам замер шёл бы 300 × 52 кадра.
+        let mut bench = IsoclayBench::new();
+        let mut now = 0.0;
+        let report = loop {
+            now += 0.5;
+            if let Step::Done(text) = bench.add(Some(&frame(500.0)), (0, 0), now) {
+                break text;
+            }
+        };
+        assert!(now < 60.0 * 60.0, "замер шёл {now} с");
+        assert!(report.contains("| бочка | 500.00 / 500.00 |"), "{report}");
+        // Быстрая видеокарта по-прежнему меряет по 40 кадров с точки.
+        const { assert!(MIN_MEASURE < MEASURE && MIN_WARMUP < WARMUP) };
+    }
+
+    #[test]
+    fn report_so_far_says_how_much_is_done() {
+        let mut bench = IsoclayBench::new();
+        while bench.station < 2 {
+            bench.add(Some(&frame(2.0)), (0, 0), 0.0);
+        }
+        let text = bench.report_so_far();
+        assert!(text.contains("| бочка | 2.00 / 2.00 | 1.00 |"), "{text}");
+        assert!(text.contains("| здание | нет замера |"), "{text}");
+        assert!(text.contains("сделано 8 из 300 точек"), "{text}");
+    }
+
+    #[test]
     fn no_timings_means_no_measurement_not_zero() {
         let mut bench = IsoclayBench::new();
         let report = loop {
-            if let Step::Done(text) = bench.add(None, (0, 0)) {
+            if let Step::Done(text) = bench.add(None, (0, 0), 0.0) {
                 break text;
             }
         };

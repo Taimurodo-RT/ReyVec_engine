@@ -220,6 +220,7 @@ impl WindowRenderer {
             .map_err(|e| GpuError::Window(e.to_string()))?
             .as_raw();
 
+        let started = std::time::Instant::now();
         let core = Core::new(options.gpu.validation, Some(display))?;
         let surface_loader = khr::surface::Instance::new(&core.entry, &core.instance);
         // SAFETY: дескрипторы окна действительны, окно живёт дольше поверхности
@@ -306,6 +307,15 @@ impl WindowRenderer {
                 "Заборов показа нет: при изменении размера окна видеокарта на миг останавливается"
             );
         }
+        let (built, build_ms, slowest_ms) = crate::pipeline::build_stats();
+        tracing::info!(
+            "Подготовка видеокарты: {:.1} с, из них сборка конвейеров шейдеров {built} шт. за \
+             {:.1} с (самая долгая {slowest_ms:.0} мс). Долго только первый раз после \
+             обновления — видеодрайвер переводил новые шейдеры; долго каждый раз — его кэш \
+             шейдеров не работает",
+            started.elapsed().as_secs_f64(),
+            build_ms / 1000.0
+        );
         Ok(renderer)
     }
 
