@@ -32,7 +32,7 @@ use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::model::Layer as UiLayer;
 use reyvec_ui::syntax::Value;
-use reyvec_ui::{Texts, UiAction, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
+use reyvec_ui::{Texts, UiAction, UiCost, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -545,6 +545,18 @@ impl Page {
             self.script_error = error;
         }
         commands
+    }
+
+    /// Время процессора на экран и плашку ошибки с прошлого раза (стабилизация UI).
+    fn take_cost(&mut self) -> UiCost {
+        let mut cost = UiCost::default();
+        if let Some(s) = self.host.as_mut().map(ScreenHost::ui_mut) {
+            cost.add(&s.take_cost());
+        }
+        if let Some(e) = self.error.as_mut() {
+            cost.add(&e.take_cost());
+        }
+        cost
     }
 
     /// Есть ли у экрана скрипт логики.
@@ -1161,6 +1173,24 @@ impl RuiDemo {
                 s.restart_enter();
             }
         }
+    }
+
+    /// Время процессора на все экраны с прошлого вызова: панель F1 забирает его раз в
+    /// секунду (стабилизация UI, шаг 1).
+    pub(crate) fn take_cost(&mut self) -> UiCost {
+        let mut cost = UiCost::default();
+        for page in [
+            &mut self.demo,
+            &mut self.hud,
+            &mut self.pause,
+            &mut self.story,
+        ] {
+            cost.add(&page.take_cost());
+        }
+        for (_, _, page) in &mut self.world {
+            cost.add(&page.take_cost());
+        }
+        cost
     }
 
     /// Полоска здоровья из `ui/hud.rui` прочитана без ошибок: старую рисовать не нужно.

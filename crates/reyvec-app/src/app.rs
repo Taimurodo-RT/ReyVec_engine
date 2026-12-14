@@ -1315,6 +1315,7 @@ impl App {
                 follow: renderer.follow(),
                 particles: renderer.particle_stats(),
                 audio: Some(self.audio.stats()),
+                ui_cost: Some(self.stats.ui_cost),
                 loading: renderer.load_stats(),
                 cull: renderer.cull_stats(),
                 last_snapshot: self.last_snapshot.as_deref(),
@@ -1601,7 +1602,12 @@ impl App {
                     }
                     (None, None) => self.config.title.clone(),
                 };
-                if let Some(title) = self.stats.frame(now, &base)
+                let title = self.stats.frame(now, &base);
+                if title.is_some() {
+                    // Раз в полсекунды, вместе с FPS: строка «Экраны» на панели F1.
+                    self.stats.ui_cost = self.rui_demo.take_cost();
+                }
+                if let Some(title) = title
                     && !self.config.player
                 {
                     window.set_title(&title);
@@ -2904,6 +2910,8 @@ struct FrameStats {
     fps: f64,
     ms: f64,
     gpu_avg: Option<GpuFrameTimings>,
+    /// Время процессора на экраны `.rui` за те же полсекунды (стабилизация UI).
+    ui_cost: reyvec_ui::UiCost,
 }
 
 impl FrameStats {
@@ -2917,6 +2925,7 @@ impl FrameStats {
             fps: 0.0,
             ms: 0.0,
             gpu_avg: None,
+            ui_cost: reyvec_ui::UiCost::default(),
         }
     }
 
