@@ -115,15 +115,18 @@ pub fn pick_adapter(adapters: &[AdapterInfo], preference: Option<&str>) -> Resul
     };
 
     if let Some(pref) = preference.map(str::trim).filter(|p| !p.is_empty()) {
-        let found = match pref.parse::<usize>() {
-            Ok(i) => adapters.iter().position(|a| a.index == i),
-            Err(_) => {
-                let needle = pref.to_lowercase();
-                adapters
-                    .iter()
-                    .position(|a| a.name.to_lowercase().contains(&needle))
-            }
-        };
+        // Число — сначала номер в списке Vulkan, а если такого номера нет,
+        // то часть названия: «5080» должно найти «NVIDIA GeForce RTX 5080».
+        let by_index = pref
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| adapters.iter().position(|a| a.index == i));
+        let found = by_index.or_else(|| {
+            let needle = pref.to_lowercase();
+            adapters
+                .iter()
+                .position(|a| a.name.to_lowercase().contains(&needle))
+        });
         return match found {
             None => Err(format!(
                 "видеокарта «{pref}» не найдена. Есть такие:\n{}",
@@ -251,6 +254,16 @@ mod tests {
     fn picks_by_name_ignoring_case() {
         assert_eq!(pick_adapter(&roman_pc(), Some("radeon")), Ok(0));
         assert_eq!(pick_adapter(&roman_pc(), Some("RTX")), Ok(1));
+    }
+
+    #[test]
+    fn number_that_is_not_an_index_is_a_name() {
+        // Замер IsoClay запускается с `--gpu 5080`: такого номера нет,
+        // значит это часть названия.
+        assert_eq!(pick_adapter(&roman_pc(), Some("5080")), Ok(1));
+        assert_eq!(pick_adapter(&roman_pc(), Some("0")), Ok(0));
+        assert_eq!(pick_adapter(&roman_pc(), Some("1")), Ok(1));
+        assert!(pick_adapter(&roman_pc(), Some("4090")).is_err());
     }
 
     #[test]
