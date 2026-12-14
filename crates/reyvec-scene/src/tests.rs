@@ -1892,6 +1892,84 @@ fn script_reads_game_data_tables() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Д.15: правка таблицы «Данные» и файла сюжета доходит до запущенной игры без
+/// пересохранения сцены; состояние сюжета (переменные) и уровень остаются.
+#[test]
+fn data_tables_and_story_are_read_again_while_playing() {
+    use reyvec_story::format::Value;
+    let root = std::env::temp_dir().join(format!("reyvec-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("scenes");
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::create_dir_all(root.join("story")).unwrap();
+    for (rel, text) in reyvec_data::EXAMPLE {
+        let p = root.join("data").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let vars = |extra: &str| {
+        format!(
+            "(format: \"reyvec-story-vars\", version: 1, vars: {{\"lechit\": 0, \"znak\": false{extra}}})"
+        )
+    };
+    std::fs::write(root.join("story/vars.rvars"), vars("")).unwrap();
+    std::fs::write(
+        dir.join("scripts/yabloko.luau"),
+        "function update(me)\n  story.set(\"lechit\", data.eda.yabloko.lechit)\nend\n",
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+        (name: "яблоко", at: (0.0, 0.0), script: "scripts/yabloko.luau",
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.1), color: "#d9483b")]),
+    ]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    let var = |w: &SceneWorld, name: &str| {
+        let host = w.story().expect("сюжет найден");
+        reyvec_script::lock_story(&host)
+            .state
+            .vars
+            .get(name)
+            .cloned()
+    };
+    let t = steps(&mut w, 0, 5);
+    assert_eq!(var(&w, "lechit"), Some(Value::Int(10)));
+    // Игрок что-то сделал: переменная сюжета поменялась во время игры.
+    {
+        let host = w.story().unwrap();
+        reyvec_script::lock_story(&host)
+            .state
+            .vars
+            .insert("znak".into(), Value::Bool(true));
+    }
+    let eda = root.join("data/eda.rtable");
+    let table = std::fs::read_to_string(&eda).unwrap();
+    std::fs::write(&eda, table.replace("\"lechit\": 10,", "\"lechit\": 777,")).unwrap();
+    std::fs::write(root.join("story/vars.rvars"), vars(", \"novaya\": 3")).unwrap();
+    steps(&mut w, t, 40);
+    assert_eq!(
+        var(&w, "lechit"),
+        Some(Value::Int(777)),
+        "таблица перечитана"
+    );
+    assert_eq!(var(&w, "novaya"), Some(Value::Int(3)), "сюжет перечитан");
+    assert_eq!(
+        var(&w, "znak"),
+        Some(Value::Bool(true)),
+        "состояние сюжета осталось"
+    );
+    assert!(
+        w.snapshot().scripts.errors.is_empty(),
+        "{:?}",
+        w.snapshot().scripts
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Сю.5: скрипт кузнеца начинает разговор, когда герой подошёл; сюжет найден в папке
 /// проекта выше папки сцены.
 #[test]

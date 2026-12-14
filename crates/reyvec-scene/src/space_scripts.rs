@@ -85,6 +85,8 @@ pub(super) struct ScriptSys {
     warned: Vec<&'static str>,
     /// Пустой мир-заглушка на время, пока настоящий отдан лучу (`lend_world`).
     spare: Option<Physics3D>,
+    /// Таблицы «Данные» на лету (Д.15): поменялся файл — скрипты получают новые.
+    data: Option<crate::world::live::FolderWatch>,
 }
 
 impl ScriptSys {
@@ -96,12 +98,9 @@ impl ScriptSys {
         }
         let mut scripts = Scripts::new();
         // Данные игры (Д.3): папка `data/` рядом со сценой или выше, как у листа.
-        if let Some(dir) = scene.dir.as_deref().and_then(crate::world::find_data_dir) {
-            let (data, problems) = reyvec_data::Data::load_dir(&dir);
-            for p in &problems {
-                tracing::warn!("данные (объём): {} {}: {}", p.file, p.place, p.text);
-            }
-            scripts.set_data(&data);
+        let data_dir = scene.dir.as_deref().and_then(crate::world::find_data_dir);
+        if let Some(dir) = &data_dir {
+            crate::world::live::load_data(&mut scripts, dir);
         }
         let mut actors = Vec::new();
         for (i, o) in objects.iter().enumerate() {
@@ -185,6 +184,8 @@ impl ScriptSys {
             step_ms: 0.0,
             warned: Vec::new(),
             spare: None,
+            data: data_dir
+                .map(|d| crate::world::live::FolderWatch::new(&d, reyvec_data::is_table_file)),
         })
     }
 
@@ -348,6 +349,12 @@ impl SpacePhysics {
         sys.until_check = sys.until_check.saturating_sub(1);
         if sys.until_check == 0 {
             sys.until_check = CHECK_STEPS;
+            if let Some(w) = sys.data.as_mut()
+                && w.changed()
+            {
+                tracing::info!("таблицы «Данные» поменялись (объём): перечитываю");
+                crate::world::live::load_data(&mut sys.scripts, w.dir());
+            }
             if sys.scripts.reload_changed() > 0 {
                 for e in sys.scripts.errors() {
                     tracing::warn!("Скрипт 3D: {e}");
