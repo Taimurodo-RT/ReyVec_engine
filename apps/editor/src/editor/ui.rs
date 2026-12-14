@@ -23,8 +23,8 @@ use super::doc::{Change, Edit};
 use super::explorer::Explorer;
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, SHAPES_WORKSPACE, START_WORKSPACE,
-    STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES, Workspace,
+    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, SHAPES_WORKSPACE, SPEECH_WORKSPACE,
+    START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES, Workspace,
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::logic_ui::pages::{self, Page};
@@ -71,7 +71,12 @@ pub(crate) enum PlayState {
 const NAV_ICON: f32 = 22.0;
 /// Высота полосы страниц «Логики» (ЛК.1).
 const PAGE_BAR: f32 = 32.0;
-const TOOLS: [&str; 3] = [STORY_WORKSPACE, DATA_WORKSPACE, UI_WORKSPACE];
+const TOOLS: [&str; 4] = [
+    STORY_WORKSPACE,
+    DATA_WORKSPACE,
+    SPEECH_WORKSPACE,
+    UI_WORKSPACE,
+];
 
 /// Что попросили сделать в интерфейсе.
 #[derive(Clone, Debug, PartialEq)]
@@ -492,6 +497,8 @@ pub(crate) struct EditorUi {
     story: super::story_ui::StoryUi,
     /// Вкладка «Данные» (Д.1).
     data: super::data_ui::DataUi,
+    /// «Речь» (Рч.3): мастерская диалоговой системы.
+    speech: super::speech_ui::SpeechUi,
     /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
     screens: super::ui_screens::UiScreens,
     /// Библиотека значков (Зн.3): окно поверх любой вкладки.
@@ -563,6 +570,7 @@ impl EditorUi {
             level_now: None,
             story: super::story_ui::StoryUi::default(),
             data: super::data_ui::DataUi::default(),
+            speech: super::speech_ui::SpeechUi::default(),
             screens: super::ui_screens::UiScreens::default(),
             icon_library: Default::default(),
             failed: None,
@@ -582,6 +590,7 @@ impl EditorUi {
         match name {
             STORY_WORKSPACE => Some(&mut self.story),
             DATA_WORKSPACE => Some(&mut self.data),
+            SPEECH_WORKSPACE => Some(&mut self.speech),
             UI_WORKSPACE => Some(&mut self.screens),
             _ => None,
         }
@@ -591,6 +600,7 @@ impl EditorUi {
         match name {
             STORY_WORKSPACE => Some(&self.story),
             DATA_WORKSPACE => Some(&self.data),
+            SPEECH_WORKSPACE => Some(&self.speech),
             UI_WORKSPACE => Some(&self.screens),
             _ => None,
         }
@@ -3716,10 +3726,12 @@ mod tests {
             if space.name == ASSETS_WORKSPACE
                 || space.name == STORY_WORKSPACE
                 || space.name == DATA_WORKSPACE
+                || space.name == SPEECH_WORKSPACE
                 || space.name == SHAPES_WORKSPACE
             {
                 // Во «Ассетах» — проводник вместо сцены, в «Сюжете» — заметки сюжета
-                // (Сю.2), в «Формах» без модели — список моделей.
+                // (Сю.2), в «Речи» — мастерская разговоров (Рч.3), в «Формах» без модели —
+                // список моделей.
                 assert!(ui.viewport().is_none() && ui.scene_hidden());
                 continue;
             }

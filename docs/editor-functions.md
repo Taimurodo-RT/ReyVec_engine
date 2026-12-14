@@ -113,6 +113,19 @@
 | Рамки-группы на схеме (Сю.21): Ctrl+G, подпись, «Убрать рамку», рамка вокруг карточек, в файле диалога | `group_frames_follow_cards_and_survive_the_file` |
 | Глава одним текстом (Сю.33): «текст» у главы на доске — сцены подряд `=== Название [имя]`, правка сразу в диалоги, новая сцена — новый диалог в папке главы, порядок текста — порядок доски | `chapter_text_edits_scenes_and_adds_a_new_one`, `chapter_goes_to_text_and_back_unchanged`, `new_scene_written_in_text_becomes_a_dialog`, `errors_point_to_lines_of_the_whole_chapter` |
 
+## «Речь»
+
+Мастерская диалоговой системы `dlg-*` (Рч.3, `speech_ui.rs`); логика — в `dlg-studio`, его тесты в `crates/dlg-studio`.
+
+| Умение | Тест |
+|---|---|
+| Набор проекта (`dialog/` с `layers.ron`) или, без него, набор движка `engine:/dialog/ru`; жители и матрица знаний читаются | `opens_the_engine_set_without_a_project` |
+| Превью разговора: житель, доверие, своя реплика, ответ; «почему так» по шагам и правила последней фразы | `preview_answers_and_explains` |
+| Формы слова по индексу Зализняка | `word_table_declines_by_index` |
+| Синоним понятию пишется в файл набора проекта; набор движка только для просмотра | `project_set_takes_a_synonym`, `engine_set_is_read_only_for_synonyms` |
+| Все четыре страницы рисуются | `every_page_draws`, `every_workspace_lays_out` |
+| Проблемы набора со строкой, щелчок открывает файл; «Пересобрать» | руками |
+
 ## «Интерфейс»
 
 | Умение | Тест |
