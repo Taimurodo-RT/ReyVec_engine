@@ -165,7 +165,10 @@ impl Texts {
             .unwrap_or_default()
     }
 
-    /// Все буквы текстов языка `code`, каждая один раз: по ним видно, подходит ли шрифт.
+    /// Буквы языка `code`, каждая один раз: по ним видно, подходит ли шрифт. Только
+    /// буквы его главного письма (того, в котором больше всего разных букв): латинские
+    /// имена и слова в японском файле не требуют от японского шрифта латиницы — её
+    /// возьмут из следующего шрифта (проверки на ПК, А.9).
     pub fn letters(&self, code: &str) -> String {
         let Some(l) = self.langs.iter().find(|l| l.code == code) else {
             return String::new();
@@ -174,7 +177,7 @@ impl Texts {
         for w in l.words.values() {
             seen.extend(w.chars().filter(|c| c.is_alphabetic()));
         }
-        seen.into_iter().collect()
+        main_script(seen.into_iter())
     }
 
     /// Нет ни одного языка.
@@ -337,8 +340,70 @@ fn file_error(file: &str, message: &str) -> UiError {
     }
 }
 
+/// Письмо буквы: латиница, кириллица, японское (кана и иероглифы), корейское,
+/// греческое, прочее.
+fn script_of(c: char) -> u8 {
+    match u32::from(c) {
+        0x0041..=0x024F | 0x1E00..=0x1EFF => 0,
+        0x0400..=0x052F => 1,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF66..=0xFF9F => {
+            2
+        }
+        0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => 3,
+        0x0370..=0x03FF => 4,
+        _ => 5,
+    }
+}
+
+/// Буквы главного письма: того, в котором больше всего разных букв.
+pub fn main_script(letters: impl Iterator<Item = char>) -> String {
+    let letters: Vec<char> = letters.collect();
+    let mut count = [0usize; 6];
+    for c in &letters {
+        count[usize::from(script_of(*c))] += 1;
+    }
+    let Some(main) = (0..6u8).max_by_key(|i| (count[usize::from(*i)], std::cmp::Reverse(*i)))
+    else {
+        return String::new();
+    };
+    letters
+        .into_iter()
+        .filter(|c| script_of(*c) == main)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn main_script_drops_foreign_names() {
+        // Японский файл с латинским «FPS» и русским именем: главное письмо — японское.
+        let ja = main_script("FPSВаняあいう文字読速".chars());
+        assert_eq!(ja, "あいう文字読速");
+        assert_eq!(
+            main_script("Привет OK".chars().filter(|c| c.is_alphabetic())),
+            "Привет"
+        );
+        assert_eq!(main_script("Hello".chars()), "Hello");
+    }
+
+    /// Урезанный японский шрифт (А.9): в нём есть все японские знаки `ui/lang/ja.ron`,
+    /// и копия в `engine-content` та же. Добавили знаки — пересобрать по
+    /// `ui/fonts/get-fonts.md`.
+    #[test]
+    fn japanese_subset_font_has_every_letter_of_ja() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let ja = std::fs::read_to_string(root.join("ui/lang/ja.ron")).unwrap();
+        let need: String = ja.chars().filter(|c| u32::from(*c) >= 0x3000).collect();
+        let font = std::fs::read(root.join("ui/fonts/NotoSansJP-ui.ttf")).unwrap();
+        let missing: String = need
+            .chars()
+            .filter(|c| c.is_alphabetic() && !reyvec_text::font_covers(&font, &c.to_string()))
+            .collect();
+        assert!(missing.is_empty(), "нет в NotoSansJP-ui.ttf: {missing}");
+        let copy = std::fs::read(root.join("engine-content/fonts/NotoSansJP-ui.ttf")).unwrap();
+        assert!(copy == font, "engine-content/fonts — та же копия");
+    }
+
     use super::*;
 
     #[test]
